@@ -1901,6 +1901,17 @@ body.side-resizing * {
   white-space: pre-wrap;
   color: var(--muted);
 }
+.panel-error-actions {
+  display: flex;
+  gap: 8px;
+}
+/* Around the whole window: it fills it, on the theme's background. */
+.panel-error-whole {
+  min-height: 100vh;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--text);
+}
 
 .pair-code {
   margin: 0;

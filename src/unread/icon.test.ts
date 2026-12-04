@@ -37,4 +37,18 @@ describe("the app's unread mark", () => {
     expect(overlayFor({ count: 0, dot: true }, "#D4FF3A", "#161A05", dot.el)).toHaveLength(OVERLAY_PX * OVERLAY_PX * 4);
     expect(dot.drawn).toEqual(["fill #D4FF3A", `circle ${OVERLAY_PX / 4}`]);
   });
+
+  it("draws none, and never throws, when the canvas refuses", () => {
+    // WebKit's InvalidStateError once a canvas' graphics state is gone: it
+    // took the whole window with it when the badge's effect threw it.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const c = canvas();
+    const g = c.el.getContext("2d") as unknown as { getImageData: () => never };
+    g.getImageData = () => {
+      throw new DOMException("The object is in an invalid state.", "InvalidStateError");
+    };
+    expect(overlayFor({ count: 3, dot: false }, "#D4FF3A", "#161A05", c.el)).toBeNull();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });

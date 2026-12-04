@@ -24,6 +24,7 @@ import { thisWindow } from "./grids/windows";
 import { loadHost } from "./shell/host";
 import { followInput } from "./updates/away";
 import { DeskRichHost } from "./shell/richHost";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { followSelectAll } from "./shell/selectAll";
 import "./styles/app.css";
 import "./styles/crew.css";
@@ -79,7 +80,9 @@ const grid = detachedGrid();
 if (secret)
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <SecretWindow />
+      <ErrorBoundary name="window" whole>
+        <SecretWindow />
+      </ErrorBoundary>
     </StrictMode>,
   );
 else void Promise.all([
@@ -102,7 +105,11 @@ else void Promise.all([
   followDrops();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <DeskRichHost>{grid ? <GridWindow gridId={grid} /> : <App />}</DeskRichHost>
+      {/* A crash anywhere shows itself, with a reload, instead of an empty
+          window; Ready stays outside it so the window is shown either way. */}
+      <ErrorBoundary name="window" whole>
+        <DeskRichHost>{grid ? <GridWindow gridId={grid} /> : <App />}</DeskRichHost>
+      </ErrorBoundary>
       <Ready />
     </StrictMode>,
   );
