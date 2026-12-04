@@ -5,6 +5,7 @@ import { StrictMode, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { deskReady } from "./platform";
 import { paintSavedTheme } from "./theme/boot";
+import { NIGHT } from "./theme/builtin";
 import { useTheme } from "./theme/store";
 import { followDrops } from "./drop/native";
 import { GridWindow } from "./grids/GridWindow";
@@ -24,6 +25,7 @@ import { thisWindow } from "./grids/windows";
 import { loadHost } from "./shell/host";
 import { followInput } from "./updates/away";
 import { DeskRichHost } from "./shell/richHost";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { followSelectAll } from "./shell/selectAll";
 import "./styles/app.css";
 import "./styles/crew.css";
@@ -41,13 +43,27 @@ import "./styles/session-chrome.css";
  *  theme, on that theme's background. (Not on an animation frame: a hidden
  *  window's page never gets one.) */
 function Ready() {
-  const { bg } = useTheme().colors;
+  return <Shown bg={useTheme().colors.bg} />;
+}
+
+function Shown({ bg }: { bg: string }) {
   const first = useRef(bg);
   useEffect(() => {
     void deskReady(first.current).catch(() => undefined);
   }, []);
   return null;
 }
+
+/** Each of a window's followers on its own: one that throws is said and
+ *  never keeps the rest, or the window, from starting. */
+const follow = (followers: readonly (() => void)[]): void =>
+  followers.forEach((f) => {
+    try {
+      f();
+    } catch (e) {
+      console.error(`${f.name} failed:`, e);
+    }
+  });
 
 // Desk's own field for a machine's password is a window of its own: its
 // theme, and nothing else of the app.
@@ -79,31 +95,32 @@ const grid = detachedGrid();
 if (secret)
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <SecretWindow />
+      <ErrorBoundary name="window" whole>
+        <SecretWindow />
+      </ErrorBoundary>
     </StrictMode>,
   );
 else void Promise.all([
   restoreBeforeRender(grid ? [] : [mainUi, roomOrder, boardOrder, boardViews, machineSessions]),
   loadHost().catch(() => undefined),
   paintSavedTheme().catch(() => undefined),
-]).then(() => {
-  // Unsaved file drafts are kept in every window: a grid's own window can
-  // hold a room's or an agent's composer. Rooms' order and the machines'
-  // sessions are the main window's to follow.
-  keepFileDrafts();
-  // Whether the person is at Desk counts every window, for an update to
-  // wait until they've stepped away from all of them.
-  followInput();
-  if (!grid) {
-    followRooms();
-    followMachineSessions();
-  }
-  // Files dropped on this window, from the system's own drag and drop.
-  followDrops();
-  createRoot(document.getElementById("root")!).render(
-    <StrictMode>
-      <DeskRichHost>{grid ? <GridWindow gridId={grid} /> : <App />}</DeskRichHost>
-      <Ready />
-    </StrictMode>,
-  );
-});
+])
+  .catch((e: unknown) => console.error("Desk's restore failed:", e))
+  .then(() => {
+    // Unsaved file drafts are kept in every window: a grid's own window can
+    // hold a room's or an agent's composer. Whether the person is at Desk
+    // counts every window, for an update to wait until they've stepped away
+    // from all of them. Rooms' order and the machines' sessions are the main
+    // window's to follow; files dropped come from the system's drag and drop.
+    follow([keepFileDrafts, followInput, ...(grid ? [] : [followRooms, followMachineSessions]), followDrops]);
+    createRoot(document.getElementById("root")!).render(
+      <StrictMode>
+        <ErrorBoundary name="window" whole>
+          <DeskRichHost>{grid ? <GridWindow gridId={grid} /> : <App />}</DeskRichHost>
+        </ErrorBoundary>
+        <ErrorBoundary name="ready" fallback={<Shown bg={NIGHT.background} />}>
+          <Ready />
+        </ErrorBoundary>
+      </StrictMode>,
+    );
+  });

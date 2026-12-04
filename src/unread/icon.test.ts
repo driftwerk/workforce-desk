@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OVERLAY_PX, overlayFor } from "./icon";
 
 /** A canvas that records what's drawn and answers blank pixels. */
@@ -21,6 +21,8 @@ const canvas = () => {
   return { el: { width: 0, height: 0, getContext: () => g } as unknown as HTMLCanvasElement, drawn };
 };
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("the app's unread mark", () => {
   it("draws Windows' overlay for a count, 99+ or a dot, and none for nothing", () => {
     expect(overlayFor({ count: 0, dot: false }, "#D4FF3A", "#161A05", canvas().el)).toBeNull();
@@ -36,5 +38,16 @@ describe("the app's unread mark", () => {
     const dot = canvas();
     expect(overlayFor({ count: 0, dot: true }, "#D4FF3A", "#161A05", dot.el)).toHaveLength(OVERLAY_PX * OVERLAY_PX * 4);
     expect(dot.drawn).toEqual(["fill #D4FF3A", `circle ${OVERLAY_PX / 4}`]);
+  });
+
+  it("draws none, and never throws, when the canvas refuses", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const c = canvas();
+    const g = c.el.getContext("2d") as unknown as { getImageData: () => never };
+    g.getImageData = () => {
+      throw new DOMException("The object is in an invalid state.", "InvalidStateError");
+    };
+    expect(overlayFor({ count: 3, dot: false }, "#D4FF3A", "#161A05", c.el)).toBeNull();
+    expect(warn).toHaveBeenCalled();
   });
 });

@@ -24,6 +24,16 @@ export const overlayFor = (
   canvas: HTMLCanvasElement = document.createElement("canvas"),
 ): number[] | null => {
   if (!b.count && !b.dot) return null;
+  // WebKit's InvalidStateError from getImageData once its canvas is gone.
+  try {
+    return drawOverlay(b, fill, ink, canvas);
+  } catch (e) {
+    console.warn("unread overlay:", e);
+    return null;
+  }
+};
+
+const drawOverlay = (b: Badge, fill: string, ink: string, canvas: HTMLCanvasElement): number[] | null => {
   canvas.width = OVERLAY_PX;
   canvas.height = OVERLAY_PX;
   const g = canvas.getContext("2d");
