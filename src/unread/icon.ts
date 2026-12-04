@@ -24,9 +24,7 @@ export const overlayFor = (
   canvas: HTMLCanvasElement = document.createElement("canvas"),
 ): number[] | null => {
   if (!b.count && !b.dot) return null;
-  // WebKit can refuse a canvas outright (an InvalidStateError from
-  // getImageData once its graphics state is gone): no overlay then, never a
-  // throw out of the badge's effect, which took the whole window with it.
+  // WebKit's InvalidStateError from getImageData once its canvas is gone.
   try {
     return drawOverlay(b, fill, ink, canvas);
   } catch (e) {

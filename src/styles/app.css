@@ -1905,12 +1905,27 @@ body.side-resizing * {
   display: flex;
   gap: 8px;
 }
-/* Around the whole window: it fills it, on the theme's background. */
+/* The window's own: readable when the theme never painted. */
 .panel-error-whole {
-  min-height: 100vh;
+  height: 100%;
+  overflow: auto;
   box-sizing: border-box;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--bg, Canvas);
+  color: var(--text, CanvasText);
+  font-family: var(--font-ui, system-ui, sans-serif);
+}
+.panel-error-whole pre {
+  color: var(--muted, GrayText);
+}
+.panel-error-whole .btn {
+  border-color: var(--border, ButtonBorder);
+  background: var(--button-fill, ButtonFace);
+  color: var(--text, ButtonText);
+}
+.panel-error-whole .btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted, GrayText);
 }
 
 .pair-code {

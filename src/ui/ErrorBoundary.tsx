@@ -11,6 +11,8 @@ interface Props {
    *  too, so a crash anywhere shows what happened instead of an empty
    *  window. */
   whole?: boolean;
+  /** Shown instead of the error, for a part with nothing to show. */
+  fallback?: ReactNode;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -21,26 +23,27 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    // Said in the log as well as on screen, with where it happened.
     console.error(`${this.props.name} hit an error:`, error, info.componentStack);
   }
 
   render() {
-    if (!this.state.error) return this.props.children;
-    const { whole, name } = this.props;
+    const { error } = this.state;
+    const { whole, name, fallback, children } = this.props;
+    if (!error) return children;
+    if (fallback !== undefined) return fallback;
     return (
       <div className={whole ? "panel-error panel-error-whole" : "panel-error"} role="alert">
         <b>{whole ? "Desk hit an error" : `The ${name} panel hit an error`}</b>
-        <pre>{this.state.error.message}</pre>
+        <pre>{error.message}</pre>
         <div className="panel-error-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => this.setState({ error: null })}>
-            Try again
-          </button>
           {whole && (
-            <button type="button" className="btn" onClick={() => window.location.reload()}>
+            <button type="button" className="btn" autoFocus onClick={() => window.location.reload()}>
               Reload
             </button>
           )}
+          <button type="button" className="btn btn-ghost" onClick={() => this.setState({ error: null })}>
+            Try again
+          </button>
         </div>
       </div>
     );
