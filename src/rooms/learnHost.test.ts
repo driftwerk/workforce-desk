@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { useSettings } from "../settings/store";
-import { listen, speakAs, stopListening } from "./learnHost";
+import { exerciseHearing, listen, speakAs, stopListening } from "./learnHost";
 
 describe("speakAs", () => {
   const fish = { provider: "fish_audio", voice: "pt-br-1" };
@@ -60,6 +60,16 @@ describe("listen", () => {
     await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(3));
     stopListening();
     await expect(next).resolves.toEqual({ text: "oi" });
+  });
+
+  it("hears an exercise as the language being learnt with its agent, else in more than English", async () => {
+    useSettings.setState({ multilingual: ["dw/sarah"], learning: { "dw/sarah": "pt-BR" } });
+    expect(exerciseHearing("dw/sarah")).toEqual({ learning: "pt-BR" });
+    expect(exerciseHearing("dw/kat")).toBe("multilingual");
+    const call = vi.fn(async () => undefined) as never;
+    void listen(call, { learning: "pt-BR" });
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("voice_listen_start", { hears: { learning: "pt-BR" } }));
+    stopListening();
   });
 
   it("takes a blank recording as nothing said", async () => {

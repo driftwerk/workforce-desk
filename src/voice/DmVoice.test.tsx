@@ -7,7 +7,7 @@ import { useChat } from "../chat/store";
 import { defaultShortcuts } from "../shortcuts/keys";
 import { QUIET, toggleTalk, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { setHearsMore, Turns, useVoice } from "./useVoice";
+import { setHearsMore, setLearning, Turns, useVoice } from "./useVoice";
 import { rememberFormerNames } from "../rooms/formerNames";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockClear();
   vi.mocked(invoke).mockImplementation(() => Promise.resolve());
   useMic.setState(QUIET);
-  useSettings.setState({ writtenReplies: [], multilingual: [], loaded: true, keys: defaultShortcuts("macos") });
+  useSettings.setState({ writtenReplies: [], multilingual: [], learning: {}, loaded: true, keys: defaultShortcuts("macos") });
   useVoiceStore.setState({ here: true, status: { state: "listening", conversation: null }, waiting: {}, speakingFor: null });
 });
 afterEach(cleanup);
@@ -168,6 +168,21 @@ describe("voice following the microphone", () => {
     expect(calls("voice_claim").at(-1)).toEqual({ mode: "held", hears: "multilingual" });
     await act(async () => setHearsMore(key, false));
     expect(calls("voice_claim").at(-1)).toEqual({ mode: "held", hears: "english" });
+    unmount();
+  });
+
+  it("hears a learner's DM as the language they learn, and stops when more than English is off", async () => {
+    setHearsMore(key, true);
+    setLearning(key, "pt-BR");
+    const { unmount } = renderHook(() => useVoice(false));
+    await act(async () => toggleTalk(key));
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: "open", hears: { learning: "pt-BR" } });
+    await act(async () => setLearning(key, null));
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: "open", hears: "multilingual" });
+    await act(async () => setLearning(key, "es"));
+    await act(async () => setHearsMore(key, false));
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: "open", hears: "english" });
+    expect(useSettings.getState().learning).toEqual({});
     unmount();
   });
 

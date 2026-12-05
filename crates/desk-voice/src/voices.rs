@@ -61,11 +61,75 @@ pub enum Hearing {
     /// Any of Parakeet v3's 25 European languages (English, Portuguese,
     /// Spanish, French…), told apart utterance by utterance.
     Multilingual,
+    /// Someone learning this language, who speaks it with an English accent
+    /// and asks questions in English: what they finish saying is heard by
+    /// OpenAI, told so, and [`Multilingual`](Self::Multilingual) where it
+    /// can't be (or while what's heard is only judged, over playback).
+    Learning(Language),
 }
 
 impl Hearing {
     pub fn is_english(&self) -> bool {
         *self == Hearing::English
+    }
+
+    /// What the models on this computer hear it as.
+    pub fn on_device(self) -> Hearing {
+        match self {
+            Hearing::Learning(_) => Hearing::Multilingual,
+            h => h,
+        }
+    }
+
+    /// The language being learnt, for one heard as a learner.
+    pub fn learning(self) -> Option<Language> {
+        match self {
+            Hearing::Learning(l) => Some(l),
+            _ => None,
+        }
+    }
+}
+
+/// A language someone can be learning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Language {
+    #[serde(rename = "pt-BR")]
+    BrazilianPortuguese,
+    #[serde(rename = "pt-PT")]
+    EuropeanPortuguese,
+    #[serde(rename = "es")]
+    Spanish,
+    #[serde(rename = "fr")]
+    French,
+    #[serde(rename = "it")]
+    Italian,
+    #[serde(rename = "de")]
+    German,
+    #[serde(rename = "nl")]
+    Dutch,
+    #[serde(rename = "ja")]
+    Japanese,
+    #[serde(rename = "zh")]
+    Mandarin,
+    #[serde(rename = "ko")]
+    Korean,
+}
+
+impl Language {
+    /// Its name in English, as a learner's prompt gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::BrazilianPortuguese => "Brazilian Portuguese",
+            Language::EuropeanPortuguese => "European Portuguese",
+            Language::Spanish => "Spanish",
+            Language::French => "French",
+            Language::Italian => "Italian",
+            Language::German => "German",
+            Language::Dutch => "Dutch",
+            Language::Japanese => "Japanese",
+            Language::Mandarin => "Mandarin Chinese",
+            Language::Korean => "Korean",
+        }
     }
 }
 
@@ -247,6 +311,33 @@ pub fn live_voice(member: &Member, engine: Provider) -> Option<&str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hearing_reads_as_the_app_writes_it() {
+        let read = |v| serde_json::from_value::<Hearing>(v).unwrap();
+        assert_eq!(read(json!("english")), Hearing::English);
+        assert_eq!(read(json!("multilingual")), Hearing::Multilingual);
+        assert_eq!(
+            read(json!({"learning": "pt-BR"})),
+            Hearing::Learning(Language::BrazilianPortuguese)
+        );
+        let member: Member =
+            serde_json::from_value(json!({"name": "Sarah", "hears": {"learning": "es"}})).unwrap();
+        assert_eq!(member.hears, Hearing::Learning(Language::Spanish));
+        assert_eq!(
+            serde_json::to_value(&member).unwrap(),
+            json!({"name": "Sarah", "hears": {"learning": "es"}})
+        );
+        assert_eq!(
+            serde_json::to_value(Member {
+                name: "Kat".into(),
+                voice: None,
+                hears: Hearing::English
+            })
+            .unwrap(),
+            json!({"name": "Kat"})
+        );
+    }
 
     #[test]
     fn voice_specs_read_and_write_as_the_app_spells_them() {

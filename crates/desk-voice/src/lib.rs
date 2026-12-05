@@ -12,6 +12,7 @@ pub mod decode;
 pub mod directions;
 pub mod hub;
 pub mod keywords;
+pub mod learner;
 pub mod lookup;
 pub mod models;
 pub mod realtime;
@@ -28,7 +29,7 @@ pub use conversation::ListenMode;
 pub use decode::Audio;
 pub use models::Models;
 pub use realtime::Realtime;
-pub use voices::{Hearing, Member, VoiceSpec};
+pub use voices::{Hearing, Language, Member, VoiceSpec};
 
 /// The ways of listening and speaking Desk can run. Settings name them as
 /// strings, so an engine a later Desk adds reads here as the default.

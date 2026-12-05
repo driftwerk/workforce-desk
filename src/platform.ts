@@ -3,6 +3,7 @@ import { listen as tauriListen, type EventCallback, type UnlistenFn } from "@tau
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl as openExternal } from "@tauri-apps/plugin-opener";
 import type { Attachment, HubAccount } from "./chat/types";
+import type { LearnLanguage } from "./voice/api";
 import type { BrainChoice } from "./crew/brain";
 import type { DeskGroup, Ungrouped } from "./groups/model";
 import type { HubConnection } from "./hub/client";
@@ -112,6 +113,7 @@ export interface Settings {
   /** Agents, by agent key, heard in more than English when talked to on
    *  this computer (Portuguese, Spanish, French…); older files have none. */
   multilingual?: string[];
+  learning?: Record<string, LearnLanguage>;
   /** "cascade" (on-device), "gpt-live" or "gemini-live". */
   voiceEngine: string;
   /** The microphone and speaker; older files have none (the system's). */

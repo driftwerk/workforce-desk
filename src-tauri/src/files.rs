@@ -114,6 +114,10 @@ pub struct Settings {
     /// are heard in English.
     #[serde(default)]
     pub multilingual: Vec<String>,
+    /// Agents, by agent key, talked to by someone learning a language (its
+    /// code, "pt-BR"): what's said to them is heard by OpenAI, told so.
+    #[serde(default)]
+    pub learning: std::collections::BTreeMap<String, String>,
     /// Which voice engine: "cascade" (on-device), "gpt-live" or
     /// "gemini-live". Kept as text so a newer Desk's choice survives.
     #[serde(default = "default_voice_engine")]
@@ -232,6 +236,7 @@ impl Default for Settings {
             written_replies: Vec::new(),
             thread_replies: Vec::new(),
             multilingual: Vec::new(),
+            learning: Default::default(),
             voice_engine: default_voice_engine(),
             audio: Default::default(),
             audio_at: None,
