@@ -24,10 +24,15 @@ export const enableVoice = (engine: string): Promise<void> => invoke("voice_enab
 
 export const disableVoice = (): Promise<void> => invoke("voice_disable");
 
-/** Someone to wake on, and the voice a live engine opens their session in. */
+/** What the on-device engine hears someone speaking to an agent in. */
+export type Hearing = "english" | "multilingual";
+
+/** Someone to wake on, the voice a live engine opens their session in, and
+ *  what they're heard in (English when absent). */
 export interface RosterMember {
   name: string;
   voice?: VoiceSpec;
+  hears?: "multilingual";
 }
 
 export const setVoiceRoster = (roster: RosterMember[]): Promise<void> => invoke("voice_set_roster", { roster });
@@ -38,8 +43,10 @@ export const pushToTalk = (pressed: boolean): Promise<void> => invoke("voice_pus
 export const speak = (text: string, voice?: VoiceSpec): Promise<void> => invoke("voice_speak", { text, voice });
 
 /** A DM takes the microphone: `"open"`, everything said is for it;
- *  `"held"`, only push-to-talk. `null` gives it back to voice by name. */
-export const claimVoice = (mode: "open" | "held" | null): Promise<void> => invoke("voice_claim", { mode });
+ *  `"held"`, only push-to-talk. `null` gives it back to voice by name.
+ *  `hears`: what the agent it's for is heard in. */
+export const claimVoice = (mode: "open" | "held" | null, hears: Hearing): Promise<void> =>
+  invoke("voice_claim", { mode, hears });
 
 export const stopSpeaking = (): Promise<void> => invoke("voice_stop_speaking");
 

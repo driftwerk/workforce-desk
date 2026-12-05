@@ -149,4 +149,8 @@ describe("voice routing", () => {
       { name: "allan" },
     ]);
   });
+
+  it("marks a name heard in more than English when any agent it wakes is", () => {
+    expect(voiceRoster(roster, {}, () => [], ["local/atlas-l"])).toEqual([{ name: "Atlas", hears: "multilingual" }, { name: "allan" }]);
+  });
 });

@@ -27,7 +27,7 @@ fn models() -> &'static Models {
         let models = Models::new(models::default_dir(&desk_core::Paths::new().unwrap()));
         let mut shown = -1;
         models
-            .ensure(&models::ALL, &AtomicBool::new(false), &mut |p| {
+            .ensure(&models::CASCADE, &AtomicBool::new(false), &mut |p| {
                 let pct = (p.fraction() * 100.0) as i32;
                 if pct / 10 != shown / 10 {
                     shown = pct;
@@ -474,7 +474,11 @@ fn a_short_real_phrase_stops_a_long_reply() {
 fn roster() -> Vec<Member> {
     names()
         .into_iter()
-        .map(|name| Member { name, voice: None })
+        .map(|name| Member {
+            name,
+            voice: None,
+            hears: Default::default(),
+        })
         .collect()
 }
 
@@ -569,4 +573,92 @@ fn kokoro_voices_sound_different() {
     );
     assert!(distance(&default, &bella) * 20.0 < distance(&heart, &adam));
     assert_eq!(heart.rate, 24_000);
+}
+
+/// 16 kHz mono 16-bit WAV samples.
+fn wav(path: &std::path::Path) -> Vec<f32> {
+    let bytes = std::fs::read(path).unwrap();
+    let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+    bytes[at..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+        .collect()
+}
+
+/// A DM held by an agent heard in more than English hears Portuguese as
+/// Portuguese, on Parakeet v3 (about 490 MB more, fetched on first run).
+/// Needs a 16 kHz Portuguese clip: `DESK_PT_CLIP=pt.wav cargo test -p
+/// desk-voice --test pipeline portuguese -- --ignored --nocapture`
+#[test]
+#[ignore = "needs the speech models and a Portuguese clip"]
+fn a_multilingual_dm_hears_portuguese() {
+    let clip = wav(std::path::Path::new(
+        &std::env::var("DESK_PT_CLIP").unwrap(),
+    ));
+    models()
+        .ensure(&[&models::ASR_MULTI], &AtomicBool::new(false), &mut |_| {})
+        .unwrap();
+    let mut audio = silence(0.5);
+    audio.extend(&clip);
+    audio.extend(silence(1.5));
+    let heard = |hearing| {
+        let mut l = listener();
+        l.set_mode(desk_voice::ListenMode::Open, Instant::now());
+        l.set_claim_hearing(hearing);
+        listen(&mut l, &audio)
+    };
+    let english = heard(desk_voice::Hearing::English);
+    let more = heard(desk_voice::Hearing::Multilingual);
+    eprintln!("English: {english:?}\nMultilingual: {more:?}");
+    let text = more
+        .iter()
+        .map(|u| u.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = words(&text);
+    for word in [
+        "como",
+        "se",
+        "diz",
+        "prazo",
+        "preciso",
+        "entregar",
+        "relatório",
+        "amanhã",
+    ] {
+        assert!(text.contains(word), "{word} isn't in {text:?}");
+    }
+}
+
+/// Woken by name, an agent heard in more than English hears Portuguese too,
+/// though v3 spells the name the Portuguese way ("Será").
+#[test]
+#[ignore = "needs the speech models and a Portuguese clip"]
+fn a_multilingual_agent_woken_by_name_hears_portuguese() {
+    let clip = wav(std::path::Path::new(
+        &std::env::var("DESK_PT_CLIP").unwrap(),
+    ));
+    models()
+        .ensure(&[&models::ASR_MULTI], &AtomicBool::new(false), &mut |_| {})
+        .unwrap();
+    let mut audio = silence(0.5);
+    audio.extend(&clip);
+    audio.extend(silence(1.5));
+    let mut l = Listener::new(models(), Timing::default(), Instant::now()).unwrap();
+    l.set_names(&["Sarah".to_string(), "Atlas".to_string()])
+        .unwrap();
+    l.set_hearings(std::collections::HashMap::from([(
+        "Sarah".to_string(),
+        desk_voice::Hearing::Multilingual,
+    )]));
+    let said = listen(&mut l, &audio);
+    eprintln!("{said:?}");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].agent.as_deref(), Some("Sarah"));
+    assert!(
+        words(&said[0].text).starts_with("como se diz prazo"),
+        "{said:?}"
+    );
 }

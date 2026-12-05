@@ -109,6 +109,9 @@ export interface Settings {
   /** Agents, by agent key, whose DM starts a thread on each new message you
    *  send there, the agent answering in it; older files have none. */
   threadReplies?: string[];
+  /** Agents, by agent key, heard in more than English when talked to on
+   *  this computer (Portuguese, Spanish, French…); older files have none. */
+  multilingual?: string[];
   /** "cascade" (on-device), "gpt-live" or "gemini-live". */
   voiceEngine: string;
   /** The microphone and speaker; older files have none (the system's). */

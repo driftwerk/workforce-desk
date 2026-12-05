@@ -100,7 +100,7 @@ impl Ears for FakeEars {
 
     fn reset_spotter(&self) {}
 
-    fn transcribe(&mut self, samples: &[f32]) -> String {
+    fn transcribe(&mut self, samples: &[f32], _hearing: crate::voices::Hearing) -> String {
         self.transcriptions.fetch_add(1, Ordering::SeqCst);
         let peak = samples.iter().fold(0.0f32, |p, s| p.max(s.abs()));
         if peak > PERSON_LEVEL / 2.0 {

@@ -4,6 +4,7 @@
 //! conversation; the speaker thread synthesises sentence by sentence so long
 //! answers start playing quickly, and stops the moment the user talks over it.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -17,12 +18,18 @@ use crate::decode::Audio;
 use crate::hub::CloudSpeech;
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Heard, Listener, LocalSpeech, sentences};
-use crate::voices::{Member, VoiceSpec};
+use crate::voices::{Hearing, Member, VoiceSpec};
 use crate::{AudioIn, Models, SharedAudioOut, StopReason, VoiceEngine, VoiceEvents, VoiceState};
 
 enum Input {
     Audio(Vec<f32>, u32),
     Names(Vec<String>),
+    /// What each roster name hears in.
+    Hearings(HashMap<String, Hearing>),
+    /// What the conversation holding the microphone hears in.
+    ClaimHearing(Hearing),
+    /// A model may have been fetched since: load what's wanted.
+    LoadHearings,
     Mode(ListenMode),
     PushToTalk(bool),
     Speak(Speech),
@@ -149,11 +156,23 @@ impl Cascade {
     pub fn set_mode(&self, mode: ListenMode) {
         self.send(Input::Mode(mode));
     }
+
+    /// What the conversation holding the microphone hears in.
+    pub fn set_claim_hearing(&self, hearing: Hearing) {
+        self.send(Input::ClaimHearing(hearing));
+    }
+
+    /// Loads whatever the hearings wanted that has been fetched since.
+    pub fn load_hearings(&self) {
+        self.send(Input::LoadHearings);
+    }
 }
 
 impl VoiceEngine for Cascade {
     fn set_roster(&self, roster: Vec<Member>) {
+        let hearings = roster.iter().map(|m| (m.name.clone(), m.hears)).collect();
         self.send(Input::Names(roster.into_iter().map(|m| m.name).collect()));
+        self.send(Input::Hearings(hearings));
     }
 
     fn push_to_talk(&self, pressed: bool) {
@@ -240,6 +259,9 @@ impl Worker {
                     tracing::warn!("voice: {e:#}");
                 }
             }
+            Input::Hearings(hearings) => self.listener.set_hearings(hearings),
+            Input::ClaimHearing(hearing) => self.listener.set_claim_hearing(hearing),
+            Input::LoadHearings => self.listener.load_hearings(),
             Input::Mode(mode) => self.listener.set_mode(mode, now),
             Input::PushToTalk(true) => {
                 if self.listener.start_push_to_talk(now) {

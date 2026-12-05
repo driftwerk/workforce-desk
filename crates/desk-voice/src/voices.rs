@@ -51,12 +51,33 @@ impl VoiceSpec {
     }
 }
 
-/// A roster entry: the name to wake on, and the agent's voice.
+/// What the on-device engine hears someone speaking to an agent in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Hearing {
+    /// English, on the small Parakeet model.
+    #[default]
+    English,
+    /// Any of Parakeet v3's 25 European languages (English, Portuguese,
+    /// Spanish, French…), told apart utterance by utterance.
+    Multilingual,
+}
+
+impl Hearing {
+    pub fn is_english(&self) -> bool {
+        *self == Hearing::English
+    }
+}
+
+/// A roster entry: the name to wake on, the agent's voice, and what they
+/// hear in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<VoiceSpec>,
+    #[serde(default, skip_serializing_if = "Hearing::is_english")]
+    pub hears: Hearing,
 }
 
 /// One voice to choose from.
