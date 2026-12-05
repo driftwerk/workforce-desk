@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use percent_encoding::percent_decode_str;
 use reqwest::Url;
@@ -30,8 +30,10 @@ const RANGE_CHUNK: u64 = 2 * 1024 * 1024;
 /// copies played least lately go first.
 pub const MEDIA_CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
-/// How long a file whose copy broke off waits before it is copied again.
-const COPY_RETRY_AFTER: Duration = Duration::from_secs(300);
+/// How long a copy may go without a byte coming before it is given up.
+/// Only a stall ends it: a long file on a slow link takes as long as it
+/// takes (the hub's client times each read, never the whole download).
+const COPY_IDLE: Duration = Duration::from_secs(30);
 
 /// In a copy's folder: its bytes, what they are (their Content-Type), and
 /// the bytes while they are still coming.
@@ -339,18 +341,21 @@ fn wanted(range: Option<&str>, total: u64) -> Wanted {
 /// Desk's copies of the audio and video it plays, under `root`: a folder
 /// per file, `<hub>/<agent>/<artifact>`, holding its bytes and what they
 /// are. A file is copied by one download at a time, and one whose copy
-/// broke off waits a while before it is tried again. Past `limit` bytes the
-/// copies played least lately are removed.
+/// broke off isn't tried again while Desk runs: it plays from the hub, as
+/// before, rather than a fresh download competing with it. Past `limit`
+/// bytes the copies played least lately are removed.
 pub struct MediaCache {
     root: PathBuf,
     limit: u64,
+    /// How long a copy may go without a byte coming.
+    idle: Duration,
     copying: Mutex<HashMap<FileRef, Copying>>,
 }
 
 /// Where a file's copy stands.
 enum Copying {
     Now,
-    BrokeOff(Instant),
+    BrokeOff,
 }
 
 /// A whole copy of a file: where it is, its length, and what it is.
@@ -365,6 +370,7 @@ impl MediaCache {
         Self {
             root,
             limit,
+            idle: COPY_IDLE,
             copying: Mutex::new(HashMap::new()),
         }
     }
@@ -378,17 +384,14 @@ impl MediaCache {
     }
 
     /// Whether the caller is to copy `file`: not while it is being copied,
-    /// nor soon after its copy broke off.
+    /// nor ever again once its copy broke off.
     fn begin(&self, file: &FileRef) -> bool {
         let mut copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
-        match copying.get(file) {
-            Some(Copying::Now) => false,
-            Some(Copying::BrokeOff(at)) if at.elapsed() < COPY_RETRY_AFTER => false,
-            _ => {
-                copying.insert(file.clone(), Copying::Now);
-                true
-            }
+        if copying.contains_key(file) {
+            return false;
         }
+        copying.insert(file.clone(), Copying::Now);
+        true
     }
 
     /// `file`'s copy is over, whole or broken off.
@@ -397,7 +400,7 @@ impl MediaCache {
         if whole {
             copying.remove(file);
         } else {
-            copying.insert(file.clone(), Copying::BrokeOff(Instant::now()));
+            copying.insert(file.clone(), Copying::BrokeOff);
         }
     }
 
@@ -426,7 +429,8 @@ impl MediaCache {
     }
 
     /// Writes the hub's whole answer as `file`'s copy, through a partial
-    /// file renamed only once every byte the hub said it would send came.
+    /// file renamed only once every byte the hub said it would send came;
+    /// given up when no byte comes for the cache's `idle`.
     async fn store(&self, file: &FileRef, mut response: reqwest::Response) -> Result<(), String> {
         if response.status() != reqwest::StatusCode::OK {
             return Err(format!("the workspace answered {}", response.status()));
@@ -447,11 +451,13 @@ impl MediaCache {
             tokio::fs::create_dir_all(&dir).await?;
             let mut out = tokio::fs::File::create(&partial).await?;
             let mut len = 0u64;
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|e| std::io::Error::other(e.without_url()))?
-            {
+            loop {
+                let next = tokio::time::timeout(self.idle, response.chunk())
+                    .await
+                    .map_err(|_| std::io::Error::other("the download stalled"))?;
+                let Some(chunk) = next.map_err(|e| std::io::Error::other(e.without_url()))? else {
+                    break;
+                };
                 len += chunk.len() as u64;
                 if len > self.limit {
                     return Err(std::io::Error::other("it is larger than the cache"));
@@ -1065,7 +1071,8 @@ mod tests {
         cache.end(&a, true);
         assert!(cache.begin(&a), "a copy since removed is copied again");
         cache.end(&b, false);
-        assert!(!cache.begin(&b), "a copy that broke off rests a while");
+        assert!(!cache.begin(&b), "a copy that broke off isn't tried again");
+        assert!(!cache.begin(&b), "nor later in the run");
         assert_eq!(cache.being_copied(), HashSet::from([cache.dir(&a)]));
     }
 
@@ -1147,6 +1154,70 @@ mod tests {
         let copy = cache.held(&f).await.unwrap();
         assert_eq!(std::fs::read(&copy.path).unwrap(), b"frames");
         assert_eq!(copy.content_type, "video/mp4");
+    }
+
+    /// A hub on this computer that answers with `chunks` bytes of a
+    /// `total`-byte file, `every` apart, then holds the connection open
+    /// without sending more.
+    async fn trickling_hub(total: usize, chunks: usize, every: Duration) -> String {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: video/mp4\r\ncontent-length: {total}\r\n\r\n"
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            for _ in 0..chunks {
+                tokio::time::sleep(every).await;
+                if socket.write_all(&[b'x'; 10]).await.is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        format!("http://{addr}/")
+    }
+
+    #[tokio::test]
+    async fn a_slow_copy_carries_on_for_as_long_as_bytes_keep_coming() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache = MediaCache::new(root.path().to_path_buf(), MEDIA_CACHE_LIMIT);
+        cache.idle = Duration::from_millis(400);
+        // Each read timed as the hub's clients time them: the whole takes
+        // three times longer than either timeout.
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .read_timeout(Duration::from_millis(400))
+            .build()
+            .unwrap();
+        let url = trickling_hub(120, 12, Duration::from_millis(100)).await;
+        let started = std::time::Instant::now();
+        let response = client.get(url).send().await.unwrap();
+        cache.store(&file("art_slow"), response).await.unwrap();
+        assert!(started.elapsed() > Duration::from_millis(1000));
+        assert_eq!(cache.held(&file("art_slow")).await.unwrap().len, 120);
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_stalls_is_given_up() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let root = tempfile::tempdir().unwrap();
+        let mut cache = MediaCache::new(root.path().to_path_buf(), MEDIA_CACHE_LIMIT);
+        cache.idle = Duration::from_millis(300);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = trickling_hub(1000, 2, Duration::from_millis(10)).await;
+        let started = std::time::Instant::now();
+        let response = client.get(url).send().await.unwrap();
+        let stalled = cache.store(&file("art_stall"), response).await;
+        assert_eq!(stalled.unwrap_err(), "the download stalled");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(cache.held(&file("art_stall")).await.is_none());
+        assert!(!cache.dir(&file("art_stall")).join(COPY_PARTIAL).exists());
     }
 
     #[test]
