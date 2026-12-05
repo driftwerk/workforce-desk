@@ -48,3 +48,16 @@ describe("speakWith", () => {
     await expect(speakWith(fakeSynth([], "synthesis-failed").synth)("oi", "pt-BR")).rejects.toThrow("synthesis-failed");
   });
 });
+
+describe("exerciseAnswered", async () => {
+  const { exerciseAnswered } = await import("./Rooms");
+  const said = (role: "user" | "assistant", content: string) => ({ id: content, role, content, status: "complete" }) as never;
+  const quiz = said("assistant", 'Vamos lá!\n\n```wf-learn\n{"kind":"quiz"}\n```');
+
+  it("locks an exercise once you've written after it, and nothing else", () => {
+    expect(exerciseAnswered(quiz, 0, 1)).toBe(true);
+    expect(exerciseAnswered(quiz, 1, 0)).toBe(false);
+    expect(exerciseAnswered(said("assistant", '```wf-form\n{"fields":[]}\n```'), 0, 1)).toBe(false);
+    expect(exerciseAnswered(said("user", "```wf-learn"), 0, 1)).toBe(false);
+  });
+});
