@@ -93,6 +93,9 @@ pub struct Voice {
     fetching: AtomicBool,
     /// When fetching it last failed: it isn't tried again for a while.
     fetch_failed: Mutex<Option<std::time::Instant>>,
+    /// The app is recording something said for itself (`voice_listen_start`):
+    /// the cascade has the microphone, and nothing heard reaches an agent.
+    capturing: AtomicBool,
     /// Whether nothing at all is wanted; a download or start in flight
     /// checks it.
     idle: Arc<AtomicBool>,
@@ -120,6 +123,7 @@ impl Voice {
             claim_hearing: Mutex::new(Hearing::English),
             fetching: AtomicBool::new(false),
             fetch_failed: Mutex::new(None),
+            capturing: AtomicBool::new(false),
             idle: Arc::new(AtomicBool::new(true)),
             held: AtomicBool::new(false),
             enabling: AtomicBool::new(false),
@@ -147,6 +151,7 @@ impl Voice {
     fn desired(&self) -> Option<(EngineKind, ListenMode)> {
         desired(
             *lock(&self.claim),
+            self.capturing.load(Ordering::SeqCst),
             !self.off.load(Ordering::SeqCst),
             self.wanted(),
         )
@@ -176,14 +181,18 @@ impl Voice {
 }
 
 /// What has the microphone, from who claims it: a conversation's claim beats
-/// voice by name, which runs only while it's on.
+/// voice by name, which runs only while it's on. A recording for the app
+/// needs the cascade, which hears nothing else meanwhile; the conversation's
+/// way of listening is kept for after it.
 fn desired(
     claim: Option<ListenMode>,
+    capturing: bool,
     by_name: bool,
     engine: EngineKind,
 ) -> Option<(EngineKind, ListenMode)> {
     match claim {
         Some(mode) => Some((EngineKind::Cascade, mode)),
+        None if capturing => Some((EngineKind::Cascade, ListenMode::Held)),
         None if by_name => Some((engine, ListenMode::Names)),
         None => None,
     }
@@ -501,11 +510,7 @@ fn fetch_hearing(app: &AppHandle, voice: &Voice) {
         };
         let before = lock(&events.state).clone();
         let fetched = tauri::async_runtime::spawn_blocking(move || {
-            let fetched = models.ensure(
-                &[&ASR_MULTI],
-                &AtomicBool::new(false),
-                &mut downloading(&events),
-            );
+            let fetched = fetch_multilingual(&models, &events);
             if let Err(e) = &fetched {
                 events.error(&format!(
                     "Desk couldn't fetch the speech model for other languages, so it's \
@@ -757,6 +762,113 @@ pub async fn voice_audio_test() -> CommandResult<()> {
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Fetches the multilingual speech model if it's missing, one fetch at a
+/// time, reporting progress.
+fn fetch_multilingual(models: &Models, events: &Events) -> eyre::Result<()> {
+    static FETCH: Mutex<()> = Mutex::new(());
+    let _one = lock(&FETCH);
+    if models.installed(&ASR_MULTI) {
+        return Ok(());
+    }
+    models.ensure(
+        &[&ASR_MULTI],
+        &AtomicBool::new(false),
+        &mut downloading(events),
+    )
+}
+
+/// Starts recording what's said for the app itself (an exercise's "say it
+/// aloud"), heard as `hears` (more than English when absent), until
+/// `voice_listen_stop`. It takes the microphone from whatever has it,
+/// stopping anything being said; nothing heard reaches an agent. The first
+/// time, it waits for the multilingual model to be fetched.
+#[tauri::command]
+pub async fn voice_listen_start(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+    hears: Option<Hearing>,
+) -> CommandResult<()> {
+    if desk_voice::audio::mic_access() == desk_voice::audio::MicAccess::Denied {
+        return Err(desk_voice::audio::MIC_NOT_ALLOWED.into());
+    }
+    if voice.capturing.swap(true, Ordering::SeqCst) {
+        return Err("Desk is already listening for that.".into());
+    }
+    let hearing = hears.unwrap_or(Hearing::Multilingual);
+    let started = async {
+        if hearing == Hearing::Multilingual && !voice.models.installed(&ASR_MULTI) {
+            let events = Events {
+                app: app.clone(),
+                state: voice.state.clone(),
+            };
+            let models = voice.models.clone();
+            tauri::async_runtime::spawn_blocking(move || fetch_multilingual(&models, &events))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| {
+                    format!("Desk couldn't fetch the speech model for other languages: {e:#}")
+                })?;
+        }
+        reconcile(app.clone(), &voice).await?;
+        let mut started = false;
+        voice.with_cascade(|c| {
+            c.start_capture(hearing);
+            started = true;
+        });
+        if started {
+            Ok(())
+        } else {
+            Err("Desk's voice didn't start, so nothing can be heard.".to_string())
+        }
+    }
+    .await;
+    if started.is_err() {
+        voice.capturing.store(false, Ordering::SeqCst);
+        let _ = reconcile(app, &voice).await;
+    }
+    started
+}
+
+/// Stops recording for the app: what was said, or `null` when nothing was.
+/// The microphone goes back to whatever had it.
+#[tauri::command]
+pub async fn voice_listen_stop(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+) -> CommandResult<Option<String>> {
+    end_capture(app, &voice, true).await
+}
+
+/// Stops recording for the app, dropping what was said.
+#[tauri::command]
+pub async fn voice_listen_cancel(app: AppHandle, voice: State<'_, Voice>) -> CommandResult<()> {
+    end_capture(app, &voice, false).await.map(|_| ())
+}
+
+async fn end_capture(app: AppHandle, voice: &Voice, keep: bool) -> CommandResult<Option<String>> {
+    if !voice.capturing.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let reply = lock(&voice.engine)
+        .as_ref()
+        .and_then(Running::cascade)
+        .map(|c| c.finish_capture(keep));
+    let text = match reply {
+        Some(rx) => tauri::async_runtime::spawn_blocking(move || {
+            rx.recv_timeout(CAPTURE_TRANSCRIBING).ok().flatten()
+        })
+        .await
+        .map_err(|e| e.to_string())?,
+        None => None,
+    };
+    voice.capturing.store(false, Ordering::SeqCst);
+    reconcile(app, voice).await?;
+    Ok(text)
+}
+
+/// The longest a recording's transcription is waited for.
+const CAPTURE_TRANSCRIBING: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// How long after a failed fetch of the multilingual model it's tried again.
 const FETCH_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -775,12 +887,26 @@ mod tests {
             EngineKind::GeminiLive,
         ] {
             for by_name in [true, false] {
-                for mode in [ListenMode::Open, ListenMode::Held] {
-                    assert_eq!(
-                        desired(Some(mode), by_name, engine),
-                        Some((EngineKind::Cascade, mode))
-                    );
+                for capturing in [true, false] {
+                    for mode in [ListenMode::Open, ListenMode::Held] {
+                        assert_eq!(
+                            desired(Some(mode), capturing, by_name, engine),
+                            Some((EngineKind::Cascade, mode))
+                        );
+                    }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_recording_for_the_app_runs_the_cascade_whatever_else_is_on() {
+        for engine in [EngineKind::Cascade, EngineKind::GptLive] {
+            for by_name in [true, false] {
+                assert_eq!(
+                    desired(None, true, by_name, engine),
+                    Some((EngineKind::Cascade, ListenMode::Held))
+                );
             }
         }
     }
@@ -788,9 +914,9 @@ mod tests {
     #[test]
     fn voice_by_name_has_it_otherwise_while_on() {
         assert_eq!(
-            desired(None, true, EngineKind::GptLive),
+            desired(None, false, true, EngineKind::GptLive),
             Some((EngineKind::GptLive, ListenMode::Names))
         );
-        assert_eq!(desired(None, false, EngineKind::GptLive), None);
+        assert_eq!(desired(None, false, false, EngineKind::GptLive), None);
     }
 }
