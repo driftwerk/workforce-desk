@@ -17,7 +17,7 @@ A finished exercise goes back once, through the host's `submitForm`, as the pers
 | `speak(text, lang)` | The agent's own voice (else Desk's default) through `voice_try`, so Talk mode's echo handling knows it's Desk talking. Never the page's own speech, which an open mic would hear as the person. Kokoro speaks English only, so it's refused. | No "Hear it", and dictation can't be set |
 | `mediaUrl(id)` | The conversation's file through `deskfile://` | The video says it can't play here |
 | `fetchFile(id)` | The file through the paired hub, at most 2 MB (subtitles) | The video plays without subtitles |
-| `listen(lang)` | Not yet: waits on a one-shot transcription command from the voice work | Speaking says to use a voice chat; an open question is typed |
+| `listen(lang)`, `stopListening()` | `voice_listen_start` / `voice_listen_stop` from the voice work (multilingual hearing): it takes the mic from a talk, records until Stop, and nothing heard reaches the agent. Plain text only, so a score is a word match, and a generous one. | Speaking says to use a voice chat; an open question is typed |
 
 ## Video
 

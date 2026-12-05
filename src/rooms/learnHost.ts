@@ -5,7 +5,7 @@
 import type { RichHost } from "@workforce/rich";
 import type { Agent, HubAccount } from "../chat/types";
 import { pairedHub } from "../hub/net";
-import { fileUrl } from "../platform";
+import { fileUrl, invoke } from "../platform";
 import { useSettings } from "../settings/store";
 import { tryVoice } from "../voice/api";
 import { voiceFor } from "../voice/route";
@@ -29,9 +29,39 @@ export const speakAs =
     if (problem) throw new Error(problem);
   };
 
+/** Ends the recording `listen` started; null while none is. */
+let stopHeard: (() => void) | null = null;
+/** Lets go of a recording left running, as if nothing was said. */
+let dropHeard: (() => void) | null = null;
+
+/** Hears the person once, for the exercise itself (`voice_listen_start`, from
+ *  the voice work): it takes the microphone from a talk, and nothing heard
+ *  reaches the agent. Resolves with what was said once `stopListening` ends
+ *  it, null when nothing was; rejects, worded for the person, when the
+ *  microphone isn't allowed. One recording at a time: a new one drops one
+ *  left running (an exercise scrolled away from, say), which hears nothing. */
+export const listen = async (call: typeof invoke = invoke): Promise<{ text: string } | null> => {
+  if (stopHeard) {
+    dropHeard?.();
+    stopHeard = dropHeard = null;
+    await call("voice_listen_cancel").catch(() => undefined);
+  }
+  await call("voice_listen_start", { hears: "multilingual" });
+  return new Promise((resolve, reject) => {
+    dropHeard = () => resolve(null);
+    stopHeard = () => {
+      stopHeard = dropHeard = null;
+      call<string | null>("voice_listen_stop").then((text) => resolve(text?.trim() ? { text } : null), reject);
+    };
+  });
+};
+
+/** Ends what `listen` is hearing. */
+export const stopListening = (): void => stopHeard?.();
+
 /** The learning members of a conversation's rich host, once its hub is
  *  known: words said in its agent's voice, and its own files. */
-export function learnHost(hub: HubAccount | undefined, agent: string | undefined): Pick<RichHost, "speak" | "mediaUrl" | "fetchFile"> {
+export function learnHost(hub: HubAccount | undefined, agent: string | undefined): Pick<RichHost, "speak" | "listen" | "stopListening" | "mediaUrl" | "fetchFile"> {
   const files: Pick<RichHost, "mediaUrl" | "fetchFile"> =
     hub && agent
       ? {
@@ -47,5 +77,5 @@ export function learnHost(hub: HubAccount | undefined, agent: string | undefined
           },
         }
       : {};
-  return hub && agent ? { speak: speakAs(`${hub.id}/${agent}`), ...files } : files;
+  return hub && agent ? { speak: speakAs(`${hub.id}/${agent}`), listen: () => listen(), stopListening, ...files } : files;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { useSettings } from "../settings/store";
-import { speakAs } from "./learnHost";
+import { listen, speakAs, stopListening } from "./learnHost";
 
 describe("speakAs", () => {
   const fish = { provider: "fish_audio", voice: "pt-br-1" };
@@ -38,5 +38,35 @@ describe("exerciseAnswered", async () => {
     expect(exerciseAnswered(quiz, 1, 0)).toBe(false);
     expect(exerciseAnswered(said("assistant", '```wf-form\n{"fields":[]}\n```'), 0, 1)).toBe(false);
     expect(exerciseAnswered(said("user", "```wf-learn"), 0, 1)).toBe(false);
+  });
+});
+
+describe("listen", () => {
+  it("records until stopped, and gives back what was said", async () => {
+    const call = vi.fn(async (cmd: string) => (cmd === "voice_listen_stop" ? "Não tenho pão" : undefined)) as never;
+    const heard = listen(call);
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("voice_listen_start", { hears: "multilingual" }));
+    stopListening();
+    await expect(heard).resolves.toEqual({ text: "Não tenho pão" });
+  });
+
+  it("drops a recording left running when another starts", async () => {
+    const call = vi.fn(async (cmd: string) => (cmd === "voice_listen_stop" ? "oi" : undefined)) as never;
+    const left = listen(call);
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    const next = listen(call);
+    await expect(left).resolves.toBeNull();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("voice_listen_cancel"));
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(3));
+    stopListening();
+    await expect(next).resolves.toEqual({ text: "oi" });
+  });
+
+  it("takes a blank recording as nothing said", async () => {
+    const call = vi.fn(async (cmd: string) => (cmd === "voice_listen_stop" ? null : undefined)) as never;
+    const heard = listen(call);
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    stopListening();
+    await expect(heard).resolves.toBeNull();
   });
 });
