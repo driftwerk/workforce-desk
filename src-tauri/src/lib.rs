@@ -1296,7 +1296,12 @@ pub fn run() {
             );
             app.manage(Arc::clone(&fleet));
             std::thread::spawn(move || fleet.load());
-            app.manage(attachments::Files::new(Arc::clone(&paired)));
+            app.manage(attachments::Files::new(
+                Arc::clone(&paired),
+                app.path().app_cache_dir().ok().map(|dir| {
+                    attachments::MediaCache::new(dir.join("media"), attachments::MEDIA_CACHE_LIMIT)
+                }),
+            ));
             app.manage(broker::Broker::new(backend.clone(), Arc::clone(&sockets)));
             app.manage(hub_io::HubIo::new(paired, Arc::clone(&sockets)));
             app.manage(pair_gate::PairGate::new(

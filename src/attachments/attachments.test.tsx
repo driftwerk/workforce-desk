@@ -190,6 +190,28 @@ describe("a message's files", () => {
     expect(screen.getByText("Video · 0:48 · 412 KB")).toBeTruthy();
   });
 
+  it("shows a video's still until it plays, and says plainly when it won't play here", async () => {
+    const { container } = render(
+      <Attachments
+        files={[
+          file("demo.mp4", "video/mp4", { thumbnail_url: "/api/agents/allan/attachments/art_still" }),
+          file("raw.mov", "video/quicktime"),
+        ]}
+        home={{ hub: "dw", agent: "allan" }}
+      />,
+    );
+    const [demo, raw] = container.querySelectorAll("video");
+    expect(demo!.getAttribute("poster")).toBe("deskfile://localhost/dw/allan/art_still");
+    expect(demo!.getAttribute("preload")).toBe("metadata");
+    expect(raw!.getAttribute("poster")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.error(raw!);
+    expect(screen.getByRole("alert").textContent).toBe("This video won’t play here. Open it in its app instead.");
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Open" })[1]!));
+    expect(opened).toEqual([[hub, "allan", "art_raw.mov", "raw.mov"]]);
+  });
+
   it("shows any other file as a card, from the hub and agent a room message's file names", async () => {
     render(<Attachments files={[file("ticket-numbers.xlsx", "application/octet-stream", { hub: "dw", agent: "atlas" })]} />);
     expect(screen.getByText("XLSX")).toBeTruthy();
