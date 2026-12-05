@@ -25,6 +25,8 @@ use crate::{Utterance, VoiceState};
 
 const VAD_WINDOW: usize = 512;
 const MAX_SPEECH_SECONDS: f32 = 20.0;
+/// The most a recording for the app keeps, in samples: a minute.
+const MAX_CAPTURE: usize = SPEECH_RATE as usize * 60;
 /// Silero marks speech a little late; soft onsets ("Scout") need this much
 /// of what came before the segment to be transcribed whole.
 const PRE_ROLL: u64 = SPEECH_RATE as u64 * 2 / 5;
@@ -521,6 +523,9 @@ pub struct Listener {
     /// What was last heard in: kept while nobody in particular is spoken to,
     /// so an agent's own voice over playback is judged in their language.
     hearing: Hearing,
+    /// A recording for the app itself (an exercise's "say it aloud"), and
+    /// what it's heard in: it comes back as text, never to an agent.
+    capture: Option<(Vec<f32>, Hearing)>,
 }
 
 impl Listener {
@@ -551,6 +556,7 @@ impl Listener {
             hearings: HashMap::new(),
             claim_hearing: Hearing::English,
             hearing: Hearing::English,
+            capture: None,
         }
     }
 
@@ -574,7 +580,9 @@ impl Listener {
     /// the first thing said; again once a model has been fetched.
     pub fn load_hearings(&mut self) {
         let multi = Hearing::Multilingual;
-        let wanted = self.claim_hearing == multi || self.hearings.values().any(|h| *h == multi);
+        let wanted = self.claim_hearing == multi
+            || self.hearings.values().any(|h| *h == multi)
+            || self.capture.as_ref().is_some_and(|(_, h)| *h == multi);
         self.ears.want_multilingual(wanted);
     }
 
@@ -648,6 +656,11 @@ impl Listener {
     /// 16 kHz mono microphone audio, in any chunk size.
     pub fn feed(&mut self, samples: &[f32], now: Instant, out: &mut dyn FnMut(Heard)) {
         self.clock += samples.len() as u64;
+        if let Some((held, _)) = &mut self.capture {
+            let room = MAX_CAPTURE.saturating_sub(held.len());
+            held.extend_from_slice(&samples[..samples.len().min(room)]);
+            return;
+        }
         if let Some(held) = &mut self.push_to_talk {
             held.extend_from_slice(samples);
             return;
@@ -852,6 +865,40 @@ impl Listener {
             Some(u) => out(Heard::Utterance(u)),
             None => out(Heard::Nothing),
         }
+    }
+
+    /// Starts recording for the app, heard as `hearing`: what's said until
+    /// [`finish_capture`](Self::finish_capture) goes nowhere else. True when
+    /// it cut off something being said, which should stop.
+    pub fn start_capture(&mut self, hearing: Hearing, now: Instant) -> bool {
+        if self.capture.is_some() {
+            return false;
+        }
+        tracing::info!(?hearing, "voice: recording for the app");
+        self.capture = Some((Vec::new(), hearing));
+        self.load_hearings();
+        self.named_at = None;
+        self.conversation.speech_started(now);
+        let interrupted = self.conversation.interrupted();
+        if interrupted {
+            self.said.over(self.heard_until());
+        }
+        interrupted
+    }
+
+    /// Ends the recording: what was said, if `keep` and anything was, else
+    /// `None`.
+    pub fn finish_capture(&mut self, keep: bool, now: Instant) -> Option<String> {
+        let (held, hearing) = self.capture.take()?;
+        self.conversation.speech_ended(now);
+        self.ears.reset();
+        let text = (keep && held.len() >= SPEECH_RATE as usize / 4).then(|| {
+            let text = self.ears.transcribe(&held, hearing);
+            tracing::info!(text, "voice: transcribed for the app");
+            text
+        });
+        self.load_hearings();
+        text.filter(|t| !t.trim().is_empty())
     }
 
     /// Something is about to be said.
@@ -1192,6 +1239,53 @@ mod tests {
         ]));
         hear(&mut listener, &told, named("Kat"));
         assert_eq!(told.lock().unwrap().heard_in, [Hearing::English]);
+    }
+
+    #[test]
+    fn a_recording_for_the_app_comes_back_as_text_and_reaches_nobody() {
+        let (mut listener, told) = told_listener("Eu preciso entregar o relatório.");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        assert!(!listener.start_capture(Hearing::Multilingual, Instant::now()));
+        assert_eq!(told.lock().unwrap().multilingual, Some(true));
+        let heard = hear(
+            &mut listener,
+            &told,
+            std::iter::repeat_n(vec![Sound::SpeechStarted], 20).collect(),
+        );
+        assert!(heard.is_empty(), "{heard:?}");
+        assert_eq!(
+            listener.finish_capture(true, Instant::now()).as_deref(),
+            Some("Eu preciso entregar o relatório.")
+        );
+        let told = told.lock().unwrap();
+        assert_eq!(told.heard_in, [Hearing::Multilingual]);
+        assert_eq!(told.multilingual, Some(false));
+    }
+
+    #[test]
+    fn a_recording_cancelled_or_too_short_is_nothing() {
+        let (mut listener, told) = told_listener("oi");
+        listener.start_capture(Hearing::English, Instant::now());
+        hear(
+            &mut listener,
+            &told,
+            std::iter::repeat_n(vec![], 20).collect(),
+        );
+        assert_eq!(listener.finish_capture(false, Instant::now()), None);
+        listener.start_capture(Hearing::English, Instant::now());
+        hear(&mut listener, &told, vec![vec![]]);
+        assert_eq!(listener.finish_capture(true, Instant::now()), None);
+        assert_eq!(listener.finish_capture(true, Instant::now()), None);
+        assert!(told.lock().unwrap().heard_in.is_empty());
+    }
+
+    #[test]
+    fn a_recording_started_over_a_reply_stops_it() {
+        let (mut listener, _told) = told_listener("");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.speaking();
+        assert!(listener.start_capture(Hearing::Multilingual, Instant::now()));
+        assert!(!listener.start_capture(Hearing::Multilingual, Instant::now()));
     }
 
     #[test]

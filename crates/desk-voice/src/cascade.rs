@@ -30,6 +30,13 @@ enum Input {
     ClaimHearing(Hearing),
     /// A model may have been fetched since: load what's wanted.
     LoadHearings,
+    /// Record for the app, heard as this.
+    CaptureStart(Hearing),
+    /// Stop recording; what was said goes back if kept.
+    CaptureEnd {
+        keep: bool,
+        reply: Sender<Option<String>>,
+    },
     Mode(ListenMode),
     PushToTalk(bool),
     Speak(Speech),
@@ -166,6 +173,21 @@ impl Cascade {
     pub fn load_hearings(&self) {
         self.send(Input::LoadHearings);
     }
+
+    /// Records what's said for the app, heard as `hearing`, until
+    /// [`finish_capture`](Self::finish_capture): none of it reaches an agent.
+    /// Whatever is being said stops.
+    pub fn start_capture(&self, hearing: Hearing) {
+        self.send(Input::CaptureStart(hearing));
+    }
+
+    /// Ends the recording. What was said comes back on the receiver if
+    /// `keep` and anything was; `None` otherwise.
+    pub fn finish_capture(&self, keep: bool) -> Receiver<Option<String>> {
+        let (reply, rx) = channel();
+        self.send(Input::CaptureEnd { keep, reply });
+        rx
+    }
 }
 
 impl VoiceEngine for Cascade {
@@ -262,6 +284,17 @@ impl Worker {
             Input::Hearings(hearings) => self.listener.set_hearings(hearings),
             Input::ClaimHearing(hearing) => self.listener.set_claim_hearing(hearing),
             Input::LoadHearings => self.listener.load_hearings(),
+            Input::CaptureStart(hearing) => {
+                if self.listener.start_capture(hearing, now) {
+                    self.silence(StopReason::PushToTalk);
+                }
+            }
+            Input::CaptureEnd { keep, reply } => {
+                if keep {
+                    set_state(&self.state, &*self.events, VoiceState::Transcribing);
+                }
+                let _ = reply.send(self.listener.finish_capture(keep, now));
+            }
             Input::Mode(mode) => self.listener.set_mode(mode, now),
             Input::PushToTalk(true) => {
                 if self.listener.start_push_to_talk(now) {
