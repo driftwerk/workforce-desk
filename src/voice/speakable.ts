@@ -2,12 +2,30 @@
 export const ERROR_IN_CHAT = "The error is in the chat.";
 
 /** What only works on screen: left there, and said so. */
-type Skipped = "code" | "table" | "list";
+type Skipped = "code" | "table" | "list" | "exercise" | "form" | "chart" | "map" | "diagram" | "picture";
 
 const SKIPPED_NOTICE: Record<Skipped, string> = {
   code: "The code is in the chat.",
   table: "The table is in the chat.",
   list: "The full list is in the chat.",
+  exercise: "The exercise is in the chat.",
+  form: "The form is in the chat.",
+  chart: "The chart is in the chat.",
+  map: "The map is in the chat.",
+  diagram: "The diagram is in the chat.",
+  picture: "The picture is in the chat.",
+};
+
+/** What a rich block (a fence tagged `wf-…`) shows, by its tag; any other
+ *  fence is code. */
+const BLOCKS: Record<string, Skipped> = {
+  "wf-learn": "exercise",
+  "wf-form": "form",
+  "wf-chart": "chart",
+  "wf-table": "table",
+  "wf-map": "map",
+  "wf-diagram": "diagram",
+  "wf-image": "picture",
 };
 const SEVERAL_NOTICE = "The rest is in the chat.";
 
@@ -61,8 +79,8 @@ const withoutLongLists = (text: string): { text: string; found: boolean } => {
 export const speakable = (markdown: string): string => {
   const skipped = new Set<Skipped>();
   let text = markdown.replace(/\r\n?/g, "\n");
-  text = text.replace(/^(```|~~~)[^\n]*\n[\s\S]*?(^\1[^\n]*$|(?![\s\S]))/gm, () => {
-    skipped.add("code");
+  text = text.replace(/^(```|~~~)([^\n]*)\n[\s\S]*?(^\1[^\n]*$|(?![\s\S]))/gm, (_, _fence: string, info: string) => {
+    skipped.add(BLOCKS[info.trim().split(/\s+/)[0]!.toLowerCase()] ?? "code");
     return "\n";
   });
   text = text.replace(/^\s*\|.*\|\s*$/gm, () => {
