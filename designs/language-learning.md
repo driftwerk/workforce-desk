@@ -14,7 +14,7 @@ A finished exercise goes back once, through the host's `submitForm`, as the pers
 
 | Member | Desk's | Without it |
 | --- | --- | --- |
-| `speak(text, lang)` | The system's voice for the language (Web Speech), slowed a little | No "Hear it", and dictation can't be set |
+| `speak(text, lang)` | The agent's own voice (else Desk's default) through `voice_try`, so Talk mode's echo handling knows it's Desk talking. Never the page's own speech, which an open mic would hear as the person. Kokoro speaks English only, so it's refused. | No "Hear it", and dictation can't be set |
 | `mediaUrl(id)` | The conversation's file through `deskfile://` | The video says it can't play here |
 | `fetchFile(id)` | The file through the paired hub, at most 2 MB (subtitles) | The video plays without subtitles |
 | `listen(lang)` | Not yet: waits on a one-shot transcription command from the voice work | Speaking says to use a voice chat; an open question is typed |

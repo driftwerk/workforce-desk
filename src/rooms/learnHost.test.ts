@@ -1,51 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
-import { speakWith } from "./learnHost";
+import { useSettings } from "../settings/store";
+import { speakAs } from "./learnHost";
 
-/** A speech synthesizer that says everything at once, in the voices given. */
-function fakeSynth(voices: Partial<SpeechSynthesisVoice>[], fail?: string) {
-  const said: SpeechSynthesisUtterance[] = [];
-  const synth = {
-    getVoices: () => voices as SpeechSynthesisVoice[],
-    cancel: vi.fn(),
-    speak: (u: SpeechSynthesisUtterance) => {
-      said.push(u);
-      queueMicrotask(() => (fail ? u.onerror?.({ error: fail } as SpeechSynthesisErrorEvent) : u.onend?.({} as SpeechSynthesisEvent)));
-    },
-  } as unknown as SpeechSynthesis;
-  return { synth, said };
-}
+describe("speakAs", () => {
+  const fish = { provider: "fish_audio", voice: "pt-br-1" };
+  const fallback = { provider: "elevenlabs", voice: "d" };
 
-class Utterance {
-  lang = "";
-  voice: unknown = null;
-  rate = 1;
-  onend: ((e: unknown) => void) | null = null;
-  onerror: ((e: unknown) => void) | null = null;
-  constructor(public text: string) {}
-}
-
-describe("speakWith", () => {
-  vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
-
-  it("says a word in the system's voice for its language, and resolves once said", async () => {
-    const pt = { lang: "pt-BR", name: "Luciana" };
-    const { synth, said } = fakeSynth([{ lang: "en-GB", name: "Daniel" }, { lang: "pt-PT", name: "Joana" }, pt]);
-    await speakWith(synth)("a geladeira", "pt-BR");
-    expect(said[0]!.text).toBe("a geladeira");
-    expect(said[0]!.voice).toBe(pt);
-    expect(synth.cancel).toHaveBeenCalled();
+  it("says a word in the agent's own voice, through Desk's voice output", async () => {
+    useSettings.setState({ agentVoices: { "local/sarah": fish }, defaultVoice: fallback });
+    const play = vi.fn().mockResolvedValue(null);
+    await speakAs("local/sarah", play)("a geladeira");
+    expect(play).toHaveBeenCalledWith(fish, "a geladeira");
   });
 
-  it("falls back to another voice of the same language", async () => {
-    const pt = { lang: "pt_PT", name: "Joana" };
-    const { synth, said } = fakeSynth([{ lang: "en-US", name: "Samantha" }, pt]);
-    await speakWith(synth)("pão", "pt-BR");
-    expect(said[0]!.voice).toBe(pt);
+  it("falls back to Desk's default voice, and says what went wrong", async () => {
+    useSettings.setState({ agentVoices: {}, defaultVoice: fallback });
+    const play = vi.fn().mockResolvedValue("The workspace has no ElevenLabs key.");
+    await expect(speakAs("local/sarah", play)("pão")).rejects.toThrow("no ElevenLabs key");
+    expect(play).toHaveBeenCalledWith(fallback, "pão");
   });
 
-  it("takes being cut off by the next word as done, and a real failure as one", async () => {
-    await expect(speakWith(fakeSynth([], "interrupted").synth)("oi", "pt-BR")).resolves.toBeUndefined();
-    await expect(speakWith(fakeSynth([], "synthesis-failed").synth)("oi", "pt-BR")).rejects.toThrow("synthesis-failed");
+  it("won't speak Portuguese in Kokoro, which speaks English only", async () => {
+    useSettings.setState({ agentVoices: { "local/sarah": { provider: "kokoro", voice: "af_heart" } }, defaultVoice: { provider: "kokoro", voice: "af_heart" } });
+    const play = vi.fn();
+    await expect(speakAs("local/sarah", play)("pão")).rejects.toThrow("English only");
+    expect(play).not.toHaveBeenCalled();
   });
 });
 

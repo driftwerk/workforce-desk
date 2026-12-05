@@ -1,48 +1,37 @@
 // What a wf-learn exercise in a conversation can do in Desk: say a word aloud
-// in the language being learnt, play a video kept in the conversation, and
+// in its agent's voice, play a video kept in the conversation, and
 // read its subtitles.
 
 import type { RichHost } from "@workforce/rich";
-import type { HubAccount } from "../chat/types";
+import type { Agent, HubAccount } from "../chat/types";
 import { pairedHub } from "../hub/net";
 import { fileUrl } from "../platform";
+import { useSettings } from "../settings/store";
+import { tryVoice } from "../voice/api";
+import { voiceFor } from "../voice/route";
 
 /** The most a subtitle file may be: hours of cues, with room to spare. */
 export const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
 
-/** The system voice for `lang` (`pt-BR`), else one for its language (`pt`). */
-const voiceFor = (synth: SpeechSynthesis, lang: string): SpeechSynthesisVoice | undefined => {
-  const tag = (l: string) => l.toLowerCase().replace(/_/g, "-");
-  const voices = synth.getVoices();
-  const want = tag(lang);
-  const language = want.split("-")[0]!;
-  return voices.find((v) => tag(v.lang) === want) ?? voices.find((v) => tag(v.lang) === language || tag(v.lang).startsWith(language + "-"));
-};
+/** Says `text` in agent `key`'s own voice (else Desk's default) through
+ *  Desk's voice output, which the listener knows is Desk talking, so a Talk
+ *  mode's open mic never takes it for the person. Rejects with what went
+ *  wrong, in words. */
+export const speakAs =
+  (key: string, play: typeof tryVoice = tryVoice) =>
+  async (text: string): Promise<void> => {
+    const [hubId, ...rest] = key.split("/");
+    const { agentVoices, defaultVoice } = useSettings.getState();
+    const voice = voiceFor({ hubId: hubId!, id: rest.join("/") } as Agent, agentVoices, defaultVoice);
+    // Kokoro, Desk's own voice, speaks English only.
+    if (voice.provider === "kokoro") throw new Error("This agent's voice speaks English only. Choose another in Settings → Voice.");
+    const problem = await play(voice, text);
+    if (problem) throw new Error(problem);
+  };
 
-/** Says `text` in the system's voice for `lang`, resolving once it has been
- *  said. A word said while another is still being said replaces it. */
-export const speakWith =
-  (synth: SpeechSynthesis) =>
-  (text: string, lang?: string): Promise<void> =>
-    new Promise((resolve, reject) => {
-      synth.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      if (lang) {
-        utterance.lang = lang;
-        const voice = voiceFor(synth, lang);
-        if (voice) utterance.voice = voice;
-      }
-      // Slower than conversation: these are words being learnt.
-      utterance.rate = 0.9;
-      utterance.onend = () => resolve();
-      utterance.onerror = (e) => (e.error === "interrupted" || e.error === "canceled" ? resolve() : reject(new Error(e.error)));
-      synth.speak(utterance);
-    });
-
-/** The learning members of a conversation's rich host: speech when the system
- *  has it, and the conversation's own files when its hub is known. */
+/** The learning members of a conversation's rich host, once its hub is
+ *  known: words said in its agent's voice, and its own files. */
 export function learnHost(hub: HubAccount | undefined, agent: string | undefined): Pick<RichHost, "speak" | "mediaUrl" | "fetchFile"> {
-  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
   const files: Pick<RichHost, "mediaUrl" | "fetchFile"> =
     hub && agent
       ? {
@@ -58,5 +47,5 @@ export function learnHost(hub: HubAccount | undefined, agent: string | undefined
           },
         }
       : {};
-  return { ...(synth ? { speak: speakWith(synth) } : {}), ...files };
+  return hub && agent ? { speak: speakAs(`${hub.id}/${agent}`), ...files } : files;
 }
