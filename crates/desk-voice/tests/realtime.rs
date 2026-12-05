@@ -30,7 +30,7 @@ fn models() -> &'static Models {
     MODELS.get_or_init(|| {
         let models = Models::new(models::default_dir(&desk_core::Paths::new().unwrap()));
         models
-            .ensure(&models::ALL, &AtomicBool::new(false), &mut |_| {})
+            .ensure(&models::CASCADE, &AtomicBool::new(false), &mut |_| {})
             .unwrap();
         models
     })
@@ -228,10 +228,12 @@ impl Rig {
                     model: None,
                     voice: Some("Puck".into()),
                 }),
+                hears: Default::default(),
             },
             Member {
                 name: "Allan".into(),
                 voice: None,
+                hears: Default::default(),
             },
         ]);
         Self {

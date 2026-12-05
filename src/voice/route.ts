@@ -103,13 +103,19 @@ export const voiceFor = (agent: Agent, agentVoices: Record<string, VoiceSpec>, d
   return own && SPOKEN.has(own.provider) ? own : defaultVoice;
 };
 
-/** Who to wake on, each name once, with the live voice its agent has. */
-export const voiceRoster = (roster: Agent[], agentVoices: Record<string, VoiceSpec>, former: Former = formerNamesOf): RosterMember[] =>
+/** Who to wake on, each name once, with the live voice its agent has and
+ *  whether they're heard in more than English (`multilingual`, agent keys). */
+export const voiceRoster = (
+  roster: Agent[],
+  agentVoices: Record<string, VoiceSpec>,
+  former: Former = formerNamesOf,
+  multilingual: readonly string[] = [],
+): RosterMember[] =>
   wakeNames(roster, former).map((name) => {
-    const voice = calledBy(name, roster, former)
-      .map((a) => agentVoices[agentKey(a)])
-      .find((v) => v && LIVE.has(v.provider));
-    return voice ? { name, voice } : { name };
+    const called = calledBy(name, roster, former);
+    const voice = called.map((a) => agentVoices[agentKey(a)]).find((v) => v && LIVE.has(v.provider));
+    const hears = called.some((a) => multilingual.includes(agentKey(a))) ? ("multilingual" as const) : undefined;
+    return { name, ...(voice ? { voice } : {}), ...(hears ? { hears } : {}) };
   });
 
 /** The voice an answer is heard in, as a turn tells the hub: the agent's

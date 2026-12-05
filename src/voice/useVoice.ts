@@ -21,6 +21,7 @@ import {
   voiceStatus,
   type Utterance,
   type VoiceStatus,
+  type Hearing,
 } from "./api";
 import { targetDm } from "./dms";
 import { voiceEngine } from "./engines";
@@ -125,6 +126,17 @@ export const setReply = (agent: string, reply: "spoken" | "written"): void => {
   const { writtenReplies, set } = useSettings.getState();
   const others = writtenReplies.filter((a) => a !== agent);
   set({ writtenReplies: reply === "written" ? [...others, agent] : others });
+};
+
+/** Whether `agent` (by key) is heard in more than English. */
+export const hearsMore = (agent: string): boolean => useSettings.getState().multilingual.includes(agent);
+
+/** Has `agent` heard in more than English (Portuguese, Spanish, French…),
+ *  or in English alone, from now on. */
+export const setHearsMore = (agent: string, on: boolean): void => {
+  const { multilingual, set } = useSettings.getState();
+  const others = multilingual.filter((a) => a !== agent);
+  set({ multilingual: on ? [...others, agent] : others });
 };
 
 /** Reads `text`, something delivered to be spoken, aloud in `agent`'s voice
@@ -297,9 +309,14 @@ export class Turns {
  *  that changes; one that can't be had goes back to voice by name, saying
  *  why (`micFailed`). */
 const followMic = (): (() => void) => {
+  // Whose language to hear in: the owner's, or, while nobody has the
+  // microphone and their answer is still read out, the last owner's.
+  let last = owner()?.agent ?? null;
+  const hearing = (): Hearing => (last && hearsMore(last) ? "multilingual" : "english");
   let mode = claimMode();
+  let hears = hearing();
   const claim = (next: typeof mode) => {
-    const claimed: Promise<unknown> = claimVoice(next)
+    const claimed: Promise<unknown> = claimVoice(next, hears)
       .catch((e: unknown) => {
         const who = owner();
         if (who) micFailed(who, e instanceof Error ? e.message : String(e));
@@ -311,12 +328,25 @@ const followMic = (): (() => void) => {
     return claimed;
   };
   if (mode) void claim(mode);
-  return useMic.subscribe((s) => {
+  const stopMic = useMic.subscribe((s) => {
+    last = owner(s)?.agent ?? last;
     const next = claimMode(s);
-    if (next === mode) return;
+    const h = hearing();
+    if (next === mode && h === hears) return;
     mode = next;
+    hears = h;
     void claim(next);
   });
+  const stopSettings = useSettings.subscribe(() => {
+    const h = hearing();
+    if (h === hears) return;
+    hears = h;
+    void claim(mode);
+  });
+  return () => {
+    stopMic();
+    stopSettings();
+  };
 };
 
 /** Voice, while `enabled`: wake on roster names, push-to-talk on the
@@ -331,7 +361,8 @@ export function useVoice(enabled: boolean) {
   const roster = useChat((s) => s.roster);
   const agentVoices = useSettings((s) => s.agentVoices);
   const formerNames = useSettings((s) => s.formerNames);
-  const members = voiceRoster(roster, agentVoices, (a) => formerNames[agentKey(a)] ?? []);
+  const multilingual = useSettings((s) => s.multilingual);
+  const members = voiceRoster(roster, agentVoices, (a) => formerNames[agentKey(a)] ?? [], multilingual);
   const membersKey = JSON.stringify(members);
 
   useEffect(() => {

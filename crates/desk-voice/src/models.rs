@@ -70,6 +70,24 @@ pub const ASR: Model = Model {
     }],
 };
 
+/// Parakeet TDT 0.6B v3: 25 European languages, Portuguese among them, the
+/// language told from each utterance. Fetched only for an agent who listens
+/// in more than English ([`crate::voices::Hearing::Multilingual`]).
+pub const ASR_MULTI: Model = Model {
+    id: "parakeet-tdt-0.6b-v3-int8",
+    sources: &[Source {
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        sha256: "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+        size: 487_211_443,
+        files: Files::Archive(&[
+            "encoder.int8.onnx",
+            "decoder.int8.onnx",
+            "joiner.int8.onnx",
+            "tokens.txt",
+        ]),
+    }],
+};
+
 pub const TTS: Model = Model {
     id: "kokoro-int8-multi-lang-v1_0",
     sources: &[
@@ -90,7 +108,12 @@ pub const TTS: Model = Model {
     ],
 };
 
-pub const ALL: [&Model; 4] = [&VAD, &KWS, &ASR, &TTS];
+/// What the cascade always runs on.
+pub const CASCADE: [&Model; 4] = [&VAD, &KWS, &ASR, &TTS];
+
+/// Every model Desk may keep: the cascade's, and those fetched only when
+/// wanted. Anything else in the folder is removed.
+pub const ALL: [&Model; 5] = [&VAD, &KWS, &ASR, &ASR_MULTI, &TTS];
 
 /// What a model download has done so far, across everything missing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -213,7 +236,10 @@ impl Models {
         for entry in std::fs::read_dir(&self.root)? {
             let entry = entry?;
             let name = entry.file_name();
-            if !ALL.iter().any(|m| name == m.id) {
+            // A known model's staging folder may be another download under
+            // way; installing that model again clears a stale one.
+            let known = |id: &str| name == id || name.to_str() == Some(&format!(".{id}.partial"));
+            if !ALL.iter().any(|m| known(m.id)) {
                 remove(&entry.path())?;
             }
         }
@@ -396,10 +422,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let models = Models::new(dir.path());
         std::fs::create_dir_all(dir.path().join(VAD.id)).unwrap();
+        std::fs::create_dir_all(dir.path().join(ASR_MULTI.id)).unwrap();
         std::fs::create_dir_all(dir.path().join("old-model")).unwrap();
         std::fs::write(dir.path().join(".stale.partial"), "").unwrap();
+        let fetching = format!(".{}.partial", ASR_MULTI.id);
+        std::fs::create_dir_all(dir.path().join(&fetching)).unwrap();
         models.prune().unwrap();
+        assert!(dir.path().join(&fetching).exists());
         assert!(dir.path().join(VAD.id).exists());
+        assert!(dir.path().join(ASR_MULTI.id).exists());
         assert!(!dir.path().join("old-model").exists());
         assert!(!dir.path().join(".stale.partial").exists());
     }
@@ -414,7 +445,7 @@ mod tests {
         assert!(!models.installed(&VAD));
         std::fs::write(models.file(&VAD, MARKER), marker(&VAD)).unwrap();
         assert!(models.installed(&VAD));
-        assert_eq!(models.missing(&ALL).len(), 3);
+        assert_eq!(models.missing(&CASCADE).len(), 3);
         assert!(models.missing(&[&VAD]).is_empty());
     }
 }

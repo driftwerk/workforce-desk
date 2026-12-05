@@ -114,6 +114,29 @@ pub fn strip_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     leading(text, name, as_spotted).map(|(_, end)| after(text, end))
 }
 
+/// A transcript heard in another language, opening with the name the
+/// spotter heard as that language spells it ("Será, como se diz…" for
+/// Sarah), with the name put back as it is: `None` when it doesn't open so,
+/// or already opens with the name. Looser than [`strip_name`]: one word, the
+/// same first letter, and at most half the name's letters different.
+pub fn respelled(text: &str, name: &str) -> Option<String> {
+    if strip_name(text, name).is_some() {
+        return None;
+    }
+    let target = letters(name);
+    let first = target.chars().next()?;
+    let words = words(text);
+    let skip = words
+        .iter()
+        .take_while(|(w, _)| FILLERS.contains(&w.as_str()))
+        .count();
+    let (said, end) = words.get(skip)?;
+    let close = target.chars().count() >= 4
+        && said.starts_with(first)
+        && edit_distance(said, &target) <= target.chars().count() / 2;
+    close.then(|| format!("{name}, {}", after(text, *end)))
+}
+
 /// The roster name the transcript opens with, if any, and the rest.
 pub fn addressed<'a, 'n>(text: &'a str, names: &'n [String]) -> Option<(&'n str, &'a str)> {
     names
@@ -135,6 +158,25 @@ pub fn is_farewell(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_spelled_as_another_language_says_it_is_put_back() {
+        assert_eq!(
+            respelled("Será, como se diz prazo?", "Sarah").as_deref(),
+            Some("Sarah, como se diz prazo?")
+        );
+        assert_eq!(
+            respelled("Sera, bom dia", "Sarah").as_deref(),
+            Some("Sarah, bom dia")
+        );
+        // Already near enough for the name as it is.
+        assert_eq!(respelled("Sara, bom dia", "Sarah"), None);
+        assert_eq!(respelled("Sarah, bom dia", "Sarah"), None);
+        assert_eq!(respelled("Será que vai chover?", "Atlas"), None);
+        assert_eq!(respelled("Cara, que dia", "Sarah"), None);
+        assert_eq!(respelled("Eu pedi à Sarah", "Sarah"), None);
+        assert_eq!(respelled("Cat, oi", "Kat"), None);
+    }
 
     #[test]
     fn strips_the_name_and_fillers() {

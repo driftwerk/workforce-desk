@@ -18,17 +18,17 @@ use desk_core::backend::Backend;
 use desk_voice::cascade::Voices;
 use desk_voice::hub::{CloudSpeech, Grant, Hub, Sessions, SpeechError};
 use desk_voice::lookup::{self, Endpoints, Lookup};
-use desk_voice::models::{Progress, TTS, default_dir};
+use desk_voice::models::{ASR_MULTI, Progress, TTS, default_dir};
 use desk_voice::realtime::gemini_live::GeminiLive;
 use desk_voice::realtime::gpt_live::GptLive;
 use desk_voice::speech::Speaker;
-use desk_voice::voices::{Provider, VoiceInfo, engine_voices, kokoro_voices};
+use desk_voice::voices::{Hearing, Provider, VoiceInfo, engine_voices, kokoro_voices};
 use desk_voice::{
     Audio, Cascade, EngineKind, ListenMode, Member, Models, Realtime, SharedAudioOut, StopReason,
     Utterance, VoiceEngine, VoiceEvents, VoiceSpec, VoiceState,
 };
 use eyre::eyre;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 type CommandResult<T> = Result<T, String>;
 
@@ -62,6 +62,14 @@ impl Running {
             Running::Live(..) => debug_assert_eq!(mode, ListenMode::Names),
         }
     }
+
+    /// The on-device engine, which alone hears in a chosen language.
+    fn cascade(&self) -> Option<&Cascade> {
+        match self {
+            Running::Cascade(cascade) => Some(cascade),
+            Running::Live(..) => None,
+        }
+    }
 }
 
 pub struct Voice {
@@ -79,6 +87,12 @@ pub struct Voice {
     /// How the conversation holding the microphone listens; `None` while
     /// none does.
     claim: Mutex<Option<ListenMode>>,
+    /// What the conversation holding the microphone hears in.
+    claim_hearing: Mutex<Hearing>,
+    /// The multilingual speech model is being fetched.
+    fetching: AtomicBool,
+    /// When fetching it last failed: it isn't tried again for a while.
+    fetch_failed: Mutex<Option<std::time::Instant>>,
     /// Whether nothing at all is wanted; a download or start in flight
     /// checks it.
     idle: Arc<AtomicBool>,
@@ -103,6 +117,9 @@ impl Voice {
             trial: Mutex::new(None),
             off: AtomicBool::new(true),
             claim: Mutex::new(None),
+            claim_hearing: Mutex::new(Hearing::English),
+            fetching: AtomicBool::new(false),
+            fetch_failed: Mutex::new(None),
             idle: Arc::new(AtomicBool::new(true)),
             held: AtomicBool::new(false),
             enabling: AtomicBool::new(false),
@@ -133,6 +150,21 @@ impl Voice {
             !self.off.load(Ordering::SeqCst),
             self.wanted(),
         )
+    }
+
+    /// Runs `f` on the cascade, if it's what's running.
+    fn with_cascade(&self, f: impl FnOnce(&Cascade)) {
+        if let Some(cascade) = lock(&self.engine).as_ref().and_then(Running::cascade) {
+            f(cascade);
+        }
+    }
+
+    /// Whether anyone is to be heard in more than English.
+    fn wants_multilingual(&self) -> bool {
+        *lock(&self.claim_hearing) == Hearing::Multilingual
+            || lock(&self.roster)
+                .iter()
+                .any(|m| m.hears == Hearing::Multilingual)
     }
 
     fn shared(&self) -> Shared {
@@ -387,6 +419,9 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
         match started {
             Ok(Some(running)) => {
                 running.engine().set_roster(lock(&voice.roster).clone());
+                if let Some(cascade) = running.cascade() {
+                    cascade.set_claim_hearing(*lock(&voice.claim_hearing));
+                }
                 if voice.held.load(Ordering::SeqCst) {
                     running.engine().push_to_talk(true);
                 }
@@ -427,22 +462,86 @@ pub async fn voice_disable(app: AppHandle, voice: State<'_, Voice>) -> CommandRe
 /// it; `"held"`: only push-to-talk), or gives it back (`null`) to voice by
 /// name. It runs on the on-device cascade, which hears every word as said;
 /// a live engine running by name is set aside until it's given back.
+///
+/// `hears`: what the agent it's for is heard in (English when absent); kept
+/// while nobody holds it, for the answer still being read out.
 #[tauri::command]
 pub async fn voice_claim(
     app: AppHandle,
     voice: State<'_, Voice>,
     mode: Option<ListenMode>,
+    hears: Option<Hearing>,
 ) -> CommandResult<()> {
     *lock(&voice.claim) = mode;
+    if let Some(hearing) = hears {
+        *lock(&voice.claim_hearing) = hearing;
+        voice.with_cascade(|c| c.set_claim_hearing(hearing));
+    }
+    fetch_hearing(&app, &voice);
     reconcile(app, &voice).await
+}
+
+/// Fetches the multilingual speech model in the background the first time
+/// anyone is to be heard in it, then has the cascade load it. Until then,
+/// what's said is heard in English.
+fn fetch_hearing(app: &AppHandle, voice: &Voice) {
+    let failed_lately = lock(&voice.fetch_failed).is_some_and(|at| at.elapsed() < FETCH_RETRY);
+    if !voice.wants_multilingual()
+        || voice.models.installed(&ASR_MULTI)
+        || failed_lately
+        || voice.fetching.swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+    let (app, models, state) = (app.clone(), voice.models.clone(), voice.state.clone());
+    tauri::async_runtime::spawn(async move {
+        let events = Events {
+            app: app.clone(),
+            state,
+        };
+        let before = lock(&events.state).clone();
+        let fetched = tauri::async_runtime::spawn_blocking(move || {
+            let fetched = models.ensure(
+                &[&ASR_MULTI],
+                &AtomicBool::new(false),
+                &mut downloading(&events),
+            );
+            if let Err(e) = &fetched {
+                events.error(&format!(
+                    "Desk couldn't fetch the speech model for other languages, so it's \
+                     hearing English: {e:#}"
+                ));
+            }
+            (events, fetched.is_ok())
+        })
+        .await;
+        let voice = app.state::<Voice>();
+        voice.fetching.store(false, Ordering::SeqCst);
+        let Ok((events, fetched)) = fetched else {
+            return;
+        };
+        // What the engine is doing now, not what it was before the download.
+        let now = lock(&voice.engine)
+            .as_ref()
+            .map_or(before, |r| r.engine().state());
+        events.state(&now);
+        if fetched {
+            tracing::info!("voice: multilingual speech model fetched");
+            *lock(&voice.fetch_failed) = None;
+            voice.with_cascade(Cascade::load_hearings);
+        } else {
+            *lock(&voice.fetch_failed) = Some(std::time::Instant::now());
+        }
+    });
 }
 
 /// The roster: the names to wake on (plain text) and each agent's voice,
 /// which the live engines open their sessions with.
 #[tauri::command]
-pub fn voice_set_roster(voice: State<'_, Voice>, roster: Vec<Member>) {
+pub fn voice_set_roster(app: AppHandle, voice: State<'_, Voice>, roster: Vec<Member>) {
     *lock(&voice.roster) = roster.clone();
     voice.with_engine(|e| e.set_roster(roster));
+    fetch_hearing(&app, &voice);
 }
 
 /// Push-to-talk pressed or let go. Pressed while an engine is starting, it
@@ -657,6 +756,9 @@ pub async fn voice_audio_test() -> CommandResult<()> {
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{e:#}"))
 }
+
+/// How long after a failed fetch of the multilingual model it's tried again.
+const FETCH_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// How long Test records.
 const TEST_SECONDS: f32 = 3.0;

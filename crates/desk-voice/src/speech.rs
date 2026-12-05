@@ -2,7 +2,7 @@
 //! segments, the keyword spotter listens for roster names, Parakeet
 //! transcribes the segments worth hearing, and Kokoro speaks.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use eyre::{Context, Result, eyre};
@@ -18,9 +18,9 @@ use crate::conversation::{Conversation, ListenMode, NotToThem, Phase, Timing, Tr
 use crate::decode::Audio;
 use crate::directions::without_directions;
 use crate::keywords::{Keywords, SentencePiece, vocabulary};
-use crate::models::{ASR, KWS, Models, TTS, VAD};
+use crate::models::{ASR, ASR_MULTI, KWS, Model, Models, TTS, VAD};
 use crate::resample::SPEECH_RATE;
-use crate::voices::kokoro_speaker;
+use crate::voices::{Hearing, kokoro_speaker};
 use crate::{Utterance, VoiceState};
 
 const VAD_WINDOW: usize = 512;
@@ -322,13 +322,20 @@ pub trait Ears: Send {
     /// Starts afresh.
     fn reset(&mut self);
     fn reset_spotter(&self);
-    fn transcribe(&mut self, samples: &[f32]) -> String;
+    /// Keeps the model for [`Hearing::Multilingual`] loaded while `wanted`
+    /// (and it is installed), or lets it go.
+    fn want_multilingual(&mut self, _wanted: bool) {}
+    /// What `samples` say, heard as `hearing` asks where that can be.
+    fn transcribe(&mut self, samples: &[f32], hearing: Hearing) -> String;
 }
 
 /// [`Ears`] on the real models.
 struct OnDevice {
     wake: Wake,
     asr: OfflineRecognizer,
+    models: Models,
+    /// Parakeet v3, while an agent hears in more than English.
+    multi: Option<OfflineRecognizer>,
 }
 
 impl Ears for OnDevice {
@@ -360,10 +367,34 @@ impl Ears for OnDevice {
         self.wake.reset_spotter();
     }
 
-    fn transcribe(&mut self, samples: &[f32]) -> String {
-        let stream = self.asr.create_stream();
+    fn want_multilingual(&mut self, wanted: bool) {
+        if !wanted {
+            if self.multi.take().is_some() {
+                tracing::info!("voice: multilingual recognition unloaded");
+            }
+            return;
+        }
+        if self.multi.is_some() || !self.models.installed(&ASR_MULTI) {
+            return;
+        }
+        let started = Instant::now();
+        match recognizer(&self.models, &ASR_MULTI) {
+            Ok(r) => {
+                tracing::info!(took = ?started.elapsed(), "voice: multilingual recognition loaded");
+                self.multi = Some(r);
+            }
+            Err(e) => tracing::warn!("voice: {e:#}"),
+        }
+    }
+
+    fn transcribe(&mut self, samples: &[f32], hearing: Hearing) -> String {
+        let asr = match (hearing, &self.multi) {
+            (Hearing::Multilingual, Some(multi)) => multi,
+            _ => &self.asr,
+        };
+        let stream = asr.create_stream();
         stream.accept_waveform(RATE, samples);
-        self.asr.decode(&stream);
+        asr.decode(&stream);
         stream
             .get_result()
             .map(|r| r.text.trim().to_string())
@@ -371,14 +402,15 @@ impl Ears for OnDevice {
     }
 }
 
-fn recognizer(models: &Models) -> Result<OfflineRecognizer> {
+/// A Parakeet transducer: [`ASR`], or [`crate::models::ASR_MULTI`].
+fn recognizer(models: &Models, asr: &Model) -> Result<OfflineRecognizer> {
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.transducer = OfflineTransducerModelConfig {
-        encoder: Some(models.file_str(&ASR, "encoder.int8.onnx")),
-        decoder: Some(models.file_str(&ASR, "decoder.int8.onnx")),
-        joiner: Some(models.file_str(&ASR, "joiner.int8.onnx")),
+        encoder: Some(models.file_str(asr, "encoder.int8.onnx")),
+        decoder: Some(models.file_str(asr, "decoder.int8.onnx")),
+        joiner: Some(models.file_str(asr, "joiner.int8.onnx")),
     };
-    config.model_config.tokens = Some(models.file_str(&ASR, "tokens.txt"));
+    config.model_config.tokens = Some(models.file_str(asr, "tokens.txt"));
     config.model_config.num_threads = 2;
     OfflineRecognizer::create(&config)
         .ok_or_else(|| eyre!("couldn't load the speech recognition model"))
@@ -482,13 +514,22 @@ pub struct Listener {
     named: Option<String>,
     /// Where in the audio the name that woke the conversation was heard.
     named_at: Option<u64>,
+    /// What each roster name hears in, for voice by name.
+    hearings: HashMap<String, Hearing>,
+    /// What the conversation holding the microphone hears in.
+    claim_hearing: Hearing,
+    /// What was last heard in: kept while nobody in particular is spoken to,
+    /// so an agent's own voice over playback is judged in their language.
+    hearing: Hearing,
 }
 
 impl Listener {
     pub fn new(models: &Models, timing: Timing, now: Instant) -> Result<Self> {
         let ears = OnDevice {
             wake: Wake::new(models)?,
-            asr: recognizer(models)?,
+            asr: recognizer(models, &ASR)?,
+            models: models.clone(),
+            multi: None,
         };
         Ok(Self::with_ears(Box::new(ears), timing, now))
     }
@@ -507,6 +548,64 @@ impl Listener {
             stretch: Stretch::default(),
             named: None,
             named_at: None,
+            hearings: HashMap::new(),
+            claim_hearing: Hearing::English,
+            hearing: Hearing::English,
+        }
+    }
+
+    /// What each roster name hears in; names not given hear English.
+    pub fn set_hearings(&mut self, hearings: HashMap<String, Hearing>) {
+        self.hearings = hearings;
+        self.load_hearings();
+    }
+
+    /// What the conversation holding the microphone hears in.
+    pub fn set_claim_hearing(&mut self, hearing: Hearing) {
+        tracing::info!(
+            ?hearing,
+            "voice: the conversation holding the microphone hears"
+        );
+        self.claim_hearing = hearing;
+        self.load_hearings();
+    }
+
+    /// Loads (or lets go) the models what's wanted needs, now rather than at
+    /// the first thing said; again once a model has been fetched.
+    pub fn load_hearings(&mut self) {
+        let multi = Hearing::Multilingual;
+        let wanted = self.claim_hearing == multi || self.hearings.values().any(|h| *h == multi);
+        self.ears.want_multilingual(wanted);
+    }
+
+    /// What to hear the next thing said in: the language of whoever it's
+    /// for, as best can be told; otherwise whatever was heard last.
+    fn hearing(&mut self) -> Hearing {
+        let now = match self.conversation.mode() {
+            ListenMode::Open | ListenMode::Held => Some(self.claim_hearing),
+            ListenMode::Names => match self.conversation.phase() {
+                Phase::Named { agent, .. } | Phase::Engaged(agent) => {
+                    Some(self.hearings.get(agent).copied().unwrap_or_default())
+                }
+                Phase::Idle => None,
+            },
+        };
+        if let Some(h) = now {
+            self.hearing = h;
+        }
+        self.hearing
+    }
+
+    fn hear_text(&mut self, samples: &[f32]) -> String {
+        let hearing = self.hearing();
+        let text = self.ears.transcribe(samples, hearing);
+        // Heard in another language, the name the spotter heard may be
+        // spelled that language's way ("Será" for Sarah).
+        match (hearing, self.conversation.phase()) {
+            (Hearing::Multilingual, Phase::Named { agent, .. }) => {
+                crate::address::respelled(&text, agent).unwrap_or(text)
+            }
+            _ => text,
         }
     }
 
@@ -617,7 +716,7 @@ impl Listener {
             .take()
             .is_some_and(|at| at < start && start - at <= NAME_LEAD);
         if self.conversation.is_speaking() {
-            let text = self.ears.transcribe(samples);
+            let text = self.hear_text(samples);
             tracing::info!(text, "voice: transcribed over playback");
             let verdict = self.verdict(&text, self.stretch.start, Cut::Whole);
             if verdict != Verdict::Person {
@@ -676,7 +775,7 @@ impl Listener {
             return;
         }
         let audio = self.ears.since_onset(JUDGED);
-        let text = self.ears.transcribe(&audio);
+        let text = self.hear_text(&audio);
         let since = self
             .stretch
             .start
@@ -714,7 +813,7 @@ impl Listener {
     fn transcribe(&mut self, samples: &[f32], out: &mut dyn FnMut(Heard)) -> String {
         self.transcribing = true;
         out(Heard::Transcribing);
-        let text = self.ears.transcribe(samples);
+        let text = self.hear_text(samples);
         self.transcribing = false;
         tracing::info!(text, "voice: transcribed");
         text
@@ -947,8 +1046,11 @@ mod tests {
     struct Told {
         sounds: Vec<Sound>,
         says: String,
+        /// What each transcription was asked to hear in.
+        heard_in: Vec<Hearing>,
+        /// Whether the multilingual model was last wanted loaded.
+        multilingual: Option<bool>,
     }
-
     struct ToldEars(std::sync::Arc<std::sync::Mutex<Told>>);
 
     impl Ears for ToldEars {
@@ -967,8 +1069,13 @@ mod tests {
         }
         fn reset(&mut self) {}
         fn reset_spotter(&self) {}
-        fn transcribe(&mut self, _samples: &[f32]) -> String {
-            self.0.lock().unwrap().says.clone()
+        fn want_multilingual(&mut self, wanted: bool) {
+            self.0.lock().unwrap().multilingual = Some(wanted);
+        }
+        fn transcribe(&mut self, _samples: &[f32], hearing: Hearing) -> String {
+            let mut told = self.0.lock().unwrap();
+            told.heard_in.push(hearing);
+            told.says.clone()
         }
     }
 
@@ -1023,6 +1130,107 @@ mod tests {
 
     fn kat(text: &str) -> Heard {
         Heard::Utterance(Utterance::new(Some("Kat".into()), text))
+    }
+
+    /// A listener on told ears, and the ears.
+    fn told_listener(says: &str) -> (Listener, std::sync::Arc<std::sync::Mutex<Told>>) {
+        let told = std::sync::Arc::new(std::sync::Mutex::new(Told {
+            says: says.into(),
+            ..Told::default()
+        }));
+        let listener = Listener::with_ears(
+            Box::new(ToldEars(told.clone())),
+            Timing::default(),
+            Instant::now(),
+        );
+        (listener, told)
+    }
+
+    /// Feeds `sounds` a frame each, returning what was heard.
+    fn hear(
+        listener: &mut Listener,
+        told: &std::sync::Mutex<Told>,
+        sounds: Vec<Vec<Sound>>,
+    ) -> Vec<Heard> {
+        let mut heard = Vec::new();
+        for frame in sounds {
+            told.lock().unwrap().sounds.extend(frame);
+            listener.feed(&[0.1; VAD_WINDOW], Instant::now(), &mut |h| heard.push(h));
+        }
+        heard
+    }
+
+    fn named(name: &str) -> Vec<Vec<Sound>> {
+        vec![
+            vec![Sound::Name(name.into()), Sound::SpeechStarted],
+            vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+        ]
+    }
+
+    #[test]
+    fn an_agent_named_is_heard_in_their_own_language() {
+        let (mut listener, told) = told_listener("Sarah, como se diz prazo?");
+        listener.set_hearings(HashMap::from([
+            ("Sarah".into(), Hearing::Multilingual),
+            ("Kat".into(), Hearing::English),
+        ]));
+        assert_eq!(told.lock().unwrap().multilingual, Some(true));
+        let heard = hear(&mut listener, &told, named("Sarah"));
+        assert_eq!(
+            heard.last(),
+            Some(&Heard::Utterance(Utterance::new(
+                Some("Sarah".into()),
+                "como se diz prazo?"
+            )))
+        );
+        assert_eq!(told.lock().unwrap().heard_in, [Hearing::Multilingual]);
+
+        let (mut listener, told) = told_listener("Kat, status?");
+        listener.set_hearings(HashMap::from([
+            ("Sarah".into(), Hearing::Multilingual),
+            ("Kat".into(), Hearing::English),
+        ]));
+        hear(&mut listener, &told, named("Kat"));
+        assert_eq!(told.lock().unwrap().heard_in, [Hearing::English]);
+    }
+
+    #[test]
+    fn a_conversation_holding_the_microphone_is_heard_in_its_language() {
+        let (mut listener, told) = told_listener("Bom dia!");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.set_claim_hearing(Hearing::Multilingual);
+        assert_eq!(told.lock().unwrap().multilingual, Some(true));
+        hear(
+            &mut listener,
+            &told,
+            vec![
+                vec![Sound::SpeechStarted],
+                vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+            ],
+        );
+        listener.set_claim_hearing(Hearing::English);
+        assert_eq!(told.lock().unwrap().multilingual, Some(false));
+        hear(
+            &mut listener,
+            &told,
+            vec![
+                vec![Sound::SpeechStarted],
+                vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+            ],
+        );
+        assert_eq!(
+            told.lock().unwrap().heard_in,
+            [Hearing::Multilingual, Hearing::English]
+        );
+    }
+
+    #[test]
+    fn with_nobody_named_what_was_last_heard_in_carries_on() {
+        let (mut listener, told) = told_listener("Sarah, oi");
+        listener.set_hearings(HashMap::from([("Sarah".into(), Hearing::Multilingual)]));
+        hear(&mut listener, &told, named("Sarah"));
+        listener.set_mode(ListenMode::Names, Instant::now());
+        assert_eq!(listener.hearing(), Hearing::Multilingual);
     }
 
     #[test]

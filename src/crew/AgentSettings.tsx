@@ -30,6 +30,7 @@ import { WhatTheySee } from "./WhatTheySee";
 import { VoiceCard, VoiceDialog } from "./VoiceDialog";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
+import { setHearsMore } from "../voice/useVoice";
 import { canStartThreads, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
 
 /** Parts of an agent's settings only Desk's main window has, handed down
@@ -609,6 +610,7 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
   const { agentVoices, defaultVoice, set } = useSettings();
   const key = agentKey(agent);
   const own = agentVoices[key] ?? null;
+  const hearsMore = useSettings((s) => s.multilingual.includes(key));
   const [choosing, setChoosing] = useState(false);
 
   const choose = async (spec: VoiceSpec | null) => {
@@ -627,6 +629,12 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
     <section id="sound" className="agent-section" aria-labelledby="sound-head">
       <h2 id="sound-head">How they sound</h2>
       <VoiceCard who={agent.name} spec={own ?? defaultVoice} isDefault={!own} withModel onChange={() => setChoosing(true)} />
+      <SwitchRow
+        label="Understand more than English"
+        sub={`Talk to ${agent.name} in Portuguese, Spanish, French or another European language as well as English: each thing you say is heard in the language you said it in. Desk fetches a 490 MB speech model the first time.`}
+        on={hearsMore}
+        onChange={(next) => setHearsMore(key, next)}
+      />
       {choosing && (
         <VoiceDialog
           title={`How ${agent.name} sounds`}

@@ -7,7 +7,7 @@ import { useChat } from "../chat/store";
 import { defaultShortcuts } from "../shortcuts/keys";
 import { QUIET, toggleTalk, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { Turns, useVoice } from "./useVoice";
+import { setHearsMore, Turns, useVoice } from "./useVoice";
 import { rememberFormerNames } from "../rooms/formerNames";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockClear();
   vi.mocked(invoke).mockImplementation(() => Promise.resolve());
   useMic.setState(QUIET);
-  useSettings.setState({ writtenReplies: [], loaded: true, keys: defaultShortcuts("macos") });
+  useSettings.setState({ writtenReplies: [], multilingual: [], loaded: true, keys: defaultShortcuts("macos") });
   useVoiceStore.setState({ here: true, status: { state: "listening", conversation: null }, waiting: {}, speakingFor: null });
 });
 afterEach(cleanup);
@@ -151,11 +151,23 @@ describe("voice following the microphone", () => {
   it("claims it for a DM and gives it back, voice by name off or on", async () => {
     const { unmount } = renderHook(() => useVoice(false));
     await act(async () => toggleTalk(key));
-    expect(calls("voice_claim")).toEqual([{ mode: "open" }]);
+    expect(calls("voice_claim")).toEqual([{ mode: "open", hears: "english" }]);
     await act(async () => useMic.setState({ hold: "local/scout", pressed: true }));
-    expect(calls("voice_claim").at(-1)).toEqual({ mode: "held" });
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: "held", hears: "english" });
     await act(async () => useMic.setState({ hold: null, pressed: false, talk: null }));
-    expect(calls("voice_claim").at(-1)).toEqual({ mode: null });
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: null, hears: "english" });
+    unmount();
+  });
+
+  it("hears a DM in its agent's languages, still while their answer is read out", async () => {
+    setHearsMore(key, true);
+    const { unmount } = renderHook(() => useVoice(false));
+    await act(async () => toggleTalk(key));
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: "open", hears: "multilingual" });
+    await act(async () => useMic.setState({ talk: null, replying: 1 }));
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: "held", hears: "multilingual" });
+    await act(async () => setHearsMore(key, false));
+    expect(calls("voice_claim").at(-1)).toEqual({ mode: "held", hears: "english" });
     unmount();
   });
 

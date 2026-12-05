@@ -28,7 +28,7 @@ pub use conversation::ListenMode;
 pub use decode::Audio;
 pub use models::Models;
 pub use realtime::Realtime;
-pub use voices::{Member, VoiceSpec};
+pub use voices::{Hearing, Member, VoiceSpec};
 
 /// The ways of listening and speaking Desk can run. Settings name them as
 /// strings, so an engine a later Desk adds reads here as the default.
@@ -53,7 +53,7 @@ impl EngineKind {
     /// The models it runs on this computer.
     pub fn models(self) -> &'static [&'static models::Model] {
         match self {
-            EngineKind::Cascade => &models::ALL,
+            EngineKind::Cascade => &models::CASCADE,
             EngineKind::GptLive | EngineKind::GeminiLive => &[&models::VAD, &models::KWS],
         }
     }

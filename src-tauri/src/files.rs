@@ -109,6 +109,11 @@ pub struct Settings {
     /// sent there, the agent answering in it.
     #[serde(default)]
     pub thread_replies: Vec<String>,
+    /// Agents, by agent key, who are heard in more than English when
+    /// talked to on this computer (Portuguese, Spanish, French…); the rest
+    /// are heard in English.
+    #[serde(default)]
+    pub multilingual: Vec<String>,
     /// Which voice engine: "cascade" (on-device), "gpt-live" or
     /// "gemini-live". Kept as text so a newer Desk's choice survives.
     #[serde(default = "default_voice_engine")]
@@ -226,6 +231,7 @@ impl Default for Settings {
             voice: false,
             written_replies: Vec::new(),
             thread_replies: Vec::new(),
+            multilingual: Vec::new(),
             voice_engine: default_voice_engine(),
             audio: Default::default(),
             audio_at: None,

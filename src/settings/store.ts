@@ -29,6 +29,7 @@ interface SettingsStore extends Settings {
   audio: AudioPrefs;
   audioAt?: string;
   threadReplies: string[];
+  multilingual: string[];
   /** Each shortcut's keys: the chosen ones, else the default. */
   keys: Record<ShortcutId, string>;
   loaded: boolean;
@@ -70,6 +71,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     audio: { ...DEFAULT_AUDIO, ...s.audio },
     audioAt: s.audioAt,
     threadReplies: s.threadReplies ?? [],
+    multilingual: s.multilingual ?? [],
     loaded: true,
   });
 };
@@ -88,6 +90,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   voice: false,
   writtenReplies: [],
   threadReplies: [],
+  multilingual: [],
   voiceEngine: "cascade",
   audio: DEFAULT_AUDIO,
   shortcuts: {},
@@ -123,6 +126,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       voice: s.voice,
       writtenReplies: s.writtenReplies,
       threadReplies: s.threadReplies,
+      multilingual: s.multilingual,
       voiceEngine: s.voiceEngine,
       audio: s.audio,
       audioAt: s.audioAt,
