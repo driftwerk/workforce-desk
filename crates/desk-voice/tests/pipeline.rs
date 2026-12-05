@@ -662,3 +662,30 @@ fn a_multilingual_agent_woken_by_name_hears_portuguese() {
         "{said:?}"
     );
 }
+
+/// A recording for the app hears Portuguese and comes back as text, with
+/// nothing sent to anyone, even while a conversation holds the microphone.
+#[test]
+#[ignore = "needs the speech models and a Portuguese clip"]
+fn a_recording_for_the_app_hears_portuguese_and_sends_nothing() {
+    let clip = wav(std::path::Path::new(
+        &std::env::var("DESK_PT_CLIP").unwrap(),
+    ));
+    models()
+        .ensure(&[&models::ASR_MULTI], &AtomicBool::new(false), &mut |_| {})
+        .unwrap();
+    let mut l = listener();
+    l.set_mode(desk_voice::ListenMode::Open, Instant::now());
+    l.start_capture(desk_voice::Hearing::Multilingual, Instant::now());
+    let mut audio = silence(0.3);
+    audio.extend(&clip);
+    audio.extend(silence(0.5));
+    let sent = listen(&mut l, &audio);
+    assert!(sent.is_empty(), "{sent:?}");
+    let text = l.finish_capture(true, Instant::now()).unwrap();
+    eprintln!("{text}");
+    assert!(
+        words(&text).contains("preciso entregar o relatório"),
+        "{text}"
+    );
+}

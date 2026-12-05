@@ -50,6 +50,22 @@ export const claimVoice = (mode: "open" | "held" | null, hears: Hearing): Promis
 
 export const stopSpeaking = (): Promise<void> => invoke("voice_stop_speaking");
 
+/** Records what's said for the page itself (an exercise's "say it aloud"),
+ *  heard as `hears` (more than English when absent), until `listenStop`.
+ *  It takes the microphone from whatever has it, a talk included, and
+ *  stops anything being read out; nothing heard reaches an agent. The first
+ *  time it waits for the multilingual model, `voice-state` saying
+ *  "downloading" meanwhile. Rejects, worded for the person, when the
+ *  microphone isn't allowed or Desk is already listening for this. */
+export const listenStart = (hears?: Hearing): Promise<void> => invoke("voice_listen_start", { hears });
+
+/** Stops recording: what was said, or null when nothing was. The
+ *  microphone goes back to whatever had it. */
+export const listenStop = (): Promise<string | null> => invoke("voice_listen_stop");
+
+/** Stops recording, dropping what was said. */
+export const listenCancel = (): Promise<void> => invoke("voice_listen_cancel");
+
 /** An agent's answer to what a cloud voice model asked it. */
 export const toolResult = (callId: string, text: string): Promise<void> => invoke("voice_tool_result", { callId, text });
 
