@@ -353,6 +353,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     : all;
   const asideSet = new Set(aside ?? []);
   const shown = aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting;
+  // An exercise you've written since is done: it stays locked, so a reload
+  // never sends its results again.
+  const lastYours = shown.findLastIndex((m) => m.role === "user");
   // Your latest message, what ↑ and Edit replace: one you typed, not one
   // the overseer sent on, a command, or one that never got there.
   const mineAt = shown.findLastIndex((m) => m.role === "user" && !m.undelivered && !m.command && !relayedOf(m, sentOn));
@@ -608,6 +611,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         onRetry={retry}
                         onRemove={discard}
                         orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
+                        answered={exerciseAnswered(m, i, lastYours)}
                         {...turnOf(shown, m, i)}
                       />
                       {!editing && deleting !== m.id && m.startsThread && (
@@ -804,6 +808,11 @@ export const DmMessage = memo(function DmMessage({
   const chips = useMemo(() => (orphan ? <span className="faint small msg-note msg-orphan">Answered a deleted message</span> : undefined), [orphan]);
   return <Message message={message} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });
+
+/** Whether `m`, at `i`, sets an exercise you've answered: one you wrote after
+ *  (at `lastYours`). Only exercises: a form you passed by stays fillable. */
+export const exerciseAnswered = (m: ChatMessage, i: number, lastYours: number): boolean =>
+  m.role === "assistant" && i < lastYours && m.content.includes("```wf-learn");
 
 /** The answers to your message `m` in `shown`: those its turn said, by its
  *  client id, else what follows it until your next message. */
