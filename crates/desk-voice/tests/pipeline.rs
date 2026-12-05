@@ -689,3 +689,28 @@ fn a_recording_for_the_app_hears_portuguese_and_sends_nothing() {
         "{text}"
     );
 }
+
+/// A learner stopping to think mid-sentence, in a talk with an agent heard
+/// in more than English, is heard as one turn. Needs two 16 kHz clips, the
+/// sentence's two halves: `DESK_PT_HALVES=a.wav,b.wav`.
+#[test]
+#[ignore = "needs the speech models and two Portuguese clips"]
+fn a_pause_to_think_doesnt_end_a_learners_turn() {
+    let halves = std::env::var("DESK_PT_HALVES").unwrap();
+    let (a, b) = halves.split_once(',').unwrap();
+    models()
+        .ensure(&[&models::ASR_MULTI], &AtomicBool::new(false), &mut |_| {})
+        .unwrap();
+    let mut audio = silence(0.3);
+    audio.extend(wav(std::path::Path::new(a)));
+    audio.extend(silence(1.2));
+    audio.extend(wav(std::path::Path::new(b)));
+    audio.extend(silence(2.5));
+    let mut l = listener();
+    l.set_mode(desk_voice::ListenMode::Open, Instant::now());
+    l.set_claim_hearing(desk_voice::Hearing::Multilingual);
+    let said = listen(&mut l, &audio);
+    eprintln!("{said:?}");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(words(&said[0].text).contains("vou trabalhar"), "{said:?}");
+}

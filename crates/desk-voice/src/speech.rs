@@ -25,6 +25,12 @@ use crate::{Utterance, VoiceState};
 
 const VAD_WINDOW: usize = 512;
 const MAX_SPEECH_SECONDS: f32 = 20.0;
+/// How much longer than the voice model's own pause a learner's turn waits
+/// for more, in samples: about two seconds of quiet in all, time to think
+/// of the next word.
+const PATIENCE: u64 = SPEECH_RATE as u64 * 13 / 10;
+/// The quiet put between the pieces of a turn heard in parts, in samples.
+const PIECE_GAP: usize = SPEECH_RATE as usize / 4;
 /// The most a recording for the app keeps, in samples: a minute.
 const MAX_CAPTURE: usize = SPEECH_RATE as usize * 60;
 /// Silero marks speech a little late; soft onsets ("Scout") need this much
@@ -485,6 +491,18 @@ impl Said {
     }
 }
 
+/// A turn heard in pieces, waiting to see if there's more.
+struct Held {
+    samples: Vec<f32>,
+    /// Where its first piece began.
+    start: u64,
+    /// Where its last piece ended.
+    ended: u64,
+    named_before: bool,
+    /// What it's heard in: the conversation's, as it was when said.
+    hearing: Hearing,
+}
+
 /// The stretch of speech going on.
 #[derive(Debug, Clone, Copy, Default)]
 struct Stretch {
@@ -526,6 +544,11 @@ pub struct Listener {
     /// A recording for the app itself (an exercise's "say it aloud"), and
     /// what it's heard in: it comes back as text, never to an agent.
     capture: Option<(Vec<f32>, Hearing)>,
+    /// What's been said of a turn so far, for a listener who waits through
+    /// pauses ([`patient`](Self::patient)).
+    held: Option<Held>,
+    /// Speech is going on.
+    talking: bool,
 }
 
 impl Listener {
@@ -557,6 +580,38 @@ impl Listener {
             claim_hearing: Hearing::English,
             hearing: Hearing::English,
             capture: None,
+            held: None,
+            talking: false,
+        }
+    }
+
+    /// Whether a pause may be someone thinking, not the end of their turn: a
+    /// conversation held open with an agent heard in more than English, where
+    /// whoever talks may well be learning the language.
+    fn patient(&self) -> bool {
+        self.conversation.mode() == ListenMode::Open && self.claim_hearing == Hearing::Multilingual
+    }
+
+    /// Sends the turn held through pauses once it's been quiet long enough,
+    /// or at once when pauses no longer wait (the agent hears English now).
+    fn release_held(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
+        let patient = self.patient();
+        let due = self.held.as_ref().is_some_and(|h| {
+            !patient || !self.talking && self.clock.saturating_sub(h.ended) >= PATIENCE
+        });
+        if let Some(held) = due.then(|| self.held.take()).flatten() {
+            tracing::info!(
+                seconds = held.samples.len() as f32 / RATE as f32,
+                "voice: turn finished after pauses"
+            );
+            self.finish_segment(
+                &held.samples,
+                held.start,
+                held.named_before,
+                Some(held.hearing),
+                now,
+                out,
+            );
         }
     }
 
@@ -606,6 +661,10 @@ impl Listener {
 
     fn hear_text(&mut self, samples: &[f32]) -> String {
         let hearing = self.hearing();
+        self.hear_text_as(samples, hearing)
+    }
+
+    fn hear_text_as(&mut self, samples: &[f32], hearing: Hearing) -> String {
         let text = self.ears.transcribe(samples, hearing);
         // Heard in another language, the name the spotter heard may be
         // spelled that language's way ("Será" for Sarah).
@@ -630,6 +689,9 @@ impl Listener {
     /// Listens this way from now on (see [`ListenMode`]).
     pub fn set_mode(&mut self, mode: ListenMode, now: Instant) {
         tracing::info!(?mode, "voice: listening");
+        if mode != ListenMode::Open && self.held.take().is_some() {
+            tracing::info!("voice: a turn held through pauses was dropped with the conversation");
+        }
         self.conversation.set_mode(mode, now);
         self.named_at = None;
         self.ears.reset_spotter();
@@ -670,6 +732,7 @@ impl Listener {
         self.barge.hear(samples);
         self.hear(sounds, now, out);
         self.weigh(now, out);
+        self.release_held(now, out);
     }
 
     /// Ends the input: whatever speech is pending is treated as finished.
@@ -691,6 +754,7 @@ impl Listener {
                 }
                 Sound::SpeechStarted => {
                     tracing::info!("voice: speech started");
+                    self.talking = true;
                     self.conversation.speech_started(now);
                     self.barge.begin();
                     let start = self.clock.saturating_sub(ONSET_LATE);
@@ -701,6 +765,7 @@ impl Listener {
                     };
                 }
                 Sound::Segment(samples) => {
+                    self.talking = false;
                     self.conversation.speech_ended(now);
                     self.barge.end();
                     tracing::info!(
@@ -747,9 +812,40 @@ impl Listener {
         if !self.conversation.wants_transcript() {
             return;
         }
-        let text = self.transcribe(samples, out);
+        if self.patient() {
+            let (clock, hearing) = (self.clock, self.claim_hearing);
+            let held = self.held.get_or_insert_with(|| Held {
+                samples: Vec::new(),
+                start,
+                ended: clock,
+                named_before,
+                hearing,
+            });
+            if !held.samples.is_empty() {
+                held.samples.extend(std::iter::repeat_n(0.0, PIECE_GAP));
+            }
+            held.samples.extend_from_slice(samples);
+            held.ended = clock;
+            tracing::info!("voice: waiting in case there's more");
+            return;
+        }
+        self.release_held(now, out);
+        self.finish_segment(samples, start, named_before, None, now, out);
+    }
+
+    /// What was said, heard: sent unless it was our own reply coming back.
+    fn finish_segment(
+        &mut self,
+        samples: &[f32],
+        start: u64,
+        named_before: bool,
+        hearing: Option<Hearing>,
+        now: Instant,
+        out: &mut dyn FnMut(Heard),
+    ) {
+        let text = self.transcribe(samples, hearing, out);
         if self.said.may_come_back(self.clock)
-            && self.verdict(&text, self.stretch.start, Cut::Whole) == Verdict::Echo
+            && self.verdict(&text, start, Cut::Whole) == Verdict::Echo
         {
             tracing::info!("voice: heard our own reply; not sent");
             return;
@@ -823,10 +919,18 @@ impl Listener {
         }
     }
 
-    fn transcribe(&mut self, samples: &[f32], out: &mut dyn FnMut(Heard)) -> String {
+    fn transcribe(
+        &mut self,
+        samples: &[f32],
+        hearing: Option<Hearing>,
+        out: &mut dyn FnMut(Heard),
+    ) -> String {
         self.transcribing = true;
         out(Heard::Transcribing);
-        let text = self.hear_text(samples);
+        let text = match hearing {
+            Some(h) => self.hear_text_as(samples, h),
+            None => self.hear_text(samples),
+        };
         self.transcribing = false;
         tracing::info!(text, "voice: transcribed");
         text
@@ -859,7 +963,7 @@ impl Listener {
             out(Heard::Nothing);
             return;
         }
-        let text = self.transcribe(&held, out);
+        let text = self.transcribe(&held, None, out);
         let names = self.names().to_vec();
         match self.conversation.push_to_talk(&text, &names, now) {
             Some(u) => out(Heard::Utterance(u)),
@@ -1239,6 +1343,67 @@ mod tests {
         ]));
         hear(&mut listener, &told, named("Kat"));
         assert_eq!(told.lock().unwrap().heard_in, [Hearing::English]);
+    }
+
+    fn piece() -> Vec<Vec<Sound>> {
+        vec![
+            vec![Sound::SpeechStarted],
+            vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+        ]
+    }
+
+    fn quiet(seconds: f32) -> Vec<Vec<Sound>> {
+        let frames = (SPEECH_RATE as f32 * seconds / VAD_WINDOW as f32).ceil() as usize;
+        std::iter::repeat_n(Vec::new(), frames).collect()
+    }
+
+    #[test]
+    fn a_learner_thinking_mid_sentence_is_heard_as_one_turn() {
+        let (mut listener, told) = told_listener("Eu não vou trabalhar hoje.");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.set_claim_hearing(Hearing::Multilingual);
+        let mut heard = hear(&mut listener, &told, piece());
+        heard.extend(hear(&mut listener, &told, quiet(1.0)));
+        assert!(
+            heard.is_empty(),
+            "sent before the pause was over: {heard:?}"
+        );
+        heard.extend(hear(&mut listener, &told, piece()));
+        heard.extend(hear(&mut listener, &told, quiet(1.0)));
+        assert!(heard.is_empty(), "{heard:?}");
+        heard.extend(hear(&mut listener, &told, quiet(0.5)));
+        assert_eq!(
+            heard,
+            [
+                Heard::Transcribing,
+                Heard::Utterance(Utterance::new(None, "Eu não vou trabalhar hoje."))
+            ]
+        );
+        assert_eq!(told.lock().unwrap().heard_in, [Hearing::Multilingual]);
+    }
+
+    #[test]
+    fn an_english_conversation_takes_its_turn_at_once() {
+        let (mut listener, told) = told_listener("Status?");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        let heard = hear(&mut listener, &told, piece());
+        assert_eq!(
+            heard,
+            [
+                Heard::Transcribing,
+                Heard::Utterance(Utterance::new(None, "Status?"))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_turn_held_through_a_pause_goes_with_the_conversation() {
+        let (mut listener, told) = told_listener("Eu vou");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.set_claim_hearing(Hearing::Multilingual);
+        hear(&mut listener, &told, piece());
+        listener.set_mode(ListenMode::Names, Instant::now());
+        assert!(hear(&mut listener, &told, quiet(3.0)).is_empty());
     }
 
     #[test]
