@@ -25,14 +25,35 @@ export const enableVoice = (engine: string): Promise<void> => invoke("voice_enab
 export const disableVoice = (): Promise<void> => invoke("voice_disable");
 
 /** What the on-device engine hears someone speaking to an agent in. */
-export type Hearing = "english" | "multilingual";
+/** The languages someone can be learning (as `desk_voice::Language`). */
+export const LEARN_LANGUAGES = [
+  { code: "pt-BR", name: "Brazilian Portuguese" },
+  { code: "pt-PT", name: "European Portuguese" },
+  { code: "es", name: "Spanish" },
+  { code: "fr", name: "French" },
+  { code: "it", name: "Italian" },
+  { code: "de", name: "German" },
+  { code: "nl", name: "Dutch" },
+  { code: "ja", name: "Japanese" },
+  { code: "zh", name: "Mandarin Chinese" },
+  { code: "ko", name: "Korean" },
+] as const;
+export type LearnLanguage = (typeof LEARN_LANGUAGES)[number]["code"];
+
+/** What an agent hears someone in: English, any of 25 European languages
+ *  (on this computer), or a language they're learning (heard by OpenAI). */
+export type Hearing = "english" | "multilingual" | { learning: LearnLanguage };
+
+/** Only the languages this Desk knows, from settings a newer one may have saved. */
+export const knownLanguages = (saved: Readonly<Record<string, string>> | undefined): Record<string, LearnLanguage> =>
+  Object.fromEntries(Object.entries(saved ?? {}).filter((e): e is [string, LearnLanguage] => LEARN_LANGUAGES.some((l) => l.code === e[1])));
 
 /** Someone to wake on, the voice a live engine opens their session in, and
  *  what they're heard in (English when absent). */
 export interface RosterMember {
   name: string;
   voice?: VoiceSpec;
-  hears?: "multilingual";
+  hears?: Exclude<Hearing, "english">;
 }
 
 export const setVoiceRoster = (roster: RosterMember[]): Promise<void> => invoke("voice_set_roster", { roster });

@@ -7,8 +7,8 @@ import type { Agent, HubAccount } from "../chat/types";
 import { pairedHub } from "../hub/net";
 import { fileUrl, invoke } from "../platform";
 import { useSettings } from "../settings/store";
-import { tryVoice } from "../voice/api";
-import { voiceFor } from "../voice/route";
+import { tryVoice, type Hearing } from "../voice/api";
+import { hearingIn, voiceFor } from "../voice/route";
 
 /** The most a subtitle file may be: hours of cues, with room to spare. */
 export const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
@@ -39,14 +39,15 @@ let dropHeard: (() => void) | null = null;
  *  reaches the agent. Resolves with what was said once `stopListening` ends
  *  it, null when nothing was; rejects, worded for the person, when the
  *  microphone isn't allowed. One recording at a time: a new one drops one
- *  left running (an exercise scrolled away from, say), which hears nothing. */
-export const listen = async (call: typeof invoke = invoke): Promise<{ text: string } | null> => {
+ *  left running (an exercise scrolled away from, say), which hears nothing.
+ *  Heard as `hears`: in more than English unless said otherwise. */
+export const listen = async (call: typeof invoke = invoke, hears: Hearing = "multilingual"): Promise<{ text: string } | null> => {
   if (stopHeard) {
     dropHeard?.();
     stopHeard = dropHeard = null;
     await call("voice_listen_cancel").catch(() => undefined);
   }
-  await call("voice_listen_start", { hears: "multilingual" });
+  await call("voice_listen_start", { hears });
   return new Promise((resolve, reject) => {
     dropHeard = () => resolve(null);
     stopHeard = () => {
@@ -54,6 +55,15 @@ export const listen = async (call: typeof invoke = invoke): Promise<{ text: stri
       call<string | null>("voice_listen_stop").then((text) => resolve(text?.trim() ? { text } : null), reject);
     };
   });
+};
+
+/** What an exercise from agent `key` is heard in: the language someone's
+ *  learning with them, else more than English, as an exercise is practice
+ *  in another language whatever the agent is heard in otherwise. */
+export const exerciseHearing = (key: string): Hearing => {
+  const { multilingual, learning } = useSettings.getState();
+  const hearing = hearingIn(key, multilingual, learning);
+  return typeof hearing === "object" ? hearing : "multilingual";
 };
 
 /** Ends what `listen` is hearing. */
@@ -77,5 +87,5 @@ export function learnHost(hub: HubAccount | undefined, agent: string | undefined
           },
         }
       : {};
-  return hub && agent ? { speak: speakAs(`${hub.id}/${agent}`), listen: () => listen(), stopListening, ...files } : files;
+  return hub && agent ? { speak: speakAs(`${hub.id}/${agent}`), listen: () => listen(invoke, exerciseHearing(`${hub.id}/${agent}`)), stopListening, ...files } : files;
 }

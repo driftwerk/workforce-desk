@@ -22,12 +22,13 @@ import {
   type Utterance,
   type VoiceStatus,
   type Hearing,
+  type LearnLanguage,
 } from "./api";
 import { targetDm } from "./dms";
 import { voiceEngine } from "./engines";
 import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, repliesOver, replyStarted, switchTalk, toggleMute, toggleTalk, useMic } from "./mic";
 import type { VoiceSpec } from "../platform";
-import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
+import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 import { ERROR_IN_CHAT, speakable } from "./speakable";
 import { useVoiceStore } from "./store";
 
@@ -137,6 +138,20 @@ export const setHearsMore = (agent: string, on: boolean): void => {
   const { multilingual, set } = useSettings.getState();
   const others = multilingual.filter((a) => a !== agent);
   set({ multilingual: on ? [...others, agent] : others });
+  if (!on) setLearning(agent, null);
+};
+
+/** What `agent` (by key) hears what's said to them in. */
+export const hearingOf = (agent: string): Hearing => {
+  const { multilingual, learning } = useSettings.getState();
+  return hearingIn(agent, multilingual, learning);
+};
+
+/** Has `agent` (by key) talked to by someone learning `language`, heard by
+ *  OpenAI, or by nobody learning anything (`null`), from now on. */
+export const setLearning = (agent: string, language: LearnLanguage | null): void => {
+  const { [agent]: _was, ...others } = useSettings.getState().learning;
+  useSettings.getState().set({ learning: language ? { ...others, [agent]: language } : others });
 };
 
 /** Reads `text`, something delivered to be spoken, aloud in `agent`'s voice
@@ -312,7 +327,7 @@ const followMic = (): (() => void) => {
   // Whose language to hear in: the owner's, or, while nobody has the
   // microphone and their answer is still read out, the last owner's.
   let last = owner()?.agent ?? null;
-  const hearing = (): Hearing => (last && hearsMore(last) ? "multilingual" : "english");
+  const hearing = (): Hearing => (last ? hearingOf(last) : "english");
   let mode = claimMode();
   let hears = hearing();
   const claim = (next: typeof mode) => {
@@ -332,14 +347,14 @@ const followMic = (): (() => void) => {
     last = owner(s)?.agent ?? last;
     const next = claimMode(s);
     const h = hearing();
-    if (next === mode && h === hears) return;
+    if (next === mode && sameHearing(h, hears)) return;
     mode = next;
     hears = h;
     void claim(next);
   });
   const stopSettings = useSettings.subscribe(() => {
     const h = hearing();
-    if (h === hears) return;
+    if (sameHearing(h, hears)) return;
     hears = h;
     void claim(mode);
   });
@@ -362,7 +377,8 @@ export function useVoice(enabled: boolean) {
   const agentVoices = useSettings((s) => s.agentVoices);
   const formerNames = useSettings((s) => s.formerNames);
   const multilingual = useSettings((s) => s.multilingual);
-  const members = voiceRoster(roster, agentVoices, (a) => formerNames[agentKey(a)] ?? [], multilingual);
+  const learning = useSettings((s) => s.learning);
+  const members = voiceRoster(roster, agentVoices, (a) => formerNames[agentKey(a)] ?? [], (key) => hearingIn(key, multilingual, learning));
   const membersKey = JSON.stringify(members);
 
   useEffect(() => {

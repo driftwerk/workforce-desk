@@ -16,12 +16,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use desk_core::Paths;
 use desk_core::backend::Backend;
 use desk_voice::cascade::Voices;
+use desk_voice::conversation::Timing;
 use desk_voice::hub::{CloudSpeech, Grant, Hub, Sessions, SpeechError};
+use desk_voice::learner::{KeySource, OpenAiEars};
 use desk_voice::lookup::{self, Endpoints, Lookup};
 use desk_voice::models::{ASR_MULTI, Progress, TTS, default_dir};
 use desk_voice::realtime::gemini_live::GeminiLive;
 use desk_voice::realtime::gpt_live::GptLive;
-use desk_voice::speech::Speaker;
+use desk_voice::speech::{Listener, Speaker};
 use desk_voice::voices::{Hearing, Provider, VoiceInfo, engine_voices, kokoro_voices};
 use desk_voice::{
     Audio, Cascade, EngineKind, ListenMode, Member, Models, Realtime, SharedAudioOut, StopReason,
@@ -166,10 +168,8 @@ impl Voice {
 
     /// Whether anyone is to be heard in more than English.
     fn wants_multilingual(&self) -> bool {
-        *lock(&self.claim_hearing) == Hearing::Multilingual
-            || lock(&self.roster)
-                .iter()
-                .any(|m| m.hears == Hearing::Multilingual)
+        !lock(&self.claim_hearing).is_english()
+            || lock(&self.roster).iter().any(|m| !m.hears.is_english())
     }
 
     fn shared(&self) -> Shared {
@@ -329,7 +329,13 @@ fn start(
                 kokoro: kokoro(&shared.kokoro, models)?,
                 cloud: Some(shared.hub.clone()),
             };
-            Running::Cascade(Cascade::start(models, voices, events, open)?)
+            // What learners say is heard by OpenAI, with the key Desk keeps
+            // for OpenAI voices; nobody else's speech leaves this computer.
+            let hub = shared.hub.clone();
+            let key: KeySource = Arc::new(move || hub.get()?.speech_key("openai"));
+            let listener = Listener::new(models, Timing::default(), std::time::Instant::now())?
+                .with_cloud(Arc::new(OpenAiEars::new(key)));
+            Running::Cascade(Cascade::with_listener(listener, voices, events, open)?)
         }
         EngineKind::GptLive => Running::Live(
             kind,
@@ -796,7 +802,7 @@ pub async fn voice_listen_start(
     }
     let hearing = hears.unwrap_or(Hearing::Multilingual);
     let started = async {
-        if hearing == Hearing::Multilingual && !voice.models.installed(&ASR_MULTI) {
+        if !hearing.is_english() && !voice.models.installed(&ASR_MULTI) {
             let events = Events {
                 app: app.clone(),
                 state: voice.state.clone(),

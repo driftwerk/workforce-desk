@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyConversation, type ConversationState, type Turn } from "../chat/conversation";
 import { agentKey, type Agent, type ChatMessage } from "../chat/types";
-import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
+import { asked, failureIn, forModel, hearingIn, missingAgent, newAnswers, resolveAgent, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 
 const roster: Agent[] = [
   { hubId: "acme", id: "atlas", name: "Atlas", model: null, provider: null, isDefault: false },
@@ -151,6 +151,19 @@ describe("voice routing", () => {
   });
 
   it("marks a name heard in more than English when any agent it wakes is", () => {
-    expect(voiceRoster(roster, {}, () => [], ["local/atlas-l"])).toEqual([{ name: "Atlas", hears: "multilingual" }, { name: "allan" }]);
+    expect(voiceRoster(roster, {}, () => [], (k) => (k === "local/atlas-l" ? "multilingual" : "english"))).toEqual([{ name: "Atlas", hears: "multilingual" }, { name: "allan" }]);
+  });
+
+  it("marks a name a learner talks to with the language they're learning", () => {
+    const hearing = (k: string) => hearingIn(k, ["local/atlas-l"], { "local/atlas-l": "pt-BR" });
+    expect(voiceRoster(roster, {}, () => [], hearing)).toEqual([{ name: "Atlas", hears: { learning: "pt-BR" } }, { name: "allan" }]);
+  });
+});
+
+describe("hearingIn", () => {
+  it("hears a learner only when more than English is", () => {
+    expect(hearingIn("a", ["a"], { a: "es" })).toEqual({ learning: "es" });
+    expect(hearingIn("a", ["a"], {})).toBe("multilingual");
+    expect(hearingIn("a", [], { a: "es" })).toBe("english");
   });
 });

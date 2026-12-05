@@ -3,6 +3,7 @@
 //! transcribes the segments worth hearing, and Kokoro speaks.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::Instant;
 
 use eyre::{Context, Result, eyre};
@@ -18,6 +19,7 @@ use crate::conversation::{Conversation, ListenMode, NotToThem, Phase, Timing, Tr
 use crate::decode::Audio;
 use crate::directions::without_directions;
 use crate::keywords::{Keywords, SentencePiece, vocabulary};
+use crate::learner::CloudEars;
 use crate::models::{ASR, ASR_MULTI, KWS, Model, Models, TTS, VAD};
 use crate::resample::SPEECH_RATE;
 use crate::voices::{Hearing, kokoro_speaker};
@@ -396,7 +398,7 @@ impl Ears for OnDevice {
     }
 
     fn transcribe(&mut self, samples: &[f32], hearing: Hearing) -> String {
-        let asr = match (hearing, &self.multi) {
+        let asr = match (hearing.on_device(), &self.multi) {
             (Hearing::Multilingual, Some(multi)) => multi,
             _ => &self.asr,
         };
@@ -549,6 +551,8 @@ pub struct Listener {
     held: Option<Held>,
     /// Speech is going on.
     talking: bool,
+    /// Where what a learner finishes saying is heard ([`Hearing::Learning`]).
+    cloud: Option<Arc<dyn CloudEars>>,
 }
 
 impl Listener {
@@ -582,14 +586,21 @@ impl Listener {
             capture: None,
             held: None,
             talking: false,
+            cloud: None,
         }
+    }
+
+    /// Hears what learners finish saying with `cloud`.
+    pub fn with_cloud(mut self, cloud: Arc<dyn CloudEars>) -> Self {
+        self.cloud = Some(cloud);
+        self
     }
 
     /// Whether a pause may be someone thinking, not the end of their turn: a
     /// conversation held open with an agent heard in more than English, where
     /// whoever talks may well be learning the language.
     fn patient(&self) -> bool {
-        self.conversation.mode() == ListenMode::Open && self.claim_hearing == Hearing::Multilingual
+        self.conversation.mode() == ListenMode::Open && !self.claim_hearing.is_english()
     }
 
     /// Sends the turn held through pauses once it's been quiet long enough,
@@ -634,10 +645,10 @@ impl Listener {
     /// Loads (or lets go) the models what's wanted needs, now rather than at
     /// the first thing said; again once a model has been fetched.
     pub fn load_hearings(&mut self) {
-        let multi = Hearing::Multilingual;
-        let wanted = self.claim_hearing == multi
-            || self.hearings.values().any(|h| *h == multi)
-            || self.capture.as_ref().is_some_and(|(_, h)| *h == multi);
+        let more = |h: &Hearing| !h.is_english();
+        let wanted = more(&self.claim_hearing)
+            || self.hearings.values().any(more)
+            || self.capture.as_ref().is_some_and(|(_, h)| more(h));
         self.ears.want_multilingual(wanted);
     }
 
@@ -665,15 +676,35 @@ impl Listener {
     }
 
     fn hear_text_as(&mut self, samples: &[f32], hearing: Hearing) -> String {
-        let text = self.ears.transcribe(samples, hearing);
-        // Heard in another language, the name the spotter heard may be
-        // spelled that language's way ("Será" for Sarah).
-        match (hearing, self.conversation.phase()) {
-            (Hearing::Multilingual, Phase::Named { agent, .. }) => {
+        let text = self.ears.transcribe(samples, hearing.on_device());
+        self.respelled(text, hearing)
+    }
+
+    /// Heard in another language, the name the spotter heard may be spelled
+    /// that language's way ("Será" for Sarah).
+    fn respelled(&self, text: String, hearing: Hearing) -> String {
+        match self.conversation.phase() {
+            Phase::Named { agent, .. } if !hearing.is_english() => {
                 crate::address::respelled(&text, agent).unwrap_or(text)
             }
             _ => text,
         }
+    }
+
+    /// What someone finished saying: a learner's heard in the cloud, or here
+    /// when it can't be.
+    fn final_text(&mut self, samples: &[f32], hearing: Hearing) -> String {
+        if let (Some(language), Some(cloud)) = (hearing.learning(), self.cloud.clone()) {
+            let started = Instant::now();
+            match cloud.transcribe(samples, language) {
+                Ok(text) => {
+                    tracing::info!(took = ?started.elapsed(), "voice: heard by OpenAI");
+                    return self.respelled(text, hearing);
+                }
+                Err(e) => tracing::warn!("voice: heard here instead: {e:#}"),
+            }
+        }
+        self.hear_text_as(samples, hearing)
     }
 
     /// Listens for these names from now on. With none, only push-to-talk works.
@@ -804,6 +835,13 @@ impl Listener {
             }
             self.barged(now, out);
             self.named_at = None;
+            // Judged here; a learner's words are heard as they are otherwise.
+            let hearing = self.hearing();
+            let text = if hearing.learning().is_some() {
+                self.final_text(samples, hearing)
+            } else {
+                text
+            };
             if let Some(t) = self.conversation.transcript(&text, now) {
                 out(heard(t));
             }
@@ -927,10 +965,8 @@ impl Listener {
     ) -> String {
         self.transcribing = true;
         out(Heard::Transcribing);
-        let text = match hearing {
-            Some(h) => self.hear_text_as(samples, h),
-            None => self.hear_text(samples),
-        };
+        let hearing = hearing.unwrap_or_else(|| self.hearing());
+        let text = self.final_text(samples, hearing);
         self.transcribing = false;
         tracing::info!(text, "voice: transcribed");
         text
@@ -997,7 +1033,14 @@ impl Listener {
         self.conversation.speech_ended(now);
         self.ears.reset();
         let text = (keep && held.len() >= SPEECH_RATE as usize / 4).then(|| {
-            let text = self.ears.transcribe(&held, hearing);
+            let text = match (hearing.learning(), self.cloud.clone()) {
+                (Some(language), Some(cloud)) => cloud
+                    .transcribe(&held, language)
+                    .inspect_err(|e| tracing::warn!("voice: heard here instead: {e:#}"))
+                    .ok(),
+                _ => None,
+            }
+            .unwrap_or_else(|| self.ears.transcribe(&held, hearing.on_device()));
             tracing::info!(text, "voice: transcribed for the app");
             text
         });
@@ -1233,10 +1276,23 @@ mod tests {
     /// A stretch of `frames` frames at `level`, transcribing as `says`, over a
     /// sentence playing whose echo has been measured at 0.05.
     fn over_playback(level: f32, frames: usize, says: &str) -> Vec<Heard> {
+        over_playback_to(level, frames, says, |l| l)
+    }
+
+    /// [`over_playback`], to a listener `made` so.
+    fn over_playback_to(
+        level: f32,
+        frames: usize,
+        says: &str,
+        made: impl FnOnce(Listener) -> Listener,
+    ) -> Vec<Heard> {
         let told = std::sync::Arc::new(std::sync::Mutex::new(Told::default()));
         let now = Instant::now();
-        let mut listener =
-            Listener::with_ears(Box::new(ToldEars(told.clone())), Timing::default(), now);
+        let mut listener = made(Listener::with_ears(
+            Box::new(ToldEars(told.clone())),
+            Timing::default(),
+            now,
+        ));
         listener.set_mode(ListenMode::Open, now);
         listener.speaking();
         listener.playing("Two tests timed out again.");
@@ -1404,6 +1460,127 @@ mod tests {
         hear(&mut listener, &told, piece());
         listener.set_mode(ListenMode::Names, Instant::now());
         assert!(hear(&mut listener, &told, quiet(3.0)).is_empty());
+    }
+
+    /// Cloud ears that hear `says`, or fail; and what they were asked.
+    struct Cloud {
+        says: eyre::Result<&'static str>,
+        asked: std::sync::Mutex<Vec<crate::voices::Language>>,
+    }
+    impl CloudEars for Cloud {
+        fn transcribe(
+            &self,
+            _samples: &[f32],
+            language: crate::voices::Language,
+        ) -> Result<String> {
+            self.asked.lock().unwrap().push(language);
+            match &self.says {
+                Ok(t) => Ok(t.to_string()),
+                Err(e) => Err(eyre!("{e}")),
+            }
+        }
+    }
+
+    fn cloud(says: eyre::Result<&'static str>) -> Arc<Cloud> {
+        Arc::new(Cloud {
+            says,
+            asked: Default::default(),
+        })
+    }
+
+    const LEARNING: Hearing = Hearing::Learning(crate::voices::Language::BrazilianPortuguese);
+
+    /// A learner's turn, said with a pause in it, to `cloud`.
+    fn learners_turn(cloud: Arc<Cloud>) -> (Vec<Heard>, std::sync::Arc<std::sync::Mutex<Told>>) {
+        let (listener, told) = told_listener("You now vo travel her hoj.");
+        let mut listener = listener.with_cloud(cloud);
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.set_claim_hearing(LEARNING);
+        let mut heard = hear(&mut listener, &told, piece());
+        heard.extend(hear(&mut listener, &told, quiet(1.0)));
+        heard.extend(hear(&mut listener, &told, piece()));
+        heard.extend(hear(&mut listener, &told, quiet(2.0)));
+        (heard, told)
+    }
+
+    #[test]
+    fn a_learners_turn_is_heard_in_the_cloud_told_what_they_learn() {
+        let ears = cloud(Ok("Eu não vou trabalhar hoje."));
+        let (heard, told) = learners_turn(ears.clone());
+        assert_eq!(
+            heard,
+            [
+                Heard::Transcribing,
+                Heard::Utterance(Utterance::new(None, "Eu não vou trabalhar hoje."))
+            ]
+        );
+        assert_eq!(
+            *ears.asked.lock().unwrap(),
+            [crate::voices::Language::BrazilianPortuguese]
+        );
+        let told = told.lock().unwrap();
+        assert!(
+            told.heard_in.is_empty(),
+            "heard here too: {:?}",
+            told.heard_in
+        );
+        // Kept loaded to fall back on, and to judge speech over playback.
+        assert_eq!(told.multilingual, Some(true));
+    }
+
+    #[test]
+    fn a_learners_turn_the_cloud_cant_hear_is_heard_here() {
+        let (heard, told) = learners_turn(cloud(Err(eyre!("429 Rate limit reached"))));
+        assert_eq!(
+            heard,
+            [
+                Heard::Transcribing,
+                Heard::Utterance(Utterance::new(None, "You now vo travel her hoj."))
+            ]
+        );
+        assert_eq!(told.lock().unwrap().heard_in, [Hearing::Multilingual]);
+    }
+
+    #[test]
+    fn only_a_learner_is_heard_in_the_cloud() {
+        let ears = cloud(Ok("never"));
+        let (listener, told) = told_listener("Bom dia!");
+        let mut listener = listener.with_cloud(ears.clone());
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.set_claim_hearing(Hearing::Multilingual);
+        let heard = hear(&mut listener, &told, piece());
+        let mut heard = [heard, hear(&mut listener, &told, quiet(2.0))].concat();
+        listener.set_claim_hearing(Hearing::English);
+        heard.extend(hear(&mut listener, &told, piece()));
+        assert_eq!(
+            heard,
+            [
+                Heard::Transcribing,
+                Heard::Utterance(Utterance::new(None, "Bom dia!")),
+                Heard::Transcribing,
+                Heard::Utterance(Utterance::new(None, "Bom dia!")),
+            ]
+        );
+        assert!(ears.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_learners_recording_for_the_app_is_heard_in_the_cloud() {
+        let ears = cloud(Ok("Onde fica a praia?"));
+        let (listener, told) = told_listener("Non fai capraia?");
+        let mut listener = listener.with_cloud(ears.clone());
+        listener.start_capture(LEARNING, Instant::now());
+        hear(
+            &mut listener,
+            &told,
+            std::iter::repeat_n(vec![], 20).collect(),
+        );
+        assert_eq!(
+            listener.finish_capture(true, Instant::now()).as_deref(),
+            Some("Onde fica a praia?")
+        );
+        assert!(told.lock().unwrap().heard_in.is_empty());
+        assert_eq!(ears.asked.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -1615,6 +1792,25 @@ mod tests {
     }
 
     /// However quiet, what isn't in what's playing is someone.
+    #[test]
+    fn a_learner_cutting_in_is_judged_here_and_heard_in_the_cloud() {
+        let ears = cloud(Ok("Espera, como se diz isso?"));
+        let heard = over_playback_to(0.05, 6, "is fur a como say these", |l| {
+            let mut l = l.with_cloud(ears.clone());
+            l.set_claim_hearing(LEARNING);
+            l
+        });
+        assert!(heard.contains(&Heard::BargeIn), "{heard:?}");
+        assert!(
+            heard.contains(&Heard::Utterance(Utterance::new(
+                None,
+                "Espera, como se diz isso?"
+            ))),
+            "{heard:?}"
+        );
+        assert_eq!(ears.asked.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn words_that_are_not_playing_need_no_loudness() {
         let heard = over_playback(0.05, 6, "open the pull request");

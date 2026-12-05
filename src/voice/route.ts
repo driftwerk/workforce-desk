@@ -2,7 +2,7 @@ import type { ConversationState } from "../chat/conversation";
 import { finishedSpeech } from "../chat/conversation";
 import { agentKey, FEATURES, type Agent, type ChatMessage } from "../chat/types";
 import type { VoiceSpec } from "../platform";
-import type { RosterMember } from "./api";
+import type { Hearing, LearnLanguage, RosterMember } from "./api";
 import { formerNamesOf } from "../rooms/mentions";
 import { speakable } from "./speakable";
 
@@ -103,18 +103,29 @@ export const voiceFor = (agent: Agent, agentVoices: Record<string, VoiceSpec>, d
   return own && SPOKEN.has(own.provider) ? own : defaultVoice;
 };
 
+/** What an agent (by key) hears in: English, unless they're in
+ *  `multilingual`; then a language someone's learning with them, if any. */
+export const hearingIn = (agent: string, multilingual: readonly string[], learning: Readonly<Record<string, LearnLanguage>>): Hearing => {
+  if (!multilingual.includes(agent)) return "english";
+  const language = learning[agent];
+  return language ? { learning: language } : "multilingual";
+};
+
+export const sameHearing = (a: Hearing, b: Hearing): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 /** Who to wake on, each name once, with the live voice its agent has and
- *  whether they're heard in more than English (`multilingual`, agent keys). */
+ *  what they hear in (`hearing`, by agent key), when that isn't English. */
 export const voiceRoster = (
   roster: Agent[],
   agentVoices: Record<string, VoiceSpec>,
   former: Former = formerNamesOf,
-  multilingual: readonly string[] = [],
+  hearing: (agent: string) => Hearing = () => "english",
 ): RosterMember[] =>
   wakeNames(roster, former).map((name) => {
     const called = calledBy(name, roster, former);
     const voice = called.map((a) => agentVoices[agentKey(a)]).find((v) => v && LIVE.has(v.provider));
-    const hears = called.some((a) => multilingual.includes(agentKey(a))) ? ("multilingual" as const) : undefined;
+    const heard = called.map((a) => hearing(agentKey(a)));
+    const hears = heard.find((h) => typeof h === "object") ?? heard.find((h) => h === "multilingual");
     return { name, ...(voice ? { voice } : {}), ...(hears ? { hears } : {}) };
   });
 

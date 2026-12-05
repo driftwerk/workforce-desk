@@ -714,3 +714,26 @@ fn a_pause_to_think_doesnt_end_a_learners_turn() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(words(&said[0].text).contains("vou trabalhar"), "{said:?}");
 }
+
+/// OpenAI hears a learner's accented Portuguese as what they meant. Sends the
+/// clip to OpenAI: `DESK_OPENAI_KEY=… DESK_PT_CLIP=pt.wav cargo test -p
+/// desk-voice --test pipeline openai_hears -- --ignored --nocapture`
+#[test]
+#[ignore = "sends a clip to OpenAI, with a key of your own"]
+fn openai_hears_a_learner() {
+    let clip = wav(std::path::Path::new(
+        &std::env::var("DESK_PT_CLIP").unwrap(),
+    ));
+    let key = std::env::var("DESK_OPENAI_KEY").unwrap();
+    let ears =
+        desk_voice::learner::OpenAiEars::new(std::sync::Arc::new(move || Ok(Some(key.clone()))));
+    let started = Instant::now();
+    let text = desk_voice::learner::CloudEars::transcribe(
+        &ears,
+        &clip,
+        desk_voice::Language::BrazilianPortuguese,
+    )
+    .unwrap();
+    eprintln!("{text:?} in {:?}", started.elapsed());
+    assert!(!text.is_empty());
+}

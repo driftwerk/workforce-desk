@@ -30,7 +30,8 @@ import { WhatTheySee } from "./WhatTheySee";
 import { VoiceCard, VoiceDialog } from "./VoiceDialog";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
-import { setHearsMore } from "../voice/useVoice";
+import { LEARN_LANGUAGES, type LearnLanguage } from "../voice/api";
+import { setHearsMore, setLearning } from "../voice/useVoice";
 import { canStartThreads, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
 
 /** Parts of an agent's settings only Desk's main window has, handed down
@@ -611,6 +612,7 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
   const key = agentKey(agent);
   const own = agentVoices[key] ?? null;
   const hearsMore = useSettings((s) => s.multilingual.includes(key));
+  const learning = useSettings((s) => s.learning[key] ?? null);
   const [choosing, setChoosing] = useState(false);
 
   const choose = async (spec: VoiceSpec | null) => {
@@ -635,6 +637,7 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
         on={hearsMore}
         onChange={(next) => setHearsMore(key, next)}
       />
+      {hearsMore && <Learning agent={agent} learning={learning} onChange={(l) => setLearning(key, l)} />}
       {choosing && (
         <VoiceDialog
           title={`How ${agent.name} sounds`}
@@ -648,6 +651,48 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
     </section>
   );
 }
+
+/** Whether someone talking to `agent` is learning a language with them: if
+ *  so, what's said is heard by OpenAI, told so, which hears an accent the
+ *  models on this computer take for English. */
+function Learning({ agent, learning, onChange }: { agent: Agent; learning: LearnLanguage | null; onChange: (language: LearnLanguage | null) => void }) {
+  const desk = useDesk((s) => s.hub);
+  const [hasKey, setHasKey] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!desk || !learning) return;
+    let live = true;
+    desk
+      .vaultPaths()
+      .then((paths) => live && setHasKey(paths.includes(OPENAI_KEY)))
+      .catch(() => live && setHasKey(null));
+    return () => {
+      live = false;
+    };
+  }, [desk, learning]);
+  return (
+    <div className="ability-row">
+      <label className="ability-text">
+        <b>You're learning</b>
+        <span className="ability-sub">
+          {learning
+            ? `What you say to ${agent.name} is sent to OpenAI to be heard, which understands a learner's accent far better. Desk hears it on this computer instead if OpenAI can't.`
+            : `Learning a language with ${agent.name}? Choose it, and what you say is heard by OpenAI, which understands a learner's accent far better.`}
+          {learning && hasKey === false && " Add an OpenAI key in Settings → Voices first."}
+        </span>
+        <select className="ability-select" value={learning ?? ""} onChange={(e) => onChange((e.target.value || null) as LearnLanguage | null)}>
+          <option value="">Nothing in particular</option>
+          {LEARN_LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code}>
+              {l.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+const OPENAI_KEY = "speech/openai/api_key";
 
 /** How they reply in their DM: always in a thread, on a hub that can start
  *  one on a new message; nothing where it can't. */
