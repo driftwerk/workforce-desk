@@ -23,6 +23,10 @@ describe("speakable", () => {
       "Here's the fix: It compiles. The code is in the chat.",
     );
     expect(speakable("```\nonly code\n```")).toBe("The code is in the chat.");
+    expect(speakable('Vamos praticar!\n\n```wf-learn\n{"kind":"quiz"}\n```')).toBe("Vamos praticar! The exercise is in the chat.");
+    expect(speakable('```wf-form\n{}\n```')).toBe("The form is in the chat.");
+    expect(speakable("```rust\nfn main() {}\n```")).toBe("The code is in the chat.");
+    expect(speakable('```wf-learn\n{}\n```\n\n```wf-form\n{}\n```')).toBe("The rest is in the chat.");
     expect(speakable("Unclosed:\n```\nlet x = 1;")).toBe("Unclosed: The code is in the chat.");
   });
 
