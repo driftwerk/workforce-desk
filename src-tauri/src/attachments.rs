@@ -2,10 +2,15 @@
 //! them with that hub's token, which never leaves this side: shown through
 //! the `deskfile://localhost/<hub>/<agent>/<artifact>` scheme (ranges
 //! forwarded, so audio and video seek), opened in their app, saved where the
-//! person chooses, and uploaded from the page's own bytes.
+//! person chooses, and uploaded from the page's own bytes. Audio and video
+//! are copied whole to Desk's cache as they first play, and played from the
+//! copy after that.
 
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use percent_encoding::percent_decode_str;
 use reqwest::Url;
@@ -21,9 +26,22 @@ pub const SCHEME: &str = "deskfile";
 /// the rest of a long video gets it in pieces, never buffered whole.
 const RANGE_CHUNK: u64 = 2 * 1024 * 1024;
 
+/// The most bytes of audio and video Desk keeps copies of: past it, the
+/// copies played least lately go first.
+pub const MEDIA_CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+
+/// How long a file whose copy broke off waits before it is copied again.
+const COPY_RETRY_AFTER: Duration = Duration::from_secs(300);
+
+/// In a copy's folder: its bytes, what they are (their Content-Type), and
+/// the bytes while they are still coming.
+const COPY_DATA: &str = "data";
+const COPY_TYPE: &str = "type";
+const COPY_PARTIAL: &str = ".data.desk-download";
+
 /// A file of a conversation: the hub, the agent whose store holds it, and
 /// its artifact id.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FileRef {
     pub hub: String,
     pub agent: String,
@@ -34,11 +52,35 @@ pub struct FileRef {
 /// hub with that hub's token, by the client for where it is.
 pub struct Files {
     paired: Arc<Paired>,
+    /// Where audio and video are copied, when Desk has a cache folder.
+    media: Option<Arc<MediaCache>>,
+}
+
+/// Asks `file`'s hub for it, or for the `range` of it (held to
+/// [`RANGE_CHUNK`]).
+async fn fetch(
+    paired: &Arc<Paired>,
+    file: &FileRef,
+    range: Option<&str>,
+) -> Result<reqwest::Response, Failure> {
+    paired
+        .send(&file.hub, |hub| {
+            let url = download_url(hub.base.as_str(), &file.agent, &file.artifact)?;
+            let request = hub.client.get(url);
+            Some(match range {
+                Some(range) => request.header(header::RANGE, bounded_range(range)),
+                None => request,
+            })
+        })
+        .await
 }
 
 impl Files {
-    pub fn new(paired: Arc<Paired>) -> Self {
-        Self { paired }
+    pub fn new(paired: Arc<Paired>, media: Option<MediaCache>) -> Self {
+        Self {
+            paired,
+            media: media.map(Arc::new),
+        }
     }
 
     async fn download(
@@ -46,16 +88,34 @@ impl Files {
         file: &FileRef,
         range: Option<&str>,
     ) -> Result<reqwest::Response, Failure> {
-        self.paired
-            .send(&file.hub, |hub| {
-                let url = download_url(hub.base.as_str(), &file.agent, &file.artifact)?;
-                let request = hub.client.get(url);
-                Some(match range {
-                    Some(range) => request.header(header::RANGE, bounded_range(range)),
-                    None => request,
-                })
-            })
-            .await
+        fetch(&self.paired, file, range).await
+    }
+
+    /// Copies `file` whole into the media cache in the background, unless
+    /// it is being copied already or its copy broke off a moment ago; then
+    /// makes room in the cache.
+    fn copy_in_background(&self, file: &FileRef) {
+        let Some(media) = self.media.clone() else {
+            return;
+        };
+        if !media.begin(file) {
+            return;
+        }
+        let paired = Arc::clone(&self.paired);
+        let file = file.clone();
+        tauri::async_runtime::spawn(async move {
+            let copied = match fetch(&paired, &file, None).await {
+                Ok(response) => media.store(&file, response).await,
+                Err(e) => Err(e.to_string()),
+            };
+            if let Err(e) = &copied {
+                tracing::warn!(error = %e, hub = %file.hub, "a media file couldn't be copied to the cache");
+            }
+            media.end(&file, copied.is_ok());
+            if copied.is_ok() {
+                let _ = tauri::async_runtime::spawn_blocking(move || media.evict()).await;
+            }
+        });
     }
 
     /// What the scheme answers `request` with.
@@ -67,6 +127,16 @@ impl Files {
             .headers()
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok());
+        let held = match &self.media {
+            Some(media) => media.held(&file).await,
+            None => None,
+        };
+        let copied = held.is_some();
+        if let Some(copy) = held
+            && let Some(response) = answer_from(copy, range).await
+        {
+            return response;
+        }
         let response = match self.download(&file, range).await {
             Ok(response) => response,
             Err(Failure::Unknown | Failure::Refused(_)) => {
@@ -79,6 +149,14 @@ impl Files {
         };
         let status = response.status();
         let headers = forwarded(response.headers());
+        // A file Desk holds whole, asked for what only the hub answers (all
+        // of a long one, several ranges), isn't copied again.
+        if !copied
+            && let Some(limit) = self.media.as_ref().map(|m| m.limit)
+            && worth_copying(status, response.headers(), range.is_some(), limit)
+        {
+            self.copy_in_background(&file);
+        }
         let body = match response.bytes().await {
             Ok(body) => body.to_vec(),
             Err(e) => {
@@ -86,18 +164,13 @@ impl Files {
                 return empty(http::StatusCode::BAD_GATEWAY);
             }
         };
-        headers
-            .into_iter()
-            .fold(
-                http::Response::builder().status(status.as_u16()),
-                |b, (k, v)| b.header(k, v),
-            )
-            .header(header::CONTENT_LENGTH, body.len())
-            .header(header::CACHE_CONTROL, "private, max-age=3600")
-            .header(header::CONTENT_SECURITY_POLICY, "sandbox")
-            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .body(body)
-            .unwrap_or_else(|_| empty(http::StatusCode::BAD_GATEWAY))
+        secured(headers.into_iter().fold(
+            http::Response::builder().status(status.as_u16()),
+            |b, (k, v)| b.header(k, v),
+        ))
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(body)
+        .unwrap_or_else(|_| empty(http::StatusCode::BAD_GATEWAY))
     }
 
     /// Writes the whole of `file` to `dest`, through a temporary file beside
@@ -151,6 +224,350 @@ fn empty(status: http::StatusCode) -> http::Response<Vec<u8>> {
     let mut response = http::Response::new(Vec::new());
     *response.status_mut() = status;
     response
+}
+
+/// The answer to `range` from `copy`, read off the async runtime's
+/// threads; none when it is left to the hub or the copy couldn't be read.
+async fn answer_from(copy: WholeCopy, range: Option<&str>) -> Option<http::Response<Vec<u8>>> {
+    let range = range.map(str::to_string);
+    match tauri::async_runtime::spawn_blocking(move || copy.answer(range.as_deref())).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "a copy of a file couldn't be read");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// `builder` with what every answer to the page carries: kept a while,
+/// shown in a sandbox, never sniffed for another type.
+fn secured(builder: http::response::Builder) -> http::response::Builder {
+    builder
+        .header(header::CACHE_CONTROL, "private, max-age=3600")
+        .header(header::CONTENT_SECURITY_POLICY, "sandbox")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+}
+
+/// Whether the hub's answer is to a file worth copying whole: a part, or
+/// the whole, of audio or video (or of anything the page asked a range
+/// of), no longer than `limit` bytes.
+fn worth_copying(
+    status: reqwest::StatusCode,
+    headers: &HeaderMap,
+    ranged: bool,
+    limit: u64,
+) -> bool {
+    let media = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|t| t.trim().to_ascii_lowercase())
+        .is_some_and(|t| t.starts_with("video/") || t.starts_with("audio/"));
+    // A part says the whole file's length after its `/`; the whole says it
+    // as its own length.
+    let total = match status {
+        reqwest::StatusCode::PARTIAL_CONTENT => headers
+            .get(header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit_once('/'))
+            .and_then(|(_, total)| total.trim().parse::<u64>().ok()),
+        reqwest::StatusCode::OK => headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok()),
+        _ => return false,
+    };
+    (media || ranged) && total.is_some_and(|t| t <= limit)
+}
+
+/// What a Range header asks of a file `total` bytes long.
+#[derive(Debug, PartialEq, Eq)]
+enum Wanted {
+    /// No range: the whole file.
+    Whole,
+    /// Bytes `first..=last`, at most [`RANGE_CHUNK`] of them.
+    Part(u64, u64),
+    /// A range the file doesn't have.
+    Unsatisfiable,
+    /// A range not read here (several, another unit, malformed).
+    Unread,
+}
+
+/// What `range` asks of a file `total` bytes long: an open or long range
+/// held to [`RANGE_CHUNK`], an end past the file's held to its last byte,
+/// the last `N` bytes for `bytes=-N`.
+fn wanted(range: Option<&str>, total: u64) -> Wanted {
+    let Some(range) = range else {
+        return Wanted::Whole;
+    };
+    let Some((start, end)) = range
+        .trim()
+        .strip_prefix("bytes=")
+        .and_then(|r| r.split_once('-'))
+        .filter(|(_, end)| !end.contains(','))
+    else {
+        return Wanted::Unread;
+    };
+    let (start, end) = (start.trim(), end.trim());
+    let (first, last) = if start.is_empty() {
+        let Ok(n) = end.parse::<u64>() else {
+            return Wanted::Unread;
+        };
+        if n == 0 || total == 0 {
+            return Wanted::Unsatisfiable;
+        }
+        (total - n.min(total), total - 1)
+    } else {
+        let Ok(first) = start.parse::<u64>() else {
+            return Wanted::Unread;
+        };
+        let last = match end {
+            "" => u64::MAX,
+            end => match end.parse::<u64>() {
+                Ok(last) if last >= first => last,
+                _ => return Wanted::Unread,
+            },
+        };
+        if first >= total {
+            return Wanted::Unsatisfiable;
+        }
+        (first, last.min(total - 1))
+    };
+    Wanted::Part(first, last.min(first.saturating_add(RANGE_CHUNK - 1)))
+}
+
+/// Desk's copies of the audio and video it plays, under `root`: a folder
+/// per file, `<hub>/<agent>/<artifact>`, holding its bytes and what they
+/// are. A file is copied by one download at a time, and one whose copy
+/// broke off waits a while before it is tried again. Past `limit` bytes the
+/// copies played least lately are removed.
+pub struct MediaCache {
+    root: PathBuf,
+    limit: u64,
+    copying: Mutex<HashMap<FileRef, Copying>>,
+}
+
+/// Where a file's copy stands.
+enum Copying {
+    Now,
+    BrokeOff(Instant),
+}
+
+/// A whole copy of a file: where it is, its length, and what it is.
+struct WholeCopy {
+    path: PathBuf,
+    len: u64,
+    content_type: HeaderValue,
+}
+
+impl MediaCache {
+    pub fn new(root: PathBuf, limit: u64) -> Self {
+        Self {
+            root,
+            limit,
+            copying: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The folder of `file`'s copy.
+    fn dir(&self, file: &FileRef) -> PathBuf {
+        self.root
+            .join(safe_filename(&file.hub))
+            .join(safe_filename(&file.agent))
+            .join(safe_filename(&file.artifact))
+    }
+
+    /// Whether the caller is to copy `file`: not while it is being copied,
+    /// nor soon after its copy broke off.
+    fn begin(&self, file: &FileRef) -> bool {
+        let mut copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
+        match copying.get(file) {
+            Some(Copying::Now) => false,
+            Some(Copying::BrokeOff(at)) if at.elapsed() < COPY_RETRY_AFTER => false,
+            _ => {
+                copying.insert(file.clone(), Copying::Now);
+                true
+            }
+        }
+    }
+
+    /// `file`'s copy is over, whole or broken off.
+    fn end(&self, file: &FileRef, whole: bool) {
+        let mut copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
+        if whole {
+            copying.remove(file);
+        } else {
+            copying.insert(file.clone(), Copying::BrokeOff(Instant::now()));
+        }
+    }
+
+    /// The folders of the files being copied now.
+    fn being_copied(&self) -> HashSet<PathBuf> {
+        let copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
+        copying
+            .iter()
+            .filter(|(_, c)| matches!(c, Copying::Now))
+            .map(|(file, _)| self.dir(file))
+            .collect()
+    }
+
+    /// The whole copy of `file`, if there is one.
+    async fn held(&self, file: &FileRef) -> Option<WholeCopy> {
+        let dir = self.dir(file);
+        let content_type = tokio::fs::read_to_string(dir.join(COPY_TYPE)).await.ok()?;
+        let content_type = HeaderValue::from_str(content_type.trim()).ok()?;
+        let path = dir.join(COPY_DATA);
+        let len = tokio::fs::metadata(&path).await.ok()?.len();
+        Some(WholeCopy {
+            path,
+            len,
+            content_type,
+        })
+    }
+
+    /// Writes the hub's whole answer as `file`'s copy, through a partial
+    /// file renamed only once every byte the hub said it would send came.
+    async fn store(&self, file: &FileRef, mut response: reqwest::Response) -> Result<(), String> {
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(format!("the workspace answered {}", response.status()));
+        }
+        let expected = response.content_length();
+        if expected.is_some_and(|n| n > self.limit) {
+            return Err("it is larger than the cache".into());
+        }
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let dir = self.dir(file);
+        let partial = dir.join(COPY_PARTIAL);
+        let written = async {
+            tokio::fs::create_dir_all(&dir).await?;
+            let mut out = tokio::fs::File::create(&partial).await?;
+            let mut len = 0u64;
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| std::io::Error::other(e.without_url()))?
+            {
+                len += chunk.len() as u64;
+                if len > self.limit {
+                    return Err(std::io::Error::other("it is larger than the cache"));
+                }
+                out.write_all(&chunk).await?;
+            }
+            out.flush().await?;
+            if expected.is_some_and(|n| n != len) {
+                return Err(std::io::Error::other("the download broke off"));
+            }
+            // What it is is written first, so a copy is never without it.
+            tokio::fs::write(dir.join(COPY_TYPE), &content_type).await?;
+            tokio::fs::rename(&partial, dir.join(COPY_DATA)).await
+        }
+        .await;
+        if let Err(e) = written {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(e.to_string());
+        }
+        Ok(())
+    }
+
+    /// Makes the copies fit the cache's limit: removes those played least
+    /// lately past it, and partial files no download is writing; never a
+    /// copy being made.
+    fn evict(&self) {
+        evict(&self.root, self.limit, &self.being_copied());
+    }
+}
+
+/// Under `root`, removes the copies played least lately until the rest fit
+/// in `limit` bytes, and partial files left by downloads that ended; skips
+/// the folders in `busy`.
+fn evict(root: &Path, limit: u64, busy: &HashSet<PathBuf>) {
+    let subdirs = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .map(|e| e.path())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut copies = Vec::new();
+    for hub in subdirs(root) {
+        for agent in subdirs(&hub) {
+            for dir in subdirs(&agent) {
+                if busy.contains(&dir) {
+                    continue;
+                }
+                let _ = std::fs::remove_file(dir.join(COPY_PARTIAL));
+                if let Ok(meta) = std::fs::metadata(dir.join(COPY_DATA)) {
+                    let played = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    copies.push((played, meta.len(), dir));
+                }
+            }
+        }
+    }
+    copies.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let mut kept = 0u64;
+    for (_, len, dir) in copies {
+        kept = kept.saturating_add(len);
+        if kept > limit {
+            let _ = std::fs::remove_file(dir.join(COPY_DATA));
+            let _ = std::fs::remove_file(dir.join(COPY_TYPE));
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+}
+
+impl WholeCopy {
+    /// The answer to `range` from this copy: a part (206), a part it
+    /// doesn't have (416), or the whole of a short file (200); none for
+    /// what is left to the hub (a long file wanted whole, a range not read
+    /// here). A part from the start marks the copy as played now.
+    fn answer(&self, range: Option<&str>) -> std::io::Result<Option<http::Response<Vec<u8>>>> {
+        let total = self.len;
+        let (first, last) = match wanted(range, total) {
+            Wanted::Unread => return Ok(None),
+            Wanted::Whole if total > RANGE_CHUNK => return Ok(None),
+            Wanted::Unsatisfiable => {
+                return Ok(secured(http::Response::builder().status(416))
+                    .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .body(Vec::new())
+                    .ok());
+            }
+            Wanted::Whole => (0, total),
+            Wanted::Part(first, last) => (first, last + 1),
+        };
+        let mut file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&self.path)?;
+        if first == 0 {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        file.seek(SeekFrom::Start(first))?;
+        let mut body = vec![0; usize::try_from(last - first).map_err(std::io::Error::other)?];
+        file.read_exact(&mut body)?;
+        let builder = match range {
+            None => http::Response::builder().status(200),
+            Some(_) => http::Response::builder().status(206).header(
+                header::CONTENT_RANGE,
+                format!("bytes {first}-{}/{total}", last - 1),
+            ),
+        };
+        Ok(secured(builder)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_TYPE, self.content_type.clone())
+            .header(header::CONTENT_LENGTH, body.len())
+            .body(body)
+            .ok())
+    }
 }
 
 /// The file a `deskfile://localhost/<hub>/<agent>/<artifact>` URL names,
@@ -504,6 +921,274 @@ mod tests {
         ] {
             assert_eq!(bounded_range(kept), kept);
         }
+    }
+
+    #[test]
+    fn a_range_of_a_copy_is_read_as_a_player_asks_it() {
+        let total = 10 * RANGE_CHUNK;
+        assert_eq!(wanted(None, total), Wanted::Whole);
+        assert_eq!(wanted(Some("bytes=0-1"), total), Wanted::Part(0, 1));
+        assert_eq!(
+            wanted(Some("bytes=5-"), total),
+            Wanted::Part(5, 5 + RANGE_CHUNK - 1)
+        );
+        assert_eq!(
+            wanted(Some("bytes=0-999999999999"), total),
+            Wanted::Part(0, RANGE_CHUNK - 1)
+        );
+        // An end past the file is its last byte.
+        assert_eq!(wanted(Some("bytes=90-200"), 100), Wanted::Part(90, 99));
+        assert_eq!(wanted(Some("bytes=-10"), 100), Wanted::Part(90, 99));
+        assert_eq!(wanted(Some("bytes=-500"), 100), Wanted::Part(0, 99));
+        assert_eq!(
+            wanted(Some("bytes=-500"), total),
+            Wanted::Part(total - 500, total - 1)
+        );
+        for unsatisfiable in ["bytes=100-", "bytes=100-200", "bytes=-0"] {
+            assert_eq!(
+                wanted(Some(unsatisfiable), 100),
+                Wanted::Unsatisfiable,
+                "{unsatisfiable}"
+            );
+        }
+        assert_eq!(wanted(Some("bytes=0-"), 0), Wanted::Unsatisfiable);
+        for unread in [
+            "bytes=0-1,5-9",
+            "items=0-1",
+            "bytes=x-",
+            "bytes=9-3",
+            "bytes=-x",
+        ] {
+            assert_eq!(wanted(Some(unread), 100), Wanted::Unread, "{unread}");
+        }
+    }
+
+    fn copy_of(bytes: &[u8]) -> (tempfile::TempDir, WholeCopy) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(COPY_DATA);
+        std::fs::write(&path, bytes).unwrap();
+        let copy = WholeCopy {
+            path,
+            len: bytes.len() as u64,
+            content_type: HeaderValue::from_static("video/mp4"),
+        };
+        (dir, copy)
+    }
+
+    fn header_of(response: &http::Response<Vec<u8>>, name: HeaderName) -> &str {
+        response.headers().get(name).unwrap().to_str().unwrap()
+    }
+
+    #[test]
+    fn a_copy_answers_a_part_with_where_it_is_in_the_file() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        let (_dir, copy) = copy_of(&bytes);
+        let part = copy.answer(Some("bytes=10-19")).unwrap().unwrap();
+        assert_eq!(part.status(), 206);
+        assert_eq!(part.body(), &bytes[10..20]);
+        assert_eq!(header_of(&part, header::CONTENT_RANGE), "bytes 10-19/256");
+        assert_eq!(header_of(&part, header::CONTENT_LENGTH), "10");
+        assert_eq!(header_of(&part, header::CONTENT_TYPE), "video/mp4");
+        assert_eq!(header_of(&part, header::ACCEPT_RANGES), "bytes");
+        assert_eq!(header_of(&part, header::CONTENT_SECURITY_POLICY), "sandbox");
+        assert_eq!(header_of(&part, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+        assert_eq!(
+            header_of(&part, header::CACHE_CONTROL),
+            "private, max-age=3600"
+        );
+
+        let probe = copy.answer(Some("bytes=0-1")).unwrap().unwrap();
+        assert_eq!(probe.body(), &bytes[..2]);
+        assert_eq!(header_of(&probe, header::CONTENT_RANGE), "bytes 0-1/256");
+
+        let tail = copy.answer(Some("bytes=-6")).unwrap().unwrap();
+        assert_eq!(tail.body(), &bytes[250..]);
+        assert_eq!(header_of(&tail, header::CONTENT_RANGE), "bytes 250-255/256");
+
+        let rest = copy.answer(Some("bytes=200-")).unwrap().unwrap();
+        assert_eq!(rest.body(), &bytes[200..]);
+
+        let whole = copy.answer(None).unwrap().unwrap();
+        assert_eq!(whole.status(), 200);
+        assert_eq!(whole.body(), &bytes);
+        assert!(whole.headers().get(header::CONTENT_RANGE).is_none());
+
+        let past = copy.answer(Some("bytes=256-")).unwrap().unwrap();
+        assert_eq!(past.status(), 416);
+        assert_eq!(header_of(&past, header::CONTENT_RANGE), "bytes */256");
+        assert!(past.body().is_empty());
+
+        assert!(copy.answer(Some("bytes=0-1,4-5")).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_long_copy_is_answered_in_pieces_and_never_whole() {
+        let bytes = vec![7u8; (RANGE_CHUNK + 10) as usize];
+        let (_dir, copy) = copy_of(&bytes);
+        let open = copy.answer(Some("bytes=0-")).unwrap().unwrap();
+        assert_eq!(open.body().len() as u64, RANGE_CHUNK);
+        assert_eq!(
+            header_of(&open, header::CONTENT_RANGE),
+            format!("bytes 0-{}/{}", RANGE_CHUNK - 1, RANGE_CHUNK + 10)
+        );
+        let rest = copy
+            .answer(Some(&format!("bytes={RANGE_CHUNK}-")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(rest.body().len(), 10);
+        // Wanted whole, it is left to the hub.
+        assert!(copy.answer(None).unwrap().is_none());
+    }
+
+    fn file(artifact: &str) -> FileRef {
+        FileRef {
+            hub: "local".into(),
+            agent: "scout".into(),
+            artifact: artifact.into(),
+        }
+    }
+
+    #[test]
+    fn a_file_is_copied_by_one_download_at_a_time() {
+        let cache = MediaCache::new(PathBuf::from("/nowhere"), MEDIA_CACHE_LIMIT);
+        let (a, b) = (file("art_a"), file("art_b"));
+        assert!(cache.begin(&a));
+        assert!(
+            !cache.begin(&a),
+            "a second request waits for the first copy"
+        );
+        assert!(cache.begin(&b));
+        assert_eq!(
+            cache.being_copied(),
+            HashSet::from([cache.dir(&a), cache.dir(&b)])
+        );
+        cache.end(&a, true);
+        assert!(cache.begin(&a), "a copy since removed is copied again");
+        cache.end(&b, false);
+        assert!(!cache.begin(&b), "a copy that broke off rests a while");
+        assert_eq!(cache.being_copied(), HashSet::from([cache.dir(&a)]));
+    }
+
+    #[test]
+    fn whats_worth_copying_is_media_that_fits() {
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.insert(HeaderName::from_static(k), HeaderValue::from_static(v));
+            }
+            h
+        };
+        let ok = reqwest::StatusCode::OK;
+        let part = reqwest::StatusCode::PARTIAL_CONTENT;
+        let video_part = headers(&[
+            ("content-type", "video/mp4"),
+            ("content-range", "bytes 0-1/900"),
+        ]);
+        assert!(worth_copying(part, &video_part, true, 1000));
+        assert!(!worth_copying(part, &video_part, true, 899), "too big");
+        let audio = headers(&[("content-type", "Audio/mpeg"), ("content-length", "900")]);
+        assert!(worth_copying(ok, &audio, false, 1000));
+        let image = headers(&[("content-type", "image/png"), ("content-length", "900")]);
+        assert!(!worth_copying(ok, &image, false, 1000));
+        assert!(
+            worth_copying(ok, &image, true, 1000),
+            "the page asked a range"
+        );
+        let unknown = headers(&[("content-type", "video/mp4")]);
+        assert!(!worth_copying(ok, &unknown, true, 1000), "no length");
+        assert!(!worth_copying(
+            reqwest::StatusCode::NOT_FOUND,
+            &audio,
+            true,
+            1000
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_copy_is_held_only_once_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = MediaCache::new(root.path().to_path_buf(), MEDIA_CACHE_LIMIT);
+        let f = file("art_1");
+        assert!(cache.held(&f).await.is_none());
+        let dir = cache.dir(&f);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(COPY_PARTIAL), b"half").unwrap();
+        assert!(cache.held(&f).await.is_none());
+        std::fs::write(dir.join(COPY_DATA), b"whole").unwrap();
+        assert!(cache.held(&f).await.is_none(), "not without what it is");
+        std::fs::write(dir.join(COPY_TYPE), "video/webm").unwrap();
+        let copy = cache.held(&f).await.unwrap();
+        assert_eq!(
+            (copy.len, copy.content_type.to_str().unwrap()),
+            (5, "video/webm")
+        );
+    }
+
+    fn answered(status: u16, body: &'static [u8]) -> reqwest::Response {
+        reqwest::Response::from(
+            http::Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, "video/mp4")
+                .body(body.to_vec())
+                .unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn only_the_whole_file_is_kept_as_its_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = MediaCache::new(root.path().to_path_buf(), 8);
+        let f = file("art_1");
+        assert!(cache.store(&f, answered(206, b"ab")).await.is_err());
+        assert!(cache.store(&f, answered(200, b"too long!")).await.is_err());
+        assert!(cache.held(&f).await.is_none());
+        assert!(!cache.dir(&f).join(COPY_PARTIAL).exists());
+        cache.store(&f, answered(200, b"frames")).await.unwrap();
+        let copy = cache.held(&f).await.unwrap();
+        assert_eq!(std::fs::read(&copy.path).unwrap(), b"frames");
+        assert_eq!(copy.content_type, "video/mp4");
+    }
+
+    #[test]
+    fn the_copies_played_least_lately_go_first() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = MediaCache::new(root.path().to_path_buf(), 25);
+        let now = SystemTime::now();
+        let put = |artifact: &str, len: usize, ago: u64| {
+            let dir = cache.dir(&file(artifact));
+            std::fs::create_dir_all(&dir).unwrap();
+            let data = dir.join(COPY_DATA);
+            std::fs::write(&data, vec![0u8; len]).unwrap();
+            std::fs::write(dir.join(COPY_TYPE), "video/mp4").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&data)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(ago))
+                .unwrap();
+            dir
+        };
+        let newest = put("art_new", 10, 1);
+        let middle = put("art_mid", 10, 60);
+        let oldest = put("art_old", 10, 3600);
+        let copying = cache.dir(&file("art_busy"));
+        std::fs::create_dir_all(&copying).unwrap();
+        std::fs::write(copying.join(COPY_PARTIAL), b"coming").unwrap();
+        let stale = cache.dir(&file("art_stale"));
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join(COPY_PARTIAL), b"left").unwrap();
+        assert!(cache.begin(&file("art_busy")));
+
+        cache.evict();
+
+        assert!(newest.join(COPY_DATA).exists());
+        assert!(middle.join(COPY_DATA).exists());
+        assert!(!oldest.exists(), "past the limit");
+        assert!(copying.join(COPY_PARTIAL).exists(), "still being written");
+        assert!(
+            !stale.join(COPY_PARTIAL).exists(),
+            "left by a download that ended"
+        );
     }
 
     #[test]

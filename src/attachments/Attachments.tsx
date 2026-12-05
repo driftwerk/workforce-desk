@@ -239,21 +239,41 @@ function PdfCard({ held }: { held: Held }) {
   );
 }
 
+/** Audio or video as a player: a video shows its still until it plays, and
+ *  one that won't play here says so, beside opening it in its app. */
 function MediaFile({ held }: { held: Held }) {
+  const [broken, setBroken] = useState(false);
   const url = src(held);
   const video = held.kind.shown === "video";
+  const thumb = thumbnailOf(held.file.thumbnail_url);
+  const poster = thumb ? src(held, thumb) : undefined;
+  const onError = () => setBroken(true);
   return (
     <div className="att">
       {url &&
+        !broken &&
         (video ? (
-          <video className="att-video" controls preload="metadata" src={url} aria-label={held.file.filename} />
+          <video
+            className="att-video"
+            controls
+            preload="metadata"
+            src={url}
+            poster={poster}
+            aria-label={held.file.filename}
+            onError={onError}
+          />
         ) : (
-          <audio className="att-audio" controls preload="metadata" src={url} aria-label={held.file.filename} />
+          <audio className="att-audio" controls preload="metadata" src={url} aria-label={held.file.filename} onError={onError} />
         ))}
       <div className="att-head">
         <Title held={held} />
         <FileActions held={held} />
       </div>
+      {broken && (
+        <span className="small state-blocked att-problem" role="alert">
+          This {video ? "video" : "recording"} won’t play here. Open it in its app instead.
+        </span>
+      )}
     </div>
   );
 }
