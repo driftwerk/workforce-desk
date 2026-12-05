@@ -6,6 +6,8 @@ import { RoutedApproval } from "../chat/Approvals";
 import { saveMadeFile } from "../attachments/save";
 import { linkParts, openLink } from "../shell/links";
 import { DESK_RICH_HOST } from "../shell/richHost";
+import { useChat } from "../chat/store";
+import { learnHost } from "./learnHost";
 import type { Relayed } from "../chat/relayed";
 import type { ChatMessage, DeliveryKind } from "../chat/types";
 import { DeskActions } from "../overview/DeskActions";
@@ -150,14 +152,17 @@ export const Message = memo(function Message({
   /** When the message after it came. */
   turnUntil?: string;
 }) {
+  const hubs = useChat((s) => s.hubs);
+  const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
   const host = useMemo<RichHost>(
     () => ({
       ...DESK_RICH_HOST,
+      ...learnHost(fileHub, origin?.agent),
       answered,
       saveFile: saveMadeFile,
       submitForm: async (summary, values) => onSubmitForm(summary, values),
     }),
-    [onSubmitForm, answered],
+    [onSubmitForm, answered, fileHub, origin?.agent],
   );
   const setups = message.role === "assistant" ? Math.max(setupsStarted(steps), setupsStarted(message.tools)) : 0;
   const proposals = message.role === "assistant" ? Math.max(proposalsMade(steps), proposalsMade(message.tools)) : 0;

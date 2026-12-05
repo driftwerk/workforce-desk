@@ -656,7 +656,7 @@ export const disconnected = (s: ConversationState): ConversationState => ({
 
 /** Every block @workforce/rich renders; the hub teaches an agent only the
  *  ones it has enabled. */
-export const RICH_KINDS = ["tables", "charts", "forms", "maps", "diagrams", "images"] as const;
+export const RICH_KINDS = ["tables", "charts", "forms", "maps", "diagrams", "images", "learning"] as const;
 
 /** What Desk draws besides the blocks: a chart an agent's chart tool made,
  *  from its spec, in place of its picture. */

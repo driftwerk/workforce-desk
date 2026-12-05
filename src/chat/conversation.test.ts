@@ -134,7 +134,7 @@ describe("conversation", () => {
     expect([...url.searchParams.keys()].sort()).toEqual(["accept", "agent_id", "channel", "desk", "rich"]);
     expect(url.searchParams.get("channel")).toBe("desk");
     expect(url.searchParams.get("agent_id")).toBe("allan");
-    expect(url.searchParams.get("rich")).toBe("tables,charts,forms,maps,diagrams,images,chart_specs");
+    expect(url.searchParams.get("rich")).toBe("tables,charts,forms,maps,diagrams,images,learning,chart_specs");
     const room = new URL(wsPath("allan", "desk:release"), "ws://hub.invalid");
     expect(room.searchParams.get("channel")).toBe("desk:release");
     expect(url.searchParams.get("desk")).toBe("1");
