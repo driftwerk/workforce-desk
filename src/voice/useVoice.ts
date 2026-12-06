@@ -205,6 +205,21 @@ export const endHold = (): void => {
   void pushToTalk(false).catch(failed);
 };
 
+/** The latest Turns, until it stops, for `sayInTalk`. */
+let running: Turns | null = null;
+
+/** Your answer to an exercise or form in `key`'s DM while you're talking
+ *  with it: sent as part of the talk, so the agent answers it aloud and the
+ *  talk goes on. `shown` is what the voice bar shows you said. False when
+ *  that DM isn't talking, or answers in writing: send it as typed. */
+export const sayInTalk = (key: string, text: string, shown: string): boolean => {
+  const { talk, hold } = useMic.getState();
+  if (!running || talk !== key || hold || replyOf(key) === "written") return false;
+  running.heard({ agent: null, text });
+  useVoiceStore.setState({ transcript: shown });
+  return true;
+};
+
 /** Spoken turns: each utterance goes to its agent's DM through the chat
  *  store — the DM holding the microphone's, else the agent it named — and
  *  the answer goes back when it finishes. */
@@ -212,6 +227,10 @@ export class Turns {
   private current: Agent | null = null;
   private waiting = new Map<string, () => void>();
   private speaking = false;
+
+  constructor() {
+    running = this;
+  }
 
   status(s: VoiceStatus) {
     if (s.state === "off" || (s.state === "listening" && s.conversation === null)) this.current = null;
@@ -315,6 +334,7 @@ export class Turns {
   }
 
   stop() {
+    if (running === this) running = null;
     for (const done of [...this.waiting.values()]) done();
     this.current = null;
   }

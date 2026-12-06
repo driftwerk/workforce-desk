@@ -58,6 +58,7 @@ import { useUnread } from "../unread/summary";
 import { DmVoiceBar, DmVoiceControls, useDmVoiceEntries } from "../voice/DmVoice";
 import { ComposerMore } from "./ComposerMore";
 import { useDmPresence } from "../voice/dms";
+import { sayInTalk } from "../voice/useVoice";
 import { after } from "./time";
 import type { ReadPoint } from "../hub/types";
 
@@ -261,7 +262,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
 
   const submitForm = useCallback(
     (summary: string, values: Record<string, unknown>) =>
-      !!activeAgent && send(activeAgent, formAnswer(summary, values)),
+      !!activeAgent && (sayInTalk(activeAgent, formAnswer(summary, values), summary) || send(activeAgent, formAnswer(summary, values))),
     [activeAgent, send],
   );
   const retrySend = useChat((s) => s.retry);

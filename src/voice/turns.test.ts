@@ -8,7 +8,7 @@ import { setDevToken } from "../hub/devTokens";
 import { FakeSocket } from "../testing/sockets";
 import { claimMode, owner, QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { endConversation, REPLY_SILENCE_MS, switchConversation, talkOrEnd, Turns } from "./useVoice";
+import { endConversation, REPLY_SILENCE_MS, sayInTalk, switchConversation, talkOrEnd, Turns } from "./useVoice";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/plugin-global-shortcut", () => ({ register: vi.fn(), unregister: vi.fn() }));
@@ -488,5 +488,30 @@ describe("spoken turns by name, through the chat store", () => {
     expect(useVoiceStore.getState().notice).not.toBeNull();
     next(turns);
     expect(useVoiceStore.getState().notice).toBeNull();
+  });
+});
+
+describe("an exercise answered in a talk", () => {
+  it("is said in the talk, so its answer is read aloud", () => {
+    const turns = fresh();
+    useMic.setState({ ...QUIET, talk: key, since: 1 });
+    expect(sayInTalk(key, "Quiz: 2 of 3.\n\n```json\n{}\n```", "Quiz: 2 of 3.")).toBe(true);
+    expect(useChat.getState().send).toHaveBeenCalledWith(key, "Quiz: 2 of 3.\n\n```json\n{}\n```", {
+      voice: { reply: "spoken", speech: expect.anything() },
+    });
+    expect(useVoiceStore.getState().transcript).toBe("Quiz: 2 of 3.");
+    turns.stop();
+    expect(sayInTalk(key, "again", "again")).toBe(false);
+  });
+
+  it("is typed when that DM isn't talking, or answers in writing", () => {
+    fresh();
+    expect(sayInTalk(key, "Quiz: 2 of 3.", "Quiz: 2 of 3.")).toBe(false);
+    useMic.setState({ ...QUIET, talk: "local/other", since: 1 });
+    expect(sayInTalk(key, "Quiz: 2 of 3.", "Quiz: 2 of 3.")).toBe(false);
+    useMic.setState({ ...QUIET, talk: key, since: 1 });
+    useSettings.setState({ writtenReplies: [key] });
+    expect(sayInTalk(key, "Quiz: 2 of 3.", "Quiz: 2 of 3.")).toBe(false);
+    expect(useChat.getState().send).not.toHaveBeenCalled();
   });
 });
