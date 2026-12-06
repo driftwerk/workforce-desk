@@ -22,6 +22,7 @@ import { readableError } from "../chat/agentError";
 import { PlanSignIn } from "../floor/PlanCards";
 import { TicketKeys } from "../board/TicketChip";
 import { commandMarkdown, shownText } from "../chat/commands";
+import { formAnswerParts } from "../chat/forms";
 import { SetupCards, setupsSince, setupsStarted } from "../chat/SetupCard";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 
@@ -235,6 +236,8 @@ export const Message = memo(function Message({
           <p className="msg-text">
             <code className="msg-command-text">{shownText(message.content.trim())}</code>
           </p>
+        ) : you && !relayed && formAnswerParts(message.content) ? (
+          <FormAnswer {...formAnswerParts(message.content)!} />
         ) : message.role !== "assistant" ? (
           <p className="msg-text">
             <Linked text={relayed?.text ?? (message.role === "user" ? shownText(message.content) : message.content)} />
@@ -287,3 +290,19 @@ export const Message = memo(function Message({
     </>
   );
 });
+
+/** Your answer to a form or an exercise: its summary, with the values the
+ *  agent was sent folded away beneath it. */
+function FormAnswer({ summary, values }: { summary: string; values: string }) {
+  return (
+    <>
+      <p className="msg-text">
+        <Linked text={summary} />
+      </p>
+      <details className="msg-steps">
+        <summary className="small">What was sent</summary>
+        <pre className="small msg-form-values">{values}</pre>
+      </details>
+    </>
+  );
+}

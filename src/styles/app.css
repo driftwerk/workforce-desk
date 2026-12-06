@@ -3554,6 +3554,12 @@ samp,
 .msg-steps[open] > summary {
   margin-bottom: 6px;
 }
+.msg-form-values {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
 
 /* ── Message actions and notes ──────────────────────────────────────────── */
 
