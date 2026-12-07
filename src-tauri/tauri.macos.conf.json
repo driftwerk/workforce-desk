@@ -19,6 +19,10 @@
     ]
   },
   "bundle": {
+    "icon": [
+      "icons/icon.icns",
+      "icons/icon.icon"
+    ],
     "targets": [
       "app",
       "dmg"

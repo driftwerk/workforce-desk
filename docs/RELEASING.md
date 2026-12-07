@@ -402,6 +402,13 @@ TARGETS=aarch64-apple-darwin HUB_REPO=../workforce-public-desk scripts/build-sid
 npx tauri build --target aarch64-apple-darwin --bundles app
 ```
 
+The app icon needs Xcode 26: `tauri build` compiles `src-tauri/icons/icon.icon`
+(Icon Composer) into the app's `Assets.car` with its `actool`, and with an
+older Xcode it only logs that it skipped it, leaving macOS 26 to frame the
+fallback `icon.icns`. `scripts/mac-icon.sh check Desk.app` says whether a build
+has it. After changing `icon.icon`, run `scripts/mac-icon.sh` to render
+`icon.icns` from it again.
+
 Drop `TARGETS` and use `--target universal-apple-darwin` for both
 architectures. Plan on roughly 30 GB of free disk for that. The script checks
 first; `MIN_FREE_GB` overrides the limit. A local build is unsigned unless you

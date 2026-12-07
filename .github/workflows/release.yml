@@ -241,6 +241,9 @@ jobs:
       - name: Check the Intel memory store
         run: desk/scripts/intel-memory.sh check "$APP/Contents/MacOS/Desk Memory"
 
+      - name: Check the app icon
+        run: desk/scripts/mac-icon.sh check "$APP"
+
       - name: Import the Developer ID certificate
         id: cert
         env:

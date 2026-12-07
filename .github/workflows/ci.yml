@@ -147,6 +147,9 @@ jobs:
         if: matrix.frontend
         working-directory: desk
         run: npx tsc --noEmit && npx vitest run
+      - name: macOS app icon
+        if: runner.os == 'macOS'
+        run: desk/scripts/mac-icon.sh check
       # Desk's Chrome extension: its types, its build, and end to end in
       # Chrome for Testing with a throwaway profile.
       - name: Chrome extension
