@@ -11,6 +11,7 @@ import {
   type ServerMessage,
   type ToolCall,
   type TurnPhase,
+  type TurnProgress,
 } from "./types";
 import { pairedHub } from "../hub/net";
 import { backoff, detach, keepAlive, OPEN } from "../hub/socket";
@@ -54,6 +55,24 @@ export interface Turn {
   heardAt?: number;
   /** The client id of the message it was asked with. */
   clientId?: string;
+  /** When it started. */
+  since?: number;
+  /** Its card as the hub last sent it, and when that came. */
+  progress?: HeardProgress;
+}
+
+/** A turn's card, and when it came: its ages count on from then. */
+export interface HeardProgress {
+  card: TurnProgress;
+  at: number;
+}
+
+/** What a finished turn came to, beside its answer. */
+export interface TurnDone {
+  ms: number;
+  steps: number;
+  tokens?: number;
+  cost?: number;
 }
 
 /** A tool call waiting for you to allow or deny it. */
@@ -90,6 +109,9 @@ export interface ConversationState {
   settled?: ReadonlySet<string>;
   /** The turns the hub took into a running turn, by ref: they got there. */
   taken?: readonly string[];
+  /** What each finished turn with a card came to, by the id its answer is
+   *  kept under. */
+  done?: Readonly<Record<string, TurnDone>>;
 }
 
 export const emptyConversation = (): ConversationState => ({
@@ -266,6 +288,7 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
       : folded.messages,
     turns: msg.turn_ref ? foldTurn(folded.turns, msg.turn_ref, msg, now) : folded.turns,
     prompts: foldPrompts(folded.prompts, msg),
+    ...doneWith(folded, msg, now),
   };
   // A turn that starts while nothing was sent isn't the person's, and its
   // prompt is only kept, unless the hub sends it on live.
@@ -294,6 +317,14 @@ const heard = (messages: ChatMessage[], clientId: string | undefined, msg: Serve
   if (!m || !!m.undelivered === refused) return messages;
   const { undelivered: _was, ...rest } = m;
   return [...messages.slice(0, i), refused ? { ...m, undelivered: true } : rest, ...messages.slice(i + 1)];
+};
+
+/** `s`'s finished turns with turn `msg` ends, when it had a card and its
+ *  answer was kept. */
+const doneWith = (s: ConversationState, msg: ServerMessage, now: number): Pick<ConversationState, "done"> => {
+  const t = msg.type === "turn_end" && msg.turn_ref ? s.turns[msg.turn_ref] : undefined;
+  const done = t && msg.id ? doneOf(t, now) : null;
+  return done && msg.id ? { done: { ...s.done, [msg.id]: done } } : {};
 };
 
 /** The frames that write into an answer. */
@@ -378,7 +409,25 @@ const newTurn = (ref: string, now: number): Turn => ({
   state: "live",
   acked: false,
   heardAt: now,
+  since: now,
 });
+
+/** What a frame says of its turn's card, if anything. */
+const progressOf = (msg: ServerMessage, now: number): Pick<Turn, "progress"> =>
+  msg.progress ? { progress: { card: msg.progress, at: now } } : {};
+
+/** What turn `t`, ending at `now`, came to: its time, its steps and what it spent. */
+export const doneOf = (t: Turn, now: number): TurnDone | null => {
+  const card = t.progress?.card;
+  if (!card) return null;
+  const tokens = card.usage ? card.usage.input_tokens + card.usage.output_tokens : undefined;
+  return {
+    ms: Math.max(0, now - (t.since ?? now)),
+    steps: card.earlier + card.steps.length,
+    ...(tokens !== undefined ? { tokens } : {}),
+    ...(card.usage?.cost_usd !== undefined ? { cost: card.usage.cost_usd } : {}),
+  };
+};
 
 /** One frame of turn `ref` folded into its draft. */
 const foldTurn = (turns: Record<string, Turn>, ref: string, msg: ServerMessage, now: number): Record<string, Turn> => {
@@ -405,8 +454,12 @@ const foldTurn = (turns: Record<string, Turn>, ref: string, msg: ServerMessage, 
         return { ...t, text: msg.content ?? t.text, working: null };
       case "image":
         return { ...t, attachments: withFiles(t.attachments, framed(msg)) };
-      case "turn_snapshot":
-        return { ...t, text: msg.text ?? "", working: snapshotWorking(msg, now), state: "live" };
+      case "turn_snapshot": {
+        const working = snapshotWorking(msg, now);
+        return { ...t, text: msg.text ?? "", working, state: "live", since: working.since, ...progressOf(msg, now) };
+      }
+      case "turn_progress":
+        return { ...t, ...progressOf(msg, now) };
       case "turn_end":
         return { ...t, working: null, state: "ended" };
       case "error":
@@ -670,6 +723,7 @@ export const wsPath = (agentId: string, channel = "desk"): string =>
     channel,
     rich: [...RICH_KINDS, ...DRAWN].join(","),
     desk: "1",
+    card: "1",
     accept: "*/*",
   })}`;
 

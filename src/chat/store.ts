@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { Conversation, emptyConversation, type ConversationState, type QueuedOutcome } from "./conversation";
+import { currentTurn, type PausedTurn } from "./turnStatus";
 import { cursorIn, fetchHistory, prepend } from "./history";
 import { settle, type Reading } from "./legacy";
 import { keptOf } from "./reconcile";
@@ -41,6 +42,30 @@ export interface History {
 }
 
 const blankHistory = (): History => ({ state: "loading", messages: [], more: false, earlier: "idle", loadedAt: null });
+
+/** What Resume says to a paused turn's agent. */
+export const CARRY_ON = "Carry on from where you stopped.";
+/** What Nudge asks a turn that has gone quiet. */
+export const NUDGE = "You've gone quiet. Are you still going? Tell me what you're waiting on, or carry on.";
+/** What Restart step asks once it has stopped a turn that went quiet. */
+export const RESTART_STEP = "That last step went quiet, so I stopped it. Start that step again.";
+
+/** Asks `text` as the agent's next turn, once the one stopping has: it
+ *  goes with what was queued, which goes on with it. */
+const askNext = (key: string, text: string) => {
+  const { enqueue, resumeQueue } = useChat.getState();
+  enqueue(key, text);
+  resumeQueue(key);
+};
+
+/** `key`'s turn is no longer paused: you resumed it, or said something else. */
+const unpause = (key: string) => {
+  if (!(key in useChat.getState().paused)) return;
+  useChat.setState((s) => {
+    const { [key]: _was, ...rest } = s.paused;
+    return { paused: rest };
+  });
+};
 
 interface ChatStore {
   hubs: HubAccount[];
@@ -106,6 +131,17 @@ interface ChatStore {
   answerPrompt: (key: string, requestId: string, choice: PermissionChoice) => boolean;
   /** Stops the agent's turn; what's queued for it then waits, paused. */
   cancel: (key: string) => void;
+  /** The turns you paused, by agent key, until you resume them or send. */
+  paused: Record<string, PausedTurn>;
+  /** Stops the agent's turn as paused: its card stays, its clock stopped,
+   *  until you resume it. */
+  pause: (key: string) => void;
+  /** Asks the agent to carry on from where you paused it. */
+  resume: (key: string) => void;
+  /** Asks a turn that has gone quiet what it is waiting on, in the turn. */
+  nudge: (key: string) => void;
+  /** Stops a turn that has gone quiet and asks it to start its step again. */
+  restartStep: (key: string) => void;
   /** Each DM's threads, by agent key, the one with the newest reply first;
    *  absent until read, and on a hub that has none. */
   threads: Record<string, ThreadSummary[]>;
@@ -800,6 +836,7 @@ export const useChat = create<ChatStore>((set, get) => ({
     settleLive(key, page.messages, { began: started, seen: new Set(was.messages.map((m) => m.id)) });
   },
   send: (key, content, opts = {}) => {
+    unpause(key);
     const { agent: base, parent } = splitKey(key);
     // The message a thread was started by, sent (again) under its parent's
     // id: it starts the thread, which the hub does once.
@@ -842,6 +879,28 @@ export const useChat = create<ChatStore>((set, get) => ({
     const c = get().conversations[key];
     for (const t of Object.values(c?.turns ?? {})) if (t.state === "live") stopped.add(t.ref);
     live.get(key)?.cancel();
+  },
+  paused: {},
+  pause: (key) => {
+    const c = get().conversations[key];
+    if (!c?.working) return;
+    const now = Date.now();
+    const turn = currentTurn(c);
+    const card = turn?.progress?.card;
+    const steps = card ? card.earlier + card.steps.length : (turn?.tools.length ?? 0);
+    get().cancel(key);
+    set((s) => ({ paused: { ...s.paused, [key]: { since: turn?.since ?? c.working!.since, at: now, steps } } }));
+  },
+  resume: (key) => {
+    unpause(key);
+    askNext(key, CARRY_ON);
+  },
+  nudge: (key) => {
+    get().send(key, NUDGE);
+  },
+  restartStep: (key) => {
+    get().cancel(key);
+    askNext(key, RESTART_STEP);
   },
   queues: {},
   threads: {},

@@ -45,7 +45,7 @@ vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
-const { useChat, STREAM_END_GRACE_MS } = await import("../chat/store");
+const { useChat, STREAM_END_GRACE_MS, CARRY_ON, RESTART_STEP } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { Rooms } = await import("./Rooms");
 
@@ -108,6 +108,7 @@ beforeEach(() => {
     roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
     rosterRead: true,
     queues: {},
+    paused: {},
   });
 });
 afterEach(() => {
@@ -204,6 +205,27 @@ describe("typing while an agent works", () => {
     expect(s.sent.filter((m) => m.type === "cancel")).toHaveLength(1);
     expect(s.chats).toHaveLength(1);
     expect(queued()).toEqual(["and staging"]);
+  });
+
+  it("pauses the turn from its card, keeps the card paused, and resumes it where it stopped", async () => {
+    const { s, ref } = await working();
+    fireEvent.click(screen.getByRole("button", { name: "Pause Allan" }));
+    expect(s.sent.filter((m) => m.type === "cancel")).toHaveLength(1);
+    await ends(s, ref);
+    expect(document.querySelector(".turn-card")?.getAttribute("data-status")).toBe("paused");
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(s.chats.at(-1)).toMatchObject({ content: CARRY_ON });
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+
+  it("restarts a step by stopping the turn and asking it again, after what was queued", async () => {
+    const { s } = await working();
+    act(() => type("and staging"));
+    act(() => useChat.getState().restartStep(KEY));
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(s.sent.filter((m) => m.type === "cancel")).toHaveLength(1);
+    expect(s.chats.at(-1)).toMatchObject({ content: `and staging\n\n${RESTART_STEP}`, mode: "queue" });
   });
 
   it("holds what's queued after a Stop, and what you queue behind it, until you send it on", async () => {

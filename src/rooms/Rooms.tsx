@@ -27,7 +27,7 @@ import { dirtyFiles, useDrafts } from "../crew/files";
 import { useProviders } from "../providers/store";
 import { CloseButton, Dialog } from "../ui/Dialog";
 import { AgentMark } from "../ui/Mark";
-import { WorkingRow } from "../chat/WorkingRow";
+import { AgentChip, AgentTurn, askedBy, TurnOutcome } from "../chat/TurnCard";
 import { PendingSetups, setupsStarted } from "../chat/SetupCard";
 import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
@@ -485,6 +485,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             <span className="room-title-name">
               <h1 className="display-lg">{agent.name}</h1>
               <GroupChip item={agentItem(agent)} />
+              <AgentChip chatKey={activeAgent} convo={convo} />
             </span>
             <span className="faint small">
               {subtitle}
@@ -615,6 +616,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         answered={exerciseAnswered(m, i, lastYours)}
                         {...turnOf(shown, m, i)}
                       />
+                      {m.role === "assistant" && (
+                        <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
+                      )}
                       {!editing && deleting !== m.id && m.startsThread && (
                         <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
                       )}
@@ -664,13 +668,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                     onAnswer={(choice) => answerPrompt(activeAgent, p.requestId, choice)}
                   />
                 ))}
-                {convo.working && !answering ? (
-                  <WorkingRow agent={agentKey(agent)} name={agent.name} working={convo.working} tools={pending?.tools}>
-                    <PendingSetups origin={origin} message={pending} before={shown.findLast((m) => m.role === "user")?.at} />
-                  </WorkingRow>
-                ) : (
+                <AgentTurn chatKey={activeAgent} agent={agentKey(agent)} name={agent.name} convo={convo} answering={answering} tools={pending?.tools}>
                   <PendingSetups origin={origin} message={pending} before={shown.findLast((m) => m.role === "user")?.at} />
-                )}
+                </AgentTurn>
               </div>
             </div>
             {around && (

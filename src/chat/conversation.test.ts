@@ -131,7 +131,7 @@ describe("conversation", () => {
     const url = new URL(wsPath("allan"), "ws://hub.invalid");
     expect(url.pathname).toBe("/ws");
     expect(url.searchParams.has("token")).toBe(false);
-    expect([...url.searchParams.keys()].sort()).toEqual(["accept", "agent_id", "channel", "desk", "rich"]);
+    expect([...url.searchParams.keys()].sort()).toEqual(["accept", "agent_id", "card", "channel", "desk", "rich"]);
     expect(url.searchParams.get("channel")).toBe("desk");
     expect(url.searchParams.get("agent_id")).toBe("allan");
     expect(url.searchParams.get("rich")).toBe("tables,charts,forms,maps,diagrams,images,learning,chart_specs");
@@ -245,6 +245,33 @@ describe("a Desk connection's turns", () => {
     );
     expect(back.turns.t1).toMatchObject({ state: "live", text: "Part one. Part two. Part three." });
     expect(back.messages.filter((m) => m.role === "assistant").map((m) => [m.id, m.content])).toEqual([["r1", "Part one. Part two. Part three."]]);
+  });
+
+  it("keeps a turn's card as the hub last sent it, and what the turn came to once it ends", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-07T10:00:00Z") });
+    const card = {
+      steps: [{ tool: "coding.claude", detail: "Fix the build", age_ms: 2_000 }],
+      earlier: 2,
+      earlier_ms: 9_000,
+      usage: { input_tokens: 40_000, output_tokens: 2_000, cost_usd: 0.31 },
+      quiet_ms: 500,
+    };
+    const live = run([declared, stamp("typing"), stamp("turn_progress", { progress: card })]);
+    expect(live.turns.t1!.progress).toEqual({ card, at: Date.now() });
+    expect(live.messages.filter((m) => m.role === "assistant")).toEqual([]);
+    vi.advanceTimersByTime(65_000);
+    const done = run([stamp("stream_start"), stamp("stream_delta", { content: "Fixed." }), stamp("stream_end"), stamp("turn_end")], live);
+    expect(done.done).toEqual({ r1: { ms: 65_000, steps: 3, tokens: 42_000, cost: 0.31 } });
+    vi.useRealTimers();
+  });
+
+  it("takes a snapshot's card, and keeps no card nor totals from a hub that sends none", () => {
+    const card = { steps: [], earlier: 0, earlier_ms: 0, resumes_in_ms: 30_000, quiet_ms: 1_000 };
+    const back = run([declared, stamp("turn_snapshot", { status: "waiting", since: "2026-10-30T10:00:00Z", progress: card })]);
+    expect(back.turns.t1!.progress?.card).toEqual(card);
+    const old = run([declared, stamp("typing"), stamp("tool_start", { content: "web.search" }), stamp("turn_end")]);
+    expect(old.turns.t1!.progress).toBeUndefined();
+    expect(old.done).toBeUndefined();
   });
 
   it("keeps one answer when the hub sends it whole after streaming it, by its id", () => {
