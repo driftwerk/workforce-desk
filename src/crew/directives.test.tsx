@@ -75,7 +75,7 @@ beforeEach(() => {
   asked = [];
   view = {
     bossScope: "g-acme",
-    questions: [q("merge", "Can I merge pull requests?", "checks", true), q("production", "Can I deploy to production?")],
+    questions: [q("merge", "May sessions merge pull requests Desk approves?", "checks", true), q("production", "Can I deploy to production?")],
     own: [{ id: "o1", text: "Never touch billing", inherited: false }],
     stopAsking: false,
     skipped: false,
@@ -103,7 +103,7 @@ describe("the directives card", () => {
     });
     // The main boss's answer is already chosen, and says so.
     const merge = screen.getByRole("radiogroup", {
-      name: "Can I merge pull requests?",
+      name: "May sessions merge pull requests Desk approves?",
     });
     expect(within(merge).getByRole("radio", { name: "After checks pass" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText("From Desk’s main boss")).toBeTruthy();
@@ -213,7 +213,7 @@ describe("the directives card", () => {
     await screen.findByText(/Skipped\. I’ll ask again another day/);
     fireEvent.click(screen.getByRole("button", { name: "Answer now" }));
     await screen.findByRole("radiogroup", {
-      name: "Can I merge pull requests?",
+      name: "May sessions merge pull requests Desk approves?",
     });
   });
 
@@ -258,14 +258,14 @@ describe("the directives card", () => {
     await screen.findByText(/2 directives still open/);
     fireEvent.click(screen.getByRole("button", { name: "Answer" }));
     const prod = await screen.findByRole("radiogroup", { name: "Can I deploy to production?" });
-    expect(screen.queryByRole("radiogroup", { name: "Can I merge pull requests?" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "May sessions merge pull requests Desk approves?" })).toBeNull();
     // One answered here stays, so the keyboard keeps its place.
     fireEvent.click(within(prod).getByRole("radio", { name: "Yes" }));
     await waitFor(() => expect(within(rowOf(prod)).getByRole("status").textContent).toBe("Kept."));
     expect(screen.getByRole("radiogroup", { name: "Can I deploy to production?" })).toBe(prod);
     expect(screen.getByText(/1 directive still open: spend\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show all 3" }));
-    expect(screen.getByRole("radiogroup", { name: "Can I merge pull requests?" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "May sessions merge pull requests Desk approves?" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Show all 3" })).toBeNull();
   });
 });
@@ -274,13 +274,13 @@ describe("the Boss sheet's directives", () => {
   it("lists each with how it's used, clears one, forgets your own, and says whether it asks", async () => {
     view = {
       ...view,
-      questions: [q("merge", "Can I merge pull requests?", "checks"), q("production", "Can I deploy to production?")],
+      questions: [q("merge", "May sessions merge pull requests Desk approves?", "checks"), q("production", "Can I deploy to production?")],
     };
     render(<BossDirectives boss="g-acme" name="Astra" />);
     await screen.findByText("Directives");
     expect(screen.getByText(/Used 4 times/)).toBeTruthy();
     expect(screen.getByText(/Unanswered ones it decides itself/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Clear: Can I merge pull requests?" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear: May sessions merge pull requests Desk approves?" }));
     await waitFor(() =>
       expect(asked.at(-1)?.body).toEqual({
         boss: "g-acme",

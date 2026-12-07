@@ -5,8 +5,8 @@ import type { DirectiveQuestion, Directives, DirectivesOpen } from "../hub/types
 import { plainError } from "../ui/plainError";
 
 // Act fully's directives: a few standing answers the boss asks for when Act
-// fully goes on ("Can I merge pull requests?"), kept as your preferences for
-// it. One card in its DM asks them; the group's Boss sheet lists them to
+// fully goes on ("May sessions merge pull requests Desk approves?"), kept as
+// your preferences for it. One card in its DM asks them; the group's Boss sheet lists them to
 // change; a quiet update says, at most once a day, which are still open.
 // Nothing waits on them: an unanswered one the boss decides itself, and says.
 
