@@ -716,14 +716,16 @@ export const RICH_KINDS = ["tables", "charts", "forms", "maps", "diagrams", "ima
 const DRAWN = ["chart_specs"] as const;
 
 /** A conversation's socket on its hub, with what it asks for. It names no
- *  token: the native side puts the hub's in the handshake's header. */
+ *  token: the native side puts the hub's in the handshake's header. A DM
+ *  shows its turn's card, which takes the place of the turn's check-ins; a
+ *  room keeps them. */
 export const wsPath = (agentId: string, channel = "desk"): string =>
   `/ws?${new URLSearchParams({
     agent_id: agentId,
     channel,
     rich: [...RICH_KINDS, ...DRAWN].join(","),
     desk: "1",
-    card: "1",
+    ...(channel === "desk" ? { card: "1" } : {}),
     accept: "*/*",
   })}`;
 

@@ -258,9 +258,6 @@ export const FEATURES = {
    *  tells the agent in its own words. A hub without it is told them as a
    *  line of the room's, from Desk. */
   roster: "desk.roster",
-  /** The hub sends a live turn's card (`turn_progress`) to a Desk that
-   *  shows it, and keeps the check-ins it replaces off the chat. */
-  progress: "desk.progress",
 } as const;
 
 export type DeliveryKind =

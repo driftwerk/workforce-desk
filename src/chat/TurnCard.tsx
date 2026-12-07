@@ -3,11 +3,12 @@ import { AgentMark } from "../ui/Mark";
 import { elapsed } from "../rooms/progress";
 import { useNow } from "./WorkingRow";
 import {
+  agentStatus,
   clockTime,
-  currentTurn,
   dollars,
   footerOf,
   heartbeatOf,
+  liveOf,
   planOf,
   sessionOf,
   shortCount,
@@ -376,8 +377,8 @@ export function AgentTurn({
 }) {
   const paused = useChat((s) => s.paused[chatKey]);
   const { pause, cancel, resume, nudge, restartStep } = useChat.getState();
-  if (!(convo.working && !answering) && !paused) return <>{children}</>;
-  const live: Live = { working: convo.working, turn: currentTurn(convo), prompts: convo.prompts.length, paused };
+  const live = liveOf(convo, paused);
+  if (!live || !((convo.working && !answering) || paused)) return <>{children}</>;
   return (
     <TurnCard
       agent={agent}
@@ -425,6 +426,16 @@ export function TurnOutcome({ chatKey, message, asked, done, latest }: { chatKey
 /** The agent's status beside its name while a turn runs or waits paused. */
 export function AgentChip({ chatKey, convo }: { chatKey: string; convo: ConversationState }) {
   const paused = useChat((s) => s.paused[chatKey]);
-  if (!convo.working && !paused && !convo.prompts.length) return null;
-  return <LiveChip live={{ working: convo.working, turn: currentTurn(convo), prompts: convo.prompts.length, paused }} size="sm" />;
+  const live = liveOf(convo, paused);
+  return live && <LiveChip live={live} size="sm" />;
+}
+
+/** The agent's status in its row of the agent list, while it has one. */
+export function AgentListChip({ chatKey }: { chatKey: string }) {
+  const convo = useChat((s) => s.conversations[chatKey]);
+  const paused = useChat((s) => s.paused[chatKey]);
+  const queued = useChat((s) => (s.queues[chatKey]?.items.length ?? 0) > 0);
+  const now = useNow();
+  const status = agentStatus(convo, { paused, queued, now });
+  return status && <StatusChip status={status} size="sm" />;
 }

@@ -137,6 +137,7 @@ describe("conversation", () => {
     expect(url.searchParams.get("rich")).toBe("tables,charts,forms,maps,diagrams,images,learning,chart_specs");
     const room = new URL(wsPath("allan", "desk:release"), "ws://hub.invalid");
     expect(room.searchParams.get("channel")).toBe("desk:release");
+    expect(room.searchParams.has("card")).toBe(false);
     expect(url.searchParams.get("desk")).toBe("1");
     expect(url.searchParams.get("accept")).toBe("*/*");
   });

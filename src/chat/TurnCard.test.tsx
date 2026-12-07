@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TurnCard, TurnOutcome } from "./TurnCard";
+import { AgentListChip, TurnCard, TurnOutcome } from "./TurnCard";
+import { emptyConversation } from "./conversation";
+import { useChat } from "./store";
 import type { Turn } from "./conversation";
 import type { Live } from "./turnStatus";
 import type { ChatMessage, TurnProgress } from "./types";
@@ -119,5 +121,20 @@ describe("how a turn ended", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     rerender(<TurnOutcome chatKey="allan" message={answer({ status: "error" })} asked={asked} latest={false} />);
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+describe("an agent's row in the list", () => {
+  it("shows its turn's status while one runs, Queued while messages wait, and nothing while idle", () => {
+    const idle = emptyConversation();
+    useChat.setState({ conversations: { "dw/allan": idle }, paused: {}, queues: {} });
+    const { container, rerender } = render(<AgentListChip chatKey="dw/allan" />);
+    expect(container.textContent).toBe("");
+    useChat.setState({ queues: { "dw/allan": { items: [{ id: "q1", text: "and staging" }], paused: false } } });
+    rerender(<AgentListChip chatKey="dw/allan" />);
+    expect(screen.getByText("Queued")).toBeTruthy();
+    useChat.setState({ conversations: { "dw/allan": { ...idle, working: live().working, turns: { t1: turn(progress) } } } });
+    rerender(<AgentListChip chatKey="dw/allan" />);
+    expect(screen.getByText("Working")).toBeTruthy();
   });
 });

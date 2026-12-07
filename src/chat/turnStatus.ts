@@ -4,7 +4,7 @@ import { toolNameOf } from "./toolLine";
 import type { PlanItem, ToolCall } from "./types";
 
 // What a turn being worked on shows: one status vocabulary, the same on the
-// turn's card, the agent's header, the agent list and the Dock badge, and
+// turn's card, the agent's header and the agent list, and
 // the card's heartbeat, plan, steps and footer, all worked out from the
 // turn and the time it is now.
 
@@ -290,16 +290,18 @@ export const footerOf = (live: Live, count: number, now: number): string[] => {
   );
 };
 
-/** What an agent is doing, for its row in the agent list or its Dock badge:
- *  its turn's status while one runs, Queued while messages wait for it,
- *  nothing while it's idle. */
+/** A conversation's turn as its card is drawn from, while one runs or
+ *  waits on you or paused; null while it's idle. */
+export const liveOf = (c: ConversationState, paused?: PausedTurn): Live | null =>
+  c.working || paused || c.prompts.length ? { working: c.working, turn: currentTurn(c), prompts: c.prompts.length, paused } : null;
+
+/** What an agent is doing, for its row in the agent list: its turn's
+ *  status while one runs, Queued while messages wait for it, nothing while
+ *  it's idle. */
 export const agentStatus = (
   c: ConversationState | undefined,
   opts: { paused?: PausedTurn; queued?: boolean; now: number },
 ): TurnStatus | null => {
-  if (!c) return opts.queued ? "queued" : null;
-  const turn = currentTurn(c);
-  const live: Live = { working: c.working, turn, prompts: c.prompts.length, paused: opts.paused };
-  if (c.working || opts.paused || c.prompts.length) return turnStatus(live, opts.now);
-  return opts.queued ? "queued" : null;
+  const live = c && liveOf(c, opts.paused);
+  return live ? turnStatus(live, opts.now) : opts.queued ? "queued" : null;
 };
