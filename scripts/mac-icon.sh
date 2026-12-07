@@ -49,7 +49,9 @@ ictool="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executable
 [ -x "$ictool" ] || die "rendering icon.icns needs Icon Composer, in Xcode 26"
 
 # Apple's macOS grid: the tile is 824 of the canvas's 1024 points, inset 100
-# on every side.
+# on every side. ictool renders in Display P3, which icon services draws
+# lighter from an icns, so each size is matched to sRGB.
+srgb="/System/Library/ColorSync/Profiles/sRGB Profile.icc"
 work=$(mktemp -d)
 iconset=$work/icon.iconset
 mkdir "$iconset"
@@ -61,7 +63,8 @@ for points in 16 32 128 256 512; do
     name=icon_${points}x${points}$([ "$scale" = 1 ] || echo "@${scale}x").png
     "$ictool" "$doc" --export-image --output-file "$work/tile.png" --platform macOS \
       --rendition Default --width "$tile" --height "$tile" --scale 1 >/dev/null
-    sips --padToHeightWidth "$px" "$px" "$work/tile.png" --out "$iconset/$name" >/dev/null
+    sips --matchTo "$srgb" --padToHeightWidth "$px" "$px" "$work/tile.png" \
+      --out "$iconset/$name" >/dev/null
   done
 done
 iconutil --convert icns "$iconset" --output "$icons/icon.icns"
