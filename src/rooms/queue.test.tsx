@@ -45,7 +45,7 @@ vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
-const { useChat, STREAM_END_GRACE_MS, CARRY_ON, RESTART_STEP } = await import("../chat/store");
+const { useChat, STREAM_END_GRACE_MS, CARRY_ON, NUDGE, RESTART_STEP } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { Rooms } = await import("./Rooms");
 
@@ -226,6 +226,15 @@ describe("typing while an agent works", () => {
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(s.sent.filter((m) => m.type === "cancel")).toHaveLength(1);
     expect(s.chats.at(-1)).toMatchObject({ content: `and staging\n\n${RESTART_STEP}`, mode: "queue" });
+  });
+
+  it("nudges the turn that went quiet in the turn itself, not after it", async () => {
+    const { s } = await working();
+    act(() => useChat.getState().nudge(KEY));
+    expect(s.chats).toHaveLength(2);
+    expect(s.chats.at(-1)).toMatchObject({ content: NUDGE });
+    expect(s.chats.at(-1)).not.toHaveProperty("mode");
+    expect(s.sent.filter((m) => m.type === "cancel")).toHaveLength(0);
   });
 
   it("holds what's queued after a Stop, and what you queue behind it, until you send it on", async () => {
