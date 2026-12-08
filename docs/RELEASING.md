@@ -402,12 +402,15 @@ TARGETS=aarch64-apple-darwin HUB_REPO=../workforce-public-desk scripts/build-sid
 npx tauri build --target aarch64-apple-darwin --bundles app
 ```
 
-The app icon needs Xcode 26: `tauri build` compiles `src-tauri/icons/icon.icon`
-(Icon Composer) into the app's `Assets.car` with its `actool`, and with an
-older Xcode it only logs that it skipped it, leaving macOS 26 to frame the
-fallback `icon.icns`. `scripts/mac-icon.sh check Desk.app` says whether a build
-has it. After changing `icon.icon`, run `scripts/mac-icon.sh` to render
-`icon.icns` from it again.
+The app icon's source is `src-tauri/icons/icon.icon` (Icon Composer).
+`tauri build` copies its compiled form, the committed `src-tauri/icons/Assets.car`,
+into the app and names it in `CFBundleIconName`, so macOS 26 draws it as a
+Liquid Glass icon; older macOS shows the fallback `icon.icns`. tauri isn't given
+`icon.icon` itself: the `actool` it runs on one crashes (DW-824). After changing
+`icon.icon`, run `scripts/mac-icon.sh` (Xcode 26) to compile `Assets.car` and
+render `icon.icns` from it again. `scripts/mac-icon.sh check Desk.app` says
+whether a build has the icon; `scripts/mac-icon.sh check` bundles a stub
+`Desk.app` the same way, as CI does on every pull request.
 
 Drop `TARGETS` and use `--target universal-apple-darwin` for both
 architectures. Plan on roughly 30 GB of free disk for that. The script checks
