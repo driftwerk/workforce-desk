@@ -11,7 +11,7 @@ import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
 import { SidePanel } from "../panels/Stage";
 import { useUi } from "../shell/ui";
-import { WorkingRow } from "../chat/WorkingRow";
+import { AgentTurn } from "../chat/TurnCard";
 import { PendingSetups } from "../chat/SetupCard";
 import { relayedOf } from "../chat/relayed";
 import { DmMessage } from "./Rooms";
@@ -320,10 +320,10 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
                   <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} />
                 </div>
               ))}
-              {convo?.working && !answering ? (
-                <WorkingRow agent={base} name={agent.name} working={convo.working} tools={pending?.tools}>
+              {convo ? (
+                <AgentTurn chatKey={key} agent={base} name={agent.name} convo={convo} answering={answering} tools={pending?.tools}>
                   <PendingSetups origin={origin} message={pending} before={replies.findLast((m) => m.role === "user")?.at ?? first?.at} />
-                </WorkingRow>
+                </AgentTurn>
               ) : (
                 <PendingSetups origin={origin} message={pending} before={replies.findLast((m) => m.role === "user")?.at ?? first?.at} />
               )}

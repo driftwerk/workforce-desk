@@ -18,6 +18,7 @@ import type { Session } from "../hub/types";
 import { useOverview } from "../overview/store";
 import { openTarget, targetOfItem } from "../shell/navigate";
 import { AgentMark } from "../ui/Mark";
+import { AgentListChip } from "../chat/TurnCard";
 import { MicBadge } from "../voice/DmVoice";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { GroupMemoryDialog } from "../memory/GroupMemory";
@@ -1409,7 +1410,7 @@ function ItemRowOf({
       nameClass={item.kind === "agent" ? "display" : "mono"}
       meta={
         <>
-          {item.kind !== "agent" && <MachineTag machine={machineOfRow(item)} />}
+          {item.kind === "agent" ? <AgentListChip chatKey={agentKey(item.agent)} /> : <MachineTag machine={machineOfRow(item)} />}
           {meta && <span className={`gi-meta small ${session && !away && waitsOnYou(session) ? "state-blocked" : "faint"}`}>{meta}</span>}
           {boss && <BossTag id={bossId} says={boss} />}
         </>

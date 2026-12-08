@@ -1,0 +1,140 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentListChip, TurnCard, TurnOutcome } from "./TurnCard";
+import { emptyConversation } from "./conversation";
+import { useChat } from "./store";
+import type { Turn } from "./conversation";
+import type { Live } from "./turnStatus";
+import type { ChatMessage, TurnProgress } from "./types";
+
+const T0 = Date.parse("2026-12-07T19:00:00Z");
+beforeEach(() => void vi.useFakeTimers({ now: T0 }));
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const progress: TurnProgress = {
+  steps: [
+    { tool: "web.search", detail: "tower bridge", age_ms: 90_000, took_ms: 3_000, ok: true },
+    { tool: "coding.claude", detail: "Build the page", age_ms: 60_000 },
+  ],
+  earlier: 0,
+  earlier_ms: 0,
+  session: {
+    actions: Array.from({ length: 6 }, (_, i) => ({ text: `Ran step ${i + 1}`, age_ms: 60_000 - i * 5_000, took_ms: 1_000, ok: true })),
+    total: 6,
+    quiet_ms: 20_000,
+  },
+  plan: [
+    { label: "Gather images", state: "done", took_ms: 30_000 },
+    { label: "Build the page", state: "active", took_ms: 10_000 },
+  ],
+  quiet_ms: 20_000,
+};
+const turn = (card?: TurnProgress): Turn => ({
+  ref: "t1",
+  replyId: null,
+  text: "",
+  working: null,
+  tools: [],
+  attachments: [],
+  state: "live",
+  acked: true,
+  since: T0 - 120_000,
+  ...(card ? { progress: { card, at: T0 } } : {}),
+});
+const live = (more: Partial<Live> = {}): Live => ({
+  working: { since: T0 - 120_000, at: T0 - 60_000, phase: "working", step: "Running coding.claude" },
+  turn: turn(progress),
+  prompts: 0,
+  ...more,
+});
+
+describe("a turn's card", () => {
+  it("shows its status, clock, heartbeat, plan and the step it is on with its session", () => {
+    render(<TurnCard agent="allan" name="Allan" live={live()} />);
+    expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.getByText("2m 00s")).toBeTruthy();
+    expect(screen.getByText("Active 20s ago")).toBeTruthy();
+    expect(screen.getByText("Last: Ran step 6")).toBeTruthy();
+    expect(screen.getByText("1 of 2 done")).toBeTruthy();
+    expect(screen.getByText("Build the page", { selector: ".turn-current-title" })).toBeTruthy();
+    expect(screen.queryByText("Ran step 2")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(screen.getByText("Ran step 1")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1 earlier step · 3s ▸" })).toBeTruthy();
+  });
+
+  it("turns amber with Nudge and Restart step once it has been quiet three minutes, and recovers by itself", () => {
+    const nudge = vi.fn();
+    const restart = vi.fn();
+    const { rerender } = render(<TurnCard agent="allan" name="Allan" live={live()} onNudge={nudge} onRestart={restart} />);
+    expect(screen.queryByRole("button", { name: "Nudge it" })).toBeNull();
+    vi.advanceTimersByTime(161_000);
+    rerender(<TurnCard agent="allan" name="Allan" live={live()} onNudge={nudge} onRestart={restart} />);
+    expect(document.querySelector(".turn-card")!.getAttribute("data-status")).toBe("stuck");
+    expect(screen.getByText("Looks stuck")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Nudge it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restart step" }));
+    expect([nudge.mock.calls.length, restart.mock.calls.length]).toEqual([1, 1]);
+    const heard = { ...live(), turn: { ...turn(progress), progress: { card: { ...progress, quiet_ms: 0 }, at: Date.now() } } };
+    rerender(<TurnCard agent="allan" name="Allan" live={heard} onNudge={nudge} onRestart={restart} />);
+    expect(document.querySelector(".turn-card")!.getAttribute("data-status")).toBe("working");
+  });
+
+  it("pauses and stops, and once paused offers Resume", () => {
+    const pause = vi.fn();
+    const stop = vi.fn();
+    const resume = vi.fn();
+    const { rerender } = render(<TurnCard agent="allan" name="Allan" live={live()} onPause={pause} onStop={stop} onResume={resume} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pause Allan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop Allan" }));
+    expect([pause.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1]);
+    rerender(<TurnCard agent="allan" name="Allan" live={live({ working: null, paused: { since: T0 - 120_000, at: T0, steps: 2 } })} onPause={pause} onStop={stop} onResume={resume} />);
+    expect(screen.getByText("Paused at step 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it("shows what an older hub tells, without a heartbeat it can't know", () => {
+    render(<TurnCard agent="allan" name="Allan" live={live({ turn: turn() })} tools={[{ name: "web.search: tower bridge", done: false, startedAt: T0 - 5_000 }]} />);
+    expect(screen.getByText("Running coding.claude · 1m 0s")).toBeTruthy();
+    expect(screen.getByText("tower bridge", { selector: ".turn-current-title" })).toBeTruthy();
+    expect(screen.queryByText(/^Active/)).toBeNull();
+  });
+});
+
+describe("how a turn ended", () => {
+  const answer = (more: Partial<ChatMessage>): ChatMessage => ({ id: "r1", role: "assistant", content: "x", at: "2026-12-07T19:00:00Z", status: "complete", tools: [], ...more });
+
+  it("is Done with what it took", () => {
+    render(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3, tokens: 42_000, cost: 0.31 }} latest />);
+    expect(screen.getByText("Done")).toBeTruthy();
+    expect(screen.getByText("1m 05s · 3 steps · 42k tokens · $0.31")).toBeTruthy();
+  });
+
+  it("is Failed, with Retry on the latest answer", () => {
+    const asked = answer({ id: "u1", role: "user", content: "build it" });
+    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ status: "error" })} asked={asked} latest />);
+    expect(screen.getByText("Failed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    rerender(<TurnOutcome chatKey="allan" message={answer({ status: "error" })} asked={asked} latest={false} />);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+describe("an agent's row in the list", () => {
+  it("shows its turn's status while one runs, Queued while messages wait, and nothing while idle", () => {
+    const idle = emptyConversation();
+    useChat.setState({ conversations: { "dw/allan": idle }, paused: {}, queues: {} });
+    const { container, rerender } = render(<AgentListChip chatKey="dw/allan" />);
+    expect(container.textContent).toBe("");
+    useChat.setState({ queues: { "dw/allan": { items: [{ id: "q1", text: "and staging" }], paused: false } } });
+    rerender(<AgentListChip chatKey="dw/allan" />);
+    expect(screen.getByText("Queued")).toBeTruthy();
+    useChat.setState({ conversations: { "dw/allan": { ...idle, working: live().working, turns: { t1: turn(progress) } } } });
+    rerender(<AgentListChip chatKey="dw/allan" />);
+    expect(screen.getByText("Working")).toBeTruthy();
+  });
+});

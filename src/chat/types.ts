@@ -362,6 +362,57 @@ export interface DeskMark {
 /** What a live turn is doing, as a snapshot says. */
 export type TurnPhase = "thinking" | "writing" | "working" | "tidying" | "waiting";
 
+/** What a live turn has done and is doing, as its card shows it. Every time
+ *  is an age in milliseconds when the hub sent it. */
+export interface TurnProgress {
+  steps: TurnStep[];
+  earlier: number;
+  earlier_ms: number;
+  session?: SessionFeed;
+  plan?: PlanItem[];
+  resumes_in_ms?: number;
+  usage?: TurnUsage;
+  /** Since the turn, or the session it drives, last did anything. */
+  quiet_ms: number;
+}
+
+/** One of the agent's tool calls. */
+export interface TurnStep {
+  tool: string;
+  detail?: string;
+  age_ms: number;
+  took_ms?: number;
+  ok?: boolean;
+}
+
+/** What the coding session the running step drives did lately. */
+export interface SessionFeed {
+  actions: SessionAction[];
+  total: number;
+  quiet_ms: number;
+}
+
+/** One thing a coding session did: "Edited src/app.ts (+12 −3)". */
+export interface SessionAction {
+  text: string;
+  age_ms: number;
+  took_ms?: number;
+  ok?: boolean;
+}
+
+export interface PlanItem {
+  label: string;
+  state: "todo" | "active" | "done";
+  took_ms?: number;
+}
+
+export interface TurnUsage {
+  input_tokens: number;
+  output_tokens: number;
+  /** None when a plan paid for any of it. */
+  cost_usd?: number;
+}
+
 /** A file in a conversation, as the hub describes it. Its bytes are on the
  *  hub, in the store of the agent whose conversation it is in, or of the
  *  `hub` and `agent` a room message's file names. */
@@ -465,4 +516,6 @@ export interface ServerMessage {
   /** On `turn_end`: the turn was a command the hub answered itself, and
    *  neither its message nor its answer is kept. */
   command?: boolean;
+  /** On `turn_progress`, and a `turn_snapshot` from a hub that sends them. */
+  progress?: TurnProgress;
 }
