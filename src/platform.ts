@@ -45,6 +45,8 @@ export interface VoiceSpec {
   provider: string;
   model?: string;
   voice?: string;
+  /** How fast it speaks, as a multiple of its own pace; its own when absent. */
+  speed?: number;
 }
 
 /** A voice someone added by its id (a cloned or community voice), named as
@@ -114,6 +116,9 @@ export interface Settings {
    *  this computer (Portuguese, Spanish, French…); older files have none. */
   multilingual?: string[];
   learning?: Record<string, LearnLanguage>;
+  /** How fast agents, by agent key, speak their replies, as a multiple of
+   *  their voice's own pace; the rest speak at it. Older files have none. */
+  voiceSpeeds?: Record<string, number>;
   /** "cascade" (on-device), "gpt-live" or "gemini-live". */
   voiceEngine: string;
   /** The microphone and speaker; older files have none (the system's). */

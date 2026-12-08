@@ -30,6 +30,7 @@ import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, 
 import type { VoiceSpec } from "../platform";
 import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 import { ERROR_IN_CHAT, speakable } from "./speakable";
+import { NORMAL, withSpeed } from "./speed";
 import { useVoiceStore } from "./store";
 
 const ANSWER_WAIT_MS = 10 * 60_000;
@@ -81,16 +82,18 @@ const watchReply = (): void => {
   }, REPLY_SILENCE_MS);
 };
 
-/** Read aloud in `voice`, `agent`'s own. An answer to a DM (`held`) keeps the
- *  engine up to say it, starting it again if nobody has the microphone now. */
-const aloud = (agent: string | null, voice?: VoiceSpec, held = false): Reply => ({
+/** Read aloud in `agent`'s voice as it is when each part is said, so a
+ *  speed the agent changes mid-answer is heard at once. An answer to a DM
+ *  (`held`) keeps the engine up to say it, starting it again if nobody has
+ *  the microphone now. */
+const aloud = (agent: Agent | null, held = false): Reply => ({
   answer: (text) => {
     if (!text.trim()) return;
-    useVoiceStore.setState({ speakingFor: agent });
+    useVoiceStore.setState({ speakingFor: agent && agentKey(agent) });
     if (held) replyStarted();
     const say = () => {
       saying++;
-      void speak(text, voice)
+      void speak(text, agent ? voiceOf(agent) : undefined)
         .then(() => {
           if (held) watchReply();
         })
@@ -114,8 +117,8 @@ const inWriting: Reply = { answer: () => undefined };
 
 /** The voice an agent's answers are read in, from Desk's settings. */
 const voiceOf = (agent: Agent): VoiceSpec => {
-  const { agentVoices, defaultVoice } = useSettings.getState();
-  return voiceFor(agent, agentVoices, defaultVoice);
+  const { agentVoices, defaultVoice, voiceSpeeds } = useSettings.getState();
+  return voiceFor(agent, agentVoices, defaultVoice, voiceSpeeds);
 };
 
 /** How `agent` (by key) answers what's said in its DM. */
@@ -154,11 +157,21 @@ export const setLearning = (agent: string, language: LearnLanguage | null): void
   useSettings.getState().set({ learning: language ? { ...others, [agent]: language } : others });
 };
 
+/** How fast `agent` (by key) speaks. */
+export const speedOf = (agent: string): number => useSettings.getState().voiceSpeeds[agent] ?? NORMAL;
+
+/** Has `agent` (by key) speak at `speed` from now on: what it says next is
+ *  heard at it. */
+export const setSpeed = (agent: string, speed: number): void => {
+  const { voiceSpeeds, set } = useSettings.getState();
+  set({ voiceSpeeds: withSpeed(voiceSpeeds, agent, speed) });
+};
+
 /** Reads `text`, something delivered to be spoken, aloud in `agent`'s voice
  *  while voice is on. */
 export const readAloud = (agent: Agent, text: string): void => {
   if (!useSettings.getState().voice || useVoiceStore.getState().status.state === "off") return;
-  aloud(agentKey(agent), voiceOf(agent)).answer(speakable(text));
+  aloud(agent).answer(speakable(text));
 };
 
 /** Agents whose answers aren't wanted aloud any more: stopped, or the
@@ -258,7 +271,7 @@ export class Turns {
     if (mic?.mode === "hold") holdDone();
     const agent = mic ? (chat.roster.find((a) => agentKey(a) === mic.agent) ?? null) : resolveAgent(u.agent, chat.roster, this.current, chat.activeAgent);
     const written = !!mic && !u.callId && replyOf(mic.agent) === "written";
-    const reply = u.callId ? toModel(u.callId) : written ? inWriting : aloud(agent ? agentKey(agent) : null, agent ? voiceOf(agent) : undefined, !!mic);
+    const reply = u.callId ? toModel(u.callId) : written ? inWriting : aloud(agent, !!mic);
     useVoiceStore.setState({ transcript: u.text, heardBy: agent?.name ?? null, error: null, notice: null });
     if (!agent) {
       reply.answer(missingAgent(u.agent, wakeNames(chat.roster, () => [])));

@@ -1168,14 +1168,23 @@ impl Recent {
 /// Speech made on this computer.
 pub trait LocalSpeech: Send + Sync {
     /// `text` in the voice `voice` (an id; the default for none or an unknown
-    /// one), or `None` when it can't be said.
-    fn synthesize(&self, text: &str, voice: Option<&str>) -> Option<Audio>;
+    /// one) at `speed` (its own pace for none), or `None` when it can't be
+    /// said.
+    fn synthesize(&self, text: &str, voice: Option<&str>, speed: Option<f32>) -> Option<Audio>;
 }
 
 impl LocalSpeech for Speaker {
-    fn synthesize(&self, text: &str, voice: Option<&str>) -> Option<Audio> {
-        Speaker::synthesize(self, text, voice)
+    fn synthesize(&self, text: &str, voice: Option<&str>, speed: Option<f32>) -> Option<Audio> {
+        Speaker::synthesize(self, text, voice, speed)
     }
+}
+
+/// The pace Kokoro is asked for: `speed` within 0.5–2.0, and its own pace
+/// for none, or for one that isn't above zero.
+fn kokoro_speed(speed: Option<f32>) -> f32 {
+    speed
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map_or(1.0, |s| s.clamp(0.5, 2.0))
 }
 
 /// Kokoro v1.0 on this computer, in any of its English voices.
@@ -1215,10 +1224,11 @@ impl Speaker {
     }
 
     /// `text` in the Kokoro voice `voice` (an id like `af_heart`; the
-    /// default for none or an unknown one).
-    pub fn synthesize(&self, text: &str, voice: Option<&str>) -> Option<Audio> {
+    /// default for none or an unknown one), at `speed`.
+    pub fn synthesize(&self, text: &str, voice: Option<&str>, speed: Option<f32>) -> Option<Audio> {
         let config = GenerationConfig {
             sid: kokoro_speaker(voice),
+            speed: kokoro_speed(speed),
             ..Default::default()
         };
         let tts = self.tts.lock().ok()?;
@@ -1263,6 +1273,17 @@ mod tests {
     use super::*;
 
     const SECOND: u64 = SPEECH_RATE as u64;
+
+    #[test]
+    fn kokoro_speaks_at_the_voices_speed_within_its_range() {
+        assert_eq!(kokoro_speed(Some(0.75)), 0.75);
+        assert_eq!(kokoro_speed(Some(1.5)), 1.5);
+        assert_eq!(kokoro_speed(Some(0.2)), 0.5);
+        assert_eq!(kokoro_speed(Some(3.0)), 2.0);
+        for own_pace in [None, Some(0.0), Some(-1.0), Some(f32::NAN)] {
+            assert_eq!(kokoro_speed(own_pace), 1.0, "{own_pace:?}");
+        }
+    }
 
     /// Ears that hear what they're told to, when they're told to.
     #[derive(Default)]

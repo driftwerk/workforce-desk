@@ -118,6 +118,10 @@ pub struct Settings {
     /// code, "pt-BR"): what's said to them is heard by OpenAI, told so.
     #[serde(default)]
     pub learning: std::collections::BTreeMap<String, String>,
+    /// How fast agents, by agent key, speak their replies, as a multiple of
+    /// their voice's own pace; the rest speak at it.
+    #[serde(default)]
+    pub voice_speeds: std::collections::BTreeMap<String, f32>,
     /// Which voice engine: "cascade" (on-device), "gpt-live" or
     /// "gemini-live". Kept as text so a newer Desk's choice survives.
     #[serde(default = "default_voice_engine")]
@@ -237,6 +241,7 @@ impl Default for Settings {
             thread_replies: Vec::new(),
             multilingual: Vec::new(),
             learning: Default::default(),
+            voice_speeds: Default::default(),
             voice_engine: default_voice_engine(),
             audio: Default::default(),
             audio_at: None,
@@ -820,6 +825,25 @@ mod tests {
             std::fs::read_to_string(paths.settings())
                 .unwrap()
                 .contains(r#""emoticons": false"#)
+        );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn agents_speeds_round_trip_and_older_files_have_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
+        assert!(load_settings(&paths).unwrap().voice_speeds.is_empty());
+        let chosen = Settings {
+            voice_speeds: [("local/sarah".to_string(), 0.75)].into(),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        assert!(
+            std::fs::read_to_string(paths.settings())
+                .unwrap()
+                .contains(r#""voiceSpeeds": {"#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

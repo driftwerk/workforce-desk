@@ -16,6 +16,7 @@ export const laterSetup = (mine: SetupProgress, theirs: SetupProgress | undefine
   theirs?.at && (!mine.at || theirs.at > mine.at) ? theirs : mine;
 import { choose, defaultShortcuts, resolve, type ShortcutId } from "../shortcuts/keys";
 import { knownLanguages, type LearnLanguage } from "../voice/api";
+import { knownSpeeds } from "../voice/speed";
 import { DEFAULT_PICK, useThemeStore } from "../theme/store";
 
 interface SettingsStore extends Settings {
@@ -34,6 +35,8 @@ interface SettingsStore extends Settings {
   /** Agents (by key) talked to by someone learning a language, and which:
    *  what's said to them is heard by OpenAI. */
   learning: Record<string, LearnLanguage>;
+  /** How fast agents (by key) speak, where it isn't their voice's own pace. */
+  voiceSpeeds: Record<string, number>;
   /** Each shortcut's keys: the chosen ones, else the default. */
   keys: Record<ShortcutId, string>;
   loaded: boolean;
@@ -77,6 +80,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     threadReplies: s.threadReplies ?? [],
     multilingual: s.multilingual ?? [],
     learning: knownLanguages(s.learning),
+    voiceSpeeds: knownSpeeds(s.voiceSpeeds),
     loaded: true,
   });
 };
@@ -97,6 +101,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   threadReplies: [],
   multilingual: [],
   learning: {},
+  voiceSpeeds: {},
   voiceEngine: "cascade",
   audio: DEFAULT_AUDIO,
   shortcuts: {},
@@ -134,6 +139,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       threadReplies: s.threadReplies,
       multilingual: s.multilingual,
       learning: s.learning,
+      voiceSpeeds: s.voiceSpeeds,
       voiceEngine: s.voiceEngine,
       audio: s.audio,
       audioAt: s.audioAt,

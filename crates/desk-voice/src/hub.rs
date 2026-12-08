@@ -294,6 +294,7 @@ mod tests {
             provider: Provider::FishAudio,
             model: Some("s1".into()),
             voice: Some("802e3bc2b27e49c2995d23ef70e6ac89".into()),
+            speed: None,
         }
     }
 
@@ -317,6 +318,20 @@ mod tests {
                 "voice": "802e3bc2b27e49c2995d23ef70e6ac89", "text": "Two tests failed."
             })
         );
+    }
+
+    #[test]
+    fn a_voices_speed_is_sent_with_what_it_says() {
+        let wav = crate::decode::wav(&[0.25; 2_400], 24_000, 1);
+        let (hub, seen) = fake(200, "audio/wav", wav);
+        let slowed = VoiceSpec {
+            speed: Some(0.75),
+            ..fish()
+        };
+        hub.speak(&slowed, "Fala mais devagar.").unwrap();
+        let body: serde_json::Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+        assert_eq!(body["speed"], serde_json::json!(0.75));
+        assert_eq!(body["text"], "Fala mais devagar.");
     }
 
     #[test]

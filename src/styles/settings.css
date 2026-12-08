@@ -2008,16 +2008,6 @@ legend.set-label {
   flex-direction: column;
   gap: 3px;
 }
-.audio-sense-row {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 12px;
-  align-items: center;
-}
-.audio-sense-row input[type="range"] {
-  min-width: 0;
-}
-
 /* Settings › Voice › Only my voice: the steps of teaching Desk a voice. */
 .enrol {
   display: flex;
@@ -2067,8 +2057,5 @@ legend.set-label {
 @media (max-width: 520px) {
   .audio-settings .setting-card {
     flex-wrap: wrap;
-  }
-  .audio-sense-row {
-    grid-template-columns: 1fr;
   }
 }
