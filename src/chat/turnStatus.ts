@@ -322,11 +322,13 @@ export interface AgentTally {
   working: number;
 }
 
-/** The tally's statuses, least pressing first: a status's rank is its place. */
-const RANK: readonly (keyof AgentTally | null)[] = [null, "working", "stuck", "needsYou"];
+/** How pressing each of the tally's statuses is: an agent is counted under
+ *  its most pressing one. */
+const RANK: Record<keyof AgentTally, number> = { working: 0, stuck: 1, needsYou: 2 };
 
-const rankOf = (status: TurnStatus | null): number =>
-  status === "needs_you" ? 3 : status === "stuck" ? 2 : status && MOVING.has(status) ? 1 : 0;
+/** Where a status is counted: a rate-limited turn is still under way. */
+const talliedAs = (status: TurnStatus | null): keyof AgentTally | null =>
+  status === "needs_you" ? "needsYou" : status === "stuck" ? "stuck" : status && (MOVING.has(status) || status === "rate_limited") ? "working" : null;
 
 export const agentTally = (
   conversations: Readonly<Record<string, ConversationState>>,
@@ -335,13 +337,13 @@ export const agentTally = (
 ): AgentTally => {
   const byAgent = Object.entries(conversations).reduce((agents, [key, c]) => {
     const agent = splitKey(key).agent;
-    return agents.set(agent, Math.max(agents.get(agent) ?? 0, rankOf(agentStatus(c, { paused: paused[key], now }))));
-  }, new Map<string, number>());
-  return [...byAgent.values()].reduce<AgentTally>(
-    (tally, rank) => {
-      const status = RANK[rank];
-      return status ? { ...tally, [status]: tally[status] + 1 } : tally;
-    },
-    { needsYou: 0, stuck: 0, working: 0 },
-  );
+    const status = talliedAs(agentStatus(c, { paused: paused[key], now }));
+    const had = agents.get(agent);
+    return status && (!had || RANK[status] > RANK[had]) ? agents.set(agent, status) : agents;
+  }, new Map<string, keyof AgentTally>());
+  return [...byAgent.values()].reduce<AgentTally>((tally, status) => ({ ...tally, [status]: tally[status] + 1 }), {
+    needsYou: 0,
+    stuck: 0,
+    working: 0,
+  });
 };

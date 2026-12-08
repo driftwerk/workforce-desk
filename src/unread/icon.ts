@@ -92,9 +92,8 @@ const useAgentTally = (): AgentTally => {
   const conversations = useChat((s) => s.conversations);
   const paused = useChat((s) => s.paused);
   const now = useNow(Object.values(conversations).some((c) => c.working));
-  const tally = agentTally(conversations, paused, now);
-  const { needsYou, stuck, working } = tally;
-  return useMemo(() => tally, [needsYou, stuck, working]);
+  const { needsYou, stuck, working } = agentTally(conversations, paused, now);
+  return useMemo(() => ({ needsYou, stuck, working }), [needsYou, stuck, working]);
 };
 
 /** Keeps the app's icon and title on what's for you and what your agents

@@ -189,4 +189,9 @@ describe("the agents' tally", () => {
     expect(agentTally({ "local/atlas": quiet }, {}, T0)).toEqual({ needsYou: 0, stuck: 0, working: 1 });
     expect(agentTally({ "local/atlas": quiet }, {}, T0 + 1_000)).toEqual({ needsYou: 0, stuck: 1, working: 0 });
   });
+
+  it("counts an agent held by a rate limit as at work", () => {
+    const held = { ...busy, working: working({ phase: "waiting", wait: 30 }) };
+    expect(agentTally({ "local/atlas": held }, {}, T0)).toEqual({ needsYou: 0, stuck: 0, working: 1 });
+  });
 });

@@ -25,7 +25,9 @@ pub fn title(count: u32, dot: bool, agents: Option<&str>) -> String {
     }
 }
 
-/// `label`: what the dock shows with no count, as Desk words it.
+/// Marks the app: macOS's dock with `count`, else `label`; Linux's launcher
+/// with `count`; Windows' taskbar with Desk's `overlay`; and the title with
+/// what's unread, then `agents`.
 #[tauri::command]
 pub fn set_unread_badge(
     window: WebviewWindow,
@@ -36,9 +38,9 @@ pub fn set_unread_badge(
     overlay: Option<Vec<u8>>,
 ) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
-    drop(label);
+    let _ = label;
     #[cfg(not(target_os = "windows"))]
-    drop(overlay);
+    let _ = overlay;
     let fail = |e: tauri::Error| e.to_string();
     window
         .set_title(&title(count, dot, agents.as_deref()))
