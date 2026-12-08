@@ -1,0 +1,267 @@
+# Only my voice (DW-831)
+
+In a noisy room the microphone hears everyone, and Desk answers whoever says an agent's name. "Only my voice" makes Desk listen to one person: the one who taught it their voice. It runs on this computer; no audio leaves it for this. It can be switched on only after Desk has measured, in the person's own room and on their own microphone, that it gets at least 99% right.
+
+The mobile app's attempt never picked the voice out reliably. This design is built around measuring, not claiming: every phase reports measured false-reject and false-accept rates from a recorded-fixture harness, and the switch itself is gated on a measurement of the person's room.
+
+## What "99%" means
+
+Two rates, each measured on its own, never averaged:
+
+- **False reject (FRR):** something the person said that Desk ignored.
+- **False accept (FAR):** something someone else said that Desk acted on.
+
+Only my voice may be switched on when both are at most 1%. Every rate is shown with its trial count and its 95% upper bound (Wilson). With no errors in N trials the bound is about 3/N, so a rate shown as "≤1%" with fewer than about 300 trials says so: the result card shows "0 of 120 missed (could be up to 2.5%)", never a bare "100%".
+
+Trials are counted as independent only when they come from different stretches of speech. Overlapping windows of one recording are never counted as separate trials.
+
+## Models
+
+All run on device through sherpa-onnx, which Desk already ships (`sherpa-onnx = 2.0.1`). They are fetched on first use from pinned URLs, checked against a pinned size and SHA-256, and unpacked with the existing `models.rs` machinery. Each new model is added to `models::ALL`, never to `CASCADE`: `prune()` deletes anything not in `ALL`, and nothing is fetched for people who never turn this on.
+
+| Use | Model | Size | Licence |
+|---|---|---|---|
+| Speaker embedding (enrolment, personal VAD, verification) | WeSpeaker VoxCeleb model chosen by the harness from ResNet34-LM, CAM++-LM and ResNet293-LM | 26–114 MB | CC BY 4.0 (WeSpeaker's VoxCeleb models follow the dataset's licence) |
+| Target-speaker extraction | VoxLock 1.1.1 (`voxlock_enroll.onnx` + `voxlock_chunk_int8.onnx`), a 27M-parameter causal band-split RNN conditioned on a 3-second voice sample | 79 MB | Apache-2.0 |
+
+The candidates come from sherpa-onnx's `speaker-recongition-models` release and VoxLock's `sherpa-onnx-models` release, both of which publish SHA-256 digests. The embedding model is chosen by measurement, not by VoxCeleb EER: VoxCeleb's trials are long, and Desk's are short commands in noise. Phase 1's harness runs all three candidates on short, noisy trials, records per-window latency, and pins the best one that embeds a 1.5 s window in under 30 ms on one thread. The PR reports the comparison.
+
+NOTICE gains a "Models Desk downloads" section crediting WeSpeaker, VoxCeleb (CC BY 4.0), VoxLock (Apache-2.0), LibriSpeech (CC BY 4.0, for the committed cohort) and the DEMAND noise corpus (CC BY 4.0, test-only).
+
+The sherpa-onnx bump to 2.0.3 is not needed: 2.0.2's `SetVoiceSample` (enrolling VoxLock from PCM) has no Rust binding yet, and 2.0.3 changes only diarization and CAM++ graph padding. VoxLock is given its voice sample as a WAV file, which Desk keeps anyway (see Storage).
+
+## Signal path
+
+```
+mic → resample 16 kHz ─┬────────────────────────────── raw ───────────────┐
+                       │                                                    │
+                       └→ VoxLock (streaming, phase 3) → extracted ─┐       │
+                                                                     │       │
+                              Silero VAD + keyword spotter ←─────────┘       │
+                                         │ segment [start, end)              │
+                                         ▼                                    ▼
+                               Personal VAD + verification (phase 2) ← raw [start, end)
+                                         │ who: the person, or someone else
+                                         ▼
+                               ASR on extracted [kept spans]
+```
+
+Desk decides **who** is speaking from the raw audio and **what** they said from the extracted audio. Target-speaker extraction pulls everything it hears towards the enrolled voice, so verifying on its output would accept impostors. The VAD and keyword spotter run on the extracted stream, so another person's speech mostly never becomes a segment at all. What leaks through is caught by verification on the raw audio.
+
+Both streams are indexed by absolute sample position from the moment audio opens. The extractor's output delay (its chunk of `frames_per_chunk × hop` samples, read from the model rather than assumed) is subtracted, so `extracted[i]` and `raw[i]` are the same instant. A test sends an impulse through the real alignment code and checks it lands on the same index. `Wake::reset` and `follow_sensitivity` restart Silero's sample count and clear `recent`. The filter keeps its own monotonic clock and maps Silero's segment offsets through a base offset, so alignment survives both.
+
+## Components
+
+New code goes in `crates/desk-voice/src/`. Pure functions are kept apart from the models, so the decisions are unit-tested without them.
+
+| Module | Phase | What it is |
+|---|---|---|
+| `voiceprint/mod.rs` | 1 | `Embedding` (L2-normalised `Vec<f32>` with its model id), `Voiceprint`, scoring |
+| `voiceprint/embed.rs` | 1 | `Embedder`: sherpa's `SpeakerEmbeddingExtractor` behind a `Speakers` trait (fake in tests) |
+| `voiceprint/store.rs` | 1 | Loading, saving and forgetting the voiceprint |
+| `voiceprint/enrol.rs` | 1 | Enrolment steps, their quality checks, and building the voiceprint |
+| `mix.rs` | 1 | Pure DSP: RMS, scale to SNR, mixing, synthetic room impulse responses, cropping. Used by the harness and by Test my room |
+| `trials.rs` | 1 | Rates, Wilson bounds, EER, threshold choice: one implementation for the harness and for Test my room |
+| `personal.rs` | 2 | `Personal`: personal VAD and end-of-utterance verification over a segment, behind a `Judge` trait |
+| `extract.rs` | 3 | `Extractor`: streaming VoxLock with sample-aligned output |
+| `room.rs` | 4 | Test my room: recording plan, trials, calibration, result |
+| `voiceprint/cohort.rs` + `assets/cohort-<model>.bin` | 1 or 4 | Embeddings of 106 real LibriSpeech speakers (dev-clean, dev-other, test-other: disjoint from the eval speakers) under clean, noisy and reverberant conditions, tagged with the model id |
+
+The cohort is about 0.3–0.6 MB of f16 embeddings, so it is committed rather than downloaded. It is regenerated by an ignored harness test, and a unit test fails if its model id differs from the pinned embedding model. It is used for impostor trials in Test my room (phase 4), and for AS-norm score normalisation only if phase 1's harness shows AS-norm lowers short-trial error. Otherwise it arrives in phase 4.
+
+## Storage
+
+Everything lives under `paths.root/voice/voiceprint/`, the same root as the models, and never in a temporary folder:
+
+- `voiceprint.json`: format version; embedding model id and dimension; enrolled samples (embedding, condition, input device name, seconds of speech); adapted embeddings (bounded, oldest dropped first); calibrations by input device (threshold, the measured rates with their counts, the centroid at calibration, date); when it was made.
+- `enrol-<step>.wav`: the speech-only audio of each enrolment step, 16 kHz 16-bit mono. It is kept so that:
+  - VoxLock's voice sample (the clearest 3 s) can be cut from it;
+  - a future model pin can re-embed without asking the person to enrol again;
+  - Test my room can mix it with room recordings.
+- `sample.wav`: the 3 s voice sample VoxLock reads (phase 3).
+
+Writes go to a sibling temporary file in the same folder and are then renamed. A voiceprint whose model id is not the pinned one is re-embedded from the kept WAVs on load. If the WAVs are missing, it reads as "teach Desk your voice again". "Forget my voice" removes the folder.
+
+## Phase 1: enrolment and the voiceprint store
+
+**The flow.** Settings › Voice gets an "Only my voice" section after "Microphone and speaker", built from the same `setting-card`, `SwitchRow`, `btn` and token classes. The section shows:
+
+- **Before enrolment:** what the feature does, and "Teach Desk your voice".
+- **During enrolment:** a stepper in the same card. Each step shows a sentence to read aloud, where to be, a live level meter (the existing `LevelMeter`) and a progress ring. The steps:
+  1. Quiet, close, normal voice, 20 s.
+  2. Quiet, arm's length, 20 s.
+  3. Natural, as you'd talk to Desk: short commands with agent names, 20 s.
+  4. The room as it usually is (noise, others talking), close, 20 s.
+  5. The room as it usually is, arm's length, 20 s.
+  6. Optional: on a headset, 20 s. This step is offered only when another input device is connected, and switches to it for the step.
+- **After enrolment:** "Desk knows your voice". It shows when you enrolled, the seconds of speech, the microphones used, and "Teach again" and "Forget my voice".
+
+**Recording.** `audio::live` gains `record(seconds, cancel) -> Recording`, generalising Test's recorder without playback. A conversation listening meanwhile hears silence, exactly as during Test. Each step's audio is cut to speech by Silero. It is refused with a reason worded for the person when:
+
+- there is less than 12 s of speech ("Desk heard only 7 seconds of speech. Read the whole sentence again.");
+- it is clipped for more than 1% of samples;
+- the speech is less than 6 dB above the noise between words;
+- or its embedding disagrees with the steps already taken (cosine to their centroid below a bound the harness sets). This catches someone else reading a step.
+
+**Building it.** Each step yields embeddings of 3 s windows (hop 1.5 s) and one of the whole step. The voiceprint keeps them with the step's condition. The score of a trial is the cosine to the centroid of its best-matching condition group, in the scoring the harness selects (best condition centroid, or AS-norm over it). Adaptation (phase 2) adds only embeddings of utterances accepted with a high-confidence margin. Adapted embeddings form their own group, capped at 40 and weighted no more than the enrolled groups.
+
+**Commands.** These are Tauri commands, with TypeScript wrappers in `src/voice/api.ts`:
+
+- `voice_voiceprint() -> VoiceprintStatus | null`;
+- `voice_enrol_step(step) -> StepResult`, which records, checks and keeps or refuses the step;
+- `voice_enrol_cancel()`;
+- `voice_enrol_finish() -> VoiceprintStatus`;
+- `voice_voiceprint_forget()`.
+
+The embedding model is fetched on the first step, with `voice-state` showing "downloading" as for the multilingual model.
+
+**Measured.** The harness reports EER, plus FRR and FAR at a threshold fixed on held-out speakers. Both are broken down by duration bucket and by condition. The PR also reports the per-candidate model comparison.
+
+## Phase 2: personal VAD and end-of-utterance verification
+
+`Personal` sits between the wake path and the listener. While a segment is going on, it embeds the raw audio in 1.5 s windows every 0.5 s, so the work is spread across the speech and the segment's end waits only for its final window and the whole-utterance embedding. At segment end:
+
+1. **Personal VAD:**
+   - Each 0.5 s frame is the person's if any window covering it scores at or above the frame threshold.
+   - Runs of frames that aren't theirs, and longer than 0.5 s, are cut out.
+   - Kept spans get 0.2 s of padding so word edges survive.
+   - A segment with no kept span is ignored.
+2. **End-of-utterance verification:** the kept audio, joined, is embedded whole and scored. Below the utterance threshold it is ignored. Utterances under 0.6 s of kept speech are scored together with the name or speech that came just before them in the same stretch, never alone. A bare "stop" is too short to verify on its own.
+3. **Adaptation:** an utterance of at least 2 s, with every frame the person's and a score at least the calibrated margin above the threshold, adds its embedding to the adapted group. Its cosine to the enrolled centroid must also stay above the enrolment consistency bound. Each calibration stores the centroid it was measured with. When adaptation has moved the centroid more than the harness's drift bound from it, Settings suggests measuring again. The switch stays on.
+
+**Touchpoints in `speech.rs`:**
+
+- `Sound::Name` is held as pending, with its sample position, instead of calling `wake` at once. When the segment holding it ends, it is applied only if that segment verifies. Someone else saying "Kat" neither wakes Desk nor shows "heard Kat".
+- `weigh` and `segment` over playback: a barge-in needs the judged audio to verify as the person, so someone else talking over Desk doesn't stop it.
+- `finish_segment`: verification runs before transcription. An ignored segment is never transcribed, and emits `Heard::Ignored`.
+- `finish_push_to_talk` and `finish_capture`: the person's intent is known. They get extraction (phase 3) but are never rejected.
+- `realtime/mod.rs`: a name opens a cloud session only once the stretch holding it verifies, with up to 1.5 s more speech awaited for a trial long enough to verify. The look-back sent covers the name. Inside a session, the stream sent to the cloud is the extracted stream from phase 3.
+
+**Testing and measurement.** The listener's tests use a fake `Judge`, as `Ears` is faked today, covering every touchpoint above. **Measured:** utterance-level FRR and FAR through the real `Personal`, on target-only, impostor-only and mixed segments, by duration and condition. Also how much of the person's speech personal VAD cuts (kept-speech recall).
+
+The switch isn't reachable in this phase (see Phase 4). The code is wired in, and off.
+
+## Phase 3: target-speaker extraction
+
+`Extractor` wraps `OnlineSpeechDenoiser` with VoxLock:
+
+- Its voice sample is `sample.wav`, the clearest 3 s of enrolment speech. "Clearest" means the 3 s window with the highest score against the enrolled centroid and the highest speech-to-noise ratio.
+- It runs on its own thread, fed the 16 kHz stream, and hands back aligned extracted samples.
+- To bound CPU, it runs from 0.5 s before each Silero onset (on the raw stream) until 1 s after the segment ends. In between, its state is reset and it passes nothing. The pre-roll is replayed from the raw ring, so its LSTM warms on real audio before the speech.
+- If it falls behind real time by more than a second, it stops, says so once (`notice`), and the pipeline continues with personal VAD and verification on raw audio. Extraction never holds up listening.
+
+**Measured:**
+
+- Verification and kept-speech results with and without extraction on overlapped mixes, at 10, 5 and 0 dB signal-to-interference ratio.
+- Parakeet word error rate on the person's words in the same mixes, with and without extraction.
+- The real-time factor on the devbox, with one and two threads.
+
+## Phase 4: Test my room, calibration and the switch
+
+**Recording.** Test my room records in two parts, each with a countdown and level meter:
+
+1. **"Stay quiet":** 30 s of the room without the person (others talking, noise).
+2. **"Read these aloud":** 90 s of the person reading short commands and sentences of Desk-like length, as they normally would.
+
+**Trials:**
+
+- **Target trials:** each Silero segment of part 2, run through the real `Personal` exactly as at runtime. Long segments are split at pauses into separate trials, never into overlapping windows.
+- **Impostor trials from the room:** each speech segment of part 1, through `Personal`.
+- **Impostor trials from the reference cohort:** the committed cohort's embeddings. These are scored as utterance trials of 106 real speakers in noisy and reverberant conditions.
+- **Overlap trials:** part 2's segments mixed (`mix.rs`) with part 1's speech at the room's own level. These measure whether the person is still heard when someone talks over them.
+
+**Calibration.** The utterance threshold is chosen on half the trials, alternating by recording order, and the rates are reported on the other half. Then the halves swap, and the worse of the two is reported. The frame threshold sits at the same margin below the utterance threshold that the harness found best.
+
+**Result card:**
+
+- "Missed you: 1 of 142 (0.7%, could be up to 3.9%)" and "Answered someone else: 0 of 610 (0%, up to 0.6%)". Each line shows where its trials came from: "people in your room: 18, Desk's reference voices: 592".
+- Pass means both point rates are ≤1%, with at least 100 target trials and 300 impostor trials.
+- If nobody spoke in part 1, the card says the room's own voices couldn't be measured.
+
+**Storage.** The calibration is stored per input device, with the threshold, rates, counts, centroid and date.
+
+**The switch.** `AudioPrefs` gains `onlyMyVoice: bool`. The "Only my voice" switch in the section is disabled, with the reason shown, unless the current input device has a passing calibration with the current voiceprint. Turning it on stores it like every other audio pref, and the listener reads it as it reads sensitivity.
+
+When the input device in use has no passing calibration (a different microphone was plugged in), Only my voice is suspended, not silently weakened. Desk listens as it used to, and the pill and Settings say "Only my voice is paused: test your room with <device>". Changing the device back resumes it.
+
+**Measured:** the harness runs the whole Test my room procedure on synthetic rooms (an enrolled LibriSpeech speaker; cafeteria noise plus two other speakers), and reports the calibrated rates against rates on a separate held-out set from the same room. This shows the calibration's estimate is honest.
+
+## Phase 5: the live indicator and suggestions
+
+- **The indicator:**
+  - `VoiceEvents` gains `heard(who: Who)`, where `Who` is `You` or `Someone`, and Tauri emits it as `voice-heard`.
+  - The voice pill and the talk pill show a short-lived chip, "Heard you" (accent tone) or "Ignored someone" (muted tone), for 2 s, from existing tokens only.
+  - "Ignored someone" is rate-limited to once per 5 s, so a busy room doesn't flicker.
+  - Screen readers get it through a polite live region.
+- **Suggestions:**
+  - When a Test my room result fails, the card names why and what would help:
+    - Missed-you failures with a high room level suggest a headset, or moving closer to the mic.
+    - Answered-someone-else failures suggest push to talk, with a button that turns on "Push to talk only" (the existing pref).
+    - A built-in mic in a loud room suggests a headset, naming the connected one when there is one.
+  - The same suggestion shows in the pill's problem line when Only my voice is paused for a device.
+
+## Evaluation harness
+
+`crates/desk-voice/tests/only_my_voice.rs` holds `#[ignore]` tests, so CI on the three operating systems never downloads anything. They run on the devbox with:
+
+```
+DESK_VOICE_EVAL=~/voice-eval rbuild <wt> -- cargo test -p desk-voice --release --test only_my_voice -- --ignored --nocapture --test-threads=6
+```
+
+`DESK_VOICE_EVAL` points outside `~/src/<name>` (wiped by rbuild's sync) and `~/target/<name>` (pruned hourly). Its parts:
+
+- **Corpus** (pinned SHA-256, fetched once into `DESK_VOICE_EVAL`):
+  - LibriSpeech test-clean: 40 eval speakers, 20 for choosing thresholds and 20 for reporting.
+  - LibriSpeech dev-clean, dev-other and test-other: 106 cohort speakers.
+  - DEMAND PCAFETER, OOFFICE, OMEETING and DLIVING, channel 1 at 16 kHz: rooms.
+  - The archive readers (`flate2`, `zip`, symphonia's FLAC) are dev-dependencies only.
+- **Mixes:** generated deterministically from a fixed seed with `mix.rs`:
+  - clean;
+  - noise at 20, 10, 5 and 0 dB SNR;
+  - synthetic reverb (RT60 0.3–0.7 s, as far-field);
+  - one interferer at 10, 5 and 0 dB SIR;
+  - babble of four talkers at 5 dB.
+  - Utterances are cropped to the buckets <1 s, 1–2 s, 2–4 s and >4 s.
+- **Enrolment:** each target speaker's enrolment is built through the real `enrol.rs`, from about 120 s of their speech in clean, noisy and reverberant conditions. Their test utterances are disjoint from it.
+- **Report:** a table per condition × duration of FRR and FAR, each with N and its 95% upper bound, plus EER. It is printed, and written as `DESK_VOICE_EVAL/report-<phase>.md` for the PR body.
+- **Unit tests** cover `mix.rs` and `trials.rs` (SNR scaling, Wilson bounds, EER, threshold choice, split calibration) and run in normal CI.
+
+## Edge cases
+
+- **Microphone not allowed:** enrolment and Test my room refuse with `MIC_NOT_ALLOWED`, as Test does.
+- **The microphone changes mid-step:** the recorder's rate change restarts the step, and the step says why.
+- **Voice off:** enrolment and Test my room open the microphone themselves, as Test does, and close it after.
+- **A conversation is running:** it hears silence while a step records.
+- **A model download fails or is cancelled:** the step reports it, and nothing is saved.
+- **A voiceprint from another model:** re-embedded from the kept audio. If the audio is gone, Desk asks to enrol again, and Only my voice is suspended until then.
+- **Calibration made with an older voiceprint:** "Teach again" invalidates every calibration. The switch turns off, with a note to test the room again.
+- **Short utterances** ("stop", "yes") are verified together with the speech before them in the same stretch, never on their own. With nothing before them they are verified alone against the short-trial threshold that Test my room measured, and the result card reports short trials separately.
+- **Echo of Desk's own voice:** the echo canceller and the existing gate and echo verdict run first, so Desk's voice is never scored as a person. Kokoro's voice is never enrolled, because enrolment refuses audio recorded while Desk is speaking.
+- **Push to talk and recordings for the app:** never rejected, only extracted.
+- **Engines:** the cascade, GPT-Live and Gemini Live all apply it (see Phase 2). The switch is never shown on while not applying.
+- **CPU:** embedding runs on the listener thread at about 30 ms per 0.5 s hop. Extraction runs on its own thread, only around speech, and falls back to raw audio if it falls behind.
+- **Privacy:** enrolment audio and the voiceprint stay in Desk's folder on this computer. They are deleted by "Forget my voice" and never sent anywhere.
+
+## Engineering rules for every phase
+
+- No TODOs, stubs or partial implementations. Each phase is complete for what it covers, and anything not yet reachable is unreachable, not half-working.
+- Functional style: decisions are pure functions over data (`trials`, `mix`, the personal-VAD span logic, scoring). State lives only in the components that own the models.
+- No comments that aren't needed. Doc comments follow the crate's existing voice.
+- No duplication. The harness and Test my room share `mix.rs`, `trials.rs` and `Personal`. Enrolment reuses the recorder that Test uses, and models reuse `models.rs`.
+- Tests in every phase:
+  - unit tests for every pure function;
+  - fake-model tests for every listener touchpoint;
+  - React tests for every new view state;
+  - the ignored harness for the measured rates.
+- `cargo fmt`, `clippy -D warnings`, `tsc` and `vitest` are clean.
+- The UI uses Desk's tokens and existing component classes only, with no new colours. New CSS goes in `settings.css` and `voice.css`, beside the audio settings.
+
+## Delivery
+
+Each phase is one PR off `main`, titled `DW-831 phase N: …`, built after the previous one merges:
+
+1. Enrolment, voiceprint store, `mix`, `trials` and the harness, with the model comparison.
+2. Personal VAD and end-of-utterance verification, wired in and off.
+3. Target-speaker extraction.
+4. Test my room, calibration and the switch.
+5. Live indicator, and headset and push-to-talk suggestions.
