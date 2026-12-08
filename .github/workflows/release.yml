@@ -22,7 +22,8 @@ run-name: Release ${{ inputs.version || github.ref_name }}${{ inputs.dry_run && 
 # the commit it names, published as a pre-release that is never the latest,
 # with latest-nightly.json on the `nightly` release in place of latest.json.
 # Nothing on that path writes latest.json or marks a release latest, so
-# Stable's feed never offers a nightly.
+# Stable's feed never offers a nightly. The weekly stable (weekly-stable.yml)
+# calls it with channel `stable` and the commit of the nightly it promotes.
 
 on:
   push:
@@ -63,6 +64,10 @@ on:
         description: "A dry run's hub commit in place of hub.ref's (the bump it would commit)"
         type: string
         default: ""
+      notes:
+        description: "The release's notes are notes.md in the caller's <channel>-notes artifact"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -819,37 +824,47 @@ jobs:
             done
           rm -f updater.pub check.sig
 
+      # The caller's notes: Nightly's, the pull requests and hub commits
+      # since the last nightly; the weekly stable's, the pull requests since
+      # the last stable.
+      - uses: actions/download-artifact@v7
+        if: inputs.notes
+        with:
+          name: ${{ needs.version.outputs.channel }}-notes
+          path: notes
+
+      # A dry run keeps what it would publish as the run's artifact.
+      - uses: actions/upload-artifact@v7
+        if: inputs.dry_run
+        with:
+          name: ${{ needs.version.outputs.channel }}-dry-run
+          path: |
+            feed/latest-nightly.json
+            out/latest.json
+            notes/notes.md
+          if-no-files-found: error
+
+      # The tag points at the commit built when the releases are kept in this
+      # repo: it is made when the draft is published (a tag pushed already
+      # points there).
       - name: Publish the release
         if: needs.version.outputs.channel == 'stable' && !inputs.dry_run
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          DESK_COMMIT: ${{ inputs.ref || github.sha }}
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
         run: |
           tag="v$VERSION"
+          target=()
+          [ "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ] || target=(--target "$DESK_COMMIT")
+          notes=()
+          [ ! -s notes/notes.md ] || notes=(--notes-file notes/notes.md)
           if ! gh release view "$tag" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
             gh release create "$tag" --repo "$RELEASES_REPO" --title "Desk $VERSION" \
               --notes "Desk $VERSION" --draft
           fi
           gh release upload "$tag" --repo "$RELEASES_REPO" --clobber out/*
-          gh release edit "$tag" --repo "$RELEASES_REPO" --draft=false --latest
-
-      # Nightly.yml's notes: the pull requests and hub commits since the
-      # last nightly.
-      - uses: actions/download-artifact@v7
-        if: needs.version.outputs.channel == 'nightly'
-        with:
-          name: nightly-notes
-          path: notes
-
-      # A dry run keeps what it would publish as the run's artifact.
-      - uses: actions/upload-artifact@v7
-        if: needs.version.outputs.channel == 'nightly' && inputs.dry_run
-        with:
-          name: nightly-dry-run
-          path: |
-            feed/latest-nightly.json
-            notes/notes.md
-          if-no-files-found: error
+          gh release edit "$tag" --repo "$RELEASES_REPO" --draft=false --latest "${target[@]}" "${notes[@]}"
 
       # Its own pre-release first, never the latest, so the feed never names
       # a download that isn't there yet; then the feed. The tag points at

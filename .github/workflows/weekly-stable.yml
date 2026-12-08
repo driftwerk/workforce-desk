@@ -1,0 +1,127 @@
+name: Weekly stable
+# A dry run says so in its title: Nightly passes over one when it looks for a
+# release under way.
+run-name: Weekly stable${{ inputs.dry_run && ' (dry run)' || '' }}
+
+# Each Monday from 05:00 UTC, the stable release of the week: the newest
+# nightly that Desks on Nightly have had for a day, promoted as the next patch
+# after the latest stable. It is built again from that nightly's exact Desk
+# commit (its hub.ref and vellev.ref with it), once Desk's CI passed there and
+# no issue labelled nightly opened since it is still open. GitHub starts a
+# scheduled run late or drops it, so the week is tried again at 09:00 and
+# 13:00; a scheduled try skips once this week's stable is out. It skips when
+# nothing is new since the last stable, when no nightly qualifies, and while a
+# release or a nightly is running, saying why in the run's summary. It builds
+# through release.yml with channel stable, as a manual release does: signed,
+# notarized, latest.json, marked latest, with the pull requests merged since
+# the last stable as its notes. A failed week opens an issue (label stable),
+# which the next good week closes. See docs/RELEASING.md, "Weekly stable".
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+    - cron: "0 9 * * 1"
+    - cron: "0 13 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Do everything but publish: no release, no feed"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: weekly-stable
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO: ${{ vars.RELEASES_REPO || github.repository }}
+
+jobs:
+  plan:
+    name: Plan this week's stable
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      version: ${{ steps.plan.outputs.version }}
+      ref: ${{ steps.plan.outputs.ref }}
+      reason: ${{ steps.plan.outputs.reason }}
+      attention: ${{ steps.plan.outputs.attention }}
+      again: ${{ steps.plan.outputs.again }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the planner
+        run: |
+          python3 .github/scripts/test_weekly_stable.py
+          python3 .github/scripts/test_report_issue.py
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+        run: python3 .github/scripts/weekly_stable.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.plan.outputs.build == 'true'
+        with:
+          name: stable-notes
+          path: notes/notes.md
+          if-no-files-found: error
+
+  build:
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      channel: stable
+      ref: ${{ needs.plan.outputs.ref }}
+      dry_run: ${{ inputs.dry_run || false }}
+      notes: true
+    secrets: inherit
+
+  # One issue while a week fails or no nightly qualifies; closed by the next
+  # good week. A dry run only reports in its summary.
+  report:
+    name: Report
+    needs: [plan, build]
+    if: always() && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Open, comment on or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: stable
+          TITLE: Weekly stable release needs attention
+          ABOUT: The weekly stable release (weekly-stable.yml)
+          NAME: Stable
+          FEED: https://github.com/${{ env.RELEASES_REPO }}/releases/latest/download/latest.json
+          PLAN: ${{ needs.plan.result }}
+          BUILD: ${{ needs.build.result }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          ATTENTION: ${{ needs.plan.outputs.attention }}
+          AGAIN: ${{ needs.plan.outputs.again }}
+        run: .github/scripts/report-issue.sh

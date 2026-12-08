@@ -206,7 +206,8 @@ followed it; until then it stays, for a Desk still on it.
 **Each night**, `nightly.yml` (its planning is `.github/scripts/nightly.py`,
 tested by `test_nightly.py`):
 
-1. Skips while a **Release** run is going.
+1. Skips while a **Release** or **Weekly stable** run that will publish is
+   going.
 2. Reads the last nightly's feed: its version and the Desk commit and hub
    ref it was built from (`desk_commit`, `hub_ref` in the feed).
 3. Finds the newest commit on the hub's main whose **PR Check** passed. If
@@ -251,6 +252,64 @@ publishes nothing. It commits nothing to `main` either: a hub bump it would
 make is built from the hub commit as it is (`hub_ref`), and printed. What it
 would have published, `latest-nightly.json` and the notes, is the run's
 `nightly-dry-run` artifact. A run that isn't on `main` must be a dry run.
+
+## Weekly stable
+
+`.github/workflows/weekly-stable.yml` cuts the week's stable release every
+Monday at 05:00 UTC without anyone touching it, tried again at 09:00 and
+13:00 in case GitHub drops a scheduled run; a scheduled try once this week's
+stable is out skips. It never builds anything new: it promotes the newest
+nightly that Desks on Nightly have already run, so Stable only ever ships
+what Nightly users had for a day first.
+
+**Which nightly.** Its planning is `.github/scripts/weekly_stable.py`, tested
+by `test_weekly_stable.py`. It takes the nightlies of the next patch (the
+ones built since the latest stable), newest first, and promotes the first
+that:
+
+- names its Desk commit: a nightly's tag points at the commit it was built
+  from (releases kept in this repo; with `RELEASES_REPO` set elsewhere the
+  weekly stable refuses to run);
+- has something new: that commit leads on from the latest stable's;
+- has soaked: published at least 24 hours ago;
+- has no issue labelled `nightly` opened since it and still open;
+- passed Desk's CI at that exact commit;
+- if it is the one in `latest-nightly.json`, was built with that commit's own
+  `hub.ref`.
+
+Newer nightlies it passed over are listed, with why, in the run's summary.
+It builds that commit as it is, so `hub.ref` and `vellev.ref` are the
+nightly's, and nothing is committed.
+
+**Version.** The latest stable's next patch (`0.2.11` → `0.2.12`), a plain
+`major.minor.patch`: the nightly's own version without its pre-release part,
+never the nightly's tag. `release.yml` writes it into the build as for any
+release.
+
+**Build.** It calls `release.yml` with `channel: stable` and the nightly's
+commit: signed, notarized, `latest.json`, marked latest, the tag on that
+commit. Desks on Stable get it through the updater. A Desk on a newer nightly
+of the same patch is offered it too (`0.2.12` sorts after
+`0.2.12-nightly.…`), and moves on with the next nightly, `0.2.13-nightly.…`.
+The release notes are the pull requests merged since the latest stable: the
+squash commits' subjects (ending in `(#N)`) on `main` between the two.
+
+**Skips**, each said in the run's summary:
+- nothing new since the last stable (no nightly since it has a newer commit);
+- no nightly qualifies, each one's reason listed;
+- a **Release** or **Nightly** run that will publish is going. The nightly
+  likewise skips while a weekly stable is going.
+
+A week that fails, or where a nightly was refused for its CI, an open issue
+or its commit, opens an issue labelled `stable` (or comments on the open one);
+the next good week, or one with nothing new, closes it. A week that only
+waits (a nightly still soaking, a run going) leaves it as it is.
+
+**Dry run.** Run **Weekly stable** from the Actions tab with **dry_run**: it
+plans and builds, signs and notarizes everything a real week does, from any
+branch, and publishes nothing. What it would have published, `latest.json`
+and the notes, is the run's `stable-dry-run` artifact. A run that isn't on
+`main` must be a dry run.
 
 ## Secrets and variables
 
