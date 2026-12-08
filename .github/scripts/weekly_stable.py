@@ -9,6 +9,7 @@ In order:
      promotes the first that:
      - names the Desk commit it was built from (its tag points there);
      - has something new: its commit leads on from the latest stable's;
+     - is built as it was: release.yml and backend-build.yml are as they were at its commit;
      - has soaked: Desks on Nightly have had it for SOAK_HOURS (24) since it was published;
      - has no issue labelled `nightly` opened since it and still open;
      - passed Desk's CI at that exact commit;
@@ -21,7 +22,7 @@ In order:
 Writes `build`, `version`, `ref`, `reason`, `attention` and `again` to $GITHUB_OUTPUT, the
 notes to notes/notes.md, and what it decided to the job summary. `again` leaves the weekly
 issue as it is: a later try of a week already out, or a skip that only waits (a run under
-way, a nightly still soaking, no nightly yet). `attention` opens it: a nightly refused for its CI, an open
+way, a nightly still soaking or built before the release build changed, no nightly yet). `attention` opens it: a nightly refused for its CI, an open
 issue or its commit.
 """
 
@@ -37,12 +38,17 @@ from nightly import SHA, Skip, gh_api, git, output, run, short, summary
 
 NIGHTLY_WORKFLOW = "nightly.yml"
 SOAK = datetime.timedelta(hours=int(os.environ.get("SOAK_HOURS", "24")))
+LISTED = 5
 PULL_REQUEST = re.compile(r"\(#\d+\)$")
 HUB_REPO = nightly.HUB_REPO
+# What builds a release: a nightly is promoted only when these are as they were at its commit,
+# so the stable is built as the nightly was (a newer release.yml can run scripts it lacks).
+RELEASE_BUILD = (".github/workflows/release.yml", ".github/workflows/backend-build.yml")
 VELLEV_REPO = "driftwerk/vellev"
 
-# How a nightly was refused: only `refused` asks for a person.
-NOTHING_NEW, SOAKING, REFUSED = "nothing new", "soaking", "refused"
+# How a nightly was refused: `waiting` passes once a later nightly has soaked, and only
+# `refused` asks for a person.
+NOTHING_NEW, WAITING, REFUSED = "nothing new", "waiting", "refused"
 
 
 class Facts(NamedTuple):
@@ -57,6 +63,7 @@ class Facts(NamedTuple):
     is_ancestor: Callable[[str, str], bool]
     ci_passed: Callable[[str], bool]
     hub_ref: Callable[[str], str]
+    same_build: Callable[[str], bool]
 
 
 # ── Pure parts (test_weekly_stable.py) ─────────────────────────────────────
@@ -132,8 +139,10 @@ def refusal(n, facts):
         if facts.is_ancestor(n["commit"], facts.stable_commit) else None,
         lambda: None if facts.is_ancestor(facts.stable_commit, n["commit"])
         else (REFUSED, f"{short(n['commit'])} doesn't lead on from Desk {facts.stable}'s {short(facts.stable_commit)}"),
+        lambda: None if facts.same_build(n["commit"])
+        else (WAITING, f"the release build ({', '.join(f.rsplit('/', 1)[1] for f in RELEASE_BUILD)}) changed since {short(n['commit'])}"),
         lambda: None if facts.now - n["published"] >= SOAK
-        else (SOAKING, f"out for {hours(facts.now - n['published'])} hours of {hours(SOAK)}"),
+        else (WAITING, f"out for {hours(facts.now - n['published'])} hours of {hours(SOAK)}"),
         lambda: next(((REFUSED, f"{i['url']} (labelled nightly) has been open since it")
                       for i in facts.open_issues if moment(i["createdAt"]) >= n["published"]), None),
         lambda: None if facts.ci_passed(n["commit"]) else (REFUSED, f"Desk's CI didn't pass at {short(n['commit'])}"),
@@ -160,8 +169,9 @@ def no_pick(refused, stable):
     kinds = {kind for _, (kind, _) in refused}
     if kinds == {NOTHING_NEW}:
         return Skip(f"nothing new since Desk {stable}: no nightly built since has a newer commit")
-    listed = "; ".join(f"{n['version']}: {why}" for n, (_, why) in refused)
-    return Skip(f"no nightly qualifies ({listed})", attention=REFUSED in kinds, again=REFUSED not in kinds)
+    listed = "; ".join(f"{n['version']}: {why}" for n, (_, why) in refused[:LISTED])
+    more = f"; and {len(refused) - LISTED} older" if len(refused) > LISTED else ""
+    return Skip(f"no nightly qualifies ({listed}{more})", attention=REFUSED in kinds, again=REFUSED not in kinds)
 
 
 def pull_requests(subjects):
@@ -201,6 +211,10 @@ def hold(repo):
 
 def is_ancestor(a, b):
     return run(["git", "merge-base", "--is-ancestor", a, b], check=False).returncode == 0
+
+
+def same_build(sha):
+    return run(["git", "diff", "--quiet", sha, "HEAD", "--", *RELEASE_BUILD], check=False).returncode == 0
 
 
 def ci_passed(repo):
@@ -245,7 +259,7 @@ def plan():
     stable_commit = git("rev-list", "-n1", latest["tag_name"])
     base = next_patch(stable_v)
     facts = Facts(now, stable, stable_commit, open_nightly_issues(repo), nightly.feed(releases_repo),
-                  is_ancestor, ci_passed(repo), lambda sha: ref_at(sha, "hub.ref"))
+                  is_ancestor, ci_passed(repo), lambda sha: ref_at(sha, "hub.ref"), same_build)
     chosen, refused = pick(nightlies(releases, base), lambda n: refusal(n, facts))
     if not chosen:
         raise no_pick(refused, stable)

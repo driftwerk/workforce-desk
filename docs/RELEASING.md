@@ -271,6 +271,11 @@ that:
   from (releases kept in this repo; with `RELEASES_REPO` set elsewhere the
   weekly stable refuses to run);
 - has something new: that commit leads on from the latest stable's;
+- is built as it was: `release.yml` and `backend-build.yml` are the same now
+  as at its commit. The weekly stable runs today's `release.yml` on the
+  nightly's code, and a newer one can run steps or scripts that code doesn't
+  have; after a change to either, the next nightly is the first that can be
+  promoted, once it has soaked;
 - has soaked: published at least 24 hours ago;
 - has no issue labelled `nightly` opened since it and still open;
 - passed Desk's CI at that exact commit;
@@ -304,8 +309,8 @@ squash commits' subjects (ending in `(#N)`) on `main` between the two.
 A week that fails, or where a nightly was refused for its CI, an open issue
 or its commit, opens an issue labelled `stable` (or comments on the open one);
 the next good week, or one with nothing new, closes it. A week that only
-waits (a nightly still soaking or none built yet, a run going) leaves it as it
-is.
+waits (a nightly still soaking or built before the release build changed,
+none built yet, a run going) leaves it as it is.
 
 **Dry run.** Run **Weekly stable** from the Actions tab with **dry_run**: it
 plans and builds, signs and notarizes everything a real week does, from any

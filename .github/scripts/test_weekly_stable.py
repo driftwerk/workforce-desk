@@ -28,9 +28,10 @@ def nightly_at(version, hours_ago, commit=A):
             "url": f"https://r/v{version}"}
 
 
-def facts(issues=(), feed=None, ancestors=((S, A), (S, B), (S, C)), ci=(A, B, C), hub=H):
+def facts(issues=(), feed=None, ancestors=((S, A), (S, B), (S, C)), ci=(A, B, C), hub=H, built=(A, B, C)):
     return ws.Facts(NOW, "0.2.11", S, list(issues), feed,
-                    lambda a, b: a == b or (a, b) in ancestors, lambda sha: sha in ci, lambda sha: hub)
+                    lambda a, b: a == b or (a, b) in ancestors, lambda sha: sha in ci, lambda sha: hub,
+                    lambda sha: sha in built)
 
 
 class Versions(unittest.TestCase):
@@ -77,7 +78,7 @@ class Refusal(unittest.TestCase):
 
     def test_one_out_for_less_than_a_day_is_still_soaking(self):
         kind, why = ws.refusal(nightly_at("0.2.12-nightly.20261213.95", 23), facts())
-        self.assertEqual(kind, ws.SOAKING)
+        self.assertEqual(kind, ws.WAITING)
         self.assertIn("23 hours of 24", why)
 
     def test_its_commit_must_be_newer_than_the_latest_stables(self):
@@ -88,6 +89,11 @@ class Refusal(unittest.TestCase):
         kind, why = ws.refusal(nightly_at("x", 48), diverged)
         self.assertEqual(kind, ws.REFUSED)
         self.assertIn("doesn't lead on", why)
+
+    def test_one_built_before_the_release_build_changed_waits_for_a_later_nightly(self):
+        kind, why = ws.refusal(nightly_at("x", 48), facts(built=()))
+        self.assertEqual(kind, ws.WAITING)
+        self.assertIn("release build (release.yml, backend-build.yml) changed since aaaaaaaa", why)
 
     def test_its_tag_must_name_a_commit(self):
         kind, why = ws.refusal(nightly_at("x", 48, commit="main"), facts())
@@ -131,7 +137,7 @@ class Pick(unittest.TestCase):
     def test_none_qualifying_says_why_each_was_refused(self):
         chosen, refused = ws.pick([nightly_at("2", 5, B), nightly_at("1", 60, A)], lambda n: ws.refusal(n, facts(ci=(B,))))
         self.assertIsNone(chosen)
-        self.assertEqual([kind for _, (kind, _) in refused], [ws.SOAKING, ws.REFUSED])
+        self.assertEqual([kind for _, (kind, _) in refused], [ws.WAITING, ws.REFUSED])
 
 
 class NoPick(unittest.TestCase):
@@ -148,18 +154,24 @@ class NoPick(unittest.TestCase):
         self.assertTrue(skip.again)
 
     def test_only_soaking_waits_without_a_person(self):
-        skip = ws.no_pick([(nightly_at("2", 5), (ws.SOAKING, "out for 5 hours of 24")),
+        skip = ws.no_pick([(nightly_at("2", 5), (ws.WAITING, "out for 5 hours of 24")),
                            (nightly_at("1", 60, S), (ws.NOTHING_NEW, "no newer"))], "0.2.11")
         self.assertIn("2: out for 5 hours of 24", str(skip))
         self.assertFalse(skip.attention)
         self.assertTrue(skip.again)
 
     def test_a_refused_nightly_asks_for_a_person(self):
-        skip = ws.no_pick([(nightly_at("2", 5), (ws.SOAKING, "soaking")),
+        skip = ws.no_pick([(nightly_at("2", 5), (ws.WAITING, "soaking")),
                            (nightly_at("1", 60), (ws.REFUSED, "CI red"))], "0.2.11")
         self.assertTrue(skip.attention)
         self.assertFalse(skip.again)
         self.assertIn("1: CI red", str(skip))
+
+    def test_past_five_the_older_are_counted_not_listed(self):
+        refused = [(nightly_at(str(i), 60), (ws.REFUSED, f"why {i}")) for i in range(7)]
+        text = str(ws.no_pick(refused, "0.2.11"))
+        self.assertIn("4: why 4; and 2 older)", text)
+        self.assertNotIn("why 5", text)
 
 
 class Week(unittest.TestCase):
@@ -248,6 +260,7 @@ class Plan(unittest.TestCase):
              mock.patch.object(ws, "git", git), \
              mock.patch.object(ws, "is_ancestor", lambda a, b: a == b or (a, b) in ((S, A), (S, B), (S, C))), \
              mock.patch.object(ws, "ci_passed", lambda repo: lambda sha: sha in (A, B)), \
+             mock.patch.object(ws, "same_build", lambda sha: True), \
              mock.patch.object(ws, "open_nightly_issues", lambda repo: []), \
              mock.patch.object(ws.nightly, "feed", lambda repo: {"version": "0.2.12-nightly.20261213.95"}), \
              mock.patch.object(ws, "output", lambda **kw: written.update(kw)), \
