@@ -18,8 +18,6 @@ run-name: Weekly stable${{ inputs.dry_run && ' (dry run)' || '' }}
 # which the next good week closes. See docs/RELEASING.md, "Weekly stable".
 
 on:
-  push:
-    branches: [dw-836-weekly-stable]
   schedule:
     - cron: "0 5 * * 1"
     - cron: "0 9 * * 1"
@@ -43,7 +41,6 @@ env:
 jobs:
   plan:
     name: Plan this week's stable
-    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -103,7 +100,7 @@ jobs:
   report:
     name: Report
     needs: [plan, build]
-    if: always() && !inputs.dry_run && github.event_name != 'push'
+    if: always() && !inputs.dry_run
     runs-on: ubuntu-latest
     permissions:
       contents: read
