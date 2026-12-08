@@ -22,7 +22,7 @@ const spokenIn = () => {
 
 beforeEach(() => {
   vi.mocked(saveSettings).mockClear();
-  useSettings.setState({ loaded: true, agentVoices: { "local/sarah": fish }, voiceSpeeds: {} });
+  useSettings.setState({ loaded: true, agentVoices: { "local/sarah": fish }, voiceSpeeds: {}, voiceEngine: "cascade" });
 });
 
 describe("an agent asked to speak slower or faster", () => {
@@ -45,6 +45,13 @@ describe("an agent asked to speak slower or faster", () => {
     await answerVoiceJob("dw", job({ change: "faster" }));
     expect(useSettings.getState().voiceSpeeds).toEqual({ "dw/sarah": 1.15 });
     expect(spokenIn()).toEqual(fish);
+  });
+
+  it("tells the agent a live engine relays its answers at its own pace", async () => {
+    useSettings.setState({ voiceEngine: "gpt-live" });
+    const answer = await answerVoiceJob("local", job({ change: "slower" }));
+    expect(answer).toEqual({ ok: true, body: { speed: 0.85, was: 1, heard: expect.stringContaining("OpenAI GPT-Live relays your answers") } });
+    expect(useSettings.getState().voiceSpeeds).toEqual({ "local/sarah": 0.85 });
   });
 
   it("refuses what it can't do, and changes nothing", async () => {

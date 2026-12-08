@@ -1,5 +1,7 @@
+import { agentKey } from "../chat/types";
 import { useDeskJobs, type DeskAnswer, type DeskJob } from "../hub/deskJobs";
 import { useSettings } from "../settings/store";
+import { voiceEngine } from "./engines";
 import { asSpeed, FASTEST, SLOWEST, stepped, type Step } from "./speed";
 import { setSpeed, speedOf } from "./useVoice";
 
@@ -25,11 +27,13 @@ export const answerVoiceJob = async (hub: string, job: VoiceJob): Promise<DeskAn
   const want = asked(job.input);
   if (!want) return refused(`Give speed, from ${SLOWEST} to ${FASTEST}, or change: slower or faster.`);
   if (!useSettings.getState().loaded) await useSettings.getState().load();
-  const key = `${hub}/${job.agent}`;
+  const key = agentKey({ hubId: hub, id: job.agent });
   const was = speedOf(key);
   const speed = "speed" in want ? asSpeed(want.speed) : stepped(was, want.change);
   setSpeed(key, speed);
-  return { ok: true, body: { speed, was } };
+  const engine = voiceEngine(useSettings.getState().voiceEngine);
+  const heard = engine.cloud ? { heard: `${engine.label} relays your answers in its own voice, at its own pace: this speed is for what Desk reads aloud.` } : {};
+  return { ok: true, body: { speed, was, ...heard } };
 };
 
 /** Keeps every workspace Desk is signed in to handing it the person's

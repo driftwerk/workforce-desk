@@ -181,7 +181,7 @@ describe("How they sound", () => {
   const speedOfLedger = () => useSettings.getState().voiceSpeeds["local/ledger"];
   const presets = () => within(section("How they sound")).getByRole("radiogroup", { name: "Speaking speed" });
 
-  beforeEach(() => useSettings.setState({ loaded: true, voiceSpeeds: {} }));
+  beforeEach(() => useSettings.setState({ loaded: true, voiceSpeeds: {}, voiceEngine: "cascade" }));
 
   it("sets how fast they speak from a preset, and normal keeps none", () => {
     show(fakeHub());
@@ -196,7 +196,7 @@ describe("How they sound", () => {
 
   it("keeps a speed slid to once it's let go", () => {
     show(fakeHub());
-    const slider = within(section("How they sound")).getByRole("slider", { name: /Speaking speed/ });
+    const slider = within(section("How they sound")).getByRole("slider", { name: "Speaking speed" });
     expect(slider.getAttribute("aria-valuetext")).toBe("1×");
     fireEvent.change(slider, { target: { value: "0.65" } });
     expect(speedOfLedger()).toBeUndefined();
@@ -205,10 +205,18 @@ describe("How they sound", () => {
     expect(speedOfLedger()).toBe(0.65);
   });
 
+  it("says a live engine relays answers at its own pace", () => {
+    const relays = /relays at its own pace/;
+    show(fakeHub());
+    expect(within(section("How they sound")).queryByText(relays)).toBeNull();
+    act(() => useSettings.setState({ voiceEngine: "gemini-live" }));
+    expect(within(section("How they sound")).getByText(/Gemini Live speaks the answers it relays at its own pace/)).toBeTruthy();
+  });
+
   it("shows a speed the agent set itself when asked", () => {
     show(fakeHub());
     act(() => useSettings.setState({ voiceSpeeds: { "local/ledger": 0.85 } }));
-    const slider = within(section("How they sound")).getByRole("slider", { name: /Speaking speed/ });
+    const slider = within(section("How they sound")).getByRole("slider", { name: "Speaking speed" });
     expect(slider.getAttribute("aria-valuetext")).toBe("0.85×");
     expect((slider as HTMLInputElement).value).toBe("0.85");
     expect(within(presets()).queryByRole("radio", { checked: true })).toBeNull();
