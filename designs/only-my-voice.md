@@ -88,17 +88,19 @@ Writes go to a sibling temporary file in the same folder and are then renamed. A
 
 - **Before enrolment:** what the feature does, and "Teach Desk your voice".
 - **During enrolment:** a stepper in the same card. Each step shows a sentence to read aloud, where to be, a live level meter (the existing `LevelMeter`) and a progress ring. The steps:
-  1. Quiet, close, normal voice, 20 s.
-  2. Quiet, arm's length, 20 s.
-  3. Natural, as you'd talk to Desk: short commands with agent names, 20 s.
-  4. The room as it usually is (noise, others talking), close, 20 s.
-  5. The room as it usually is, arm's length, 20 s.
-  6. Optional: on a headset, 20 s. This step is offered only when another input device is connected, and switches to it for the step.
+  1. Quiet, close, normal voice.
+  2. Quiet, arm's length.
+  3. Natural, as you'd talk to Desk: short commands with pauses between.
+  4. The room as it usually is (noise, others talking), close.
+  5. The room as it usually is, arm's length.
+  6. Optional: on a headset. This step is offered only when another input device is connected; the person chooses it as the microphone in the section above, and the step shows which microphone it will record from.
+
+  Each step records 25 s.
 - **After enrolment:** "Desk knows your voice". It shows when you enrolled, the seconds of speech, the microphones used, and "Teach again" and "Forget my voice".
 
 **Recording.** `audio::live` gains `record(seconds, cancel) -> Recording`, generalising Test's recorder without playback. A conversation listening meanwhile hears silence, exactly as during Test. Each step's audio is cut to speech by Silero. It is refused with a reason worded for the person when:
 
-- there is less than 12 s of speech ("Desk heard only 7 seconds of speech. Read the whole sentence again.");
+- there is less than 10 s of speech ("Desk heard only 7 seconds of speech. Read the whole sentence again.");
 - it is clipped for more than 1% of samples;
 - the speech is less than 6 dB above the noise between words;
 - or its embedding disagrees with the steps already taken (cosine to their centroid below a bound the harness sets). This catches someone else reading a step.
@@ -111,9 +113,8 @@ Writes go to a sibling temporary file in the same folder and are then renamed. A
 - `voice_enrol_step(step) -> StepResult`, which records, checks and keeps or refuses the step;
 - `voice_enrol_cancel()`;
 - `voice_enrol_finish() -> VoiceprintStatus`;
-- `voice_voiceprint_forget()`.
-
-The embedding model is fetched on the first step, with `voice-state` showing "downloading" as for the multilingual model.
+- `voice_voiceprint_forget()`;
+- `voice_enrol_prepare()`, which fetches and loads the embedding model before the first step, with `voice-state` showing "downloading" as for the multilingual model.
 
 **Measured.** The harness reports EER, plus FRR and FAR at a threshold fixed on held-out speakers. Both are broken down by duration bucket and by condition. The PR also reports the per-candidate model comparison.
 
