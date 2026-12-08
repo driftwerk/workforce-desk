@@ -606,7 +606,7 @@ fn sample(
             fetched.map_err(|e| format!("couldn't fetch Kokoro: {e:#}"))?;
             kokoro(&shared.kokoro, models)
                 .map_err(|e| format!("{e:#}"))?
-                .synthesize(text, spec.voice.as_deref())
+                .synthesize(text, spec.voice.as_deref(), spec.speed)
                 .ok_or_else(|| "Kokoro couldn't say that".to_string())
         }
         p if p.is_cloud_speech() => shared.hub.speak(spec, text).map_err(|e| e.to_string()),
