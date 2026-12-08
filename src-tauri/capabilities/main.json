@@ -185,6 +185,7 @@
     "allow-voice-voiceprint",
     "allow-voice-enrol-prepare",
     "allow-voice-enrol-step",
+    "allow-voice-enrol-stop",
     "allow-voice-enrol-cancel",
     "allow-voice-enrol-finish",
     "allow-voice-voiceprint-forget",

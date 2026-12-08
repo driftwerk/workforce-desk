@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { subscribe } from "../platform";
+import { openUrl, subscribe } from "../platform";
 import {
   ENROL_SECONDS,
   enrolCancel,
   enrolFinish,
   enrolPrepare,
   enrolStep,
+  enrolStop,
   forgetVoiceprint,
   onVoiceState,
   voiceprint,
@@ -51,7 +52,8 @@ export const STEP_TEXT: Record<EnrolStep, StepText> = {
   },
   "room-close": {
     label: "Room, close",
-    where: "In the room as it usually is — noise and other people included — close to the microphone.",
+    where:
+      "In the room as it usually is — noise and other people included — close to the microphone.",
     read: "The office is never quite quiet. Someone is on a call, the printer starts up, and a delivery arrives just as I sit down. Desk should still hear me clearly over all of it. So I talk the way I always do, not louder and not slower, and tell it which tickets to look at first and which can wait until tomorrow.",
   },
   "room-far": {
@@ -66,8 +68,17 @@ export const STEP_TEXT: Record<EnrolStep, StepText> = {
   },
 };
 
+/** The licence of the voiceprint model, credited where it's used. */
+const CC_BY = "https://creativecommons.org/licenses/by/4.0/";
+
 /** The steps every voiceprint needs. */
-const REQUIRED: EnrolStep[] = ["quiet-close", "quiet-far", "commands", "room-close", "room-far"];
+const REQUIRED: EnrolStep[] = [
+  "quiet-close",
+  "quiet-far",
+  "commands",
+  "room-close",
+  "room-far",
+];
 
 /** The steps to take: the five every voiceprint needs, then the headset's
  *  when there's another microphone to take it on (and it isn't skipped). */
@@ -77,18 +88,27 @@ export const enrolSteps = (inputs: number, skipHeadset = false): EnrolStep[] =>
 export type Kept = Partial<Record<EnrolStep, number>>;
 
 /** The first of `steps` not kept yet, or null when every one is. */
-export const nextStep = (steps: EnrolStep[], kept: Kept): EnrolStep | null => steps.find((s) => kept[s] === undefined) ?? null;
+export const nextStep = (steps: EnrolStep[], kept: Kept): EnrolStep | null =>
+  steps.find((s) => kept[s] === undefined) ?? null;
 
 /** Whether every step a voiceprint needs is kept. */
-export const canFinish = (kept: Kept): boolean => REQUIRED.every((s) => kept[s] !== undefined);
+export const canFinish = (kept: Kept): boolean =>
+  REQUIRED.every((s) => kept[s] !== undefined);
 
 /** `["a", "b", "c"]` as "a, b and c". */
-const joined = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? ""));
+const joined = (names: string[]): string =>
+  names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : (names[0] ?? "");
 
 /** When a voiceprint was made, from how much speech, on which microphones. */
 export const taughtLine = (print: VoiceprintSummary): string => {
   const seconds = Math.round(print.steps.reduce((n, s) => n + s.seconds, 0));
-  const mics = [...new Set(print.steps.map((s) => s.device).filter((d): d is string => !!d))];
+  const mics = [
+    ...new Set(
+      print.steps.map((s) => s.device).filter((d): d is string => !!d),
+    ),
+  ];
   const date = new Date(print.made * 1000).toLocaleDateString();
   return `Taught ${date}, from ${seconds} seconds of speech${mics.length ? ` on ${joined(mics)}` : ""}.`;
 };
@@ -100,8 +120,9 @@ type Said =
   | { kind: "stopped" }
   | { kind: "failed"; why: string };
 
-/** Teaching Desk the person's voice, step by step. Every Stop, Cancel or
- *  new start makes what's still on its way from before count for nothing. */
+/** Teaching Desk the person's voice, step by step. Every Cancel or new
+ *  start makes what's still on its way from before count for nothing; Stop
+ *  ends only the step being recorded. */
 const useEnrolment = (onMade: (print: VoiceprintSummary) => void) => {
   const [on, setOn] = useState(false);
   const [kept, setKept] = useState<Kept>({});
@@ -125,7 +146,9 @@ const useEnrolment = (onMade: (print: VoiceprintSummary) => void) => {
   // The model's download, shown only while it's what's awaited.
   useEffect(() => {
     if (doing !== "preparing") return;
-    return subscribe(onVoiceState((s) => s.state === "downloading" && setProgress(s.progress)));
+    return subscribe(
+      onVoiceState((s) => s.state === "downloading" && setProgress(s.progress)),
+    );
   }, [doing]);
 
   const reset = (next: boolean) => {
@@ -149,11 +172,7 @@ const useEnrolment = (onMade: (print: VoiceprintSummary) => void) => {
     reset(false);
   };
 
-  const stop = () => {
-    void enrolCancel().catch(() => undefined);
-    reset(true);
-    setSaid({ kind: "stopped" });
-  };
+  const stop = () => void enrolStop().catch(() => undefined);
 
   const record = async (step: EnrolStep) => {
     const mine = ++turn.current;
@@ -180,7 +199,12 @@ const useEnrolment = (onMade: (print: VoiceprintSummary) => void) => {
       setKept((k) => ({ ...k, [step]: seconds }));
       setSaid({ kind: "kept", seconds });
     } catch (e) {
-      if (current() && String(e) !== "cancelled") setSaid({ kind: "refused", why: String(e) });
+      if (current())
+        setSaid(
+          String(e) === "cancelled"
+            ? { kind: "stopped" }
+            : { kind: "refused", why: String(e) },
+        );
     }
     if (current()) setDoing("ready");
   };
@@ -201,17 +225,51 @@ const useEnrolment = (onMade: (print: VoiceprintSummary) => void) => {
     }
   };
 
-  return { on, kept, skipHeadset, setSkipHeadset, doing, said, progress, start, cancel, stop, record, finish };
+  return {
+    on,
+    kept,
+    skipHeadset,
+    setSkipHeadset,
+    doing,
+    said,
+    progress,
+    start,
+    cancel,
+    stop,
+    record,
+    finish,
+  };
 };
 
 /** What the person last heard about the steps, said as it changes. */
-function Status({ doing, said, progress }: { doing: Doing; said: Said | null; progress: number | null }) {
-  if (doing === "preparing") return <>{progress === null ? "Getting ready…" : `Fetching the voiceprint model… ${Math.round(progress * 100)}%`}</>;
+function Status({
+  doing,
+  said,
+  progress,
+}: {
+  doing: Doing;
+  said: Said | null;
+  progress: number | null;
+}) {
+  if (doing === "preparing")
+    return (
+      <>
+        {progress === null
+          ? "Getting ready…"
+          : `Fetching the voiceprint model… ${Math.round(progress * 100)}%`}
+      </>
+    );
   if (doing === "recording") return <>Recording — read it aloud now.</>;
   if (doing === "finishing") return <>Making your voiceprint…</>;
   if (!said) return null;
-  if (said.kind === "kept") return <span className="state-done">Kept: {Math.round(said.seconds)} seconds of your voice.</span>;
-  if (said.kind === "stopped") return <>Stopped. The steps taken were dropped, so it starts again from the first.</>;
+  if (said.kind === "kept")
+    return (
+      <span className="state-done">
+        Kept: {Math.round(said.seconds)} seconds of your voice.
+      </span>
+    );
+  if (said.kind === "stopped")
+    return <>Stopped. Record the step again when you’re ready.</>;
   return <span className="state-blocked">{said.why}</span>;
 }
 
@@ -220,7 +278,10 @@ function Countdown() {
   const [gone, setGone] = useState(0);
   useEffect(() => {
     const from = Date.now();
-    const t = setInterval(() => setGone(Math.min(ENROL_SECONDS, (Date.now() - from) / 1000)), 250);
+    const t = setInterval(
+      () => setGone(Math.min(ENROL_SECONDS, (Date.now() - from) / 1000)),
+      250,
+    );
     return () => clearInterval(t);
   }, []);
   const left = Math.ceil(ENROL_SECONDS - gone);
@@ -235,7 +296,10 @@ function Countdown() {
         aria-valuenow={Math.floor(gone)}
         aria-valuetext={`${left} seconds left`}
       >
-        <span className="audio-meter-fill" style={{ width: `${(gone / ENROL_SECONDS) * 100}%` }} />
+        <span
+          className="audio-meter-fill"
+          style={{ width: `${(gone / ENROL_SECONDS) * 100}%` }}
+        />
       </span>
       <span className="small muted">{left} seconds left</span>
     </span>
@@ -244,7 +308,15 @@ function Countdown() {
 
 function Tick() {
   return (
-    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <svg
+      width="10"
+      height="10"
+      viewBox="0 0 10 10"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
       <path d="M1.5 5.2 4 7.5 8.5 2.5" />
     </svg>
   );
@@ -265,7 +337,11 @@ function Enrolment({ enrol }: { enrol: ReturnType<typeof useEnrolment> }) {
           {steps.map((s) => {
             const done = enrol.kept[s] !== undefined;
             return (
-              <li key={s} className={done ? "done" : s === now ? "now" : undefined} aria-current={s === now ? "step" : undefined}>
+              <li
+                key={s}
+                className={done ? "done" : s === now ? "now" : undefined}
+                aria-current={s === now ? "step" : undefined}
+              >
                 {done && <Tick />}
                 {STEP_TEXT[s].label}
                 {done && <span className="sr-only"> (kept)</span>}
@@ -278,7 +354,11 @@ function Enrolment({ enrol }: { enrol: ReturnType<typeof useEnrolment> }) {
             <span className="card-text">
               <b>{text.label}</b>
               <span>{text.where}</span>
-              {now === "headset" && <span className="small faint">Records from {chosenLabel(devices.inputs, input)}.</span>}
+              {now === "headset" && (
+                <span className="small faint">
+                  Records from {chosenLabel(devices.inputs, input)}.
+                </span>
+              )}
             </span>
             {typeof text.read === "string" ? (
               <p className="enrol-passage">{text.read}</p>
@@ -303,11 +383,20 @@ function Enrolment({ enrol }: { enrol: ReturnType<typeof useEnrolment> }) {
           </>
         )}
         <p className="small" aria-live="polite">
-          <Status doing={enrol.doing} said={enrol.said} progress={enrol.progress} />
+          <Status
+            doing={enrol.doing}
+            said={enrol.said}
+            progress={enrol.progress}
+          />
         </p>
         <div className="enrol-actions">
           {now && enrol.doing !== "recording" && (
-            <button type="button" className="btn btn-signal" disabled={busy} onClick={() => void enrol.record(now)}>
+            <button
+              type="button"
+              className="btn btn-signal"
+              disabled={busy}
+              onClick={() => void enrol.record(now)}
+            >
               {enrol.said?.kind === "refused" ? "Read it again" : "Record"}
             </button>
           )}
@@ -317,7 +406,11 @@ function Enrolment({ enrol }: { enrol: ReturnType<typeof useEnrolment> }) {
             </button>
           )}
           {now === "headset" && !busy && (
-            <button type="button" className="btn" onClick={() => enrol.setSkipHeadset(true)}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => enrol.setSkipHeadset(true)}
+            >
               Skip
             </button>
           )}
@@ -349,7 +442,7 @@ export function OnlyMyVoice() {
   useEffect(() => {
     let live = true;
     voiceprint().then(
-      (p) => live && setPrint(p && Array.isArray(p.steps) ? p : null),
+      (p) => live && setPrint(p ?? null),
       (e: unknown) => live && setProblem(String(e)),
     );
     return () => {
@@ -386,8 +479,9 @@ export function OnlyMyVoice() {
                 <>
                   <b>Listen only to you</b>
                   <span>
-                    In a noisy room, Desk can listen only to you. Teach it your voice by reading a few short passages aloud — about three minutes. Your voice
-                    stays on this computer.
+                    In a noisy room, Desk can listen only to you. Teach it your
+                    voice by reading a few short passages aloud — about three
+                    minutes. Your voice stays on this computer.
                   </span>
                 </>
               )}
@@ -397,12 +491,20 @@ export function OnlyMyVoice() {
                 <button type="button" className="btn" onClick={enrol.start}>
                   Teach again
                 </button>
-                <button type="button" className="btn" onClick={() => setForgetting(true)}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setForgetting(true)}
+                >
                   Forget my voice
                 </button>
               </span>
             ) : (
-              <button type="button" className="btn btn-signal" onClick={enrol.start}>
+              <button
+                type="button"
+                className="btn btn-signal"
+                onClick={enrol.start}
+              >
                 Teach Desk your voice
               </button>
             )}
@@ -410,19 +512,46 @@ export function OnlyMyVoice() {
         </div>
       )}
       {forgetting && !enrol.on && (
-        <div className="memory-confirm" role="alertdialog" aria-label="Forget your voice">
-          <span className="small">Forget your voice? Desk deletes the voiceprint and the recordings it was made from.</span>
+        <div
+          className="memory-confirm"
+          role="alertdialog"
+          aria-label="Forget your voice"
+        >
+          <span className="small">
+            Forget your voice? Desk deletes the voiceprint and the recordings it
+            was made from.
+          </span>
           <span className="field-row">
-            <button type="button" className="btn btn-sm btn-blocked" onClick={() => void forget()}>
+            <button
+              type="button"
+              className="btn btn-sm btn-blocked"
+              onClick={() => void forget()}
+            >
               Forget
             </button>
-            <button type="button" className="btn btn-sm" onClick={() => setForgetting(false)}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setForgetting(false)}
+            >
               Keep
             </button>
           </span>
         </div>
       )}
       {problem && <p className="small state-blocked">{problem}</p>}
+      <p className="small faint">
+        Desk’s voiceprint model is WeSpeaker’s CAM++, trained on VoxCeleb and
+        converted by sherpa-onnx, used under{" "}
+        <button
+          type="button"
+          className="link small"
+          onClick={() => openUrl(CC_BY)}
+        >
+          CC BY 4.0
+        </button>
+        .
+      </p>
     </section>
   );
 }

@@ -1508,6 +1508,7 @@ pub fn run() {
             voice::voiceprint::voice_voiceprint,
             voice::voiceprint::voice_enrol_prepare,
             voice::voiceprint::voice_enrol_step,
+            voice::voiceprint::voice_enrol_stop,
             voice::voiceprint::voice_enrol_cancel,
             voice::voiceprint::voice_enrol_finish,
             voice::voiceprint::voice_voiceprint_forget,

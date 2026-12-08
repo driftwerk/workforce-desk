@@ -11,7 +11,7 @@ use desk_voice::VoiceEvents;
 use desk_voice::models::{SPEAKER, VAD};
 use desk_voice::resample::{Resampler, SPEECH_RATE};
 use desk_voice::speech::speech_spans;
-use desk_voice::voiceprint::{Embedder, Enrolment, Step, Store, Summary};
+use desk_voice::voiceprint::{Embedder, Enrolment, Refusal, Step, Store, Summary};
 use tauri::{AppHandle, Manager, State};
 
 use super::{CommandResult, Events, Voice, downloading, lock};
@@ -26,7 +26,7 @@ const CANCELLED: &str = "cancelled";
 pub struct Enrolling {
     store: Store,
     session: Mutex<Option<Enrolment>>,
-    /// Bumped by every cancel: a step that began before one is dropped.
+    /// Bumped by every stop: a step that began before one is dropped.
     generation: AtomicU64,
     /// The flag of the download or recording under way.
     cancel: Mutex<Arc<AtomicBool>>,
@@ -52,9 +52,20 @@ impl Enrolling {
         (flag, self.generation.load(Ordering::SeqCst))
     }
 
-    fn cancel(&self) {
+    /// Whether nothing has been stopped since `generation` began.
+    fn current(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::SeqCst) == generation
+    }
+
+    /// Stops the download or recording under way, keeping the steps taken.
+    fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         lock(&self.cancel).store(true, Ordering::SeqCst);
+    }
+
+    /// Stops what's under way and drops the steps taken.
+    fn cancel(&self) {
+        self.stop();
         *lock(&self.session) = None;
     }
 
@@ -132,7 +143,7 @@ pub async fn voice_enrol_step(app: AppHandle, step: Step) -> CommandResult<f32> 
     tauri::async_runtime::spawn_blocking(move || {
         let embedder = loaded(&app, &cancel)?;
         let (voice, enrolling) = (app.state::<Voice>(), app.state::<Enrolling>());
-        let (audio, device) = desk_voice::audio::record(STEP_SECONDS, &cancel).map_err(|e| {
+        let recorded = desk_voice::audio::record(STEP_SECONDS, &cancel).map_err(|e| {
             if cancel.load(Ordering::SeqCst) {
                 CANCELLED.to_string()
             } else {
@@ -141,11 +152,15 @@ pub async fn voice_enrol_step(app: AppHandle, step: Step) -> CommandResult<f32> 
                 )
             }
         })?;
+        if recorded.desk_spoke {
+            return Err(Refusal::DeskSpoke.message());
+        }
+        let audio = recorded.audio;
         let speech = Resampler::new(audio.rate, SPEECH_RATE).process(&audio.samples);
         let spans = speech_spans(&voice.models, &speech)
             .map_err(|e| format!("Desk couldn’t listen to the recording: {e:#}"))?;
         let mut session = lock(&enrolling.session);
-        if enrolling.generation.load(Ordering::SeqCst) != generation {
+        if !enrolling.current(generation) {
             return Err(CANCELLED.to_string());
         }
         session
@@ -153,7 +168,7 @@ pub async fn voice_enrol_step(app: AppHandle, step: Step) -> CommandResult<f32> 
             .take(
                 embedder.as_ref(),
                 step,
-                device.map(|d| d.name),
+                recorded.device.map(|d| d.name),
                 &speech,
                 &spans,
             )
@@ -161,6 +176,12 @@ pub async fn voice_enrol_step(app: AppHandle, step: Step) -> CommandResult<f32> 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Stops the step being recorded, keeping the steps taken.
+#[tauri::command]
+pub fn voice_enrol_stop(enrolling: State<'_, Enrolling>) {
+    enrolling.stop();
 }
 
 /// Stops the step being recorded and drops the steps taken.
@@ -205,4 +226,40 @@ pub fn voice_voiceprint_forget(enrolling: State<'_, Enrolling>) -> CommandResult
         .store
         .forget()
         .map_err(|e| format!("Desk couldn’t forget your voice: {e:#}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enrolling() -> Enrolling {
+        Enrolling {
+            store: Store::new(std::path::PathBuf::new()),
+            session: Mutex::new(Some(Enrolment::default())),
+            generation: AtomicU64::new(0),
+            cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            embedder: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_what_began_before_it_and_keeps_the_steps() {
+        let e = enrolling();
+        let (flag, generation) = e.begin();
+        assert!(e.current(generation) && !flag.load(Ordering::SeqCst));
+        e.stop();
+        assert!(!e.current(generation) && flag.load(Ordering::SeqCst));
+        assert!(lock(&e.session).is_some());
+        let (again, generation) = e.begin();
+        assert!(e.current(generation) && !again.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_cancel_also_drops_the_steps() {
+        let e = enrolling();
+        let (flag, generation) = e.begin();
+        e.cancel();
+        assert!(!e.current(generation) && flag.load(Ordering::SeqCst));
+        assert!(lock(&e.session).is_none());
+    }
 }

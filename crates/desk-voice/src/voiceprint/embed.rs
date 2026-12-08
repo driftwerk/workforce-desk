@@ -5,7 +5,7 @@ use eyre::{Result, eyre};
 use sherpa_onnx::{SpeakerEmbeddingExtractor, SpeakerEmbeddingExtractorConfig};
 
 use super::Embedding;
-use crate::models::{Models, SPEAKER};
+use crate::models::{Model, Models, SPEAKER};
 use crate::resample::SPEECH_RATE;
 
 /// What makes embeddings. A trait so voiceprints can be tested without the
@@ -19,23 +19,31 @@ pub trait Speakers: Send + Sync {
 
 pub struct Embedder {
     extractor: SpeakerEmbeddingExtractor,
+    model: &'static Model,
 }
 
 impl Embedder {
+    /// The pinned model's.
     pub fn new(models: &Models) -> Result<Self> {
+        Self::with(models, &SPEAKER)
+    }
+
+    /// `model`'s, a single `speaker.onnx`: how the harness compares
+    /// candidates.
+    pub fn with(models: &Models, model: &'static Model) -> Result<Self> {
         let extractor = SpeakerEmbeddingExtractor::create(&SpeakerEmbeddingExtractorConfig {
-            model: Some(models.file_str(&SPEAKER, "speaker.onnx")),
+            model: Some(models.file_str(model, "speaker.onnx")),
             num_threads: 1,
             ..Default::default()
         })
         .ok_or_else(|| eyre!("couldn't load the voiceprint model"))?;
-        Ok(Self { extractor })
+        Ok(Self { extractor, model })
     }
 }
 
 impl Speakers for Embedder {
     fn model(&self) -> &str {
-        SPEAKER.id
+        self.model.id
     }
 
     fn embed(&self, samples: &[f32]) -> Option<Embedding> {

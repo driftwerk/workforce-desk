@@ -3,11 +3,13 @@
 //! model can be given the same voice without the person enrolling again.
 //! The folder is replaced whole, so a voiceprint is never half written.
 
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use eyre::{Context, Result};
 
-use super::{Take, Voiceprint};
+use super::{Take, VERSION, Voiceprint};
 use crate::resample::SPEECH_RATE;
 
 const PRINT: &str = "voiceprint.json";
@@ -28,12 +30,20 @@ impl Store {
     }
 
     /// The voiceprint, if the person has taught Desk their voice. One Desk
-    /// can't read (from a newer Desk) reads as none.
+    /// can't read (from a newer Desk) reads as none. A save cut short
+    /// between putting the old folder aside and the new one in place is
+    /// finished with the old one.
     pub fn read(&self) -> Result<Option<Voiceprint>> {
+        let old = sibling(&self.dir, "old");
+        if !self.dir.exists() && old.exists() {
+            std::fs::rename(&old, &self.dir)
+                .with_context(|| format!("restoring {}", self.dir.display()))?;
+        }
         match std::fs::read(self.dir.join(PRINT)) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)
+            Ok(bytes) => Ok(serde_json::from_slice::<Voiceprint>(&bytes)
                 .inspect_err(|e| tracing::warn!("voice: the voiceprint can't be read: {e}"))
-                .ok()),
+                .ok()
+                .filter(|print| print.version <= VERSION)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e).with_context(|| format!("reading {}", self.dir.display())),
         }
@@ -48,12 +58,12 @@ impl Store {
         remove(&staging)?;
         std::fs::create_dir_all(&staging)?;
         for take in takes {
-            write_wav(
+            written(
                 &staging.join(format!("enrol-{}.wav", take.step.name())),
-                &take.speech,
+                &wav(&take.speech),
             )?;
         }
-        std::fs::write(staging.join(PRINT), serde_json::to_vec_pretty(print)?)?;
+        written(&staging.join(PRINT), &serde_json::to_vec_pretty(print)?)?;
         let old = sibling(&self.dir, "old");
         remove(&old)?;
         if self.dir.exists() {
@@ -64,11 +74,12 @@ impl Store {
         remove(&old)
     }
 
-    /// Forgets the voice: the voiceprint and every recording kept with it.
+    /// Forgets the voice: the voiceprint and every recording kept with it,
+    /// what a save left aside first, so nothing is restored from it.
     pub fn forget(&self) -> Result<()> {
-        remove(&self.dir)?;
+        remove(&sibling(&self.dir, "old"))?;
         remove(&sibling(&self.dir, "partial"))?;
-        remove(&sibling(&self.dir, "old"))
+        remove(&self.dir)
     }
 }
 
@@ -87,8 +98,16 @@ fn remove(path: &Path) -> Result<()> {
     }
 }
 
-/// 16 kHz mono 16-bit PCM.
-fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
+/// `bytes` at `path`, on the disk before it returns.
+fn written(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// `samples` as a 16 kHz mono 16-bit PCM WAV file.
+fn wav(samples: &[f32]) -> Vec<u8> {
     let data = (samples.len() * 2) as u32;
     let header = [
         b"RIFF".as_slice(),
@@ -108,8 +127,7 @@ fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
     let pcm = samples
         .iter()
         .flat_map(|s| ((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes());
-    std::fs::write(path, header.into_iter().chain(pcm).collect::<Vec<u8>>())?;
-    Ok(())
+    header.into_iter().chain(pcm).collect()
 }
 
 #[cfg(test)]
@@ -157,5 +175,31 @@ mod tests {
         let store = Store::new(root.path());
         std::fs::write(root.path().join(PRINT), b"{\"version\": 9}").unwrap();
         assert_eq!(store.read().unwrap(), None);
+        let takes = [Take::new(Step::QuietClose, None, voice(0.25, 4.0))];
+        let newer = Voiceprint {
+            version: VERSION + 1,
+            ..Voiceprint::of(&ByLevel, &takes, 1).unwrap()
+        };
+        std::fs::write(root.path().join(PRINT), serde_json::to_vec(&newer).unwrap()).unwrap();
+        assert_eq!(store.read().unwrap(), None);
+    }
+
+    #[test]
+    fn a_save_cut_short_keeps_the_voiceprint_before_it_and_forget_ends_it() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("voiceprint"));
+        let takes = [Take::new(Step::QuietClose, None, voice(0.25, 4.0))];
+        let print = Voiceprint::of(&ByLevel, &takes, 1).unwrap();
+        store.save(&print, &takes).unwrap();
+        let old = sibling(&store.dir, "old");
+        std::fs::rename(&store.dir, &old).unwrap();
+        std::fs::create_dir_all(sibling(&store.dir, "partial")).unwrap();
+        assert_eq!(store.read().unwrap(), Some(print));
+        assert!(!old.exists());
+
+        std::fs::rename(&store.dir, &old).unwrap();
+        store.forget().unwrap();
+        assert_eq!(store.read().unwrap(), None);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
     }
 }

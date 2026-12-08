@@ -159,6 +159,7 @@ pub const COMMANDS: &[&str] = &[
     "voice_voiceprint",
     "voice_enrol_prepare",
     "voice_enrol_step",
+    "voice_enrol_stop",
     "voice_enrol_cancel",
     "voice_enrol_finish",
     "voice_voiceprint_forget",

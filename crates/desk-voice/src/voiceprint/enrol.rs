@@ -54,6 +54,7 @@ pub enum Refusal {
     BelowTheRoom,
     AnotherVoice,
     SameMicrophone,
+    DeskSpoke,
 }
 
 impl Refusal {
@@ -68,6 +69,7 @@ impl Refusal {
             Refusal::BelowTheRoom => "Your voice was hardly louder than the room. Move closer to the microphone and read it again.".into(),
             Refusal::AnotherVoice => "That didn’t sound like the voice in the steps before. Read it again yourself.".into(),
             Refusal::SameMicrophone => "That was the microphone the other steps used. Choose your headset as the microphone above, then read it again.".into(),
+            Refusal::DeskSpoke => "Desk was speaking while you read. Read it again once Desk is quiet.".into(),
         }
     }
 }
@@ -136,6 +138,7 @@ impl Enrolment {
         spans: &[Range<usize>],
     ) -> Result<f32, Refusal> {
         if step == Step::Headset
+            && device.is_some()
             && self
                 .takes
                 .iter()
@@ -288,6 +291,13 @@ mod tests {
             .unwrap();
         e.take(&ByLevel, Step::Headset, on("AirPods"), &recorded, &spans)
             .unwrap();
+        let mut unnamed = Enrolment::default();
+        unnamed
+            .take(&ByLevel, Step::QuietClose, None, &recorded, &spans)
+            .unwrap();
+        unnamed
+            .take(&ByLevel, Step::Headset, None, &recorded, &spans)
+            .unwrap();
     }
 
     #[test]
@@ -322,6 +332,7 @@ mod tests {
             Refusal::BelowTheRoom,
             Refusal::AnotherVoice,
             Refusal::SameMicrophone,
+            Refusal::DeskSpoke,
         ] {
             assert!(r.message().contains(" again"), "{r:?}");
         }

@@ -35,6 +35,18 @@ pub const TEST_OTHER: Split = Split {
     },
 };
 
+/// The AS-norm cohort's speakers: none of them is enrolled or heard as an
+/// impostor. dev-other is kept apart for Test my room's reference voices.
+pub const DEV_CLEAN: Split = Split {
+    name: "dev-clean",
+    source: Source {
+        url: "https://www.openslr.org/resources/12/dev-clean.tar.gz",
+        sha256: "76f87d090650617fca0cac8f88b9416e0ebf80350acb97b343a85fa903728ab3",
+        size: 337_926_286,
+        files: Files::Single("dev-clean.tar.gz"),
+    },
+};
+
 pub struct Room {
     pub name: &'static str,
     pub source: Source,
@@ -152,7 +164,9 @@ pub fn rooms(home: &Path) -> Vec<(&'static str, Vec<f32>)> {
                 let mut archive = zip::ZipArchive::new(File::open(zip).unwrap()).unwrap();
                 let mut member = archive.by_name(&format!("{}/ch01.wav", room.name)).unwrap();
                 std::fs::create_dir_all(wav.parent().unwrap()).unwrap();
-                std::io::copy(&mut member, &mut File::create(&wav).unwrap()).unwrap();
+                let partial = wav.with_extension("partial");
+                std::io::copy(&mut member, &mut File::create(&partial).unwrap()).unwrap();
+                std::fs::rename(&partial, &wav).unwrap();
             }
             (room.name, audio(&wav))
         })
