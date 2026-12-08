@@ -32,7 +32,12 @@ const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 /// The sockets the page opens on a paired hub, and what their URLs may say.
 const SOCKETS: &[(&str, &[&str])] = &[
-    ("/ws", &["agent_id", "channel", "rich", "desk", "accept"]),
+    (
+        "/ws",
+        &[
+            "agent_id", "channel", "rich", "desk", "card", "resync", "accept",
+        ],
+    ),
     ("/ws/desk", &[]),
 ];
 
@@ -1865,12 +1870,15 @@ pub(crate) mod tests {
         assert_eq!(socket_target("/ws/desk").unwrap(), ("/ws/desk", None));
         assert_eq!(
             socket_target(
-                "/ws?agent_id=a%20b&channel=desk&rich=tables%2Ccharts&desk=1&accept=*%2F*"
+                "/ws?agent_id=a%20b&channel=desk&rich=tables%2Ccharts&desk=1&card=1&resync=1&accept=*%2F*"
             )
             .unwrap(),
             (
                 "/ws",
-                Some("agent_id=a+b&channel=desk&rich=tables%2Ccharts&desk=1&accept=*%2F*".into())
+                Some(
+                    "agent_id=a+b&channel=desk&rich=tables%2Ccharts&desk=1&card=1&resync=1&accept=*%2F*"
+                        .into()
+                )
             )
         );
         for refused in [
