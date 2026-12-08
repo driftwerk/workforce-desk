@@ -23,7 +23,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use desk_voice::mix::windows;
-use desk_voice::models::{Files, Model, Models, SPEAKER, Source, VAD};
+use desk_voice::models::{Files, Model, Models, SPEAKER, Source, VAD, download};
 use desk_voice::resample::SPEECH_RATE;
 use desk_voice::speech::speech_spans;
 use desk_voice::trials::{Rate, Scores};
@@ -402,21 +402,20 @@ fn per_window_ms(models: &Models, model: &'static Model, speech: &[f32]) -> f64 
 /// Everything heard: the speakers who enrol, the outsiders, the rooms.
 struct Corpus {
     home: std::path::PathBuf,
+    /// Desk's own: Silero and the pinned embedding model.
     models: Models,
+    /// Where the embedding models measured are.
+    embeddings: Models,
     speakers: Vec<Speaker>,
     outsiders: Vec<Voice>,
     rooms: Vec<(&'static str, Vec<f32>)>,
 }
 
-fn load_corpus(candidates: &[&'static Model]) -> Corpus {
+fn load_corpus() -> Corpus {
     let home = corpus::home();
     let models = Models::new(home.join("models"));
-    let wanted: Vec<&'static Model> = [&VAD]
-        .into_iter()
-        .chain(candidates.iter().copied())
-        .collect();
     models
-        .ensure(&wanted, &AtomicBool::new(false), &mut |_| {})
+        .ensure(&[&VAD, &SPEAKER], &AtomicBool::new(false), &mut |_| {})
         .unwrap();
     let speakers = corpus::speakers(&home, &TEST_CLEAN, usize::MAX);
     let outsiders: Vec<Voice> = corpus::speakers(&home, &TEST_OTHER, OUTSIDER_RECORDINGS)
@@ -425,6 +424,7 @@ fn load_corpus(candidates: &[&'static Model]) -> Corpus {
         .collect();
     let rooms = corpus::rooms(&home);
     Corpus {
+        embeddings: Models::new(home.join("models")),
         home,
         models,
         speakers,
@@ -446,7 +446,7 @@ impl Corpus {
             others: &everyone,
         };
         let enrolments = parallel(
-            &self.models,
+            &self.embeddings,
             model,
             &self.speakers,
             |embedder, _, speaker| {
@@ -482,7 +482,7 @@ fn assert_apart(halves: &[Half; 2]) {
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn only_my_voice_is_measured() {
-    let corpus = load_corpus(&[&SPEAKER]);
+    let corpus = load_corpus();
     let started = Instant::now();
     let (enrolled, readings) = corpus.enrolled(&SPEAKER);
     let halves = halves(&enrolled, &corpus.outsiders);
@@ -491,7 +491,7 @@ fn only_my_voice_is_measured() {
     let score: &Scoring = &|e: &Enrolled, t: &Embedding| e.print.score(t);
     let measured = |half: &Half| {
         cells(
-            &trials_of(&corpus.models, &SPEAKER, half, &corpus.rooms, &LENGTHS),
+            &trials_of(&corpus.embeddings, &SPEAKER, half, &corpus.rooms, &LENGTHS),
             score,
         )
     };
@@ -520,7 +520,11 @@ fn only_my_voice_is_measured() {
                 .map(move |b| theirs.cosine(b.wholes()[0]))
         })
         .collect();
-    let ms = per_window_ms(&corpus.models, &SPEAKER, &enrolled[0].tests.utterances[0]);
+    let ms = per_window_ms(
+        &corpus.embeddings,
+        &SPEAKER,
+        &enrolled[0].tests.utterances[0],
+    );
 
     let mut out = String::new();
     writeln!(out, "## Only my voice: verification, measured\n").unwrap();
@@ -613,6 +617,22 @@ fn only_my_voice_is_measured() {
     std::fs::write(corpus.home.join("report-phase-1.md"), &out).unwrap();
 }
 
+/// `candidates`, each a single `speaker.onnx`, fetched into a folder of
+/// their own: `Models::ensure` keeps only the models Desk itself uses.
+fn fetched(home: &std::path::Path, candidates: &[&'static Model]) -> Models {
+    let models = Models::new(home.join("candidates"));
+    for model in candidates {
+        let to = models.file(model, "speaker.onnx");
+        if !to.exists() {
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            let partial = to.with_extension("partial");
+            download(&model.sources[0], &partial, &AtomicBool::new(false)).unwrap();
+            std::fs::rename(&partial, &to).unwrap();
+        }
+    }
+    models
+}
+
 /// AS-norm's statistics of `e` against the cohort: the mean and spread of
 /// its `AS_NORM_TOP` closest scores.
 fn top_stats(e: &Embedding, cohort: &[Embedding]) -> (f32, f32) {
@@ -636,7 +656,11 @@ fn as_norm(enrol: &Embedding, test: &Embedding, cohort: &[Embedding]) -> f32 {
 #[ignore = "downloads the corpus and three models; run by hand with DESK_VOICE_EVAL"]
 fn speaker_models_are_compared() {
     let candidates: [&'static Model; 3] = [&RESNET34, &SPEAKER, &RESNET293];
-    let corpus = load_corpus(&candidates);
+    let loaded = load_corpus();
+    let corpus = Corpus {
+        embeddings: fetched(&loaded.home, &candidates),
+        ..loaded
+    };
     let cohort_speakers = corpus::speakers(&corpus.home, &DEV_CLEAN, COHORT_RECORDINGS);
     let heard_ids: BTreeSet<&str> = corpus
         .speakers
@@ -686,10 +710,12 @@ fn speaker_models_are_compared() {
         let started = Instant::now();
         let (enrolled, readings) = corpus.enrolled(model);
         let cohort: Vec<Embedding> =
-            parallel(&corpus.models, model, &cohort_audio, |e, _, a| e.embed(a))
-                .into_iter()
-                .flatten()
-                .collect();
+            parallel(&corpus.embeddings, model, &cohort_audio, |e, _, a| {
+                e.embed(a)
+            })
+            .into_iter()
+            .flatten()
+            .collect();
         let dim = cohort[0].values().len();
         let mean: Vec<f32> = cohort.iter().fold(vec![0.0; dim], |acc, e| {
             acc.iter()
@@ -704,14 +730,14 @@ fn speaker_models_are_compared() {
         assert_apart(&halves);
         let [tune, report] = &halves;
         let tune_trials = trials_of(
-            &corpus.models,
+            &corpus.embeddings,
             model,
             tune,
             &corpus.rooms,
             &COMPARED_LENGTHS,
         );
         let report_trials = trials_of(
-            &corpus.models,
+            &corpus.embeddings,
             model,
             report,
             &corpus.rooms,
@@ -787,7 +813,7 @@ fn speaker_models_are_compared() {
             )
             .unwrap();
         }
-        let ms = per_window_ms(&corpus.models, model, &enrolled[0].tests.utterances[0]);
+        let ms = per_window_ms(&corpus.embeddings, model, &enrolled[0].tests.utterances[0]);
         writeln!(
             out,
             "\nA 1.5 s window embeds in {ms:.1} ms on one thread ({:.0}% of a core at a 0.5 s hop).\n",
