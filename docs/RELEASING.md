@@ -160,9 +160,8 @@ nightly can be replaced by the next scheduled try.
 **Switching a Desk to Nightly.** Settings → Help → Updates → **Nightly**. Desk
 checks at once and installs the newest nightly the way it installs any update,
 once your sessions finish and you've stepped away. On Nightly it reads both
-feeds and takes the newer, so a stable release newer than the last nightly
-reaches it too. A stable reaches a Desk running a nightly only once it is
-past the release that nightly leads up to: `0.2.12` is passed over on
+feeds and takes the newer, and a stable reaches it once it is past the
+release its nightly leads up to: `0.2.12` is passed over on
 `0.2.12-nightly.…`, since a weekly stable is an older nightly's code (see
 [Weekly stable](#weekly-stable)). **Stable** switches back: a nightly found but not installed is
 let go, and Desk never goes back to an older version, so a nightly build waits
@@ -190,7 +189,8 @@ is its own pre-release, `v<version>`, carrying its downloads and the
 machines' backends (Desk on a nightly sets machines up from its own
 version's release), never marked latest; the `nightly` release holds only
 the feed. A nightly is deleted, with its tag, once a stable as new as it is
-out (every Desk on it moves to that stable) and 14 newer nightlies have
+out (every Desk on it moves on: on Stable to that stable, on Nightly to a
+newer nightly) and 14 newer nightlies have
 followed it; until then it stays, for a Desk still on it.
 
 **Why no Desk on Stable can get a nightly.**
