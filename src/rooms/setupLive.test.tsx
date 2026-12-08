@@ -105,7 +105,7 @@ it("shows the setup's card while the turn still waits on it, before the agent ha
   expect(await screen.findByText("GitHub is signed in on this computer as kingsleyh")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Use it" })).toBeTruthy();
   // In the working row: the turn is still under way.
-  expect(document.querySelector(".msg-working .setup-card")).toBeTruthy();
+  expect(document.querySelector(".turn-card .setup-card")).toBeTruthy();
 });
 
 it("puts a setup no message on screen shows at the top of the stage, and gives it back to the message that shows it", async () => {

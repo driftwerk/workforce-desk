@@ -2189,6 +2189,434 @@ button.thread-bar:hover {
   pointer-events: auto;
 }
 
+/* ── A turn's card ──────────────────────────────────────────────────────── */
+
+/* One status vocabulary, each in its tone: the card, the agent's header,
+   its row in the list and the Dock badge draw from these. */
+.tone-working {
+  --tone: var(--working);
+}
+.tone-blocked {
+  --tone: var(--blocked);
+}
+.tone-done {
+  --tone: var(--done);
+}
+.tone-idle {
+  --tone: var(--muted);
+}
+.tone-signal {
+  --tone: var(--signal-soft-text);
+}
+.tone-failed {
+  --tone: var(--ansi-red);
+}
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status-chip-sm {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.status-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+  flex: none;
+}
+.status-dot-live::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid var(--tone);
+  animation: desk-ripple 1.8s infinite ease-out;
+}
+.status-clock {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-row .turn-card {
+  flex: 1;
+  min-width: 0;
+}
+.turn-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+.turn-card[data-status="stuck"] {
+  border-color: color-mix(in srgb, var(--blocked) 55%, var(--border));
+  background: color-mix(in srgb, var(--blocked) 5%, var(--surface));
+}
+/* The top bar: a sweep while it works, solid in its tone otherwise. */
+.turn-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: color-mix(in srgb, var(--tone) 22%, transparent);
+  overflow: hidden;
+}
+.turn-card:not([data-status="starting"], [data-status="thinking"], [data-status="working"], [data-status="writing"]) .turn-bar {
+  background: var(--tone);
+}
+.turn-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, var(--tone), transparent);
+  animation: turn-sweep 1.8s infinite linear;
+}
+@keyframes turn-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+.turn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.turn-head-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.turn-clock {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.turn-summary {
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 0;
+}
+.turn-acts,
+.turn-pulse-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.turn-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+}
+.turn-stop {
+  color: var(--ansi-red);
+}
+.turn-pulse {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--tone) 8%, var(--sunken));
+  color: var(--tone);
+  flex-wrap: wrap;
+}
+.turn-pulse > svg {
+  flex: none;
+}
+.turn-card[data-status="working"] .turn-pulse > svg,
+.turn-card[data-status="thinking"] .turn-pulse > svg {
+  animation: desk-pulse 1.6s infinite ease-in-out;
+}
+.turn-pulse-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  font-size: 13px;
+}
+.turn-pulse-detail {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.turn-body {
+  display: grid;
+  gap: 14px;
+}
+.turn-body-plan {
+  grid-template-columns: minmax(180px, 2fr) 3fr;
+}
+@container chat (max-width: 620px) {
+  .turn-body-plan {
+    grid-template-columns: 1fr;
+  }
+}
+.turn-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.turn-meter {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--sunken);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.turn-meter i {
+  display: block;
+  height: 100%;
+  background: var(--done);
+}
+.turn-plan-items,
+.turn-feed,
+.turn-earlier ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plan-item {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.plan-mark {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--faint);
+  font-size: 10px;
+  font-weight: 700;
+}
+.plan-done .plan-mark {
+  border-color: var(--done);
+  background: var(--done);
+  color: var(--surface);
+}
+.plan-done .plan-label {
+  color: var(--muted);
+}
+.plan-active .plan-mark {
+  border-color: var(--working);
+  color: var(--working);
+}
+.plan-stuck .plan-mark,
+.plan-ask .plan-mark {
+  border-color: var(--blocked);
+  background: var(--blocked);
+  color: var(--on-blocked);
+}
+.plan-active .plan-label,
+.plan-stuck .plan-label,
+.plan-ask .plan-label {
+  font-weight: 600;
+}
+.plan-note {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.plan-ask .plan-note {
+  color: var(--blocked);
+}
+.turn-current {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  overflow: hidden;
+}
+.turn-current-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.turn-current-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+  flex: none;
+}
+.turn-current-what {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.turn-current-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn-current-meta {
+  color: var(--faint);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+.turn-open {
+  color: var(--tone);
+  white-space: nowrap;
+}
+.turn-feed {
+  padding: 8px 12px;
+  background: var(--sunken);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  gap: 2px;
+}
+.feed-line {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  color: var(--muted);
+}
+.feed-at {
+  color: var(--faint);
+}
+.feed-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feed-took {
+  color: var(--faint);
+}
+.feed-now {
+  color: var(--text);
+}
+.feed-now .feed-took {
+  color: var(--working);
+}
+.feed-quiet,
+.feed-quiet .feed-took {
+  color: var(--blocked);
+}
+.feed-failed .feed-text,
+.feed-failed .feed-took {
+  color: var(--ansi-red);
+}
+.turn-current-foot {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 12px;
+}
+.turn-earlier {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.turn-earlier > button {
+  align-self: flex-start;
+}
+.earlier-step {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.earlier-mark {
+  color: var(--done);
+}
+.earlier-failed .earlier-mark {
+  color: var(--ansi-red);
+}
+.earlier-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.earlier-took {
+  font-family: var(--font-mono);
+  color: var(--faint);
+}
+.turn-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+.turn-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  margin-left: 48px;
+}
+@container chat (max-width: 520px) {
+  .turn-card {
+    padding: 12px;
+  }
+  .turn-clock {
+    font-size: 16px;
+  }
+  .turn-outcome {
+    margin-left: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-bar i,
+  .status-dot-live::after,
+  .turn-card .turn-pulse > svg {
+    animation: none;
+  }
+  .turn-bar i {
+    left: 0;
+    width: 100%;
+    opacity: 0.6;
+  }
+}
+
 .working-line {
   display: flex;
   align-items: center;
