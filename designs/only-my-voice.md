@@ -263,7 +263,7 @@ DESK_VOICE_EVAL=~/voice-eval rbuild <wt> -- cargo test -p desk-voice --release -
 - **Echo of Desk's own voice:** the echo canceller and the existing gate and echo verdict run first, so Desk's voice is never scored as a person. Kokoro's voice is never enrolled, because enrolment refuses audio recorded while Desk is speaking.
 - **Push to talk and recordings for the app:** never rejected, only extracted.
 - **Engines:** the cascade, GPT-Live and Gemini Live all apply it (see Phase 2). The switch is never shown on while not applying.
-- **CPU:** embedding runs on the listener thread at about 20 ms per 0.5 s hop (CAM++ embeds a 1.5 s window in 19 ms on one devbox thread: 4% of a core). Extraction runs on its own thread, only around speech, and falls back to raw audio if it falls behind.
+- **CPU:** embedding runs on the listener thread at about 15–18 ms per 0.5 s hop (CAM++ embeds a 1.5 s window in 15–18 ms on one devbox thread: 3–4% of a core). Extraction runs on its own thread, only around speech, and falls back to raw audio if it falls behind.
 - **Privacy:** enrolment audio and the voiceprint stay in Desk's folder on this computer. They are deleted by "Forget my voice" and never sent anywhere.
 
 ## Engineering rules for every phase
