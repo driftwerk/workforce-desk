@@ -6,6 +6,7 @@ import {
   emptyConversation,
   finishedAnswers,
   reduce,
+  resynced,
   statusOf,
   toShow,
   wsPath,
@@ -204,6 +205,7 @@ describe("conversation", () => {
       "card",
       "channel",
       "desk",
+      "resync",
       "rich",
     ]);
     expect(url.searchParams.get("channel")).toBe("desk");
@@ -214,6 +216,7 @@ describe("conversation", () => {
     const room = new URL(wsPath("allan", "desk:release"), "ws://hub.invalid");
     expect(room.searchParams.get("channel")).toBe("desk:release");
     expect(room.searchParams.has("card")).toBe(false);
+    expect(room.searchParams.get("resync")).toBe("1");
     expect(url.searchParams.get("desk")).toBe("1");
     expect(url.searchParams.get("accept")).toBe("*/*");
   });
@@ -489,6 +492,16 @@ describe("a Desk connection's turns", () => {
         .filter((m) => m.role === "assistant")
         .map((m) => [m.id, m.content]),
     ).toEqual([["r1", "Part one. Part two. Part three."]]);
+  });
+
+  it("waits, connected, to hear whether its turns still run once the hub says its socket missed frames", () => {
+    const before = { ...run([declared, stamp("stream_start"), stamp("stream_delta", { content: "Part one. " })]), connected: true };
+    const caughtUp = reduce(before, { type: "resync", session_id: "s1" });
+    expect(caughtUp).toEqual({ ...disconnected(before), connected: true, resyncs: 1 });
+    expect(caughtUp.turns.t1!.state).toBe("stalled");
+    expect(resynced(caughtUp).resyncs).toBe(2);
+    const back = reduce(caughtUp, stamp("turn_snapshot", { status: "writing", since: "2026-10-30T10:00:00Z", text: "Part one. Part two. " }));
+    expect(back.turns.t1).toMatchObject({ state: "live", text: "Part one. Part two. " });
   });
 
   it("keeps a turn's card as the hub last sent it, and what the turn came to once it ends", () => {

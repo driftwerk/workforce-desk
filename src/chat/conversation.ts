@@ -112,6 +112,8 @@ export interface ConversationState {
   /** What each finished turn with a card came to, by the id its answer is
    *  kept under. */
   done?: Readonly<Record<string, TurnDone>>;
+  /** How many times the hub said this socket missed frames and kept it. */
+  resyncs?: number;
 }
 
 export const emptyConversation = (): ConversationState => ({
@@ -506,6 +508,8 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     }
     case "connected":
       return { ...s, sessionId, features: new Set(msg.features ?? []) };
+    case "resync":
+      return resynced(s);
     case "injected":
       return { ...s, absorbed: s.absorbed + 1 };
     case "typing":
@@ -707,6 +711,15 @@ export const disconnected = (s: ConversationState): ConversationState => ({
   ),
 });
 
+/** The conversation once the hub says its socket missed frames and kept it:
+ *  as after a reconnect, its turns wait to hear whether they still run, and
+ *  what was said meanwhile is read again from the hub's copy. */
+export const resynced = (s: ConversationState): ConversationState => ({
+  ...disconnected(s),
+  connected: s.connected,
+  resyncs: (s.resyncs ?? 0) + 1,
+});
+
 /** Every block @workforce/rich renders; the hub teaches an agent only the
  *  ones it has enabled. */
 export const RICH_KINDS = ["tables", "charts", "forms", "maps", "diagrams", "images", "learning"] as const;
@@ -726,6 +739,7 @@ export const wsPath = (agentId: string, channel = "desk"): string =>
     rich: [...RICH_KINDS, ...DRAWN].join(","),
     desk: "1",
     ...(channel === "desk" ? { card: "1" } : {}),
+    resync: "1",
     accept: "*/*",
   })}`;
 
@@ -841,10 +855,7 @@ export class Conversation {
       this.alive = keepAlive(ws);
       // Back after a drop: a turn left running says so in a snapshot, or
       // the hub has lost it (it restarted).
-      if (this.opened) {
-        clearTimeout(this.recheck);
-        this.recheck = setTimeout(() => this.lostWithHub(), RECONNECT_GRACE_MS);
-      }
+      if (this.opened) this.awaitSnapshots();
       this.opened = true;
     };
     ws.onmessage = (e) => {
@@ -853,6 +864,7 @@ export class Conversation {
         const msg = JSON.parse(e.data as string) as ServerMessage;
         if (this.settleQueued(msg)) return;
         this.set(reduce(this.state, msg));
+        if (msg.type === "resync") this.awaitSnapshots();
       } catch {
         /* not a message Desk renders */
       }
@@ -972,6 +984,12 @@ export class Conversation {
     this.unconfirmed.delete(ref);
     const t = this.state.turns[ref];
     if (t && t.state === "live" && !t.acked) this.set(undelivered(this.state, [ref]));
+  }
+
+  /** Gives the turns left stalled the grace to be picked up by a snapshot. */
+  private awaitSnapshots() {
+    clearTimeout(this.recheck);
+    this.recheck = setTimeout(() => this.lostWithHub(), RECONNECT_GRACE_MS);
   }
 
   /** After a reconnect's grace: a turn still stalled that no snapshot picked

@@ -559,12 +559,14 @@ const ensure = (key: string): boolean => {
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: c } }));
     if (c.features && c.features !== was?.features) useChat.getState().learnFeatures(hub.id, c.features);
     if (!parent && c.features?.has(FEATURES.dmThreads) && !was?.features?.has(FEATURES.dmThreads)) void useChat.getState().loadThreads(key);
-    // Back after the hub restarted: what was said meanwhile is only in its copy.
-    if (c.connected && !was?.connected) {
-      if (everConnected) void useChat.getState().refreshHistory(key);
-      if (everConnected && !parent) void useChat.getState().loadThreads(key);
-      everConnected = true;
+    // Back after the hub restarted, or told frames were missed: what was
+    // said meanwhile is only in its copy.
+    const rejoined = c.connected && !was?.connected;
+    if ((rejoined && everConnected) || (c.resyncs ?? 0) !== (was?.resyncs ?? 0)) {
+      void useChat.getState().refreshHistory(key);
+      if (!parent) void useChat.getState().loadThreads(key);
     }
+    if (rejoined) everConnected = true;
     settleEdits(key, c);
     // Free again: what's queued goes next.
     queueMicrotask(() => drain(key));

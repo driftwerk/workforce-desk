@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OVERLAY_PX, overlayFor } from "./icon";
+import { agentsLine, iconMark, OVERLAY_PX, overlayFor } from "./icon";
 
 /** A canvas that records what's drawn and answers blank pixels. */
 const canvas = () => {
@@ -23,20 +23,35 @@ const canvas = () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("the app's unread mark", () => {
-  it("draws Windows' overlay for a count, 99+ or a dot, and none for nothing", () => {
-    expect(overlayFor({ count: 0, dot: false }, "#D4FF3A", "#161A05", canvas().el)).toBeNull();
-    for (const [count, label] of [
-      [7, "7"],
-      [120, "99+"],
-    ] as const) {
+const IDLE = { needsYou: 0, stuck: 0, working: 0 };
+
+describe("the app's mark", () => {
+  it("counts what's for you first, then agents stuck or waiting on you, then agents at work, then a dot", () => {
+    const agents = { needsYou: 1, stuck: 2, working: 3 };
+    expect(iconMark({ count: 4, dot: false }, agents)).toEqual({ text: "4", tone: "signal" });
+    expect(iconMark({ count: 120, dot: false }, IDLE)).toEqual({ text: "99+", tone: "signal" });
+    expect(iconMark({ count: 0, dot: true }, agents)).toEqual({ text: "!3", tone: "blocked" });
+    expect(iconMark({ count: 0, dot: true }, { ...IDLE, working: 3 })).toEqual({ text: "▸3", tone: "working" });
+    expect(iconMark({ count: 0, dot: true }, IDLE)).toEqual({ text: null, tone: "signal" });
+    expect(iconMark({ count: 0, dot: false }, IDLE)).toBeNull();
+  });
+
+  it("says in the title what the agents are doing", () => {
+    expect(agentsLine({ needsYou: 1, stuck: 2, working: 3 })).toBe("1 needs you · 2 stuck · 3 working");
+    expect(agentsLine({ ...IDLE, needsYou: 2, working: 1 })).toBe("2 need you · 1 working");
+    expect(agentsLine(IDLE)).toBeNull();
+  });
+
+  it("draws Windows' overlay for a mark's text or a dot, and none for nothing", () => {
+    expect(overlayFor(null, "#D4FF3A", "#161A05", canvas().el)).toBeNull();
+    for (const text of ["7", "99+", "!2"]) {
       const c = canvas();
-      expect(overlayFor({ count, dot: false }, "#D4FF3A", "#161A05", c.el)).toHaveLength(OVERLAY_PX * OVERLAY_PX * 4);
-      // The count is in the theme's text on its signal, not white (1.2:1 on Night's lime).
-      expect(c.drawn).toEqual(["fill #D4FF3A", `circle ${OVERLAY_PX / 2}`, "fill #161A05", `text ${label}`]);
+      expect(overlayFor({ text, tone: "signal" }, "#D4FF3A", "#161A05", c.el)).toHaveLength(OVERLAY_PX * OVERLAY_PX * 4);
+      // The text is in the theme's ink on its fill, not white (1.2:1 on Night's lime).
+      expect(c.drawn).toEqual(["fill #D4FF3A", `circle ${OVERLAY_PX / 2}`, "fill #161A05", `text ${text}`]);
     }
     const dot = canvas();
-    expect(overlayFor({ count: 0, dot: true }, "#D4FF3A", "#161A05", dot.el)).toHaveLength(OVERLAY_PX * OVERLAY_PX * 4);
+    expect(overlayFor({ text: null, tone: "signal" }, "#D4FF3A", "#161A05", dot.el)).toHaveLength(OVERLAY_PX * OVERLAY_PX * 4);
     expect(dot.drawn).toEqual(["fill #D4FF3A", `circle ${OVERLAY_PX / 4}`]);
   });
 
@@ -47,7 +62,7 @@ describe("the app's unread mark", () => {
     g.getImageData = () => {
       throw new DOMException("The object is in an invalid state.", "InvalidStateError");
     };
-    expect(overlayFor({ count: 3, dot: false }, "#D4FF3A", "#161A05", c.el)).toBeNull();
+    expect(overlayFor({ text: "3", tone: "signal" }, "#D4FF3A", "#161A05", c.el)).toBeNull();
     expect(warn).toHaveBeenCalled();
   });
 });

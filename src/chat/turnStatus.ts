@@ -1,5 +1,6 @@
 import { elapsed } from "../rooms/progress";
 import { statusOf as lineOf, type ConversationState, type HeardProgress, type Turn, type Working } from "./conversation";
+import { splitKey } from "./thread";
 import { toolNameOf } from "./toolLine";
 import type { PlanItem, ToolCall } from "./types";
 
@@ -37,6 +38,10 @@ export const STATUS: Record<TurnStatus, { label: string; tone: Tone }> = {
   failed: { label: "Failed", tone: "failed" },
   done: { label: "Done", tone: "done" },
 };
+
+/** The statuses that are under way: their dot pulses and the card's top
+ *  bar sweeps. */
+export const MOVING: ReadonlySet<TurnStatus> = new Set(["starting", "thinking", "working", "writing"]);
 
 /** How long a turn may go with nothing from it or its session before it
  *  looks stuck. */
@@ -277,15 +282,18 @@ export const shortCount = (n: number): string =>
 /** "$0.31". */
 export const dollars = (n: number): string => `$${n < 0.01 && n > 0 ? n.toFixed(3) : n.toFixed(2)}`;
 
-/** The footer: when it started, its steps, and what it has spent. */
+/** The footer: when it started, its steps, what it has spent, and what's
+ *  left of its budget today. */
 export const footerOf = (live: Live, count: number, now: number): string[] => {
-  const usage = live.turn?.progress?.card.usage;
+  const card = live.turn?.progress?.card;
+  const usage = card?.usage;
   const spent = usage
     ? [`${shortCount(usage.input_tokens + usage.output_tokens)} tokens`, usage.cost_usd !== undefined ? `${dollars(usage.cost_usd)} so far` : null]
         .filter(Boolean)
         .join(" · ")
     : null;
-  return [`Started ${clockTime(turnSince(live, now), false)}`, count ? `${count} step${count === 1 ? "" : "s"}` : null, spent].filter(
+  const left = card?.budget_left_usd !== undefined ? `Budget left: ${dollars(card.budget_left_usd)} today` : null;
+  return [`Started ${clockTime(turnSince(live, now), false)}`, count ? `${count} step${count === 1 ? "" : "s"}` : null, spent, left].filter(
     (x): x is string => !!x,
   );
 };
@@ -304,4 +312,38 @@ export const agentStatus = (
 ): TurnStatus | null => {
   const live = c && liveOf(c, opts.paused);
   return live ? turnStatus(live, opts.now) : opts.queued ? "queued" : null;
+};
+
+/** How many agents are under way, look stuck, and wait on you: each once, by
+ *  the most pressing status across its DM and its threads. */
+export interface AgentTally {
+  needsYou: number;
+  stuck: number;
+  working: number;
+}
+
+/** How pressing each of the tally's statuses is: an agent is counted under
+ *  its most pressing one. */
+const RANK: Record<keyof AgentTally, number> = { working: 0, stuck: 1, needsYou: 2 };
+
+/** Where a status is counted: a rate-limited turn is still under way. */
+const talliedAs = (status: TurnStatus | null): keyof AgentTally | null =>
+  status === "needs_you" ? "needsYou" : status === "stuck" ? "stuck" : status && (MOVING.has(status) || status === "rate_limited") ? "working" : null;
+
+export const agentTally = (
+  conversations: Readonly<Record<string, ConversationState>>,
+  paused: Readonly<Record<string, PausedTurn>>,
+  now: number,
+): AgentTally => {
+  const byAgent = Object.entries(conversations).reduce((agents, [key, c]) => {
+    const agent = splitKey(key).agent;
+    const status = talliedAs(agentStatus(c, { paused: paused[key], now }));
+    const had = agents.get(agent);
+    return status && (!had || RANK[status] > RANK[had]) ? agents.set(agent, status) : agents;
+  }, new Map<string, keyof AgentTally>());
+  return [...byAgent.values()].reduce<AgentTally>((tally, status) => ({ ...tally, [status]: tally[status] + 1 }), {
+    needsYou: 0,
+    stuck: 0,
+    working: 0,
+  });
 };

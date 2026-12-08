@@ -25,6 +25,7 @@ vi.mock("@workforce/rich", () => ({
 }));
 
 const { useChat } = await import("../chat/store");
+const { emptyConversation } = await import("../chat/conversation");
 const { useDesk } = await import("../hub/store");
 const { useRoomOrder } = await import("../rooms/order");
 const { useSettings } = await import("../settings/store");
@@ -118,6 +119,17 @@ describe("unread, end to end", () => {
     act(() => useUnread.setState((s) => ({ local: { ...s.local!, rooms: [] } })));
     expect(screen.queryByRole("button", { name: /^Unread/ })).toBeNull();
     expect(invoked.at(-1)).toEqual(["set_unread_badge", expect.objectContaining({ count: 0, dot: false })]);
+  });
+
+  it("badges the app with the agents at work, stuck or waiting on you while nothing is for you", () => {
+    useUnread.setState({ local: { ...summary, rooms: [] } });
+    const now = Date.now();
+    const working = { since: now, at: now, phase: "thinking" as const, step: "Thinking" };
+    render(<Badge />);
+    act(() => useChat.setState({ conversations: { "local/atlas": { ...emptyConversation(), working } } }));
+    expect(invoked.at(-1)).toEqual(["set_unread_badge", expect.objectContaining({ count: 0, label: "▸1", agents: "1 working" })]);
+    act(() => useChat.setState({ conversations: {} }));
+    expect(invoked.at(-1)).toEqual(["set_unread_badge", expect.objectContaining({ count: 0, label: null, agents: null, overlay: null })]);
   });
 
   it("keeps the sidebar's Unread row while the page is open", () => {
