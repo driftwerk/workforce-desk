@@ -40,7 +40,7 @@ export const deviceEntries = (devices: AudioDevice[], chosen: DeviceChoice | nul
 };
 
 /** What a choice shows as on its button. */
-const chosenLabel = (devices: AudioDevice[], chosen: DeviceChoice | null): string =>
+export const chosenLabel = (devices: AudioDevice[], chosen: DeviceChoice | null): string =>
   chosen ? chosen.name : `Same as system${devices.find((d) => d.isDefault) ? ` (${devices.find((d) => d.isDefault)!.name})` : ""}`;
 
 /** The microphone and speaker list, shared by every view of it: read at

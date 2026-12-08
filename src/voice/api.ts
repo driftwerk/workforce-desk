@@ -181,3 +181,37 @@ export const audioMeter = (on: boolean): Promise<void> => {
 /** Records a few seconds from the microphone in use and plays them back on
  *  the speaker in use. */
 export const audioTest = (): Promise<void> => invoke("voice_audio_test");
+
+/** A step of teaching Desk the person's voice (as `desk_voice::voiceprint::Step`). */
+export type EnrolStep = "quiet-close" | "quiet-far" | "commands" | "room-close" | "room-far" | "headset";
+
+/** What Desk knows of the person's voice: when it learned it (Unix
+ *  seconds), and each step's microphone and seconds of speech. */
+export interface VoiceprintSummary {
+  made: number;
+  steps: { step: EnrolStep; device: string | null; seconds: number }[];
+}
+
+/** How long each step records, in seconds (as the native side's `STEP_SECONDS`). */
+export const ENROL_SECONDS = 25;
+
+/** What Desk knows of the person's voice, or null before they've taught it. */
+export const voiceprint = (): Promise<VoiceprintSummary | null> => invoke("voice_voiceprint");
+
+/** Fetches and loads the voiceprint model, `voice-state` saying
+ *  "downloading" meanwhile the first time. */
+export const enrolPrepare = (): Promise<void> => invoke("voice_enrol_prepare");
+
+/** Records `step` for `ENROL_SECONDS` and keeps it: the seconds of speech
+ *  heard. Rejects with what to do differently, worded for the person, or
+ *  "cancelled" after `enrolCancel`. */
+export const enrolStep = (step: EnrolStep): Promise<number> => invoke("voice_enrol_step", { step });
+
+/** Stops a step being recorded and drops the steps taken. */
+export const enrolCancel = (): Promise<void> => invoke("voice_enrol_cancel");
+
+/** Makes the voiceprint from the steps taken, in place of any before it. */
+export const enrolFinish = (): Promise<VoiceprintSummary> => invoke("voice_enrol_finish");
+
+/** Forgets the person's voice: the voiceprint and the speech kept with it. */
+export const forgetVoiceprint = (): Promise<void> => invoke("voice_voiceprint_forget");

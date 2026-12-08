@@ -8,3 +8,19 @@ Copyright (c) 2026 Kingsley Hendrickse, licensed under the Elastic License 2.0,
 and with the @workforce/rich renderer from the same repository under the same
 licence. Their licence terms are at
 https://github.com/driftwerk/workforce/blob/main/LICENSE.
+
+Models Desk downloads
+
+Desk's on-device voice fetches these models the first time they are wanted;
+they are not part of Desk's own source:
+
+- Speaker embedding for Only my voice: WeSpeaker's CAM++-LM
+  (https://github.com/wenet-e2e/wespeaker), trained on VoxCeleb, licensed
+  under the Creative Commons Attribution 4.0 International License, in the
+  ONNX form published by sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx).
+
+Only my voice's measurements (crates/desk-voice/tests/only_my_voice) are made
+on LibriSpeech (https://www.openslr.org/12) and the DEMAND noise corpus
+(https://zenodo.org/records/1227121), both under the Creative Commons
+Attribution 4.0 International License. They are fetched by the test, never
+shipped.

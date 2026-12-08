@@ -14,10 +14,13 @@ pub mod hub;
 pub mod keywords;
 pub mod learner;
 pub mod lookup;
+pub mod mix;
 pub mod models;
 pub mod realtime;
 pub mod resample;
 pub mod speech;
+pub mod trials;
+pub mod voiceprint;
 pub mod voices;
 
 use std::sync::Arc;

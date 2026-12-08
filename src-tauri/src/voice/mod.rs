@@ -13,6 +13,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub mod voiceprint;
+
+pub use voiceprint::Enrolling;
+
 use desk_core::Paths;
 use desk_core::backend::Backend;
 use desk_voice::cascade::Voices;

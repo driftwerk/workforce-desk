@@ -1217,6 +1217,7 @@ pub fn run() {
                 desk_voice::audio::prefs::set(settings.audio);
             }
             app.manage(voice::Voice::new(&paths, backend.clone()));
+            app.manage(voice::Enrolling::new(&paths));
             // Every hub socket the page holds, the local hub's admin ones
             // and every paired hub's, and the hubs it reaches by id.
             let sockets = Arc::new(broker::socket::Sockets::default());
@@ -1504,6 +1505,12 @@ pub fn run() {
             voice::voice_listen_start,
             voice::voice_listen_stop,
             voice::voice_listen_cancel,
+            voice::voiceprint::voice_voiceprint,
+            voice::voiceprint::voice_enrol_prepare,
+            voice::voiceprint::voice_enrol_step,
+            voice::voiceprint::voice_enrol_cancel,
+            voice::voiceprint::voice_enrol_finish,
+            voice::voiceprint::voice_voiceprint_forget,
             voice::voice_set_roster,
             voice::voice_push_to_talk,
             voice::voice_speak,

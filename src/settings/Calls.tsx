@@ -4,6 +4,7 @@ import { shortcutLabel } from "../shortcuts/keys";
 import { VOICE_ENGINES, voiceEngine } from "../voice/engines";
 import { SwitchRow } from "../ui/SwitchRow";
 import { AudioSettings } from "./Audio";
+import { OnlyMyVoice } from "./OnlyMyVoice";
 import { useSettings } from "./store";
 
 export function Calls() {
@@ -41,6 +42,7 @@ export function Calls() {
         </section>
       )}
       <AudioSettings />
+      <OnlyMyVoice />
       {hasTuple && (
         <SwitchRow
           label="Ask agents from Tuple calls"

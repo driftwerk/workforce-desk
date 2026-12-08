@@ -2017,6 +2017,53 @@ legend.set-label {
 .audio-sense-row input[type="range"] {
   min-width: 0;
 }
+
+/* Settings › Voice › Only my voice: the steps of teaching Desk a voice. */
+.enrol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+/* The steps as voice's own (.voice-steps), flush with the card's text. */
+.voice-steps.enrol-steps {
+  padding: 0;
+}
+.enrol-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.enrol-passage {
+  margin: 0;
+  max-width: 62ch;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.6;
+}
+.enrol-commands {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.enrol-countdown {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.enrol-countdown .audio-meter-fill {
+  transition: width 250ms linear;
+}
+.enrol-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 @media (max-width: 520px) {
   .audio-settings .setting-card {
     flex-wrap: wrap;

@@ -38,4 +38,9 @@ cpal = "0.18.2"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [dev-dependencies]
+flate2 = "1.1.11"
+rand = { workspace = true }
+rustfft = "6.4.1"
+symphonia = { version = "0.6.1", default-features = false, features = ["flac"] }
 tempfile = { workspace = true }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
