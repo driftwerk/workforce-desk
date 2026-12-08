@@ -14,7 +14,7 @@ mod mac;
 pub mod prefs;
 
 pub use devices::{Device, Devices};
-pub use live::{AudioStatus, level, meter, status, test};
+pub use live::{AudioStatus, level, meter, record, status, test};
 pub use prefs::{AudioPrefs, DeviceChoice};
 
 #[cfg(not(target_os = "macos"))]

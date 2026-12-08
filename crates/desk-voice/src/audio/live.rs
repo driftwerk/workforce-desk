@@ -22,7 +22,7 @@ use super::devices::{self, Device, Devices, Resolved};
 use super::gate::Speaking;
 use super::prefs::{self, AudioPrefs};
 use super::{SharedIn, platform};
-use crate::{AudioIn, AudioOut, SharedAudioOut};
+use crate::{Audio, AudioIn, AudioOut, SharedAudioOut};
 
 pub(crate) type Done = Box<dyn FnOnce() + Send>;
 
@@ -229,10 +229,15 @@ pub fn level() -> f32 {
 
 // ── What the microphone hears ────────────────────────────────────────────
 
+#[derive(Default)]
 struct Recording {
     samples: Vec<f32>,
     rate: u32,
     seconds: f32,
+    /// Desk spoke while it recorded, so its own voice may be in it.
+    desk_spoke: bool,
+    /// The microphone's rate changed, so it started again part-way.
+    restarted: bool,
 }
 
 impl Recording {
@@ -259,10 +264,12 @@ impl Hearing {
             && let Some(r) = lock(&self.recording).as_mut().filter(|r| !r.full())
         {
             if r.rate != rate {
+                r.restarted |= r.rate != 0;
                 r.samples.clear();
                 r.rate = rate;
             }
             r.samples.extend_from_slice(samples);
+            r.desk_spoke |= self.speaking.now();
         }
         let Some(to) = &self.to else { return };
         let quiet = self.testing.load(Ordering::SeqCst)
@@ -661,64 +668,127 @@ pub fn meter(on: bool) -> Result<()> {
     Ok(())
 }
 
-/// Records `seconds` from the microphone in use and plays them back on the
-/// speaker in use. A conversation listening meanwhile hears silence rather
-/// than the test. Opens the microphone and speaker for it when nothing has.
-pub fn test(seconds: f32) -> Result<()> {
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _one = match ONE_AT_A_TIME.try_lock() {
-        Ok(guard) => guard,
-        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+/// One recording at a time: Test, or a recording for Only my voice.
+fn one_recording() -> Result<MutexGuard<'static, ()>> {
+    static ONE: Mutex<()> = Mutex::new(());
+    match ONE.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner()),
         Err(std::sync::TryLockError::WouldBlock) => {
-            return Err(eyre!("a test is already running"));
+            Err(eyre!("Desk is already recording from the microphone."))
         }
-    };
+    }
+}
+
+/// The audio with the microphone open, or audio opened for now (open while
+/// the second is kept).
+fn in_use() -> Result<(Arc<Inner>, Option<Live>)> {
     if super::mic_access() == super::MicAccess::Denied {
         return Err(eyre!(super::MIC_NOT_ALLOWED));
     }
-    let seconds = if seconds.is_finite() {
-        seconds.clamp(0.5, 10.0)
-    } else {
-        3.0
-    };
-    let (inner, _opened) = match mic() {
+    Ok(match mic() {
         Some(inner) => (inner, None),
         None => {
             let live = Live::open(true, None)?;
             (live.inner.clone(), Some(live))
         }
-    };
-    struct Testing<'a>(&'a Hearing);
-    impl Drop for Testing<'_> {
-        fn drop(&mut self) {
-            *lock(&self.0.recording) = None;
-            self.0.testing.store(false, Ordering::SeqCst);
+    })
+}
+
+/// A recording under way: while it's kept, a conversation listening hears
+/// silence rather than the microphone.
+struct Recorder<'a>(&'a Hearing);
+
+impl<'a> Recorder<'a> {
+    fn start(hearing: &'a Hearing, seconds: f32) -> Self {
+        *lock(&hearing.recording) = Some(Recording {
+            seconds,
+            ..Recording::default()
+        });
+        hearing.testing.store(true, Ordering::SeqCst);
+        Self(hearing)
+    }
+
+    /// What it heard, once it has all it was started for. Stopped without
+    /// a recording once `cancel` is set.
+    fn heard(&self, cancel: &AtomicBool) -> Result<Recording> {
+        let seconds = lock(&self.0.recording).as_ref().map_or(0.0, |r| r.seconds);
+        let until = Instant::now() + Duration::from_secs_f32(seconds + 2.0);
+        while !lock(&self.0.recording)
+            .as_ref()
+            .is_some_and(Recording::full)
+        {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(eyre!("cancelled"));
+            }
+            if Instant::now() > until {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
+        lock(&self.0.recording)
+            .take()
+            .filter(|r| !r.samples.is_empty() && r.rate > 0)
+            .ok_or_else(|| eyre!("nothing came from the microphone"))
     }
-    let hearing = &inner.hearing;
-    *lock(&hearing.recording) = Some(Recording {
-        samples: Vec::new(),
-        rate: 0,
-        seconds,
-    });
-    hearing.testing.store(true, Ordering::SeqCst);
-    let _testing = Testing(hearing);
-    let until = Instant::now() + Duration::from_secs_f32(seconds + 2.0);
-    while !lock(&hearing.recording)
-        .as_ref()
-        .is_some_and(Recording::full)
-    {
-        if Instant::now() > until {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
+}
+
+impl Drop for Recorder<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.recording) = None;
+        self.0.testing.store(false, Ordering::SeqCst);
     }
-    let Some(recorded) = lock(&hearing.recording).take() else {
-        return Err(eyre!("nothing came from the microphone"));
+}
+
+/// What [`record`] heard.
+pub struct Recorded {
+    pub audio: Audio,
+    /// The microphone it was heard on.
+    pub device: Option<Device>,
+    /// Desk spoke while it recorded, so its own voice may be in it.
+    pub desk_spoke: bool,
+}
+
+/// Records `seconds` (at most two minutes) from the microphone in use,
+/// opening it when nothing has. A conversation listening meanwhile hears
+/// silence rather than the recording. Setting `cancel` stops it, with an
+/// error, as does the microphone changing while it records.
+pub fn record(seconds: f32, cancel: &AtomicBool) -> Result<Recorded> {
+    let _one = one_recording()?;
+    if !seconds.is_finite() {
+        return Err(eyre!("{seconds} seconds can't be recorded"));
+    }
+    let (inner, _opened) = in_use()?;
+    let device = || lock(&inner.status).input.clone();
+    let before = device();
+    let recording = Recorder::start(&inner.hearing, seconds.clamp(0.5, 120.0)).heard(cancel)?;
+    let after = device();
+    if recording.restarted || before.map(|d| d.id) != after.as_ref().map(|d| d.id.clone()) {
+        return Err(eyre!("the microphone changed while it recorded"));
+    }
+    Ok(Recorded {
+        audio: Audio {
+            samples: recording.samples,
+            rate: recording.rate,
+        },
+        device: after,
+        desk_spoke: recording.desk_spoke,
+    })
+}
+
+/// Records `seconds` from the microphone in use and plays them back on the
+/// speaker in use. A conversation listening meanwhile hears silence rather
+/// than the test. Opens the microphone and speaker for it when nothing has.
+pub fn test(seconds: f32) -> Result<()> {
+    let _one = one_recording()?;
+    let (inner, _opened) = in_use()?;
+    let seconds = if seconds.is_finite() {
+        seconds.clamp(0.5, 10.0)
+    } else {
+        3.0
     };
-    if recorded.samples.is_empty() || recorded.rate == 0 {
-        return Err(eyre!("nothing came from the microphone"));
-    }
+    let recorder = Recorder::start(&inner.hearing, seconds);
+    let recorded = recorder.heard(&AtomicBool::new(false))?;
     let (tx, rx) = std::sync::mpsc::channel();
     let length = Duration::from_secs_f32(recorded.samples.len() as f32 / recorded.rate as f32);
     inner.play(
@@ -955,9 +1025,8 @@ mod tests {
             }))
         };
         *h.recording.lock().unwrap() = Some(Recording {
-            samples: Vec::new(),
-            rate: 0,
             seconds: 0.5,
+            ..Recording::default()
         });
         h.testing.store(true, Ordering::SeqCst);
         h.hear(&[0.25; 3], 4);
@@ -968,6 +1037,39 @@ mod tests {
             (4, 3),
             "stops once it has enough"
         );
+        assert!(!r.desk_spoke);
         assert!(heard.lock().unwrap().iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn a_recording_knows_desk_spoke_during_it() {
+        let h = hearing(Arc::new(|_: &[f32], _| {}));
+        *h.recording.lock().unwrap() = Some(Recording {
+            seconds: 2.0,
+            ..Recording::default()
+        });
+        h.testing.store(true, Ordering::SeqCst);
+        h.hear(&[0.25; 3], 4);
+        assert!(!h.recording.lock().unwrap().as_ref().unwrap().desk_spoke);
+        h.speaking.started();
+        h.hear(&[0.25; 3], 4);
+        assert!(h.recording.lock().unwrap().as_ref().unwrap().desk_spoke);
+    }
+
+    #[test]
+    fn a_recording_knows_the_microphone_started_again_part_way() {
+        let h = hearing(Arc::new(|_: &[f32], _| {}));
+        *h.recording.lock().unwrap() = Some(Recording {
+            seconds: 4.0,
+            ..Recording::default()
+        });
+        h.testing.store(true, Ordering::SeqCst);
+        h.hear(&[0.25; 3], 4);
+        h.hear(&[0.25; 3], 4);
+        assert!(!h.recording.lock().unwrap().as_ref().unwrap().restarted);
+        h.hear(&[0.25; 3], 8);
+        let r = h.recording.lock().unwrap().take().unwrap();
+        assert!(r.restarted);
+        assert_eq!((r.rate, r.samples.len()), (8, 3));
     }
 }

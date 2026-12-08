@@ -112,11 +112,13 @@ pub struct Wake {
 }
 
 const MIN_SPEECH_SECONDS: f32 = 0.25;
+/// How much audio the listening voice model holds.
+const LISTENING_BUFFER_SECONDS: f32 = 30.0;
 /// How far into speech the voice model reports it, at best, in samples.
 const ONSET_LATE: u64 = (MIN_SPEECH_SECONDS * SPEECH_RATE as f32) as u64 + VAD_WINDOW as u64;
 
-/// Silero, hearing speech above `threshold`.
-fn voice_activity(model: &str, threshold: f32) -> Result<VoiceActivityDetector> {
+/// Silero, hearing speech above `threshold`, holding up to `seconds` of audio.
+fn voice_activity(model: &str, threshold: f32, seconds: f32) -> Result<VoiceActivityDetector> {
     VoiceActivityDetector::create(
         &VadModelConfig {
             silero_vad: SileroVadModelConfig {
@@ -131,16 +133,43 @@ fn voice_activity(model: &str, threshold: f32) -> Result<VoiceActivityDetector> 
             num_threads: 1,
             ..Default::default()
         },
-        30.0,
+        seconds,
     )
     .ok_or_else(|| eyre!("couldn't load the voice activity model"))
+}
+
+/// Where there is speech in `samples` (16 kHz mono), as Silero hears it at
+/// the sensitivity Settings has.
+pub fn speech_spans(models: &Models, samples: &[f32]) -> Result<Vec<std::ops::Range<usize>>> {
+    let vad = voice_activity(
+        &models.file_str(&VAD, "silero_vad.onnx"),
+        crate::audio::prefs::vad_threshold(),
+        (samples.len() / SPEECH_RATE as usize + 2) as f32,
+    )?;
+    let mut spans = Vec::new();
+    let mut take = |vad: &VoiceActivityDetector| {
+        while let Some(segment) = vad.front() {
+            let start = usize::try_from(segment.start()).unwrap_or_default();
+            spans.push(start..(start + segment.samples().len()).min(samples.len()));
+            vad.pop();
+        }
+    };
+    for window in samples.chunks(VAD_WINDOW) {
+        let mut window = window.to_vec();
+        window.resize(VAD_WINDOW, 0.0);
+        vad.accept_waveform(&window);
+        take(&vad);
+    }
+    vad.flush();
+    take(&vad);
+    Ok(spans)
 }
 
 impl Wake {
     pub fn new(models: &Models) -> Result<Self> {
         let vad_model = models.file_str(&VAD, "silero_vad.onnx");
         let threshold = crate::audio::prefs::vad_threshold();
-        let vad = voice_activity(&vad_model, threshold)?;
+        let vad = voice_activity(&vad_model, threshold, LISTENING_BUFFER_SECONDS)?;
         let tokenizer = SentencePiece::parse(&std::fs::read(models.file(&KWS, "bpe.model"))?)
             .context("reading the wake model")?;
         let vocabulary = vocabulary(&std::fs::read_to_string(models.file(&KWS, "tokens.txt"))?);
@@ -232,7 +261,7 @@ impl Wake {
         if (threshold - self.threshold).abs() < 1e-4 || self.in_speech {
             return;
         }
-        match voice_activity(&self.vad_model, threshold) {
+        match voice_activity(&self.vad_model, threshold, LISTENING_BUFFER_SECONDS) {
             Ok(vad) => {
                 tracing::info!(threshold, "voice: listening at a new sensitivity");
                 // The new model counts samples from zero: what's kept of the

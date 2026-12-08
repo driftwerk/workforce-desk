@@ -7,7 +7,8 @@ import { Voices } from "./Voices";
 
 vi.mock("../platform", async (original) => ({
   ...(await original<typeof import("../platform")>()),
-  invoke: vi.fn(() => Promise.resolve([])),
+  // Lists for every command, but no voiceprint: Desk hasn't learned a voice.
+  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "voice_voiceprint" ? null : [])),
   onTupleStatus: vi.fn(() => Promise.resolve(() => {})),
 }));
 

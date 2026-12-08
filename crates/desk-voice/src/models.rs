@@ -108,12 +108,25 @@ pub const TTS: Model = Model {
     ],
 };
 
+/// WeSpeaker's CAM++-LM speaker embedding, trained on VoxCeleb (CC BY 4.0):
+/// Only my voice's voiceprint, fetched when the person first teaches Desk
+/// their voice.
+pub const SPEAKER: Model = Model {
+    id: "wespeaker-en-voxceleb-campp-lm",
+    sources: &[Source {
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM++_LM.onnx",
+        sha256: "0be5daa2973ccf935ff75016ac908e78a2b8bba6b0d92a4d51474a6f4e767704",
+        size: 29_281_678,
+        files: Files::Single("speaker.onnx"),
+    }],
+};
+
 /// What the cascade always runs on.
 pub const CASCADE: [&Model; 4] = [&VAD, &KWS, &ASR, &TTS];
 
 /// Every model Desk may keep: the cascade's, and those fetched only when
 /// wanted. Anything else in the folder is removed.
-pub const ALL: [&Model; 5] = [&VAD, &KWS, &ASR, &ASR_MULTI, &TTS];
+pub const ALL: [&Model; 6] = [&VAD, &KWS, &ASR, &ASR_MULTI, &TTS, &SPEAKER];
 
 /// What a model download has done so far, across everything missing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -271,6 +284,13 @@ fn remove(path: &Path) -> Result<()> {
         Err(e) => return Err(e.into()),
     }
     Ok(())
+}
+
+/// Downloads `source` to `to`, refusing anything but its pinned size and
+/// SHA-256.
+pub fn download(source: &Source, to: &Path, cancel: &AtomicBool) -> Result<()> {
+    fetch(source.url, to, source, cancel, &mut |_| {})
+        .with_context(|| format!("downloading {}", source.url))
 }
 
 fn fetch(
