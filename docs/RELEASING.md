@@ -161,7 +161,10 @@ nightly can be replaced by the next scheduled try.
 checks at once and installs the newest nightly the way it installs any update,
 once your sessions finish and you've stepped away. On Nightly it reads both
 feeds and takes the newer, so a stable release newer than the last nightly
-reaches it too. **Stable** switches back: a nightly found but not installed is
+reaches it too. A stable reaches a Desk running a nightly only once it is
+past the release that nightly leads up to: `0.2.12` is passed over on
+`0.2.12-nightly.…`, since a weekly stable is an older nightly's code (see
+[Weekly stable](#weekly-stable)). **Stable** switches back: a nightly found but not installed is
 let go, and Desk never goes back to an older version, so a nightly build waits
 until a stable newer than it is out (`0.2.11` or later for
 `0.2.11-nightly.20261120.42`). Help says so. The setting is `updateChannel` in
@@ -293,9 +296,10 @@ release.
 
 **Build.** It calls `release.yml` with `channel: stable` and the nightly's
 commit: signed, notarized, `latest.json`, marked latest, the tag on that
-commit. Desks on Stable get it through the updater. A Desk on a newer nightly
-of the same patch is offered it too (`0.2.12` sorts after
-`0.2.12-nightly.…`), and moves on with the next nightly, `0.2.13-nightly.…`.
+commit. Desks on Stable get it through the updater. A Desk on Nightly never
+goes back to it: on any `0.2.12-nightly.…` it waits for the next nightly,
+`0.2.13-nightly.…`, or a stable past `0.2.12` (`updates::takes`). A Desk that
+switches from a later nightly back to Stable does take it, as Help says.
 The release notes are the pull requests merged since the latest stable: the
 squash commits' subjects (ending in `(#N)`) on `main` between the two.
 
@@ -308,9 +312,11 @@ squash commits' subjects (ending in `(#N)`) on `main` between the two.
 
 A week that fails, or where a nightly was refused for its CI, an open issue
 or its commit, opens an issue labelled `stable` (or comments on the open one);
-the next good week, or one with nothing new, closes it. A week that only
-waits (a nightly still soaking or built before the release build changed,
-none built yet, a run going) leaves it as it is.
+the next good week, or one with nothing new, closes it. A try that only waits
+(a nightly still soaking or built before the release build changed, a run
+going) leaves it as it is, except the week's last try at 13:00: then the week
+is missed, and the issue says why. A week with no nightly at all since the
+last stable leaves it too: the `nightly` issue already says why.
 
 **Dry run.** Run **Weekly stable** from the Actions tab with **dry_run**: it
 plans and builds, signs and notarizes everything a real week does, from any

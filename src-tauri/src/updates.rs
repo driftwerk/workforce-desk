@@ -152,15 +152,27 @@ pub fn is_nightly(version: &semver::Version) -> bool {
     version.pre.as_str().starts_with("nightly.")
 }
 
-/// Whether `feed` may offer `remote` to a Desk at `current`: only a newer
-/// version, never the same or an older one, and from each feed only its
-/// own kind: Stable's a release (no pre-release part at all), Nightly's a
-/// nightly. So a nightly reaches no one on Stable even were it put in
-/// Stable's feed by mistake.
-pub fn takes(feed: Feed, current: &semver::Version, remote: &semver::Version) -> bool {
+/// Whether `feed` may offer `remote` to a Desk at `current` on `channel`:
+/// only a newer version, never the same or an older one, and from each
+/// feed only its own kind: Stable's a release (no pre-release part at
+/// all), Nightly's a nightly. So a nightly reaches no one on Stable even
+/// were it put in Stable's feed by mistake. On Nightly, a release must be
+/// newer than the one the running nightly leads up to: the weekly stable
+/// `0.2.12` is an older nightly's code, never offered to `0.2.12-nightly.*`.
+pub fn takes(
+    channel: Channel,
+    feed: Feed,
+    current: &semver::Version,
+    remote: &semver::Version,
+) -> bool {
     remote > current
         && match feed {
-            Feed::Stable => remote.pre.is_empty(),
+            Feed::Stable => {
+                remote.pre.is_empty()
+                    && (channel == Channel::Stable
+                        || *remote
+                            > semver::Version::new(current.major, current.minor, current.patch))
+            }
             Feed::Nightly => is_nightly(remote),
         }
 }
@@ -175,7 +187,7 @@ pub fn allowed(channel: Channel, current: &semver::Version, version: &str) -> bo
     channel
         .feeds()
         .iter()
-        .any(|feed| takes(*feed, current, &version))
+        .any(|feed| takes(channel, *feed, current, &version))
 }
 
 /// The newest of what each feed found, `U` being the updater's update.
@@ -506,31 +518,53 @@ mod tests {
     #[test]
     fn stable_never_offers_a_nightly_nor_anything_older() {
         let stable = v("0.2.10");
-        assert!(takes(Feed::Stable, &stable, &v("0.2.11")));
-        assert!(!takes(Feed::Stable, &stable, &v("0.2.10")));
-        assert!(!takes(Feed::Stable, &stable, &v("0.2.9")));
+        assert!(takes(Channel::Stable, Feed::Stable, &stable, &v("0.2.11")));
+        assert!(!takes(Channel::Stable, Feed::Stable, &stable, &v("0.2.10")));
+        assert!(!takes(Channel::Stable, Feed::Stable, &stable, &v("0.2.9")));
         // A nightly, or any pre-release, in Stable's feed is passed over.
         assert!(!takes(
+            Channel::Stable,
             Feed::Stable,
             &stable,
             &v("0.2.11-nightly.20261120.1")
         ));
-        assert!(!takes(Feed::Stable, &stable, &v("0.3.0-rc.1")));
+        assert!(!takes(
+            Channel::Stable,
+            Feed::Stable,
+            &stable,
+            &v("0.3.0-rc.1")
+        ));
         // Nightly's feed offers nightlies only.
         assert!(takes(
+            Channel::Nightly,
             Feed::Nightly,
             &stable,
             &v("0.2.11-nightly.20261120.1")
         ));
-        assert!(!takes(Feed::Nightly, &stable, &v("0.2.11")));
-        assert!(!takes(Feed::Nightly, &stable, &v("0.3.0-rc.1")));
+        assert!(!takes(
+            Channel::Nightly,
+            Feed::Nightly,
+            &stable,
+            &v("0.2.11")
+        ));
+        assert!(!takes(
+            Channel::Nightly,
+            Feed::Nightly,
+            &stable,
+            &v("0.3.0-rc.1")
+        ));
     }
 
     #[test]
     fn back_on_stable_a_nightly_waits_for_the_next_newer_stable() {
         let nightly = v("0.2.11-nightly.20261120.42");
         // The stable it was built after is older: never gone back to.
-        assert!(!takes(Feed::Stable, &nightly, &v("0.2.10")));
+        assert!(!takes(
+            Channel::Stable,
+            Feed::Stable,
+            &nightly,
+            &v("0.2.10")
+        ));
         assert!(!allowed(Channel::Stable, &nightly, "0.2.10"));
         assert!(!allowed(
             Channel::Stable,
@@ -546,13 +580,34 @@ mod tests {
             &nightly,
             "0.2.11-nightly.20261121.1"
         ));
-        assert!(allowed(Channel::Nightly, &nightly, "0.2.11"));
+        assert!(allowed(Channel::Nightly, &nightly, "0.2.12"));
         assert!(!allowed(
             Channel::Nightly,
             &nightly,
             "0.2.11-nightly.20261119.1"
         ));
         assert!(!allowed(Channel::Nightly, &nightly, "not a version"));
+    }
+
+    #[test]
+    fn on_nightly_the_weekly_stable_of_an_older_nightly_is_never_gone_back_to() {
+        // 0.2.12 is promoted from 0.2.12-nightly.20261210.3: a Desk on a
+        // later nightly of 0.2.12 already runs newer code.
+        let later = v("0.2.12-nightly.20261214.7");
+        let stable = v("0.2.12");
+        assert!(!takes(Channel::Nightly, Feed::Stable, &later, &stable));
+        assert!(!allowed(Channel::Nightly, &later, "0.2.12"));
+        // It moves on with the next nightly, or a later stable.
+        assert!(allowed(
+            Channel::Nightly,
+            &later,
+            "0.2.13-nightly.20261215.1"
+        ));
+        assert!(allowed(Channel::Nightly, &later, "0.2.13"));
+        // A stable switched to Nightly still takes a newer stable.
+        assert!(allowed(Channel::Nightly, &v("0.2.11"), "0.2.12"));
+        // Back on Stable it is the release it leads up to, as Help says.
+        assert!(takes(Channel::Stable, Feed::Stable, &later, &stable));
     }
 
     #[test]

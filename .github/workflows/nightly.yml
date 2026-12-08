@@ -11,8 +11,8 @@ run-name: Nightly${{ inputs.dry_run && ' (dry run)' || '' }}
 # no newer hub), while a stable release (or the weekly stable) is running, or
 # when Desk's CI hasn't passed at the exact commit it would build. When the hub
 # (driftwerk/workforce main) has a newer commit whose checks passed, it
-# commits that to hub.ref first, once Desk's CI passes with it (again on the new main if main moved
-# meanwhile; never a reason to skip the night). It builds through release.yml,
+# commits that to hub.ref first, once Desk's CI passes with it (again on the
+# new main if main moved meanwhile; never a reason to skip the night). It builds through release.yml,
 # with channel nightly: a pre-release v<version> that is never the latest, and
 # latest-nightly.json on the `nightly` release. A failed night opens an
 # issue (label nightly), which the next good night closes. See

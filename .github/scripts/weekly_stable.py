@@ -21,9 +21,10 @@ In order:
 
 Writes `build`, `version`, `ref`, `reason`, `attention` and `again` to $GITHUB_OUTPUT, the
 notes to notes/notes.md, and what it decided to the job summary. `again` leaves the weekly
-issue as it is: a later try of a week already out, or a skip that only waits (a run under
-way, a nightly still soaking or built before the release build changed, no nightly yet). `attention` opens it: a nightly refused for its CI, an open
-issue or its commit.
+issue as it is: a later try of a week already out, no nightly yet, or a skip that waits (a
+run under way, a nightly still soaking or built before the release build changed) on any
+try but the week's last (LAST_TRY). `attention` opens it: a nightly refused for its CI, an
+open issue or its commit, or a wait on the last try, which misses the week.
 """
 
 import datetime
@@ -49,6 +50,18 @@ VELLEV_REPO = "driftwerk/vellev"
 # How a nightly was refused: `waiting` passes once a later nightly has soaked, and only
 # `refused` asks for a person.
 NOTHING_NEW, WAITING, REFUSED = "nothing new", "waiting", "refused"
+
+
+class Wait(Skip):
+    """A skip that a later try of the week may get past; on the last, the week is missed."""
+
+    def __init__(self, reason):
+        super().__init__(reason, again=True)
+
+
+def missed(skip, last_try):
+    """Whether `skip` misses the week and asks for a person."""
+    return skip.attention or (last_try and isinstance(skip, Wait))
 
 
 class Facts(NamedTuple):
@@ -171,7 +184,8 @@ def no_pick(refused, stable):
         return Skip(f"nothing new since Desk {stable}: no nightly built since has a newer commit")
     listed = "; ".join(f"{n['version']}: {why}" for n, (_, why) in refused[:LISTED])
     more = f"; and {len(refused) - LISTED} older" if len(refused) > LISTED else ""
-    return Skip(f"no nightly qualifies ({listed}{more})", attention=REFUSED in kinds, again=REFUSED not in kinds)
+    reason = f"no nightly qualifies ({listed}{more})"
+    return Skip(reason, attention=True) if REFUSED in kinds else Wait(reason)
 
 
 def pull_requests(subjects):
@@ -206,7 +220,7 @@ def hold(repo):
     """Skip while a release or a nightly that will publish is under way."""
     running = nightly.release_running(repo, (nightly.RELEASE, NIGHTLY_WORKFLOW))
     if running:
-        raise Skip(f"a release or a nightly is running: {running}", again=True)
+        raise Wait(f"a release or a nightly is running: {running}")
 
 
 def is_ancestor(a, b):
@@ -285,8 +299,10 @@ def main():
     try:
         plan()
     except Skip as e:
+        attention = missed(e, os.environ.get("LAST_TRY") == "true")
         output(build="false", version="", ref="", reason=str(e),
-               attention=f"No stable release this week: {e}." if e.attention else "", again=str(e.again).lower())
+               attention=f"No stable release this week: {e}." if attention else "",
+               again=str(e.again and not attention).lower())
         summary(f"### No stable release this week\n\n{e}.")
         print(f"::notice::No stable release this week: {e}")
 

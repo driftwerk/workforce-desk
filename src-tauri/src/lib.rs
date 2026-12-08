@@ -923,16 +923,17 @@ fn update_channel_set(app: State<'_, App>, channel: String) -> CommandResult<()>
 }
 
 /// Looks in `feed` for a version newer than this Desk's and of the feed's
-/// own kind (`updates::takes`).
+/// own kind, as `channel` takes it (`updates::takes`).
 async fn check_feed(
     handle: &tauri::AppHandle,
+    channel: updates::Channel,
     feed: updates::Feed,
 ) -> eyre::Result<Option<(tauri_plugin_updater::Update, semver::Version)>> {
     use tauri_plugin_updater::UpdaterExt;
     let mut builder = handle
         .updater_builder()
         .version_comparator(move |current, release| {
-            updates::takes(feed, &current, &release.version)
+            updates::takes(channel, feed, &current, &release.version)
         });
     if feed == updates::Feed::Nightly {
         let stable = updater_endpoint(handle)
@@ -981,7 +982,7 @@ async fn update_check(
     let channel = updates::channel_for(how, channel_here(&app));
     let mut found = Vec::new();
     for feed in channel.feeds() {
-        let result = check_feed(&handle, *feed).await;
+        let result = check_feed(&handle, channel, *feed).await;
         if let Err(e) = &result {
             tracing::warn!(?feed, "checking for updates: {e}");
         }

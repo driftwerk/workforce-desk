@@ -153,12 +153,18 @@ class NoPick(unittest.TestCase):
         self.assertFalse(skip.attention)
         self.assertTrue(skip.again)
 
-    def test_only_soaking_waits_without_a_person(self):
+    def test_only_soaking_waits_and_misses_the_week_on_its_last_try(self):
         skip = ws.no_pick([(nightly_at("2", 5), (ws.WAITING, "out for 5 hours of 24")),
                            (nightly_at("1", 60, S), (ws.NOTHING_NEW, "no newer"))], "0.2.11")
         self.assertIn("2: out for 5 hours of 24", str(skip))
-        self.assertFalse(skip.attention)
-        self.assertTrue(skip.again)
+        self.assertIsInstance(skip, ws.Wait)
+        self.assertFalse(ws.missed(skip, last_try=False))
+        self.assertTrue(ws.missed(skip, last_try=True))
+
+    def test_only_a_wait_misses_the_week(self):
+        self.assertFalse(ws.missed(ws.no_pick([], "0.2.11"), last_try=True))
+        self.assertFalse(ws.missed(ws.Skip("already out", again=True), last_try=True))
+        self.assertTrue(ws.missed(ws.Skip("refused", attention=True), last_try=False))
 
     def test_a_refused_nightly_asks_for_a_person(self):
         skip = ws.no_pick([(nightly_at("2", 5), (ws.WAITING, "soaking")),
@@ -220,7 +226,7 @@ class Hold(unittest.TestCase):
             with self.assertRaises(ws.Skip) as e:
                 ws.hold("o/r")
         self.assertEqual(asked, [("release.yml", "nightly.yml")])
-        self.assertTrue(e.exception.again)
+        self.assertIsInstance(e.exception, ws.Wait)
         self.assertFalse(e.exception.attention)
         with mock.patch.object(ws.nightly, "release_running", lambda repo, workflows: None):
             ws.hold("o/r")
@@ -236,7 +242,8 @@ class Plan(unittest.TestCase):
         release("v0.2.11", "2026-11-21T00:21:11Z", prerelease=False, commit="main"),
     ]
 
-    def plan(self, event="schedule", dry="false", branch="main", releases=None, stable_published=None):
+    def plan(self, event="schedule", dry="false", branch="main", releases=None, stable_published=None,
+             last_try="false", built=lambda sha: True):
         releases = [dict(r) for r in (releases or self.releases)]
         if stable_published:
             releases[-1]["published_at"] = stable_published
@@ -252,7 +259,7 @@ class Plan(unittest.TestCase):
             raise AssertionError(args)
 
         env = {"GITHUB_REPOSITORY": "o/r", "DRY_RUN": dry, "GITHUB_REF_NAME": branch, "DEFAULT_BRANCH": "main",
-               "GITHUB_EVENT_NAME": event}
+               "GITHUB_EVENT_NAME": event, "LAST_TRY": last_try}
         with mock.patch.dict(os.environ, env, clear=False), \
              mock.patch.dict(os.environ, {"RELEASES_REPO": "", "GITHUB_OUTPUT": "", "GITHUB_STEP_SUMMARY": ""}), \
              mock.patch.object(ws, "hold", lambda repo: None), \
@@ -260,7 +267,7 @@ class Plan(unittest.TestCase):
              mock.patch.object(ws, "git", git), \
              mock.patch.object(ws, "is_ancestor", lambda a, b: a == b or (a, b) in ((S, A), (S, B), (S, C))), \
              mock.patch.object(ws, "ci_passed", lambda repo: lambda sha: sha in (A, B)), \
-             mock.patch.object(ws, "same_build", lambda sha: True), \
+             mock.patch.object(ws, "same_build", built), \
              mock.patch.object(ws, "open_nightly_issues", lambda repo: []), \
              mock.patch.object(ws.nightly, "feed", lambda repo: {"version": "0.2.12-nightly.20261213.95"}), \
              mock.patch.object(ws, "output", lambda **kw: written.update(kw)), \
@@ -287,6 +294,18 @@ class Plan(unittest.TestCase):
         self.assertIn("already out", out["reason"])
         self.assertEqual(self.plan(event="workflow_dispatch", dry="true", branch="x",
                                    stable_published="2026-12-14T04:00:00Z")["build"], "true")
+
+    def test_a_week_that_only_waits_asks_for_a_person_on_its_last_try(self):
+        waiting = self.plan(built=lambda sha: False)
+        self.assertEqual((waiting["build"], waiting["attention"], waiting["again"]), ("false", "", "true"))
+        missed = self.plan(built=lambda sha: False, last_try="true")
+        self.assertEqual((missed["build"], missed["again"]), ("false", "false"))
+        self.assertIn("No stable release this week: no nightly qualifies", missed["attention"])
+        self.assertIn("the release build (release.yml, backend-build.yml) changed", missed["attention"])
+
+    def test_the_last_try_of_a_week_already_out_leaves_the_issue(self):
+        out = self.plan(stable_published="2026-12-14T04:00:00Z", last_try="true")
+        self.assertEqual((out["attention"], out["again"]), ("", "true"))
 
     def test_a_real_release_is_from_main_only(self):
         with self.assertRaises(RuntimeError):
