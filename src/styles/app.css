@@ -58,6 +58,22 @@ input[type="range"] {
   accent-color: var(--signal);
 }
 
+/* A slider between the words for its two ends. */
+.range-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+}
+.range-row input[type="range"] {
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .range-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 :focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 2px;

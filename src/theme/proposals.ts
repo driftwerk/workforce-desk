@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { DeskAnswer, DeskJob } from "../hub/deskJobs";
 import { proposalFiles, removeProposal, writeProposal, writeTheme } from "../platform";
 import { BUILTIN } from "./builtin";
 import { freeId, parseProposal, parsePropose, parseRevise, propose, RESERVED_IDS, revise, serializeProposal, type Proposal } from "./proposal";
@@ -65,14 +66,7 @@ export const useProposals = create<ProposalsState>((set, get) => ({
 }));
 
 /** A call of `theme.*`, as a hub hands it to Desk. */
-export interface ThemeJob {
-  id: string;
-  kind: "current" | "propose" | "revise";
-  agent: string;
-  session?: string | null;
-  input: unknown;
-  at: string;
-}
+export type ThemeJob = DeskJob<"current" | "propose" | "revise">;
 
 /** The theme the person has on now. */
 const current = (): ThemeSpec => {
@@ -95,7 +89,7 @@ const told = (p: Proposal) => ({
 
 /** Desk's answer to `job` from hub `hub`: the tool's result, or why not. A
  *  proposal is only ever saved as a proposal, in the themes folder. */
-export const answerJob = (hub: string, job: ThemeJob): Promise<{ ok: boolean; body: unknown }> => {
+export const answerJob = (hub: string, job: ThemeJob): Promise<DeskAnswer> => {
   // One at a time, across every hub: two proposals never take one id.
   const next = queue.then(() => answer(hub, job));
   queue = next.catch(() => undefined);
@@ -107,7 +101,7 @@ let queue: Promise<unknown> = Promise.resolve();
 /** When the hub asked: the chat's messages are on its clock. */
 const askedAt = (job: ThemeJob): string => (Number.isNaN(Date.parse(job.at)) ? new Date().toISOString() : new Date(Date.parse(job.at)).toISOString());
 
-const answer = async (hub: string, job: ThemeJob): Promise<{ ok: boolean; body: unknown }> => {
+const answer = async (hub: string, job: ThemeJob): Promise<DeskAnswer> => {
   try {
     if (!useProposals.getState().loaded) await useProposals.getState().load();
     const { custom } = useThemeStore.getState();

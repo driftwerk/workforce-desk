@@ -6,6 +6,7 @@ import type { Agent } from "../chat/types";
 import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { useOverview } from "../overview/store";
+import { useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
 import { useAgentConfigs } from "./agentBrain";
 import { AgentSettings } from "./AgentSettings";
@@ -13,6 +14,7 @@ import { AgentSettings } from "./AgentSettings";
 vi.mock("../platform", async (original) => ({
   ...(await original<typeof import("../platform")>()),
   invoke: vi.fn(() => Promise.resolve()),
+  saveSettings: vi.fn(() => Promise.resolve()),
 }));
 
 const ledger: Agent = { hubId: "local", id: "ledger", name: "Ledger", model: null, provider: null, isDefault: false };
@@ -172,6 +174,52 @@ describe("Checking in", () => {
     fireEvent.click(within(checkin).getByRole("button", { name: "Edit the check-in list" }));
     expect(opened).toHaveBeenCalled();
     expect(useUi.getState().agentFiles["local/ledger"]).toBe("HEARTBEAT.md");
+  });
+});
+
+describe("How they sound", () => {
+  const speedOfLedger = () => useSettings.getState().voiceSpeeds["local/ledger"];
+  const presets = () => within(section("How they sound")).getByRole("radiogroup", { name: "Speaking speed" });
+
+  beforeEach(() => useSettings.setState({ loaded: true, voiceSpeeds: {}, voiceEngine: "cascade" }));
+
+  it("sets how fast they speak from a preset, and normal keeps none", () => {
+    show(fakeHub());
+    expect(within(presets()).getByRole("radio", { name: "1×" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(presets()).getByRole("radio", { name: "0.75×" }));
+    expect(speedOfLedger()).toBe(0.75);
+    expect(within(presets()).getByRole("radio", { name: "0.75×" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(section("How they sound")).getByText("· 0.75×")).toBeTruthy();
+    fireEvent.click(within(presets()).getByRole("radio", { name: "1×" }));
+    expect(speedOfLedger()).toBeUndefined();
+  });
+
+  it("keeps a speed slid to once it's let go", () => {
+    show(fakeHub());
+    const slider = within(section("How they sound")).getByRole("slider", { name: "Speaking speed" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("1×");
+    fireEvent.change(slider, { target: { value: "0.65" } });
+    expect(speedOfLedger()).toBeUndefined();
+    expect(slider.getAttribute("aria-valuetext")).toBe("0.65×");
+    fireEvent.pointerUp(slider);
+    expect(speedOfLedger()).toBe(0.65);
+  });
+
+  it("says a live engine relays answers at its own pace", () => {
+    const relays = /relays at its own pace/;
+    show(fakeHub());
+    expect(within(section("How they sound")).queryByText(relays)).toBeNull();
+    act(() => useSettings.setState({ voiceEngine: "gemini-live" }));
+    expect(within(section("How they sound")).getByText(/Gemini Live speaks the answers it relays at its own pace/)).toBeTruthy();
+  });
+
+  it("shows a speed the agent set itself when asked", () => {
+    show(fakeHub());
+    act(() => useSettings.setState({ voiceSpeeds: { "local/ledger": 0.85 } }));
+    const slider = within(section("How they sound")).getByRole("slider", { name: "Speaking speed" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("0.85×");
+    expect((slider as HTMLInputElement).value).toBe("0.85");
+    expect(within(presets()).queryByRole("radio", { checked: true })).toBeNull();
   });
 });
 

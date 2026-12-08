@@ -13,16 +13,16 @@ import { hearingIn, voiceFor } from "../voice/route";
 /** The most a subtitle file may be: hours of cues, with room to spare. */
 export const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
 
-/** Says `text` in agent `key`'s own voice (else Desk's default) through
- *  Desk's voice output, which the listener knows is Desk talking, so a Talk
- *  mode's open mic never takes it for the person. Rejects with what went
- *  wrong, in words. */
+/** Says `text` in agent `key`'s own voice (else Desk's default), at its
+ *  speed, through Desk's voice output, which the listener knows is Desk
+ *  talking, so a Talk mode's open mic never takes it for the person.
+ *  Rejects with what went wrong, in words. */
 export const speakAs =
   (key: string, play: typeof tryVoice = tryVoice) =>
   async (text: string): Promise<void> => {
     const [hubId, ...rest] = key.split("/");
-    const { agentVoices, defaultVoice } = useSettings.getState();
-    const voice = voiceFor({ hubId: hubId!, id: rest.join("/") } as Agent, agentVoices, defaultVoice);
+    const { agentVoices, defaultVoice, voiceSpeeds } = useSettings.getState();
+    const voice = voiceFor({ hubId: hubId!, id: rest.join("/") } as Agent, agentVoices, defaultVoice, voiceSpeeds);
     // Kokoro, Desk's own voice, speaks English only.
     if (voice.provider === "kokoro") throw new Error("This agent's voice speaks English only. Choose another in Settings → Voice.");
     const problem = await play(voice, text);
