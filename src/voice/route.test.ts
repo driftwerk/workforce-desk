@@ -141,6 +141,15 @@ describe("voice routing", () => {
     expect(voiceFor(roster[0]!, { "acme/atlas": cedar }, fish)).toEqual(fish);
   });
 
+  it("reads answers at the agent's own speed, whichever voice reads them", () => {
+    const fish = { provider: "fish_audio", voice: "802e" };
+    const heart = { provider: "kokoro", voice: "af_heart" };
+    const speeds = { "acme/atlas": 0.75 };
+    expect(voiceFor(roster[0]!, { "acme/atlas": heart }, fish, speeds)).toEqual({ ...heart, speed: 0.75 });
+    expect(voiceFor(roster[0]!, {}, fish, speeds)).toEqual({ ...fish, speed: 0.75 });
+    expect(voiceFor(roster[2]!, {}, fish, speeds)).toEqual(fish);
+  });
+
   it("gives the live engines each agent's live voice", () => {
     const cedar = { provider: "gpt-live", voice: "cedar" };
     const heart = { provider: "kokoro", voice: "af_heart" };

@@ -953,6 +953,13 @@ button.card-icon:hover:not(:disabled) {
 .ability-row-center {
   align-items: center;
 }
+/* A voice's speed: its presets, then the slider for anywhere between. */
+.voice-speed .seg {
+  margin-top: 8px;
+}
+.voice-speed .range-row {
+  margin-top: 4px;
+}
 .ability-summary {
   align-items: center;
   background: var(--sunken);

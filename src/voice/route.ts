@@ -5,6 +5,7 @@ import type { VoiceSpec } from "../platform";
 import type { Hearing, LearnLanguage, RosterMember } from "./api";
 import { formerNamesOf } from "../rooms/mentions";
 import { speakable } from "./speakable";
+import { atSpeed, NORMAL } from "./speed";
 
 /** The names each agent had before, newest first. */
 export type Former = (a: Agent) => readonly string[];
@@ -97,10 +98,17 @@ export const missingAgent = (named: string | null, roster: string[]): string =>
 const SPOKEN = new Set(["kokoro", "fish_audio", "elevenlabs", "openai"]);
 const LIVE = new Set(["gpt-live", "gemini-live"]);
 
-/** The voice an agent's answer is read in: its own, else Desk's default. */
-export const voiceFor = (agent: Agent, agentVoices: Record<string, VoiceSpec>, defaultVoice: VoiceSpec): VoiceSpec => {
-  const own = agentVoices[agentKey(agent)];
-  return own && SPOKEN.has(own.provider) ? own : defaultVoice;
+/** The voice an agent's answer is read in: its own, else Desk's default, at
+ *  the agent's speed in `voiceSpeeds`. */
+export const voiceFor = (
+  agent: Agent,
+  agentVoices: Readonly<Record<string, VoiceSpec>>,
+  defaultVoice: VoiceSpec,
+  voiceSpeeds: Readonly<Record<string, number>> = {},
+): VoiceSpec => {
+  const key = agentKey(agent);
+  const own = agentVoices[key];
+  return atSpeed(own && SPOKEN.has(own.provider) ? own : defaultVoice, voiceSpeeds[key] ?? NORMAL);
 };
 
 /** What an agent (by key) hears in: English, unless they're in

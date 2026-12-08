@@ -65,6 +65,7 @@ import { customThemesRead } from "../theme/boot";
 import { loadCustomThemes } from "../theme/custom";
 import { useProposals } from "../theme/proposals";
 import { useThemeJobs } from "../theme/themeJobs";
+import { useVoiceJobs } from "../voice/speedJobs";
 import { QuickAsk } from "./QuickAsk";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
@@ -215,6 +216,8 @@ export function App() {
   useTerminalColors(theme);
   // Agents' theme calls, answered here: their proposals are saved beside the themes.
   useThemeJobs();
+  // Agents asked to speak slower or faster: their speed is kept here.
+  useVoiceJobs();
 
   // Workspaces add, remove and share agents without telling Desk, so their
   // agent lists are read again every minute and whenever Desk comes forward.

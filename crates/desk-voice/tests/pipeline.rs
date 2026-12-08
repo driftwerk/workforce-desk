@@ -47,7 +47,7 @@ fn speaker() -> Arc<Speaker> {
 }
 
 fn spoken(text: &str) -> Vec<f32> {
-    let audio = speaker().synthesize(text, None).unwrap();
+    let audio = speaker().synthesize(text, None, None).unwrap();
     Resampler::new(audio.rate, SPEECH_RATE).process(&audio.samples)
 }
 
@@ -271,7 +271,7 @@ fn the_engine_stops_talking_when_talked_over_and_takes_push_to_talk() {
     wait_for("speaking", || engine.state() == VoiceState::Speaking);
 
     let raw = speaker()
-        .synthesize("Atlas, stop. Which test was it?", None)
+        .synthesize("Atlas, stop. Which test was it?", None, None)
         .unwrap();
     feed(&silence(0.5), SPEECH_RATE);
     feed(&raw.samples, raw.rate);
@@ -339,7 +339,7 @@ fn its_own_voice_coming_back_doesnt_stop_it() {
     wait_for("playback", || !out.played.lock().unwrap().is_empty());
     wait_for("speaking", || engine.state() == VoiceState::Speaking);
 
-    let reply = speaker().synthesize(REPLY, None).unwrap();
+    let reply = speaker().synthesize(REPLY, None, None).unwrap();
     for gain in [0.3f32, 0.1] {
         let echo: Vec<f32> = reply.samples.iter().map(|s| s * gain).collect();
         {
@@ -392,7 +392,7 @@ fn its_own_numbers_cut_off_dont_stop_it() {
     wait_for("playback", || !out.played.lock().unwrap().is_empty());
     wait_for("speaking", || engine.state() == VoiceState::Speaking);
 
-    let reply = speaker().synthesize(REPLY, None).unwrap();
+    let reply = speaker().synthesize(REPLY, None, None).unwrap();
     // Cut at an odd place, mid-word as likely as not.
     let cut = reply.samples.len() * 7 / 11;
     for gain in [0.3f32, 0.1] {
@@ -449,7 +449,7 @@ fn a_short_real_phrase_stops_a_long_reply() {
     wait_for("speaking", || engine.state() == VoiceState::Speaking);
 
     let phrase = speaker()
-        .synthesize("What about the timeout?", None)
+        .synthesize("What about the timeout?", None, None)
         .unwrap();
     {
         let mic = mic.lock().unwrap();
@@ -516,6 +516,7 @@ fn each_answer_is_spoken_in_its_agents_voice() {
         provider: Provider::FishAudio,
         model: None,
         voice: Some("802e3bc2b27e49c2995d23ef70e6ac89".into()),
+        speed: None,
     };
     let played = |n: usize| {
         wait_for("playback", || out.played.lock().unwrap().len() >= n);
@@ -533,6 +534,7 @@ fn each_answer_is_spoken_in_its_agents_voice() {
         provider: Provider::Elevenlabs,
         model: None,
         voice: Some("x".into()),
+        speed: None,
     };
     engine.speak("Two tests failed.".into(), Some(eleven));
     assert_eq!(
@@ -554,7 +556,11 @@ fn each_answer_is_spoken_in_its_agents_voice() {
 #[test]
 #[ignore = "needs the speech models"]
 fn kokoro_voices_sound_different() {
-    let say = |voice| speaker().synthesize("Hello there, Allan.", voice).unwrap();
+    let say = |voice| {
+        speaker()
+            .synthesize("Hello there, Allan.", voice, None)
+            .unwrap()
+    };
     let distance = |a: &Audio, b: &Audio| {
         let n = a.samples.len().min(b.samples.len());
         let diff: f32 = a.samples[..n]

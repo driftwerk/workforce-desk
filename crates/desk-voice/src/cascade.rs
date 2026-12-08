@@ -487,9 +487,10 @@ impl Mouth {
         }
     }
 
-    /// A sentence as audio, in its voice. A cloud voice that can't speak is
-    /// reported once, and Kokoro says the rest, without the cloud voice's
-    /// directions, which Kokoro would read out.
+    /// A sentence as audio, in its voice and at its speed. A cloud voice that
+    /// can't speak is reported once, and Kokoro says the rest at the same
+    /// speed, without the cloud voice's directions, which Kokoro would read
+    /// out.
     fn render(&self, part: Part, cloud_failed: &mut bool) -> Option<Audio> {
         let (text, voice) = match part {
             Part::Audio(audio) => return Some(audio),
@@ -515,7 +516,8 @@ impl Mouth {
         if text.trim().is_empty() {
             return None;
         }
-        let audio = self.voices.kokoro.synthesize(&text, kokoro);
+        let speed = voice.as_ref().and_then(|v| v.speed);
+        let audio = self.voices.kokoro.synthesize(&text, kokoro, speed);
         if audio.is_none() {
             tracing::warn!("voice: Kokoro couldn't say a sentence; going on to the next");
             self.events.error("Kokoro couldn't say part of that.");
