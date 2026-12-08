@@ -136,11 +136,16 @@ class Pick(unittest.TestCase):
 
 class NoPick(unittest.TestCase):
     def test_nothing_new_closes_the_issue_quietly(self):
-        for refused in ([], [(nightly_at("1", 60, S), (ws.NOTHING_NEW, "no newer"))]):
-            skip = ws.no_pick(refused, "0.2.11")
-            self.assertIn("nothing new since Desk 0.2.11", str(skip))
-            self.assertFalse(skip.attention)
-            self.assertFalse(skip.again)
+        skip = ws.no_pick([(nightly_at("1", 60, S), (ws.NOTHING_NEW, "no newer"))], "0.2.11")
+        self.assertIn("nothing new since Desk 0.2.11", str(skip))
+        self.assertFalse(skip.attention)
+        self.assertFalse(skip.again)
+
+    def test_no_nightly_at_all_since_the_stable_waits_and_leaves_the_issue(self):
+        skip = ws.no_pick([], "0.2.11")
+        self.assertIn("no nightly built since Desk 0.2.11", str(skip))
+        self.assertFalse(skip.attention)
+        self.assertTrue(skip.again)
 
     def test_only_soaking_waits_without_a_person(self):
         skip = ws.no_pick([(nightly_at("2", 5), (ws.SOAKING, "out for 5 hours of 24")),

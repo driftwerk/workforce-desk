@@ -21,7 +21,7 @@ In order:
 Writes `build`, `version`, `ref`, `reason`, `attention` and `again` to $GITHUB_OUTPUT, the
 notes to notes/notes.md, and what it decided to the job summary. `again` leaves the weekly
 issue as it is: a later try of a week already out, or a skip that only waits (a run under
-way, a nightly still soaking). `attention` opens it: a nightly refused for its CI, an open
+way, a nightly still soaking, no nightly yet). `attention` opens it: a nightly refused for its CI, an open
 issue or its commit.
 """
 
@@ -155,8 +155,10 @@ def pick(candidates, refuse):
 
 def no_pick(refused, stable):
     """The skip when no nightly qualifies."""
+    if not refused:
+        return Skip(f"no nightly built since Desk {stable}", again=True)
     kinds = {kind for _, (kind, _) in refused}
-    if kinds <= {NOTHING_NEW}:
+    if kinds == {NOTHING_NEW}:
         return Skip(f"nothing new since Desk {stable}: no nightly built since has a newer commit")
     listed = "; ".join(f"{n['version']}: {why}" for n, (_, why) in refused)
     return Skip(f"no nightly qualifies ({listed})", attention=REFUSED in kinds, again=REFUSED not in kinds)

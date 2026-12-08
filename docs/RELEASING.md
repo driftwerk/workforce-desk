@@ -295,7 +295,8 @@ The release notes are the pull requests merged since the latest stable: the
 squash commits' subjects (ending in `(#N)`) on `main` between the two.
 
 **Skips**, each said in the run's summary:
-- nothing new since the last stable (no nightly since it has a newer commit);
+- nothing new since the last stable (no nightly since it has a newer commit),
+  or no nightly built since it at all;
 - no nightly qualifies, each one's reason listed;
 - a **Release** or **Nightly** run that will publish is going. The nightly
   likewise skips while a weekly stable is going.
@@ -303,7 +304,8 @@ squash commits' subjects (ending in `(#N)`) on `main` between the two.
 A week that fails, or where a nightly was refused for its CI, an open issue
 or its commit, opens an issue labelled `stable` (or comments on the open one);
 the next good week, or one with nothing new, closes it. A week that only
-waits (a nightly still soaking, a run going) leaves it as it is.
+waits (a nightly still soaking or none built yet, a run going) leaves it as it
+is.
 
 **Dry run.** Run **Weekly stable** from the Actions tab with **dry_run**: it
 plans and builds, signs and notarizes everything a real week does, from any
