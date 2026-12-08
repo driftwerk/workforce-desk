@@ -18,6 +18,9 @@ run-name: Weekly stable${{ inputs.dry_run && ' (dry run)' || '' }}
 # which the next good week closes. See docs/RELEASING.md, "Weekly stable".
 
 on:
+  push:
+    branches: [dw-836-weekly-stable]
+    paths-ignore: ["**"]
   schedule:
     - cron: "0 5 * * 1"
     - cron: "0 9 * * 1"
