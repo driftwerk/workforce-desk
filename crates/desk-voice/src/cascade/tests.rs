@@ -285,12 +285,14 @@ fn second() -> Audio {
 
 struct Local {
     said: Mutex<Vec<String>>,
+    speeds: Mutex<Vec<Option<f32>>>,
     room: Arc<Room>,
 }
 
 impl LocalSpeech for Local {
-    fn synthesize(&self, text: &str, _voice: Option<&str>) -> Option<Audio> {
+    fn synthesize(&self, text: &str, _voice: Option<&str>, speed: Option<f32>) -> Option<Audio> {
         self.said.lock().unwrap().push(text.to_string());
+        self.speeds.lock().unwrap().push(speed);
         self.room.rendered.lock().unwrap().push(text.to_string());
         Some(self.room.voice.clone())
     }
@@ -300,16 +302,18 @@ impl LocalSpeech for Local {
 struct Cloud {
     works: usize,
     said: Mutex<Vec<String>>,
+    speeds: Mutex<Vec<Option<f32>>>,
     room: Arc<Room>,
 }
 
 impl CloudSpeech for Cloud {
-    fn speak(&self, _voice: &VoiceSpec, text: &str) -> Result<Audio, SpeechError> {
+    fn speak(&self, voice: &VoiceSpec, text: &str) -> Result<Audio, SpeechError> {
         let mut said = self.said.lock().unwrap();
         if said.len() >= self.works {
             return Err(SpeechError::Provider("the voice is down".into()));
         }
         said.push(text.to_string());
+        self.speeds.lock().unwrap().push(voice.speed);
         self.room.rendered.lock().unwrap().push(text.to_string());
         Ok(self.room.voice.clone())
     }
@@ -393,11 +397,13 @@ impl Sim {
         let events = Arc::new(Recorded::default());
         let local = Arc::new(Local {
             said: Mutex::new(Vec::new()),
+            speeds: Mutex::new(Vec::new()),
             room: room.clone(),
         });
         let cloud = Arc::new(Cloud {
             works: cloud_works,
             said: Mutex::new(Vec::new()),
+            speeds: Mutex::new(Vec::new()),
             room: room.clone(),
         });
         let transcriptions = Arc::new(AtomicU64::new(0));
@@ -456,6 +462,7 @@ impl Sim {
             provider: Provider::FishAudio,
             model: Some("s1".into()),
             voice: None,
+            speed: None,
         })
     }
 
@@ -613,6 +620,21 @@ fn a_failing_voice_falls_back_without_silence() {
     assert_eq!(*sim.events.errors.lock().unwrap(), ["the voice is down"]);
     assert_eq!(sim.played(), 3);
     assert_eq!(sim.room.stops.load(Ordering::SeqCst), 0);
+}
+
+/// A slowed voice is heard slowed to the end: by the cloud voice, and by
+/// Kokoro when it says the rest.
+#[test]
+fn a_reply_is_said_at_its_voices_speed_by_whichever_voice_says_it() {
+    let sim = Sim::new(EchoHeardAs::Nothing, "", 1);
+    let slowed = sim.fish().map(|v| VoiceSpec {
+        speed: Some(0.75),
+        ..v
+    });
+    sim.engine.speak(REPLY.into(), slowed);
+    sim.spoke_to_the_end();
+    assert_eq!(*sim.cloud.speeds.lock().unwrap(), [Some(0.75)]);
+    assert_eq!(*sim.local.speeds.lock().unwrap(), [Some(0.75), Some(0.75)]);
 }
 
 /// Kokoro told to speak directions it can't perform: they're gone.

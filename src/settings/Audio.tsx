@@ -261,7 +261,7 @@ export function AudioSettings() {
           <b>Input sensitivity</b>
           <span className="small muted">Turn it up if Desk misses what you say from across the room; down if it hears noise as speech.</span>
         </label>
-        <div className="audio-sense-row">
+        <div className="range-row">
           <span className="small faint">Close speech only</span>
           <input
             id={senseId}
