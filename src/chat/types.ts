@@ -372,6 +372,9 @@ export interface TurnProgress {
   plan?: PlanItem[];
   resumes_in_ms?: number;
   usage?: TurnUsage;
+  /** What's left today of the tightest daily dollar budget it counts
+   *  against, where one applies. */
+  budget_left_usd?: number;
   /** Since the turn, or the session it drives, last did anything. */
   quiet_ms: number;
 }

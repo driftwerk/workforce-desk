@@ -515,6 +515,7 @@ export function App() {
         {newCrew && <NewCrew onClose={() => setNewCrew(false)} />}
         <DeskReadyBanner readiness={readiness} onRetry={retryReady} />
         <Watchers />
+        <AppBadge />
         {error && (
           <div className="toast toast-error toast-problem" role="alert">
             <ProblemNote problem={error} onDone={clearError} />
@@ -525,11 +526,17 @@ export function App() {
   );
 }
 
-/** The app icon's badge and the restart into a ready update follow most of
- *  Desk's stores (every session, timeline and Floor read). Run here, a
- *  change to what they read redraws only this, not the whole window. */
+/** The restart into a ready update follows most of Desk's stores (every
+ *  session, timeline and Floor read). Run here, a change to what they read
+ *  redraws only this, not the whole window. */
 function Watchers() {
-  useAppBadge();
   useRestartWhenIdle();
+  return null;
+}
+
+/** The app icon's badge, apart: it follows the same stores, and the clock
+ *  that says when an agent has gone quiet. */
+function AppBadge() {
+  useAppBadge();
   return null;
 }

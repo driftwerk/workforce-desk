@@ -181,6 +181,32 @@ describe("a message the hub never said it had", () => {
   });
 });
 
+describe("a socket the hub says fell behind", () => {
+  it("stays open and picks its running turn up again from the snapshot that follows", async () => {
+    const { c, socket } = await open();
+    const going = say(c, socket, "deploy it");
+    socket.receive({ type: "typing", turn_ref: going.ref, id: "r1" });
+    socket.receive({ type: "resync", session_id: "s1" });
+    expect(c.current).toMatchObject({ connected: true, resyncs: 1 });
+    expect(c.current.turns[going.ref]!.state).toBe("stalled");
+    socket.receive({ type: "turn_snapshot", turn_ref: going.ref, id: "r1", status: "working", text: "" });
+    await wait(socket, RECONNECT_GRACE_MS + 1_000);
+    expect(c.current.turns[going.ref]!.state).toBe("live");
+    expect(FakeSocket.find("/ws", "atlas")).toBe(socket);
+  });
+
+  it("takes a turn no snapshot picks up as over once the grace has passed", async () => {
+    const { c, socket } = await open();
+    const ended = say(c, socket, "deploy it");
+    socket.receive({ type: "typing", turn_ref: ended.ref, id: "r1" });
+    socket.receive({ type: "message", content: "Deployed.", turn_ref: ended.ref, id: "r1" });
+    socket.receive({ type: "resync", session_id: "s1" });
+    await wait(socket, RECONNECT_GRACE_MS + 1_000);
+    expect(c.current.turns[ended.ref]!.state).toBe("ended");
+    expect(c.current.messages[0]!.undelivered).toBeUndefined();
+  });
+});
+
 describe("the / menu's commands", () => {
   const commands: HubCommand[] = [
     { name: "new", args: "[model]", aliases: ["n"], summary: "Start a fresh session" },

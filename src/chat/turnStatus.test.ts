@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyConversation, type Turn, type Working } from "./conversation";
-import { agentStatus, footerOf, heartbeatOf, planOf, sessionOf, stepsOf, STALL_MS, summaryOf, turnClock, turnStatus, type Live } from "./turnStatus";
+import { agentStatus, agentTally, footerOf, heartbeatOf, planOf, sessionOf, stepsOf, STALL_MS, summaryOf, turnClock, turnStatus, type Live } from "./turnStatus";
 import type { TurnProgress } from "./types";
 
 const T0 = Date.parse("2026-12-07T19:00:00Z");
@@ -133,6 +133,13 @@ describe("a turn's card", () => {
     expect(footerOf(onPlan, 0, T0).slice(1)).toEqual(["910 tokens"]);
   });
 
+  it("says in its footer what's left of its budget today, where one applies", () => {
+    const budgeted = (left: number) => live({ turn: turn(card({ budget_left_usd: left })) });
+    expect(footerOf(budgeted(4.2), 0, T0).slice(1)).toEqual(["Budget left: $4.20 today"]);
+    expect(footerOf(budgeted(0), 2, T0).slice(1)).toEqual(["2 steps", "Budget left: $0.00 today"]);
+    expect(footerOf(live(), 0, T0)).toHaveLength(1);
+  });
+
   it("falls back to the tools an older hub names", () => {
     const tools = [{ name: "web.search: tower bridge · 4s", done: true, startedAt: T0, endedAt: T0 + 4_000 }];
     expect(stepsOf(live({ turn: turn() }), tools, T0).steps).toEqual([{ name: "web.search", detail: "tower bridge", startedAt: T0, tookMs: 4_000, ok: true }]);
@@ -148,5 +155,38 @@ describe("an agent's status", () => {
     const busy = { ...idle, working: working({ phase: "thinking" }), turns: { t1: turn(card({ quiet_ms: STALL_MS })) } };
     expect(agentStatus(busy, { now: T0 })).toBe("stuck");
     expect(agentStatus(idle, { now: T0, paused: { since: T0, at: T0, steps: 0 } })).toBe("paused");
+  });
+});
+
+describe("the agents' tally", () => {
+  const idle = emptyConversation();
+  const busy = { ...idle, working: working({ phase: "thinking" }), turns: { t1: turn(card()) } };
+  const stuck = { ...busy, turns: { t1: turn(card({ quiet_ms: STALL_MS })) } };
+  const options = { allow_once: true, deny_once: true, allow_always: false, deny_always: false };
+  const asking = { ...busy, prompts: [{ requestId: "r1", content: "Run the tests", tool: "shell", options, turnRef: "t1" }] };
+
+  it("counts each agent once, by its most pressing status across its DM and its threads", () => {
+    expect(
+      agentTally(
+        {
+          "local/atlas": busy,
+          "local/atlas#m1": stuck,
+          "local/scout": asking,
+          "local/scout#m2": busy,
+          "local/nova": busy,
+          "local/idle": idle,
+          "remote/atlas": busy,
+        },
+        {},
+        T0,
+      ),
+    ).toEqual({ needsYou: 1, stuck: 1, working: 2 });
+  });
+
+  it("leaves out paused and idle agents, and sees an agent go quiet as time passes", () => {
+    const quiet = { ...busy, turns: { t1: turn(card({ quiet_ms: STALL_MS - 1_000 })) } };
+    expect(agentTally({ "local/atlas": busy }, { "local/atlas": { since: T0, at: T0, steps: 0 } }, T0)).toEqual({ needsYou: 0, stuck: 0, working: 0 });
+    expect(agentTally({ "local/atlas": quiet }, {}, T0)).toEqual({ needsYou: 0, stuck: 0, working: 1 });
+    expect(agentTally({ "local/atlas": quiet }, {}, T0 + 1_000)).toEqual({ needsYou: 0, stuck: 1, working: 0 });
   });
 });

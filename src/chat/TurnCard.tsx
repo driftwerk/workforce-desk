@@ -9,6 +9,7 @@ import {
   footerOf,
   heartbeatOf,
   liveOf,
+  MOVING,
   planOf,
   sessionOf,
   shortCount,
@@ -27,10 +28,6 @@ import {
 import type { ConversationState, TurnDone } from "./conversation";
 import { useChat } from "./store";
 import type { ChatMessage, ToolCall } from "./types";
-
-/** The statuses that are under way: their dot pulses and the card's top
- *  bar sweeps. */
-const MOVING: ReadonlySet<TurnStatus> = new Set(["starting", "thinking", "working", "writing"]);
 
 /** A turn's status: its word in its colour, a dot, and the time on it. The
  *  same chip everywhere a turn's status shows. */
