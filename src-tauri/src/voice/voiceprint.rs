@@ -113,8 +113,10 @@ fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<Embedder>> 
 }
 
 /// What Desk knows of the person's voice, or `null` before they've taught it.
+/// Read under the session's lock, so it never meets a save half done.
 #[tauri::command]
 pub fn voice_voiceprint(enrolling: State<'_, Enrolling>) -> CommandResult<Option<Summary>> {
+    let _session = lock(&enrolling.session);
     enrolling
         .store
         .read()

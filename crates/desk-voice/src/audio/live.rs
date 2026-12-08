@@ -236,6 +236,8 @@ struct Recording {
     seconds: f32,
     /// Desk spoke while it recorded, so its own voice may be in it.
     desk_spoke: bool,
+    /// The microphone's rate changed, so it started again part-way.
+    restarted: bool,
 }
 
 impl Recording {
@@ -262,6 +264,7 @@ impl Hearing {
             && let Some(r) = lock(&self.recording).as_mut().filter(|r| !r.full())
         {
             if r.rate != rate {
+                r.restarted |= r.rate != 0;
                 r.samples.clear();
                 r.rate = rate;
             }
@@ -760,7 +763,7 @@ pub fn record(seconds: f32, cancel: &AtomicBool) -> Result<Recorded> {
     let before = device();
     let recording = Recorder::start(&inner.hearing, seconds.clamp(0.5, 120.0)).heard(cancel)?;
     let after = device();
-    if before.map(|d| d.id) != after.as_ref().map(|d| d.id.clone()) {
+    if recording.restarted || before.map(|d| d.id) != after.as_ref().map(|d| d.id.clone()) {
         return Err(eyre!("the microphone changed while it recorded"));
     }
     Ok(Recorded {
@@ -1051,5 +1054,22 @@ mod tests {
         h.speaking.started();
         h.hear(&[0.25; 3], 4);
         assert!(h.recording.lock().unwrap().as_ref().unwrap().desk_spoke);
+    }
+
+    #[test]
+    fn a_recording_knows_the_microphone_started_again_part_way() {
+        let h = hearing(Arc::new(|_: &[f32], _| {}));
+        *h.recording.lock().unwrap() = Some(Recording {
+            seconds: 4.0,
+            ..Recording::default()
+        });
+        h.testing.store(true, Ordering::SeqCst);
+        h.hear(&[0.25; 3], 4);
+        h.hear(&[0.25; 3], 4);
+        assert!(!h.recording.lock().unwrap().as_ref().unwrap().restarted);
+        h.hear(&[0.25; 3], 8);
+        let r = h.recording.lock().unwrap().take().unwrap();
+        assert!(r.restarted);
+        assert_eq!((r.rate, r.samples.len()), (8, 3));
     }
 }
