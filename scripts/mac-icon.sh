@@ -13,7 +13,7 @@
 #   scripts/mac-icon.sh check      bundle a Desk.app the way a release does,
 #                                  around a stub binary, and check it as below
 #   scripts/mac-icon.sh check APP  fail unless APP's CFBundleIconName names an
-#                                  app icon in its Assets.car
+#                                  app icon in its Assets.car, and has icon.icns
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,6 +31,7 @@ has_app_icon() {
 
 check_app() {
   local name
+  [ -f "$1/Contents/Resources/icon.icns" ] || die "$1 has no icon.icns, the fallback for macOS before 26"
   name=$(plutil -extract CFBundleIconName raw "$1/Contents/Info.plist") ||
     die "$1's Info.plist has no CFBundleIconName: was it bundled with icons/Assets.car?"
   has_app_icon "$1/Contents/Resources/Assets.car" "$name" ||
