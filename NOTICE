@@ -16,11 +16,16 @@ they are not part of Desk's own source:
 
 - Speaker embedding for Only my voice: WeSpeaker's CAM++-LM
   (https://github.com/wenet-e2e/wespeaker), trained on VoxCeleb, licensed
-  under the Creative Commons Attribution 4.0 International License, in the
-  ONNX form published by sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx).
+  under the Creative Commons Attribution 4.0 International License
+  (https://creativecommons.org/licenses/by/4.0/). Desk uses it unchanged in
+  the ONNX form sherpa-onnx converted it to and publishes
+  (https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+  Settings › Voice credits it where it is used.
 
 Only my voice's measurements (crates/desk-voice/tests/only_my_voice) are made
 on LibriSpeech (https://www.openslr.org/12) and the DEMAND noise corpus
 (https://zenodo.org/records/1227121), both under the Creative Commons
-Attribution 4.0 International License. They are fetched by the test, never
-shipped.
+Attribution 4.0 International License
+(https://creativecommons.org/licenses/by/4.0/), with WeSpeaker's ResNet34-LM
+and ResNet293-LM (CC BY 4.0, as above) compared against CAM++. They are
+fetched by the test, never shipped.

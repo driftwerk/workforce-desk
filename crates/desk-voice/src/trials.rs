@@ -2,13 +2,11 @@
 //! (false rejects) and acceptances of someone else (false accepts), each with
 //! how many trials it rests on and how bad it could still be.
 
-use serde::Serialize;
-
 /// The z of a one-sided 95% bound.
 const Z: f64 = 1.645;
 
 /// Errors out of trials.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rate {
     pub errors: usize,
     pub trials: usize,
@@ -51,8 +49,7 @@ pub struct Scores {
 }
 
 /// What a threshold does to some trials.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outcome {
     pub threshold: f32,
     pub false_reject: Rate,
