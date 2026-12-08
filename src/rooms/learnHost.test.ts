@@ -13,8 +13,15 @@ describe("speakAs", () => {
     expect(play).toHaveBeenCalledWith(fish, "a geladeira");
   });
 
+  it("says a word at the agent's speed, for someone learning", async () => {
+    useSettings.setState({ agentVoices: { "local/sarah": fish }, defaultVoice: fallback, voiceSpeeds: { "local/sarah": 0.75 } });
+    const play = vi.fn().mockResolvedValue(null);
+    await speakAs("local/sarah", play)("a geladeira");
+    expect(play).toHaveBeenCalledWith({ ...fish, speed: 0.75 }, "a geladeira");
+  });
+
   it("falls back to Desk's default voice, and says what went wrong", async () => {
-    useSettings.setState({ agentVoices: {}, defaultVoice: fallback });
+    useSettings.setState({ agentVoices: {}, defaultVoice: fallback, voiceSpeeds: {} });
     const play = vi.fn().mockResolvedValue("The workspace has no ElevenLabs key.");
     await expect(speakAs("local/sarah", play)("pão")).rejects.toThrow("no ElevenLabs key");
     expect(play).toHaveBeenCalledWith(fallback, "pão");

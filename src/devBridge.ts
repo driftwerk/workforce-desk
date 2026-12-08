@@ -700,8 +700,9 @@ export async function devHub<T>(method: string, path: string, body?: unknown): P
   const state = stateRoute(method, path, body);
   if (state) return answer(state.answer);
   if (method === "GET" && path === "/api/desk/providers") return answer({ providers: fixtures });
-  // No agent asks for a theme in the preview: an ask held open, then none.
-  if (method === "GET" && path.startsWith("/api/me/desk-theme-jobs")) {
+  // No agent asks for a theme or a speed in the preview: an ask held open,
+  // then none.
+  if (method === "GET" && /^\/api\/me\/desk-(theme|voice)-jobs/.test(path)) {
     await new Promise((r) => setTimeout(r, 20_000));
     return answer({ jobs: [] });
   }

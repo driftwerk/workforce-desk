@@ -39,7 +39,7 @@ fn models() -> &'static Models {
 fn spoken(text: &str) -> Vec<f32> {
     static SPEAKER: OnceLock<Speaker> = OnceLock::new();
     let speaker = SPEAKER.get_or_init(|| Speaker::new(models()).unwrap());
-    let audio = speaker.synthesize(text, None).unwrap();
+    let audio = speaker.synthesize(text, None, None).unwrap();
     Resampler::new(audio.rate, SPEECH_RATE).process(&audio.samples)
 }
 
@@ -227,6 +227,7 @@ impl Rig {
                     provider: desk_voice::voices::Provider::GeminiLive,
                     model: None,
                     voice: Some("Puck".into()),
+                    speed: None,
                 }),
                 hears: Default::default(),
             },

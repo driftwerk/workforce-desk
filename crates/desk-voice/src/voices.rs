@@ -31,14 +31,17 @@ impl Provider {
     }
 }
 
-/// A voice: `{provider, model?, voice?}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A voice: `{provider, model?, voice?, speed?}`. `speed` is how fast it
+/// speaks, as a multiple of its own pace; each provider holds it to its range.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceSpec {
     pub provider: Provider,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f32>,
 }
 
 impl VoiceSpec {
@@ -47,6 +50,7 @@ impl VoiceSpec {
             provider: Provider::Kokoro,
             model: None,
             voice: Some(voice.into()),
+            speed: None,
         }
     }
 }
@@ -135,7 +139,7 @@ impl Language {
 
 /// A roster entry: the name to wake on, the agent's voice, and what they
 /// hear in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Member {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -366,6 +370,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(full.model.as_deref(), Some("eleven_flash_v2_5"));
+        let slowed: VoiceSpec =
+            serde_json::from_value(json!({"provider": "fish_audio", "voice": "x", "speed": 0.75}))
+                .unwrap();
+        assert_eq!(slowed.speed, Some(0.75));
+        assert_eq!(
+            serde_json::to_value(&slowed).unwrap(),
+            json!({"provider": "fish_audio", "voice": "x", "speed": 0.75})
+        );
         assert!(serde_json::from_value::<VoiceSpec>(json!({"provider": "piper"})).is_err());
     }
 
