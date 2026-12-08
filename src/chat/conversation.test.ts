@@ -142,6 +142,16 @@ describe("conversation", () => {
     expect(url.searchParams.get("accept")).toBe("*/*");
   });
 
+  it("asks only for what the native side lets through to a hub", async () => {
+    const fs = (await import("node:fs" as string)) as { readFileSync: (path: string, enc: "utf8") => string };
+    const native = fs.readFileSync("src-tauri/src/hub_io.rs", "utf8");
+    const allowed = new Set([...native.match(/\(\s*"\/ws",\s*&\[([^\]]*)\]/)![1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+    for (const channel of ["desk", "desk:release"]) {
+      const keys = [...new URL(wsPath("allan", channel), "ws://hub.invalid").searchParams.keys()];
+      expect(keys.filter((k) => !allowed.has(k))).toEqual([]);
+    }
+  });
+
   it("keeps what an overseer's answer offers to act on, whichever copy of the answer carries it", () => {
     const desk = { approvals: [{ sessionId: "s1", approvalId: "a1", summary: "Run npm install?" }] };
     const whole = run([{ type: "message", content: "It wants to install.", desk }]);
