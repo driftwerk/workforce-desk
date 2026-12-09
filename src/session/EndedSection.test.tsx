@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deskListeners, useDesk } from "../hub/store";
 import type { DeskEvent, Session } from "../hub/types";
 import { EndedSection } from "./EndedSection";
+import { markEnded, reloadEnded, useEndedByYou } from "./ended";
+import { endSessionNow } from "./lifecycle";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
@@ -28,6 +30,11 @@ const ended = (id: string, name: string, more: Partial<Session> = {}): Session =
   ...more,
 });
 
+beforeEach(() => {
+  localStorage.clear();
+  reloadEnded();
+});
+
 afterEach(() => {
   cleanup();
   useDesk.setState({ hub: null, openId: null });
@@ -40,20 +47,43 @@ describe("Recently ended", () => {
     let list = [ended("a", "fix the login")];
     const closedSessions = vi.fn(async () => list);
     const resume = vi.fn(async (id: string) => ended(id, "fix the login", { state: "starting", live: true }));
-    useDesk.setState({ hub: { closedSessions, resume } as never });
+    const end = vi.fn(async () => undefined);
+    useDesk.setState({ hub: { closedSessions, resume, end } as never });
+    markEnded("a");
     render(<EndedSection />);
     const section = await screen.findByRole("region", { name: "Recently ended" });
     fireEvent.click(within(section).getByRole("button", { name: "fix the login" }));
     await waitFor(() => expect(resume).toHaveBeenCalledWith("a"));
     await waitFor(() => expect(useDesk.getState().openId).toBe("a"));
-    // Another ends: the list reads again and shows it.
+    // Resumed, it's forgotten: closed again by its boss, it isn't listed.
+    expect(useEndedByYou.getState().keys).toEqual([]);
+    // You end another: the list reads again and shows it.
     list = [ended("b", "write the docs"), ...list];
+    await endSessionNow("b").catch(() => undefined);
     hear({ type: "session", session: ended("b", "write the docs") } as DeskEvent);
-    expect(await within(section).findByRole("button", { name: "write the docs" })).toBeTruthy();
+    // Empty once it resumed, the section shows again with it.
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Recently ended" })).getByRole("button", { name: "write the docs" })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "fix the login" })).toBeNull();
+  });
+
+  it("lists only what you ended: not what a boss closed as finished, nor what was removed", async () => {
+    const closedSessions = vi.fn(async () => [ended("boss", "boss finished it"), ended("mine", "my work")]);
+    useDesk.setState({ hub: { closedSessions } as never });
+    markEnded("mine");
+    render(<EndedSection />);
+    const section = await screen.findByRole("region", { name: "Recently ended" });
+    expect(within(section).getByRole("button", { name: "my work" })).toBeTruthy();
+    expect(within(section).queryByRole("button", { name: "boss finished it" })).toBeNull();
+    // Removed: forgotten, and gone from the list.
+    closedSessions.mockResolvedValue([ended("boss", "boss finished it")]);
+    hear({ type: "removed", id: "mine" } as DeskEvent);
+    expect(useEndedByYou.getState().keys).toEqual([]);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Recently ended" })).toBeNull());
   });
 
   it("offers Remove from a row's options, and shows nothing when none ended", async () => {
     useDesk.setState({ hub: { closedSessions: vi.fn(async () => [ended("a", "old work")]) } as never });
+    markEnded("a");
     render(<EndedSection />);
     const section = await screen.findByRole("region", { name: "Recently ended" });
     fireEvent.click(within(section).getByRole("button", { name: "old work options" }));

@@ -1,3 +1,4 @@
+import { markEnded } from "./ended";
 import { create } from "zustand";
 import { close, sessionKeyIn, type Pane } from "../grids/engine";
 import { changePanes, useGrids, writes } from "../grids/store";
@@ -149,6 +150,7 @@ export async function removeSession(key: string, transcript: boolean): Promise<R
 export async function endSessionNow(key: string): Promise<void> {
   const { machine, id } = splitKey(key);
   await hubOf(machine).end(id);
+  markEnded(key);
 }
 
 /** Removes every session finished more than `days` ago, or only counts

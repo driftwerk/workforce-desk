@@ -1,5 +1,6 @@
-// The sidebar's Recently ended: sessions you (or their boss) ended, which
-// leave the groups as they close. Each resumes from here, where it was
+// The sidebar's Recently ended: sessions you ended yourself, which leave
+// the groups as they close (not those a boss closed as finished, nor ones
+// removed: those go as they always did). Each resumes from here, where it was
 // before; Settings → Sessions keeps the full list.
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,7 +14,7 @@ import { Menu } from "../ui/Menu";
 import { homeShort } from "../ui/paths";
 import { plainError } from "../ui/plainError";
 import { resumable } from "./actions";
-import { ENDED_SHOWN, resumeEnded } from "./ended";
+import { ENDED_SHOWN, resumeEnded, unmarkEnded, useEndedByYou } from "./ended";
 import { RemoveSession } from "./LifecycleDialogs";
 
 export function EndedSection() {
@@ -30,18 +31,23 @@ export function EndedSection() {
   const load = useCallback(async () => {
     if (!hub) return;
     try {
-      const list = (await hub.closedSessions()).slice(0, ENDED_SHOWN);
+      const yours = useEndedByYou.getState().keys;
+      const list = (await hub.closedSessions())
+        .filter((s) => yours.includes(keyOf(null, s.id)))
+        .sort((a, b) => yours.indexOf(keyOf(null, a.id)) - yours.indexOf(keyOf(null, b.id)))
+        .slice(0, ENDED_SHOWN);
       listed.current = new Set(list.map((s) => s.id));
       setEnded(list);
     } catch {
       // Not said: the list stays as it was.
     }
   }, [hub]);
-  useEffect(() => void load(), [load]);
+  const marks = useEndedByYou((s) => s.keys);
+  useEffect(() => void load(), [load, marks]);
   // One ending, resumed or removed: the list follows.
   useEffect(() => {
     const heard = (e: DeskEvent) => {
-      if (e.type === "removed" && listed.current.has(e.id)) void load();
+      if (e.type === "removed") unmarkEnded(keyOf(null, e.id));
       if (
         e.type === "session" &&
         (e.session.state === "closed" || listed.current.has(e.session.id))
