@@ -15,6 +15,7 @@
 //! --release --test only_my_voice -- --ignored --nocapture`.
 
 mod corpus;
+mod extraction;
 mod personal;
 mod rooms;
 
@@ -30,7 +31,9 @@ use desk_voice::speech::speech_spans;
 use desk_voice::trials::{Rate, Scores};
 use desk_voice::voiceprint::cohort::{Reference, as_norm};
 use desk_voice::voiceprint::enrol::SAME_VOICE;
-use desk_voice::voiceprint::{Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint};
+use desk_voice::voiceprint::{
+    Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Take, Voiceprint,
+};
 
 use corpus::{DEV_CLEAN, DEV_OTHER, Speaker, TEST_CLEAN, TEST_OTHER};
 use rooms::{Condition, Surroundings, heard};
@@ -118,6 +121,10 @@ fn voice(models: &Models, speaker: &Speaker, from: usize) -> Voice {
 /// be heard in.
 struct Enrolled {
     print: Voiceprint,
+    /// The speech the voiceprint was made from.
+    takes: Vec<Take>,
+    /// How many of the speaker's recordings enrolment read.
+    used: usize,
     tests: Voice,
 }
 
@@ -191,9 +198,11 @@ fn enrol(
             }
         }
     }
-    let (print, _) = enrolment.finish(speakers, 0)?;
+    let (print, takes) = enrolment.finish(speakers, 0)?;
     Some(Enrolled {
         print,
+        takes,
+        used: next,
         tests: voice(models, speaker, next),
     })
 }

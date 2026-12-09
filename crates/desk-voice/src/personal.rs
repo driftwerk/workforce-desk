@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use crate::extract::Extractor;
 use crate::resample::SPEECH_RATE;
 use crate::speech::Recent;
 use crate::voiceprint::enrol::SAME_VOICE;
@@ -26,6 +27,11 @@ const PAD: usize = SPEECH_RATE as usize / 5;
 const SHORT: usize = SPEECH_RATE as usize * 3 / 5;
 /// The furthest back what a short utterance is verified with may reach.
 const CONTEXT: u64 = RATE * 3;
+/// How far before the voice model reports speech extraction starts: what it
+/// is late by (0.28 s) and half a second more, for it to warm up on.
+const EXTRACT_LEAD: u64 = RATE * 39 / 50;
+/// How long extraction goes on after a segment, in case speech resumes.
+const EXTRACT_TAIL: u64 = RATE;
 /// How much audio is held to cut windows and context from.
 const MEMORY: usize = SPEECH_RATE as usize * 40;
 /// The least an utterance adapts the voiceprint from, in samples.
@@ -118,6 +124,11 @@ pub trait Judge: Send {
     /// `commit` records it as heard, so it can adapt the voiceprint and be
     /// what a short word that follows is verified with.
     fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged;
+    /// Something the person should hear about, once: what is no longer
+    /// working.
+    fn notice(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// The 1.5 s windows a stretch `[from, to)` is judged in: its first and last,
@@ -237,6 +248,21 @@ pub fn drifted(calibrated: &Embedding, now: &Embedding) -> bool {
     calibrated.cosine(now) < DRIFT_BOUND
 }
 
+/// Whether target-speaker extraction is running over the speech going on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Running {
+    Idle,
+    Speaking,
+    /// Until this point in the audio, in case speech resumes.
+    Tail(u64),
+}
+
+struct Extraction {
+    extractor: Extractor,
+    running: Running,
+    told: bool,
+}
+
 pub struct Personal {
     speakers: Box<dyn Speakers>,
     enrolled: Embedding,
@@ -251,6 +277,7 @@ pub struct Personal {
     /// Where the last stretch verified as the person's began and ended.
     last_theirs: Option<Range<u64>>,
     adapted: Vec<Embedding>,
+    extraction: Option<Extraction>,
 }
 
 impl Personal {
@@ -271,7 +298,66 @@ impl Personal {
             next: None,
             last_theirs: None,
             adapted: Vec::new(),
+            extraction: None,
         }
+    }
+
+    /// Transcribes what `extractor` makes of the person's speech, instead of
+    /// the raw audio; who is speaking is still judged on the raw audio.
+    pub fn with_extractor(mut self, extractor: Extractor) -> Self {
+        self.extraction = Some(Extraction {
+            extractor,
+            running: Running::Idle,
+            told: false,
+        });
+        self
+    }
+
+    /// The audio of `spans` of `[from, to)` as extraction made it, if it did.
+    fn extracted(&self, from: u64, to: u64, spans: &[Range<usize>]) -> Option<Vec<f32>> {
+        let made = self.extraction.as_ref()?.extractor.extracted(from, to)?;
+        Some(
+            spans
+                .iter()
+                .flat_map(|s| made[s.clone()].to_vec())
+                .collect(),
+        )
+    }
+
+    fn extract_audio(&mut self, samples: &[f32]) {
+        let end = self.heard.end();
+        let Some(e) = self.extraction.as_mut() else {
+            return;
+        };
+        match e.running {
+            Running::Idle => {}
+            Running::Speaking => e.extractor.feed(samples),
+            Running::Tail(until) => {
+                e.extractor.feed(samples);
+                if end >= until {
+                    e.extractor.end();
+                    e.running = Running::Idle;
+                }
+            }
+        }
+    }
+
+    fn extract_speech(&mut self, on: bool) {
+        let end = self.heard.end();
+        let at = end.saturating_sub(EXTRACT_LEAD);
+        let before = self.heard.slice(at, end);
+        let Some(e) = self.extraction.as_mut() else {
+            return;
+        };
+        e.running = match (on, e.running) {
+            (true, Running::Idle) => {
+                e.extractor.begin(at, before);
+                Running::Speaking
+            }
+            (true, _) => Running::Speaking,
+            (false, Running::Speaking) => Running::Tail(end + EXTRACT_TAIL),
+            (false, running) => running,
+        };
     }
 
     /// The embeddings of utterances that adapted the voiceprint.
@@ -392,6 +478,7 @@ impl Personal {
 impl Judge for Personal {
     fn hear(&mut self, samples: &[f32]) {
         self.heard.push(samples);
+        self.extract_audio(samples);
         let Some(mut at) = self.next else { return };
         while at + WINDOW as u64 <= self.heard.end() {
             let score = self.score(&self.heard.slice(at, at + WINDOW as u64));
@@ -404,6 +491,7 @@ impl Judge for Personal {
     }
 
     fn speaking(&mut self, on: bool) {
+        self.extract_speech(on);
         self.next = on.then(|| {
             self.heard
                 .end()
@@ -424,7 +512,20 @@ impl Judge for Personal {
             self.last_theirs = Some(from..to);
             self.adapt(&w, threshold);
         }
-        Judged::You { audio: w.audio }
+        let audio = if commit {
+            self.extracted(from, to, &w.spans).unwrap_or(w.audio)
+        } else {
+            w.audio
+        };
+        Judged::You { audio }
+    }
+
+    fn notice(&mut self) -> Option<String> {
+        let e = self.extraction.as_mut()?;
+        (e.extractor.behind() && !std::mem::replace(&mut e.told, true)).then(|| {
+            "Only my voice couldn't keep up with separating voices, so it is listening without."
+                .to_string()
+        })
     }
 }
 
@@ -583,6 +684,65 @@ mod tests {
         };
         assert!(audio.len() < 5 * SECOND && audio.len() > 3 * SECOND);
         assert!(audio.iter().rev().take(3 * SECOND).all(|s| *s == 0.0));
+    }
+
+    /// Makes everything it is given 9.0, as far as it can be told apart.
+    struct Marks;
+    impl crate::extract::Denoiser for Marks {
+        fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+            vec![9.0; samples.len()]
+        }
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn what_is_transcribed_is_what_extraction_made_of_the_speech_the_person_was_judged_on() {
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Marks)));
+        p.speaking(true);
+        (0..30).for_each(|_| {
+            feed(&mut p, 0.0, 0.1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        });
+        p.speaking(false);
+        let Judged::You { audio } = p.verify(0, 3 * SECOND as u64, None, true) else {
+            panic!("the person is heard");
+        };
+        assert_eq!(audio.len(), 3 * SECOND);
+        let nines = audio.iter().filter(|s| **s == 9.0).count();
+        assert_eq!(nines, audio.len(), "extracted, not raw");
+        assert_eq!(p.notice(), None);
+    }
+
+    #[test]
+    fn speech_extraction_never_ran_over_is_transcribed_as_it_was_heard() {
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Marks)));
+        feed(&mut p, 0.0, 3.0);
+        let Judged::You { audio } = p.verify(0, 3 * SECOND as u64, None, true) else {
+            panic!("the person is heard");
+        };
+        assert!(audio.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn falling_behind_is_said_once_and_listening_goes_on_without_extraction() {
+        struct Slow;
+        impl crate::extract::Denoiser for Slow {
+            fn run(&mut self, _: &[f32]) -> Vec<f32> {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                Vec::new()
+            }
+            fn reset(&mut self) {}
+        }
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Slow)));
+        p.speaking(true);
+        feed(&mut p, 0.0, 3.0);
+        assert!(p.notice().is_some());
+        assert_eq!(p.notice(), None, "once");
+        p.speaking(false);
+        let Judged::You { audio } = p.verify(0, 3 * SECOND as u64, None, true) else {
+            panic!("the person is heard");
+        };
+        assert!(audio.iter().all(|s| *s == 0.0), "raw");
     }
 
     #[test]

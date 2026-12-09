@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 
 use eyre::{Context, Result};
 
+use super::sample::clearest;
 use super::{Take, VERSION, Voiceprint};
 use crate::resample::SPEECH_RATE;
 
 const PRINT: &str = "voiceprint.json";
+const SAMPLE: &str = "sample.wav";
 
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -63,6 +65,9 @@ impl Store {
                 &wav(&take.speech),
             )?;
         }
+        if let Some(sample) = clearest(print, takes) {
+            written(&staging.join(SAMPLE), &wav(&sample))?;
+        }
         written(&staging.join(PRINT), &serde_json::to_vec_pretty(print)?)?;
         let old = sibling(&self.dir, "old");
         remove(&old)?;
@@ -72,6 +77,37 @@ impl Store {
         std::fs::rename(&staging, &self.dir)
             .with_context(|| format!("keeping the voiceprint in {}", self.dir.display()))?;
         remove(&old)
+    }
+
+    /// The 3 s sample of the person's voice target-speaker extraction is
+    /// given, as a WAV file. A voiceprint kept before the sample was made is
+    /// given one from the speech kept beside it. `None` with no voiceprint,
+    /// or when the speech kept is too short to cut a sample from.
+    pub fn sample(&self) -> Result<Option<PathBuf>> {
+        let Some(print) = self.read()? else {
+            return Ok(None);
+        };
+        let path = self.dir.join(SAMPLE);
+        if path.exists() {
+            return Ok(Some(path));
+        }
+        let takes: Vec<Take> = print
+            .enrolled
+            .iter()
+            .filter_map(|e| {
+                let bytes =
+                    std::fs::read(self.dir.join(format!("enrol-{}.wav", e.step.name()))).ok()?;
+                let audio = crate::decode::decode(bytes, None).ok()?;
+                Some(Take::new(e.step, e.device.clone(), audio.samples))
+            })
+            .collect();
+        let Some(sample) = clearest(&print, &takes) else {
+            return Ok(None);
+        };
+        let partial = self.dir.join(".sample.partial");
+        written(&partial, &wav(&sample))?;
+        std::fs::rename(&partial, &path)?;
+        Ok(Some(path))
     }
 
     /// Forgets the voice: the voiceprint and every recording kept with it,
@@ -151,6 +187,7 @@ mod tests {
         assert_eq!(audio.samples.len(), takes[0].speech.len());
         assert!((audio.samples[100] - 0.25).abs() < 1e-3);
 
+        assert!(store.dir.join(SAMPLE).exists(), "kept with the voiceprint");
         let again = [Take::new(Step::RoomFar, None, voice(0.5, 4.0))];
         let newer = Voiceprint::of(&ByLevel, &again, 2).unwrap();
         store.save(&newer, &again).unwrap();
@@ -167,6 +204,33 @@ mod tests {
         assert_eq!(store.read().unwrap(), None);
         assert!(!store.dir.exists());
         store.forget().unwrap();
+    }
+
+    #[test]
+    fn the_sample_is_kept_with_the_voiceprint_and_made_for_one_kept_before_it() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("voiceprint"));
+        assert_eq!(store.sample().unwrap(), None);
+        let takes = [Take::new(Step::QuietClose, None, voice(0.25, 8.0))];
+        let print = Voiceprint::of(&ByLevel, &takes, 1).unwrap();
+        store.save(&print, &takes).unwrap();
+        let path = store.sample().unwrap().unwrap();
+        let audio = crate::decode::decode(std::fs::read(&path).unwrap(), None).unwrap();
+        assert_eq!(audio.samples.len(), 3 * SPEECH_RATE as usize);
+        assert!((audio.samples[10] - 0.25).abs() < 1e-3);
+
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(store.sample().unwrap().as_deref(), Some(path.as_path()));
+        assert_eq!(
+            crate::decode::decode(std::fs::read(&path).unwrap(), None)
+                .unwrap()
+                .samples
+                .len(),
+            3 * SPEECH_RATE as usize
+        );
+        assert!(!store.dir.join(".sample.partial").exists());
+        store.forget().unwrap();
+        assert_eq!(store.sample().unwrap(), None);
     }
 
     #[test]

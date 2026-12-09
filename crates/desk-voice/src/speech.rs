@@ -67,6 +67,8 @@ pub enum Heard {
     Nothing,
     /// Someone else was talking: Only my voice left it unheard.
     Ignored,
+    /// Something the person should know that isn't anything going wrong.
+    Notice(String),
 }
 
 /// Who a finished segment was, when Only my voice is judging.
@@ -487,6 +489,26 @@ impl Ears for OnDevice {
     }
 }
 
+/// Parakeet on its own, for measuring what is transcribed.
+pub struct Transcriber(OfflineRecognizer);
+
+impl Transcriber {
+    pub fn new(models: &Models) -> Result<Self> {
+        recognizer(models, &ASR).map(Self)
+    }
+
+    /// What `samples` (16 kHz) say.
+    pub fn transcribe(&self, samples: &[f32]) -> String {
+        let stream = self.0.create_stream();
+        stream.accept_waveform(RATE, samples);
+        self.0.decode(&stream);
+        stream
+            .get_result()
+            .map(|r| r.text.trim().to_string())
+            .unwrap_or_default()
+    }
+}
+
 /// A Parakeet transducer: [`ASR`], or [`crate::models::ASR_MULTI`].
 fn recognizer(models: &Models, asr: &Model) -> Result<OfflineRecognizer> {
     let mut config = OfflineRecognizerConfig::default();
@@ -855,6 +877,9 @@ impl Listener {
         self.hear(sounds, now, out);
         self.weigh(now, out);
         self.release_held(now, out);
+        if let Some(notice) = self.judge.as_mut().and_then(|j| j.notice()) {
+            out(Heard::Notice(notice));
+        }
     }
 
     /// Ends the input: whatever speech is pending is treated as finished.

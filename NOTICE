@@ -22,6 +22,12 @@ they are not part of Desk's own source:
   (https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
   Settings › Voice credits it where it is used.
 
+- Voice separation for Only my voice: VoxLock 1.1.1
+  (https://github.com/arbazsiddiqui/voxlock), licensed under the Apache
+  License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Desk uses the
+  8-bit ONNX models it publishes for sherpa-onnx unchanged, fetched when
+  separation is first wanted.
+
 Only my voice's measurements (crates/desk-voice/tests/only_my_voice) are made
 on LibriSpeech (https://www.openslr.org/12) and the DEMAND noise corpus
 (https://zenodo.org/records/1227121), both under the Creative Commons

@@ -312,6 +312,9 @@ impl Worker {
         self.clock += samples.len() as u64;
         if let Some(judge) = &mut self.judge {
             judge.hear(&samples);
+            if let Some(notice) = judge.notice() {
+                self.events.notice(&notice);
+            }
         }
         let mut sounds = Vec::new();
         self.wake.feed(&samples, &mut |s| sounds.push(s));
