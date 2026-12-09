@@ -62,6 +62,8 @@ struct Fake {
     takes: Mutex<usize>,
     home: Mutex<VecDeque<Result<Answer, Unanswered>>>,
     served: Mutex<Vec<Value>>,
+    /// The routes each take, serve and answer went to.
+    routes: Mutex<Vec<&'static str>>,
     answered: Option<tokio::sync::mpsc::UnboundedSender<(String, String, Value)>>,
 }
 
@@ -88,6 +90,10 @@ impl Fake {
     fn served(&self) -> Vec<Value> {
         self.served.lock().unwrap().clone()
     }
+
+    fn routes(&self) -> Vec<&'static str> {
+        self.routes.lock().unwrap().clone()
+    }
 }
 
 impl Ends for Fake {
@@ -101,7 +107,8 @@ impl Ends for Fake {
         says(200, listed)
     }
 
-    async fn take(&self, _: &MachineId) -> Result<Answer, Unanswered> {
+    async fn take(&self, kind: &'static Kind, _: &MachineId) -> Result<Answer, Unanswered> {
+        self.routes.lock().unwrap().push(kind.take);
         *self.takes.lock().unwrap() += 1;
         let next = self.polls.lock().unwrap().pop_front();
         match next {
@@ -113,7 +120,8 @@ impl Ends for Fake {
         }
     }
 
-    async fn serve(&self, body: Vec<u8>) -> Result<Answer, Unanswered> {
+    async fn serve(&self, kind: &'static Kind, body: Vec<u8>) -> Result<Answer, Unanswered> {
+        self.routes.lock().unwrap().push(kind.served);
         self.served
             .lock()
             .unwrap()
@@ -124,10 +132,12 @@ impl Ends for Fake {
 
     async fn answer(
         &self,
+        kind: &'static Kind,
         machine: &MachineId,
         id: &str,
         body: Vec<u8>,
     ) -> Result<Answer, Unanswered> {
+        self.routes.lock().unwrap().push(kind.take);
         if let Some(tx) = &self.answered {
             let _ = tx.send((
                 machine.as_str().to_string(),
@@ -140,8 +150,12 @@ impl Ends for Fake {
 }
 
 fn running(fake: &Arc<Fake>) -> watch::Sender<bool> {
+    running_as(fake, &ISSUES)
+}
+
+fn running_as(fake: &Arc<Fake>, kind: &'static Kind) -> watch::Sender<bool> {
     let (tx, rx) = watch::channel(false);
-    tokio::spawn(run(Arc::clone(fake), rx, quick()));
+    tokio::spawn(run(Arc::clone(fake), kind, rx, quick()));
     tx
 }
 
@@ -229,7 +243,7 @@ async fn what_cant_be_carried_is_answered_and_never_sent() {
 async fn home_s_refusals_are_said_and_an_unknown_outcome_isnt() {
     let calls = json!([queued(A, 30)]);
     for (home, said) in [
-        (says(404, json!({})), Some(OLDER_HOME.to_string())),
+        (says(404, json!({})), Some(ISSUES.older_home.to_string())),
         (
             says(409, json!({ "error": "that call was served already" })),
             Some("that call was served already".to_string()),
@@ -243,7 +257,7 @@ async fn home_s_refusals_are_said_and_an_unknown_outcome_isnt() {
         ),
         (
             says(200, json!({ "ok": "x".repeat(MOST_BODY) })),
-            Some(TOO_LARGE.to_string()),
+            Some(ISSUES.too_large.to_string()),
         ),
         (Err(Unanswered::MaybeSent("cut off".into())), None),
         (says(200, json!({ "neither": true })), None),
@@ -323,4 +337,65 @@ async fn a_machines_sessions_are_read_again_only_for_one_not_read() {
         Ok(Some("other".into()))
     );
     assert_eq!(*fake.listings.lock().unwrap(), 2);
+}
+
+/// A machine's session's memory call: a memory call as the machine queued
+/// it, with `secs` left.
+fn remembered(id: &str, secs: u64) -> Value {
+    json!({
+        "id": id, "tool": "recall", "project": "/home/me/acme-web",
+        "session": "a name it chose", "sessionId": SESSION,
+        "input": { "query": "cookies" },
+        "machine": "somewhere-else",
+        "leftMs": secs * 1000,
+    })
+}
+
+/// A machine's memory call goes home by memory's own routes, as its
+/// machine's and its session's, with its tool and project; one without
+/// its project is never sent; an older home says it needs an update.
+#[tokio::test]
+async fn a_memory_call_is_carried_home_by_its_own_routes() {
+    let mut no_project = remembered(B, 30);
+    no_project.as_object_mut().unwrap().remove("project");
+    let (fake, mut rx) = Fake::with(
+        vec![says(200, json!([remembered(A, 30), no_project]))],
+        vec![says(200, json!({ "ok": { "found": 0 } }))],
+    );
+    let stop = running_as(&fake, &MEMORY);
+    let mut said = [next(&mut rx).await, next(&mut rx).await];
+    said.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!((said[0].0.as_str(), said[0].1.as_str()), ("devbox", A));
+    assert_eq!(said[0].2, json!({ "ok": { "found": 0 } }));
+    assert_eq!(said[1].1, B);
+    assert!(
+        said[1].2["error"]
+            .as_str()
+            .unwrap()
+            .contains("couldn't read")
+    );
+    assert_eq!(
+        fake.served(),
+        vec![json!({
+            "id": A, "machine": "devbox", "tool": "recall", "project": "/home/me/acme-web",
+            "session": "VEL-15 fix", "sessionId": SESSION, "input": { "query": "cookies" },
+        })]
+    );
+    let routes = fake.routes();
+    assert!(
+        routes
+            .iter()
+            .all(|r| [MEMORY.take, MEMORY.served].contains(r)),
+        "{routes:?}"
+    );
+    stop.send(true).unwrap();
+
+    let (fake, mut rx) = Fake::with(
+        vec![says(200, json!([remembered(A, 30)]))],
+        vec![says(404, json!({}))],
+    );
+    let stop = running_as(&fake, &MEMORY);
+    let (_, _, body) = next(&mut rx).await;
+    assert_eq!(body, json!({ "error": MEMORY.older_home }));
+    stop.send(true).unwrap();
 }

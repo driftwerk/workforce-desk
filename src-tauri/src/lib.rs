@@ -1327,8 +1327,9 @@ pub fn run() {
             // A local boss's calls on its group's machine sessions, carried
             // to each machine while Desk is open.
             app.manage(crew_relay::start(app.handle().clone()));
-            // The machines' sessions' Linear and Jira calls, carried to this
-            // computer's hub, which holds the boards' links.
+            // The machines' sessions' Linear and Jira calls and Desk memory
+            // calls, carried to this computer's hub, which holds the boards'
+            // links and the sidebar's groups.
             app.manage(issues_relay::start(app.handle().clone()));
             app.manage(App {
                 paths,

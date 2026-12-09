@@ -1,15 +1,22 @@
-//! The machines' sessions' Linear and Jira, carried home: a session on one
-//! of the person's machines reaches its issues through the boards linked
-//! on this computer, whose hub alone holds the links' keys and tokens. A
-//! machine's hub can't reach this computer's, so Desk's native side, which
-//! holds each machine's forward, carries its calls.
+//! The machines' sessions' calls carried home, of two [`Kind`]s:
+//!
+//! - **Linear and Jira** ([`ISSUES`]): a session on one of the person's
+//!   machines reaches its issues through the boards linked on this
+//!   computer, whose hub alone holds the links' keys and tokens.
+//! - **Desk's memory** ([`MEMORY`]): its `recall`, `recall_read` and
+//!   `brief`, answered by this computer's hub, which keeps the sidebar's
+//!   groups that bound what a session reads.
+//!
+//! A machine's hub can't reach this computer's, so Desk's native side,
+//! which holds each machine's forward, carries its calls.
 //!
 //! While Desk is open it long-polls each machine it reaches for its
-//! sessions' calls (`GET /api/desk/issues/relay` there, with its admin
-//! token). Each is handed to this computer's hub (`POST
+//! sessions' calls of each kind (`GET /api/desk/issues/relay` there, with
+//! its admin token). Each is handed to this computer's hub (`POST
 //! /api/desk/issues/served`, the hub's own token), which checks it again
 //! as the session asked it and runs it, and its answer is posted back for
-//! that call alone (`POST /api/desk/issues/relay/{id}` on the machine).
+//! that call alone (`POST /api/desk/issues/relay/{id}` on the machine);
+//! memory's are `/api/desk/memory/…` alike.
 //!
 //! - **Nothing is judged here**: the call's body is built again from its
 //!   own fields and the machine's id as Desk knows it, never as the
@@ -51,10 +58,44 @@ use crate::crew_relay::{
     uuid_ok,
 };
 
-/// A machine's queued calls.
-pub const TAKE: &str = "/api/desk/issues/relay";
-/// This computer's hub's route that runs one.
-pub const SERVED: &str = "/api/desk/issues/served";
+/// What is carried, and how a session hears of it.
+#[derive(Debug)]
+pub struct Kind {
+    /// A machine's queued calls.
+    pub take: &'static str,
+    /// This computer's hub's route that runs one.
+    pub served: &'static str,
+    /// The call's own fields carried as they are, besides its id, session
+    /// and input: each must be there.
+    pub fields: &'static [&'static str],
+    /// What a session on a machine is given, as it hears it.
+    pub gives: &'static str,
+    /// What a session hears when this computer's hub doesn't run these
+    /// calls yet.
+    pub older_home: &'static str,
+    /// What a session hears when its answer can't be carried.
+    pub too_large: &'static str,
+}
+
+/// The machines' sessions' Linear and Jira calls.
+pub const ISSUES: Kind = Kind {
+    take: "/api/desk/issues/relay",
+    served: "/api/desk/issues/served",
+    fields: &["system"],
+    gives: "Linear or Jira",
+    older_home: "Desk on the person's Mac needs an update to give machines' sessions Linear and Jira.",
+    too_large: "That answer is too large to carry; ask for fewer or one issue.",
+};
+
+/// The machines' sessions' Desk memory calls.
+pub const MEMORY: Kind = Kind {
+    take: "/api/desk/memory/relay",
+    served: "/api/desk/memory/served",
+    fields: &["tool", "project"],
+    gives: "Desk's memory",
+    older_home: "Desk on the person's Mac needs an update to give machines' sessions its memory.",
+    too_large: "That answer is too large to carry; ask for fewer hits.",
+};
 /// The largest poll read: a machine hands out at most 8 calls at a time.
 const MOST_POLL: usize = 8 * MOST_BODY + 64 * 1024;
 /// How often the machines Desk reaches are looked at again.
@@ -67,12 +108,6 @@ const OLDER_AGAIN: Duration = Duration::from_secs(60);
 const SESSIONS: &str = "/api/desk/sessions";
 /// How long a machine's sessions as read are taken as its sessions now.
 const LISTED_FOR: Duration = Duration::from_secs(5);
-/// What a session hears when its answer can't be carried.
-const TOO_LARGE: &str = "That answer is too large to carry; ask for fewer or one issue.";
-/// What a session hears when this computer's hub doesn't run machines'
-/// calls yet.
-const OLDER_HOME: &str =
-    "Desk on the person's Mac needs an update to give machines' sessions Linear and Jira.";
 
 /// The hubs the courier carries between.
 pub trait Ends: Send + Sync + 'static {
@@ -84,13 +119,22 @@ pub trait Ends: Send + Sync + 'static {
         &self,
         machine: &MachineId,
     ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
-    /// `machine`'s queued calls: its long poll.
-    fn take(&self, machine: &MachineId) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
-    /// Call `body` handed to this computer's hub.
-    fn serve(&self, body: Vec<u8>) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
-    /// Answer `body` posted to `machine` for call `id`.
+    /// `machine`'s queued calls of `kind`: its long poll.
+    fn take(
+        &self,
+        kind: &'static Kind,
+        machine: &MachineId,
+    ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
+    /// Call `body` of `kind` handed to this computer's hub.
+    fn serve(
+        &self,
+        kind: &'static Kind,
+        body: Vec<u8>,
+    ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
+    /// Answer `body` posted to `machine` for call `id` of `kind`.
     fn answer(
         &self,
+        kind: &'static Kind,
         machine: &MachineId,
         id: &str,
         body: Vec<u8>,
@@ -102,26 +146,32 @@ pub trait Ends: Send + Sync + 'static {
 #[serde(rename_all = "camelCase")]
 struct Call {
     id: String,
-    system: Value,
     session_id: String,
     #[serde(default)]
     input: Value,
     #[serde(default)]
     left_ms: Option<Value>,
+    /// Its kind's own fields ([`Kind::fields`]), and whatever else it said.
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
 }
 
 impl Call {
     /// What this computer's hub takes: the call's own fields, the machine
-    /// as Desk names it, and its session as Desk lists it, `named`.
-    fn served(&self, machine: &MachineId, named: &str) -> Value {
-        json!({
+    /// as Desk names it, and its session as Desk lists it, `named`; none
+    /// when it lacks one of its kind's fields.
+    fn served(&self, kind: &Kind, machine: &MachineId, named: &str) -> Option<Value> {
+        let mut out = json!({
             "id": self.id,
             "machine": machine.as_str(),
-            "system": self.system,
             "session": named,
             "sessionId": self.session_id,
             "input": self.input,
-        })
+        });
+        for field in kind.fields {
+            out[*field] = self.rest.get(*field).filter(|v| !v.is_null())?.clone();
+        }
+        Some(out)
     }
 }
 
@@ -196,7 +246,7 @@ fn error(why: impl Into<String>) -> Option<Value> {
 
 /// This computer's hub's answer, as posted back: `ok` or `error` alone;
 /// `None` when it may have been done and no answer can be said.
-fn reply_of(r: Result<Answer, Unanswered>) -> Option<Value> {
+fn reply_of(kind: &Kind, r: Result<Answer, Unanswered>) -> Option<Value> {
     match r {
         Ok(a) if a.status == 200 => {
             let v: Value = serde_json::from_str(&a.body).ok()?;
@@ -206,7 +256,7 @@ fn reply_of(r: Result<Answer, Unanswered>) -> Option<Value> {
                 _ => None,
             }
         }
-        Ok(a) if matches!(a.status, 404 | 405) => error(OLDER_HOME),
+        Ok(a) if matches!(a.status, 404 | 405) => error(kind.older_home),
         // Turned away before anything ran.
         Ok(a) if a.status == 429 => {
             error(error_of(&a).unwrap_or_else(|| {
@@ -219,8 +269,25 @@ fn reply_of(r: Result<Answer, Unanswered>) -> Option<Value> {
         ),
         Ok(_) | Err(Unanswered::MaybeSent(_)) => None,
         Err(Unanswered::NotSent(why)) => {
-            tracing::debug!(why = %why, "a machine's issue call reached nothing here");
+            tracing::debug!(why = %why, served = kind.served, "a machine's call reached nothing here");
             error("Desk on the person's Mac couldn't take it just now; try again.")
+        }
+    }
+}
+
+/// How many calls are carried at once: each machine's in its lane, and
+/// [`MOST_IN_FLIGHT`] in all.
+#[derive(Clone)]
+struct Bounds {
+    lanes: Arc<Lanes>,
+    in_flight: Arc<Semaphore>,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            lanes: Arc::new(Lanes::default()),
+            in_flight: Arc::new(Semaphore::new(MOST_IN_FLIGHT)),
         }
     }
 }
@@ -229,11 +296,11 @@ fn reply_of(r: Result<Answer, Unanswered>) -> Option<Value> {
 /// to post back, if anything.
 async fn carry<E: Ends>(
     ends: &E,
+    kind: &'static Kind,
     call: &Call,
     machine: &MachineId,
     timing: Timing,
-    lanes: &Lanes,
-    in_flight: &Arc<Semaphore>,
+    bounds: &Bounds,
     listed: &Listed,
 ) -> Option<Value> {
     let Some(time) = carry_time(&call.id, call.left_ms.as_ref(), timing.carry_for) else {
@@ -247,34 +314,39 @@ async fn carry<E: Ends>(
         Ok(Some(name)) => name,
         Ok(None) => {
             return error(format!(
-                "Desk doesn't list that session on {} now, so it isn't given Linear or Jira.",
-                machine.as_str()
+                "Desk doesn't list that session on {} now, so it isn't given {}.",
+                machine.as_str(),
+                kind.gives
             ));
         }
         Err(()) => return error("Desk couldn't read this machine's sessions just now; try again."),
     };
-    let Ok(body) = serde_json::to_vec(&call.served(machine, &name)) else {
+    let Some(Ok(body)) = call
+        .served(kind, machine, &name)
+        .map(|v| serde_json::to_vec(&v))
+    else {
         return error("Desk couldn't read that call.");
     };
     if body.len() > MOST_BODY {
         return error("That call is too large to carry; send less in it.");
     }
     let busy = || error("Desk is carrying too many calls just now; try again in a moment.");
-    let Ok(Ok(_turn)) = tokio::time::timeout_at(until, lanes.of(machine).acquire_owned()).await
+    let Ok(Ok(_turn)) =
+        tokio::time::timeout_at(until, bounds.lanes.of(machine).acquire_owned()).await
     else {
         return busy();
     };
     let Ok(Ok(_carrying)) =
-        tokio::time::timeout_at(until, Arc::clone(in_flight).acquire_owned()).await
+        tokio::time::timeout_at(until, Arc::clone(&bounds.in_flight).acquire_owned()).await
     else {
         return busy();
     };
-    let reply = tokio::time::timeout_at(until, ends.serve(body))
+    let reply = tokio::time::timeout_at(until, ends.serve(kind, body))
         .await
         .ok()?;
-    reply_of(reply).map(|a| match a.to_string().len() <= MOST_BODY {
+    reply_of(kind, reply).map(|a| match a.to_string().len() <= MOST_BODY {
         true => a,
-        false => json!({ "error": TOO_LARGE }),
+        false => json!({ "error": kind.too_large }),
     })
 }
 
@@ -301,11 +373,11 @@ fn calls(answer: &Answer) -> Result<Vec<Result<Call, String>>, u16> {
 /// `machine`'s calls carried until it goes or Desk quits.
 async fn poll<E: Ends>(
     ends: Arc<E>,
+    kind: &'static Kind,
     machine: MachineId,
     mut stop: watch::Receiver<bool>,
     timing: Timing,
-    lanes: Arc<Lanes>,
-    in_flight: Arc<Semaphore>,
+    bounds: Bounds,
 ) {
     let mut backoff = timing.backoff;
     let names = Arc::new(Listed::default());
@@ -313,31 +385,31 @@ async fn poll<E: Ends>(
         let polled = Instant::now();
         let taken = tokio::select! {
             _ = stop.changed() => return,
-            t = ends.take(&machine) => t,
+            t = ends.take(kind, &machine) => t,
         };
         let pause = match taken.as_ref().map_err(|_| 0).and_then(calls) {
             Ok(listed) => {
                 backoff = timing.backoff;
                 for call in listed {
                     let (ends, machine) = (Arc::clone(&ends), machine.clone());
-                    let (lanes, in_flight) = (Arc::clone(&lanes), Arc::clone(&in_flight));
+                    let bounds = bounds.clone();
                     let names = Arc::clone(&names);
                     tokio::spawn(async move {
                         let (id, answer) = match call {
                             Ok(c) => {
-                                let a =
-                                    carry(&*ends, &c, &machine, timing, &lanes, &in_flight, &names)
-                                        .await;
+                                let a = carry(&*ends, kind, &c, &machine, timing, &bounds, &names)
+                                    .await;
                                 (c.id, a)
                             }
                             Err(id) => (id, error("Desk couldn't read that call.")),
                         };
                         match answer {
                             Some(a) => {
-                                post_with(|b| ends.answer(&machine, &id, b), &id, &a, timing).await
+                                post_with(|b| ends.answer(kind, &machine, &id, b), &id, &a, timing)
+                                    .await
                             }
                             None => tracing::warn!(id = %id, machine = %machine.as_str(),
-                                "a machine's issue call's outcome isn't known"),
+                                served = kind.served, "a machine's call's outcome isn't known"),
                         }
                     });
                 }
@@ -360,11 +432,15 @@ async fn poll<E: Ends>(
     }
 }
 
-/// Carries the machines' calls until `stop` says Desk is quitting: a poll
-/// for each machine Desk reaches, ended once it doesn't.
-pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing: Timing) {
-    let in_flight = Arc::new(Semaphore::new(MOST_IN_FLIGHT));
-    let lanes = Arc::new(Lanes::default());
+/// Carries the machines' calls of `kind` until `stop` says Desk is
+/// quitting: a poll for each machine Desk reaches, ended once it doesn't.
+pub async fn run<E: Ends>(
+    ends: Arc<E>,
+    kind: &'static Kind,
+    mut stop: watch::Receiver<bool>,
+    timing: Timing,
+) {
+    let bounds = Bounds::default();
     type Polling = (String, watch::Sender<bool>, tokio::task::JoinHandle<()>);
     let mut polls: HashMap<MachineId, Polling> = HashMap::new();
     loop {
@@ -378,11 +454,11 @@ pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing:
                 let (tx, rx) = watch::channel(false);
                 let task = tokio::spawn(poll(
                     Arc::clone(&ends),
+                    kind,
                     machine,
                     rx,
                     timing,
-                    Arc::clone(&lanes),
-                    Arc::clone(&in_flight),
+                    bounds.clone(),
                 ));
                 (now, tx, task)
             });
@@ -406,11 +482,14 @@ impl Stop {
     }
 }
 
-/// Starts the courier for Desk's own hubs: its machines', and this
-/// computer's.
+/// Starts the courier for Desk's own hubs, its machines' and this
+/// computer's: their Linear and Jira calls, and their memory calls.
 pub fn start(app: tauri::AppHandle) -> Stop {
     let (tx, rx) = watch::channel(false);
-    tauri::async_runtime::spawn(run(Arc::new(Desk(app)), rx, Timing::default()));
+    let ends = Arc::new(Desk(app));
+    for kind in [&ISSUES, &MEMORY] {
+        tauri::async_runtime::spawn(run(Arc::clone(&ends), kind, rx.clone(), Timing::default()));
+    }
     Stop(tx)
 }
 
@@ -455,27 +534,36 @@ impl Ends for Desk {
         }
     }
 
-    fn take(&self, machine: &MachineId) -> impl Future<Output = Result<Answer, Unanswered>> + Send {
+    fn take(
+        &self,
+        kind: &'static Kind,
+        machine: &MachineId,
+    ) -> impl Future<Output = Result<Answer, Unanswered>> + Send {
         let broker = self.machine_broker(machine);
-        async move { broker?.relay_machine("GET", TAKE, None, MOST_POLL).await }
+        async move {
+            broker?
+                .relay_machine("GET", kind.take, None, MOST_POLL)
+                .await
+        }
     }
 
-    async fn serve(&self, body: Vec<u8>) -> Result<Answer, Unanswered> {
+    async fn serve(&self, kind: &'static Kind, body: Vec<u8>) -> Result<Answer, Unanswered> {
         use tauri::Manager;
         let broker = self.0.state::<crate::broker::Broker>();
         broker
-            .relay_local("POST", SERVED, Some(body), MOST_BODY)
+            .relay_local("POST", kind.served, Some(body), MOST_BODY)
             .await
     }
 
     fn answer(
         &self,
+        kind: &'static Kind,
         machine: &MachineId,
         id: &str,
         body: Vec<u8>,
     ) -> impl Future<Output = Result<Answer, Unanswered>> + Send {
         let broker = self.machine_broker(machine);
-        let path = format!("{TAKE}/{id}");
+        let path = format!("{}/{id}", kind.take);
         async move {
             broker?
                 .relay_machine("POST", &path, Some(body), 64 * 1024)
