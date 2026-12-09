@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { OnlyMyVoiceStatus, VoiceStatus } from "./api";
+import type { OnlyMyVoiceStatus, VoiceStatus, Who } from "./api";
 
 interface VoiceStore {
   status: VoiceStatus;
@@ -19,6 +19,8 @@ interface VoiceStore {
   notice: string | null;
   /** Whether Only my voice applies on the microphone in use. */
   onlyMyVoice: OnlyMyVoiceStatus;
+  /** Who Only my voice last heard worth showing, a new object each time. */
+  heard: { who: Who } | null;
 }
 
 export const useVoiceStore = create<VoiceStore>(() => ({
@@ -32,4 +34,5 @@ export const useVoiceStore = create<VoiceStore>(() => ({
   error: null,
   notice: null,
   onlyMyVoice: { state: "off" },
+  heard: null,
 }));

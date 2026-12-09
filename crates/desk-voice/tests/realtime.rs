@@ -145,9 +145,13 @@ struct Recorded {
     states: Mutex<Vec<VoiceState>>,
     said: Mutex<Vec<Utterance>>,
     errors: Mutex<Vec<String>>,
+    heard: Mutex<Vec<desk_voice::Who>>,
 }
 
 impl VoiceEvents for Recorded {
+    fn heard(&self, who: desk_voice::Who) {
+        self.heard.lock().unwrap().push(who);
+    }
     fn state(&self, state: &VoiceState) {
         self.states.lock().unwrap().push(state.clone());
     }
@@ -454,6 +458,10 @@ fn a_name_opens_a_session_only_when_the_person_said_it() {
     someone.speak(&said);
     assert_eq!(someone.hub.grants.load(Ordering::SeqCst), 0);
     assert!(!asked.lock().unwrap().is_empty(), "the name was judged");
+    assert_eq!(
+        *someone.events.heard.lock().unwrap(),
+        [desk_voice::Who::Someone]
+    );
 
     let asked = Arc::new(Mutex::new(Vec::new()));
     let person = Rig::judged(
@@ -462,6 +470,7 @@ fn a_name_opens_a_session_only_when_the_person_said_it() {
         Some(Box::new(Verdict { you: true, asked })),
     );
     person.speak(&said);
+    assert_eq!(*person.events.heard.lock().unwrap(), [desk_voice::Who::You]);
     wait_for("the setup message", || {
         !person
             .provider

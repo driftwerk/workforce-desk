@@ -207,6 +207,23 @@ it("says when too few short commands were heard to be sure of them", async () =>
   expect(screen.getByText(/too few commands under a second/)).toBeTruthy();
 });
 
+it("says what would help when a test failed, and turns on Push to talk only from there", async () => {
+  await show(
+    print([room(MIC.name, { passed: false, accepted: rate(9, 600, 0.03), roomLevel: -40 })]),
+  );
+  const tips = screen.getByRole("list", { name: "What would help" });
+  expect(tips.textContent).toContain("Push to talk avoids that");
+  expect(tips.textContent).toContain("built-in microphone in a loud room");
+  fireEvent.click(screen.getByRole("button", { name: "Turn on Push to talk only" }));
+  expect(useSettings.getState().audio.pushToTalkOnly).toBe(true);
+  expect(screen.queryByRole("button", { name: "Turn on Push to talk only" })).toBeNull();
+});
+
+it("offers nothing to fix when the room passed", async () => {
+  await show(print([room(MIC.name)]));
+  expect(screen.queryByRole("list", { name: "What would help" })).toBeNull();
+});
+
 it("says Only my voice is paused when it is on for a microphone that hasn't passed", async () => {
   useSettings.setState({ audio: { ...DEFAULT_AUDIO, onlyMyVoice: true } });
   await show(print([room(HEADSET.name)]));

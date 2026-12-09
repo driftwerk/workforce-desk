@@ -4,6 +4,9 @@ import { shortcutLabel } from "../shortcuts/keys";
 import { useShortcuts } from "../shortcuts/manager";
 import { Mark } from "../ui/Mark";
 import { pausedLine, stopSpeaking } from "./api";
+import { HeardChip } from "./HeardChip";
+import { suggest } from "./suggest";
+import { useAudioDevices } from "../settings/Audio";
 import { owner, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { retryVoice } from "./useVoice";
@@ -34,7 +37,14 @@ export function VoicePill() {
   const holderName = useAgentName(holder?.agent ?? null);
   const mic = holder && holderName ? { name: holderName, byName: on, talk: holder.mode === "talk" } : null;
   const view = pillView(status, thinking, heardBy, transcript, { label: shortcutLabel(holdKeys), available: !holdTaken }, mic);
-  const hint = status.state === "listening" && !mic ? (notice ?? pausedLine(onlyMyVoice)) : null;
+  const pushOnly = useSettings((s) => s.audio.pushToTalkOnly);
+  const devices = useAudioDevices(onlyMyVoice.state === "paused" ? "once" : "off");
+  const paused = pausedLine(onlyMyVoice);
+  const tip =
+    onlyMyVoice.state === "paused" && onlyMyVoice.tried
+      ? suggest(onlyMyVoice.tried, onlyMyVoice.device, devices.inputs, pushOnly)[0]?.text
+      : undefined;
+  const hint = status.state === "listening" && !mic ? (notice ?? (paused && tip ? `${paused} ${tip}` : paused)) : null;
   const current = view.step ? STEPS.findIndex((s) => s.step === view.step) : -1;
   const ring = { "--voice-progress": view.progress ?? 0 } as CSSProperties;
 
@@ -52,6 +62,7 @@ export function VoicePill() {
           <span className="voice-title">{view.title}</span>
           <span className={error && !micProblem ? "voice-detail voice-error" : "voice-detail"}>{micProblem ? view.detail : (error ?? hint ?? view.detail)}</span>
         </span>
+        <HeardChip />
         {status.state === "speaking" && !mic?.talk && (
           <button type="button" className="voice-btn" onClick={() => void stopSpeaking()} aria-label="Stop speaking">
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">

@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) 
 afterEach(() => {
   cleanup();
   useMic.setState(QUIET);
-  useVoiceStore.setState({ notice: null, onlyMyVoice: { state: "off" } });
+  useVoiceStore.setState({ notice: null, onlyMyVoice: { state: "off" }, heard: null });
 });
 
 describe("VoicePill", () => {
@@ -72,11 +72,47 @@ describe("VoicePill", () => {
         transcript: "",
         error: null,
         notice: null,
-        onlyMyVoice: { state: "paused", device: "Jabra Evolve2", why: "not-tested" },
+        onlyMyVoice: { state: "paused", device: "Jabra Evolve2", why: "not-tested", tried: null },
       }),
     );
     render(<VoicePill />);
     expect(screen.getByText("Only my voice is paused: test your room with Jabra Evolve2.").className).toBe("voice-detail");
+  });
+
+  it("adds what would help when the microphone's test failed", () => {
+    const rate = (errors: number, trials: number) => ({ errors, trials, upper: 0.05 });
+    const tried = {
+      passed: false,
+      missed: rate(0, 142),
+      accepted: rate(9, 600),
+      missedShort: rate(0, 20),
+      acceptedShort: rate(0, 150),
+      roomVoices: 18,
+      referenceVoices: 592,
+      overlap: null,
+      roomLevel: -60,
+      speechAboveRoom: 20,
+    };
+    act(() =>
+      useVoiceStore.setState({
+        status: { state: "listening", conversation: null },
+        thinking: false,
+        heardBy: null,
+        transcript: "",
+        error: null,
+        notice: null,
+        onlyMyVoice: { state: "paused", device: "Jabra Evolve2", why: "not-tested", tried },
+      }),
+    );
+    render(<VoicePill />);
+    expect(screen.getByText(/^Only my voice is paused: test your room with Jabra Evolve2\. Desk answered other people\. Push to talk avoids that/)).toBeTruthy();
+  });
+
+  it("shows who Only my voice just heard", () => {
+    act(() => useVoiceStore.setState({ status: { state: "listening", conversation: null }, heard: { who: "you" } }));
+    render(<VoicePill />);
+    expect(screen.getAllByText("Heard you").length).toBeGreaterThan(0);
+    act(() => useVoiceStore.setState({ heard: null }));
   });
 
   it("shows the configured hold-to-talk keys, and says when another app has them", () => {

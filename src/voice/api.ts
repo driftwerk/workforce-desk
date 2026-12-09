@@ -128,6 +128,12 @@ export const onVoiceError = (
   f: (message: string) => void,
 ): Promise<() => void> => listen<string>("voice-error", (e) => f(e.payload));
 
+/** Who Only my voice just heard (`voice-heard`). */
+export type Who = "you" | "someone";
+
+export const onVoiceHeard = (f: (who: Who) => void): Promise<() => void> =>
+  listen<Who>("voice-heard", (e) => f(e.payload));
+
 /** Something heard that nothing was done with, and why (`voice-notice`). */
 export const onVoiceNotice = (
   f: (message: string) => void,
@@ -334,6 +340,8 @@ export type OnlyMyVoiceStatus =
       state: "paused";
       device: string | null;
       why: "no-voiceprint" | "not-tested";
+      /** What Test my room made of this microphone, if it failed there. */
+      tried: RoomVerdict | null;
     };
 
 export const onlyMyVoiceStatus = (): Promise<OnlyMyVoiceStatus> =>
