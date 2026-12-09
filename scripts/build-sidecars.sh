@@ -40,6 +40,12 @@
 #                   theseus-rs' build, which needs glibc 2.36: the backend
 #                   for machines and WSL. It replaces the download
 #                   postgresql_embedded keeps in ~/.theseus/postgresql.
+#   HUB_PREBUILT_DIR  the hub CI's builds of hub.ref, one folder per target
+#                   (scripts/hub-bin.sh fetch): used in place of building the
+#                   hub when its recipe is this checkout's
+#   VELLEV_BIN_CACHE  a folder that keeps vellev as built, per target, for
+#                   the next build at the same vellev.ref (the caller keys
+#                   it by whatever else shapes the build)
 #   TARGETS         targets (default "aarch64-apple-darwin x86_64-apple-darwin" on
 #                   macOS, this machine's elsewhere); one target skips the
 #                   universal binary
@@ -183,9 +189,17 @@ for t in $targets; do
     say "desk-hubd for $t embeds $(basename "$POSTGRES_ARCHIVE")"
   fi
   rm -f "$messages"
-  say "hub $ref for $t"
-  CARGO_TARGET_DIR="$hub_target" cargo build --release --locked -p workforce-cli --bin workforce \
-    --target "$t" --manifest-path "$hub/Cargo.toml"
+  # The hub CI's build of hub.ref when one was fetched (hub-bin.sh fetch)
+  # and its recipe is this checkout's; else built here, the same way.
+  if [ -n "${HUB_PREBUILT_DIR:-}" ] && "$root/scripts/hub-bin.sh" check "$t" "$HUB_PREBUILT_DIR/$t" "$ref"; then
+    say "hub $ref for $t: the hub CI's build, checked"
+    hub_bin="$HUB_PREBUILT_DIR/$t/workforce"
+  else
+    [ -z "${HUB_PREBUILT_DIR:-}" ] || say "no usable hub build in $HUB_PREBUILT_DIR/$t: building it"
+    say "hub $ref for $t"
+    HUB_TARGET_DIR="$hub_target" "$root/scripts/hub-bin.sh" build "$t" "$hub" "$hub_target/desk-bin/$t"
+    hub_bin="$hub_target/desk-bin/$t/workforce"
+  fi
   # From its own folder, so its rust-toolchain.toml is the toolchain.
   [ "$t" = x86_64-apple-darwin ] || (
     say "vellev $vellev_ref for $t"
@@ -200,7 +214,21 @@ for t in $targets; do
       # tauri.linux.conf.json). Single quotes: $ORIGIN is the loader's.
       export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,"'$ORIGIN:$ORIGIN/../lib/Desk'
     fi
-    CARGO_TARGET_DIR="$vellev_target" cargo build --release --locked -p vellev --target "$t"
+    # vellev.ref moves rarely: a release keeps the program it built in
+    # VELLEV_BIN_CACHE, keyed by everything that shapes it (release.yml).
+    kept=${VELLEV_BIN_CACHE:+$VELLEV_BIN_CACHE/vellev-$t}
+    if [ -n "$kept" ] && [ -f "$kept" ] && [ -f "$kept.ref" ] && [ "$(cat "$kept.ref")" = "$vellev_ref" ]; then
+      say "vellev $vellev_ref for $t: built before, from $VELLEV_BIN_CACHE"
+      mkdir -p "$vellev_target/$t/release"
+      cp "$kept" "$vellev_target/$t/release/vellev"
+    else
+      CARGO_TARGET_DIR="$vellev_target" cargo build --release --locked -p vellev --target "$t"
+      if [ -n "$kept" ]; then
+        mkdir -p "$VELLEV_BIN_CACHE"
+        cp "$vellev_target/$t/release/vellev" "$kept"
+        echo "$vellev_ref" > "$kept.ref"
+      fi
+    fi
   )
   for pair in "desk-hubd:$desk_target:${names[0]}" "workforce:$hub_target:${names[1]}" \
     "vellev:$vellev_target:${names[2]}"; do
@@ -215,7 +243,11 @@ for t in $targets; do
       "$root/scripts/intel-memory.sh" check "$out"
       continue
     fi
-    cp "$dir/$t/release/$name" "$out"
+    if [ "$name" = workforce ]; then
+      cp "$hub_bin" "$out"
+    else
+      cp "$dir/$t/release/$name" "$out"
+    fi
     strip "$out"
   done
   if [ "${ORT_SHARED:-}" = 1 ]; then
