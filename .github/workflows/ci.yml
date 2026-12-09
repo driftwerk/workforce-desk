@@ -14,9 +14,11 @@ on:
 
 permissions: {}
 
+# A pull request's runs replace each other; main's each finish, since a
+# nightly may be waiting on that commit's (release.yml's ci_gate).
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   secrets:

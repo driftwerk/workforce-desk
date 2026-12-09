@@ -262,7 +262,13 @@ def plan():
 
     hold(repo)
 
-    releases = gh_api(f"repos/{repo}/releases?per_page=100") or []
+    # Every page: nightlies come many a day, and the latest stable may be past the first.
+    releases = []
+    for page in range(1, 21):
+        found = gh_api(f"repos/{repo}/releases?per_page=100&page={page}") or []
+        releases += found
+        if len(found) < 100:
+            break
     latest = latest_stable_release(releases)
     stable_v = nightly.stable_version(latest["tag_name"])
     stable = dotted(stable_v)

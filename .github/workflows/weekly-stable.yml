@@ -89,6 +89,8 @@ jobs:
     if: needs.plan.outputs.build == 'true'
     permissions:
       contents: write
+      # release.yml's ci-gate job asks for it (skipped here: no ci_gate).
+      actions: read
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.plan.outputs.version }}

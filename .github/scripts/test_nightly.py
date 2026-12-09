@@ -287,5 +287,41 @@ class Main(unittest.TestCase):
         self.assertEqual(self.bump([(None, "ci failed")]), (None, "ci failed"))
 
 
+def running():
+    return {"status": "in_progress", "conclusion": None, "html_url": "https://ci/running"}
+
+
+class GateInRelease(unittest.TestCase):
+    """A merge is built at once; release.yml publishes it only once Desk's CI passed there."""
+
+    def pick(self, run, settled=(B, "caveat")):
+        def fake(*args, check=True):
+            return C if args[0] == "rev-parse" else ""
+
+        with mock.patch.object(nightly, "git", fake), \
+             mock.patch.object(nightly, "ci_now", lambda repo, sha: run), \
+             mock.patch.object(nightly, "settle", lambda repo, branch, last: settled):
+            return nightly.pick_tip("o/r", "main", None)
+
+    def test_a_tip_whose_ci_runs_is_built_and_gated(self):
+        self.assertEqual(self.pick(running()), (C, "", True))
+
+    def test_a_tip_whose_ci_hasnt_started_is_built_and_gated(self):
+        self.assertEqual(self.pick(None), (C, "", True))
+
+    def test_a_green_tip_needs_no_gate(self):
+        self.assertEqual(self.pick(ci("success")), (C, "", False))
+
+    def test_a_red_tip_is_never_built_the_newest_green_is(self):
+        self.assertEqual(self.pick(ci("failure")), (B, "caveat", False))
+
+    def test_a_dry_run_on_a_red_commit_is_a_skip(self):
+        with mock.patch.object(nightly, "ci_now", lambda repo, sha: ci("failure")):
+            with self.assertRaises(nightly.Skip):
+                nightly.gate_later("o/r", C)
+        with mock.patch.object(nightly, "ci_now", lambda repo, sha: running()):
+            self.assertTrue(nightly.gate_later("o/r", C))
+
+
 if __name__ == "__main__":
     unittest.main()
