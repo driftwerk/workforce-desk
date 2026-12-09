@@ -22,9 +22,10 @@
 #       DIR/workforce is a build of HUB_SHA for TARGET by this checkout's
 #       recipe (DIR/manifest), and its checksum agrees; fails saying why.
 #   scripts/hub-bin.sh fetch TARGET HUB_SHA DIR
-#       the hub CI's build of HUB_SHA for TARGET, into DIR, checked: its
-#       provenance (built by desk-bins.yml in driftwerk/workforce) and then
-#       `check`. Waits for a build of that commit still running (up to
+#       the hub CI's build of HUB_SHA for TARGET, into DIR/TARGET, checked:
+#       its provenance (built by desk-bins.yml in driftwerk/workforce), its
+#       commit and checksum (build-sidecars.sh checks its recipe where it
+#       builds, with `check`). Waits for a build of that commit still running (up to
 #       HUB_BIN_WAIT_MINUTES, default 75). Needs gh and GH_TOKEN. Fails,
 #       saying why, when there is none; the caller builds from source.
 set -euo pipefail
@@ -125,6 +126,7 @@ fetch() {
     say "waiting for the hub's build of $want for $t (run $id, $status)"
     sleep 60
   done
+  dest="$dest/$t"
   rm -rf "$dest"
   mkdir -p "$dest"
   gh run download "$id" --repo "$HUB_REPO" --name "desk-bins-$t" --dir "$dest" ||
@@ -132,7 +134,9 @@ fetch() {
   gh attestation verify "$dest/workforce" --repo "$HUB_REPO" \
     --signer-workflow "$HUB_REPO/.github/workflows/$WORKFLOW" >/dev/null ||
     die "$dest/workforce has no provenance from $HUB_REPO's $WORKFLOW"
-  check "$t" "$dest" "$want"
+  [ "$(sed -n 's/^hub //p' "$dest/manifest")" = "$want" ] || die "the build in run $id isn't of $want"
+  [ "$(sed -n 's/^sha256 //p' "$dest/manifest")" = "$(sha256 "$dest/workforce")" ] ||
+    die "the build in run $id doesn't match its manifest's sha256"
   chmod 755 "$dest/workforce"
   say "the hub's build of $want for $t (run $id), checked"
 }
