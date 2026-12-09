@@ -423,6 +423,24 @@ describe("a session's pane", () => {
     await waitFor(() => expect(resume).toHaveBeenCalledWith("closed-1"));
   });
 
+  it("offers Resume and Remove in the options of a pane whose session ended", async () => {
+    const closed = session("closed-2", "ended one", { state: "closed", cliSessionId: "c2" });
+    const closedSessions = vi.fn(async () => [closed]);
+    useDesk.setState({ hub: { closeTerminal, stop, resume, closedSessions } as never });
+    layOut(MAIN_GRID, "halves");
+    deliver(MAIN_GRID, sess("closed-2"));
+    canvas();
+    const pane = screen.getByRole("region", { name: "Session" });
+    const options = () => fireEvent.click(within(pane).getByRole("button", { name: "Pane options" }));
+    options();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Resume" }));
+    await waitFor(() => expect(resume).toHaveBeenCalledWith("closed-2"));
+    options();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
+    expect(await screen.findByRole("dialog", { name: /Remove/ })).toBeTruthy();
+    expect(closedSessions).toHaveBeenCalled();
+  });
+
   it("says why a machine's closed session can't be resumed while Desk doesn't reach that machine", async () => {
     useDesk.setState({ hub: { closeTerminal, stop, resume } as never, engines: {} });
     layOut(MAIN_GRID, "halves");
@@ -430,7 +448,7 @@ describe("a session's pane", () => {
     canvas();
     const pane = screen.getByRole("region", { name: "Session" });
     fireEvent.click(within(pane).getByRole("button", { name: "Resume" }));
-    expect(within(pane).getByText("Desk isn’t connected to the machine this session ran on, so it can’t resume it from here.")).toBeTruthy();
+    expect(await within(pane).findByText("Desk isn’t connected to the machine this session ran on, so it can’t resume it from here.")).toBeTruthy();
     expect(resume).not.toHaveBeenCalledWith("gone-1");
   });
 
