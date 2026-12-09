@@ -2,7 +2,7 @@
 """Plans tonight's nightly build of Desk (nightly.yml), or says why there is none.
 
 In order:
-  1. Skips while a stable release (release.yml) is running.
+  1. Skips while a stable release (release.yml, or weekly-stable.yml's) is running.
   2. Reads the last nightly from the nightly feed (latest-nightly.json on the
      `nightly` release): its version, and the Desk commit and hub ref it was built from.
      A scheduled try after tonight's nightly is out skips.
@@ -44,6 +44,7 @@ CI = "ci.yml"
 # The Linux backend's smoke test, which a person's hub.ref pull request runs too.
 BACKEND = "backend.yml"
 RELEASE = "release.yml"
+WEEKLY_STABLE = "weekly-stable.yml"
 BUMP_TRIES = 2
 TIP_TRIES = 4
 CI_WAIT_MINUTES = int(os.environ.get("CI_WAIT_MINUTES", "180"))
@@ -64,7 +65,7 @@ class Skip(Exception):
 
 
 # What a person should look at even when the night goes well: a hub bump
-# whose CI failed. The failure issue (nightly-issue.sh) carries it.
+# whose CI failed. The failure issue (report-issue.sh) carries it.
 ATTENTION = []
 
 
@@ -201,24 +202,25 @@ def feed(releases_repo):
 
 
 def is_dry_run(run):
-    """A Release run that publishes nothing (its title says so: release.yml's run-name)."""
+    """A run that publishes nothing (its title says so: each workflow's run-name)."""
     return "(dry run)" in (run.get("display_title") or "")
 
 
 def no_release_running(repo):
-    """Skip while a Release run that will publish is under way."""
+    """Skip while a stable release that will publish is under way."""
     running = release_running(repo)
     if running:
         raise Skip(f"a release is running: {running}")
 
 
-def release_running(repo):
-    """A Release run under way that will publish, if any: a dry run doesn't count."""
-    for status in ("in_progress", "queued", "waiting", "pending", "requested"):
-        runs = gh_api(f"repos/{repo}/actions/workflows/{RELEASE}/runs?status={status}&per_page=20")
-        for r in (runs or {}).get("workflow_runs") or []:
-            if not is_dry_run(r):
-                return r["html_url"]
+def release_running(repo, workflows=(RELEASE, WEEKLY_STABLE)):
+    """A run of `workflows` under way that will publish, if any: a dry run doesn't count."""
+    for workflow in workflows:
+        for status in ("in_progress", "queued", "waiting", "pending", "requested"):
+            runs = gh_api(f"repos/{repo}/actions/workflows/{workflow}/runs?status={status}&per_page=20")
+            for r in (runs or {}).get("workflow_runs") or []:
+                if not is_dry_run(r):
+                    return r["html_url"]
     return None
 
 

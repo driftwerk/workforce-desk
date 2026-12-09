@@ -118,6 +118,18 @@ class Releases(unittest.TestCase):
         self.assertFalse(nightly.is_dry_run({"display_title": "Release 0.2.11"}))
         self.assertFalse(nightly.is_dry_run({}))
 
+    def test_a_weekly_stable_that_will_publish_holds_the_night_as_a_release_does(self):
+        def runs(title):
+            def api(path, check=True):
+                found = "/weekly-stable.yml/" in path and "status=in_progress" in path
+                return {"workflow_runs": [{"display_title": title, "html_url": "https://weekly"}] if found else []}
+            return api
+
+        with mock.patch.object(nightly, "gh_api", runs("Weekly stable")):
+            self.assertEqual(nightly.release_running("o/r"), "https://weekly")
+        with mock.patch.object(nightly, "gh_api", runs("Weekly stable (dry run)")):
+            self.assertIsNone(nightly.release_running("o/r"))
+
 
 class Skips(unittest.TestCase):
     def test_a_red_or_stuck_night_asks_for_a_person_and_nothing_to_do_doesnt(self):

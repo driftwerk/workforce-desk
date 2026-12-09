@@ -1,15 +1,18 @@
 name: Nightly
+# A dry run says so in its title: the weekly stable passes over one when it
+# looks for a nightly under way.
+run-name: Nightly${{ inputs.dry_run && ' (dry run)' || '' }}
 
 # Each night from 01:30 UTC, a build of Desk's main for the Desks set to
 # Updates: Nightly (Settings → Help); no one on Stable gets it. GitHub starts a
 # scheduled run late or drops it, so the night is tried again at 04:30 and
 # 07:30; a scheduled try skips once tonight's nightly is out. It skips a
 # night when nothing changed since the last nightly (no new commits on main,
-# no newer hub), while a stable release is running, or when Desk's CI hasn't
-# passed at the exact commit it would build. When the hub (driftwerk/workforce
-# main) has a newer commit whose checks passed, it commits that to hub.ref
-# first, once Desk's CI passes with it (again on the new main if main moved
-# meanwhile; never a reason to skip the night). It builds through release.yml,
+# no newer hub), while a stable release (or the weekly stable) is running, or
+# when Desk's CI hasn't passed at the exact commit it would build. When the hub
+# (driftwerk/workforce main) has a newer commit whose checks passed, it
+# commits that to hub.ref first, once Desk's CI passes with it (again on the
+# new main if main moved meanwhile; never a reason to skip the night). It builds through release.yml,
 # with channel nightly: a pre-release v<version> that is never the latest, and
 # latest-nightly.json on the `nightly` release. A failed night opens an
 # issue (label nightly), which the next good night closes. See
@@ -61,7 +64,9 @@ jobs:
           fetch-depth: 0
 
       - name: Check the planner
-        run: python3 .github/scripts/test_nightly.py
+        run: |
+          python3 .github/scripts/test_nightly.py
+          python3 .github/scripts/test_report_issue.py
 
       - name: Plan
         id: plan
@@ -91,6 +96,7 @@ jobs:
       ref: ${{ needs.plan.outputs.ref }}
       dry_run: ${{ inputs.dry_run || false }}
       hub_ref: ${{ needs.plan.outputs.hub_ref }}
+      notes: true
     secrets: inherit
 
   # One issue while a night fails or leaves a hub bump out; closed by the
@@ -112,28 +118,14 @@ jobs:
       - name: Open, comment on or close the issue
         env:
           GH_TOKEN: ${{ github.token }}
+          LABEL: nightly
+          TITLE: Nightly build needs attention
+          ABOUT: The nightly build (nightly.yml)
+          NAME: Nightly
+          FEED: https://github.com/${{ env.RELEASES_REPO }}/releases/download/nightly/latest-nightly.json
           PLAN: ${{ needs.plan.result }}
           BUILD: ${{ needs.build.result }}
           VERSION: ${{ needs.plan.outputs.version }}
           ATTENTION: ${{ needs.plan.outputs.attention }}
           AGAIN: ${{ needs.plan.outputs.again }}
-        run: |
-          if [ "$AGAIN" = true ]; then
-            exit 0
-          fi
-          if [ "$PLAN" != success ] || [ "$BUILD" = failure ] || [ "$BUILD" = cancelled ]; then
-            # Linux or Windows failing leaves the rest published: say which.
-            fed=$(curl -fsSL "https://github.com/$RELEASES_REPO/releases/download/nightly/latest-nightly.json" | jq -r .version) || fed=
-            if [ -n "$VERSION" ] && [ "$fed" = "$VERSION" ]; then
-              platforms=$(curl -fsSL "https://github.com/$RELEASES_REPO/releases/download/nightly/latest-nightly.json" | jq -r '.platforms | keys | join(", ")')
-              what="Nightly $VERSION was published (for $platforms), but a job or a check after it failed: see the run."
-            else
-              what="Nightly ${VERSION:-planning} didn't finish (planning $PLAN, build ${BUILD:-not started}) and wasn't published."
-            fi
-            [ -z "$ATTENTION" ] || what="$what $ATTENTION"
-            .github/scripts/nightly-issue.sh failed "$what"
-          elif [ -n "$ATTENTION" ]; then
-            .github/scripts/nightly-issue.sh attention "$ATTENTION"
-          else
-            .github/scripts/nightly-issue.sh ok
-          fi
+        run: .github/scripts/report-issue.sh
