@@ -157,6 +157,9 @@ pub fn install_dirs(env: &BTreeMap<String, String>) -> Vec<std::path::PathBuf> {
         dirs.push(home.join(".npm-global/bin"));
         dirs.push(home.join(".volta/bin"));
     }
+    if let Some(bin) = nvm_bin(env) {
+        dirs.push(bin);
+    }
     // Only an absolute prefix: a relative one would be looked in wherever
     // Desk happens to run from.
     if let Some(prefix) = env
@@ -170,6 +173,46 @@ pub fn install_dirs(env: &BTreeMap<String, String>) -> Vec<std::path::PathBuf> {
     dirs.push("/opt/homebrew/bin".into());
     dirs.push("/usr/local/bin".into());
     dirs
+}
+
+/// The `bin` folder of nvm's default Node, where `npm install -g` puts
+/// Codex or Claude Code under nvm. nvm loads in `~/.zshrc`, which a login
+/// shell doesn't read, so its folder is never on that PATH. The default is
+/// the newest installed version its `alias/default` names (`24`, `v24.15.0`),
+/// else the newest installed one. Its `node` is in the same folder, so a
+/// launcher's `#!/usr/bin/env node` finds it too.
+pub fn nvm_bin(env: &BTreeMap<String, String>) -> Option<std::path::PathBuf> {
+    let root = match env.get("NVM_DIR").map(std::path::Path::new) {
+        Some(d) if d.is_absolute() => d.to_path_buf(),
+        _ => std::path::Path::new(env.get("HOME")?).join(".nvm"),
+    };
+    let wanted = std::fs::read_to_string(root.join("alias/default"))
+        .ok()
+        .map(|a| a.trim().trim_start_matches('v').to_string())
+        .filter(|a| !a.is_empty() && a.split('.').all(|n| n.parse::<u32>().is_ok()));
+    let versions: Vec<(Vec<u32>, std::path::PathBuf)> =
+        std::fs::read_dir(root.join("versions/node"))
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let parts: Option<Vec<u32>> = name
+                    .strip_prefix('v')?
+                    .split('.')
+                    .map(|n| n.parse().ok())
+                    .collect();
+                let bin = e.path().join("bin");
+                Some((parts?, bin)).filter(|(_, b)| b.is_dir())
+            })
+            .collect();
+    let newest = |of: &mut dyn Iterator<Item = &(Vec<u32>, std::path::PathBuf)>| {
+        of.max_by(|a, b| a.0.cmp(&b.0)).map(|(_, b)| b.clone())
+    };
+    let named = wanted.and_then(|w| {
+        let want: Vec<u32> = w.split('.').filter_map(|n| n.parse().ok()).collect();
+        newest(&mut versions.iter().filter(|(v, _)| v.starts_with(&want)))
+    });
+    named.or_else(|| newest(&mut versions.iter()))
 }
 
 /// `env` with each of [`install_dirs`] at the end of PATH when it isn't
@@ -318,6 +361,43 @@ mod tests {
             ("PATH".to_string(), "/usr/bin".to_string()),
         ]);
         assert_eq!(find_program("codex", &env), Some(npm.join("codex")));
+    }
+
+    #[test]
+    fn codex_installed_under_nvm_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let nvm = dir.path().join(".nvm");
+        for v in ["v20.11.1", "v24.15.0", "v22.3.0"] {
+            std::fs::create_dir_all(nvm.join("versions/node").join(v).join("bin")).unwrap();
+        }
+        let bin = |v: &str| nvm.join("versions/node").join(v).join("bin");
+        std::fs::write(bin("v24.15.0").join("codex"), "#!/usr/bin/env node\n").unwrap();
+        let env = BTreeMap::from([
+            ("HOME".to_string(), dir.path().display().to_string()),
+            ("PATH".to_string(), "/usr/bin".to_string()),
+        ]);
+        // No default named: the newest installed.
+        assert_eq!(nvm_bin(&env), Some(bin("v24.15.0")));
+        assert_eq!(
+            find_program("codex", &env),
+            Some(bin("v24.15.0").join("codex"))
+        );
+        // The default's version, by major or in full.
+        std::fs::create_dir_all(nvm.join("alias")).unwrap();
+        std::fs::write(nvm.join("alias/default"), "22\n").unwrap();
+        assert_eq!(nvm_bin(&env), Some(bin("v22.3.0")));
+        std::fs::write(nvm.join("alias/default"), "v20.11.1").unwrap();
+        assert_eq!(nvm_bin(&env), Some(bin("v20.11.1")));
+        // A name nvm resolves itself (`lts/*`, `node`): the newest.
+        std::fs::write(nvm.join("alias/default"), "lts/*").unwrap();
+        assert_eq!(nvm_bin(&env), Some(bin("v24.15.0")));
+        // NVM_DIR wins over ~/.nvm; no nvm at all is nothing.
+        let mut elsewhere = env.clone();
+        elsewhere.insert(
+            "NVM_DIR".into(),
+            dir.path().join("none").display().to_string(),
+        );
+        assert_eq!(nvm_bin(&elsewhere), None);
     }
 
     #[test]

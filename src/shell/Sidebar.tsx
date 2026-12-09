@@ -1,3 +1,4 @@
+import { EndedSection } from "../session/EndedSection";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { SideResize } from "./SideResize";
@@ -338,6 +339,7 @@ export function Sidebar({
           {deletingRoom && roomsById[deletingRoom] && <DeleteRoom room={roomsById[deletingRoom]!} onClose={() => setDeletingRoom(null)} />}
           <BoardsSection />
           <SidebarGroups onNewSession={onNewSession} />
+          <EndedSection />
           {view === "grids" && (
             <p className="faint small side-hint">Drag a room, board, session or agent from here onto a pane. Hold ⇧ to drop it in the next free place.</p>
           )}

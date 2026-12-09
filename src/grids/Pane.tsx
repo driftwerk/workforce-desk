@@ -6,7 +6,7 @@ import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { lookOf, shownState, statusOf, type Look } from "../floor/background";
 import { sessionName, useSessionName } from "../groups/names";
-import { hubFor, hubOf, localSessions, sortedSessions, useDesk } from "../hub/store";
+import { hubFor, localSessions, sortedSessions, useDesk } from "../hub/store";
 import { keyOf, machineOf, sessionKey, splitKey } from "../hub/machines";
 import type { Session } from "../hub/types";
 import { DirectMessage } from "../rooms/Rooms";
@@ -14,9 +14,10 @@ import { MicBadge } from "../voice/DmVoice";
 import { MemoryPanel } from "../memory/MemoryPanel";
 import { SubjectHistory } from "../board/History";
 import { SessionChrome, panelId, tabId, type SessionTab } from "../session/SessionChrome";
-import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
 import { Approval } from "../session/Approval";
+import { findEnded, resumeEnded } from "../session/ended";
+import { RemoveSession } from "../session/LifecycleDialogs";
 import { SessionBody } from "../session/SessionCard";
 import { LinePanel } from "../line/LinePanel";
 import { BreakerBanner } from "../spend/BreakerBanner";
@@ -304,7 +305,24 @@ export function GridPane({
   // the session's own chrome, as in the side panel.
   const session = useDesk((s) => (shows ? s.sessions[shows] : undefined)) ?? label.tracked;
   const paneItem = useDesk((s) => itemOf(s.sessions, pane.content));
-  const { entries, host, close } = usePaneMenu(gridId, pane, () => remove(menu?.from));
+  const { entries: paneEntries, host, close } = usePaneMenu(gridId, pane, () => remove(menu?.from));
+  // A session pane whose session ended (the hub lists only what's open)
+  // still offers what's done with an ended one: resume it, or remove it.
+  const [removing, setRemoving] = useState<Session | null>(null);
+  const ended = shows && !session ? shows : null;
+  const fail = useDesk((s) => s.fail);
+  const entries: MenuEntry[] = ended
+    ? [
+        { kind: "item", label: "Resume", onSelect: () => void resumeEnded(ended, { open: false }).catch(fail) },
+        {
+          kind: "item",
+          label: "Remove…",
+          onSelect: () => void findEnded(ended).then((s) => (s ? setRemoving(s) : fail(new Error("It was removed from Desk already."))), fail),
+        },
+        { kind: "separator" },
+        ...paneEntries,
+      ]
+    : paneEntries;
   const handle = usePaneDrag(gridId, pane, label.name);
   const zone = over?.kind === "pane" && over.paneId === pane.id ? over.zone : null;
   const free = over?.kind === "free";
@@ -457,6 +475,7 @@ export function GridPane({
         />
       )}
       {dialog}
+      {removing && <RemoveSession session={removing} onClose={() => setRemoving(null)} />}
     </section>
   );
   // A Floor pane reads the Floor once, for its header and its body.
@@ -582,13 +601,7 @@ function SessionPane({ id }: { id: string }) {
     // Closed (the hub lists only what's open) or removed: Resume finds out.
     const resume = () => {
       setProblem(null);
-      const on = splitKey(id);
-      const hub = hubOf(on.machine);
-      // A machine Desk no longer reaches (let go, or not connected yet).
-      if (!hub) return setProblem("Desk isn’t connected to the machine this session ran on, so it can’t resume it from here.");
-      hub
-        .resume(on.id)
-        .catch((e) => setProblem(e instanceof HubError && e.status === 404 ? "It was removed from Desk, so there's nothing to resume." : plainError(e)));
+      resumeEnded(id, { open: false }).catch((e: unknown) => setProblem(plainError(e)));
     };
     return (
       <div className="gpane-empty">

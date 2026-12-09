@@ -1,3 +1,4 @@
+import { markEnded } from "./ended";
 import { sessionKey } from "../hub/machines";
 import { hubFor, useDesk } from "../hub/store";
 import type { Session, SessionState } from "../hub/types";
@@ -76,7 +77,9 @@ export function endSession(session: Session): void {
     askLifecycle({ kind: "end", sessionId: sessionKey(session) });
     return;
   }
-  hubFor(session)?.end(session.id).catch(useDesk.getState().fail);
+  hubFor(session)
+    ?.end(session.id)
+    .then(() => markEnded(sessionKey(session)), useDesk.getState().fail);
 }
 
 /** Whether a session's approvals can be answered in Desk from its options:

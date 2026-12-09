@@ -1,5 +1,5 @@
-// A sidebar section (Grids, Rooms, Boards, Groups): its name with a chevron that
-// opens and closes it, its "+", and what it lists. Closed, its header shows
+// A sidebar section (Grids, Rooms, Boards, Groups, Recently ended): its name
+// with a chevron that opens and closes it, its "+" where things are made in it, and what it lists. Closed, its header shows
 // what's for you inside, so nothing is hidden silently. Whether each is
 // closed is remembered in this browser's storage.
 
@@ -9,7 +9,7 @@ import type { Badge } from "../unread/badges";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Marks } from "../unread/Marks";
 
-export type SectionId = "grids" | "rooms" | "boards" | "groups";
+export type SectionId = "grids" | "rooms" | "boards" | "groups" | "ended";
 
 export const SECTIONS_KEY = "desk.sidebar.closed";
 
@@ -65,9 +65,9 @@ export function SideSection({
   id: SectionId;
   label: string;
   className?: string;
-  /** The "+"'s label, as "New room". */
-  newLabel: string;
-  onNew: () => void;
+  /** The "+"'s label, as "New room"; a section nothing is made in has none. */
+  newLabel?: string;
+  onNew?: () => void;
   /** More than one way to make one: the "+" opens these (the first is
    *  `onNew`'s) instead of making one at once. */
   newMenu?: MenuEntry[];
@@ -96,27 +96,29 @@ export function SideSection({
           <span className="side-toggle-name">{label}</span>
           {!open && (marks ?? (badge && <Marks badge={badge} />))}
         </button>
-        <button
-          ref={plus}
-          type="button"
-          className="icon-btn-sm"
-          aria-label={newLabel}
-          title={newLabel}
-          aria-haspopup={newMenu ? "menu" : undefined}
-          aria-expanded={newMenu ? !!menuAt : undefined}
-          onClick={() => {
-            // What's made shows in it.
-            setSectionOpen(id, true);
-            if (!newMenu) return onNew();
-            const r = plus.current?.getBoundingClientRect();
-            setMenuAt({ x: r?.left ?? 0, y: r?.bottom ?? 0 });
-          }}
-        >
-          <Plus />
-        </button>
+        {newLabel && (
+          <button
+            ref={plus}
+            type="button"
+            className="icon-btn-sm"
+            aria-label={newLabel}
+            title={newLabel}
+            aria-haspopup={newMenu ? "menu" : undefined}
+            aria-expanded={newMenu ? !!menuAt : undefined}
+            onClick={() => {
+              // What's made shows in it.
+              setSectionOpen(id, true);
+              if (!newMenu) return onNew?.();
+              const r = plus.current?.getBoundingClientRect();
+              setMenuAt({ x: r?.left ?? 0, y: r?.bottom ?? 0 });
+            }}
+          >
+            <Plus />
+          </button>
+        )}
         {newMenu && menuAt && (
           <Menu
-            label={newLabel}
+            label={newLabel ?? label}
             at={menuAt}
             entries={newMenu}
             onClose={(refocus) => {
