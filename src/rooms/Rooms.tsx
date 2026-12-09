@@ -1,4 +1,5 @@
 import { useCopyOnSelect } from "../ui/copyOnSelect";
+import { CopiedHint } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
 import { toShow } from "../chat/conversation";
@@ -218,7 +219,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   );
   const chosen = search.current >= 0 ? (search.matches[search.current]?.id ?? null) : null;
   // What you select in the conversation is copied, as in Claude Code.
-  useCopyOnSelect(paneEl);
+  const copiedAt = useCopyOnSelect(paneEl);
   useSearchMarks(paneEl, searching ? termsOf(search.q) : [], chosen, `${history?.messages.length}:${convo?.messages.length}:${around?.around}`);
   /** The newest message, leaving a stretch shown around a match. */
   const latest = useCallback(() => {
@@ -767,6 +768,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
           }}
         />
       )}
+      <CopiedHint at={copiedAt} />
     </Root>
   );
 }
