@@ -5,6 +5,39 @@
 /// The z of a one-sided 95% bound.
 const Z: f64 = 1.645;
 
+/// The words as a speech recogniser's output and a transcript are compared:
+/// lower case, without punctuation.
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric() || *c == '\'')
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// How many words `heard` gets wrong against `said` (substitutions,
+/// deletions and insertions, least possible), and how many `said` has.
+pub fn word_errors(said: &str, heard: &str) -> (usize, usize) {
+    let (a, b) = (words(said), words(heard));
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, wa) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, wb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (diagonal + usize::from(wa != wb))
+                .min(row[j] + 1)
+                .min(above + 1);
+            diagonal = above;
+        }
+    }
+    (row[b.len()], a.len())
+}
+
 /// Errors out of trials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rate {
@@ -137,6 +170,18 @@ impl Scores {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn word_errors_count_substitutions_deletions_and_insertions() {
+        use super::word_errors;
+        assert_eq!(word_errors("THE CAT SAT", "The cat sat."), (0, 3));
+        assert_eq!(word_errors("THE CAT SAT", "the bat sat"), (1, 3));
+        assert_eq!(word_errors("THE CAT SAT", "the sat"), (1, 3));
+        assert_eq!(word_errors("THE CAT SAT", "the big cat sat down"), (2, 3));
+        assert_eq!(word_errors("THE CAT", ""), (2, 2));
+        assert_eq!(word_errors("", "hi"), (1, 0));
+        assert_eq!(word_errors("DON'T GO", "Don't go!"), (0, 2));
+    }
+
     use super::*;
 
     #[test]

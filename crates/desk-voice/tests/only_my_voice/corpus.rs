@@ -133,6 +133,8 @@ fn fetched(home: &Path, source: &Source) -> PathBuf {
 pub struct Speaker {
     pub id: String,
     pub utterances: Vec<Vec<f32>>,
+    /// What each utterance says, in the transcript's words.
+    pub texts: Vec<String>,
 }
 
 /// Each of `split`'s speakers, with up to `most` of their recordings.
@@ -156,9 +158,11 @@ pub fn speakers(home: &Path, split: &Split, most: usize) -> Vec<Speaker> {
         .into_iter()
         .map(|(id, mut paths)| {
             paths.sort();
+            paths.truncate(most);
             Speaker {
                 id,
-                utterances: paths.iter().take(most).map(|p| audio(p)).collect(),
+                utterances: paths.iter().map(|p| audio(p)).collect(),
+                texts: paths.iter().map(|p| said(p)).collect(),
             }
         })
         .collect()
@@ -193,6 +197,19 @@ fn collect(dir: &Path, found: &mut dyn FnMut(&Path)) {
             found(&path);
         }
     }
+}
+
+/// What the recording at `path` says, from its chapter's transcript.
+fn said(path: &Path) -> String {
+    let name = path.file_stem().unwrap().to_string_lossy().to_string();
+    let chapter = name.rsplit_once('-').unwrap().0;
+    let transcript = path.with_file_name(format!("{chapter}.trans.txt"));
+    std::fs::read_to_string(transcript)
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{name} ")))
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn audio(path: &Path) -> Vec<f32> {

@@ -121,12 +121,34 @@ pub const SPEAKER: Model = Model {
     }],
 };
 
+/// VoxLock 1.1.1's target-speaker extraction (Apache-2.0): a 27M-parameter
+/// causal band-split RNN conditioned on a 3 s sample of the person's voice,
+/// in two files (the enroller, and the 8-bit chunk model). Only my voice's
+/// extraction, fetched when it is first wanted.
+pub const VOXLOCK: Model = Model {
+    id: "voxlock-1.1.1-int8",
+    sources: &[
+        Source {
+            url: "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models/voxlock_enroll.onnx",
+            sha256: "5d06048c156bb8cd422d29848e6d38fb26a7b39f6f7fd92eccf2a6ed1ce003c6",
+            size: 12_476_014,
+            files: Files::Single("voxlock_enroll.onnx"),
+        },
+        Source {
+            url: "https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models/voxlock_chunk_int8.onnx",
+            sha256: "df61a9d0062b0adbcf1182302b1eb8b815f15ac47ea4923e8e164c1aff64121d",
+            size: 66_608_910,
+            files: Files::Single("voxlock_chunk_int8.onnx"),
+        },
+    ],
+};
+
 /// What the cascade always runs on.
 pub const CASCADE: [&Model; 4] = [&VAD, &KWS, &ASR, &TTS];
 
 /// Every model Desk may keep: the cascade's, and those fetched only when
 /// wanted. Anything else in the folder is removed.
-pub const ALL: [&Model; 6] = [&VAD, &KWS, &ASR, &ASR_MULTI, &TTS, &SPEAKER];
+pub const ALL: [&Model; 7] = [&VAD, &KWS, &ASR, &ASR_MULTI, &TTS, &SPEAKER, &VOXLOCK];
 
 /// What a model download has done so far, across everything missing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -435,6 +457,13 @@ mod tests {
         assert_eq!(std::fs::read_to_string(out.join("keep.txt")).unwrap(), "k");
         assert!(!out.join("skip.txt").exists());
         assert!(unpack(&archive, &["absent.txt"], &out).is_err());
+    }
+
+    #[test]
+    fn the_extraction_model_is_kept_but_never_part_of_the_cascade() {
+        assert!(ALL.iter().any(|m| m.id == VOXLOCK.id));
+        assert!(!CASCADE.iter().any(|m| m.id == VOXLOCK.id));
+        assert_eq!(VOXLOCK.sources.len(), 2);
     }
 
     #[test]

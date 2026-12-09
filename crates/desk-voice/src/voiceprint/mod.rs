@@ -5,6 +5,7 @@
 pub mod cohort;
 pub mod embed;
 pub mod enrol;
+pub mod sample;
 pub mod store;
 
 use serde::{Deserialize, Serialize};
