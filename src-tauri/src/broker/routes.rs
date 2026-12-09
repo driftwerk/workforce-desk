@@ -134,6 +134,7 @@ const HTTP: &[Route] = &[
     route("PATCH", "/api/desk/budgets/{}"),
     route("DELETE", "/api/desk/budgets/{}"),
     route("PUT", "/api/desk/breaker/rules"),
+    route("PUT", "/api/desk/breaker/plan"),
     route("POST", "/api/desk/breakers/continue"),
     route("POST", "/api/desk/breakers/keep"),
     route("GET", "/api/desk/engines"),

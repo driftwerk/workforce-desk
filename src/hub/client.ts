@@ -516,6 +516,8 @@ export class DeskHub {
     this.call("PATCH", `/api/desk/budgets/${encodeURIComponent(id)}`, patch);
   deleteBudget = (id: string): Promise<void> => this.call("DELETE", `/api/desk/budgets/${encodeURIComponent(id)}`);
   setBreakerRules = (rules: BreakerRules): Promise<BreakerRules> => this.call("PUT", "/api/desk/breaker/rules", rules);
+  /** Sets the percent of the weekly plan at which new background work pauses. */
+  setPlanPause = (percent: number): Promise<{ percent: number }> => this.call("PUT", "/api/desk/breaker/plan", { percent });
   /** Lets what a breaker holds go on. */
   breakerContinue = (subject: string): Promise<BreakerView> => this.call("POST", "/api/desk/breakers/continue", { subject });
   /** Leaves what a breaker holds paused; its Floor need goes. */

@@ -56,6 +56,11 @@
   },
   {
     "kind": "http",
+    "method": "PUT",
+    "path": "/api/desk/breaker/plan"
+  },
+  {
+    "kind": "http",
     "method": "POST",
     "path": "/api/desk/breakers/continue"
   },
