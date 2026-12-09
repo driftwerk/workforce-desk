@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use desk_voice::hub::{Grant, Sessions};
 use desk_voice::models::{self, Models};
+use desk_voice::personal::{Judge, Judged};
 use desk_voice::realtime::gemini_live::GeminiLive;
 use desk_voice::realtime::gpt_live::GptLive;
 use desk_voice::realtime::pcm;
@@ -195,8 +196,36 @@ struct Rig {
     mic: Arc<Mutex<Option<AudioIn>>>,
 }
 
+/// A judge that hears everyone as the person, or as someone else, and keeps
+/// what it was asked.
+struct Verdict {
+    you: bool,
+    asked: Arc<Mutex<Vec<(u64, u64)>>>,
+}
+
+impl Judge for Verdict {
+    fn hear(&mut self, _samples: &[f32]) {}
+    fn speaking(&mut self, _on: bool) {}
+    fn verify(&mut self, from: u64, to: u64, _lead: Option<u64>, _commit: bool) -> Judged {
+        self.asked.lock().unwrap().push((from, to));
+        if self.you {
+            Judged::You { audio: Vec::new() }
+        } else {
+            Judged::Someone
+        }
+    }
+}
+
 impl Rig {
     fn new(protocol: Arc<dyn Protocol>, model: &'static str) -> Self {
+        Self::judged(protocol, model, None)
+    }
+
+    fn judged(
+        protocol: Arc<dyn Protocol>,
+        model: &'static str,
+        judge: Option<Box<dyn Judge>>,
+    ) -> Self {
         let provider = Provider::start();
         let hub = Arc::new(FakeHub {
             url: provider.url.clone(),
@@ -208,11 +237,12 @@ impl Rig {
         let mic: Arc<Mutex<Option<AudioIn>>> = Arc::default();
         let engine = {
             let (out, mic) = (out.clone(), mic.clone());
-            Realtime::start(
+            Realtime::start_judged(
                 models(),
                 protocol,
                 hub.clone(),
                 events.clone(),
+                judge,
                 move |input| {
                     *mic.lock().unwrap() = Some(input);
                     Ok(out)
@@ -406,6 +436,38 @@ fn gemini_live_wakes_on_a_name_routes_the_call_and_ends_at_thanks() {
         "{:?}",
         rig.events.errors.lock().unwrap()
     );
+}
+
+#[test]
+#[ignore = "needs the wake and speech models"]
+fn a_name_opens_a_session_only_when_the_person_said_it() {
+    let said = [spoken("Atlas, what failed overnight?"), silence(1.5)].concat();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let someone = Rig::judged(
+        Arc::new(GeminiLive),
+        "gemini-3.8-live",
+        Some(Box::new(Verdict {
+            you: false,
+            asked: asked.clone(),
+        })),
+    );
+    someone.speak(&said);
+    assert_eq!(someone.hub.grants.load(Ordering::SeqCst), 0);
+    assert!(!asked.lock().unwrap().is_empty(), "the name was judged");
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let person = Rig::judged(
+        Arc::new(GeminiLive),
+        "gemini-3.8-live",
+        Some(Box::new(Verdict { you: true, asked })),
+    );
+    person.speak(&said);
+    wait_for("the setup message", || {
+        !person
+            .provider
+            .received(|m| m.get("setup").is_some())
+            .is_empty()
+    });
 }
 
 #[test]

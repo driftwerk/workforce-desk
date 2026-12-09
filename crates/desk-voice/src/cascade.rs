@@ -354,6 +354,7 @@ impl Worker {
             Heard::Utterance(u) => events.utterance(&u),
             Heard::NotToThem(n) => events.notice(&n.message()),
             Heard::Nothing => events.unheard(),
+            Heard::Ignored => {}
         });
         if barged {
             self.pending = 0;

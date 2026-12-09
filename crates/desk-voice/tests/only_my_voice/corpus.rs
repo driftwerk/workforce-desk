@@ -47,6 +47,17 @@ pub const DEV_CLEAN: Split = Split {
     },
 };
 
+/// Test my room's reference impostors: dev-other's speakers, in no other set.
+pub const DEV_OTHER: Split = Split {
+    name: "dev-other",
+    source: Source {
+        url: "https://www.openslr.org/resources/12/dev-other.tar.gz",
+        sha256: "12661c48e8c3fe1de2c1caa4c3e135193bfb1811584f11f569dd12645aa84365",
+        size: 314_305_928,
+        files: Files::Single("dev-other.tar.gz"),
+    },
+};
+
 pub struct Room {
     pub name: &'static str,
     pub source: Source,

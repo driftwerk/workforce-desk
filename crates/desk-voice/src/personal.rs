@@ -1,0 +1,688 @@
+//! Only my voice, while listening: whether a stretch of speech is the person
+//! who taught Desk their voice, and which parts of it are theirs.
+//!
+//! The raw microphone audio is embedded in 1.5 s windows every 0.5 s as the
+//! speech goes on. When it ends, personal VAD cuts out what isn't theirs and
+//! the kept audio, joined, is verified whole. The decisions are pure
+//! functions over scores; [`Personal`] owns the models and the audio.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use crate::resample::SPEECH_RATE;
+use crate::speech::Recent;
+use crate::voiceprint::enrol::SAME_VOICE;
+use crate::voiceprint::{Embedding, Scorer, Speakers};
+
+const RATE: u64 = SPEECH_RATE as u64;
+/// What personal VAD decides in: half a second.
+const FRAME: usize = SPEECH_RATE as usize / 2;
+/// What a stretch is embedded in: 1.5 s, every [`HOP`].
+const WINDOW: usize = SPEECH_RATE as usize * 3 / 2;
+const HOP: usize = FRAME;
+/// What is kept around the speech that is theirs, so word edges survive.
+const PAD: usize = SPEECH_RATE as usize / 5;
+/// Less kept speech than this is too little to verify on its own.
+const SHORT: usize = SPEECH_RATE as usize * 3 / 5;
+/// The furthest back what a short utterance is verified with may reach.
+const CONTEXT: u64 = RATE * 3;
+/// How much audio is held to cut windows and context from.
+const MEMORY: usize = SPEECH_RATE as usize * 40;
+/// The least an utterance adapts the voiceprint from, in samples.
+const ADAPT_LEAST: usize = SPEECH_RATE as usize * 2;
+/// How many adapted embeddings are kept, oldest dropped first.
+const ADAPT_CAP: usize = 40;
+/// How far adaptation may move the voiceprint's centroid, as its cosine to
+/// where it was when a room was calibrated, before the calibration is stale:
+/// the harness's reported speakers moved it to 0.977 at most.
+pub const DRIFT_BOUND: f32 = 0.95;
+/// The most adapted embeddings pull the voiceprint's centroid, as a share of
+/// the enrolled one: never as much as what the person taught Desk.
+const ADAPT_PULL: f32 = 0.5;
+
+/// What each length of kept speech needs to score to be the person, and how
+/// much lower a window may score to keep its frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thresholds {
+    /// By kept speech under 1 s, to 2 s, to 4 s, and longer.
+    pub utterance: [f32; 4],
+    /// How far below the 1–2 s utterance threshold a window may score and
+    /// still be the person's.
+    pub frame_margin: f32,
+    /// How far above its threshold an utterance must score to adapt the
+    /// voiceprint.
+    pub adapt_margin: f32,
+}
+
+/// The seconds of kept speech each bucket of [`Thresholds::utterance`] ends at.
+pub const BUCKET_ENDS: [f32; 3] = [1.0, 2.0, 4.0];
+
+pub fn bucket(seconds: f32) -> usize {
+    BUCKET_ENDS.iter().filter(|end| seconds >= **end).count()
+}
+
+impl Thresholds {
+    /// What the harness measured on LibriSpeech speakers (see PR 2): before
+    /// Test my room calibrates a person's own room, these are all there is.
+    pub const MEASURED: Thresholds = Thresholds {
+        utterance: [0.545, 1.444, 2.539, 4.048],
+        frame_margin: 0.94,
+        adapt_margin: 3.0,
+    };
+
+    pub fn utterance_for(&self, seconds: f32) -> f32 {
+        self.utterance[bucket(seconds)]
+    }
+
+    /// What a window of speech must score to keep its frames.
+    pub fn frame(&self) -> f32 {
+        self.utterance[1] - self.frame_margin
+    }
+}
+
+/// What personal verification made of a stretch of speech.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Judged {
+    /// The person, and the audio that is theirs, to be heard.
+    You { audio: Vec<f32> },
+    /// Someone else, or too little to say.
+    Someone,
+}
+
+/// A stretch of speech, weighed but not yet decided.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Weighed {
+    /// The audio that is theirs, and where in the stretch it was.
+    pub audio: Vec<f32>,
+    pub spans: Vec<Range<usize>>,
+    /// How like the person it is, AS-normalised.
+    pub score: f32,
+    /// The seconds of speech the score rests on, with any that belongs
+    /// before it.
+    pub seconds: f32,
+    /// Every frame of the stretch was theirs.
+    pub all_theirs: bool,
+    pub embedding: Embedding,
+}
+
+/// Who a stretch of speech was, for a listener to act on. A trait so
+/// listening can be tested without models.
+pub trait Judge: Send {
+    /// Microphone audio, as it arrives and on the same clock as `verify`'s
+    /// positions: samples since the microphone opened.
+    fn hear(&mut self, samples: &[f32]);
+    /// Speech is going on (or has ended).
+    fn speaking(&mut self, on: bool);
+    /// Whether the speech in `[from, to)` is the person's. `lead` is where
+    /// what belongs with it began, if before: a name said just ahead.
+    /// `commit` records it as heard, so it can adapt the voiceprint and be
+    /// what a short word that follows is verified with.
+    fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged;
+}
+
+/// The 1.5 s windows a stretch `[from, to)` is judged in: its first and last,
+/// and every one on the half-second grid between. A stretch no longer than a
+/// window is one.
+#[allow(clippy::single_range_in_vec_init)]
+pub fn window_ranges(from: u64, to: u64) -> Vec<Range<u64>> {
+    let (window, hop) = (WINDOW as u64, HOP as u64);
+    if to.saturating_sub(from) <= window {
+        return vec![from..to];
+    }
+    let mut all = vec![from..from + window];
+    let mut start = from.next_multiple_of(hop);
+    while start + window <= to {
+        all.push(start..start + window);
+        start += hop;
+    }
+    all.push(to - window..to);
+    all.sort_by_key(|r| (r.start, r.end));
+    all.dedup();
+    all
+}
+
+/// Which half-second frames of a stretch of `len` samples are the person's:
+/// those any scored window over them scores at or above `threshold`.
+/// Windows are positions within the stretch, `None` when too short to score.
+pub fn theirs(len: usize, windows: &[(Range<usize>, Option<f32>)], threshold: f32) -> Vec<bool> {
+    (0..len.div_ceil(FRAME))
+        .map(|i| {
+            let frame = i * FRAME..((i + 1) * FRAME).min(len);
+            windows.iter().any(|(w, score)| {
+                score.is_some_and(|s| s >= threshold) && w.start < frame.end && frame.start < w.end
+            })
+        })
+        .collect()
+}
+
+/// The stretches of `len` samples worth keeping: runs of frames that aren't
+/// theirs and last longer than half a second are cut out, what's left is
+/// padded, and a stretch without a frame that is theirs is dropped.
+pub fn kept(len: usize, theirs: &[bool]) -> Vec<Range<usize>> {
+    let end_of = |i: usize| ((i + 1) * FRAME).min(len);
+    let mut cuts: Vec<Range<usize>> = Vec::new();
+    let mut i = 0;
+    while i < theirs.len() {
+        if theirs[i] {
+            i += 1;
+            continue;
+        }
+        let next = (i..theirs.len())
+            .find(|j| theirs[*j])
+            .unwrap_or(theirs.len());
+        let run = i * FRAME..end_of(next - 1);
+        if run.len() > FRAME {
+            cuts.push(run);
+        }
+        i = next;
+    }
+    let mut at = 0;
+    let mut spans = Vec::new();
+    for cut in cuts.iter().chain(std::iter::once(&(len..len))) {
+        if cut.start > at {
+            spans.push(at..cut.start);
+        }
+        at = cut.end;
+    }
+    let mut padded: Vec<Range<usize>> = Vec::new();
+    for span in spans {
+        if !(span.start / FRAME..span.end.div_ceil(FRAME)).any(|i| theirs[i]) {
+            continue;
+        }
+        let wider = span.start.saturating_sub(PAD)..(span.end + PAD).min(len);
+        match padded.last_mut() {
+            Some(prev) if wider.start <= prev.end => prev.end = wider.end,
+            _ => padded.push(wider),
+        }
+    }
+    padded
+}
+
+/// Whether an utterance may adapt the voiceprint: long enough, every frame
+/// the person's, and far enough above the threshold; and still like what
+/// they taught Desk.
+pub fn adapts(
+    samples: usize,
+    every_frame_theirs: bool,
+    score: f32,
+    threshold: f32,
+    margin: f32,
+    like_enrolled: f32,
+) -> bool {
+    samples >= ADAPT_LEAST
+        && every_frame_theirs
+        && score >= threshold + margin
+        && like_enrolled >= SAME_VOICE
+}
+
+/// The voiceprint's centroid pulled towards what was heard since: `adapted`
+/// weighs up to [`ADAPT_PULL`] of the enrolled one, by how many there are.
+pub fn adapted_centroid(enrolled: &Embedding, adapted: &[Embedding]) -> Embedding {
+    let Some(heard) = Embedding::centroid(adapted) else {
+        return enrolled.clone();
+    };
+    let pull = ADAPT_PULL * adapted.len().min(ADAPT_CAP) as f32 / ADAPT_CAP as f32;
+    let values = enrolled
+        .values()
+        .iter()
+        .zip(heard.values())
+        .map(|(e, h)| e + pull * h)
+        .collect();
+    Embedding::new(values).unwrap_or_else(|| enrolled.clone())
+}
+
+/// Whether adaptation has moved the voiceprint's centroid from `calibrated`
+/// to `now` far enough that the room should be measured again.
+pub fn drifted(calibrated: &Embedding, now: &Embedding) -> bool {
+    calibrated.cosine(now) < DRIFT_BOUND
+}
+
+pub struct Personal {
+    speakers: Box<dyn Speakers>,
+    enrolled: Embedding,
+    cohort: Vec<Embedding>,
+    scorer: Scorer,
+    thresholds: Thresholds,
+    heard: Recent,
+    /// Scores of whole windows on the half-second grid, by where they start.
+    windows: BTreeMap<u64, Option<f32>>,
+    /// Where the next window to score as the speech goes on starts.
+    next: Option<u64>,
+    /// Where the last stretch verified as the person's began and ended.
+    last_theirs: Option<Range<u64>>,
+    adapted: Vec<Embedding>,
+}
+
+impl Personal {
+    pub fn new(
+        speakers: Box<dyn Speakers>,
+        centroid: Embedding,
+        cohort: Vec<Embedding>,
+        thresholds: Thresholds,
+    ) -> Self {
+        Self {
+            scorer: Scorer::new(centroid.clone(), cohort.clone()),
+            speakers,
+            enrolled: centroid,
+            cohort,
+            thresholds,
+            heard: Recent::new(MEMORY),
+            windows: BTreeMap::new(),
+            next: None,
+            last_theirs: None,
+            adapted: Vec::new(),
+        }
+    }
+
+    /// The embeddings of utterances that adapted the voiceprint.
+    pub fn adapted(&self) -> &[Embedding] {
+        &self.adapted
+    }
+
+    /// How like `from` the voiceprint is now, after adapting.
+    pub fn like(&self, from: &Embedding) -> f32 {
+        self.scorer.centroid().cosine(from)
+    }
+
+    /// Whether adaptation has moved the voiceprint far from `calibrated`.
+    pub fn drifted(&self, calibrated: &Embedding) -> bool {
+        drifted(calibrated, self.scorer.centroid())
+    }
+
+    fn score(&self, samples: &[f32]) -> Option<f32> {
+        self.speakers.embed(samples).map(|e| self.scorer.score(&e))
+    }
+
+    fn window_score(&mut self, range: &Range<u64>) -> Option<f32> {
+        let whole = range.end - range.start == WINDOW as u64 && range.start.is_multiple_of(HOP as u64);
+        if whole && let Some(s) = self.windows.get(&range.start) {
+            return *s;
+        }
+        let score = self.score(&self.heard.slice(range.start, range.end));
+        if whole {
+            self.windows.insert(range.start, score);
+        }
+        score
+    }
+
+    fn adapt(&mut self, w: &Weighed, threshold: f32) {
+        if !adapts(
+            w.audio.len(),
+            w.all_theirs,
+            w.score,
+            threshold,
+            self.thresholds.adapt_margin,
+            self.enrolled.cosine(&w.embedding),
+        ) {
+            return;
+        }
+        if self.adapted.len() == ADAPT_CAP {
+            self.adapted.remove(0);
+        }
+        self.adapted.push(w.embedding.clone());
+        self.scorer = Scorer::new(
+            adapted_centroid(&self.enrolled, &self.adapted),
+            self.cohort.clone(),
+        );
+    }
+
+    /// What `[from, to)` comes to, before any threshold decides it: personal
+    /// VAD at `frame`, then the kept audio (with what belongs before it, if
+    /// too short alone) embedded whole. `None` when none of it is theirs or
+    /// it can't be embedded.
+    pub fn weigh(&mut self, from: u64, to: u64, lead: Option<u64>, frame: f32) -> Option<Weighed> {
+        let raw = self.heard.slice(from, to);
+        if raw.is_empty() {
+            return None;
+        }
+        let len = raw.len();
+        let early = if len < SHORT {
+            self.context(from, lead)
+        } else {
+            Vec::new()
+        };
+        let scored: Vec<(Range<usize>, Option<f32>)> = if early.is_empty() {
+            window_ranges(from, to)
+                .into_iter()
+                .map(|r| {
+                    let score = self.window_score(&r);
+                    ((r.start - from) as usize..(r.end - from) as usize, score)
+                })
+                .collect()
+        } else {
+            vec![(
+                0..len,
+                self.score(&[early.as_slice(), raw.as_slice()].concat()),
+            )]
+        };
+        let frames = theirs(len, &scored, frame);
+        let spans = kept(len, &frames);
+        let audio: Vec<f32> = spans.iter().flat_map(|s| raw[s.clone()].to_vec()).collect();
+        if audio.is_empty() {
+            return None;
+        }
+        let before = match (audio.len() < SHORT, early.is_empty()) {
+            (false, _) => Vec::new(),
+            (true, false) => early,
+            (true, true) => self.context(from, lead),
+        };
+        let whole = [before.as_slice(), audio.as_slice()].concat();
+        let embedding = self.speakers.embed(&whole)?;
+        Some(Weighed {
+            score: self.scorer.score(&embedding),
+            seconds: whole.len() as f32 / SPEECH_RATE as f32,
+            all_theirs: frames.iter().all(|f| *f),
+            audio,
+            spans,
+            embedding,
+        })
+    }
+
+    /// What came before `from` that belongs with it: from `lead`, or the
+    /// last stretch that was the person's, within [`CONTEXT`].
+    fn context(&self, from: u64, lead: Option<u64>) -> Vec<f32> {
+        lead.or(self.last_theirs.as_ref().map(|t| t.start))
+            .map(|at| at.max(from.saturating_sub(CONTEXT)))
+            .filter(|at| *at < from)
+            .map_or_else(Vec::new, |at| self.heard.slice(at, from))
+    }
+}
+
+impl Judge for Personal {
+    fn hear(&mut self, samples: &[f32]) {
+        self.heard.push(samples);
+        let Some(mut at) = self.next else { return };
+        while at + WINDOW as u64 <= self.heard.end() {
+            let score = self.score(&self.heard.slice(at, at + WINDOW as u64));
+            self.windows.insert(at, score);
+            at += HOP as u64;
+        }
+        self.next = Some(at);
+        let oldest = self.heard.end().saturating_sub(MEMORY as u64);
+        self.windows = self.windows.split_off(&oldest);
+    }
+
+    fn speaking(&mut self, on: bool) {
+        self.next = on.then(|| {
+            self.heard
+                .end()
+                .saturating_sub(RATE)
+                .next_multiple_of(HOP as u64)
+        });
+    }
+
+    fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged {
+        let Some(w) = self.weigh(from, to, lead, self.thresholds.frame()) else {
+            return Judged::Someone;
+        };
+        let threshold = self.thresholds.utterance_for(w.seconds);
+        if w.score < threshold {
+            return Judged::Someone;
+        }
+        if commit {
+            self.last_theirs = Some(from..to);
+            self.adapt(&w, threshold);
+        }
+        Judged::You { audio: w.audio }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)]
+mod tests {
+    use super::*;
+    use crate::voiceprint::tests::ByLevel;
+
+    const SECOND: usize = SPEECH_RATE as usize;
+
+    fn half(i: usize) -> usize {
+        i * FRAME
+    }
+
+    #[test]
+    fn a_stretch_is_judged_in_its_ends_and_every_window_between() {
+        assert_eq!(window_ranges(100, 100 + 8_000), [100..8_100]);
+        assert_eq!(window_ranges(0, 24_000), [0..24_000]);
+        let from = 1_000;
+        let to = from + 4 * SECOND as u64;
+        let all = window_ranges(from, to);
+        assert_eq!(all.first(), Some(&(from..from + WINDOW as u64)));
+        assert_eq!(all.last(), Some(&(to - WINDOW as u64..to)));
+        assert!(all.iter().all(|r| r.end - r.start == WINDOW as u64));
+        assert!(
+            all.iter()
+                .filter(|r| r.start != from && r.end != to)
+                .all(|r| r.start % HOP as u64 == 0)
+        );
+        assert!(all.windows(2).all(|w| w[0].start < w[1].start));
+        let mut covered = vec![false; 4 * SECOND];
+        all.iter()
+            .for_each(|r| (r.start..r.end).for_each(|i| covered[(i - from) as usize] = true));
+        assert!(covered.iter().all(|c| *c));
+    }
+
+    #[test]
+    fn a_frame_is_theirs_when_a_window_over_it_scores_enough() {
+        let len = 4 * SECOND;
+        let windows = vec![
+            (0..WINDOW, Some(2.0)),
+            (half(2)..half(2) + WINDOW, Some(0.1)),
+            (half(5)..len, None),
+        ];
+        let mine = theirs(len, &windows, 1.0);
+        assert_eq!(mine.len(), 8);
+        assert_eq!(mine, [true, true, true, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn what_isnt_theirs_is_cut_when_longer_than_half_a_second_and_the_rest_padded() {
+        let len = 8 * FRAME;
+        let spans = kept(len, &[true, true, false, false, true, true, false, true]);
+        assert_eq!(spans, [0..half(2) + PAD, half(4) - PAD..len]);
+        let one_frame = kept(len, &[true, true, false, true, true, true, true, true]);
+        assert_eq!(one_frame, [0..len], "half a second of someone else stays");
+        assert!(kept(len, &[false; 8]).is_empty());
+        assert!(kept(0, &[]).is_empty());
+        let lead = kept(len, &[false, false, true, true, true, true, true, true]);
+        assert_eq!(lead, [half(2) - PAD..len]);
+        let partial = kept(FRAME + 100, &[false, true]);
+        assert_eq!(partial, [0..FRAME + 100]);
+    }
+
+    #[test]
+    fn a_stretch_with_nothing_theirs_has_nothing_kept_even_if_short_runs_remain() {
+        assert!(kept(2 * FRAME, &[false, false]).is_empty());
+        assert!(kept(FRAME, &[false]).is_empty());
+    }
+
+    #[test]
+    fn utterances_are_bucketed_by_kept_speech() {
+        assert_eq!(
+            [0.2, 0.99, 1.0, 1.9, 2.0, 3.9, 4.0, 9.0].map(bucket),
+            [0, 0, 1, 1, 2, 2, 3, 3]
+        );
+        let t = Thresholds {
+            utterance: [1.0, 2.0, 3.0, 4.0],
+            frame_margin: 0.5,
+            adapt_margin: 1.0,
+        };
+        assert_eq!((t.utterance_for(0.5), t.utterance_for(5.0)), (1.0, 4.0));
+        assert_eq!(t.frame(), 1.5);
+    }
+
+    #[test]
+    fn only_a_long_clear_utterance_like_the_person_adapts_the_voiceprint() {
+        let long = 3 * SECOND;
+        assert!(adapts(long, true, 3.0, 1.0, 1.0, 0.9));
+        assert!(!adapts(SECOND, true, 3.0, 1.0, 1.0, 0.9));
+        assert!(!adapts(long, false, 3.0, 1.0, 1.0, 0.9));
+        assert!(!adapts(long, true, 1.5, 1.0, 1.0, 0.9));
+        assert!(!adapts(long, true, 3.0, 1.0, 1.0, SAME_VOICE - 0.01));
+    }
+
+    #[test]
+    fn adapted_embeddings_pull_the_centroid_less_than_the_enrolled_voice() {
+        let enrolled = Embedding::new(vec![1.0, 0.0]).unwrap();
+        let heard = Embedding::new(vec![0.0, 1.0]).unwrap();
+        assert_eq!(adapted_centroid(&enrolled, &[]), enrolled);
+        let few = adapted_centroid(&enrolled, std::slice::from_ref(&heard));
+        let many = adapted_centroid(&enrolled, &vec![heard.clone(); 100]);
+        assert!(few.cosine(&enrolled) > many.cosine(&enrolled));
+        assert!(!drifted(&enrolled, &enrolled));
+        assert!(drifted(&enrolled, &heard));
+        assert!(
+            many.cosine(&enrolled) > many.cosine(&heard),
+            "never past the enrolled"
+        );
+    }
+
+    /// The person is a voice at level 0.0 and others elsewhere; a stretch is
+    /// scored by its mean, so a window of anyone else sits well away.
+    fn personal() -> Personal {
+        let enrolled = ByLevel.embed(&[0.0]).unwrap();
+        Personal::new(
+            Box::new(ByLevel),
+            enrolled,
+            Vec::new(),
+            Thresholds {
+                utterance: [0.9; 4],
+                frame_margin: 0.0,
+                adapt_margin: 0.05,
+            },
+        )
+    }
+
+    fn feed(p: &mut Personal, level: f32, seconds: f32) {
+        p.hear(&vec![level; (seconds * SECOND as f32) as usize]);
+    }
+
+    #[test]
+    fn the_person_is_heard_and_someone_else_is_not() {
+        let mut me = personal();
+        feed(&mut me, 0.0, 3.0);
+        assert!(
+            matches!(me.verify(0, 3 * SECOND as u64, None, true), Judged::You { audio } if audio.len() == 3 * SECOND)
+        );
+        let mut other = personal();
+        feed(&mut other, 0.8, 3.0);
+        assert_eq!(
+            other.verify(0, 3 * SECOND as u64, None, true),
+            Judged::Someone
+        );
+        assert_eq!(other.verify(5, 5, None, true), Judged::Someone);
+    }
+
+    #[test]
+    fn someone_talking_over_the_start_is_cut_and_the_person_kept() {
+        let mut p = personal();
+        feed(&mut p, 0.8, 2.0);
+        feed(&mut p, 0.0, 4.0);
+        let Judged::You { audio } = p.verify(0, 6 * SECOND as u64, None, true) else {
+            panic!("the person talking after someone else is heard");
+        };
+        assert!(audio.len() < 5 * SECOND && audio.len() > 3 * SECOND);
+        assert!(audio.iter().rev().take(3 * SECOND).all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn windows_scored_while_speech_goes_on_are_reused_at_its_end() {
+        struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl Speakers for Counting {
+            fn model(&self) -> &str {
+                "counting"
+            }
+            fn embed(&self, samples: &[f32]) -> Option<Embedding> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                ByLevel.embed(samples)
+            }
+        }
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let enrolled = ByLevel.embed(&[0.0]).unwrap();
+        let mut p = Personal::new(
+            Box::new(Counting(count.clone())),
+            enrolled,
+            Vec::new(),
+            personal().thresholds,
+        );
+        p.speaking(true);
+        (0..40).for_each(|_| feed(&mut p, 0.0, 0.25));
+        let during = count.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(during >= 14, "{during} windows embedded as it went on");
+        p.speaking(false);
+        assert!(matches!(
+            p.verify(0, 10 * SECOND as u64, None, true),
+            Judged::You { .. }
+        ));
+        let at_end = count.load(std::sync::atomic::Ordering::SeqCst) - during;
+        assert!(
+            at_end <= 4,
+            "{at_end} left for the end: its ends and the whole"
+        );
+    }
+
+    #[test]
+    fn a_word_too_short_to_verify_is_verified_with_what_came_before_it() {
+        let word = 6_400;
+        let mut after_them = personal();
+        feed(&mut after_them, 0.0, 2.0);
+        assert!(matches!(
+            after_them.verify(0, 2 * SECOND as u64, None, true),
+            Judged::You { .. }
+        ));
+        feed(&mut after_them, 0.5, 0.4);
+        let at = 2 * SECOND as u64;
+        assert!(matches!(
+            after_them.verify(at, at + word, None, true),
+            Judged::You { audio } if audio.len() == word as usize
+        ));
+        let mut alone = personal();
+        feed(&mut alone, 0.0, 2.0);
+        feed(&mut alone, 0.5, 0.4);
+        assert_eq!(alone.verify(at, at + word, None, true), Judged::Someone);
+        let mut named = personal();
+        feed(&mut named, 0.0, 1.0);
+        feed(&mut named, 0.5, 0.4);
+        let at = SECOND as u64;
+        assert!(matches!(
+            named.verify(at, at + word, Some(0), true),
+            Judged::You { .. }
+        ));
+        assert_eq!(named.verify(at, at + word, None, true), Judged::Someone);
+    }
+
+    #[test]
+    fn what_the_model_cant_embed_is_someone_else_not_the_person() {
+        struct Deaf;
+        impl Speakers for Deaf {
+            fn model(&self) -> &str {
+                "deaf"
+            }
+            fn embed(&self, _: &[f32]) -> Option<Embedding> {
+                None
+            }
+        }
+        let mut p = Personal::new(
+            Box::new(Deaf),
+            ByLevel.embed(&[0.0]).unwrap(),
+            Vec::new(),
+            personal().thresholds,
+        );
+        feed(&mut p, 0.0, 2.0);
+        assert_eq!(p.verify(0, 2 * SECOND as u64, None, true), Judged::Someone);
+    }
+
+    #[test]
+    fn a_long_clear_utterance_adapts_the_voiceprint_and_looking_does_not() {
+        let mut p = personal();
+        feed(&mut p, 0.0, 3.0);
+        p.verify(0, 3 * SECOND as u64, None, false);
+        assert!(p.adapted().is_empty());
+        p.verify(0, 3 * SECOND as u64, None, true);
+        assert_eq!(p.adapted().len(), 1);
+        for _ in 0..ADAPT_CAP + 5 {
+            p.verify(0, 3 * SECOND as u64, None, true);
+        }
+        assert_eq!(p.adapted().len(), ADAPT_CAP);
+        assert!(p.like(&ByLevel.embed(&[0.0]).unwrap()) > 0.99);
+    }
+}

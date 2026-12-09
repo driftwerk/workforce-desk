@@ -26,6 +26,7 @@ use self::socket::{Opening, Outgoing};
 use crate::conversation::Timing;
 use crate::decode::Audio;
 use crate::hub::Sessions;
+use crate::personal::{Judge, Judged};
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Sound, Wake};
 use crate::voices::{Member, VoiceSpec, live_voice};
@@ -37,6 +38,9 @@ const MAX_LOOKBACK: usize = SPEECH_RATE as usize * 3 / 2;
 /// Buffered audio goes out in chunks of this many samples (100 ms).
 const CHUNK: usize = SPEECH_RATE as usize / 10;
 const TICK: Duration = Duration::from_millis(50);
+/// How much more speech is waited for, at most, after a name heard, to have
+/// enough of it to tell whose it is: 1.5 s.
+const AWAIT: u64 = SPEECH_RATE as u64 * 3 / 2;
 
 /// What a realtime model asked an agent, as the app's utterance.
 pub fn utterance(call: &Call) -> Utterance {
@@ -75,6 +79,19 @@ impl Realtime {
         events: Arc<dyn VoiceEvents>,
         open: impl FnOnce(AudioIn) -> Result<SharedAudioOut>,
     ) -> Result<Self> {
+        Self::start_judged(models, protocol, sessions, events, None, open)
+    }
+
+    /// [`start`](Self::start), opening a session on a name only when `judge`
+    /// hears it as the person's.
+    pub fn start_judged(
+        models: &Models,
+        protocol: Arc<dyn Protocol>,
+        sessions: Arc<dyn Sessions>,
+        events: Arc<dyn VoiceEvents>,
+        judge: Option<Box<dyn Judge>>,
+        open: impl FnOnce(AudioIn) -> Result<SharedAudioOut>,
+    ) -> Result<Self> {
         let wake = Wake::new(models)?;
         let (tx, rx) = channel();
         let audio_tx = tx.clone();
@@ -97,6 +114,9 @@ impl Realtime {
             playing: 0,
             decoder: pcm::Decoder::default(),
             roster: Vec::new(),
+            judge,
+            clock: 0,
+            pending: None,
         };
         let thread = std::thread::Builder::new()
             .name("voice-realtime".into())
@@ -187,6 +207,13 @@ impl Session {
     }
 }
 
+/// A name heard, waiting to be shown to be the person's.
+struct Name {
+    name: String,
+    /// Where in the audio it was heard.
+    at: u64,
+}
+
 struct Worker {
     wake: Wake,
     protocol: Arc<dyn Protocol>,
@@ -201,6 +228,11 @@ struct Worker {
     playing: usize,
     decoder: pcm::Decoder,
     roster: Vec<Member>,
+    /// Who is talking, when only the person's voice may open a session.
+    judge: Option<Box<dyn Judge>>,
+    /// Samples of microphone audio so far.
+    clock: u64,
+    pending: Option<Name>,
 }
 
 impl Worker {
@@ -277,18 +309,86 @@ impl Worker {
                 s.pending.extend_from_slice(&samples);
             }
         }
+        self.clock += samples.len() as u64;
+        if let Some(judge) = &mut self.judge {
+            judge.hear(&samples);
+        }
         let mut sounds = Vec::new();
         self.wake.feed(&samples, &mut |s| sounds.push(s));
         for sound in sounds {
-            match (sound, &mut self.session) {
-                (Sound::Name(name), None) => {
-                    let heard = self.wake.since_onset(MAX_LOOKBACK);
-                    self.open(Some(name), Mode::Open, heard, now);
+            match sound {
+                Sound::Name(name) if self.session.is_none() => self.named(name, now),
+                Sound::SpeechStarted => {
+                    if let Some(judge) = &mut self.judge {
+                        judge.speaking(true);
+                    }
+                    if let Some(s) = &mut self.session {
+                        s.lifetime.speech_started(now);
+                    }
                 }
-                (Sound::SpeechStarted, Some(s)) => s.lifetime.speech_started(now),
-                (Sound::Segment(_), Some(s)) => s.lifetime.speech_ended(now),
+                Sound::Segment(_) => {
+                    let span = self.wake.take_span();
+                    if let Some(judge) = &mut self.judge {
+                        judge.speaking(false);
+                    }
+                    self.settle(span, now);
+                    if let Some(s) = &mut self.session {
+                        s.lifetime.speech_ended(now);
+                    }
+                }
                 _ => {}
             }
+        }
+        self.settle(None, now);
+    }
+
+    /// The spotter heard `name` with no session open: opens one, unless only
+    /// the person's voice may, and then once it's shown to be theirs.
+    fn named(&mut self, name: String, now: Instant) {
+        if self.judge.is_none() {
+            let heard = self.wake.since_onset(MAX_LOOKBACK);
+            self.open(Some(name), Mode::Open, heard, now);
+            return;
+        }
+        self.pending = Some(Name {
+            name,
+            at: self.clock,
+        });
+    }
+
+    /// Decides a name waiting, when the speech holding it has ended (`ended`
+    /// is where it lay) or enough more of it has come to tell whose it is.
+    /// What the session is sent covers the name and what followed it.
+    fn settle(&mut self, ended: Option<(u64, u64)>, now: Instant) {
+        let Some(waited) = self.pending.as_ref().map(|p| self.clock - p.at) else {
+            return;
+        };
+        if ended.is_none() && waited < AWAIT {
+            return;
+        }
+        let Some(Name { name, at }) = self.pending.take() else {
+            return;
+        };
+        if self.session.is_some() {
+            return;
+        }
+        let heard = self.wake.since_onset(MAX_LOOKBACK + waited as usize);
+        let (from, to) = match ended {
+            Some((back_from, back_to)) => (
+                self.clock.saturating_sub(back_from),
+                self.clock.saturating_sub(back_to),
+            ),
+            None => (self.clock - heard.len() as u64, self.clock),
+        };
+        let lead = Some(at.saturating_sub(SPEECH_RATE as u64 * 3 / 5)).filter(|l| *l < from);
+        let theirs = self
+            .judge
+            .as_mut()
+            .is_none_or(|j| matches!(j.verify(from, to, lead, true), Judged::You { .. }));
+        if theirs {
+            self.open(Some(name), Mode::Open, heard, now);
+        } else {
+            tracing::info!("voice: someone else said a name; no session opened");
         }
     }
 
