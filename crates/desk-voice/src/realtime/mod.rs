@@ -30,7 +30,9 @@ use crate::personal::{Judge, Judged};
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Sound, Wake};
 use crate::voices::{Member, VoiceSpec, live_voice};
-use crate::{AudioIn, Models, SharedAudioOut, Utterance, VoiceEngine, VoiceEvents, VoiceState};
+use crate::{
+    AudioIn, Models, SharedAudioOut, Utterance, VoiceEngine, VoiceEvents, VoiceState, Who,
+};
 
 /// The most of what came before a wake the cloud may hear: enough for the
 /// name and the start of the request, not the conversation before it.
@@ -388,6 +390,10 @@ impl Worker {
             .judge
             .as_mut()
             .is_none_or(|j| matches!(j.verify(from, to, lead, true), Judged::You { .. }));
+        if self.judge.is_some() {
+            self.events
+                .heard(if theirs { Who::You } else { Who::Someone });
+        }
         if theirs {
             self.open(Some(name), Mode::Open, heard, now);
         } else {

@@ -18,6 +18,7 @@ import {
   type RoomVerdict,
   type VoiceprintSummary,
 } from "../voice/api";
+import { suggest } from "../voice/suggest";
 import { LevelMeter, useAudioDevices } from "./Audio";
 import { Countdown } from "./Countdown";
 import { setAudio, useSettings } from "./store";
@@ -87,6 +88,9 @@ export const headline = (v: RoomVerdict): string => {
 /** The numbers behind a result, line by line. */
 export function Result({ room }: { room: RoomSummary }) {
   const v = room.verdict;
+  const inputs = useAudioDevices("off").inputs;
+  const pushOnly = useSettings((s) => s.audio.pushToTalkOnly);
+  const tips = suggest(v, room.device, inputs, pushOnly);
   const date = new Date(room.made * 1000).toLocaleDateString();
   return (
     <div className="room-result" aria-label="Test result">
@@ -122,6 +126,27 @@ export function Result({ room }: { room: RoomSummary }) {
           </li>
         )}
       </ul>
+      {tips.length > 0 && (
+        <ul className="room-lines room-tips" aria-label="What would help">
+          {tips.map((t) => (
+            <li key={t.text}>
+              {t.text}
+              {t.action === "push-to-talk" && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setAudio({ pushToTalkOnly: true })}
+                  >
+                    Turn on Push to talk only
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {v.missedShort.trials < 10 && (
         <span className="small faint">
           Desk heard you say too few commands under a second to be sure of
@@ -475,6 +500,7 @@ export function TestRoom({
             state: "paused",
             device,
             why: "not-tested",
+            tried: room?.verdict ?? null,
           })}
         </p>
       )}

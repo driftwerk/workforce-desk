@@ -19,7 +19,9 @@ use crate::hub::CloudSpeech;
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Heard, Listener, LocalSpeech, sentences};
 use crate::voices::{Hearing, Member, VoiceSpec};
-use crate::{AudioIn, Models, SharedAudioOut, StopReason, VoiceEngine, VoiceEvents, VoiceState};
+use crate::{
+    AudioIn, Models, SharedAudioOut, StopReason, VoiceEngine, VoiceEvents, VoiceState, Who,
+};
 
 enum Input {
     Audio(Vec<f32>, u32),
@@ -354,7 +356,8 @@ impl Worker {
             Heard::Utterance(u) => events.utterance(&u),
             Heard::NotToThem(n) => events.notice(&n.message()),
             Heard::Nothing => events.unheard(),
-            Heard::Ignored => {}
+            Heard::You => events.heard(Who::You),
+            Heard::Ignored => events.heard(Who::Someone),
             Heard::Notice(message) => events.notice(&message),
         });
         if barged {

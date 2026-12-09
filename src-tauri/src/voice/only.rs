@@ -9,6 +9,7 @@ use desk_voice::audio::{self, prefs};
 use desk_voice::extract::Extractor;
 use desk_voice::models::{SPEAKER, VOXLOCK};
 use desk_voice::personal::{Judge, Personal, Thresholds};
+use desk_voice::room::Verdict;
 use desk_voice::voiceprint::{Cohort, Voiceprint};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -26,12 +27,19 @@ pub enum Why {
 }
 
 /// Whether Only my voice applies, as the page shows it (`voice-only-my-voice`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum Status {
     Off,
-    On { device: String },
-    Paused { device: Option<String>, why: Why },
+    On {
+        device: String,
+    },
+    /// `tried` is what Test my room made of this microphone, if it failed.
+    Paused {
+        device: Option<String>,
+        why: Why,
+        tried: Option<Verdict>,
+    },
 }
 
 /// What listening is made with when it applies.
@@ -60,20 +68,24 @@ pub fn decide(
     if !wanted {
         return (Status::Off, None);
     }
-    let paused = |why| {
+    let paused = |why, tried| {
         (
             Status::Paused {
                 device: device.map(str::to_string),
                 why,
+                tried,
             },
             None,
         )
     };
     let Some(print) = print.filter(|p| p.model == SPEAKER.id) else {
-        return paused(Why::NoVoiceprint);
+        return paused(Why::NoVoiceprint, None);
     };
     let Some((device, room)) = device.and_then(|d| Some((d, print.calibration(d)?))) else {
-        return paused(Why::NotTested);
+        let tried = device
+            .and_then(|d| print.rooms.iter().find(|r| r.device == d))
+            .map(|r| r.verdict.clone());
+        return paused(Why::NotTested, tried);
     };
     (
         Status::On {
@@ -218,7 +230,8 @@ mod tests {
                 status,
                 Status::Paused {
                     device: device.map(str::to_string),
-                    why: Why::NotTested
+                    why: Why::NotTested,
+                    tried: (device == Some("USB")).then(|| p.rooms[0].verdict.clone()),
                 }
             );
             assert!(plan.is_none(), "paused listens as it used to");
@@ -232,7 +245,8 @@ mod tests {
             status,
             Status::Paused {
                 device: Some("USB".into()),
-                why: Why::NoVoiceprint
+                why: Why::NoVoiceprint,
+                tried: None,
             }
         );
         let mut other = print(true);

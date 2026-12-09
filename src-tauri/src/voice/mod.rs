@@ -33,7 +33,7 @@ use desk_voice::speech::{Listener, Speaker};
 use desk_voice::voices::{Hearing, Provider, VoiceInfo, engine_voices, kokoro_voices};
 use desk_voice::{
     Audio, Cascade, EngineKind, ListenMode, Member, Models, Realtime, SharedAudioOut, StopReason,
-    Utterance, VoiceEngine, VoiceEvents, VoiceSpec, VoiceState,
+    Utterance, VoiceEngine, VoiceEvents, VoiceSpec, VoiceState, Who,
 };
 use eyre::eyre;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -241,6 +241,10 @@ impl VoiceEvents for Events {
 
     fn stopped(&self, reason: StopReason) {
         let _ = self.app.emit("voice-stopped", reason);
+    }
+
+    fn heard(&self, who: Who) {
+        let _ = self.app.emit("voice-heard", who);
     }
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { HeardChip, useHeardChip } from "./HeardChip";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
@@ -182,6 +183,7 @@ export function TalkPill() {
   const mic = useMic();
   const failed = mic.problem?.mode === "talk" ? mic.problem : null;
   const agent = failed?.agent ?? mic.talk;
+  const heard = useHeardChip();
   const status = useVoiceStore((s) => s.status);
   const speakingFor = useVoiceStore((s) => s.speakingFor);
   const waiting = useVoiceStore((s) => !!agent && !!s.waiting[agent]);
@@ -265,8 +267,9 @@ export function TalkPill() {
         </span>
       </button>
       <span className="sr-only" role="status" aria-live="polite">
-        {`${name}: ${view.line}`}
+        {`${name}: ${view.line}${heard ? `. ${heard.text}` : ""}`}
       </span>
+      <HeardChip announce={false} />
       {view.speaking && (
         <button type="button" className="btn btn-sm talk-stop" onClick={() => void stopSpeaking()}>
           Stop reply

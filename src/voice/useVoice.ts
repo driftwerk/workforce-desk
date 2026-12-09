@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { shown } from "./heard";
 import { hubOf, useChat } from "../chat/store";
 import { agentKey, type Agent, type DeskVoice } from "../chat/types";
 import { useSettings } from "../settings/store";
@@ -13,6 +14,7 @@ import {
   onVoiceError,
   onVoiceNotice,
   onOnlyMyVoice,
+  onVoiceHeard,
   onlyMyVoiceStatus,
   onVoiceState,
   pushToTalk,
@@ -406,6 +408,9 @@ const followMic = (): (() => void) => {
  *  (`talkHere`, `holdToTalkHere`, or its own buttons), pausing voice by
  *  name until it gives it back.
  *  Mount once in the main window, e.g. `useVoice(useSettings((s) => s.voice))`. */
+/** When "Ignored someone" was last shown. */
+let lastSomeone: number | null = null;
+
 export function useVoice(enabled: boolean) {
   const engine = voiceEngine(useSettings((s) => s.voiceEngine)).id;
   const roster = useChat((s) => s.roster);
@@ -441,6 +446,12 @@ export function useVoice(enabled: boolean) {
       onVoiceError((message) => useVoiceStore.setState({ error: message })),
       onVoiceNotice((notice) => useVoiceStore.setState({ notice })),
       onOnlyMyVoice((onlyMyVoice) => useVoiceStore.setState({ onlyMyVoice })),
+      onVoiceHeard((who) => {
+        const now = Date.now();
+        if (!shown(who, now, lastSomeone)) return;
+        if (who === "someone") lastSomeone = now;
+        useVoiceStore.setState({ heard: { who } });
+      }),
     ];
     const unfollow = followMic();
     // A talk with an agent its hub no longer lists, or whose hub is gone,

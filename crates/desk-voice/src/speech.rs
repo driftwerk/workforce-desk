@@ -65,6 +65,8 @@ pub enum Heard {
     NotToThem(NotToThem),
     /// Push-to-talk was let go with nothing said.
     Nothing,
+    /// Only my voice heard the person.
+    You,
     /// Someone else was talking: Only my voice left it unheard.
     Ignored,
     /// Something the person should know that isn't anything going wrong.
@@ -1000,7 +1002,10 @@ impl Listener {
     /// been shown to be anyone.
     fn segment(&mut self, samples: &[f32], who: Who, now: Instant, out: &mut dyn FnMut(Heard)) {
         let samples = match who {
-            Who::You(ref kept) => kept.as_slice(),
+            Who::You(ref kept) => {
+                out(Heard::You);
+                kept.as_slice()
+            }
             Who::Someone => {
                 tracing::info!("voice: not the person; ignored");
                 self.named = None;
@@ -2213,7 +2218,10 @@ mod tests {
     fn the_persons_name_wakes_desk_and_only_their_audio_is_heard() {
         let (mut listener, told, asked) = judged_listener(true, "Kat, what's on today");
         let heard = hear(&mut listener, &told, named("Kat"));
-        assert_eq!(heard, [Heard::Transcribing, kat("what's on today")]);
+        assert_eq!(
+            heard,
+            [Heard::You, Heard::Transcribing, kat("what's on today")]
+        );
         assert_eq!(told.lock().unwrap().transcribed, [KEPT]);
         let asked = asked.lock().unwrap();
         assert_eq!(asked.heard, 2 * VAD_WINDOW);

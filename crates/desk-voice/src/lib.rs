@@ -135,6 +135,14 @@ impl StopReason {
 }
 
 /// Where an engine reports what it hears and does.
+/// Who a stretch of speech was, when Only my voice judges it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Who {
+    You,
+    Someone,
+}
+
 pub trait VoiceEvents: Send + Sync + 'static {
     fn state(&self, state: &VoiceState);
     fn utterance(&self, utterance: &Utterance);
@@ -146,6 +154,9 @@ pub trait VoiceEvents: Send + Sync + 'static {
     fn notice(&self, _message: &str) {}
     /// What was being said was stopped: nothing more of that reply is wanted.
     fn stopped(&self, _reason: StopReason) {}
+    /// Only my voice judged a stretch of speech to be the person's, or
+    /// someone else's.
+    fn heard(&self, _who: Who) {}
 }
 
 /// A way of listening and speaking. Dropping it stops it.

@@ -122,6 +122,22 @@
 .voice-error {
   color: var(--blocked);
 }
+/* Who Only my voice just heard, for two seconds: the person in the signal's
+   soft colour, anyone else muted. */
+.voice-chip {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.voice-chip-you {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+}
 
 .voice-btn {
   flex: none;
