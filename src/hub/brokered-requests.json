@@ -411,8 +411,33 @@
   },
   {
     "kind": "http",
+    "method": "GET",
+    "path": "/api/desk/sessions/s1/handoff?engine=claude&machine=m1"
+  },
+  {
+    "kind": "http",
     "method": "POST",
     "path": "/api/desk/sessions/s1/handoff"
+  },
+  {
+    "kind": "http",
+    "method": "POST",
+    "path": "/api/desk/sessions/s1/handoff"
+  },
+  {
+    "kind": "http",
+    "method": "POST",
+    "path": "/api/desk/sessions/s1/handoff/started"
+  },
+  {
+    "kind": "http",
+    "method": "GET",
+    "path": "/api/desk/machines/m1/sessions/s1/handoff?engine=codex&goalOnly=true"
+  },
+  {
+    "kind": "http",
+    "method": "POST",
+    "path": "/api/desk/machines/m1/sessions/s1/handoff"
   },
   {
     "kind": "http",

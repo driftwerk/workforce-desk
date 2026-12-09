@@ -40,6 +40,7 @@ import { SearchPanel } from "../rooms/SearchPanel";
 import { OpenRoomDetails } from "../rooms/RoomDetails";
 import { MoveDialog } from "../groups/MoveDialog";
 import { HandoffDialog } from "../handoff/HandoffDialog";
+import { MachineHandoffDialog } from "../handoff/MachineHandoff";
 import { AgentPanel, useAgentPanel } from "../rooms/AgentPanel";
 import { Stage, type OpenPanel } from "../panels/Stage";
 import { useSessionName } from "../groups/names";
@@ -512,6 +513,7 @@ export function App() {
         <OpenRoomDetails />
         <MoveDialog />
         <HandoffDialog />
+        <MachineHandoffDialog />
         <LifecycleDialogs />
         <ShareAsk />
         <SetupLauncher />

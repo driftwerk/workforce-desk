@@ -264,6 +264,10 @@ export interface NewSession {
   /** Added to the session's environment, as for a terminal: Desk's Claude
    *  Code plugin folder, joined by the hub to the person's own. */
   env?: Record<string, string>;
+  /** The session it starts as, with `handed`: work handed on from the
+   *  person's own computer, whose hub kept its brief for this id. */
+  id?: string;
+  handed?: boolean;
 }
 
 /** A login shell the hub hosts for one of Desk's grid panes. */
@@ -2827,6 +2831,33 @@ export interface HandoffAsk {
   back?: boolean;
   goalOnly?: boolean;
   egressConfirmed?: boolean;
+  /** The machine it continues on (DW-857), and its folder there; or, for a
+   *  machine's session continuing here, the folder here and its goal. */
+  machine?: string;
+  folder?: string;
+  goal?: string;
+}
+
+/** What Desk starts on a machine for a handoff to it: New session's own
+ *  request, as the session whose brief this computer's hub kept. */
+export interface MachineStart {
+  id: string;
+  engine: Engine;
+  name: string;
+  cwd: string;
+  goal: string;
+  prompt: string;
+  model: string | null;
+  group: string | null;
+}
+
+/** A handoff to a machine, its brief kept: what Desk starts there. */
+export interface MachineHandoff {
+  machine: string;
+  start: MachineStart;
+  included: Included;
+  said: string;
+  egress: string;
 }
 
 /** What a brief holds, and of how many. */

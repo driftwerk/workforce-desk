@@ -188,9 +188,19 @@ const HTTP: &[Route] = &[
     with_query(
         "GET",
         "/api/desk/sessions/{}/handoff",
-        &["engine", "account", "place", "back", "goalOnly", "derive"],
+        &["engine", "account", "place", "back", "goalOnly", "derive", "machine"],
     ),
     route("POST", "/api/desk/sessions/{}/handoff"),
+    // Continuing on a machine (DW-857): whether the session Desk started
+    // there for a handoff started, and a machine's session's work
+    // continuing here, briefed from what this computer remembers of it.
+    route("POST", "/api/desk/sessions/{}/handoff/started"),
+    with_query(
+        "GET",
+        "/api/desk/machines/{}/sessions/{}/handoff",
+        &["engine", "goalOnly"],
+    ),
+    route("POST", "/api/desk/machines/{}/sessions/{}/handoff"),
     route("GET", "/api/desk/sessions/{}/lineage"),
     // The vault: which keys there are, and setting one. Never a key's value.
     route("GET", "/api/vault"),

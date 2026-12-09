@@ -8,10 +8,13 @@ import { askMove, canMove, sessionSubject } from "../groups/move";
 import { useSessionNames } from "../groups/names";
 import { canHandOff } from "../handoff/LineageChips";
 import { askHandoff } from "../handoff/store";
+import { handOnTo, useMachineHandoff } from "../handoff/MachineHandoff";
+import { useMachines } from "../hub/engines";
 import { LOCAL, machineOf, sessionKey } from "../hub/machines";
 import { hubFor, useDesk } from "../hub/store";
 import type { Session } from "../hub/types";
 import { useLinePanel } from "../line/panel";
+import { nameOfMachine } from "../machines/words";
 import type { MenuEntry } from "../ui/Menu";
 import { approvalsSwitchable, lifecycleActions, sessionActions, setApprovalsInDesk } from "./actions";
 
@@ -35,7 +38,16 @@ export function useSessionMenu(session: Session | null | undefined, { onEditGoal
   const allAccounts = accountStore((s) => s.accounts);
   // Where Claude Code says it isn't logged in, its own sign-in is no choice.
   const ownWorks = accountStore((s) => ownSignInWorks(s.claudeSignIn));
+  const machines = useMachines((s) => s.machines);
   if (!session) return { session: [], driver: [], lifecycle: [] };
+  // Its work goes on on another computer: a machine, or this one (DW-857).
+  const onComputers: MenuEntry[] = session.origin === "desk" || machineOf(session) !== LOCAL
+    ? handOnTo(session, machines).map((to): MenuEntry => ({
+        kind: "item",
+        label: `Continue on ${nameOfMachine(to, machines)}…`,
+        onSelect: () => useMachineHandoff.getState().open({ key: sessionKey(session), to }),
+      }))
+    : [];
   const fail = useDesk.getState().fail;
   // Another account for a session Desk started (one in a terminal of its
   // own is moved there).
@@ -55,6 +67,7 @@ export function useSessionMenu(session: Session | null | undefined, { onEditGoal
   return {
     session: [
       ...(canHandOff(session) ? [{ kind: "item" as const, label: "Continue in…", onSelect: () => askHandoff({ id: session.id }) }] : []),
+      ...onComputers,
       ...(accounts.length ? [{ kind: "item" as const, label: "Account", submenu: account }] : []),
       // This computer's session moves between groups as the hub previews it.
       ...(machineOf(session) === LOCAL && canMove()
