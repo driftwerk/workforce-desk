@@ -1905,6 +1905,33 @@ body.side-resizing * {
 .toast-error {
   border-color: var(--blocked);
 }
+/* "Copied", beside the pointer for a moment after a selection is copied. */
+.copied-hint {
+  position: fixed;
+  padding: 3px 8px;
+  border-radius: var(--radius);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 16px var(--shadow-soft);
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 30;
+  animation: copied-hint 1.2s ease-out forwards;
+}
+@keyframes copied-hint {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .copied-hint {
+    animation: none;
+  }
+}
 .panel-error {
   flex: 1;
   padding: 32px;
