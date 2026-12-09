@@ -294,7 +294,8 @@ impl Personal {
     }
 
     fn window_score(&mut self, range: &Range<u64>) -> Option<f32> {
-        let whole = range.end - range.start == WINDOW as u64 && range.start.is_multiple_of(HOP as u64);
+        let whole =
+            range.end - range.start == WINDOW as u64 && range.start.is_multiple_of(HOP as u64);
         if whole && let Some(s) = self.windows.get(&range.start) {
             return *s;
         }
