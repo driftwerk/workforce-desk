@@ -1,0 +1,605 @@
+//! Test my room: whether Only my voice gets at least 99% right in the
+//! person's own room, on their own microphone, measured before it can be
+//! switched on.
+//!
+//! The person stays quiet while the room is heard (part 1), then reads
+//! commands aloud (part 2, in rounds). Each stretch of speech is a trial,
+//! judged by the real [`Personal`] exactly as when listening. Others' voices
+//! come from the room itself and from the reference impostors committed with
+//! Desk. A threshold for each length of speech is chosen on half the trials
+//! and tried on the other half, then the halves swap, so the rates reported
+//! are those of trials a threshold never saw.
+
+use std::ops::Range;
+
+use serde::{Deserialize, Serialize};
+
+use crate::mix::{levels, mixed, percentile, ratio_db};
+use crate::personal::{Judge, Personal, Thresholds, bucket};
+use crate::resample::SPEECH_RATE;
+use crate::trials::{Rate, Scores};
+use crate::voiceprint::Scorer;
+use crate::voiceprint::cohort::Reference;
+
+/// How long the room is heard without the person, in seconds.
+pub const QUIET_SECONDS: f32 = 30.0;
+/// How long each round of the person reading takes, in seconds.
+pub const ROUND_SECONDS: f32 = 90.0;
+/// The fewest trials of the person a pass rests on.
+pub const MIN_TARGET: usize = 100;
+/// The fewest trials of others a pass rests on.
+pub const MIN_IMPOSTOR: usize = 300;
+/// The highest either rate may be to pass.
+pub const LIMIT: f64 = 0.01;
+
+const RATE: usize = SPEECH_RATE as usize;
+/// A stretch of speech longer than this is split at a pause.
+const LONGEST: usize = RATE * 8;
+/// Less speech than this isn't a trial.
+const SHORTEST: usize = RATE * 3 / 10;
+/// What a pause is looked for in.
+const FRAME: usize = RATE / 10;
+/// The fewest trials of both kinds a length of speech needs for its own
+/// threshold; fewer keep the measured one.
+const MIN_BUCKET: usize = 10;
+/// How far, in dB, the room's voices may sit from the person's when they
+/// talk over them.
+const OVER_DB: (f32, f32) = (-6.0, 12.0);
+
+/// Errors out of trials, with how bad the rate could still be.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counted {
+    pub errors: usize,
+    pub trials: usize,
+    pub upper: f64,
+}
+
+impl From<Rate> for Counted {
+    fn from(r: Rate) -> Self {
+        Self {
+            errors: r.errors,
+            trials: r.trials,
+            upper: r.upper(),
+        }
+    }
+}
+
+impl Counted {
+    pub fn fraction(&self) -> f64 {
+        Rate::of(self.errors, self.trials).fraction()
+    }
+}
+
+/// What Test my room made of a room.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Verdict {
+    /// Both rates are at most 1%, on enough trials.
+    pub passed: bool,
+    /// Something the person said that Desk ignored.
+    pub missed: Counted,
+    /// Something someone else said that Desk acted on.
+    pub accepted: Counted,
+    /// Of `missed`, what was under a second long.
+    pub missed_short: Counted,
+    /// Of `accepted`, what was under a second long.
+    pub accepted_short: Counted,
+    /// Impostor trials that were people in the room.
+    pub room_voices: usize,
+    /// Impostor trials that were Desk's reference voices.
+    pub reference_voices: usize,
+    /// The person read over the room's voices, and was still heard.
+    pub overlap: Option<Counted>,
+    /// How loud the room was while the person stayed quiet, in dB below
+    /// full scale; `None` when it was silent.
+    pub room_level: Option<f32>,
+    /// How loud the person was above the room, in dB.
+    pub speech_above_room: Option<f32>,
+}
+
+impl Verdict {
+    /// Why it didn't pass, in the person's words; `None` when it did.
+    pub fn shortfall(&self) -> Option<String> {
+        if self.passed {
+            return None;
+        }
+        if self.missed.trials < MIN_TARGET {
+            return Some(format!(
+                "Desk heard you in only {} short stretches. It needs {MIN_TARGET} to be sure.",
+                self.missed.trials
+            ));
+        }
+        None
+    }
+}
+
+/// What a room was heard as.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Calibrated {
+    /// What Desk listens with in this room, one threshold for each length of
+    /// speech.
+    pub thresholds: Thresholds,
+    pub verdict: Verdict,
+}
+
+/// The audio of Test my room's two parts, 16 kHz, with where Silero heard
+/// speech in each.
+#[derive(Debug, Clone, Copy)]
+pub struct Recordings<'a> {
+    pub quiet: &'a [f32],
+    pub quiet_spans: &'a [Range<usize>],
+    pub read: &'a [f32],
+    pub read_spans: &'a [Range<usize>],
+}
+
+/// `spans` as trials: each cut at its longest pause while it is too long,
+/// and left out when too short to judge.
+pub fn clips(samples: &[f32], spans: &[Range<usize>]) -> Vec<Range<usize>> {
+    spans
+        .iter()
+        .flat_map(|s| {
+            split(
+                samples,
+                s.start.min(samples.len())..s.end.min(samples.len()),
+            )
+        })
+        .filter(|s| s.len() >= SHORTEST)
+        .collect()
+}
+
+fn split(samples: &[f32], span: Range<usize>) -> Vec<Range<usize>> {
+    if span.len() <= LONGEST {
+        return vec![span];
+    }
+    let frames = levels(&samples[span.clone()], FRAME);
+    let (from, to) = (frames.len() / 4, frames.len() * 3 / 4);
+    let quietest = (from..to.max(from + 1))
+        .filter_map(|i| frames.get(i).map(|l| (i, *l)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(frames.len() / 2, |(i, _)| i);
+    let at = span.start + quietest * FRAME;
+    let mut halves = split(samples, span.start..at);
+    halves.extend(split(samples, at..span.end));
+    halves
+}
+
+/// One stretch of speech, judged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Trial {
+    /// How like the person it was; not at all when none of it was theirs.
+    score: f32,
+    /// The seconds of speech the score rests on.
+    seconds: f32,
+    /// Which half it is calibrated or reported in.
+    half: usize,
+}
+
+impl Trial {
+    fn accepted(&self, t: &Thresholds) -> bool {
+        self.score >= t.utterance_for(self.seconds)
+    }
+}
+
+/// What `personal` makes of each of `clips`, one after another as if they
+/// were said in turn. `personal` must not have heard anything yet.
+fn judged(personal: &mut Personal, clips: &[&[f32]], frame: f32) -> Vec<Trial> {
+    let mut at = 0u64;
+    clips
+        .iter()
+        .enumerate()
+        .map(|(i, clip)| {
+            personal.hear(clip);
+            let (from, to) = (at, at + clip.len() as u64);
+            at = to;
+            let (score, seconds) = personal.weigh(from, to, None, frame).map_or_else(
+                || (f32::NEG_INFINITY, clip.len() as f32 / SPEECH_RATE as f32),
+                |w| (w.score, w.seconds),
+            );
+            Trial {
+                score,
+                seconds,
+                half: i % 2,
+            }
+        })
+        .collect()
+}
+
+/// Whether `personal`, listening with `thresholds`, would act on each of
+/// `clips`, said one after another. `personal` must not have heard anything.
+pub fn accepted(personal: &mut Personal, thresholds: &Thresholds, clips: &[&[f32]]) -> Vec<bool> {
+    judged(personal, clips, thresholds.frame())
+        .iter()
+        .map(|t| t.accepted(thresholds))
+        .collect()
+}
+
+fn scores_in(bucket_of: usize, targets: &[Trial], impostors: &[Trial]) -> Scores {
+    let pick = |trials: &[Trial]| {
+        trials
+            .iter()
+            .filter(|t| bucket(t.seconds) == bucket_of)
+            .map(|t| t.score)
+            .collect()
+    };
+    Scores {
+        target: pick(targets),
+        impostor: pick(impostors),
+    }
+}
+
+/// The thresholds that make the worse error least for each length of speech
+/// the person was heard saying enough. A length they weren't heard saying
+/// is not claimed: its threshold sits just above every impostor of that
+/// length, so Desk waits for more speech rather than act on it alone.
+fn chosen(targets: &[Trial], impostors: &[Trial]) -> Thresholds {
+    let mut t = Thresholds::MEASURED;
+    for b in 0..t.utterance.len() {
+        let scores = scores_in(b, targets, impostors);
+        if scores.impostor.len() < MIN_BUCKET {
+            continue;
+        }
+        t.utterance[b] = if scores.target.len() >= MIN_BUCKET {
+            scores.best_threshold()
+        } else {
+            scores
+                .impostor
+                .iter()
+                .copied()
+                .filter(|s| s.is_finite())
+                .fold(f32::NEG_INFINITY, f32::max)
+                .max(Thresholds::MEASURED.utterance[b])
+                + 1e-3
+        };
+    }
+    t
+}
+
+fn of_half(trials: &[Trial], half: usize) -> Vec<Trial> {
+    trials.iter().filter(|t| t.half == half).copied().collect()
+}
+
+/// What accepting at `t` gets wrong among the trials in `keep`.
+fn errors(
+    t: &Thresholds,
+    targets: &[Trial],
+    impostors: &[Trial],
+    keep: impl Fn(&Trial) -> bool,
+) -> (Rate, Rate) {
+    let (targets, impostors): (Vec<_>, Vec<_>) = (
+        targets.iter().filter(|t| keep(t)).collect(),
+        impostors.iter().filter(|t| keep(t)).collect(),
+    );
+    (
+        Rate::of(
+            targets.iter().filter(|x| !x.accepted(t)).count(),
+            targets.len(),
+        ),
+        Rate::of(
+            impostors.iter().filter(|x| x.accepted(t)).count(),
+            impostors.len(),
+        ),
+    )
+}
+
+/// How the thresholds chosen on each half do on the other, together: every
+/// trial is counted once, by thresholds that never saw it.
+fn held_out(targets: &[Trial], impostors: &[Trial], keep: impl Fn(&Trial) -> bool) -> (Rate, Rate) {
+    let mut missed = Rate::default();
+    let mut accepted = Rate::default();
+    for tuned_on in [0, 1] {
+        let t = chosen(&of_half(targets, tuned_on), &of_half(impostors, tuned_on));
+        let (m, a) = errors(&t, targets, impostors, |x| x.half != tuned_on && keep(x));
+        missed = Rate::of(missed.errors + m.errors, missed.trials + m.trials);
+        accepted = Rate::of(accepted.errors + a.errors, accepted.trials + a.trials);
+    }
+    (missed, accepted)
+}
+
+/// The reference impostors as trials, never more than one voice to a half.
+fn references(reference: &[Reference], scorer: &Scorer) -> Vec<Trial> {
+    reference
+        .iter()
+        .map(|r| Trial {
+            score: scorer.score(&r.embedding),
+            seconds: f32::from(r.tenths) / 10.0,
+            half: usize::from(r.speaker) % 2,
+        })
+        .collect()
+}
+
+/// A level in dB below full scale; `None` for silence.
+fn db(level: f32) -> Option<f32> {
+    (level > 0.0).then(|| 20.0 * level.log10())
+}
+
+/// How loud a room is: the level of its median 25 ms stretch.
+fn room_level(samples: &[f32]) -> Option<f32> {
+    db(percentile(&levels(samples, RATE / 40), 0.5)?)
+}
+
+fn concat(samples: &[f32], spans: &[Range<usize>]) -> Vec<f32> {
+    spans
+        .iter()
+        .flat_map(|s| samples[s.clone()].to_vec())
+        .collect()
+}
+
+/// Runs the whole procedure on `rec`: `make` gives a [`Personal`] that has
+/// heard nothing, for each pass.
+pub fn run(
+    rec: &Recordings,
+    make: impl Fn() -> Personal,
+    scorer: &Scorer,
+    reference: &[Reference],
+) -> Calibrated {
+    let target_clips = clips(rec.read, rec.read_spans);
+    let room_clips = clips(rec.quiet, rec.quiet_spans);
+    let target_audio: Vec<&[f32]> = target_clips.iter().map(|c| &rec.read[c.clone()]).collect();
+    let room_audio: Vec<&[f32]> = room_clips.iter().map(|c| &rec.quiet[c.clone()]).collect();
+    let reference = references(reference, scorer);
+
+    let overlapped = overlaps(&target_audio, &room_audio);
+    let overlapped: Vec<&[f32]> = overlapped.iter().map(Vec::as_slice).collect();
+
+    let measure = |frame: f32| {
+        let targets = judged(&mut make(), &target_audio, frame);
+        let mut impostors = judged(&mut make(), &room_audio, frame);
+        impostors.extend(reference.iter().copied());
+        (targets, impostors)
+    };
+    let (targets, impostors) = measure(Thresholds::MEASURED.frame());
+    let (targets, impostors) = measure(chosen(&targets, &impostors).frame());
+    let thresholds = chosen(&targets, &impostors);
+    let over = judged(&mut make(), &overlapped, thresholds.frame());
+
+    let (missed, accepted) = held_out(&targets, &impostors, |_| true);
+    let (missed_short, accepted_short) = held_out(&targets, &impostors, |t| bucket(t.seconds) == 0);
+    let overlap = (!over.is_empty()).then(|| {
+        let (missed, _) = errors(&thresholds, &over, &[], |_| true);
+        missed.into()
+    });
+    let level_of_speech = ratio_db(&concat(rec.read, rec.read_spans), rec.quiet);
+    Calibrated {
+        verdict: Verdict {
+            passed: missed.trials >= MIN_TARGET
+                && accepted.trials >= MIN_IMPOSTOR
+                && missed.fraction() <= LIMIT
+                && accepted.fraction() <= LIMIT,
+            missed: missed.into(),
+            accepted: accepted.into(),
+            missed_short: missed_short.into(),
+            accepted_short: accepted_short.into(),
+            room_voices: room_audio.len(),
+            reference_voices: reference.len(),
+            overlap,
+            room_level: room_level(rec.quiet),
+            speech_above_room: level_of_speech,
+        },
+        thresholds,
+    }
+}
+
+/// What the person said with the room's voices over it, at the level the
+/// room's own were heard: one for each of what they said.
+fn overlaps(said: &[&[f32]], room: &[&[f32]]) -> Vec<Vec<f32>> {
+    if room.is_empty() {
+        return Vec::new();
+    }
+    let voices: Vec<f32> = room.iter().flat_map(|c| c.iter().copied()).collect();
+    said.iter()
+        .map(|s| {
+            let at = ratio_db(s, &voices).unwrap_or(0.0);
+            mixed(s, &voices, at.clamp(OVER_DB.0, OVER_DB.1))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)]
+mod tests {
+    use super::*;
+    use crate::voiceprint::Speakers;
+    use crate::voiceprint::tests::{ByLevel, voice};
+
+    fn make() -> Personal {
+        Personal::new(
+            Box::new(ByLevel),
+            ByLevel.embed(&[0.0]).unwrap(),
+            Vec::new(),
+            Thresholds {
+                utterance: [0.9; 4],
+                frame_margin: 0.0,
+                adapt_margin: 0.05,
+            },
+        )
+    }
+
+    fn scorer() -> Scorer {
+        Scorer::new(ByLevel.embed(&[0.0]).unwrap(), Vec::new())
+    }
+
+    fn reference(speaker: u8, level: f32, tenths: u8) -> Reference {
+        Reference {
+            speaker,
+            tenths,
+            embedding: ByLevel.embed(&[level]).unwrap(),
+        }
+    }
+
+    /// `n` stretches of speech at `level`, each 2 s, a second apart.
+    fn said(level: f32, n: usize) -> (Vec<f32>, Vec<Range<usize>>) {
+        let mut audio = Vec::new();
+        let mut spans = Vec::new();
+        for _ in 0..n {
+            audio.extend(voice(0.0, 1.0));
+            let from = audio.len();
+            audio.extend(voice(level, 2.0));
+            spans.push(from..audio.len());
+        }
+        (audio, spans)
+    }
+
+    #[test]
+    fn long_speech_is_split_at_its_pause_and_never_into_overlapping_windows() {
+        let mut audio = voice(0.5, 6.0);
+        audio.extend(voice(0.0, 0.5));
+        audio.extend(voice(0.5, 6.0));
+        let cut = clips(&audio, &[0..audio.len()]);
+        assert_eq!(cut.len(), 2);
+        assert_eq!(cut[0].end, cut[1].start);
+        assert!(cut[0].end.abs_diff(6 * RATE + RATE / 4) <= RATE / 2);
+        assert!(cut.iter().all(|c| c.len() <= LONGEST));
+        assert_eq!(cut.iter().map(|c| c.len()).sum::<usize>(), audio.len());
+    }
+
+    #[test]
+    fn speech_too_short_to_judge_is_no_trial() {
+        let audio = voice(0.1, 2.0);
+        assert!(clips(&audio, &[0..RATE / 10, RATE..2 * RATE]).len() == 1);
+    }
+
+    #[test]
+    fn the_room_decides_the_way_listening_does() {
+        let mut p = make();
+        let me = voice(0.0, 2.0);
+        let other = voice(0.8, 2.0);
+        p.hear(&me);
+        let w = p.weigh(0, me.len() as u64, None, 0.0).unwrap();
+        let trial = judged(&mut make(), &[&me], 0.0)[0];
+        assert_eq!(trial.score, w.score);
+        assert_eq!(
+            trial.accepted(&thresholds()),
+            matches!(
+                p.verify(0, me.len() as u64, None, false),
+                crate::personal::Judged::You { .. }
+            )
+        );
+        let trial = judged(&mut make(), &[&other], 0.0)[0];
+        assert!(!trial.accepted(&thresholds()));
+    }
+
+    fn thresholds() -> Thresholds {
+        Thresholds {
+            utterance: [0.9; 4],
+            frame_margin: 0.0,
+            adapt_margin: 0.05,
+        }
+    }
+
+    #[test]
+    fn a_stretch_none_of_which_is_theirs_scores_nothing() {
+        let other = voice(0.8, 2.0);
+        let t = judged(&mut make(), &[&other], 0.9)[0];
+        assert_eq!(t.score, f32::NEG_INFINITY);
+        assert!(!t.accepted(&Thresholds::MEASURED));
+    }
+
+    #[test]
+    fn a_room_that_tells_voices_apart_passes_on_enough_trials() {
+        let (read, read_spans) = said(0.0, 120);
+        let (quiet, quiet_spans) = said(0.8, 12);
+        let refs: Vec<Reference> = (0..400)
+            .map(|i| {
+                reference(
+                    (i % 20) as u8,
+                    0.6 + (i % 7) as f32 * 0.05,
+                    20 + (i % 30) as u8,
+                )
+            })
+            .collect();
+        let rec = Recordings {
+            quiet: &quiet,
+            quiet_spans: &quiet_spans,
+            read: &read,
+            read_spans: &read_spans,
+        };
+        let c = run(&rec, make, &scorer(), &refs);
+        assert!(c.verdict.passed, "{:?}", c.verdict);
+        assert_eq!(c.verdict.missed, Counted::from(Rate::of(0, 120)));
+        assert_eq!(c.verdict.room_voices, 12);
+        assert_eq!(c.verdict.reference_voices, 400);
+        assert_eq!(c.verdict.accepted.trials, 412);
+        assert_eq!(c.verdict.overlap.map(|o| o.trials), Some(120));
+        assert!(c.verdict.room_level.is_some());
+    }
+
+    #[test]
+    fn a_length_the_person_was_not_heard_saying_is_not_claimed() {
+        let trial = |score: f32, seconds: f32, i: usize| Trial {
+            score,
+            seconds,
+            half: i % 2,
+        };
+        let impostors: Vec<Trial> = (0..20)
+            .map(|i| trial(0.4 + i as f32 * 0.05, 0.8, i))
+            .collect();
+        let targets: Vec<Trial> = (0..20).map(|i| trial(5.0, 3.0, i)).collect();
+        let t = chosen(&targets, &impostors);
+        assert!(t.utterance[0] > 1.35, "above every impostor of that length");
+        assert_eq!(t.utterance[2..], Thresholds::MEASURED.utterance[2..]);
+    }
+
+    #[test]
+    fn too_few_trials_of_the_person_never_pass() {
+        let (read, read_spans) = said(0.0, 30);
+        let (quiet, quiet_spans) = said(0.8, 5);
+        let refs: Vec<Reference> = (0..400)
+            .map(|i| reference((i % 20) as u8, 0.8, 20))
+            .collect();
+        let rec = Recordings {
+            quiet: &quiet,
+            quiet_spans: &quiet_spans,
+            read: &read,
+            read_spans: &read_spans,
+        };
+        let c = run(&rec, make, &scorer(), &refs);
+        assert!(!c.verdict.passed);
+        assert!(c.verdict.shortfall().unwrap().contains("30"));
+    }
+
+    #[test]
+    fn someone_who_sounds_like_the_person_fails_on_false_accepts() {
+        let (read, read_spans) = said(0.0, 120);
+        let (quiet, quiet_spans) = said(0.0, 12);
+        let refs: Vec<Reference> = (0..400)
+            .map(|i| reference((i % 20) as u8, 0.8, 20))
+            .collect();
+        let rec = Recordings {
+            quiet: &quiet,
+            quiet_spans: &quiet_spans,
+            read: &read,
+            read_spans: &read_spans,
+        };
+        let c = run(&rec, make, &scorer(), &refs);
+        assert!(!c.verdict.passed);
+        assert!(c.verdict.accepted.errors > 0 || c.verdict.missed.errors > 0);
+    }
+
+    #[test]
+    fn reference_voices_split_between_the_halves_by_voice() {
+        let refs = [
+            reference(2, 0.5, 20),
+            reference(3, 0.5, 20),
+            reference(4, 0.5, 20),
+        ];
+        let t = references(&refs, &scorer());
+        assert_eq!(t.iter().map(|t| t.half).collect::<Vec<_>>(), [0, 1, 0]);
+    }
+
+    #[test]
+    fn a_silent_room_has_no_level_and_no_voices() {
+        let (read, read_spans) = said(0.0, 4);
+        let quiet = vec![0.0; RATE];
+        let rec = Recordings {
+            quiet: &quiet,
+            quiet_spans: &[],
+            read: &read,
+            read_spans: &read_spans,
+        };
+        let c = run(&rec, make, &scorer(), &[]);
+        assert_eq!(c.verdict.room_voices, 0);
+        assert_eq!(c.verdict.room_level, None);
+        assert_eq!(c.verdict.overlap, None);
+    }
+}

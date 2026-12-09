@@ -33,7 +33,7 @@ describe("settings", () => {
   it("an older settings file uses the system's microphone and speaker, and a change is saved", async () => {
     vi.mocked(loadSettings).mockResolvedValue(older);
     await useSettings.getState().load();
-    expect(useSettings.getState().audio).toEqual({ input: null, output: null, echoCancel: true, sensitivity: 0.5, pushToTalkOnly: false });
+    expect(useSettings.getState().audio).toEqual({ input: null, output: null, echoCancel: true, sensitivity: 0.5, pushToTalkOnly: false, onlyMyVoice: false });
     setAudio({ input: { id: "yeti", name: "Yeti Stereo Microphone" } });
     expect(vi.mocked(saveSettings).mock.calls.at(-1)?.[0].audio).toMatchObject({ input: { id: "yeti" }, echoCancel: true });
   });

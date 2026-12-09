@@ -223,6 +223,8 @@ export type EnrolStep =
 export interface VoiceprintSummary {
   made: number;
   steps: { step: EnrolStep; device: string | null; seconds: number }[];
+  /** Each microphone Test my room has heard. */
+  rooms: RoomSummary[];
 }
 
 /** How long each step records, in seconds (as the native side's `STEP_SECONDS`). */
@@ -252,6 +254,103 @@ export const enrolCancel = (): Promise<void> => invoke("voice_enrol_cancel");
 /** Makes the voiceprint from the steps taken, in place of any before it. */
 export const enrolFinish = (): Promise<VoiceprintSummary> =>
   invoke("voice_enrol_finish");
+
+/** A rate of errors out of trials, with how bad it could still be (95%). */
+export interface Counted {
+  errors: number;
+  trials: number;
+  upper: number;
+}
+
+/** What Test my room made of a room on one microphone. */
+export interface RoomVerdict {
+  /** Both rates are at most 1%, on enough trials. */
+  passed: boolean;
+  /** Something the person said that Desk ignored. */
+  missed: Counted;
+  /** Something someone else said that Desk acted on. */
+  accepted: Counted;
+  missedShort: Counted;
+  acceptedShort: Counted;
+  /** Of the others' trials, the people in the room. */
+  roomVoices: number;
+  /** Of the others' trials, Desk's reference voices. */
+  referenceVoices: number;
+  /** The person read over the room's voices: how often it missed them. */
+  overlap: Counted | null;
+  /** How loud the room was, in dB below full scale. */
+  roomLevel: number | null;
+  /** How loud the person was above the room, in dB. */
+  speechAboveRoom: number | null;
+}
+
+/** What Test my room made of a microphone, and when (Unix seconds). */
+export interface RoomSummary {
+  device: string;
+  made: number;
+  verdict: RoomVerdict;
+}
+
+/** The fewest stretches of the person's reading a pass rests on (as
+ *  `desk_voice::room::MIN_TARGET`). */
+export const ROOM_TRIALS = 100;
+/** How long each part records, in seconds (as the native side). */
+export const ROOM_QUIET_SECONDS = 30;
+export const ROOM_ROUND_SECONDS = 90;
+
+export type RoomPart = "quiet" | "read";
+
+/** What a part left Test my room with. */
+export interface PartHeard {
+  /** Stretches of the person's reading heard so far, over every round. */
+  trials: number;
+  /** Stretches of speech the room itself had. */
+  roomVoices: number;
+  needed: number;
+}
+
+/** Records one part of Test my room: `"quiet"` (the person stays silent while
+ *  the room is heard) or `"read"` (a round of reading, added to the rounds
+ *  before it). Rejects with what to do differently, or "cancelled". */
+export const roomPart = (part: RoomPart): Promise<PartHeard> =>
+  invoke("voice_room_part", { part });
+
+/** Stops the part being recorded, keeping the parts heard. */
+export const roomStop = (): Promise<void> => invoke("voice_room_stop");
+
+/** Stops the part being recorded and drops what was heard. */
+export const roomCancel = (): Promise<void> => invoke("voice_room_cancel");
+
+/** Measures the room from what was heard, and keeps the result for the
+ *  microphone it was heard on. */
+export const roomFinish = (): Promise<RoomSummary> =>
+  invoke("voice_room_finish");
+
+/** Whether Only my voice applies, and if not, why. */
+export type OnlyMyVoiceStatus =
+  | { state: "off" }
+  | { state: "on"; device: string }
+  | {
+      state: "paused";
+      device: string | null;
+      why: "no-voiceprint" | "not-tested";
+    };
+
+export const onlyMyVoiceStatus = (): Promise<OnlyMyVoiceStatus> =>
+  invoke("voice_only_my_voice");
+
+export const onOnlyMyVoice = (
+  f: (status: OnlyMyVoiceStatus) => void,
+): Promise<() => void> =>
+  listen<OnlyMyVoiceStatus>("voice-only-my-voice", (e) => f(e.payload));
+
+/** Why Only my voice is paused, in the person's words; null when it isn't. */
+export const pausedLine = (s: OnlyMyVoiceStatus): string | null =>
+  s.state !== "paused"
+    ? null
+    : s.why === "no-voiceprint"
+      ? "Only my voice is paused: teach Desk your voice."
+      : `Only my voice is paused: test your room with ${s.device ?? "this microphone"}.`;
 
 /** Forgets the person's voice: the voiceprint and the speech kept with it. */
 export const forgetVoiceprint = (): Promise<void> =>

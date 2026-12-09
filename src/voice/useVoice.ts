@@ -12,6 +12,8 @@ import {
   onUtterance,
   onVoiceError,
   onVoiceNotice,
+  onOnlyMyVoice,
+  onlyMyVoiceStatus,
   onVoiceState,
   pushToTalk,
   setVoiceRoster,
@@ -438,6 +440,7 @@ export function useVoice(enabled: boolean) {
       onSpeechStopped(() => turns.stopped()),
       onVoiceError((message) => useVoiceStore.setState({ error: message })),
       onVoiceNotice((notice) => useVoiceStore.setState({ notice })),
+      onOnlyMyVoice((onlyMyVoice) => useVoiceStore.setState({ onlyMyVoice })),
     ];
     const unfollow = followMic();
     // A talk with an agent its hub no longer lists, or whose hub is gone,
@@ -455,6 +458,9 @@ export function useVoice(enabled: boolean) {
     voiceStatus()
       .then((status) => useVoiceStore.setState({ status }))
       .catch(failed);
+    onlyMyVoiceStatus()
+      .then((onlyMyVoice) => useVoiceStore.setState({ onlyMyVoice }))
+      .catch(() => undefined);
     return () => {
       turns.stop();
       unfollow();

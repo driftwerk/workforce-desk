@@ -103,6 +103,7 @@
     "allow-voice-claim",
     "allow-voice-listen-start",
     "allow-voice-listen-stop",
+    "allow-voice-only-my-voice",
     "allow-voice-listen-cancel",
     "allow-voice-set-roster",
     "allow-voice-push-to-talk",

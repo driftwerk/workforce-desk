@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use eyre::{Context, Result};
 
 use super::sample::clearest;
-use super::{Take, VERSION, Voiceprint};
+use super::{Calibration, Take, VERSION, Voiceprint};
 use crate::resample::SPEECH_RATE;
 
 const PRINT: &str = "voiceprint.json";
@@ -77,6 +77,24 @@ impl Store {
         std::fs::rename(&staging, &self.dir)
             .with_context(|| format!("keeping the voiceprint in {}", self.dir.display()))?;
         remove(&old)
+    }
+
+    /// Keeps `room` with the voiceprint, in place of the one before it for
+    /// the same microphone. `false` when there is no voiceprint, or it is
+    /// not the one `room` was made with.
+    pub fn calibrated(&self, room: Calibration) -> Result<bool> {
+        let Some(mut print) = self.read()? else {
+            return Ok(false);
+        };
+        if room.centroid.cosine(&print.centroid()) <= super::SAME_CENTROID {
+            return Ok(false);
+        }
+        print.rooms.retain(|r| r.device != room.device);
+        print.rooms.push(room);
+        let partial = self.dir.join(".voiceprint.partial");
+        written(&partial, &serde_json::to_vec_pretty(&print)?)?;
+        std::fs::rename(&partial, self.dir.join(PRINT))?;
+        Ok(true)
     }
 
     /// The 3 s sample of the person's voice target-speaker extraction is
@@ -169,8 +187,8 @@ fn wav(samples: &[f32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voiceprint::Step;
     use crate::voiceprint::tests::{ByLevel, voice};
+    use crate::voiceprint::{Embedding, Step};
 
     #[test]
     fn a_voiceprint_is_kept_with_its_speech_and_forgotten_whole() {
@@ -265,5 +283,65 @@ mod tests {
         store.forget().unwrap();
         assert_eq!(store.read().unwrap(), None);
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn a_room_is_kept_with_the_voiceprint_it_was_made_with_and_one_for_each_microphone() {
+        use crate::room::{Counted, Verdict};
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("voiceprint"));
+        let takes = [Take::new(Step::QuietClose, None, voice(0.25, 4.0))];
+        let print = Voiceprint::of(&ByLevel, &takes, 1).unwrap();
+        let counted = Counted::from(crate::trials::Rate::of(0, 100));
+        let room = |device: &str, passed, centroid| Calibration {
+            device: device.into(),
+            made: 5,
+            centroid,
+            thresholds: crate::personal::Thresholds::MEASURED,
+            verdict: Verdict {
+                passed,
+                missed: counted,
+                accepted: counted,
+                missed_short: counted,
+                accepted_short: counted,
+                room_voices: 0,
+                reference_voices: 0,
+                overlap: None,
+                room_level: None,
+                speech_above_room: None,
+            },
+        };
+        assert!(
+            !store
+                .calibrated(room("USB", true, print.centroid()))
+                .unwrap()
+        );
+        store.save(&print, &takes).unwrap();
+        assert!(
+            store
+                .calibrated(room("USB", false, print.centroid()))
+                .unwrap()
+        );
+        assert!(
+            store
+                .calibrated(room("USB", true, print.centroid()))
+                .unwrap()
+        );
+        assert!(
+            store
+                .calibrated(room("Built-in", false, print.centroid()))
+                .unwrap()
+        );
+        let kept = store.read().unwrap().unwrap();
+        assert_eq!(kept.rooms.len(), 2);
+        assert!(kept.calibration("USB").is_some());
+        assert!(kept.calibration("Built-in").is_none(), "failed");
+        assert!(kept.calibration("Other").is_none());
+        let other = Embedding::new(vec![0.0, 1.0]).unwrap();
+        assert!(!store.calibrated(room("USB", true, other)).unwrap());
+        store.save(&print, &takes).unwrap();
+        assert!(
+            store.read().unwrap().unwrap().rooms.is_empty(),
+            "teaching again clears them"
+        );
     }
 }

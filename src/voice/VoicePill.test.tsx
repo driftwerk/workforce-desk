@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) 
 afterEach(() => {
   cleanup();
   useMic.setState(QUIET);
-  useVoiceStore.setState({ notice: null });
+  useVoiceStore.setState({ notice: null, onlyMyVoice: { state: "off" } });
 });
 
 describe("VoicePill", () => {
@@ -61,6 +61,22 @@ describe("VoicePill", () => {
     act(() => useMic.setState(QUIET));
     act(() => useVoiceStore.setState({ status: { state: "off" } }));
     expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("says Only my voice is paused, and for which microphone, while listening", () => {
+    act(() =>
+      useVoiceStore.setState({
+        status: { state: "listening", conversation: null },
+        thinking: false,
+        heardBy: null,
+        transcript: "",
+        error: null,
+        notice: null,
+        onlyMyVoice: { state: "paused", device: "Jabra Evolve2", why: "not-tested" },
+      }),
+    );
+    render(<VoicePill />);
+    expect(screen.getByText("Only my voice is paused: test your room with Jabra Evolve2.").className).toBe("voice-detail");
   });
 
   it("shows the configured hold-to-talk keys, and says when another app has them", () => {

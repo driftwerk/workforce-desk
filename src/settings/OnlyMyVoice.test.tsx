@@ -39,6 +39,7 @@ const PRINT: VoiceprintSummary = {
     { step: "room-far", device: "MacBook Pro Microphone", seconds: 17 },
     { step: "headset", device: "Jabra Evolve2", seconds: 21 },
   ],
+  rooms: [],
 };
 
 let inputs = [MIC];
@@ -390,6 +391,7 @@ it("orders the steps, the headset's last and only with another microphone", () =
     taughtLine({
       made: 0,
       steps: [{ step: "quiet-close", device: null, seconds: 18.6 }],
+      rooms: [],
     }),
   ).toMatch(/from 19 seconds of speech\.$/);
 });

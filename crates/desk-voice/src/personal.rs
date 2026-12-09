@@ -9,6 +9,8 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::extract::Extractor;
 use crate::resample::SPEECH_RATE;
 use crate::speech::Recent;
@@ -48,7 +50,7 @@ const ADAPT_PULL: f32 = 0.5;
 
 /// What each length of kept speech needs to score to be the person, and how
 /// much lower a window may score to keep its frames.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Thresholds {
     /// By kept speech under 1 s, to 2 s, to 4 s, and longer.
     pub utterance: [f32; 4],

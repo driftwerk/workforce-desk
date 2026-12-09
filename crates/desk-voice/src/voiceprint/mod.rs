@@ -111,6 +111,23 @@ pub struct Voiceprint {
     /// When it was made, in seconds since the Unix epoch.
     pub made: u64,
     pub enrolled: Vec<Enrolled>,
+    /// How each microphone it was tested on did: at most one for each.
+    #[serde(default)]
+    pub rooms: Vec<Calibration>,
+}
+
+/// What Test my room made of a room, on one microphone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Calibration {
+    /// The microphone it was tested on, by name.
+    pub device: String,
+    /// When, in seconds since the Unix epoch.
+    pub made: u64,
+    /// The voiceprint's centroid it was measured with.
+    pub centroid: Embedding,
+    pub thresholds: crate::personal::Thresholds,
+    pub verdict: crate::room::Verdict,
 }
 
 pub const VERSION: u32 = 1;
@@ -126,6 +143,16 @@ const HOP: usize = SPEECH_RATE as usize * 3 / 2;
 pub struct Summary {
     pub made: u64,
     pub steps: Vec<StepSummary>,
+    /// Each microphone Test my room has heard.
+    pub rooms: Vec<RoomSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomSummary {
+    pub device: String,
+    pub made: u64,
+    pub verdict: crate::room::Verdict,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -162,7 +189,18 @@ impl Voiceprint {
             model: speakers.model().to_string(),
             made,
             enrolled,
+            rooms: Vec::new(),
         })
+    }
+
+    /// The calibration of the microphone called `device`, when it passed and
+    /// was made with this voiceprint.
+    pub fn calibration(&self, device: &str) -> Option<&Calibration> {
+        let now = self.centroid();
+        self.rooms
+            .iter()
+            .find(|r| r.device == device)
+            .filter(|r| r.verdict.passed && r.centroid.cosine(&now) > SAME_CENTROID)
     }
 
     /// The direction of the steps' centroids: the person's voice as one.
@@ -191,9 +229,21 @@ impl Voiceprint {
                     seconds: s.seconds,
                 })
                 .collect(),
+            rooms: self
+                .rooms
+                .iter()
+                .map(|r| RoomSummary {
+                    device: r.device.clone(),
+                    made: r.made,
+                    verdict: r.verdict.clone(),
+                })
+                .collect(),
         }
     }
 }
+
+/// How alike two copies of a centroid are when it hasn't changed.
+const SAME_CENTROID: f32 = 0.9999;
 
 #[cfg(test)]
 pub(crate) mod tests {

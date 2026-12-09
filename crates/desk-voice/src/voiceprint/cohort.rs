@@ -272,7 +272,15 @@ mod tests {
         let cohort = Cohort::pinned();
         assert_eq!(cohort.model, crate::models::SPEAKER.id);
         assert_eq!(cohort.norm.len(), 222);
-        assert_eq!(cohort.reference.len(), 190);
+        assert_eq!(cohort.reference.len(), 557);
+        for (b, least) in [(0, 40), (1, 40), (2, 40), (3, 20)] {
+            let n = cohort
+                .reference
+                .iter()
+                .filter(|r| crate::personal::bucket(f32::from(r.tenths) / 10.0) == b)
+                .count();
+            assert!(n >= least, "{n} reference voices of length bucket {b}");
+        }
         assert_eq!(
             cohort
                 .reference

@@ -21,16 +21,18 @@ const STEP_SECONDS: f32 = 25.0;
 
 /// What a cancelled step or download rejects with: the page shows nothing
 /// for it.
-const CANCELLED: &str = "cancelled";
+pub(super) const CANCELLED: &str = "cancelled";
 
 pub struct Enrolling {
-    store: Store,
-    session: Mutex<Option<Enrolment>>,
+    pub(super) store: Store,
+    pub(super) session: Mutex<Option<Enrolment>>,
     /// Bumped by every stop: a step that began before one is dropped.
     generation: AtomicU64,
     /// The flag of the download or recording under way.
     cancel: Mutex<Arc<AtomicBool>>,
-    embedder: Mutex<Option<Arc<Embedder>>>,
+    pub(super) embedder: Mutex<Option<Arc<Embedder>>>,
+    /// What Test my room has heard so far.
+    pub(super) room: Mutex<super::room::Session>,
 }
 
 impl Enrolling {
@@ -41,24 +43,25 @@ impl Enrolling {
             generation: AtomicU64::new(0),
             cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             embedder: Mutex::new(None),
+            room: Mutex::default(),
         }
     }
 
     /// A fresh cancel flag for an operation starting now, and the
     /// generation it belongs to.
-    fn begin(&self) -> (Arc<AtomicBool>, u64) {
+    pub(super) fn begin(&self) -> (Arc<AtomicBool>, u64) {
         let flag = Arc::new(AtomicBool::new(false));
         *lock(&self.cancel) = flag.clone();
         (flag, self.generation.load(Ordering::SeqCst))
     }
 
     /// Whether nothing has been stopped since `generation` began.
-    fn current(&self, generation: u64) -> bool {
+    pub(super) fn current(&self, generation: u64) -> bool {
         self.generation.load(Ordering::SeqCst) == generation
     }
 
     /// Stops the download or recording under way, keeping the steps taken.
-    fn stop(&self) {
+    pub(super) fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         lock(&self.cancel).store(true, Ordering::SeqCst);
     }
@@ -69,9 +72,22 @@ impl Enrolling {
         *lock(&self.session) = None;
     }
 
+    /// The voiceprint, read under the session's lock, so it never meets a
+    /// save half done.
+    pub(super) fn read_print(&self) -> eyre::Result<Option<desk_voice::voiceprint::Voiceprint>> {
+        let _session = lock(&self.session);
+        self.store.read()
+    }
+
+    /// The voice sample extraction is given, read the same way.
+    pub(super) fn sample(&self) -> eyre::Result<Option<std::path::PathBuf>> {
+        let _session = lock(&self.session);
+        self.store.sample()
+    }
+
     /// The embedding model, fetched (with progress) and loaded when first
     /// wanted.
-    fn embedder(
+    pub(super) fn embedder(
         &self,
         voice: &Voice,
         events: &Events,
@@ -95,7 +111,7 @@ impl Enrolling {
 }
 
 /// The embedding model, fetched and loaded if it isn't yet.
-fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<Embedder>> {
+pub(super) fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<Embedder>> {
     let voice = app.state::<Voice>();
     let events = Events {
         app: app.clone(),
@@ -214,6 +230,8 @@ pub async fn voice_enrol_finish(app: AppHandle) -> CommandResult<Summary> {
             .save(&print, &takes)
             .map_err(|e| format!("Desk couldn’t keep your voiceprint: {e:#}"))?;
         *session = None;
+        drop(session);
+        super::only::changed(&app);
         Ok(print.summary())
     })
     .await
@@ -222,12 +240,16 @@ pub async fn voice_enrol_finish(app: AppHandle) -> CommandResult<Summary> {
 
 /// Forgets the person's voice: the voiceprint and the speech kept with it.
 #[tauri::command]
-pub fn voice_voiceprint_forget(enrolling: State<'_, Enrolling>) -> CommandResult<()> {
+pub fn voice_voiceprint_forget(app: AppHandle) -> CommandResult<()> {
+    let enrolling = app.state::<Enrolling>();
     enrolling.cancel();
+    *lock(&enrolling.room) = Default::default();
     enrolling
         .store
         .forget()
-        .map_err(|e| format!("Desk couldn’t forget your voice: {e:#}"))
+        .map_err(|e| format!("Desk couldn’t forget your voice: {e:#}"))?;
+    super::only::changed(&app);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -241,6 +263,7 @@ mod tests {
             generation: AtomicU64::new(0),
             cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             embedder: Mutex::new(None),
+            room: Mutex::default(),
         }
     }
 

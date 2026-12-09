@@ -44,7 +44,7 @@ let settings = {
   customVoices: {},
   voice: false,
   voiceEngine: "cascade",
-  audio: { input: null, output: null, echoCancel: true, sensitivity: 0.5, pushToTalkOnly: false },
+  audio: { input: null, output: null, echoCancel: true, sensitivity: 0.5, pushToTalkOnly: false, onlyMyVoice: false },
   shortcuts: {} as Record<string, string>,
   groups: [] as unknown[],
   ungrouped: { collapsed: false, items: [] as string[] },

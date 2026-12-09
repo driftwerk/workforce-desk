@@ -170,7 +170,13 @@ fn personal_is_measured() {
     let cohort: Vec<Embedding> = parallel(
         &corpus.embeddings,
         &SPEAKER,
-        &cohort_recordings(&corpus, &cohort_speakers, 9_000_000),
+        &cohort_recordings(
+            &corpus,
+            &cohort_speakers,
+            9_000_000,
+            &NORM_LENGTHS,
+            &Condition::REPORTED,
+        ),
         |e, _, r| e.embed(&r.audio),
     )
     .into_iter()

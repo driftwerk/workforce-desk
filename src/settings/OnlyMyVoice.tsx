@@ -14,7 +14,9 @@ import {
   type VoiceprintSummary,
 } from "../voice/api";
 import { LevelMeter, chosenLabel, useAudioDevices } from "./Audio";
-import { useSettings } from "./store";
+import { Countdown } from "./Countdown";
+import { TestRoom } from "./TestRoom";
+import { setAudio, useSettings } from "./store";
 
 /** A step as the stepper names it, where to be for it, and what to read
  *  aloud: a passage, or short commands said with a pause between each. */
@@ -273,39 +275,6 @@ function Status({
   return <span className="state-blocked">{said.why}</span>;
 }
 
-/** How long is left of a step's recording, counted from when it shows. */
-function Countdown() {
-  const [gone, setGone] = useState(0);
-  useEffect(() => {
-    const from = Date.now();
-    const t = setInterval(
-      () => setGone(Math.min(ENROL_SECONDS, (Date.now() - from) / 1000)),
-      250,
-    );
-    return () => clearInterval(t);
-  }, []);
-  const left = Math.ceil(ENROL_SECONDS - gone);
-  return (
-    <span className="enrol-countdown">
-      <span
-        className="audio-meter"
-        role="progressbar"
-        aria-label="Recording"
-        aria-valuemin={0}
-        aria-valuemax={ENROL_SECONDS}
-        aria-valuenow={Math.floor(gone)}
-        aria-valuetext={`${left} seconds left`}
-      >
-        <span
-          className="audio-meter-fill"
-          style={{ width: `${(gone / ENROL_SECONDS) * 100}%` }}
-        />
-      </span>
-      <span className="small muted">{left} seconds left</span>
-    </span>
-  );
-}
-
 function Tick() {
   return (
     <svg
@@ -378,7 +347,7 @@ function Enrolment({ enrol }: { enrol: ReturnType<typeof useEnrolment> }) {
         )}
         {enrol.doing === "recording" && (
           <>
-            <Countdown />
+            <Countdown seconds={ENROL_SECONDS} />
             <LevelMeter />
           </>
         )}
@@ -437,7 +406,18 @@ export function OnlyMyVoice() {
   const [print, setPrint] = useState<VoiceprintSummary | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState(false);
-  const enrol = useEnrolment(setPrint);
+  const [note, setNote] = useState<string | null>(null);
+  const switchOff = (why: string) => {
+    if (!useSettings.getState().audio.onlyMyVoice) return;
+    setAudio({ onlyMyVoice: false });
+    setNote(why);
+  };
+  const enrol = useEnrolment((made) => {
+    setPrint(made);
+    switchOff(
+      "Only my voice was switched off: test your room again with your new voiceprint.",
+    );
+  });
 
   useEffect(() => {
     let live = true;
@@ -456,6 +436,7 @@ export function OnlyMyVoice() {
     try {
       await forgetVoiceprint();
       setPrint(null);
+      switchOff("Only my voice was switched off, as Desk no longer knows your voice.");
     } catch (e) {
       setProblem(String(e));
     }
@@ -510,6 +491,25 @@ export function OnlyMyVoice() {
             )}
           </div>
         </div>
+      )}
+      {print && !enrol.on && (
+        <TestRoom
+          print={print}
+          onRoom={(room) =>
+            setPrint(
+              (p) =>
+                p && {
+                  ...p,
+                  rooms: [...p.rooms.filter((r) => r.device !== room.device), room],
+                },
+            )
+          }
+        />
+      )}
+      {note && !enrol.on && (
+        <p className="small faint" role="status">
+          {note}
+        </p>
       )}
       {forgetting && !enrol.on && (
         <div
