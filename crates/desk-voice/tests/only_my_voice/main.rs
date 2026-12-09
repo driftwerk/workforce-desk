@@ -15,6 +15,7 @@
 //! --release --test only_my_voice -- --ignored --nocapture`.
 
 mod corpus;
+mod personal;
 mod rooms;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,10 +28,11 @@ use desk_voice::models::{Files, Model, Models, SPEAKER, Source, VAD, download};
 use desk_voice::resample::SPEECH_RATE;
 use desk_voice::speech::speech_spans;
 use desk_voice::trials::{Rate, Scores};
+use desk_voice::voiceprint::cohort::{Reference, as_norm};
 use desk_voice::voiceprint::enrol::SAME_VOICE;
-use desk_voice::voiceprint::{Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint};
+use desk_voice::voiceprint::{Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint};
 
-use corpus::{DEV_CLEAN, Speaker, TEST_CLEAN, TEST_OTHER};
+use corpus::{DEV_CLEAN, DEV_OTHER, Speaker, TEST_CLEAN, TEST_OTHER};
 use rooms::{Condition, Surroundings, heard};
 
 const THREADS: usize = 6;
@@ -45,8 +47,6 @@ const OWN_TRIALS: usize = 16;
 const OUTSIDER_RECORDINGS: usize = 8;
 /// How many recordings of each cohort speaker AS-norm compares against.
 const COHORT_RECORDINGS: usize = 6;
-/// How many of the cohort's closest scores AS-norm normalises by.
-const AS_NORM_TOP: usize = 100;
 /// What people say to Desk, in seconds: a name, a command, a sentence.
 const LENGTHS: [f32; 4] = [0.8, 1.5, 3.0, 6.0];
 /// The lengths the models are compared at.
@@ -221,16 +221,23 @@ fn halves<'a>(enrolled: &'a [Enrolled], outsiders: &'a [Voice]) -> [Half<'a>; 2]
     })
 }
 
-/// Every trial of the `index`th of `half`'s group at `lengths`: their own
-/// speech, and one recording of each other speaker in the half and of each
-/// of its outsiders, in every condition.
-fn trials(
-    speakers: &dyn Speakers,
+/// What is told of each trial: its audio, length, condition, and whether it
+/// is the person.
+type Each<'a> = dyn FnMut(&[f32], f32, Condition, bool) + 'a;
+
+/// Hands `each` the audio of every trial of the `index`th of `half`'s group
+/// at `lengths`, heard in every condition: up to `own` of their own
+/// utterances, and one recording of each other speaker in the half and of
+/// each of its outsiders (the first `impostors` of them). Each is given with
+/// its length, condition and whether it is the person.
+fn heard_trials(
     index: usize,
     half: &Half,
     rooms: &[(&'static str, Vec<f32>)],
     lengths: &[f32],
-) -> Vec<Trial> {
+    (own, impostors): (usize, usize),
+    each: &mut Each,
+) {
     let target = half.group[index];
     let others_in_half = || {
         half.group
@@ -241,44 +248,63 @@ fn trials(
     let others: Vec<&[f32]> = others_in_half()
         .flat_map(|v| v.utterances.iter().map(Vec::as_slice))
         .collect();
-    let impostors = others_in_half()
+    let impostor_voices = others_in_half()
         .chain(half.outsiders.iter().copied())
         .filter(|v| !v.utterances.is_empty())
+        .take(impostors)
         .map(|v| (v.utterances[index % v.utterances.len()].as_slice(), false));
-    let own = target
+    let own_voice = target
         .tests
         .utterances
         .iter()
-        .take(OWN_TRIALS)
+        .take(own)
         .map(|u| (u.as_slice(), true));
     let around = Surroundings {
         rooms,
         others: &others,
     };
     let base = target.tests.id.parse::<u64>().unwrap() * 1000;
-    own.chain(impostors)
-        .enumerate()
-        .flat_map(|(n, (utterance, is_target))| {
-            lengths.iter().flat_map(move |&length| {
-                let len = (length * SPEECH_RATE as f32) as usize;
-                utterance.get(..len).into_iter().flat_map(move |speech| {
-                    Condition::REPORTED.into_iter().map(move |condition| {
-                        (speech, length, condition, is_target, base + n as u64)
-                    })
-                })
-            })
-        })
-        .filter_map(|(speech, length, condition, target, seed)| {
-            speakers
-                .embed(&heard(speech, condition, &around, seed))
-                .map(|embedding| Trial {
+    for (n, (utterance, is_target)) in own_voice.chain(impostor_voices).enumerate() {
+        for &length in lengths {
+            let len = (length * SPEECH_RATE as f32) as usize;
+            let Some(speech) = utterance.get(..len) else {
+                continue;
+            };
+            for condition in Condition::REPORTED {
+                let audio = heard(speech, condition, &around, base + n as u64);
+                each(&audio, length, condition, is_target);
+            }
+        }
+    }
+}
+
+/// Every trial of the `index`th of `half`'s group at `lengths`, embedded.
+fn trials(
+    speakers: &dyn Speakers,
+    index: usize,
+    half: &Half,
+    rooms: &[(&'static str, Vec<f32>)],
+    lengths: &[f32],
+) -> Vec<Trial> {
+    let mut all = Vec::new();
+    heard_trials(
+        index,
+        half,
+        rooms,
+        lengths,
+        (OWN_TRIALS, usize::MAX),
+        &mut |audio, length, condition, target| {
+            if let Some(embedding) = speakers.embed(audio) {
+                all.push(Trial {
                     length,
                     condition,
                     target,
                     embedding,
-                })
-        })
-        .collect()
+                });
+            }
+        },
+    );
+    all
 }
 
 /// Every trial of everyone in `half`, with whose voiceprint it's scored on.
@@ -617,6 +643,107 @@ fn only_my_voice_is_measured() {
     std::fs::write(corpus.home.join("report-phase-1.md"), &out).unwrap();
 }
 
+/// A recording of someone in the cohort, heard in a condition.
+struct CohortRecording {
+    speaker: usize,
+    length: f32,
+    audio: Vec<f32>,
+}
+
+/// None of `others`' speakers is enrolled, heard as an impostor, or in
+/// another of `others`.
+fn assert_unheard(corpus: &Corpus, others: &[&[Speaker]]) {
+    let heard_ids: Vec<&str> = corpus
+        .speakers
+        .iter()
+        .map(|s| s.id.as_str())
+        .chain(corpus.outsiders.iter().map(|v| v.id.as_str()))
+        .collect();
+    let mut seen = BTreeSet::new();
+    for s in others.iter().flat_map(|o| o.iter()) {
+        assert!(
+            !heard_ids.contains(&s.id.as_str()),
+            "a cohort voice is also enrolled or an impostor"
+        );
+        assert!(seen.insert(s.id.as_str()), "a voice is in two cohorts");
+    }
+}
+
+/// Each of `speakers`' recordings from their first speech, cropped to 1.5 or
+/// 3 s and heard in a condition, in turn.
+fn cohort_recordings(corpus: &Corpus, speakers: &[Speaker], seed: u64) -> Vec<CohortRecording> {
+    let speech: Vec<(usize, Vec<f32>)> = speakers
+        .iter()
+        .enumerate()
+        .flat_map(|(n, s)| s.utterances.iter().map(move |u| (n, u)))
+        .filter_map(|(n, u)| from_speech(&corpus.models, u).map(|u| (n, u)))
+        .collect();
+    let others: Vec<&[f32]> = speech.iter().map(|(_, u)| u.as_slice()).collect();
+    let around = Surroundings {
+        rooms: &corpus.rooms,
+        others: &others,
+    };
+    speech
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (speaker, u))| {
+            let length = 1.5 + 1.5 * (i % 2) as f32;
+            let condition = Condition::REPORTED[i % Condition::REPORTED.len()];
+            u.get(..(length * SPEECH_RATE as f32) as usize)
+                .map(|speech| CohortRecording {
+                    speaker: *speaker,
+                    length,
+                    audio: heard(speech, condition, &around, seed + i as u64),
+                })
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn the_cohort_is_generated() {
+    let corpus = load_corpus();
+    let norm_speakers = corpus::speakers(&corpus.home, &DEV_CLEAN, COHORT_RECORDINGS);
+    let reference_speakers = corpus::speakers(&corpus.home, &DEV_OTHER, COHORT_RECORDINGS);
+    assert_unheard(&corpus, &[&norm_speakers, &reference_speakers]);
+    let norm = cohort_recordings(&corpus, &norm_speakers, 9_000_000);
+    let reference = cohort_recordings(&corpus, &reference_speakers, 9_100_000);
+    let embedded = |recordings: &[CohortRecording]| -> Vec<Option<Embedding>> {
+        parallel(&corpus.embeddings, &SPEAKER, recordings, |e, _, r| {
+            e.embed(&r.audio)
+        })
+    };
+    let cohort = Cohort {
+        model: SPEAKER.id.to_string(),
+        norm: embedded(&norm).into_iter().flatten().collect(),
+        reference: embedded(&reference)
+            .into_iter()
+            .zip(&reference)
+            .filter_map(|(e, r)| {
+                Some(Reference {
+                    speaker: r.speaker as u8,
+                    tenths: tenths(r.length) as u8,
+                    embedding: e?,
+                })
+            })
+            .collect(),
+    };
+    println!(
+        "cohort: {} AS-norm recordings of {} speakers; {} reference recordings of {} speakers",
+        cohort.norm.len(),
+        norm_speakers.len(),
+        cohort.reference.len(),
+        reference_speakers.len()
+    );
+    let bytes = cohort.to_bytes();
+    assert_eq!(Cohort::parse(&bytes).unwrap().norm.len(), cohort.norm.len());
+    std::fs::write(
+        corpus.home.join(format!("cohort-{}.bin", SPEAKER.id)),
+        bytes,
+    )
+    .unwrap();
+}
+
 /// `candidates`, each a single `speaker.onnx`, fetched into a folder of
 /// their own: `Models::ensure` keeps only the models Desk itself uses.
 fn fetched(home: &std::path::Path, candidates: &[&'static Model]) -> Models {
@@ -633,25 +760,6 @@ fn fetched(home: &std::path::Path, candidates: &[&'static Model]) -> Models {
     models
 }
 
-/// AS-norm's statistics of `e` against the cohort: the mean and spread of
-/// its `AS_NORM_TOP` closest scores.
-fn top_stats(e: &Embedding, cohort: &[Embedding]) -> (f32, f32) {
-    let mut s: Vec<f32> = cohort.iter().map(|c| c.cosine(e)).collect();
-    s.sort_by(|a, b| b.total_cmp(a));
-    let top = &s[..AS_NORM_TOP.min(s.len())];
-    let m = top.iter().sum::<f32>() / top.len() as f32;
-    let sd = (top.iter().map(|x| (x - m).powi(2)).sum::<f32>() / top.len() as f32).sqrt();
-    (m, sd.max(1e-4))
-}
-
-/// Adaptive symmetric score normalisation of `enrol` against `test`.
-fn as_norm(enrol: &Embedding, test: &Embedding, cohort: &[Embedding]) -> f32 {
-    let s = enrol.cosine(test);
-    let (me, se) = top_stats(enrol, cohort);
-    let (mt, st) = top_stats(test, cohort);
-    0.5 * ((s - me) / se + (s - mt) / st)
-}
-
 #[test]
 #[ignore = "downloads the corpus and three models; run by hand with DESK_VOICE_EVAL"]
 fn speaker_models_are_compared() {
@@ -662,37 +770,10 @@ fn speaker_models_are_compared() {
         ..loaded
     };
     let cohort_speakers = corpus::speakers(&corpus.home, &DEV_CLEAN, COHORT_RECORDINGS);
-    let heard_ids: BTreeSet<&str> = corpus
-        .speakers
-        .iter()
-        .map(|s| s.id.as_str())
-        .chain(corpus.outsiders.iter().map(|v| v.id.as_str()))
-        .collect();
-    assert!(
-        cohort_speakers
-            .iter()
-            .all(|s| !heard_ids.contains(s.id.as_str())),
-        "a cohort voice is also enrolled or an impostor"
-    );
-    let cohort_speech: Vec<Vec<f32>> = cohort_speakers
-        .iter()
-        .flat_map(|s| s.utterances.iter())
-        .filter_map(|u| from_speech(&corpus.models, u))
-        .collect();
-    let cohort_others: Vec<&[f32]> = cohort_speech.iter().map(Vec::as_slice).collect();
-    let cohort_around = Surroundings {
-        rooms: &corpus.rooms,
-        others: &cohort_others,
-    };
-    let cohort_audio: Vec<Vec<f32>> = cohort_speech
-        .iter()
-        .enumerate()
-        .filter_map(|(i, u)| {
-            let len = ((1.5 + 1.5 * (i % 2) as f32) * SPEECH_RATE as f32) as usize;
-            let condition = Condition::REPORTED[i % Condition::REPORTED.len()];
-            u.get(..len)
-                .map(|speech| heard(speech, condition, &cohort_around, 9_000_000 + i as u64))
-        })
+    assert_unheard(&corpus, &[&cohort_speakers]);
+    let cohort_audio: Vec<Vec<f32>> = cohort_recordings(&corpus, &cohort_speakers, 9_000_000)
+        .into_iter()
+        .map(|r| r.audio)
         .collect();
 
     let mut out = String::new();

@@ -21,6 +21,7 @@ use crate::directions::without_directions;
 use crate::keywords::{Keywords, SentencePiece, vocabulary};
 use crate::learner::CloudEars;
 use crate::models::{ASR, ASR_MULTI, KWS, Model, Models, TTS, VAD};
+use crate::personal::{Judge, Judged};
 use crate::resample::SPEECH_RATE;
 use crate::voices::{Hearing, kokoro_speaker};
 use crate::{Utterance, VoiceState};
@@ -49,6 +50,9 @@ const LINGER: u64 = SPEECH_RATE as u64 * 3 / 10;
 
 /// The longest a name may be heard before the speech it opens is marked.
 const NAME_LEAD: u64 = SPEECH_RATE as u64 * 3;
+/// About how long a name takes to say: how far back its audio begins from
+/// where the spotter hears it end.
+const NAME_AUDIO: u64 = SPEECH_RATE as u64 * 3 / 5;
 
 /// What the listener noticed while being fed.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +65,26 @@ pub enum Heard {
     NotToThem(NotToThem),
     /// Push-to-talk was let go with nothing said.
     Nothing,
+    /// Someone else was talking: Only my voice left it unheard.
+    Ignored,
+}
+
+/// Who a finished segment was, when Only my voice is judging.
+enum Who {
+    /// Nobody is judging, or nothing would act on the answer.
+    Unchecked,
+    /// The person, and the audio of it that is theirs.
+    You(Vec<f32>),
+    Someone,
+}
+
+/// A name the spotter heard, held until the speech it opens is shown to be
+/// the person's.
+struct Pending {
+    name: String,
+    /// Where in the audio it was heard, and when.
+    at: u64,
+    now: Instant,
 }
 
 struct Spotter {
@@ -109,6 +133,9 @@ pub struct Wake {
     recent: Recent,
     in_speech: bool,
     onset: Option<u64>,
+    /// Where each segment reported and not yet taken began and ended in
+    /// `recent`.
+    spans: VecDeque<(u64, u64)>,
 }
 
 const MIN_SPEECH_SECONDS: f32 = 0.25;
@@ -196,6 +223,7 @@ impl Wake {
             recent: Recent::new((MAX_SPEECH_SECONDS as usize + 2) * SPEECH_RATE as usize),
             in_speech: false,
             onset: None,
+            spans: VecDeque::new(),
         })
     }
 
@@ -305,11 +333,11 @@ impl Wake {
         }
         while let Some(segment) = self.vad.front() {
             let start = u64::try_from(segment.start()).unwrap_or_default();
-            let samples = [
-                self.recent.slice(start.saturating_sub(PRE_ROLL), start),
-                segment.samples().to_vec(),
-            ]
-            .concat();
+            let before = self.recent.slice(start.saturating_sub(PRE_ROLL), start);
+            let speech = segment.samples().to_vec();
+            self.spans
+                .push_back((start - before.len() as u64, start + speech.len() as u64));
+            let samples = [before, speech].concat();
             self.vad.pop();
             out(Sound::Segment(samples));
         }
@@ -317,6 +345,14 @@ impl Wake {
             self.onset = None;
         }
         self.in_speech = detected;
+    }
+
+    /// Where the oldest segment reported and not yet taken lay, as how many
+    /// samples back from the end of the audio fed its start and its end are.
+    pub fn take_span(&mut self) -> Option<(u64, u64)> {
+        let (from, to) = self.spans.pop_front()?;
+        let end = self.recent.end;
+        Some((end.saturating_sub(from), end.saturating_sub(to)))
     }
 
     /// The audio since the current stretch of speech began (a little before
@@ -337,6 +373,7 @@ impl Wake {
         self.window.clear();
         self.in_speech = false;
         self.onset = None;
+        self.spans.clear();
         self.reset_spotter();
     }
 
@@ -358,6 +395,11 @@ pub trait Ears: Send {
     fn names(&self) -> &[String];
     /// The audio since the current speech began, but no more than `max` samples.
     fn since_onset(&self, max: usize) -> Vec<f32>;
+    /// Where the oldest segment reported and not yet taken lay, as how many
+    /// samples back from the end of the audio fed its start and end are.
+    fn take_span(&mut self) -> Option<(u64, u64)> {
+        None
+    }
     /// Starts afresh.
     fn reset(&mut self);
     fn reset_spotter(&self);
@@ -396,6 +438,10 @@ impl Ears for OnDevice {
 
     fn since_onset(&self, max: usize) -> Vec<f32> {
         self.wake.since_onset(max)
+    }
+
+    fn take_span(&mut self) -> Option<(u64, u64)> {
+        self.wake.take_span()
     }
 
     fn reset(&mut self) {
@@ -582,6 +628,10 @@ pub struct Listener {
     talking: bool,
     /// Where what a learner finishes saying is heard ([`Hearing::Learning`]).
     cloud: Option<Arc<dyn CloudEars>>,
+    /// Who is talking, when only the person's voice is heard.
+    judge: Option<Box<dyn Judge>>,
+    /// A name heard, waiting for the speech holding it to be judged.
+    pending: Option<Pending>,
 }
 
 impl Listener {
@@ -616,7 +666,16 @@ impl Listener {
             held: None,
             talking: false,
             cloud: None,
+            judge: None,
+            pending: None,
         }
+    }
+
+    /// Hears only the voice `judge` hears as the person's: a name wakes
+    /// Desk, and speech is transcribed, only when it is theirs.
+    pub fn with_judge(mut self, judge: Box<dyn Judge>) -> Self {
+        self.judge = Some(judge);
+        self
     }
 
     /// Hears what learners finish saying with `cloud`.
@@ -778,6 +837,9 @@ impl Listener {
     /// 16 kHz mono microphone audio, in any chunk size.
     pub fn feed(&mut self, samples: &[f32], now: Instant, out: &mut dyn FnMut(Heard)) {
         self.clock += samples.len() as u64;
+        if let Some(judge) = &mut self.judge {
+            judge.hear(samples);
+        }
         if let Some((held, _)) = &mut self.capture {
             let room = MAX_CAPTURE.saturating_sub(held.len());
             held.extend_from_slice(&samples[..samples.len().min(room)]);
@@ -810,10 +872,18 @@ impl Listener {
                         self.named = Some(name);
                         continue;
                     }
-                    self.wake(&name, now);
+                    if self.judge.is_some() {
+                        let at = self.clock;
+                        self.pending = Some(Pending { name, at, now });
+                        continue;
+                    }
+                    self.wake(&name, now, self.clock);
                 }
                 Sound::SpeechStarted => {
                     tracing::info!("voice: speech started");
+                    if let Some(judge) = &mut self.judge {
+                        judge.speaking(true);
+                    }
                     self.talking = true;
                     self.conversation.speech_started(now);
                     self.barge.begin();
@@ -826,6 +896,12 @@ impl Listener {
                 }
                 Sound::Segment(samples) => {
                     self.talking = false;
+                    if let Some(judge) = &mut self.judge {
+                        judge.speaking(false);
+                    }
+                    let span = self.ears.take_span();
+                    let who = self.who(samples.len(), span);
+                    self.name_spoken(&who);
                     self.conversation.speech_ended(now);
                     self.barge.end();
                     tracing::info!(
@@ -833,7 +909,7 @@ impl Listener {
                         transcribe = self.conversation.wants_transcript(),
                         "voice: speech ended"
                     );
-                    self.segment(&samples, now, out);
+                    self.segment(&samples, who, now, out);
                     // The voice model may go straight on, with no new report.
                     self.stretch = Stretch {
                         start: self.clock,
@@ -844,10 +920,71 @@ impl Listener {
         }
     }
 
+    /// Whether the segment that ended with the audio so far, `len` long, is
+    /// the person's, if anything would act on it.
+    fn who(&mut self, len: usize, span: Option<(u64, u64)>) -> Who {
+        let wanted = self.pending.is_some()
+            || self.conversation.wants_transcript()
+            || self.conversation.is_speaking();
+        let Some(judge) = self.judge.as_mut().filter(|_| wanted) else {
+            return Who::Unchecked;
+        };
+        let (from, to) = match span {
+            Some((back_from, back_to)) => (
+                self.clock.saturating_sub(back_from),
+                self.clock.saturating_sub(back_to),
+            ),
+            None => (self.clock.saturating_sub(len as u64), self.clock),
+        };
+        let lead = self
+            .pending
+            .as_ref()
+            .map(|p| p.at.saturating_sub(NAME_AUDIO))
+            .filter(|at| *at < from);
+        match judge.verify(from, to, lead, true) {
+            Judged::You { audio } => Who::You(audio),
+            Judged::Someone => Who::Someone,
+        }
+    }
+
+    /// Acts on a name held, now that the speech holding it is judged: only the
+    /// person's wakes Desk.
+    fn name_spoken(&mut self, who: &Who) {
+        let Some(Pending { name, at, now }) = self.pending.take() else {
+            return;
+        };
+        if matches!(who, Who::Someone) {
+            tracing::info!("voice: someone else said a name; ignored");
+        } else {
+            self.wake(&name, now, at);
+        }
+    }
+
+    /// Whether the last `len` samples of audio are the person's (or nobody is
+    /// judging), without counting them as heard.
+    fn is_you(&mut self, len: usize) -> bool {
+        let to = self.clock;
+        let from = to.saturating_sub(len as u64);
+        self.judge
+            .as_mut()
+            .is_none_or(|j| matches!(j.verify(from, to, None, false), Judged::You { .. }))
+    }
+
     /// A finished stretch of speech. Over playback it's judged first, whether
     /// or not anything would be done with its words: until now, it hasn't
     /// been shown to be anyone.
-    fn segment(&mut self, samples: &[f32], now: Instant, out: &mut dyn FnMut(Heard)) {
+    fn segment(&mut self, samples: &[f32], who: Who, now: Instant, out: &mut dyn FnMut(Heard)) {
+        let samples = match who {
+            Who::You(ref kept) => kept.as_slice(),
+            Who::Someone => {
+                tracing::info!("voice: not the person; ignored");
+                self.named = None;
+                self.named_at = None;
+                out(Heard::Ignored);
+                return;
+            }
+            Who::Unchecked => samples,
+        };
         let start = self.stretch.start;
         let named_before = self
             .named_at
@@ -960,6 +1097,9 @@ impl Listener {
         if verdict != Verdict::Person {
             tracing::debug!(why = verdict.name(), "voice: not a barge-in yet");
             self.barge.rejected(verdict);
+        } else if !self.is_you(audio.len()) {
+            tracing::debug!("voice: not the person; not a barge-in yet");
+            self.barge.rejected(Verdict::Noise);
         } else if self.barge.convinced() {
             self.barged(now, out);
         }
@@ -971,18 +1111,18 @@ impl Listener {
             self.stretch.a_person = true;
             out(Heard::BargeIn);
             if let Some(name) = self.named.take() {
-                self.wake(&name, now);
+                self.wake(&name, now, self.clock);
             }
         }
     }
 
-    /// The spotter heard `name`, here in the audio.
-    fn wake(&mut self, name: &str, now: Instant) {
+    /// The spotter heard `name`, at `at` in the audio.
+    fn wake(&mut self, name: &str, now: Instant, at: u64) {
         let accepted = self.conversation.keyword(name, now);
         tracing::info!(name, accepted, "voice: heard a name");
         // A rejected name leaves one heard before it as it was.
         if accepted {
-            self.named_at = Some(self.clock);
+            self.named_at = Some(at);
         }
     }
 
@@ -1125,14 +1265,14 @@ impl Listener {
 }
 
 /// The last stretch of microphone audio, by absolute sample index.
-struct Recent {
+pub(crate) struct Recent {
     samples: VecDeque<f32>,
     end: u64,
     capacity: usize,
 }
 
 impl Recent {
-    fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             samples: VecDeque::with_capacity(capacity),
             end: 0,
@@ -1140,7 +1280,7 @@ impl Recent {
         }
     }
 
-    fn push(&mut self, samples: &[f32]) {
+    pub(crate) fn push(&mut self, samples: &[f32]) {
         self.samples.extend(samples);
         self.end += samples.len() as u64;
         let excess = self.samples.len().saturating_sub(self.capacity);
@@ -1148,7 +1288,7 @@ impl Recent {
     }
 
     /// Samples `[from, to)`, or nothing when that range is no longer held.
-    fn slice(&self, from: u64, to: u64) -> Vec<f32> {
+    pub(crate) fn slice(&self, from: u64, to: u64) -> Vec<f32> {
         let start = self.end - self.samples.len() as u64;
         if from < start || to > self.end || from >= to {
             return Vec::new();
@@ -1157,6 +1297,11 @@ impl Recent {
             .range((from - start) as usize..(to - start) as usize)
             .copied()
             .collect()
+    }
+
+    /// Where the audio held so far ends.
+    pub(crate) fn end(&self) -> u64 {
+        self.end
     }
 
     fn clear(&mut self) {
@@ -1294,6 +1439,8 @@ mod tests {
         heard_in: Vec<Hearing>,
         /// Whether the multilingual model was last wanted loaded.
         multilingual: Option<bool>,
+        /// How much audio each transcription was given.
+        transcribed: Vec<usize>,
     }
     struct ToldEars(std::sync::Arc<std::sync::Mutex<Told>>);
 
@@ -1316,9 +1463,10 @@ mod tests {
         fn want_multilingual(&mut self, wanted: bool) {
             self.0.lock().unwrap().multilingual = Some(wanted);
         }
-        fn transcribe(&mut self, _samples: &[f32], hearing: Hearing) -> String {
+        fn transcribe(&mut self, samples: &[f32], hearing: Hearing) -> String {
             let mut told = self.0.lock().unwrap();
             told.heard_in.push(hearing);
+            told.transcribed.push(samples.len());
             told.says.clone()
         }
     }
@@ -1979,5 +2127,198 @@ mod tests {
             sentences("version 1.2.3 is out now"),
             ["version 1.2.3 is out now"]
         );
+    }
+
+    /// What a fake judge was asked, and whether it says the person spoke.
+    #[derive(Default)]
+    struct Asked {
+        you: bool,
+        heard: usize,
+        speaking: Vec<bool>,
+        verified: Vec<(u64, u64, Option<u64>, bool)>,
+    }
+
+    /// The audio a fake judge keeps of the person.
+    const KEPT: usize = 100;
+
+    struct Voice(Arc<std::sync::Mutex<Asked>>);
+
+    impl Judge for Voice {
+        fn hear(&mut self, samples: &[f32]) {
+            self.0.lock().unwrap().heard += samples.len();
+        }
+        fn speaking(&mut self, on: bool) {
+            self.0.lock().unwrap().speaking.push(on);
+        }
+        fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged {
+            let mut asked = self.0.lock().unwrap();
+            asked.verified.push((from, to, lead, commit));
+            if asked.you {
+                Judged::You {
+                    audio: vec![0.1; KEPT],
+                }
+            } else {
+                Judged::Someone
+            }
+        }
+    }
+
+    fn judged(you: bool) -> (Box<dyn Judge>, Arc<std::sync::Mutex<Asked>>) {
+        let asked = Arc::new(std::sync::Mutex::new(Asked {
+            you,
+            ..Asked::default()
+        }));
+        (Box::new(Voice(asked.clone())), asked)
+    }
+
+    fn judged_listener(
+        you: bool,
+        says: &str,
+    ) -> (
+        Listener,
+        Arc<std::sync::Mutex<Told>>,
+        Arc<std::sync::Mutex<Asked>>,
+    ) {
+        let (listener, told) = told_listener(says);
+        let (judge, asked) = judged(you);
+        (listener.with_judge(judge), told, asked)
+    }
+
+    #[test]
+    fn the_persons_name_wakes_desk_and_only_their_audio_is_heard() {
+        let (mut listener, told, asked) = judged_listener(true, "Kat, what's on today");
+        let heard = hear(&mut listener, &told, named("Kat"));
+        assert_eq!(heard, [Heard::Transcribing, kat("what's on today")]);
+        assert_eq!(told.lock().unwrap().transcribed, [KEPT]);
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.heard, 2 * VAD_WINDOW);
+        assert_eq!(asked.speaking, [true, false]);
+        let (from, to) = (VAD_WINDOW as u64, 2 * VAD_WINDOW as u64);
+        assert_eq!(asked.verified, [(from, to, Some(0), true)]);
+    }
+
+    #[test]
+    fn someone_elses_name_neither_wakes_desk_nor_is_heard() {
+        let (mut listener, told, asked) = judged_listener(false, "Kat, what's on today");
+        let heard = hear(&mut listener, &told, named("Kat"));
+        assert_eq!(heard, [Heard::Ignored]);
+        assert!(told.lock().unwrap().heard_in.is_empty(), "transcribed");
+        assert_eq!(listener.conversation.phase(), &Phase::Idle);
+        assert_eq!(
+            listener.state(),
+            VoiceState::Listening { conversation: None }
+        );
+        assert!(listener.pending.is_none());
+        assert_eq!(asked.lock().unwrap().verified.len(), 1);
+        let (mut listener, told, _) = judged_listener(true, "Kat, what's on today");
+        let heard = hear(&mut listener, &told, named("Kat"));
+        assert_eq!(heard.last(), Some(&kat("what's on today")));
+    }
+
+    #[test]
+    fn a_name_is_applied_where_it_was_heard() {
+        let (mut listener, told, _) = judged_listener(true, "Kat, list my tasks");
+        let sounds = vec![
+            vec![Sound::Name("Kat".into())],
+            vec![Sound::SpeechStarted],
+            vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+        ];
+        let heard = hear(&mut listener, &told, sounds);
+        assert_eq!(heard.last(), Some(&kat("list my tasks")));
+        assert!(listener.named_at.is_none(), "taken by the segment");
+    }
+
+    #[test]
+    fn what_nothing_would_act_on_is_not_judged() {
+        let (mut listener, told, asked) = judged_listener(false, "background chatter");
+        listener.set_mode(ListenMode::Names, Instant::now());
+        let heard = hear(
+            &mut listener,
+            &told,
+            vec![
+                vec![Sound::SpeechStarted],
+                vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+            ],
+        );
+        assert_eq!(heard, []);
+        assert!(asked.lock().unwrap().verified.is_empty());
+    }
+
+    #[test]
+    fn speech_in_an_open_conversation_is_heard_only_when_it_is_the_persons() {
+        let sounds = || {
+            vec![
+                vec![Sound::SpeechStarted],
+                vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+            ]
+        };
+        let (mut listener, told, _) = judged_listener(false, "pull request");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        assert_eq!(hear(&mut listener, &told, sounds()), [Heard::Ignored]);
+        assert!(told.lock().unwrap().heard_in.is_empty());
+        let (mut listener, told, _) = judged_listener(true, "pull request");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        let heard = hear(&mut listener, &told, sounds());
+        assert!(heard.contains(&Heard::Transcribing), "{heard:?}");
+        assert_eq!(told.lock().unwrap().transcribed, [KEPT]);
+    }
+
+    #[test]
+    fn someone_talking_over_playback_does_not_stop_it() {
+        let someone = |l: Listener| l.with_judge(judged(false).0);
+        let heard = over_playback_to(0.3, 6, "open the pull request", someone);
+        assert!(!heard.contains(&Heard::BargeIn), "{heard:?}");
+        assert!(heard.contains(&Heard::Ignored), "{heard:?}");
+        let the_person = |l: Listener| l.with_judge(judged(true).0);
+        let heard = over_playback_to(0.3, 6, "open the pull request", the_person);
+        assert!(heard.contains(&Heard::BargeIn), "{heard:?}");
+    }
+
+    #[test]
+    fn a_learners_turn_in_pieces_keeps_only_the_persons() {
+        let (mut listener, told, _) = judged_listener(false, "Eu não vou trabalhar hoje.");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.set_claim_hearing(Hearing::Multilingual);
+        let mut heard = hear(&mut listener, &told, piece());
+        heard.extend(hear(&mut listener, &told, quiet(3.0)));
+        assert_eq!(heard, [Heard::Ignored]);
+        assert!(told.lock().unwrap().heard_in.is_empty());
+        let (mut listener, told, _) = judged_listener(true, "Eu não vou trabalhar hoje.");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        listener.set_claim_hearing(Hearing::Multilingual);
+        let mut heard = hear(&mut listener, &told, piece());
+        heard.extend(hear(&mut listener, &told, quiet(3.0)));
+        assert!(
+            heard.contains(&Heard::Utterance(Utterance::new(
+                None,
+                "Eu não vou trabalhar hoje."
+            ))),
+            "{heard:?}"
+        );
+        assert_eq!(told.lock().unwrap().transcribed, [KEPT]);
+    }
+
+    #[test]
+    fn push_to_talk_is_never_rejected() {
+        let (mut listener, told, asked) = judged_listener(false, "stop the build");
+        listener.set_mode(ListenMode::Open, Instant::now());
+        let now = Instant::now();
+        listener.start_push_to_talk(now);
+        listener.feed(&[0.1; SPEECH_RATE as usize], now, &mut |_| {});
+        let mut heard = Vec::new();
+        listener.finish_push_to_talk(now, &mut |h| heard.push(h));
+        assert!(
+            heard
+                .iter()
+                .any(|h| matches!(h, Heard::Utterance(u) if u.text == "stop the build")),
+            "{heard:?}"
+        );
+        assert_eq!(told.lock().unwrap().transcribed, [SPEECH_RATE as usize]);
+        let asked = asked.lock().unwrap();
+        assert_eq!(
+            asked.heard, SPEECH_RATE as usize,
+            "still heard, for position"
+        );
+        assert!(asked.verified.is_empty());
     }
 }

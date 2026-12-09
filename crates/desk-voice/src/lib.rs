@@ -16,6 +16,7 @@ pub mod learner;
 pub mod lookup;
 pub mod mix;
 pub mod models;
+pub mod personal;
 pub mod realtime;
 pub mod resample;
 pub mod speech;

@@ -29,3 +29,9 @@ Attribution 4.0 International License
 (https://creativecommons.org/licenses/by/4.0/), with WeSpeaker's ResNet34-LM
 and ResNet293-LM (CC BY 4.0, as above) compared against CAM++. They are
 fetched by the test, never shipped.
+
+Desk does ship, in crates/desk-voice/assets, speaker embeddings computed from
+LibriSpeech's dev-clean and dev-other speakers (CC BY 4.0, as above), under
+clean, noisy and reverberant conditions: the other voices Only my voice
+compares a person's against. They are numbers, not recordings, and cannot be
+turned back into speech.

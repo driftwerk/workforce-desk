@@ -2,12 +2,14 @@
 //! embeddings from the steps of their enrolment, and how like them a stretch
 //! of speech is. Made and kept on this computer.
 
+pub mod cohort;
 pub mod embed;
 pub mod enrol;
 pub mod store;
 
 use serde::{Deserialize, Serialize};
 
+pub use cohort::{Cohort, Scorer};
 pub use embed::{Embedder, Speakers};
 pub use enrol::{Enrolment, Refusal, Take};
 pub use store::Store;
@@ -160,6 +162,12 @@ impl Voiceprint {
             made,
             enrolled,
         })
+    }
+
+    /// The direction of the steps' centroids: the person's voice as one.
+    pub fn centroid(&self) -> Embedding {
+        Embedding::centroid(self.enrolled.iter().map(|s| &s.centroid))
+            .expect("a voiceprint has a step")
     }
 
     /// How like the person `e` is: its cosine to the step it's most like.
