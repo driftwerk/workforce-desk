@@ -243,7 +243,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ matrix.target }}
           HUB_REF: ${{ steps.hub.outputs.ref }}
-        run: desk/scripts/hub-bin.sh fetch "$TARGET" "$HUB_REF" "$RUNNER_TEMP/hub-bins/$TARGET"
+        run: desk/scripts/hub-bin.sh fetch "$TARGET" "$HUB_REF" "$RUNNER_TEMP/hub-bins"
 
       # vellev as built, kept while nothing that shapes it changes: its ref,
       # how it is built, and its toolchain (its own rust-toolchain.toml).

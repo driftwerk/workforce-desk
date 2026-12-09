@@ -67,8 +67,46 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The hub's CI builds of hub.ref for Linux (driftwerk/workforce
+  # desk-bins.yml), fetched and checked outside the build's container, where
+  # gh is. Without one (or with a recipe that isn't this checkout's) the
+  # build below builds the hub itself, as before.
+  hub-prebuilt:
+    name: Prebuilt hub (${{ matrix.arch }})
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out Desk
+        uses: actions/checkout@v7
+        with:
+          path: desk
+          ref: ${{ inputs.ref }}
+
+      - name: Fetch the prebuilt hub
+        id: fetch
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUB_OVERRIDE: ${{ inputs.hub_ref }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          hub=${HUB_OVERRIDE:-$(tr -d '[:space:]' < desk/hub.ref)}
+          desk/scripts/hub-bin.sh fetch "$ARCH-unknown-linux-gnu" "$hub" hub-bins
+
+      - uses: actions/upload-artifact@v7
+        if: steps.fetch.outcome == 'success'
+        with:
+          name: hub-prebuilt-linux-${{ matrix.arch }}
+          path: hub-bins/
+          retention-days: 3
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.arch }})
+    needs: hub-prebuilt
     strategy:
       matrix:
         include:
@@ -144,7 +182,9 @@ jobs:
             desk -> target
             workforce-public-desk -> target
             vellev -> target
-          key: backend-${{ matrix.arch }}-hub-${{ steps.refs.outputs.hub }}-vellev-${{ steps.refs.outputs.vellev }}
+          # Not keyed by the hub commit (the hub is prebuilt as a rule), so it
+          # holds from one release to the next.
+          key: backend-${{ matrix.arch }}-vellev-${{ steps.refs.outputs.vellev }}
           cache-on-failure: true
 
       # Microsoft's build, from nuget.org, checked against its pins.
@@ -192,9 +232,31 @@ jobs:
           path: ${{ github.workspace }}/postgres/
           if-no-files-found: error
 
+      - name: Prebuilt hub
+        id: prebuilt
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: hub-prebuilt-linux-${{ matrix.arch }}
+          path: ${{ github.workspace }}/hub-bins
+
+      # vellev as built, kept while nothing that shapes it changes: its ref,
+      # how it is built, and its toolchain (its own rust-toolchain.toml).
+      - name: vellev's toolchain
+        id: vellev-rustc
+        working-directory: vellev
+        run: echo "rustc=$(rustc -V | tr -c '[:alnum:].\n' -)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/vellev-bin
+          key: vellev-bin-${{ matrix.arch }}-linux-${{ steps.refs.outputs.vellev }}-${{ steps.vellev-rustc.outputs.rustc }}-${{ hashFiles('desk/scripts/build-sidecars.sh', 'desk/scripts/onnxruntime.sh', 'desk/scripts/onnxruntime.pin') }}
+
       - name: Build the helper, hub and memory store
         working-directory: desk
         env:
+          HUB_PREBUILT_DIR: ${{ steps.prebuilt.outcome == 'success' && format('{0}/hub-bins', github.workspace) || '' }}
+          VELLEV_BIN_CACHE: ${{ github.workspace }}/vellev-bin
           HUB_SOURCE: ${{ github.workspace }}/workforce-public-desk
           VELLEV_SOURCE: ${{ github.workspace }}/vellev
           MIN_FREE_GB: "12"
