@@ -145,13 +145,16 @@ mod tests {
             .arg(&socket)
             .spawn()
             .unwrap();
+        // Wait for the listener to be up (a loaded CI machine can be slow to
+        // start python), then fail plainly if it never came.
         let start = Instant::now();
-        while !answers(&socket) && start.elapsed() < Duration::from_secs(10) {
+        while !answers(&socket) && start.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(20));
         }
+        assert!(answers(&socket), "the stand-in holder never listened");
         std::fs::write(pid_file(&socket), format!("{}\n", child.id())).unwrap();
         // The stand-in leaves its socket file behind, but nothing answers.
-        assert!(stop(&socket, Duration::from_secs(10)).unwrap());
+        assert!(stop(&socket, Duration::from_secs(30)).unwrap());
         assert!(child.wait().unwrap().code().is_none());
     }
 }

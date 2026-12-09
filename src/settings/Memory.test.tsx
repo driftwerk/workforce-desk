@@ -105,6 +105,9 @@ describe("Settings → Memory", () => {
       return { ...s, limits: { ...s.limits, ...c } };
     });
     await show(hub);
+    // The field's own mount effect (it re-reads its value) has to have run, or
+    // it lands after the typing below and puts the old number back.
+    await act(async () => {});
     const days = screen.getByLabelText(/Keep conversations for/) as HTMLInputElement;
     fireEvent.change(days, { target: { value: "0" } });
     expect(screen.getByText("Between 1 and 3 650 days.")).toBeTruthy();
@@ -129,17 +132,21 @@ describe("Settings → Memory", () => {
     await show(hub);
     const days = screen.getByLabelText(/Keep conversations for/) as HTMLInputElement;
     fireEvent.change(days, { target: { value: "30" } });
+    await waitFor(() => expect(days.value).toBe("30"));
     await act(async () => fireEvent.keyDown(days, { key: "Enter" }));
-    expect(hub.memoryRetainPreview).toHaveBeenCalledWith(30);
+    await waitFor(() => expect(hub.memoryRetainPreview).toHaveBeenCalledWith(30));
+    const ask = await screen.findByRole("alertdialog", { name: "Keep conversations for less" });
     expect(hub.chooseMemory).not.toHaveBeenCalled();
-    const ask = screen.getByRole("alertdialog", { name: "Keep conversations for less" });
     expect(ask.textContent).toContain("This deletes conversations older than 30 days (about 42 exchanges)");
     fireEvent.click(screen.getByRole("button", { name: "Keep them" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(hub.chooseMemory).not.toHaveBeenCalled();
     fireEvent.change(days, { target: { value: "31" } });
+    await waitFor(() => expect(days.value).toBe("31"));
     await act(async () => fireEvent.keyDown(days, { key: "Enter" }));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Delete them" })));
-    expect(hub.chooseMemory).toHaveBeenCalledWith({ retainDays: 31 });
+    await waitFor(() => expect(hub.memoryRetainPreview).toHaveBeenCalledWith(31));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete them" }));
+    await waitFor(() => expect(hub.chooseMemory).toHaveBeenCalledWith({ retainDays: 31 }));
   });
 
   it("holds a switch while its change is saved", async () => {
