@@ -2059,3 +2059,20 @@ legend.set-label {
     flex-wrap: wrap;
   }
 }
+/* Test my room: the result's lines under its card. */
+.room-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.room-lines {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

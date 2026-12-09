@@ -4,7 +4,7 @@ import { loadSettings, saveSettings, type AudioPrefs, type CustomVoice, type Set
 
 /** The microphone and speaker as an older file has them: the system's,
  *  echo cancelled, as Desk always listened. */
-export const DEFAULT_AUDIO: AudioPrefs = { input: null, output: null, echoCancel: true, sensitivity: 0.5, pushToTalkOnly: false };
+export const DEFAULT_AUDIO: AudioPrefs = { input: null, output: null, echoCancel: true, sensitivity: 0.5, pushToTalkOnly: false, onlyMyVoice: false };
 
 /** The setup as an older file has it: never offered. */
 export const NO_SETUP: SetupProgress = { started: false, closed: false, skipped: [] };

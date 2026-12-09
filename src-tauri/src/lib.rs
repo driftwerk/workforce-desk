@@ -168,12 +168,20 @@ fn settings_load(app: State<'_, App>) -> CommandResult<files::Settings> {
 }
 
 #[tauri::command]
-fn settings_save(app: State<'_, App>, settings: files::Settings) -> CommandResult<()> {
+fn settings_save(
+    app: State<'_, App>,
+    app_handle: tauri::AppHandle,
+    settings: files::Settings,
+) -> CommandResult<()> {
     let written = files::save_settings(&app.paths, &settings).map_err(text)?;
     // Running audio follows at once (what was written: an older window's
     // audio isn't): a new device or echo cancelling rebuilds it, the rest
     // applies as it is.
-    desk_voice::audio::prefs::set(written.audio);
+    let before = desk_voice::audio::prefs::get();
+    desk_voice::audio::prefs::set(written.audio.clone());
+    if before.only_my_voice != written.audio.only_my_voice || before.input != written.audio.input {
+        voice::only::changed(&app_handle);
+    }
     Ok(())
 }
 
@@ -1513,6 +1521,11 @@ pub fn run() {
             voice::voiceprint::voice_enrol_cancel,
             voice::voiceprint::voice_enrol_finish,
             voice::voiceprint::voice_voiceprint_forget,
+            voice::room::voice_room_part,
+            voice::room::voice_room_stop,
+            voice::room::voice_room_cancel,
+            voice::room::voice_room_finish,
+            voice::room::voice_only_my_voice,
             voice::voice_set_roster,
             voice::voice_push_to_talk,
             voice::voice_speak,

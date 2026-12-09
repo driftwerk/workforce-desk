@@ -33,6 +33,9 @@ pub struct AudioPrefs {
     pub sensitivity: f32,
     /// The microphone hears only while push to talk is held.
     pub push_to_talk_only: bool,
+    /// Desk hears only the voice it was taught, once Test my room has shown
+    /// that it gets at least 99% right on this microphone.
+    pub only_my_voice: bool,
 }
 
 impl Default for AudioPrefs {
@@ -43,6 +46,7 @@ impl Default for AudioPrefs {
             echo_cancel: true,
             sensitivity: DEFAULT_SENSITIVITY,
             push_to_talk_only: false,
+            only_my_voice: false,
         }
     }
 }

@@ -3,7 +3,7 @@ import { useSettings } from "../settings/store";
 import { shortcutLabel } from "../shortcuts/keys";
 import { useShortcuts } from "../shortcuts/manager";
 import { Mark } from "../ui/Mark";
-import { stopSpeaking } from "./api";
+import { pausedLine, stopSpeaking } from "./api";
 import { owner, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { retryVoice } from "./useVoice";
@@ -18,7 +18,7 @@ import "../styles/voice.css";
  *  switch (Desk's `voice` setting; mount `useVoice` with that setting). A
  *  spoken conversation shows in the title bar's pill (`TalkPill`) instead. */
 export function VoicePill() {
-  const { status, thinking, heardBy, transcript, error, notice } = useVoiceStore();
+  const { status, thinking, heardBy, transcript, error, notice, onlyMyVoice } = useVoiceStore();
   const on = useSettings((s) => s.voice);
   const setSettings = useSettings((s) => s.set);
   // The system keeping the microphone from Desk: said with the setting that
@@ -34,7 +34,7 @@ export function VoicePill() {
   const holderName = useAgentName(holder?.agent ?? null);
   const mic = holder && holderName ? { name: holderName, byName: on, talk: holder.mode === "talk" } : null;
   const view = pillView(status, thinking, heardBy, transcript, { label: shortcutLabel(holdKeys), available: !holdTaken }, mic);
-  const hint = status.state === "listening" && !mic ? notice : null;
+  const hint = status.state === "listening" && !mic ? (notice ?? pausedLine(onlyMyVoice)) : null;
   const current = view.step ? STEPS.findIndex((s) => s.step === view.step) : -1;
   const ring = { "--voice-progress": view.progress ?? 0 } as CSSProperties;
 

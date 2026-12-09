@@ -13,6 +13,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub mod only;
+pub mod room;
 pub mod voiceprint;
 
 pub use voiceprint::Enrolling;
@@ -108,6 +110,9 @@ pub struct Voice {
     /// Push-to-talk is held: an engine that starts meanwhile takes it.
     held: AtomicBool,
     enabling: AtomicBool,
+    /// What the running engine listens for (see [`only::Plan::key`]); `None`
+    /// when it hears everyone.
+    judging: Mutex<Option<String>>,
 }
 
 impl Voice {
@@ -133,6 +138,7 @@ impl Voice {
             idle: Arc::new(AtomicBool::new(true)),
             held: AtomicBool::new(false),
             enabling: AtomicBool::new(false),
+            judging: Mutex::new(None),
         }
     }
 
@@ -315,6 +321,7 @@ fn start(
     shared: &Shared,
     events: Arc<Events>,
     off: &AtomicBool,
+    plan: Option<&only::Plan>,
 ) -> eyre::Result<Option<Running>> {
     if let Err(e) = models.ensure(kind.models(), off, &mut downloading(&events)) {
         return if off.load(Ordering::SeqCst) {
@@ -327,6 +334,12 @@ fn start(
         return Ok(None);
     }
     let open = desk_voice::audio::open;
+    // Only my voice paused is listening as it used to, and the page says so.
+    let judge = plan.and_then(|plan| {
+        only::judge(&events.app, models, &events, plan, off)
+            .inspect_err(|e| tracing::warn!("voice: Only my voice is paused: {e:#}"))
+            .ok()
+    });
     Ok(Some(match kind {
         EngineKind::Cascade => {
             let voices = Voices {
@@ -339,25 +352,31 @@ fn start(
             let key: KeySource = Arc::new(move || hub.get()?.speech_key("openai"));
             let listener = Listener::new(models, Timing::default(), std::time::Instant::now())?
                 .with_cloud(Arc::new(OpenAiEars::new(key)));
+            let listener = match judge {
+                Some(judge) => listener.with_judge(judge),
+                None => listener,
+            };
             Running::Cascade(Cascade::with_listener(listener, voices, events, open)?)
         }
         EngineKind::GptLive => Running::Live(
             kind,
-            Box::new(Realtime::start(
+            Box::new(Realtime::start_judged(
                 models,
                 Arc::new(GptLive),
                 shared.hub.clone(),
                 events,
+                judge,
                 open,
             )?),
         ),
         EngineKind::GeminiLive => Running::Live(
             kind,
-            Box::new(Realtime::start(
+            Box::new(Realtime::start_judged(
                 models,
                 Arc::new(GeminiLive),
                 shared.hub.clone(),
                 events,
+                judge,
                 open,
             )?),
         ),
@@ -376,10 +395,14 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
     loop {
         let want = voice.desired();
         voice.idle.store(want.is_none(), Ordering::SeqCst);
+        let plan = only::current(&events.app.state::<Enrolling>()).1;
         let replaced = {
             let mut running = lock(&voice.engine);
             match (running.as_ref(), want) {
-                (Some(r), Some((kind, mode))) if r.kind() == kind => {
+                (Some(r), Some((kind, mode)))
+                    if r.kind() == kind
+                        && *lock(&voice.judging) == plan.as_ref().map(only::Plan::key) =>
+                {
                     r.listen(mode);
                     return Ok(());
                 }
@@ -414,14 +437,15 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
             let Some((kind, _)) = voice.desired() else {
                 break Ok(None);
             };
-            let (models, shared, events, idle) = (
+            let (models, shared, events, idle, plan) = (
                 voice.models.clone(),
                 voice.shared(),
                 events.clone(),
                 voice.idle.clone(),
+                plan.clone(),
             );
             let attempt = tauri::async_runtime::spawn_blocking(move || {
-                start(kind, &models, &shared, events, &idle)
+                start(kind, &models, &shared, events, &idle, plan.as_ref())
             })
             .await
             .map_err(|e| e.to_string())
@@ -444,6 +468,7 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 if voice.held.load(Ordering::SeqCst) {
                     running.engine().push_to_talk(true);
                 }
+                *lock(&voice.judging) = plan.as_ref().map(only::Plan::key);
                 *lock(&voice.engine) = Some(running);
             }
             Ok(None) => events.state(&VoiceState::Off),

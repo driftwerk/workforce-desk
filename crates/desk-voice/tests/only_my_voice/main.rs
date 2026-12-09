@@ -17,6 +17,7 @@
 mod corpus;
 mod extraction;
 mod personal;
+mod room;
 mod rooms;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +51,24 @@ const OWN_TRIALS: usize = 16;
 const OUTSIDER_RECORDINGS: usize = 8;
 /// How many recordings of each cohort speaker AS-norm compares against.
 const COHORT_RECORDINGS: usize = 6;
+/// How long the AS-norm cohort's recordings are, in turn.
+const NORM_LENGTHS: [f32; 2] = [1.5, 3.0];
+/// How many recordings of each reference impostor Test my room scores.
+const REFERENCE_RECORDINGS: usize = 20;
+/// How long the reference impostors' recordings are, in turn: one for each
+/// length of speech a threshold is chosen for.
+const REFERENCE_LENGTHS: [f32; 4] = [0.8, 1.5, 3.0, 5.0];
+/// What the reference impostors are heard in, in turn: a noisy room and a
+/// reverberant one, as a person's own room is. Another talker over them is
+/// what the room's own voices and the overlap trials measure.
+const REFERENCE_CONDITIONS: [Condition; 3] = [
+    Condition::Noise { db: 10.0 },
+    Condition::Noise { db: 5.0 },
+    Condition::Far {
+        rt60: 0.5,
+        db: 15.0,
+    },
+];
 /// What people say to Desk, in seconds: a name, a command, a sentence.
 const LENGTHS: [f32; 4] = [0.8, 1.5, 3.0, 6.0];
 /// The lengths the models are compared at.
@@ -678,9 +697,15 @@ fn assert_unheard(corpus: &Corpus, others: &[&[Speaker]]) {
     }
 }
 
-/// Each of `speakers`' recordings from their first speech, cropped to 1.5 or
-/// 3 s and heard in a condition, in turn.
-fn cohort_recordings(corpus: &Corpus, speakers: &[Speaker], seed: u64) -> Vec<CohortRecording> {
+/// Each of `speakers`' recordings from their first speech, cropped to one of
+/// `lengths` and heard in a condition, in turn.
+fn cohort_recordings(
+    corpus: &Corpus,
+    speakers: &[Speaker],
+    seed: u64,
+    lengths: &[f32],
+    conditions: &[Condition],
+) -> Vec<CohortRecording> {
     let speech: Vec<(usize, Vec<f32>)> = speakers
         .iter()
         .enumerate()
@@ -696,8 +721,8 @@ fn cohort_recordings(corpus: &Corpus, speakers: &[Speaker], seed: u64) -> Vec<Co
         .iter()
         .enumerate()
         .filter_map(|(i, (speaker, u))| {
-            let length = 1.5 + 1.5 * (i % 2) as f32;
-            let condition = Condition::REPORTED[i % Condition::REPORTED.len()];
+            let length = lengths[i % lengths.len()];
+            let condition = conditions[i % conditions.len()];
             u.get(..(length * SPEECH_RATE as f32) as usize)
                 .map(|speech| CohortRecording {
                     speaker: *speaker,
@@ -713,10 +738,22 @@ fn cohort_recordings(corpus: &Corpus, speakers: &[Speaker], seed: u64) -> Vec<Co
 fn the_cohort_is_generated() {
     let corpus = load_corpus();
     let norm_speakers = corpus::speakers(&corpus.home, &DEV_CLEAN, COHORT_RECORDINGS);
-    let reference_speakers = corpus::speakers(&corpus.home, &DEV_OTHER, COHORT_RECORDINGS);
+    let reference_speakers = corpus::speakers(&corpus.home, &DEV_OTHER, REFERENCE_RECORDINGS);
     assert_unheard(&corpus, &[&norm_speakers, &reference_speakers]);
-    let norm = cohort_recordings(&corpus, &norm_speakers, 9_000_000);
-    let reference = cohort_recordings(&corpus, &reference_speakers, 9_100_000);
+    let norm = cohort_recordings(
+        &corpus,
+        &norm_speakers,
+        9_000_000,
+        &NORM_LENGTHS,
+        &Condition::REPORTED,
+    );
+    let reference = cohort_recordings(
+        &corpus,
+        &reference_speakers,
+        9_100_000,
+        &REFERENCE_LENGTHS,
+        &REFERENCE_CONDITIONS,
+    );
     let embedded = |recordings: &[CohortRecording]| -> Vec<Option<Embedding>> {
         parallel(&corpus.embeddings, &SPEAKER, recordings, |e, _, r| {
             e.embed(&r.audio)
@@ -780,10 +817,16 @@ fn speaker_models_are_compared() {
     };
     let cohort_speakers = corpus::speakers(&corpus.home, &DEV_CLEAN, COHORT_RECORDINGS);
     assert_unheard(&corpus, &[&cohort_speakers]);
-    let cohort_audio: Vec<Vec<f32>> = cohort_recordings(&corpus, &cohort_speakers, 9_000_000)
-        .into_iter()
-        .map(|r| r.audio)
-        .collect();
+    let cohort_audio: Vec<Vec<f32>> = cohort_recordings(
+        &corpus,
+        &cohort_speakers,
+        9_000_000,
+        &NORM_LENGTHS,
+        &Condition::REPORTED,
+    )
+    .into_iter()
+    .map(|r| r.audio)
+    .collect();
 
     let mut out = String::new();
     writeln!(out, "## Speaker models and scoring, compared\n").unwrap();

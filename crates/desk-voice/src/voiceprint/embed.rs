@@ -17,6 +17,16 @@ pub trait Speakers: Send + Sync {
     fn embed(&self, samples: &[f32]) -> Option<Embedding>;
 }
 
+impl<T: Speakers + ?Sized> Speakers for std::sync::Arc<T> {
+    fn model(&self) -> &str {
+        (**self).model()
+    }
+
+    fn embed(&self, samples: &[f32]) -> Option<Embedding> {
+        (**self).embed(samples)
+    }
+}
+
 pub struct Embedder {
     extractor: SpeakerEmbeddingExtractor,
     model: &'static Model,

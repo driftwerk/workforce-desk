@@ -89,6 +89,9 @@ export interface AudioPrefs {
   sensitivity: number;
   /** The microphone is heard only while push to talk is held. */
   pushToTalkOnly: boolean;
+  /** Desk hears only the voice it was taught, once Test my room has shown
+   *  it gets at least 99% right on the microphone in use. */
+  onlyMyVoice: boolean;
 }
 
 export interface Settings {
