@@ -55,6 +55,10 @@ export const PREFIX = "mcp__desk__";
 /** How often the module looks for a message when none is on its way. */
 export const POLL_MS = 3000;
 
+/** How often it tries the hub again while it hasn't reached it (Desk
+ *  restarting or updating as the session starts or the module reloads). */
+export const RETRY_MS = 10_000;
+
 /** The keys a tool call carries beside the tool's own arguments. */
 const RESERVED = new Set(["tool", "tool_use_id", "agentId", "requestMeta", "consent"]);
 
@@ -90,6 +94,10 @@ interface Line {
   names: Set<string>;
   /** A poll is under way. */
   polling: boolean;
+  /** Polling is scheduled (once, whatever reconnects). */
+  ticking?: boolean;
+  /** A start under way, for whoever needs the line meanwhile. */
+  starting?: Promise<void>;
 }
 
 const post = ($: Engine, line: Line, path: string, body: unknown): Promise<HttpResponse> =>
@@ -118,23 +126,44 @@ const poll = async ($: Engine, line: Line): Promise<void> => {
   }
 };
 
-/** Registers the hub's line tools and starts polling for messages. */
+/** Registers the hub's line tools and starts polling for messages. The
+ *  line counts as reached only once its tools are read. */
 const start = async ($: Engine, line: Line): Promise<void> => {
   const hook = await hookUrl($).catch(() => undefined);
   if (!hook) return;
-  line.url = lineOf(hook);
+  const url = lineOf(hook);
   try {
-    const listed = json(await $.http.fetch(`${line.url}/tools`)) as { tools?: ToolSpec[] } | undefined;
-    for (const t of listed?.tools ?? []) {
+    const r = await $.http.fetch(`${url}/tools`);
+    const listed = r.status === 200 ? (json(r) as { tools?: ToolSpec[] } | undefined) : undefined;
+    if (!listed?.tools) return;
+    for (const t of listed.tools) {
       // Seen on every turn: Desk's tools are never behind a search.
       await $.tool.register({ name: t.name, description: t.description, inputSchema: t.inputSchema, isDeferred: false });
       line.names.add(`${PREFIX}${t.name}`);
     }
-    $.clock.every(POLL_MS, () => poll($, line));
+    line.url = url;
+    if (!line.ticking) {
+      line.ticking = true;
+      $.clock.every(POLL_MS, () => poll($, line));
+    }
   } catch {
-    line.url = undefined;
+    // Not reached: tried again (see `reach`).
   }
 };
+
+/** Whether the line is reached, starting it once more if it isn't: a
+ *  reload (Desk updating) runs the module afresh while Claude Code keeps
+ *  Desk's tools registered, so a first try with the hub down must not leave
+ *  them unanswered for the rest of the session. */
+const reach = async ($: Engine, line: Line): Promise<boolean> => {
+  if (line.url) return true;
+  line.starting ??= start($, line).finally(() => (line.starting = undefined));
+  await line.starting;
+  return !!line.url;
+};
+
+/** One of Desk's tools by its name, reached or not. */
+const desks = (tool: string): boolean => tool.startsWith(PREFIX);
 
 /** Runs one of Desk's tools on the hub; a long wait for an answer is asked
  *  again, a request at a time. */
@@ -159,13 +188,27 @@ export const register = (on: On): void => {
   const line: Line = { names: new Set(), polling: false };
 
   on("session.start", async ($, e, next) => {
-    await start($, line);
+    // A session the hub hosts (one outside Desk has no hook address).
+    if (!(await reach($, line)) && (await hookUrl($).catch(() => undefined))) {
+      // Desk is restarting or updating: try again until it answers.
+      $.clock.every(RETRY_MS, () => (line.url ? undefined : reach($, line)));
+    }
     return next(e);
   });
 
   // Desk's own tools run without the session's permission dialog: exactly
-  // those, never another server's tool that shares the prefix.
-  on("tool.check", async (_$, e, next) => (line.names.has(e.tool) ? { decision: "allow", reason: "Desk's line" } : next(e)));
+  // those, never another server's tool that shares the prefix. One called
+  // before the line is reached reaches it first.
+  on("tool.check", async ($, e, next) => {
+    if (desks(e.tool) && !line.names.has(e.tool)) await reach($, line);
+    return line.names.has(e.tool) ? { decision: "allow", reason: "Desk's line" } : next(e);
+  });
 
-  on("tool.call", async ($, e, next) => (line.names.has(e.tool) && line.url ? call($, line, e) : next(e)));
+  on("tool.call", async ($, e, next) => {
+    if (desks(e.tool) && !line.url) await reach($, line);
+    if (line.names.has(e.tool) && line.url) return call($, line, e);
+    // Desk's, but the hub is still out of reach: said so, not "no hook".
+    if (desks(e.tool) && !line.url && (await hookUrl($).catch(() => undefined))) return { deny: UNREACHABLE };
+    return next(e);
+  });
 };

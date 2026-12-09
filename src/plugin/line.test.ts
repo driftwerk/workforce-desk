@@ -163,4 +163,22 @@ describe("Desk's hooks module", () => {
     desk(((event: string) => void events.push(event)) as never);
     expect(events.sort()).toEqual(["session.measure", "session.start", "tool.call", "tool.check"]);
   });
+
+  it("reaches the hub once it's back when it was down as the session started (Desk updating), and answers its tools", async () => {
+    let up = false;
+    const fetch = async (url: string) => {
+      if (!up) throw new Error("connection refused");
+      if (url === `${LINE}/tools`) return ok({ tools: TOOLS });
+      if (url === `${LINE}/call`) return ok({ result: { sent: true } });
+      return ok(undefined, 204);
+    };
+    const { h, ticks } = await load(fetch);
+    // Down: Desk's tool says so plainly, never left to "no hook answered".
+    expect(await h.call!({ tool: `${PREFIX}tell`, to: "desk", text: "hi" } as ToolEvent)).toEqual({ deny: "Desk can't be reached right now; carry on without it." });
+    // Back: a call reaches it first and is answered; a retry was scheduled.
+    up = true;
+    expect(await h.check!({ tool: `${PREFIX}ask` })).toEqual({ decision: "allow", reason: "Desk's line" });
+    expect(await h.call!({ tool: `${PREFIX}tell`, to: "desk", text: "hi" } as ToolEvent)).toEqual({ result: JSON.stringify({ sent: true }) });
+    expect(ticks.length).toBe(2); // the retry, then polling once reached
+  });
 });
