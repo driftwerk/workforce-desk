@@ -193,6 +193,7 @@ describe("Settings → Budgets", () => {
       patchBudget: vi.fn(async () => budget()),
       deleteBudget: vi.fn(async () => undefined),
       setBreakerRules: vi.fn(async (r: unknown) => r),
+      setPlanPause: vi.fn(async (n: number) => ({ percent: n })),
       breakerContinue: vi.fn(async () => held("session:s-1")),
       ...more,
     };
@@ -269,6 +270,25 @@ describe("Settings → Budgets", () => {
     expect(hub.breakerContinue).toHaveBeenCalledWith("session:s-1");
     await act(async () => fireEvent.click(screen.getByRole("switch", { name: /Watch sessions for loops/ })));
     expect(hub.setBreakerRules).toHaveBeenCalledWith({ loops: true });
+  });
+
+  it("shows the plan pause point (90 when unset) and saves a change", async () => {
+    const hub = await show(budgetsView({ planPauseAt: null }));
+    const field = screen.getByLabelText(/Pause new background work at percent/) as HTMLInputElement;
+    expect(field.value).toBe("90");
+    expect(screen.getByText("Work already running isn't stopped.")).toBeTruthy();
+    fireEvent.change(field, { target: { value: "75" } });
+    await act(async () => fireEvent.blur(field));
+    expect(hub.setPlanPause).toHaveBeenCalledWith(75);
+    fireEvent.change(field, { target: { value: "250" } });
+    await act(async () => fireEvent.blur(field));
+    expect(hub.setPlanPause).toHaveBeenCalledTimes(1);
+    expect(field.value).toBe("90");
+  });
+
+  it("reads the plan pause point the hub gives", async () => {
+    await show(budgetsView({ planPauseAt: 60 }));
+    expect((screen.getByLabelText(/Pause new background work at percent/) as HTMLInputElement).value).toBe("60");
   });
 
   it("keeps the editor open, with what was typed, when a change is refused", async () => {

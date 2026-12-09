@@ -751,6 +751,9 @@ export interface BudgetsView {
   budgets: BudgetView[];
   breakers: BreakerView[];
   rules: BreakerRules;
+  /** The percent of the weekly subscription plan at which Desk stops starting
+   *  new background work; null is the default, 90. Absent from an older hub. */
+  planPauseAt?: number | null;
 }
 
 export interface NewBudget {

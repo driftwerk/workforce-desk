@@ -130,6 +130,11 @@ export function Budgets() {
             {byField && <AddBudget names={names} onAdd={(b) => run(hub!.putBudget(b))} />}
           </section>
 
+          <section className="prov-section" aria-label="Weekly plan">
+            <h2 className="field-label">Weekly plan</h2>
+            <PlanPause at={view.planPauseAt ?? 90} onSave={(n) => run(hub!.setPlanPause(n))} />
+          </section>
+
           <section className="prov-section" aria-label="Loops and failures">
             <h2 className="field-label">Loops and failures</h2>
             <SwitchRow
@@ -142,6 +147,34 @@ export function Budgets() {
         </>
       )}
     </section>
+  );
+}
+
+/** "Pause new background work at __% of my weekly plan": saved when the
+ *  field is left or Enter is pressed; a value that isn't 1 to 100 goes back. */
+function PlanPause({ at, onSave }: { at: number; onSave: (percent: number) => Promise<boolean> }) {
+  const [text, setText] = useState(String(at));
+  useEffect(() => setText(String(at)), [at]);
+  const commit = () => {
+    const n = Number(text.trim());
+    if (!Number.isInteger(n) || n < 1 || n > 100) return setText(String(at));
+    if (n !== at) void onSave(n).then((ok) => !ok && setText(String(at)));
+  };
+  return (
+    <>
+      <label className="budget-field budget-narrow plan-pause">
+        <span className="small">Pause new background work at (% of my weekly plan)</span>
+        <input
+          inputMode="numeric"
+          value={text}
+          aria-label="Pause new background work at percent of my weekly plan"
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && commit()}
+        />
+      </label>
+      <p className="faint small">Work already running isn't stopped.</p>
+    </>
   );
 }
 
