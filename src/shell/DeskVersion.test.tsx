@@ -1,10 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { getVersion } from "@tauri-apps/api/app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DeskVersion, shortVersion } from "./DeskVersion";
+import { DeskVersion, HUB_REVISION, shortVersion } from "./DeskVersion";
+import shippedHub from "../../hub.ref?raw";
 import { useUi } from "./ui";
 
-vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.93") }));
+vi.mock("@tauri-apps/api/app", () => ({
+  getVersion: vi.fn(async () => "0.2.93"),
+}));
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -19,11 +22,17 @@ describe("the version beside the wordmark", () => {
     expect(shortVersion("0.2.94-nightly.20261210.42")).toBe("0.2.94 nightly");
   });
 
-  it("shows the running Desk, with the full version on hover", async () => {
+  it("shows the running Desk, with the full version and the hub it ships on hover", async () => {
     vi.mocked(getVersion).mockResolvedValue("0.2.94-nightly.20261210.42");
     render(<DeskVersion />);
-    const button = await screen.findByRole("button", { name: "0.2.94 nightly" });
-    expect(button.title).toBe("Desk 0.2.94-nightly.20261210.42. Open Settings → Help");
+    const button = await screen.findByRole("button", {
+      name: "0.2.94 nightly",
+    });
+    expect(HUB_REVISION).toMatch(/^[0-9a-f]{7}$/);
+    expect(shippedHub.trim().startsWith(HUB_REVISION)).toBe(true);
+    expect(button.title).toBe(
+      `Desk 0.2.94-nightly.20261210.42 · hub ${HUB_REVISION}. Open Settings → Help`,
+    );
   });
 
   it("opens Settings → Help when clicked, without starting a window drag", async () => {
