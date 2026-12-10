@@ -12,7 +12,8 @@ import { useMachines } from "../machines/engines";
 import { fakeNative, foldersTransport, machine, noEngines, withEngine } from "../machines/testing";
 import { sessionOf } from "../memory/testing";
 import { DEFAULT_HOST, useHost } from "../shell/host";
-import { handOnTo, MachineHandoffDialog, useMachineHandoff } from "./MachineHandoff";
+import { MachineHandoffDialog } from "./MachineHandoff";
+import { handOnTo, useMachineHandoff } from "./machineStore";
 import { previewOf } from "./testing";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));

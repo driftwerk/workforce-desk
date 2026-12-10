@@ -8,7 +8,7 @@ import { askMove, canMove, sessionSubject } from "../groups/move";
 import { useSessionNames } from "../groups/names";
 import { canHandOff } from "../handoff/LineageChips";
 import { askHandoff } from "../handoff/store";
-import { handOnTo, useMachineHandoff } from "../handoff/MachineHandoff";
+import { handOnTo, useMachineHandoff } from "../handoff/machineStore";
 import { useMachines } from "../hub/engines";
 import { LOCAL, machineOf, sessionKey } from "../hub/machines";
 import { hubFor, useDesk } from "../hub/store";

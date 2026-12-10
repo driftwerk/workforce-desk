@@ -7,37 +7,20 @@
 // remembers of it.
 
 import { useEffect, useId, useState } from "react";
-import { create } from "zustand";
 import { ENGINE_TITLE } from "../engines/engines";
 import { useDesk, hubOf } from "../hub/store";
 import type { Engine, HandoffPreview, Session } from "../hub/types";
-import { keyOf, LOCAL, machineOf, useMachines, type Machine, type MachineId } from "../machines/engines";
+import { keyOf, LOCAL, machineOf, useMachines, type MachineId } from "../machines/engines";
 import { native, type MachineNative } from "../machines/native";
 import { FolderPicker } from "../machines/FolderPicker";
 import { homeWithin, onMachine } from "../machines/folders";
-import { machineSaid, usable } from "../machines/words";
+import { machineSaid } from "../machines/words";
 import { machineHome } from "../platform";
 import { machineEnv } from "../session/NewSession";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
 import { useHandoff } from "./store";
-
-/** A move of a session's work asked for: of the session `key`, to `to`. */
-export interface MachineAsk {
-  key: string;
-  to: MachineId;
-}
-
-export const useMachineHandoff = create<{ asking: MachineAsk | null; open: (a: MachineAsk) => void; close: () => void }>((set) => ({
-  asking: null,
-  open: (asking) => set({ asking }),
-  close: () => set({ asking: null }),
-}));
-
-/** The computers `session`'s work can go on on: this computer for a
- *  machine's session, each machine that is ready for this computer's. */
-export const handOnTo = (session: Pick<Session, "machine">, machines: readonly Pick<Machine, "id" | "state">[]): MachineId[] =>
-  machineOf(session) === LOCAL ? machines.filter((m) => usable(m.state)).map((m) => m.id) : [LOCAL];
+import { useMachineHandoff } from "./machineStore";
 
 const ENGINES: Engine[] = ["claude", "codex"];
 
