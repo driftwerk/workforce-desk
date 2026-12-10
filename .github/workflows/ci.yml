@@ -72,21 +72,25 @@ jobs:
           # The frontend is the same everywhere (what differs by platform
           # takes the platform as an argument), so it is checked once, on
           # Linux: macOS runners are few (Desk's releases wait for them), so
-          # the macOS job keeps to what needs a Mac. Windows also builds its
-          # installers, which need the page.
+          # the macOS job keeps to what needs a Mac, and to the Chrome
+          # extension's end-to-end test, which runs in a desktop Chrome.
+          # Windows also builds its installers, which need the page.
           - os: macos-latest
-            name: macOS — lint and tests
+            name: macOS — lint, tests and the Chrome extension
             frontend: false
-            page: false
+            extension: true
+            page: true
             bundle: false
           - os: ubuntu-24.04
             name: Linux — format, lint, types and tests
             frontend: true
+            extension: false
             page: true
             bundle: false
           - os: windows-latest
             name: Windows — lint, tests and installers
             frontend: false
+            extension: false
             page: true
             bundle: true
     defaults:
@@ -157,7 +161,7 @@ jobs:
       # Desk's Chrome extension: its types, its build, and end to end in
       # Chrome for Testing with a throwaway profile.
       - name: Chrome extension
-        if: matrix.frontend
+        if: matrix.extension
         working-directory: desk
         run: |
           npm run extension:check
