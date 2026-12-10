@@ -1,4 +1,5 @@
 import { invoke, listen, type VoiceSpec } from "../platform";
+import type { CloudVoiceFailed } from "./cloudVoice";
 
 /** What the voice engine is doing (`voice-state`). */
 export type VoiceStatus =
@@ -127,6 +128,11 @@ export const onSpeechStopped = (f: () => void): Promise<() => void> =>
 export const onVoiceError = (
   f: (message: string) => void,
 ): Promise<() => void> => listen<string>("voice-error", (e) => f(e.payload));
+
+/** A cloud voice couldn't speak a reply and Kokoro read it instead. */
+export const onCloudVoiceFailed = (
+  f: (failed: CloudVoiceFailed) => void,
+): Promise<() => void> => listen<CloudVoiceFailed>("voice-cloud-failed", (e) => f(e.payload));
 
 /** Who Only my voice just heard (`voice-heard`). */
 export type Who = "you" | "someone";

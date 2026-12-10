@@ -52,6 +52,72 @@ impl std::fmt::Display for SpeechError {
 
 impl std::error::Error for SpeechError {}
 
+/// Why a cloud voice couldn't speak, as the person can act on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloudFailure {
+    /// The voice is gone from the provider: deleted, or taken down by its
+    /// owner. Only another voice helps.
+    Gone,
+    /// The provider won't let this key use the voice: a private voice of
+    /// another account, or a key it no longer accepts.
+    NoAccess,
+    /// The provider isn't answering, or is too busy to: it passes.
+    Unavailable,
+    /// There's no key for the provider.
+    NoKey,
+    /// Anything else.
+    Other,
+}
+
+impl SpeechError {
+    /// Which of [`CloudFailure`] this is. The hub hands on the provider's
+    /// own refusal ("fish audio speech returned 400 Bad Request: {"message":
+    /// "Reference not found"}"), so it is read from its words.
+    pub fn failure(&self) -> CloudFailure {
+        let said = match self {
+            SpeechError::NoKey(_) => return CloudFailure::NoKey,
+            SpeechError::Rejected(m) | SpeechError::Provider(m) | SpeechError::Hub(m) => {
+                m.to_ascii_lowercase()
+            }
+        };
+        let has = |words: &[&str]| words.iter().any(|w| said.contains(w));
+        if has(&[
+            "reference not found",
+            "model not found",
+            "voice not found",
+            "voice_not_found",
+            "returned 404",
+        ]) {
+            CloudFailure::Gone
+        } else if has(&[
+            "permission denied",
+            "forbidden",
+            "unauthorized",
+            "returned 401",
+            "returned 403",
+        ]) {
+            CloudFailure::NoAccess
+        } else if has(&[
+            "no datacenter",
+            "returned 429",
+            "returned 500",
+            "returned 502",
+            "returned 503",
+            "returned 504",
+            "timed out",
+            "timeout",
+            "request failed",
+            "couldn't reach",
+        ]) || matches!(self, SpeechError::Hub(m) if m.contains(" just now"))
+        {
+            CloudFailure::Unavailable
+        } else {
+            CloudFailure::Other
+        }
+    }
+}
+
 /// Speech in a cloud voice.
 pub trait CloudSpeech: Send + Sync {
     fn speak(&self, voice: &VoiceSpec, text: &str) -> std::result::Result<Audio, SpeechError>;
@@ -440,6 +506,47 @@ mod tests {
         let hub = Hub::new(format!("http://127.0.0.1:{port}"), "t");
         assert!(
             matches!(hub.speak(&fish(), "hi"), Err(SpeechError::Hub(m)) if m.starts_with("couldn't reach"))
+        );
+    }
+
+    /// What Fish said on 12/10, as the hub hands it on: each is told apart,
+    /// so the person hears which it was.
+    #[test]
+    fn a_cloud_voices_refusal_is_told_apart() {
+        let refused = |status: u16, said: &str| {
+            let body = serde_json::json!({ "error": said }).to_string();
+            let (hub, _) = fake(status, "application/json", body.into_bytes());
+            hub.speak(&fish(), "hi").unwrap_err().failure()
+        };
+        assert_eq!(
+            refused(
+                502,
+                r#"fish audio speech returned 400 Bad Request: {"message":"Reference not found","status":400}"#
+            ),
+            CloudFailure::Gone
+        );
+        assert_eq!(
+            refused(
+                502,
+                r#"fish audio speech returned 403 Forbidden: {"message":"Permission denied","status":403}"#
+            ),
+            CloudFailure::NoAccess
+        );
+        assert_eq!(
+            refused(
+                502,
+                r#"fish audio speech returned 503 Service Unavailable: {"status":503,"message":"no datacenter currently serves this service"}"#
+            ),
+            CloudFailure::Unavailable
+        );
+        assert_eq!(
+            refused(503, "Add a Fish Audio key in Desk."),
+            CloudFailure::NoKey
+        );
+        assert_eq!(refused(400, "unknown model"), CloudFailure::Other);
+        assert_eq!(
+            SpeechError::Hub("couldn't reach Desk's helper: refused".into()).failure(),
+            CloudFailure::Unavailable
         );
     }
 }
