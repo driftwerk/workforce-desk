@@ -183,12 +183,14 @@ describe("what Desk Helper and the extension say to each other", () => {
       return false;
     };
     const versions = helperFixture.versions as Record<string, string>;
+    const of = (r: number) => versions[String(r)] ?? "";
     for (let r = 3; r <= REVISION; r++) {
       expect(versions[String(r)], `revision ${r} has a version`).toBeDefined();
-      expect(above(versions[String(r)], versions[String(r - 1)]), `revision ${r}'s version is above revision ${r - 1}'s`).toBe(true);
+      expect(above(of(r), of(r - 1)), `revision ${r}'s version is above revision ${r - 1}'s`).toBe(true);
     }
     expect(Object.keys(versions).map(Number).every((r) => r <= REVISION)).toBe(true);
-    const current = versions[String(REVISION)];
+    const current = of(REVISION);
+    expect(current).not.toBe("");
     expect(manifest.version === current || above(manifest.version, current), `manifest.json's ${manifest.version} is at least ${current}`).toBe(true);
   });
 
