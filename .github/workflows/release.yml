@@ -130,10 +130,17 @@ jobs:
   # Each Mac's half of Desk.app, side by side: the helper and memory store
   # built here, the hub the hub's CI built for hub.ref ahead of time
   # (scripts/hub-bin.sh fetch; built here as before when there is none, or
-  # when its recipe isn't this checkout's), then the app for that Mac.
-  macos-arch:
+  # when its recipe isn't this checkout's), then the app for that Mac. The
+  # Apple Silicon job then takes the Intel half (its artifact, as soon as it
+  # is uploaded), joins the two into one Desk.app for both Macs, and signs,
+  # notarizes and packs it: no third Mac job to wait for a runner.
+  macos:
     name: macos (${{ matrix.target }})
     needs: version
+    permissions:
+      contents: read
+      # The Intel half's artifact, read while this run is still going.
+      actions: read
     strategy:
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
@@ -288,77 +295,51 @@ jobs:
           tar -cf "$RUNNER_TEMP/Desk.app.tar" -C "target/$TARGET/release/bundle/macos" Desk.app
 
       - uses: actions/upload-artifact@v7
+        if: matrix.target != 'aarch64-apple-darwin'
         with:
           name: macos-app-${{ matrix.target }}
           path: ${{ runner.temp }}/Desk.app.tar
           retention-days: 3
           if-no-files-found: error
 
-  # The two halves joined into one Desk.app for both Macs, then signed,
-  # notarized and packed.
-  macos:
-    needs: [version, macos-arch]
-    runs-on: macos-latest
-    timeout-minutes: 120
-    steps:
-      - name: Check out Desk
-        uses: actions/checkout@v7
-        with:
-          path: desk
-          ref: ${{ inputs.ref }}
-
-      - name: Read the hub ref
-        id: hub
+      - name: The Intel half
+        if: matrix.target == 'aarch64-apple-darwin'
         env:
-          HUB_OVERRIDE: ${{ inputs.hub_ref }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
         run: |
-          [ -z "$HUB_OVERRIDE" ] || echo "$HUB_OVERRIDE" > desk/hub.ref
-          echo "ref=$(tr -d '[:space:]' < desk/hub.ref)" >> "$GITHUB_OUTPUT"
-
-      # Beside Desk, where package.json finds the rich renderers, so the
-      # lockfile installs as it is (nothing here builds them).
-      - name: Check out the hub at hub.ref
-        uses: actions/checkout@v7
-        with:
-          repository: driftwerk/workforce
-          ref: ${{ steps.hub.outputs.ref }}
-          path: workforce-public-desk
-          token: ${{ secrets.HUB_REPO_TOKEN || github.token }}
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: |
-            desk/package-lock.json
-            workforce-public-desk/packages/rich/package-lock.json
-
-      # The Tauri CLI that signs the updater's download.
-      - name: Install Desk's packages
-        working-directory: desk
-        run: npm ci --ignore-scripts
-
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: macos-app-*
-          path: ${{ runner.temp }}/apps
+          deadline=$((SECONDS + 120 * 60))
+          until gh api "repos/$REPO/actions/runs/$RUN/artifacts?name=macos-app-x86_64-apple-darwin" \
+            --jq '.artifacts[0].id // empty' | grep -q .; do
+            state=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name | endswith("macos (x86_64-apple-darwin)")) | .conclusion // empty' | head -1)
+            case "$state" in
+              failure | cancelled | timed_out) echo "::error::the Intel half didn't build ($state)"; exit 1 ;;
+            esac
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::no Intel half after two hours"; exit 1; }
+            sleep 15
+          done
+          gh run download "$RUN" --repo "$REPO" --name macos-app-x86_64-apple-darwin --dir "$RUNNER_TEMP/intel"
+          mkdir -p "$RUNNER_TEMP/intel/app"
+          tar -xf "$RUNNER_TEMP/intel/Desk.app.tar" -C "$RUNNER_TEMP/intel/app"
 
       - name: One Desk.app for both Macs
+        if: matrix.target == 'aarch64-apple-darwin'
         run: |
-          for t in aarch64-apple-darwin x86_64-apple-darwin; do
-            mkdir -p "$RUNNER_TEMP/apps/$t"
-            tar -xf "$RUNNER_TEMP/apps/macos-app-$t/Desk.app.tar" -C "$RUNNER_TEMP/apps/$t"
-          done
-          desk/scripts/mac-universal.sh "$RUNNER_TEMP/apps/aarch64-apple-darwin/Desk.app" \
-            "$RUNNER_TEMP/apps/x86_64-apple-darwin/Desk.app" "$APP"
+          desk/scripts/mac-universal.sh desk/target/aarch64-apple-darwin/release/bundle/macos/Desk.app \
+            "$RUNNER_TEMP/intel/app/Desk.app" "$APP"
 
       - name: Check the Intel memory store
+        if: matrix.target == 'aarch64-apple-darwin'
         run: desk/scripts/intel-memory.sh check "$APP/Contents/MacOS/Desk Memory"
 
       - name: Check the app icon
+        if: matrix.target == 'aarch64-apple-darwin'
         run: desk/scripts/mac-icon.sh check "$APP"
 
       - name: Import the Developer ID certificate
+        if: matrix.target == 'aarch64-apple-darwin'
         id: cert
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -385,6 +366,7 @@ jobs:
       # runtime: the helper and the memory store nothing, the hub JIT for its
       # WebAssembly skills, the app the microphone.
       - name: Sign
+        if: matrix.target == 'aarch64-apple-darwin'
         working-directory: desk
         env:
           IDENTITY: ${{ steps.cert.outputs.identity }}
@@ -398,6 +380,7 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
 
       - name: Notarize and staple the app
+        if: matrix.target == 'aarch64-apple-darwin'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
@@ -412,6 +395,7 @@ jobs:
           spctl --assess --type execute --verbose "$APP"
 
       - name: Disk image
+        if: matrix.target == 'aarch64-apple-darwin'
         id: dmg
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -438,6 +422,7 @@ jobs:
       # installer: the app (requireSignedVersion) refuses a feed that
       # announces one version with another's download.
       - name: Updater artifacts
+        if: matrix.target == 'aarch64-apple-darwin'
         working-directory: desk
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -449,6 +434,7 @@ jobs:
           npx tauri signer sign --app-version "$VERSION" "$out/Desk.app.tar.gz"
 
       - uses: actions/upload-artifact@v7
+        if: matrix.target == 'aarch64-apple-darwin'
         with:
           name: macos
           path: |
@@ -458,8 +444,9 @@ jobs:
           if-no-files-found: error
 
       - name: Remove the signing keychain
-        if: always()
+        if: always() && matrix.target == 'aarch64-apple-darwin'
         run: security delete-keychain build.keychain 2>/dev/null || true
+
 
   linux-x86_64:
     needs: [version, backend]

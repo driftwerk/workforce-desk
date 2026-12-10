@@ -55,7 +55,8 @@ hub keeps memories in SQLite; then it moves them into the store, once.
      embeds with ONNX Runtime, which `ort` ships prebuilt for Apple Silicon
      only. Intel's memory store isn't built: it is Desk 0.2.10's, pinned
      (`scripts/intel-memory.sh`; see [ONNX Runtime](#onnx-runtime))
-   - joins the two apps into one for both Macs (`scripts/mac-universal.sh`:
+   - the Apple Silicon job takes the Intel half as soon as it is uploaded
+     and joins the two apps into one for both Macs (`scripts/mac-universal.sh`:
      every program joined with `lipo`, every other file required identical),
      as `tauri build --target universal-apple-darwin` would
    - signs inside out with the Developer ID, using the hardened runtime and
