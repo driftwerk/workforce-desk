@@ -252,7 +252,13 @@ tested by `test_nightly.py`):
    last nightly, and says so; else it skips and says why in the run's
    summary and the night's issue.
 6. Calls `release.yml` with `channel: nightly`: the same builds, signing and
-   notarizing, published as above. Windows gets the NSIS installer only,
+   notarizing, published as above, the Mac first: `publish-mac` puts the
+   signed Mac app and the machines' backends on the version's pre-release as soon as the Mac is ready, then
+   the nightly feed with the Mac alone; `publish` adds Linux and Windows
+   once they are built, then the feed again with them
+   (`.github/scripts/release-feed.sh`; the downloads always go up before the
+   feed that names them, and a feed is never set back to an older nightly).
+   Windows gets the NSIS installer only,
    since the MSI takes no pre-release version, and Linux the AppImage only:
    dpkg would order `0.2.11-nightly.…` after `0.2.11`, so the stable after a
    nightly `.deb` would look like a downgrade. The release notes list the

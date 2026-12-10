@@ -225,7 +225,8 @@ api "$admin" /api/desk/terminals | jq -e --arg id "$id" 'any(.[]; .id == $id)' >
   fail "the terminal isn't listed"
 api "$admin" "/api/desk/terminals/$id" -X DELETE >/dev/null
 gone() { ! kill -0 "$shell_pid" 2>/dev/null; }
-until_ok 20 gone || fail "the terminal's shell kept running after it closed"
+until_ok 20 gone ||
+  fail "the terminal's shell kept running after it closed: $(ps -o pid=,ppid=,stat=,args= -p "$shell_pid" 2>&1)"
 
 if [ -n "$machine" ]; then
   say "a machine's hub serves no agents, and the Desk agent left from before is removed"
