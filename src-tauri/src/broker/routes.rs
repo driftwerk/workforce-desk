@@ -396,6 +396,10 @@ const RELAY_LOCAL: &[Route] = &[
     route("POST", "/api/desk/crew/relay/{}"),
     // A machine's session's Linear or Jira call (`crate::issues_relay`).
     route("POST", "/api/desk/issues/served"),
+    // And its Desk memory call (`crate::issues_relay::MEMORY`).
+    route("POST", "/api/desk/memory/served"),
+    // And what it said, to be remembered (`crate::issues_relay::KEEP`).
+    route("POST", "/api/desk/memory/kept"),
 ];
 /// And a plan's sessions on a machine, as New session's own requests.
 const RELAY_MACHINE: &[Route] = &[
@@ -411,6 +415,12 @@ const RELAY_MACHINE: &[Route] = &[
     // Its sessions' Linear and Jira calls, carried home (`issues_relay`).
     route("GET", "/api/desk/issues/relay"),
     route("POST", "/api/desk/issues/relay/{}"),
+    // And its Desk memory calls.
+    route("GET", "/api/desk/memory/relay"),
+    route("POST", "/api/desk/memory/relay/{}"),
+    // And its sessions' conversations, to be remembered here.
+    route("GET", "/api/desk/memory/keep"),
+    route("POST", "/api/desk/memory/keep/{}"),
 ];
 
 /// `method target` as one of the relay's requests to this computer's hub.
@@ -876,6 +886,8 @@ mod tests {
         let id = "0f0e0d0c-0b0a-4909-8807-060504030201";
         let relay = format!("/api/desk/crew/relay/{id}");
         let issues = format!("/api/desk/issues/relay/{id}");
+        let memory = format!("/api/desk/memory/relay/{id}");
+        let keep = format!("/api/desk/memory/keep/{id}");
         let paths = [
             "/api/desk/crew/relay".to_string(),
             "/api/desk/crew/relay?token=x".to_string(),
@@ -891,6 +903,18 @@ mod tests {
             format!("{issues}/x"),
             "/api/desk/issues/served".to_string(),
             "/api/desk/issues/served?token=x".to_string(),
+            "/api/desk/memory/relay".to_string(),
+            "/api/desk/memory/relay?token=x".to_string(),
+            memory.clone(),
+            format!("{memory}/x"),
+            "/api/desk/memory/served".to_string(),
+            "/api/desk/memory/served?token=x".to_string(),
+            "/api/desk/memory/keep".to_string(),
+            "/api/desk/memory/keep?token=x".to_string(),
+            keep.clone(),
+            format!("{keep}/x"),
+            "/api/desk/memory/kept".to_string(),
+            "/api/desk/memory/kept?token=x".to_string(),
         ];
         for target in &paths {
             for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
@@ -927,6 +951,18 @@ mod tests {
         assert!(relay_machine("POST", "/api/desk/issues/served").is_err());
         assert!(relay_local("GET", "/api/desk/issues/relay").is_err());
         assert!(relay_local("POST", &issues).is_err());
+        assert!(relay_local("POST", "/api/desk/memory/served").is_ok());
+        assert!(relay_machine("GET", "/api/desk/memory/relay").is_ok());
+        assert!(relay_machine("POST", &memory).is_ok());
+        assert!(relay_machine("POST", "/api/desk/memory/served").is_err());
+        assert!(relay_local("GET", "/api/desk/memory/relay").is_err());
+        assert!(relay_local("POST", &memory).is_err());
+        assert!(relay_local("POST", "/api/desk/memory/kept").is_ok());
+        assert!(relay_machine("GET", "/api/desk/memory/keep").is_ok());
+        assert!(relay_machine("POST", &keep).is_ok());
+        assert!(relay_machine("POST", "/api/desk/memory/kept").is_err());
+        assert!(relay_local("GET", "/api/desk/memory/keep").is_err());
+        assert!(relay_local("POST", &keep).is_err());
         assert!(relay_machine("POST", "/api/desk/run?token=x").is_err());
         // The repository and check routes are the relay's alone: never the
         // page's.
