@@ -6,6 +6,9 @@
 //! - **Desk's memory** ([`MEMORY`]): its `recall`, `recall_read` and
 //!   `brief`, answered by this computer's hub, which keeps the sidebar's
 //!   groups that bound what a session reads.
+//! - **What it said** ([`KEEP`]): its conversation's exchanges, once each
+//!   ended, kept by this computer's hub in the session's group as its own
+//!   sessions' are, so later sessions of that group recall them.
 //!
 //! A machine's hub can't reach this computer's, so Desk's native side,
 //! which holds each machine's forward, carries its calls.
@@ -95,6 +98,15 @@ pub const MEMORY: Kind = Kind {
     gives: "Desk's memory",
     older_home: "Desk on the person's Mac needs an update to give machines' sessions its memory.",
     too_large: "That answer is too large to carry; ask for fewer hits.",
+};
+/// The machines' sessions' conversations, carried to be remembered here.
+pub const KEEP: Kind = Kind {
+    take: "/api/desk/memory/keep",
+    served: "/api/desk/memory/kept",
+    fields: &["project"],
+    gives: "Desk's memory of what it says",
+    older_home: "Desk on the person's Mac needs an update to remember machines' sessions.",
+    too_large: "That answer is too large to carry.",
 };
 /// The largest poll read: a machine hands out at most 8 calls at a time.
 const MOST_POLL: usize = 8 * MOST_BODY + 64 * 1024;
@@ -483,11 +495,12 @@ impl Stop {
 }
 
 /// Starts the courier for Desk's own hubs, its machines' and this
-/// computer's: their Linear and Jira calls, and their memory calls.
+/// computer's: their Linear and Jira calls, their memory calls, and their
+/// conversations to remember.
 pub fn start(app: tauri::AppHandle) -> Stop {
     let (tx, rx) = watch::channel(false);
     let ends = Arc::new(Desk(app));
-    for kind in [&ISSUES, &MEMORY] {
+    for kind in [&ISSUES, &MEMORY, &KEEP] {
         tauri::async_runtime::spawn(run(Arc::clone(&ends), kind, rx.clone(), Timing::default()));
     }
     Stop(tx)

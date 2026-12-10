@@ -399,3 +399,52 @@ async fn a_memory_call_is_carried_home_by_its_own_routes() {
     assert_eq!(body, json!({ "error": MEMORY.older_home }));
     stop.send(true).unwrap();
 }
+
+/// A machine's session's conversation, as the machine queued it to be
+/// remembered, with `secs` left.
+fn conversation(id: &str, secs: u64) -> Value {
+    json!({
+        "id": id, "project": "/home/me/acme-web", "sessionId": SESSION,
+        "input": { "engine": "claude", "folder": "/home/me/acme-web", "exchanges": [] },
+        "machine": "somewhere-else", "session": "a name it chose",
+        "leftMs": secs * 1000,
+    })
+}
+
+/// A machine's conversation goes home by its own routes, as its machine's
+/// and its session's, with its project; an older home says it needs an
+/// update.
+#[tokio::test]
+async fn a_conversation_is_carried_home_to_be_remembered_by_its_own_routes() {
+    let (fake, mut rx) = Fake::with(
+        vec![says(200, json!([conversation(A, 30)]))],
+        vec![says(200, json!({ "ok": { "kept": 0 } }))],
+    );
+    let stop = running_as(&fake, &KEEP);
+    let (machine, id, body) = next(&mut rx).await;
+    assert_eq!((machine.as_str(), id.as_str()), ("devbox", A));
+    assert_eq!(body, json!({ "ok": { "kept": 0 } }));
+    assert_eq!(
+        fake.served(),
+        vec![json!({
+            "id": A, "machine": "devbox", "project": "/home/me/acme-web",
+            "session": "VEL-15 fix", "sessionId": SESSION,
+            "input": { "engine": "claude", "folder": "/home/me/acme-web", "exchanges": [] },
+        })]
+    );
+    let routes = fake.routes();
+    assert!(
+        routes.iter().all(|r| [KEEP.take, KEEP.served].contains(r)),
+        "{routes:?}"
+    );
+    stop.send(true).unwrap();
+
+    let (fake, mut rx) = Fake::with(
+        vec![says(200, json!([conversation(A, 30)]))],
+        vec![says(404, json!({}))],
+    );
+    let stop = running_as(&fake, &KEEP);
+    let (_, _, body) = next(&mut rx).await;
+    assert_eq!(body, json!({ "error": KEEP.older_home }));
+    stop.send(true).unwrap();
+}
