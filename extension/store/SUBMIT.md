@@ -58,7 +58,7 @@ Each stable release (`.github/workflows/release.yml`, not the nightlies) uploads
 5. **Let it publish.** In the developer dashboard, open **Account**, add the service account's email under service accounts, and save. A publisher has one service account at most.
 6. **The secrets.** In https://github.com/driftwerk/workforce-desk, open **Settings → Secrets and variables → Actions** and press **New repository secret** twice:
    - `CWS_PUBLISHER_ID`: the publisher ID from step 1.
-   - `CWS_SERVICE_ACCOUNT_KEY`: the whole contents of the key file from step 4.
+   - `CWS_SERVICE_ACCOUNT_KEY`: the key file from step 4 on one line, as `jq -c . <the key file>` prints it (GitHub hides a secret from logs line by line, so a multi-line key garbles them).
 
    Then delete the downloaded key file.
 

@@ -148,5 +148,19 @@ class Publish(unittest.TestCase):
             self.run_publish(self.ENV, {}, {"uploadState": "IN_PROGRESS"}, *[{"lastAsyncUploadState": "IN_PROGRESS"}] * cws.POLLS)
 
 
+class Call(unittest.TestCase):
+    def sent(self, body):
+        with mock.patch.object(cws.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b"{}")
+            cws.call("t", "POST", "https://x/items/i:upload", body)
+        return urlopen.call_args.args[0]
+
+    def test_a_package_goes_as_a_zip_and_a_body_as_json(self):
+        self.assertEqual(self.sent(b"zip").get_header("Content-type"), "application/zip")
+        self.assertEqual(self.sent({}).get_header("Content-type"), "application/json")
+        self.assertIsNone(self.sent(None).get_header("Content-type"))
+        self.assertEqual(self.sent(None).get_header("Authorization"), "Bearer t")
+
+
 if __name__ == "__main__":
     unittest.main()

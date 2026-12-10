@@ -125,11 +125,10 @@ def access_token(key):
     return credentials.token
 
 
-def call(token, method, url, body=None):
-    headers = {"Authorization": f"Bearer {token}"}
+def call(token, method, url, body=None, content_type="application/zip"):
     if isinstance(body, dict):
-        body = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
+        body, content_type = json.dumps(body).encode(), "application/json"
+    headers = {"Authorization": f"Bearer {token}", **({"Content-Type": content_type} if body is not None else {})}
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=300) as r:
