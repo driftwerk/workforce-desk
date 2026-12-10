@@ -25,9 +25,11 @@
 #       the hub CI's build of HUB_SHA for TARGET, into DIR/TARGET, checked:
 #       its provenance (built by desk-bins.yml in driftwerk/workforce), its
 #       commit and checksum (build-sidecars.sh checks its recipe where it
-#       builds, with `check`). Waits for a build of that commit still running (up to
-#       HUB_BIN_WAIT_MINUTES, default 75). Needs gh and GH_TOKEN. Fails,
-#       saying why, when there is none; the caller builds from source.
+#       builds, with `check`). Waits for a build of that commit still
+#       running, up to HUB_BIN_WAIT_MINUTES (default 150: even a warm Mac
+#       build of the hub took 51–92 min on 12/10, and building it here instead
+#       takes longer). Needs gh and GH_TOKEN. Fails, saying why, when there is
+#       none; the caller builds from source.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -113,7 +115,7 @@ hub_run() {
 fetch() {
   local t=$1 want=$2 dest=$3 deadline run id status conclusion
   command -v gh >/dev/null || die "gh is needed to fetch the hub's build"
-  deadline=$(( $(date +%s) + ${HUB_BIN_WAIT_MINUTES:-75} * 60 ))
+  deadline=$(( $(date +%s) + ${HUB_BIN_WAIT_MINUTES:-150} * 60 ))
   while :; do
     run=$(hub_run "$want") || die "couldn't ask $HUB_REPO for its builds of $want"
     [ -n "$run" ] || die "$HUB_REPO has no $WORKFLOW run for $want"
