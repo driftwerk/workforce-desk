@@ -72,6 +72,10 @@ on:
         description: "The release's notes are notes.md in the caller's <channel>-notes artifact"
         type: boolean
         default: false
+      ci_gate:
+        description: "Publish only once Desk's CI passed at the commit built (still running when it started)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -762,14 +766,49 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  # Nightly builds a commit while Desk's CI still runs there: nothing is
+  # published until that CI passed, and nothing whose CI failed.
+  ci-gate:
+    if: inputs.ci_gate
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+    steps:
+      - name: Desk's CI passed at the commit built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.ref || github.sha }}
+        run: |
+          appear=$((SECONDS + 15 * 60))
+          while :; do
+            run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=20" \
+              --jq '.workflow_runs | sort_by(.created_at) | last | select(.) | "\(.status) \(.conclusion) \(.html_url)"')
+            if [ -n "$run" ]; then
+              read -r status conclusion url <<<"$run"
+              if [ "$status" = completed ]; then
+                [ "$conclusion" = success ] && { echo "Desk's CI passed at $SHA: $url"; exit 0; }
+                echo "::error::Desk's CI at $SHA ended $conclusion, so it isn't published: $url"
+                exit 1
+              fi
+            elif [ "$SECONDS" -gt "$appear" ]; then
+              echo "::error::Desk's CI never ran at $SHA, so it isn't published"
+              exit 1
+            fi
+            sleep 30
+          done
+
   # The Mac app and the machines' backend must have built. The Linux and
   # Windows desktop apps go in when they built and are left out when they
   # didn't: a release isn't held back by them.
   publish:
-    needs: [version, macos, linux-x86_64, windows, backend]
+    needs: [version, macos, linux-x86_64, windows, backend, ci-gate]
     if: >-
       always() && needs.version.result == 'success' &&
-      needs.macos.result == 'success' && needs.backend.result == 'success'
+      needs.macos.result == 'success' && needs.backend.result == 'success' &&
+      (needs.ci-gate.result == 'success' || needs.ci-gate.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7

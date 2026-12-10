@@ -157,11 +157,15 @@ out of disk, move the job to a larger macOS runner.
 
 ## Nightly
 
-`.github/workflows/nightly.yml` builds `main` every night from 01:30 UTC
-for the Desks set to **Updates: Nightly** (Settings → Help). Everyone else
-stays on Stable and never sees a nightly. GitHub starts scheduled runs late or
-drops them, so the night is tried again at 04:30 and 07:30 UTC. A scheduled try
-once tonight's nightly is out skips and leaves the night's issue as it is; a
+`.github/workflows/nightly.yml` builds `main` for the Desks set to
+**Updates: Nightly** (Settings → Help) after each push to `main` that changes
+the app, `hub.ref` or `vellev.ref`, as many times a day as that happens: about
+20 minutes from merge to published. One runs at a time; pushes that land
+meanwhile coalesce into one more run, which builds `main`'s newest commit.
+Everyone else stays on Stable and never sees a nightly. A scheduled run from
+01:30 UTC is the fallback (GitHub starts scheduled runs late or drops them,
+so it is tried again at 04:30 and 07:30 UTC). A scheduled try once a nightly
+is out that day skips and leaves the night's issue as it is; a
 night that skips for CI repeats its comment on the issue at each try. GitHub
 keeps one waiting run per group, so a manual run queued behind a running
 nightly can be replaced by the next scheduled try.
@@ -222,7 +226,9 @@ tested by `test_nightly.py`):
    going.
 2. Reads the last nightly's feed: its version and the Desk commit and hub
    ref it was built from (`desk_commit`, `hub_ref` in the feed).
-3. Finds the newest commit on the hub's main whose **PR Check** passed. If
+3. On a scheduled run only (or a manual one with **bump_hub**): finds the
+   newest commit on the hub's main whose **PR Check** passed. (Otherwise the
+   hub comes in through `hub.ref` pull requests, whose CI passed.) If
    it is ahead of `hub.ref`, it commits the bump (`Desk ships hub <sha>:
    …`, the hub commits listed) on a branch `nightly/hub-…`, runs Desk's CI
    there, and the Linux backend's smoke test (`backend.yml`), as a person's
@@ -238,9 +244,10 @@ tested by `test_nightly.py`):
    refused unless `hub.ref` is all it changes (so the vellev hold below
    stands).
 4. Skips when there are no new commits on `main` and no hub bump.
-5. Builds only a commit whose Desk CI passed, at that exact commit: `main`'s
-   tip, taken afresh once any bump is settled (a tip whose CI a newer push
-   cancelled gives way to the newer tip). If the tip's CI is red, it builds
+5. Publishes only a commit whose Desk CI passed, at that exact commit:
+   `main`'s tip, taken afresh once any bump is settled. A tip whose CI is
+   still running is built at once, and `release.yml` (`ci_gate`) publishes
+   it only once that CI passed. If the tip's CI is red, it builds
    the newest commit of `main` whose CI passed, when that is newer than the
    last nightly, and says so; else it skips and says why in the run's
    summary and the night's issue.

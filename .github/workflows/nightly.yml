@@ -3,10 +3,16 @@ name: Nightly
 # looks for a nightly under way.
 run-name: Nightly${{ inputs.dry_run && ' (dry run)' || '' }}
 
-# Each night from 01:30 UTC, a build of Desk's main for the Desks set to
-# Updates: Nightly (Settings → Help); no one on Stable gets it. GitHub starts a
-# scheduled run late or drops it, so the night is tried again at 04:30 and
-# 07:30; a scheduled try skips once tonight's nightly is out. It skips a
+# A build of Desk's main for the Desks set to Updates: Nightly (Settings →
+# Help); no one on Stable gets it. It runs after each push to main that
+# changes the app, hub.ref or vellev.ref, as often as that happens: one at a
+# time, and pushes that land while one runs coalesce into one more run, which
+# builds main's newest commit. It builds a commit at once and publishes it
+# once Desk's CI passed there (release.yml's ci_gate); never one whose CI
+# failed. Each night from 01:30 UTC a scheduled run is the fallback, tried
+# again at 04:30 and 07:30 (GitHub starts a scheduled run late or drops it);
+# a scheduled try skips once a nightly is out that day. Only the scheduled
+# run bumps hub.ref itself (hub.ref moves through pull requests otherwise). It skips a
 # night when nothing changed since the last nightly (no new commits on main,
 # no newer hub), while a stable release (or the weekly stable) is running, or
 # when Desk's CI hasn't passed at the exact commit it would build. When the hub
@@ -19,6 +25,23 @@ run-name: Nightly${{ inputs.dry_run && ' (dry run)' || '' }}
 # docs/RELEASING.md, "Nightly".
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - src-tauri/**
+      - crates/**
+      - scripts/**
+      - extension/**
+      - hub.ref
+      - vellev.ref
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - package-lock.json
+      - index.html
+      - vite.config.ts
+      - tsconfig.json
   schedule:
     - cron: "30 1 * * *"
     - cron: "30 4 * * *"
@@ -27,6 +50,10 @@ on:
     inputs:
       dry_run:
         description: "Do everything but publish: no commit to main, no release, no feed"
+        type: boolean
+        default: false
+      bump_hub:
+        description: "Bump hub.ref to the newest green hub first (waits for Desk's CI on the bump)"
         type: boolean
         default: false
 
@@ -55,6 +82,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       ref: ${{ steps.plan.outputs.ref }}
       hub_ref: ${{ steps.plan.outputs.hub_ref }}
+      ci_gate: ${{ steps.plan.outputs.ci_gate }}
       reason: ${{ steps.plan.outputs.reason }}
       attention: ${{ steps.plan.outputs.attention }}
       again: ${{ steps.plan.outputs.again }}
@@ -74,6 +102,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run || false }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          BUMP_HUB: ${{ github.event_name == 'schedule' || inputs.bump_hub == true }}
+          CI_GATE: "true"
         run: python3 .github/scripts/nightly.py
 
       - uses: actions/upload-artifact@v7
@@ -98,6 +128,7 @@ jobs:
       ref: ${{ needs.plan.outputs.ref }}
       dry_run: ${{ inputs.dry_run || false }}
       hub_ref: ${{ needs.plan.outputs.hub_ref }}
+      ci_gate: ${{ needs.plan.outputs.ci_gate == 'true' }}
       notes: true
     secrets: inherit
 

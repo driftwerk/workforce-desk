@@ -6,8 +6,9 @@ In order:
   2. Reads the last nightly from the nightly feed (latest-nightly.json on the
      `nightly` release): its version, and the Desk commit and hub ref it was built from.
      A scheduled try after tonight's nightly is out skips.
-  3. Finds the newest hub commit (driftwerk/workforce main) whose checks (pr-check.yml)
-     passed. When it is ahead of hub.ref, the bump is committed on a branch, Desk's CI is
+  3. On a scheduled night (BUMP_HUB, nightly.yml), finds the newest hub commit
+     (driftwerk/workforce main) whose checks (pr-check.yml) passed. When it is ahead of
+     hub.ref, the bump is committed on a branch, Desk's CI is
      run on it (workflow_dispatch: pushes made with the job's token start no workflow),
      and main is fast-forwarded to it once that CI is green. A bump whose CI fails is left
      out, and said; main never gets a red bump.
@@ -15,14 +16,17 @@ In order:
   5. Gate: Desk's CI must have passed at the exact commit to be built. That is main's
      tip, taken afresh (it moves all day); when its CI was superseded by a newer push, the
      newer tip; when it is red, the newest commit of main whose CI passed, if that is
-     newer than the last nightly. A bump that finds main moved is made again on the new
+     newer than the last nightly. With CI_GATE (nightly.yml sets it), a tip whose CI is
+     still running is built at once and release.yml publishes it only once that CI passed
+     (`ci_gate`); one whose CI failed is never built. A bump that finds main moved is made again on the new
      main (twice at most) and otherwise left for the next night, never the night itself.
   6. The version: the latest stable's next patch, as a nightly
      (0.2.10 -> 0.2.11-nightly.20261120.42, the date in UTC and this workflow's run number).
   7. The notes: the pull requests merged since the last nightly (their squash commits'
      subjects) and the hub commits brought in.
 
-Writes `build`, `version`, `ref`, `hub_ref`, `reason`, `attention` and `again` to $GITHUB_OUTPUT, the
+Writes `build`, `version`, `ref`, `hub_ref`, `ci_gate`, `reason`, `attention` and `again` to
+$GITHUB_OUTPUT, the
 notes to notes/notes.md, and what it decided to the job summary. A dry run commits and
 pushes nothing: it builds the commit as it is, with the hub it would bump to (`hub_ref`).
 """
@@ -231,9 +235,22 @@ def green_sha(repo, workflow, branch):
     return found[0]["head_sha"] if found else None
 
 
+HUB_BINS = "desk-bins.yml"
+
+
 def hub_green():
-    """The newest hub commit on main whose checks passed."""
-    return green_sha(HUB_REPO, HUB_CHECK, "main")
+    """The newest hub commit on main whose checks passed and whose Desk binaries were
+    built (desk-bins.yml, which builds only the newest of the pushes that land while it
+    runs), so the release downloads its hub instead of compiling it for an hour; the
+    newest whose checks passed when none of those has its binaries."""
+    checked = green_sha(HUB_REPO, HUB_CHECK, "main")
+    runs = gh_api(f"repos/{HUB_REPO}/actions/workflows/{HUB_BINS}/runs?branch=main&status=success&per_page=10",
+                  check=False)
+    for r in (runs or {}).get("workflow_runs") or []:
+        sha = r["head_sha"]
+        if sha == checked or any(x.get("conclusion") == "success" for x in ci_runs(HUB_REPO, sha, HUB_CHECK)):
+            return sha
+    return checked
 
 
 def hub_compare(base, head):
@@ -271,6 +288,37 @@ def wait_for_ci(repo, sha, appear_minutes=15, workflow=CI, bump=False):
             raise Skip(f"{workflow} at {short(sha)} was still running after {minutes} minutes: {where}",
                        attention=True)
         time.sleep(60)
+
+
+def ci_now(repo, sha):
+    """The newest run of Desk's CI at exactly `sha` as it is now (no waiting), or None."""
+    return newest_run(ci_runs(repo, sha))
+
+
+def gate_later(repo, sha):
+    """Whether `sha`'s CI is still to pass (release.yml waits for it before it publishes);
+    Skip when it already ended other than green."""
+    latest = ci_now(repo, sha)
+    if not latest or latest["status"] != "completed":
+        return True
+    if latest["conclusion"] != "success":
+        raise Skip(f"Desk's CI at {short(sha)} ended {latest['conclusion']}, so it isn't built: {latest['html_url']}",
+                   attention=True)
+    return False
+
+
+def pick_tip(repo, branch, last):
+    """Without waiting: main's tip, taken afresh, and whether its CI is still to pass. A tip
+    whose CI already ended other than green is settled as before (the newest green commit)."""
+    git("fetch", "-q", "origin", branch)
+    tip = git("rev-parse", f"origin/{branch}")
+    latest = ci_now(repo, tip)
+    if not latest or latest["status"] != "completed":
+        return tip, "", True
+    if latest["conclusion"] == "success":
+        return tip, "", False
+    sha, caveat = settle(repo, branch, last)
+    return sha, caveat, False
 
 
 def gate(repo, sha):
@@ -413,7 +461,9 @@ def plan():
     hub_now = open("hub.ref").read().strip()
     if not SHA.match(hub_now):
         raise RuntimeError(f"hub.ref isn't a commit: {hub_now!r}")
-    candidate = hub_green()
+    # The hub comes into hub.ref through pull requests whose CI passed; the night's own
+    # bump, which waits for Desk's CI on it, is the scheduled fallback's only (BUMP_HUB).
+    candidate = hub_green() if os.environ.get("BUMP_HUB", "true") == "true" else None
     ahead, hub_commits = False, []
     if candidate and candidate != hub_now:
         status, hub_commits = hub_compare(hub_now, candidate)
@@ -424,7 +474,8 @@ def plan():
     if reason:
         raise Skip(reason)
 
-    sha, hub_ref, override, attention = head, hub_now, "", ""
+    sha, hub_ref, override, attention, later = head, hub_now, "", "", False
+    gate_in_release = os.environ.get("CI_GATE") == "true"
     if want_bump:
         if dry:
             print(f"dry run: would commit hub.ref {short(candidate)} on a branch, run Desk's CI on it, "
@@ -443,9 +494,15 @@ def plan():
     # The bump was gated as it was made; anything else is gated here, on main's tip as it
     # is now. A dry run, on a branch of its own, gates the commit it is on.
     if sha == head and dry:
-        gate(repo, sha)
+        if gate_in_release:
+            later = gate_later(repo, sha)
+        else:
+            gate(repo, sha)
     elif sha == head:
-        sha, caveat = settle(repo, default, last)
+        if gate_in_release:
+            sha, caveat, later = pick_tip(repo, default, last)
+        else:
+            sha, caveat = settle(repo, default, last)
         no_release_running(repo)
         if last and last.get("desk_commit") not in (None, "", sha) and not newer_than_last(sha, last):
             raise Skip(f"{short(sha)}, main's tip with CI passed, doesn't lead on from the last nightly's "
@@ -461,6 +518,10 @@ def plan():
 
     tags = [r["tag_name"] for r in gh_api(f"repos/{releases_repo}/releases?per_page=100")
             if not r["prerelease"] and not r["draft"]]
+    # Nightlies come many a day: the latest stable may be past the first page.
+    latest = gh_api(f"repos/{releases_repo}/releases/latest", check=False)
+    if latest and latest.get("tag_name"):
+        tags.append(latest["tag_name"])
     stable = latest_stable(tags)
     today = datetime.datetime.now(datetime.timezone.utc).date()
     version = next_version(stable, today, os.environ.get("GITHUB_RUN_NUMBER", "1"),
@@ -488,10 +549,12 @@ def plan():
         f.write(notes(version, sha, since_label, changes, hub_from, hub_ref, brought, repo, attention))
 
     no_release_running(repo)
-    output(build="true", version=version, ref=sha, hub_ref=override, reason="", attention=attention)
+    output(build="true", version=version, ref=sha, hub_ref=override, ci_gate=str(later).lower(), reason="",
+           attention=attention)
     summary(f"### Nightly {version}{' (dry run)' if dry else ''}\n\n"
             f"Desk {short(sha)}, hub {short(hub_ref)}"
-            f"{' (the bump it would commit)' if override else ''}.\n\n"
+            f"{' (the bump it would commit)' if override else ''}."
+            f"{' Published once Desk CI passes there.' if later else ''}\n\n"
             + open("notes/notes.md").read())
 
 
@@ -501,7 +564,7 @@ def main():
     except Skip as e:
         if e.attention:
             ATTENTION.append(f"No nightly tonight: {e}.")
-        output(build="false", version="", ref="", hub_ref="", reason=str(e), attention=" ".join(ATTENTION),
+        output(build="false", version="", ref="", hub_ref="", ci_gate="false", reason=str(e), attention=" ".join(ATTENTION),
                again=str(e.again).lower())
         summary(f"### No nightly tonight\n\n{e}.")
         print(f"::notice::No nightly tonight: {e}")
