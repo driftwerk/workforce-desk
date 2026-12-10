@@ -19,13 +19,14 @@ pub fn plugin_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>, host: &Host) -> 
             if !shipped.join("hooks").join("hooks.json").is_file() {
                 return None;
             }
-            let under = desk_core::Paths::new().ok()?.root.join("claude-plugin");
-            let version = app.package_info().version.to_string();
+            let dest = desk_core::Paths::new().ok()?.root.join("claude-plugin");
             // Never the shipped folder itself: Claude Code writes into the
             // plugin folders it loads (its typings), and a file added inside
             // Desk.app breaks its signature, so macOS calls Desk damaged at
-            // its next start.
-            match placed_plugin(&shipped, &under, &version) {
+            // its next start. One place for every version: the hub keeps
+            // the folder it was last given for the sessions it starts
+            // itself, so it must stay right across updates.
+            match placed_plugin(&shipped, &dest) {
                 Ok(dir) => Some(dir.to_string_lossy().into_owned()),
                 Err(e) => {
                     tracing::warn!(error = %e, "Desk's Claude Code plugin couldn't be copied out of the app: terminals start without it");
@@ -39,31 +40,34 @@ pub fn plugin_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>, host: &Host) -> 
     }
 }
 
-/// How many versions' copies of the plugin are kept: a terminal started
-/// before an update keeps naming its own until it ends.
-const PLUGIN_COPIES_KEPT: usize = 3;
+/// One copy at a time, whichever window asks.
+static PLACING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// The shipped plugin copied to `under/{version}`, writable, so Claude Code
-/// can write beside it. A copy that already holds every shipped file as
-/// shipped is used as it is (what Claude Code added stays); otherwise it is
-/// copied again whole and put in place in one rename. The oldest copies
-/// beyond the newest few are removed.
-pub fn placed_plugin(shipped: &Path, under: &Path, version: &str) -> eyre::Result<PathBuf> {
-    let dest = under.join(version);
-    if !holds(&dest, shipped)? {
-        std::fs::create_dir_all(under)?;
-        let fresh = under.join(format!(".{version}.{}", std::process::id()));
+/// The shipped plugin copied to `dest`, writable, so Claude Code can write
+/// beside it. A copy that already holds every shipped file as shipped is
+/// used as it is (what Claude Code added stays); otherwise, after an update
+/// changed it, it is copied again whole and put in place in one rename, at
+/// the same path, which running sessions keep naming.
+pub fn placed_plugin(shipped: &Path, dest: &Path) -> eyre::Result<PathBuf> {
+    let _one = PLACING.lock().unwrap_or_else(|e| e.into_inner());
+    if !holds(dest, shipped)? {
+        let parent = dest
+            .parent()
+            .ok_or_else(|| eyre::eyre!("{} has no parent", dest.display()))?;
+        let name = dest.file_name().unwrap_or_default().to_string_lossy();
+        std::fs::create_dir_all(parent)?;
+        let fresh = parent.join(format!(".{name}.new.{}", std::process::id()));
+        let old = parent.join(format!(".{name}.old.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&fresh);
+        let _ = std::fs::remove_dir_all(&old);
         copy_tree(shipped, &fresh)?;
-        let old = under.join(format!(".{version}.{}.old", std::process::id()));
         if dest.exists() {
-            std::fs::rename(&dest, &old)?;
+            std::fs::rename(dest, &old)?;
         }
-        std::fs::rename(&fresh, &dest)?;
+        std::fs::rename(&fresh, dest)?;
         let _ = std::fs::remove_dir_all(&old);
     }
-    prune(under, &dest);
-    Ok(dest)
+    Ok(dest.to_path_buf())
 }
 
 /// Whether every file under `from` is in `to` with the same bytes.
@@ -98,28 +102,6 @@ fn copy_tree(from: &Path, to: &Path) -> eyre::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Removes the copies past the newest [`PLUGIN_COPIES_KEPT`] (by when they
-/// were made), never `current`, and leftovers of an interrupted copy.
-fn prune(under: &Path, current: &Path) {
-    let Ok(entries) = std::fs::read_dir(under) else {
-        return;
-    };
-    let mut copies = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            let _ = std::fs::remove_dir_all(&path);
-        } else if path != current && path.is_dir() {
-            let made = entry.metadata().and_then(|m| m.modified()).ok();
-            copies.push((made, path));
-        }
-    }
-    copies.sort_by_key(|c| std::cmp::Reverse(c.0));
-    for (_, path) in copies.into_iter().skip(PLUGIN_COPIES_KEPT - 1) {
-        let _ = std::fs::remove_dir_all(path);
-    }
 }
 
 /// One process as `ps` lists it.
@@ -235,54 +217,36 @@ mod tests {
     fn the_plugin_is_copied_out_of_the_app() {
         let t = tempfile::tempdir().unwrap();
         let from = shipped(t.path(), "{}");
-        let under = t.path().join("data/claude-plugin");
-        let dir = placed_plugin(&from, &under, "0.3.0").unwrap();
-        assert_eq!(dir, under.join("0.3.0"));
+        let dest = t.path().join("data/claude-plugin");
+        assert_eq!(placed_plugin(&from, &dest).unwrap(), dest);
         assert_eq!(
-            std::fs::read_to_string(dir.join("hooks/hooks.json")).unwrap(),
+            std::fs::read_to_string(dest.join("hooks/hooks.json")).unwrap(),
             "{}"
         );
         // What Claude Code writes lands in the copy, never in the app's.
-        std::fs::write(dir.join("tsconfig.json"), "{}").unwrap();
-        assert_eq!(placed_plugin(&from, &under, "0.3.0").unwrap(), dir);
-        assert!(dir.join("tsconfig.json").is_file());
+        std::fs::write(dest.join("tsconfig.json"), "{}").unwrap();
+        assert_eq!(placed_plugin(&from, &dest).unwrap(), dest);
+        assert!(dest.join("tsconfig.json").is_file());
         assert!(!from.join("tsconfig.json").exists());
     }
 
     #[test]
-    fn a_changed_plugin_is_copied_again() {
+    fn an_update_refreshes_the_copy_where_it_is() {
         let t = tempfile::tempdir().unwrap();
         let from = shipped(t.path(), "{}");
-        let under = t.path().join("claude-plugin");
-        let dir = placed_plugin(&from, &under, "0.3.0").unwrap();
+        let dest = t.path().join("data/claude-plugin");
+        placed_plugin(&from, &dest).unwrap();
         std::fs::write(from.join("hooks/hooks.json"), "{\"a\":1}").unwrap();
-        assert_eq!(placed_plugin(&from, &under, "0.3.0").unwrap(), dir);
+        assert_eq!(placed_plugin(&from, &dest).unwrap(), dest);
         assert_eq!(
-            std::fs::read_to_string(dir.join("hooks/hooks.json")).unwrap(),
+            std::fs::read_to_string(dest.join("hooks/hooks.json")).unwrap(),
             "{\"a\":1}"
         );
-        let names: Vec<_> = std::fs::read_dir(&under)
+        let names: Vec<_> = std::fs::read_dir(t.path().join("data"))
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(names, ["0.3.0"]);
-    }
-
-    #[test]
-    fn only_the_newest_copies_are_kept() {
-        let t = tempfile::tempdir().unwrap();
-        let from = shipped(t.path(), "{}");
-        let under = t.path().join("claude-plugin");
-        for v in ["0.1.0", "0.2.0", "0.3.0", "0.4.0"] {
-            placed_plugin(&from, &under, v).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let mut names: Vec<_> = std::fs::read_dir(&under)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["0.2.0", "0.3.0", "0.4.0"]);
+        assert_eq!(names, ["claude-plugin"]);
     }
 
     #[cfg(unix)]
