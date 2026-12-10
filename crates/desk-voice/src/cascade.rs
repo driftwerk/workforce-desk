@@ -509,7 +509,8 @@ impl Mouth {
                 Err(e) => {
                     *cloud_failed = true;
                     tracing::warn!(error = %e, "voice: the cloud voice failed; Kokoro says the rest");
-                    self.events.error(&e.to_string());
+                    self.events
+                        .cloud_voice_failed(&crate::CloudVoiceFailed::new(spec, &e));
                 }
             }
         }

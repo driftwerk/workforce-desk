@@ -324,6 +324,7 @@ struct Recorded {
     utterances: Mutex<Vec<Utterance>>,
     errors: Mutex<Vec<String>>,
     stopped: Mutex<Vec<StopReason>>,
+    cloud_failed: Mutex<Vec<crate::CloudVoiceFailed>>,
 }
 
 impl VoiceEvents for Recorded {
@@ -341,6 +342,10 @@ impl VoiceEvents for Recorded {
 
     fn stopped(&self, reason: StopReason) {
         self.stopped.lock().unwrap().push(reason);
+    }
+
+    fn cloud_voice_failed(&self, failed: &crate::CloudVoiceFailed) {
+        self.cloud_failed.lock().unwrap().push(failed.clone());
     }
 }
 
@@ -617,7 +622,14 @@ fn a_failing_voice_falls_back_without_silence() {
         *sim.local.said.lock().unwrap(),
         ["Two tests timed out again.", "Want me to rerun them now?"]
     );
-    assert_eq!(*sim.events.errors.lock().unwrap(), ["the voice is down"]);
+    // Told once, as the cloud voice that failed, for the app to say whose.
+    let failed = sim.events.cloud_failed.lock().unwrap().clone();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].provider, Provider::FishAudio);
+    assert_eq!(failed[0].voice, sim.fish().and_then(|v| v.voice));
+    assert_eq!(failed[0].reason, crate::hub::CloudFailure::Other);
+    assert_eq!(failed[0].detail, "the voice is down");
+    assert!(sim.events.errors.lock().unwrap().is_empty());
     assert_eq!(sim.played(), 3);
     assert_eq!(sim.room.stops.load(Ordering::SeqCst), 0);
 }

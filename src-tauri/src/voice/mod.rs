@@ -246,6 +246,10 @@ impl VoiceEvents for Events {
     fn heard(&self, who: Who) {
         let _ = self.app.emit("voice-heard", who);
     }
+
+    fn cloud_voice_failed(&self, failed: &desk_voice::CloudVoiceFailed) {
+        let _ = self.app.emit("voice-cloud-failed", failed);
+    }
 }
 
 /// Download progress, at most every half percent.

@@ -157,6 +157,32 @@ pub trait VoiceEvents: Send + Sync + 'static {
     /// Only my voice judged a stretch of speech to be the person's, or
     /// someone else's.
     fn heard(&self, _who: Who) {}
+    /// A cloud voice couldn't speak and Kokoro is reading instead. Said
+    /// as an error unless the app tells the person better.
+    fn cloud_voice_failed(&self, failed: &CloudVoiceFailed) {
+        self.error(&failed.detail);
+    }
+}
+
+/// A cloud voice that couldn't speak a reply: which voice, why in a word the
+/// app can say plainly, and the provider's own words.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CloudVoiceFailed {
+    pub provider: voices::Provider,
+    pub voice: Option<String>,
+    pub reason: hub::CloudFailure,
+    pub detail: String,
+}
+
+impl CloudVoiceFailed {
+    pub fn new(voice: &VoiceSpec, error: &hub::SpeechError) -> Self {
+        Self {
+            provider: voice.provider,
+            voice: voice.voice.clone(),
+            reason: error.failure(),
+            detail: error.to_string(),
+        }
+    }
 }
 
 /// A way of listening and speaking. Dropping it stops it.

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { OnlyMyVoiceStatus, VoiceStatus, Who } from "./api";
+import type { CloudVoiceProblem } from "./cloudVoice";
 
 interface VoiceStore {
   status: VoiceStatus;
@@ -21,6 +22,9 @@ interface VoiceStore {
   onlyMyVoice: OnlyMyVoiceStatus;
   /** Who Only my voice last heard worth showing, a new object each time. */
   heard: { who: Who } | null;
+  /** A cloud voice that couldn't speak and was read by Kokoro instead, until
+   *  the person dismisses it. */
+  cloudVoice: CloudVoiceProblem | null;
 }
 
 export const useVoiceStore = create<VoiceStore>(() => ({
@@ -35,4 +39,5 @@ export const useVoiceStore = create<VoiceStore>(() => ({
   notice: null,
   onlyMyVoice: { state: "off" },
   heard: null,
+  cloudVoice: null,
 }));
