@@ -16,7 +16,8 @@ run-name: Release ${{ inputs.version || github.ref_name }}${{ inputs.dry_run && 
 #     for glibc 2.34 and newer: what Desk installs into WSL, and on machines
 #     (Linux boxes Desk drives over SSH) as signed tarballs;
 # then publishes them with the signed updater artifacts (latest.json) as a
-# GitHub release. See docs/RELEASING.md.
+# GitHub release, and a stable's Chrome extension to the Web Store. See
+# docs/RELEASING.md.
 #
 # Nightly (nightly.yml) calls it with channel `nightly`: the same builds of
 # the commit it names, published as a pre-release that is never the latest,
@@ -1052,6 +1053,24 @@ jobs:
           fi
           gh release upload "$tag" --repo "$RELEASES_REPO" --clobber out/*
           gh release edit "$tag" --repo "$RELEASES_REPO" --draft=false --latest "${target[@]}" "${notes[@]}"
+
+      # The Chrome extension, to the Web Store when the store hasn't its
+      # version yet (extension/store/SUBMIT.md). It never fails the release,
+      # which is out by now: a store error shows as this step's annotation.
+      # A dry run builds the zip and reads the store's status only.
+      - name: Chrome Web Store
+        if: needs.version.outputs.channel == 'stable'
+        continue-on-error: true
+        working-directory: desk
+        env:
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          python3 .github/scripts/test_chrome_web_store.py
+          python3 -m venv "$RUNNER_TEMP/cws"
+          "$RUNNER_TEMP/cws/bin/pip" install --quiet --disable-pip-version-check google-auth==2.63.5 requests==2.34.2
+          "$RUNNER_TEMP/cws/bin/python" .github/scripts/chrome_web_store.py
 
       # Its own pre-release first, never the latest, so the feed never names
       # a download that isn't there yet; then the feed. The tag points at

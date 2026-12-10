@@ -47,9 +47,26 @@ Press **Submit for review**.
 - The `<all_urls>` host permission and `nativeMessaging` usually mean an in-depth review, which can take a few days to a few weeks.
 - If the reviewer asks how to test, say: install Desk from https://github.com/driftwerk/workforce-desk/releases, add the extension, confirm the code Desk shows, then ask an agent in Desk to open a web page.
 
+## Once: let stable releases upload it
+
+Each stable release (`.github/workflows/release.yml`, not the nightlies) uploads the extension to the item and submits it for review, when the store doesn't have its version yet. It needs two repository secrets; until both are set it skips, with a notice on the release run.
+
+1. **The publisher ID.** In the developer dashboard, open **Publisher → Settings** and copy the publisher ID.
+2. **A Google Cloud project with the API on.** In https://console.cloud.google.com, pick or create a project, open **APIs & Services → Library**, search for "Chrome Web Store API" and press **Enable**.
+3. **The service account.** In that project, open **IAM & Admin → Service Accounts**, press **Create service account**, give it a name (for example `desk-web-store`) and press **Done**. It needs no roles. Copy its email (`…@….iam.gserviceaccount.com`).
+4. **Its key.** Open the service account, then **Keys → Add key → Create new key**, choose **JSON** and press **Create**. The key file downloads; keep it only until step 6.
+5. **Let it publish.** In the developer dashboard, open **Account**, add the service account's email under service accounts, and save. A publisher has one service account at most.
+6. **The secrets.** In https://github.com/driftwerk/workforce-desk, open **Settings → Secrets and variables → Actions** and press **New repository secret** twice:
+   - `CWS_PUBLISHER_ID`: the publisher ID from step 1.
+   - `CWS_SERVICE_ACCOUNT_KEY`: the whole contents of the key file from step 4.
+
+   Then delete the downloaded key file.
+
+A dry run of Release (Actions → Release → Run workflow, with "Build, sign and check everything, but publish nothing" ticked) checks the secrets: its "Chrome Web Store" step reads the item's status and says what it would upload, without uploading.
+
 ## Each update
 
-Bump `version` in `extension/manifest.json`, build and zip as above, then **Package → Upload new package** on the item, and submit.
+Bump `version` in `extension/manifest.json`. The next stable release builds and zips it as above, uploads it and submits it for review. It leaves the store alone when the store already has that version or a newer one, and when another version still waits for review; the release run's notices say which. Without the secrets, build and zip it as above, then **Package → Upload new package** on the item, and submit.
 
 A Web Store install never reloads itself, and Chrome updates it only to a higher version on the store. So each new `revision` in `extension/protocol/desk-helper.json` gets a higher manifest version, listed beside it in that file's `versions` (the extension's tests fail until it is), and that build is uploaded here. Until it is out, Desk Helper serves the older store copy as it is: only the commands `needs` lists above its revision fail, at once, telling the person so.
 
