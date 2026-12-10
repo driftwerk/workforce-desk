@@ -67,6 +67,7 @@ import type {
   HandedOff,
   HandoffAsk,
   HandoffPreview,
+  MachineHandoff,
   LineageView,
   MemoryIndexStatus,
   MemoryNote,
@@ -282,6 +283,20 @@ export interface LayoutImport {
 /** An item key in a route (`agent:local/desk`), its `/` kept. */
 const itemPath = (item: string): string => item.split("/").map(encodeURIComponent).join("/");
 
+
+/** A handoff preview's query: what is asked, and `derive` (a model call). */
+const previewQuery = (ask: Pick<HandoffAsk, "engine" | "account" | "place" | "back" | "goalOnly" | "machine">, derive: boolean): string => {
+  const params = new URLSearchParams();
+  if (ask.engine) params.set("engine", ask.engine);
+  if (ask.account !== undefined) params.set("account", ask.account ?? "own");
+  if (ask.place) params.set("place", ask.place);
+  if (ask.back) params.set("back", "true");
+  if (ask.goalOnly) params.set("goalOnly", "true");
+  if (ask.machine) params.set("machine", ask.machine);
+  if (derive) params.set("derive", "1");
+  const q = params.toString();
+  return q ? `?${q}` : "";
+};
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -1114,19 +1129,24 @@ export class DeskHub {
    *  what it holds and leaves out, and who receives it. `derive` has Desk
    *  note what it hasn't of the session first (a model call, waited on up
    *  to 45 s): only the dialog's first look asks it, never a prefetch. */
-  handoffPreview = (id: string, ask: Pick<HandoffAsk, "engine" | "account" | "place" | "back" | "goalOnly">, derive = false): Promise<HandoffPreview> => {
-    const params = new URLSearchParams();
-    if (ask.engine) params.set("engine", ask.engine);
-    if (ask.account !== undefined) params.set("account", ask.account ?? "own");
-    if (ask.place) params.set("place", ask.place);
-    if (ask.back) params.set("back", "true");
-    if (ask.goalOnly) params.set("goalOnly", "true");
-    if (derive) params.set("derive", "1");
-    const q = params.toString();
-    return this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/handoff${q ? `?${q}` : ""}`);
-  };
+  handoffPreview = (id: string, ask: Pick<HandoffAsk, "engine" | "account" | "place" | "back" | "goalOnly" | "machine">, derive = false): Promise<HandoffPreview> =>
+    this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/handoff${previewQuery(ask, derive)}`);
   /** Continues session `id` in another engine, or hands its work back. */
   handoff = (id: string, ask: HandoffAsk): Promise<HandedOff> => this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/handoff`, ask);
+  /** Keeps session `id`'s brief for a session Desk then starts on
+   *  `ask.machine` as `start` says (DW-857). */
+  handoffToMachine = (id: string, ask: HandoffAsk & { machine: string; folder: string }): Promise<MachineHandoff> =>
+    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/handoff`, ask);
+  /** Says whether the session started on a machine for session `id`'s
+   *  handoff started: the work is handed on to it, or what was kept goes. */
+  handoffStarted = (id: string, session: string, started: boolean): Promise<{ notes: string[] }> =>
+    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/handoff/started`, { session, started });
+  /** What continuing `machine`'s session `id` on this computer would give. */
+  machineHandoffPreview = (machine: string, id: string, ask: Pick<HandoffAsk, "engine" | "goalOnly">): Promise<HandoffPreview> =>
+    this.call("GET", `/api/desk/machines/${encodeURIComponent(machine)}/sessions/${encodeURIComponent(id)}/handoff${previewQuery(ask, false)}`);
+  /** Continues `machine`'s session `id` in a new session on this computer. */
+  machineHandoff = (machine: string, id: string, ask: HandoffAsk & { folder: string; goal?: string }): Promise<HandedOff> =>
+    this.call("POST", `/api/desk/machines/${encodeURIComponent(machine)}/sessions/${encodeURIComponent(id)}/handoff`, ask);
   /** Session `id`'s place in its work: where it came from and went. */
   lineage = (id: string): Promise<LineageView> => this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/lineage`);
 

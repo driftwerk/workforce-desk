@@ -11,6 +11,10 @@ export const thisComputer = (p: Platform): string => (p === "macos" ? "This Mac"
 /** This computer, mid-sentence. */
 export const thisComputerLower = (p: Platform): string => (p === "macos" ? "this Mac" : "this computer");
 
+/** A machine's name mid-sentence: this computer's in lower case. */
+export const machineSaid = (machine: MachineId, machines: readonly Machine[], p: Platform = useHost.getState().platform): string =>
+  machine === LOCAL ? thisComputerLower(p) : nameOfMachine(machine, machines, p);
+
 /** The name of `machine` (this computer's by what it is). */
 export const nameOfMachine = (machine: MachineId, machines: readonly Machine[], p: Platform = useHost.getState().platform): string =>
   machine === LOCAL ? thisComputer(p) : (machines.find((m) => m.id === machine)?.name ?? machine);
