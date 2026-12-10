@@ -8,6 +8,13 @@
 //! saying its update didn't take: the hub hears that, and asks the person
 //! to reload it ([`for_hub`]).
 //!
+//! A Web Store build never reloads itself: Chrome updates it from the
+//! store, and only once a newer one is published there. One older than
+//! Desk expects is served as it is ([`served`]): the hub is told the
+//! revision Desk expects, so it holds nothing, and Desk Helper itself
+//! refuses at once the few commands the older build can't be trusted with
+//! ([`refused`]), saying plainly what the person can do.
+//!
 //! What's logged is plain: which revision Chrome runs, which Desk expects,
 //! and what the extension did about it.
 
@@ -31,6 +38,75 @@ pub fn expected() -> u64 {
     })
 }
 
+/// The lowest revision Desk trusts the extension's command `cmd` at, as
+/// the fixture's `needs` says it: 1 for one any extension runs right.
+pub fn needs(cmd: &str) -> u64 {
+    all_needs()
+        .iter()
+        .find(|(c, _)| c == cmd)
+        .map_or(1, |(_, r)| *r)
+}
+
+/// Every command the fixture's `needs` names, with its lowest revision.
+fn all_needs() -> &'static [(String, u64)] {
+    static N: OnceLock<Vec<(String, u64)>> = OnceLock::new();
+    N.get_or_init(|| {
+        serde_json::from_str::<Value>(FIXTURE)
+            .ok()
+            .and_then(|f| f["needs"].as_object().cloned())
+            .map(|n| {
+                n.into_iter()
+                    .filter_map(|(c, r)| Some((c, r.as_u64()?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// The revision of a Web Store build older than Desk expects, which Desk
+/// serves as it is; `None` for a current one, or one from elsewhere (an
+/// unpacked build reloads itself). `extension` is the id Chrome started
+/// Desk Helper for.
+pub fn served(hello: &Value, extension: &str) -> Option<u64> {
+    let has = said(hello);
+    (extension == crate::STORE_ID && has < expected()).then_some(has)
+}
+
+/// `hello` as the hub is told it for a served build: at the revision Desk
+/// expects, since Desk Helper refuses what it can't do, with the one
+/// Chrome runs beside it.
+pub fn as_served(hello: &mut Value, has: u64) {
+    hello["revision"] = json!(expected());
+    hello["serving"] = json!(has);
+}
+
+/// What the hub is told in place of its call `call` to a served build at
+/// revision `has`, when that build can't be trusted with it: the call's
+/// failure, at once. `None` for a call it makes as asked.
+pub fn refused(call: &str, has: u64) -> Option<String> {
+    let v = serde_json::from_str::<Value>(call).ok()?;
+    if v["type"] != "call" {
+        return None;
+    }
+    let cmd = v["cmd"].as_str()?;
+    if needs(cmd) <= has {
+        return None;
+    }
+    let id = v["id"].as_u64()?;
+    let what = match cmd {
+        "click" => "click on a page",
+        "fill" => "fill in a page's fields",
+        "type" => "type on a page",
+        _ => "do that",
+    };
+    Some(
+        json!({ "type": "result", "id": id, "ok": false, "error": format!(
+            "Desk's extension in the person's Chrome is the Chrome Web Store's copy, an older build (revision {has}) than this Desk needs to {what}, so nothing was done. Opening, reading and picturing pages still work. Chrome updates it from the Web Store: once the newer build is there, the person can take it at once in chrome://extensions by turning on Developer mode and pressing Update."
+        ) })
+        .to_string(),
+    )
+}
+
 /// The revision a hello says; 1 for an extension older than revisions.
 pub fn said(hello: &Value) -> u64 {
     hello["revision"].as_u64().unwrap_or(1)
@@ -41,14 +117,31 @@ pub fn expects() -> Vec<u8> {
     serde_json::to_vec(&json!({ "type": "expects", "revision": expected() })).unwrap_or_default()
 }
 
-/// What to log of a hello: nothing when the extension is current.
-pub fn on_hello(hello: &Value) -> Option<String> {
+/// What to log of a hello from `extension`: nothing when it is current.
+pub fn on_hello(hello: &Value, extension: &str) -> Option<String> {
     let (has, wants) = (said(hello), expected());
     if has >= wants {
         return None;
     }
     let version = hello["version"].as_str().unwrap_or("?");
-    Some(if hello["revision"].is_null() {
+    Some(if served(hello, extension).is_some() {
+        let held: Vec<&str> = all_needs()
+            .iter()
+            .filter(|(_, r)| *r > has)
+            .map(|(c, _)| c.as_str())
+            .collect();
+        let works = if held.is_empty() {
+            "every command works".to_string()
+        } else {
+            format!(
+                "every command but {} works, and those fail at once until Chrome updates it from the Web Store",
+                held.join(", ")
+            )
+        };
+        format!(
+            "Chrome is running the Web Store's Desk extension at revision {has} ({version}); Desk expects revision {wants}. Desk serves it as it is: {works}."
+        )
+    } else if hello["revision"].is_null() {
         format!(
             "Chrome is running an old Desk extension ({version}, from before it could update itself); Desk expects revision {wants}. Reload it once in chrome://extensions: from then on it reloads itself."
         )
@@ -154,10 +247,11 @@ mod tests {
     #[test]
     fn a_current_hello_logs_nothing_and_an_old_one_says_plainly() {
         let f = fixture();
-        assert_eq!(on_hello(&f["from_chrome"]["hello"]), None);
+        assert_eq!(on_hello(&f["from_chrome"]["hello"], UNPACKED), None);
+        assert_eq!(on_hello(&f["from_chrome"]["hello"], crate::STORE_ID), None);
         let mut old = f["from_chrome"]["hello"].clone();
         old["revision"] = json!(expected() - 1);
-        let line = on_hello(&old).unwrap();
+        let line = on_hello(&old, UNPACKED).unwrap();
         assert!(
             line.contains(&format!("revision {}", expected() - 1)),
             "{line}"
@@ -166,7 +260,75 @@ mod tests {
         // From before revisions: it can't reload itself, once by hand.
         old.as_object_mut().unwrap().remove("revision");
         assert_eq!(said(&old), 1);
-        assert!(on_hello(&old).unwrap().contains("chrome://extensions"));
+        assert!(
+            on_hello(&old, UNPACKED)
+                .unwrap()
+                .contains("chrome://extensions")
+        );
+    }
+
+    /// An unpacked build's id: from its folder's path.
+    const UNPACKED: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+    /// The Web Store's copy, as Chrome had it on 12/10: revision 2.
+    fn store_hello() -> Value {
+        let mut hello = fixture()["from_chrome"]["hello"].clone();
+        hello["revision"] = json!(2);
+        hello
+    }
+
+    #[test]
+    fn an_older_store_build_is_served_and_an_unpacked_one_left_to_reload() {
+        let hello = store_hello();
+        assert_eq!(served(&hello, crate::STORE_ID), Some(2));
+        assert_eq!(served(&hello, UNPACKED), None);
+        assert_eq!(
+            served(&fixture()["from_chrome"]["hello"], crate::STORE_ID),
+            None
+        );
+        let line = on_hello(&hello, crate::STORE_ID).unwrap();
+        assert!(
+            line.contains("Web Store") && line.contains("serves it"),
+            "{line}"
+        );
+        assert!(line.contains("click, fill, type"), "{line}");
+        let mut told = hello.clone();
+        as_served(&mut told, 2);
+        assert_eq!(told["revision"], json!(expected()));
+        assert_eq!(told["serving"], json!(2));
+    }
+
+    #[test]
+    fn a_served_build_is_refused_only_what_it_cant_be_trusted_with_and_plainly() {
+        // Revision 3: a page step whose page function threw is never
+        // answered as done. Revision 2 answers a click, fill or type that
+        // Chrome didn't run as made; its other commands fail as they should.
+        for cmd in ["click", "fill", "type"] {
+            assert_eq!(needs(cmd), 3, "{cmd}");
+            let call = json!({ "type": "call", "id": 7, "cmd": cmd, "session": "s" }).to_string();
+            let failed: Value = serde_json::from_str(&refused(&call, 2).unwrap()).unwrap();
+            assert_eq!(failed["type"], "result");
+            assert_eq!(failed["id"], 7);
+            assert_eq!(failed["ok"], false);
+            let why = failed["error"].as_str().unwrap();
+            assert!(
+                why.contains("Web Store") && why.contains("Developer mode"),
+                "{why}"
+            );
+            assert!(!why.contains("try again in a moment"), "{why}");
+            assert_eq!(refused(&call, 3), None, "a current build makes it");
+        }
+        let f = fixture();
+        for cmd in f["commands"].as_array().unwrap() {
+            let cmd = cmd.as_str().unwrap();
+            if ["click", "fill", "type"].contains(&cmd) {
+                continue;
+            }
+            let call = json!({ "type": "call", "id": 1, "cmd": cmd }).to_string();
+            assert_eq!(refused(&call, 2), None, "{cmd} goes through");
+        }
+        assert_eq!(refused(r#"{"type":"challenge","nonce":"n"}"#, 2), None);
+        assert_eq!(refused("not json", 2), None);
     }
 
     #[test]

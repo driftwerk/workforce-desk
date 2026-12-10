@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import fixture from "../protocol/v1.json";
 import helperFixture from "../protocol/desk-helper.json";
+import manifest from "../manifest.json";
 import { Fail, perform, workable, type Exec } from "../src/commands";
 import { DeskTabs, type ChromeTabs, type Kept } from "../src/desk";
 import { labelOf } from "../src/identity";
@@ -169,6 +170,34 @@ describe("what Desk Helper and the extension say to each other", () => {
     // Adding a command fails this until `commands` is updated there, and
     // `revision` with it, so an unpacked build without it reloads.
     expect([...helperFixture.commands].sort()).toEqual(fixture.from_hub.calls.map((c) => c.cmd).sort());
+  });
+
+  it("raises the manifest's version with each revision, so the Web Store's copy is updated to it", () => {
+    // A Web Store build never reloads itself: Chrome updates it from the
+    // store only to a higher version. Bumping `revision` fails this until
+    // `versions` has a higher version for it and manifest.json has it.
+    const parts = (v: string) => v.split(".").map(Number);
+    const above = (a: string, b: string) => {
+      const [x, y] = [parts(a), parts(b)];
+      for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+      return false;
+    };
+    const versions = helperFixture.versions as Record<string, string>;
+    for (let r = 3; r <= REVISION; r++) {
+      expect(versions[String(r)], `revision ${r} has a version`).toBeDefined();
+      expect(above(versions[String(r)], versions[String(r - 1)]), `revision ${r}'s version is above revision ${r - 1}'s`).toBe(true);
+    }
+    expect(Object.keys(versions).map(Number).every((r) => r <= REVISION)).toBe(true);
+    const current = versions[String(REVISION)];
+    expect(manifest.version === current || above(manifest.version, current), `manifest.json's ${manifest.version} is at least ${current}`).toBe(true);
+  });
+
+  it("says which commands need which revision, of the commands there are", () => {
+    for (const [cmd, needs] of Object.entries(helperFixture.needs as Record<string, number>)) {
+      expect(helperFixture.commands).toContain(cmd);
+      expect(needs).toBeGreaterThan(1);
+      expect(needs).toBeLessThanOrEqual(REVISION);
+    }
   });
 });
 
