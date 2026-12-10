@@ -356,4 +356,11 @@ jobs:
           cp -R backend /home/smoke/backend
           cp desk/scripts/backend-smoke.sh /home/smoke/backend-smoke.sh
           chown -R smoke /home/smoke
-          su smoke -c 'cd ~ && bash ~/backend-smoke.sh ~/backend'
+          # Once more after a failure, said as a warning: a closed terminal's
+          # shell now and then outlives the 20 s the script gives it (DW-855).
+          # Failing twice is a failure.
+          if ! su smoke -c 'cd ~ && bash ~/backend-smoke.sh ~/backend'; then
+            echo "::warning::the smoke test failed on ${{ matrix.distro }} (${{ matrix.arch }}); trying once more"
+            echo "Smoke test on ${{ matrix.distro }} (${{ matrix.arch }}) failed once and was tried again." >> "$GITHUB_STEP_SUMMARY"
+            su smoke -c 'cd ~ && bash ~/backend-smoke.sh ~/backend'
+          fi

@@ -70,17 +70,19 @@ jobs:
       matrix:
         include:
           # The frontend is the same everywhere (what differs by platform
-          # takes the platform as an argument), so it is checked on macOS
-          # only. Windows also builds its installers, which need the page.
+          # takes the platform as an argument), so it is checked once, on
+          # Linux: macOS runners are few (Desk's releases wait for them), so
+          # the macOS job keeps to what needs a Mac. Windows also builds its
+          # installers, which need the page.
           - os: macos-latest
-            name: macOS — format, lint, types and tests
-            frontend: true
-            page: true
-            bundle: false
-          - os: ubuntu-24.04
-            name: Linux — lint and tests
+            name: macOS — lint and tests
             frontend: false
             page: false
+            bundle: false
+          - os: ubuntu-24.04
+            name: Linux — format, lint, types and tests
+            frontend: true
+            page: true
             bundle: false
           - os: windows-latest
             name: Windows — lint, tests and installers
