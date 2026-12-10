@@ -157,9 +157,7 @@ pub fn install_dirs(env: &BTreeMap<String, String>) -> Vec<std::path::PathBuf> {
         dirs.push(home.join(".npm-global/bin"));
         dirs.push(home.join(".volta/bin"));
     }
-    if let Some(bin) = nvm_bin(env) {
-        dirs.push(bin);
-    }
+    dirs.extend(nvm_bins(env));
     // Only an absolute prefix: a relative one would be looked in wherever
     // Desk happens to run from.
     if let Some(prefix) = env
@@ -213,6 +211,41 @@ pub fn nvm_bin(env: &BTreeMap<String, String>) -> Option<std::path::PathBuf> {
         newest(&mut versions.iter().filter(|(v, _)| v.starts_with(&want)))
     });
     named.or_else(|| newest(&mut versions.iter()))
+}
+
+/// Every nvm Node's `bin` folder: the default's ([`nvm_bin`]) first, then
+/// the rest, newest first. A CLI installed with `npm install -g` lives under
+/// the Node that was current then, which needn't be the default now (a
+/// newer Node installed later, or a default nvm names as `node`), so each
+/// is looked in.
+pub fn nvm_bins(env: &BTreeMap<String, String>) -> Vec<std::path::PathBuf> {
+    let Some(first) = nvm_bin(env) else {
+        return Vec::new();
+    };
+    let root = first
+        .parent()
+        .and_then(|v| v.parent())
+        .map(std::path::Path::to_path_buf);
+    let mut rest: Vec<(Vec<u32>, std::path::PathBuf)> = root
+        .and_then(|r| std::fs::read_dir(r).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let parts: Option<Vec<u32>> = name
+                .strip_prefix('v')?
+                .split('.')
+                .map(|n| n.parse().ok())
+                .collect();
+            let bin = e.path().join("bin");
+            Some((parts?, bin)).filter(|(_, b)| b.is_dir() && *b != first)
+        })
+        .collect();
+    rest.sort_by(|a, b| b.0.cmp(&a.0));
+    std::iter::once(first)
+        .chain(rest.into_iter().map(|(_, b)| b))
+        .collect()
 }
 
 /// `env` with each of [`install_dirs`] at the end of PATH when it isn't
@@ -398,6 +431,35 @@ mod tests {
             dir.path().join("none").display().to_string(),
         );
         assert_eq!(nvm_bin(&elsewhere), None);
+        assert!(nvm_bins(&elsewhere).is_empty());
+    }
+
+    #[test]
+    fn codex_under_an_older_node_than_the_default_is_found() {
+        // Kingsley's Mac: alias/default says `node` (the newest, v26), but
+        // Codex was installed with npm under v24 and v26 has none.
+        let dir = tempfile::tempdir().unwrap();
+        let nvm = dir.path().join(".nvm");
+        let bin = |v: &str| nvm.join("versions/node").join(v).join("bin");
+        for v in ["v22.23.3", "v24.15.0", "v26.13.1"] {
+            std::fs::create_dir_all(bin(v)).unwrap();
+            std::fs::write(bin(v).join("node"), "").unwrap();
+        }
+        std::fs::write(bin("v24.15.0").join("codex"), "#!/usr/bin/env node\n").unwrap();
+        std::fs::create_dir_all(nvm.join("alias")).unwrap();
+        std::fs::write(nvm.join("alias/default"), "node\n").unwrap();
+        let env = BTreeMap::from([
+            ("HOME".to_string(), dir.path().display().to_string()),
+            ("PATH".to_string(), "/usr/bin".to_string()),
+        ]);
+        assert_eq!(
+            nvm_bins(&env),
+            vec![bin("v26.13.1"), bin("v24.15.0"), bin("v22.23.3")]
+        );
+        assert_eq!(
+            find_program("codex", &env),
+            Some(bin("v24.15.0").join("codex"))
+        );
     }
 
     #[test]
