@@ -277,6 +277,42 @@ body.side-resizing * {
   border-radius: 50%;
   background: var(--logo-dot);
 }
+/* The Desk that's running, small and quiet beside the wordmark: on the
+   same baseline, so the wordmark's height and the rows below never move. */
+.wordmark-version {
+  margin-left: 8px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: 0;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  transition:
+    opacity 0.12s,
+    color 0.12s;
+}
+.wordmark-version:hover,
+.wordmark-version:focus-visible {
+  color: var(--muted);
+  background: var(--raised);
+}
+/* A narrow sidebar keeps it out of sight until the wordmark is hovered. */
+@container sidebar (max-width: 260px) {
+  .wordmark-version {
+    opacity: 0;
+  }
+  .wordmark:hover .wordmark-version,
+  .wordmark-version:focus-visible {
+    opacity: 1;
+  }
+}
 
 .ask {
   display: flex;
