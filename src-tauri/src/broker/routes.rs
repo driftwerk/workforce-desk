@@ -188,7 +188,9 @@ const HTTP: &[Route] = &[
     with_query(
         "GET",
         "/api/desk/sessions/{}/handoff",
-        &["engine", "account", "place", "back", "goalOnly", "derive", "machine"],
+        &[
+            "engine", "account", "place", "back", "goalOnly", "derive", "machine",
+        ],
     ),
     route("POST", "/api/desk/sessions/{}/handoff"),
     // Continuing on a machine (DW-857): whether the session Desk started
