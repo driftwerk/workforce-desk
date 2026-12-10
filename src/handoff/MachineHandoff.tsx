@@ -15,7 +15,7 @@ import { keyOf, LOCAL, machineOf, useMachines, type Machine, type MachineId } fr
 import { native, type MachineNative } from "../machines/native";
 import { FolderPicker } from "../machines/FolderPicker";
 import { homeWithin, onMachine } from "../machines/folders";
-import { nameOfMachine, usable } from "../machines/words";
+import { machineSaid, usable } from "../machines/words";
 import { machineHome } from "../platform";
 import { machineEnv } from "../session/NewSession";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
@@ -57,7 +57,7 @@ function MachineHandoffFor({ to, session, native, onClose }: { to: MachineId; se
   const machines = useMachines((s) => s.machines);
   const from = machineOf(session);
   const toMachine = to !== LOCAL;
-  const where = nameOfMachine(to, machines);
+  const where = machineSaid(to, machines);
   const [engine, setEngine] = useState<Engine>(ENGINES.includes(session.engine) ? session.engine : "claude");
   const [folder, setFolder] = useState(toMachine ? "~" : "");
   const [preview, setPreview] = useState<HandoffPreview | null>(null);
@@ -133,7 +133,7 @@ function MachineHandoffFor({ to, session, native, onClose }: { to: MachineId; se
             <h1 id={id} className="display-lg">
               Continue “{session.name}” on {where}
             </h1>
-            <p className="small">{toMachine ? `A new session there, briefed by Desk here` : `A new session here; it keeps running on ${nameOfMachine(from, machines)}`}</p>
+            <p className="small">{toMachine ? `A new session there, briefed by Desk here` : `A new session here; it keeps running on ${machineSaid(from, machines)}`}</p>
           </span>
           <CloseButton onClose={onClose} />
         </header>

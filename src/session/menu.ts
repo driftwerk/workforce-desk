@@ -14,7 +14,7 @@ import { LOCAL, machineOf, sessionKey } from "../hub/machines";
 import { hubFor, useDesk } from "../hub/store";
 import type { Session } from "../hub/types";
 import { useLinePanel } from "../line/panel";
-import { nameOfMachine } from "../machines/words";
+import { machineSaid } from "../machines/words";
 import type { MenuEntry } from "../ui/Menu";
 import { approvalsSwitchable, lifecycleActions, sessionActions, setApprovalsInDesk } from "./actions";
 
@@ -44,7 +44,7 @@ export function useSessionMenu(session: Session | null | undefined, { onEditGoal
   const onComputers: MenuEntry[] = session.origin === "desk" || machineOf(session) !== LOCAL
     ? handOnTo(session, machines).map((to): MenuEntry => ({
         kind: "item",
-        label: `Continue on ${nameOfMachine(to, machines)}…`,
+        label: `Continue on ${machineSaid(to, machines)}…`,
         onSelect: () => useMachineHandoff.getState().open({ key: sessionKey(session), to }),
       }))
     : [];
