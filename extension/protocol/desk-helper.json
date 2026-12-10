@@ -1,6 +1,6 @@
 {
   "revision": 3,
-  "about": "What Desk Helper (the relay) and Desk's extension say to each other, never to the hub. `revision` is the extension's: Desk Helper is built with the one beside it, and an unpacked extension that's older reloads itself once from extension/dist. Bump it whenever the extension gains something Desk relies on (a command, a field). 1 is any extension that doesn't say one.",
+  "about": "What Desk Helper (the relay) and Desk's extension say to each other, never to the hub. `revision` is the extension's: Desk Helper is built with the one beside it, and an unpacked extension that's older reloads itself once from extension/dist. Bump it whenever the extension gains something Desk relies on (a command, a field). 1 is any extension that doesn't say one. A Web Store build never reloads itself: Desk Helper serves one that's older as it is, and only the commands in `needs` above its revision are refused (each command's lowest revision Desk trusts it at). `versions` is the extension's manifest version each revision first shipped as: a new revision adds a higher one, and extension/manifest.json is at least the current revision's, so the Web Store gets each revision as an update.",
   "to_chrome": {
     "expects": { "type": "expects", "revision": 3 }
   },
@@ -11,5 +11,7 @@
     "unbuilt": { "type": "updating", "revision": 3, "outcome": "unbuilt" },
     "tried": { "type": "updating", "revision": 3, "outcome": "tried" }
   },
+  "needs": { "click": 3, "fill": 3, "type": 3 },
+  "versions": { "2": "0.1.0", "3": "0.2.0" },
   "commands": ["capture", "capture_key", "click", "close", "fill", "front", "hand_over", "navigate", "open", "press", "read", "select", "shown", "stop", "type", "upload", "wait", "where"]
 }

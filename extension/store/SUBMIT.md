@@ -14,14 +14,14 @@ These steps are for the person who publishes Desk. They take about half an hour,
 npm ci
 npm run extension:check
 npm run extension            # builds extension/dist
-cd extension/dist && zip -r ../desk-extension-0.1.0.zip . && cd -
+cd extension/dist && zip -r ../desk-extension-$(jq -r .version ../manifest.json).zip . && cd -
 ```
 
 The store zip carries no `key` in its manifest: build it without `DESK_EXTENSION_KEY` set.
 
 ## Create the item
 
-1. In the developer dashboard, press **New item** and upload `extension/desk-extension-0.1.0.zip`.
+1. In the developer dashboard, press **New item** and upload `extension/desk-extension-<version>.zip`.
 2. **Store listing:**
    - Copy the name, summary, description and category from `LISTING.md`.
    - Upload `icon-128.png`, `promo-440x280.png` and the screenshots from this folder.
@@ -50,6 +50,8 @@ Press **Submit for review**.
 ## Each update
 
 Bump `version` in `extension/manifest.json`, build and zip as above, then **Package → Upload new package** on the item, and submit.
+
+A Web Store install never reloads itself, and Chrome updates it only to a higher version on the store. So each new `revision` in `extension/protocol/desk-helper.json` gets a higher manifest version, listed beside it in that file's `versions` (the extension's tests fail until it is), and that build is uploaded here. Until it is out, Desk Helper serves the older store copy as it is: only the commands `needs` lists above its revision fail, at once, telling the person so.
 
 ## Until the store listing exists: testing the unpacked extension
 
