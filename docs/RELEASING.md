@@ -44,12 +44,21 @@ hub keeps memories in SQLite; then it moves them into the store, once.
    everything and publishes nothing; its run's title says "(dry run)", and
    neither waits for nor holds up a real release (nor the nightly).
 3. `.github/workflows/release.yml` then:
-   - builds the three sidecars for both architectures and joins each pair
-     with `lipo` (`scripts/build-sidecars.sh`). vellev embeds with ONNX
-     Runtime, which `ort` ships prebuilt for Apple Silicon only. Intel's
-     memory store isn't built: it is Desk 0.2.10's, pinned
+   - builds each Mac's half side by side (`macos-arch`, one job per
+     architecture): its three sidecars (`scripts/build-sidecars.sh`), then
+     the app with `tauri build --target <arch>`. The hub is the hub CI's
+     build of `hub.ref` (driftwerk/workforce `desk-bins.yml`, run on every
+     push to its main with Desk's own `scripts/hub-bin.sh`), fetched with its
+     provenance checked and used only when its recipe is this checkout's;
+     otherwise it is built here, as before. vellev's build is kept in the
+     Actions cache while `vellev.ref` and its build don't change. vellev
+     embeds with ONNX Runtime, which `ort` ships prebuilt for Apple Silicon
+     only. Intel's memory store isn't built: it is Desk 0.2.10's, pinned
      (`scripts/intel-memory.sh`; see [ONNX Runtime](#onnx-runtime))
-   - builds the app with `tauri build --target universal-apple-darwin`
+   - the Apple Silicon job takes the Intel half as soon as it is uploaded
+     and joins the two apps into one for both Macs (`scripts/mac-universal.sh`:
+     every program joined with `lipo`, every other file required identical),
+     as `tauri build --target universal-apple-darwin` would
    - signs inside out with the Developer ID, using the hardened runtime and
      the entitlements in `src-tauri/entitlements/`
    - notarizes and staples the app, then builds, signs, notarizes and staples
