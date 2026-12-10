@@ -253,9 +253,9 @@ tested by `test_nightly.py`):
    summary and the night's issue.
 6. Calls `release.yml` with `channel: nightly`: the same builds, signing and
    notarizing, published as above, the Mac first: `publish-mac` puts the
-   signed Mac app on the version's pre-release as soon as it is ready, then
-   the nightly feed with the Mac alone; `publish` adds Linux, Windows and the
-   machines' backends once they are built, then the feed again with them
+   signed Mac app and the machines' backends on the version's pre-release as soon as the Mac is ready, then
+   the nightly feed with the Mac alone; `publish` adds Linux and Windows
+   once they are built, then the feed again with them
    (`.github/scripts/release-feed.sh`; the downloads always go up before the
    feed that names them, and a feed is never set back to an older nightly).
    Windows gets the NSIS installer only,

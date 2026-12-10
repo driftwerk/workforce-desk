@@ -801,13 +801,15 @@ jobs:
           done
 
   # A nightly's Mac app goes out as soon as it is signed: on its release,
-  # then in the nightly feed with the Mac alone. Linux, Windows and the
-  # machines' backends are added by publish once they are built, and the
-  # feed again with them. A stable release and a dry run go out whole.
+  # with the machines' backends it installs (built well before the Mac),
+  # then in the nightly feed with the Mac alone. Linux and Windows are added
+  # by publish once they are built, and the feed again with them. A stable
+  # release goes out whole. A backend that failed its checks leaves the Mac
+  # to go out without it, and the run red.
   publish-mac:
-    needs: [version, macos, ci-gate]
+    needs: [version, macos, backend, ci-gate]
     if: >-
-      always() && needs.version.outputs.channel == 'nightly' && !inputs.dry_run &&
+      always() && needs.version.outputs.channel == 'nightly' &&
       needs.version.result == 'success' && needs.macos.result == 'success' &&
       (needs.ci-gate.result == 'success' || needs.ci-gate.result == 'skipped')
     runs-on: ubuntu-latest
@@ -817,15 +819,71 @@ jobs:
           name: macos
           path: out
 
+      - uses: actions/download-artifact@v7
+        if: needs.backend.result == 'success'
+        with:
+          pattern: backend-linux-*
+          path: backend
+
       - name: Check out Desk
         uses: actions/checkout@v7
         with:
           path: desk
           ref: ${{ inputs.ref }}
 
+      # Beside Desk, where package.json finds the rich renderers, so the
+      # lockfile installs as it is (nothing here builds them).
       - name: Read the hub ref
         id: hub
-        run: echo "ref=$(tr -d '[:space:]' < desk/hub.ref)" >> "$GITHUB_OUTPUT"
+        env:
+          HUB_OVERRIDE: ${{ inputs.hub_ref }}
+        # A dry run's hub bump is written into the checkout's hub.ref, as the
+        # commit it would make has it (build-sidecars.sh checks the two agree).
+        run: |
+          [ -z "$HUB_OVERRIDE" ] || echo "$HUB_OVERRIDE" > desk/hub.ref
+          echo "ref=$(tr -d '[:space:]' < desk/hub.ref)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the hub at hub.ref
+        if: needs.backend.result == 'success'
+        uses: actions/checkout@v7
+        with:
+          repository: driftwerk/workforce
+          ref: ${{ steps.hub.outputs.ref }}
+          path: workforce-public-desk
+          token: ${{ secrets.HUB_REPO_TOKEN || github.token }}
+
+      - uses: actions/setup-node@v7
+        if: needs.backend.result == 'success'
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            desk/package-lock.json
+            workforce-public-desk/packages/rich/package-lock.json
+
+      # The Tauri CLI that signs, at the version and checksum package-lock.json
+      # pins.
+      - name: Install Desk's packages
+        if: needs.backend.result == 'success'
+        working-directory: desk
+        run: npm ci --ignore-scripts
+
+      # The backend for machines: a tarball per architecture, with the
+      # programs and the plugin at its top, signed with the updater key that
+      # Desk checks it against before it copies it to a machine.
+      - name: The machines' backends
+        if: needs.backend.result == 'success'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "no updater key to sign the backends with"; exit 1; }
+          export TAURI="$GITHUB_WORKSPACE/desk/node_modules/.bin/tauri"
+          for arch in x86_64 aarch64; do
+            desk/scripts/backend-tarball.sh "backend/backend-linux-$arch" "$arch" "$VERSION" out
+            test -s "out/desk-backend-linux-$arch-$VERSION.tar.gz.sig"
+          done
 
       - uses: actions/download-artifact@v7
         if: inputs.notes
@@ -844,6 +902,7 @@ jobs:
           desk/.github/scripts/release-feed.sh check
 
       - name: Publish the Mac app
+        if: '!inputs.dry_run'
         env:
           VERSION: ${{ needs.version.outputs.version }}
           CHANNEL: ${{ needs.version.outputs.channel }}
