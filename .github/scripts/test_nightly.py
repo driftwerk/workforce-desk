@@ -323,5 +323,27 @@ class GateInRelease(unittest.TestCase):
             self.assertTrue(nightly.gate_later("o/r", C))
 
 
+class HubWithBinaries(unittest.TestCase):
+    """The scheduled bump prefers a hub whose Desk binaries were built."""
+
+    def green(self, bins, checks, checked=C):
+        def api(path, check=True):
+            return {"workflow_runs": [{"head_sha": sha} for sha in bins]}
+
+        with mock.patch.object(nightly, "green_sha", lambda repo, wf, branch: checked), \
+             mock.patch.object(nightly, "gh_api", api), \
+             mock.patch.object(nightly, "ci_runs", lambda repo, sha, wf: [ci(checks.get(sha, "failure"))]):
+            return nightly.hub_green()
+
+    def test_the_newest_with_binaries_and_checks_passed(self):
+        self.assertEqual(self.green([B, A], {B: "success"}), B)
+
+    def test_binaries_whose_checks_failed_are_passed_over(self):
+        self.assertEqual(self.green([B, A], {A: "success"}), A)
+
+    def test_no_binaries_is_the_newest_green(self):
+        self.assertEqual(self.green([], {}), C)
+
+
 if __name__ == "__main__":
     unittest.main()

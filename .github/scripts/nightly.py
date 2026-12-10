@@ -235,9 +235,22 @@ def green_sha(repo, workflow, branch):
     return found[0]["head_sha"] if found else None
 
 
+HUB_BINS = "desk-bins.yml"
+
+
 def hub_green():
-    """The newest hub commit on main whose checks passed."""
-    return green_sha(HUB_REPO, HUB_CHECK, "main")
+    """The newest hub commit on main whose checks passed and whose Desk binaries were
+    built (desk-bins.yml, which builds only the newest of the pushes that land while it
+    runs), so the release downloads its hub instead of compiling it for an hour; the
+    newest whose checks passed when none of those has its binaries."""
+    checked = green_sha(HUB_REPO, HUB_CHECK, "main")
+    runs = gh_api(f"repos/{HUB_REPO}/actions/workflows/{HUB_BINS}/runs?branch=main&status=success&per_page=10",
+                  check=False)
+    for r in (runs or {}).get("workflow_runs") or []:
+        sha = r["head_sha"]
+        if sha == checked or any(x.get("conclusion") == "success" for x in ci_runs(HUB_REPO, sha, HUB_CHECK)):
+            return sha
+    return checked
 
 
 def hub_compare(base, head):
