@@ -37,7 +37,7 @@ import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, say
 import { ERROR_IN_CHAT, speakable } from "./speakable";
 import { NORMAL, withSpeed } from "./speed";
 import { useVoiceStore } from "./store";
-import { failureKey } from "./cloudVoice";
+import { failureKey, whoseVoice } from "./cloudVoice";
 
 /** The cloud voice failures already told, each once while Desk runs. */
 const told = new Set<string>();
@@ -450,7 +450,7 @@ export function useVoice(enabled: boolean) {
       onSpeechStopped(() => turns.stopped()),
       onVoiceError((message) => useVoiceStore.setState({ error: message })),
       onCloudVoiceFailed((failed) => {
-        const problem = { ...failed, agent: useVoiceStore.getState().speakingFor };
+        const problem = { ...failed, agent: whoseVoice(failed, useVoiceStore.getState().speakingFor, useSettings.getState().agentVoices) };
         if (told.has(failureKey(problem))) return;
         told.add(failureKey(problem));
         useVoiceStore.setState({ cloudVoice: problem });

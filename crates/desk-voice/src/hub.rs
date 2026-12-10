@@ -62,7 +62,7 @@ pub enum CloudFailure {
     /// The provider won't let this key use the voice: a private voice of
     /// another account, or a key it no longer accepts.
     NoAccess,
-    /// The provider isn't answering, or is too busy to: it passes.
+    /// The provider isn't serving the voice now, or is too busy to.
     Unavailable,
     /// There's no key for the provider.
     NoKey,

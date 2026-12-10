@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
-import { cloudVoiceProblem, failureKey, type CloudVoiceProblem } from "./cloudVoice";
+import { cloudVoiceProblem, failureKey, whoseVoice, type CloudVoiceProblem } from "./cloudVoice";
 import { useVoiceStore } from "./store";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -36,8 +36,10 @@ describe("a cloud voice that couldn't speak", () => {
     expect(denied.fix?.label).toBe("Pick a new voice");
 
     const down = cloudVoiceProblem(kat("unavailable"), "Kat", fixes);
-    expect(down.plain).toBe("Fish Audio isn’t answering right now, so Desk’s own voice read Kat’s reply instead. It usually passes; the voice is tried again on the next reply.");
-    expect(down.fix).toBeUndefined();
+    expect(down.plain).toBe(
+      "Fish Audio isn’t serving Kat’s voice right now, so Desk’s own voice read Kat’s reply instead. It may pass, and the voice is tried again on the next reply; if it keeps failing, pick another voice.",
+    );
+    expect(down.fix?.label).toBe("Pick a new voice");
 
     expect(cloudVoiceProblem(kat("no-key"), "Kat", fixes).fix?.label).toBe("Add the key");
     for (const p of [gone, denied, down]) expect(p.plain).not.toMatch(/400|403|503|reference_id|fish_audio/);
@@ -45,6 +47,15 @@ describe("a cloud voice that couldn't speak", () => {
 
   it("says the voice without a name when whose it was isn't known", () => {
     expect(cloudVoiceProblem({ ...kat("gone"), agent: null }, null, fixes).plain).toMatch(/^The Fish Audio voice no longer exists/);
+  });
+
+  it("is the speaking agent's, else the one agent with that voice", () => {
+    const failed = kat("gone");
+    const fish = (voice: string) => ({ provider: "fish_audio", voice }) as const;
+    expect(whoseVoice(failed, "local/desk", {})).toBe("local/desk");
+    expect(whoseVoice(failed, null, { "local/kat": fish(failed.voice!), "local/desk": fish("802e") })).toBe("local/kat");
+    expect(whoseVoice(failed, null, { "local/kat": fish(failed.voice!), "local/scout": fish(failed.voice!) })).toBeNull();
+    expect(whoseVoice(failed, null, {})).toBeNull();
   });
 
   it("is one failure per agent, voice and reason", () => {

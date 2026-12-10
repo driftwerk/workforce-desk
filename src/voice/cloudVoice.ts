@@ -1,4 +1,5 @@
 import { providerById } from "../settings/voiceCatalog";
+import type { VoiceSpec } from "../platform";
 import type { Problem } from "../ui/problem";
 
 /** Why a cloud voice couldn't speak (`voice-cloud-failed`'s `reason`). */
@@ -18,6 +19,15 @@ export interface CloudVoiceProblem extends CloudVoiceFailed {
   /** The agent, by key, whose reply was being read; null when not known. */
   agent: string | null;
 }
+
+/** Whose reply was being read: the agent speaking, else the one agent whose
+ *  own voice it is. */
+export const whoseVoice = (failed: CloudVoiceFailed, speakingFor: string | null, agentVoices: Readonly<Record<string, VoiceSpec>>): string | null => {
+  if (speakingFor) return speakingFor;
+  const owners = Object.entries(agentVoices).filter(([, v]) => v.provider === failed.provider && (v.voice ?? null) === failed.voice);
+  const [only, ...more] = owners;
+  return only && more.length === 0 ? only[0] : null;
+};
 
 /** What a failure is kept as, so each is said once while Desk runs: the
  *  same voice failing the same way says nothing new. */
@@ -46,7 +56,7 @@ export const cloudVoiceProblem = (
         what,
       };
     case "unavailable":
-      return { plain: `${provider} isn’t answering right now, ${instead}. It usually passes; the voice is tried again on the next reply.`, details: p.detail, what };
+      return { plain: `${provider} isn’t serving ${name ? `${name}’s voice` : "this voice"} right now, ${instead}. It may pass, and the voice is tried again on the next reply; if it keeps failing, pick another voice.`, fix: pick, details: p.detail, what };
     case "no-key":
       return { plain: `Desk has no ${provider} key, ${instead}.`, fix: { label: "Add the key", run: fixes.addKey }, details: p.detail, what };
     default:
