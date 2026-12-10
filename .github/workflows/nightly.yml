@@ -119,7 +119,7 @@ jobs:
     if: needs.plan.outputs.build == 'true'
     permissions:
       contents: write
-      # release.yml's ci_gate reads Desk's CI runs.
+      # release.yml reads Actions runs and artifacts (the Mac join, ci_gate).
       actions: read
     uses: ./.github/workflows/release.yml
     with:

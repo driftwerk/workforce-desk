@@ -89,7 +89,7 @@ jobs:
     if: needs.plan.outputs.build == 'true'
     permissions:
       contents: write
-      # release.yml's ci-gate job asks for it (skipped here: no ci_gate).
+      # release.yml reads Actions runs and artifacts (the Mac join, ci_gate).
       actions: read
     uses: ./.github/workflows/release.yml
     with:
