@@ -457,7 +457,7 @@ export function FloorSection({ section, now }: { section: Section; now: number }
         {section.needs.length > 0 && <Needs needs={section.needs} now={now} title={title} chipOf={chipOf} />}
         {!folded && (
           <>
-            {work.conversing && work.agent && section.kind !== "main" && <BossWorkLists work={work.work} boss={work.agent} now={now} />}
+            {work.conversing && work.agent && section.kind !== "main" && <BossWorkLists work={work.work} open={work.open} boss={work.agent} now={now} />}
             {plans.length > 0 && (
               <div>
                 <h3 className="ov-label">{plans.length === 1 ? "Plan" : `Plans · ${plans.length}`}</h3>

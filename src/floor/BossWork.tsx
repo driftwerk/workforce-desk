@@ -7,7 +7,7 @@ import { useChat } from "../chat/store";
 import { agentKey, type Agent } from "../chat/types";
 import { useSessionName } from "../groups/names";
 import { useDesk } from "../hub/store";
-import type { BossHolder, BossWatch, BossWork, BossWorkItem } from "../hub/types";
+import type { BossHolder, BossState, BossWatch, BossWork, BossWorkItem } from "../hub/types";
 import { useLocalAgent } from "../overview/people";
 import { useOutOfSight } from "../panels/Stage";
 import { conversing, shownStanding, useBossStates, useBossWork, useBossWorks } from "../rooms/bossState";
@@ -20,26 +20,40 @@ const isOpen = (item: BossWorkItem): boolean => OPEN.has(item.state);
 /** `items` and everything under them, each item after its children. */
 const deepestFirst = (items: readonly BossWorkItem[]): BossWorkItem[] => items.flatMap((i) => [...deepestFirst(i.children), i]);
 
-/** The open item of `work`'s lists that session `session` holds, the most
- *  particular first (a goal's task before the goal); none when it holds
- *  none. */
-export const heldIn = (work: BossWork | null | undefined, session: string): BossWorkItem | null => {
-  const id = session.toLowerCase();
-  return (
-    deepestFirst(work?.runtime === "conversation" ? work.conversations.flatMap((c) => c.work) : []).find(
-      (i) => isOpen(i) && i.holder.kind === "session" && i.holder.session.toLowerCase() === id,
-    ) ?? null
-  );
+/** What a session holds of a boss's work list, and whose list it is. */
+export interface Held {
+  item: BossWorkItem;
+  boss: string;
+}
+
+let indexed: { works: Record<string, BossWork | null>; states: Record<string, BossState | null>; by: ReadonlyMap<string, Held> } | null = null;
+
+/** Each session holding an open item of a still conversing boss's list,
+ *  by its id in lower case, with that item: the most particular first (a
+ *  goal's task before the goal). Made once for each change of either store.
+ *  An item past what the Floor is shown of a list is not known here, so
+ *  its session shows none. */
+export const holdingsOf = (works: Record<string, BossWork | null>, states: Record<string, BossState | null>): ReadonlyMap<string, Held> => {
+  if (indexed?.works === works && indexed.states === states) return indexed.by;
+  const held = Object.entries(works)
+    .filter(([boss, work]) => work?.runtime === "conversation" && conversing(states[boss]))
+    .flatMap(([boss, work]) =>
+      deepestFirst(work?.conversations.flatMap((c) => c.work) ?? []).flatMap((item): [string, Held][] =>
+        isOpen(item) && item.holder.kind === "session" ? [[item.holder.session.toLowerCase(), { item, boss }]] : [],
+      ),
+    );
+  // A Map keeps the last of a key: the first found is put last.
+  const by = new Map(held.reverse());
+  indexed = { works, states, by };
+  return by;
 };
 
-/** The agent key of the boss, still conversing, whose work list session
- *  `session` holds an open item of, and that item; none when it holds
- *  nothing. */
-export const useHolding = (session: string | null | undefined): { item: BossWorkItem; boss: string } | null => {
+/** The item session `session` holds of a conversing boss's work list, and
+ *  whose; none when it holds nothing. */
+export const useHolding = (session: string | null | undefined): Held | null => {
+  const works = useBossWorks();
   const states = useBossStates();
-  const boss = useBossWorks((works) => (session ? (Object.keys(works).find((k) => conversing(states[k]) && heldIn(works[k], session)) ?? null) : null));
-  const item = useBossWorks((works) => (session && boss ? heldIn(works[boss], session) : null));
-  return boss && item ? { item, boss } : null;
+  return session ? (holdingsOf(works, states).get(session.toLowerCase()) ?? null) : null;
 };
 
 /** A tile's word that its session holds an item of a boss's work list. */
@@ -55,13 +69,15 @@ export function Holding({ session }: { session: string | null | undefined }) {
 }
 
 /** A conversing boss of this computer's hub, as the Floor shows it while
- *  in sight: its agent, where its conversation stands and its work. */
+ *  in sight: its agent, where its conversation stands, its work and how
+ *  many of its items are open, as the hub counts them. */
 export const useLocalBossWork = (id: string | null | undefined) => {
   const agent = useLocalAgent(id);
   const hub = useChat((s) => s.hubs.find((h) => h.local));
   const shown = !useOutOfSight();
   const { state, work } = useBossWork(agent ? agentKey(agent) : null, hub, agent?.id, shown);
-  return { agent, hub, conversing: conversing(state), standing: shownStanding(state), work };
+  const open = conversing(state) ? state.conversations.reduce((n, c) => n + c.openWork, 0) : 0;
+  return { agent, hub, conversing: conversing(state), standing: shownStanding(state), work, open };
 };
 
 const STATE_WORDS: Record<BossWorkItem["state"], string> = {
@@ -146,13 +162,13 @@ export const watchWords = (w: BossWatch, now: number): string => {
   const repo = w.repo ? ` in ${w.repo}` : "";
   switch (w.kind) {
     case "pr":
-      return `PR #${w.number ?? "?"}${repo}, until ${w.untilMerged ? "it merges or closes" : "its checks are done"}`;
+      return `${w.number === null ? "A pull request" : `PR #${w.number}`}${repo}, until ${w.untilMerged ? "it merges or closes" : "its checks are done"}`;
     case "run":
       return `A CI run${repo}, until it completes`;
     case "branch":
-      return `Branch ${w.branch ?? "?"}${repo}, until a pull request is opened from it`;
+      return `${w.branch ? `Branch ${w.branch}` : "A branch"}${repo}, until a pull request is opened from it`;
     case "time":
-      return w.dueAt ? `Until ${dayClock(w.dueAt, now)}` : "A time";
+      return w.dueAt ? `Until ${dayClock(w.dueAt, now)}` : "Until a set time";
   }
 };
 
@@ -170,12 +186,13 @@ function Watch({ watch, now }: { watch: BossWatch; now: number }) {
 }
 
 /** A conversing boss's work lists and open watches, in all its
- *  conversations with you. */
-export function BossWorkLists({ work, boss, now }: { work: BossWork | null | undefined; boss: Agent; now: number }) {
-  const items = work?.conversations.flatMap((c) => c.work) ?? [];
-  const watches = work?.conversations.flatMap((c) => c.watches) ?? [];
-  const open = deepestFirst(items).filter(isOpen).length;
+ *  conversations with you: `open` of its items open, as the hub counts
+ *  them, past those the Floor is shown. */
+export function BossWorkLists({ work, open, boss, now }: { work: BossWork | null | undefined; open: number; boss: Agent; now: number }) {
   if (work === null) return null;
+  const items = work?.conversations.flatMap((c) => c.work) ?? [];
+  const more = work?.conversations.reduce((n, c) => n + c.moreWork, 0) ?? 0;
+  const watches = work?.conversations.flatMap((c) => c.watches) ?? [];
   return (
     <div className="boss-work">
       <div role="group" aria-label={`${boss.name}’s work list`}>
@@ -187,6 +204,7 @@ export function BossWorkLists({ work, boss, now }: { work: BossWork | null | und
         ) : (
           <Items items={items} boss={boss.name} now={now} />
         )}
+        {more > 0 && <p className="small faint boss-work-more">and {more} more</p>}
       </div>
       {watches.length > 0 && (
         <div role="group" aria-label={`${boss.name}’s watches`}>

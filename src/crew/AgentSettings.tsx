@@ -24,6 +24,7 @@ import { CheckingIn, HowTheyRemember, HowTheyWork } from "./AgentAbilities";
 import { BossPlans } from "./PlanRow";
 import { UpdatesSettings } from "./Updates";
 import { conversing, useBossState } from "../rooms/bossState";
+import { useOutOfSight } from "../panels/Stage";
 import { OverseesTheCrew } from "./OverseesTheCrew";
 import { MailSorting, useMailSorting } from "./MailSorting";
 import { reachesEmail } from "./sortRules";
@@ -55,9 +56,8 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const { BossOfAGroup } = useContext(MainWindowParts);
   const config = useAgentConfigs((s) => s.configs[agentKey(agent)]);
   const mail = useMailSorting(hub, agent.id, !local || reachesEmail(config));
-  // A boss that runs as one conversation keeps its cadence as a preference
-  // you tell it, not as Updates settings.
-  const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, true, null));
+  const inSight = !useOutOfSight();
+  const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
   return (
     <div className="agent-page">
       <div className="agent-settings">

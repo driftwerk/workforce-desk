@@ -8,7 +8,7 @@ import type { BossStanding, BossWatch, BossWork, BossWorkItem, Session } from ".
 import { useOverview } from "../overview/store";
 import { servePictures } from "../pictures/testing";
 import { useBossStates, useBossWorks } from "../rooms/bossState";
-import { heldIn, watchWords } from "./BossWork";
+import { holdingsOf, watchWords } from "./BossWork";
 import { OverseerCard } from "./OverseerCard";
 import { dayClock } from "./time";
 import { Tile } from "./SessionTile";
@@ -57,9 +57,9 @@ const goal = item("Ship the export", {
   ],
 });
 
-const work = (items: BossWorkItem[] = [goal], watches: BossWatch[] = [watch()]): BossWork => ({
+const work = (items: BossWorkItem[] = [goal], watches: BossWatch[] = [watch()], moreWork = 0): BossWork => ({
   runtime: "conversation",
-  conversations: [{ scope: "main", work: items, watches }],
+  conversations: [{ scope: "main", work: items, moreWork, watches }],
 });
 
 const standing: BossStanding = {
@@ -118,11 +118,21 @@ describe("what a session holds of a boss's work list", () => {
   it("is its most particular open item, read past case, and nothing once closed or for a classic boss", () => {
     const held = item("Build the CSV writer", { state: "waiting", holder: { kind: "session", session: HELD } });
     const parent = item("Ship the export", { kind: "goal", holder: { kind: "session", session: HELD }, children: [held] });
-    expect(heldIn(work([parent]), HELD.toUpperCase())?.title).toBe("Build the CSV writer");
-    expect(heldIn(work([{ ...parent, children: [{ ...held, state: "done" }] }]), HELD)?.title).toBe("Ship the export");
-    expect(heldIn(work([{ ...held, state: "dropped" }]), HELD)).toBeNull();
-    expect(heldIn({ ...work([held]), runtime: "classic" }, HELD)).toBeNull();
-    expect(heldIn(null, HELD)).toBeNull();
+    const conversing = { "local/desk": { runtime: "conversation" as const, conversations: [standing] } };
+    const heldOf = (w: BossWork, states: Parameters<typeof holdingsOf>[1] = conversing) => holdingsOf({ "local/desk": w }, states).get(HELD)?.item.title ?? null;
+    expect(holdingsOf({ "local/desk": work([parent]) }, conversing).get(HELD)).toEqual({ item: held, boss: "local/desk" });
+    expect(heldOf(work([{ ...parent, children: [{ ...held, state: "done" }] }]))).toBe("Ship the export");
+    expect(heldOf(work([{ ...held, state: "dropped" }]))).toBeNull();
+    expect(heldOf({ ...work([held]), runtime: "classic" })).toBeNull();
+    expect(heldOf(work([held]), { "local/desk": { runtime: "classic", conversations: [] } })).toBeNull();
+    expect(heldOf(work([held]), {})).toBeNull();
+  });
+
+  it("is made once for each change of what is known", () => {
+    const works = { "local/desk": work() };
+    const states = { "local/desk": { runtime: "conversation" as const, conversations: [standing] } };
+    expect(holdingsOf(works, states)).toBe(holdingsOf(works, states));
+    expect(holdingsOf({ ...works }, states)).not.toBe(holdingsOf(works, states));
   });
 
   it("shows on its tile while it holds it", () => {
@@ -138,6 +148,14 @@ describe("what a session holds of a boss's work list", () => {
     act(() => useBossStates.setState({ "local/desk": { runtime: "classic", conversations: [] } }));
     expect(document.querySelector(".boss-holding")).toBeNull();
   });
+
+  it("shows nothing while the item it holds is past what the Floor is shown of the list", () => {
+    const shown = Array.from({ length: 250 }, (_, n) => item(`Item ${n + 1}`));
+    useBossWorks.setState({ "local/desk": work([item("Ship the export", { kind: "goal", children: shown })], [], 125) });
+    useBossStates.setState({ "local/desk": { runtime: "conversation", conversations: [standing] } });
+    render(<Tile session={session()} now={Date.now()} />);
+    expect(document.querySelector(".boss-holding")).toBeNull();
+  });
 });
 
 describe("a watch, in words", () => {
@@ -149,6 +167,9 @@ describe("a watch, in words", () => {
     expect(watchWords(watch({ kind: "branch", branch: "fix-retry" }), now)).toBe("Branch fix-retry in acme/web, until a pull request is opened from it");
     const at = "2026-12-11T16:00:00Z";
     expect(watchWords(watch({ kind: "time", repo: null, dueAt: at }), now)).toBe(`Until ${dayClock(at, now)}`);
+    expect(watchWords(watch({ number: null, repo: null }), now)).toBe("A pull request, until it merges or closes");
+    expect(watchWords(watch({ kind: "branch", repo: null }), now)).toBe("A branch, until a pull request is opened from it");
+    expect(watchWords(watch({ kind: "time", repo: null }), now)).toBe("Until a set time");
   });
 });
 
@@ -184,6 +205,21 @@ describe("the overseer's card, on the Floor", () => {
     await waitFor(() => expect(useBossStates.getState()["local/desk"]?.runtime).toBe("classic"));
     expect(screen.queryByRole("region")).toBeNull();
     expect(fetch.mock.calls.some((call: unknown[]) => String(call[0]).endsWith("/work"))).toBe(false);
+  });
+
+  it("counts the open items the hub counts, and says how many more there are past what it shows", async () => {
+    const shown = Array.from({ length: 250 }, (_, n) => item(`Item ${n + 1}`, { holder: { kind: "outside", who: "Acme support" } }));
+    serve(
+      () => json({ runtime: "conversation", conversations: [{ ...standing, openWork: 375 }] }),
+      () => json(work(shown, [], 125)),
+    );
+    render(<OverseerCard />);
+    const list = await screen.findByRole("group", { name: "Desk’s work list" });
+    await waitFor(() => expect(list.textContent).toContain("Item 250"));
+    expect(within(list).getByRole("heading").textContent).toBe("Work list · 375 open");
+    expect(list.querySelectorAll(".boss-work-item")).toHaveLength(250);
+    expect(list.textContent).toContain("held by Acme support");
+    expect(list.querySelector(".boss-work-more")?.textContent).toBe("and 125 more");
   });
 
   it("shows where it stands alone on a hub that can't list its work", async () => {

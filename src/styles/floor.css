@@ -715,6 +715,9 @@
   margin: 2px 0 0 16px;
   overflow-wrap: anywhere;
 }
+.boss-work-more {
+  margin: 6px 0 0;
+}
 .boss-holding {
   align-self: flex-start;
   max-width: 100%;

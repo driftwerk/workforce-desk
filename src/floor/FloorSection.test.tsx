@@ -164,7 +164,7 @@ describe("a group's section", () => {
       url.pathname.endsWith("/sarah/state")
         ? answer({ runtime: "conversation", conversations: [said] })
         : url.pathname.endsWith("/sarah/work")
-          ? answer({ runtime: "conversation", conversations: [{ scope: "acme", work: [task], watches: [] }] })
+          ? answer({ runtime: "conversation", conversations: [{ scope: "acme", work: [task], moreWork: 0, watches: [] }] })
           : answer({}),
     );
     try {
@@ -178,6 +178,23 @@ describe("a group's section", () => {
       vi.unstubAllGlobals();
       useBossStates.setState({}, true);
       useBossWorks.setState({}, true);
+    }
+  });
+
+  it("keeps its plans, and shows no work list, while its boss is classic", async () => {
+    const fetch = servePictures((url) =>
+      new Response(JSON.stringify(url.pathname.endsWith("/sarah/state") ? { runtime: "classic", conversations: [] } : {}), { headers: { "content-type": "application/json" } }),
+    );
+    try {
+      render(<FloorSection section={of("acme")} now={NOW} />);
+      await waitFor(() => expect(useBossStates.getState()["local/sarah"]?.runtime).toBe("classic"));
+      const sec = screen.getByRole("region", { name: "Acme" });
+      expect(within(sec).getByRole("group", { name: "Plan: Checkout v2" })).toBeTruthy();
+      expect(within(sec).queryByRole("group", { name: "Sarah’s work list" })).toBeNull();
+      expect(fetch.mock.calls.some((call: unknown[]) => String(call[0]).includes("/work"))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      useBossStates.setState({}, true);
     }
   });
 

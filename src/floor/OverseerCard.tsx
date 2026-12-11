@@ -66,7 +66,7 @@ export function OverseerCard({ inSetup = false }: { inSetup?: boolean } = {}) {
 function OverseerWork({ id }: { id: string }) {
   const H = useSubHeading();
   const ids = useId();
-  const { agent, hub, conversing, standing, work } = useLocalBossWork(id);
+  const { agent, hub, conversing, standing, work, open } = useLocalBossWork(id);
   const now = useMinute();
   if (!agent || !hub || !conversing || !standing) return null;
   return (
@@ -80,7 +80,7 @@ function OverseerWork({ id }: { id: string }) {
         </button>
       </div>
       <BossBanner chatKey={agentKey(agent)} hub={hub} agent={agent.id} name={agent.name} standing={standing} />
-      <BossWorkLists work={work} boss={agent} now={now} />
+      <BossWorkLists work={work} open={open} boss={agent} now={now} />
     </section>
   );
 }
