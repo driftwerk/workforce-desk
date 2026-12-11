@@ -655,7 +655,7 @@ describe("Oversees the crew", () => {
       show(fakeHub(), ACTING);
       expect(one().disabled).toBe(true);
       expect(one().getAttribute("aria-describedby")).toBeTruthy();
-      expect(screen.getByRole("alert").textContent).toBe("The settings file was changed outside Desk: choose Use it or Keep saved above first.");
+      expect(screen.getByRole("alert").textContent).toBe("The settings file was changed outside Desk: choose Use it or Keep saved at the top of these settings first.");
     });
 
     it("shows the hub's own refusal and stays as it was", async () => {

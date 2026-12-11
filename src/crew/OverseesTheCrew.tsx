@@ -84,7 +84,7 @@ const CANT_CONVERSE: Record<CantConverse, (name: string) => string> = {
 
 /** Why the switch waits while the settings file holds a change made
  *  outside Desk. */
-const HELD = "The settings file was changed outside Desk: choose Use it or Keep saved above first.";
+const HELD = "The settings file was changed outside Desk: choose Use it or Keep saved at the top of these settings first.";
 
 /** What's typed in a field, and the problem with it if it can't be used. */
 export interface Typed {
