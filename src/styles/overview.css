@@ -901,6 +901,11 @@ button.fsec-tile-head {
   margin: 0;
   accent-color: var(--signal);
 }
+/* One that can't be changed now, shown with why. */
+.oversee-row > .oversee-check:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .oversee-check-text {
   flex: 1;
   min-width: 0;

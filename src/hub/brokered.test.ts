@@ -49,7 +49,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   patchBudget: (h) => h.patchBudget("b1", { amount: 12 }),
   deleteBudget: (h) => h.deleteBudget("b1"),
   setBreakerRules: (h) => h.setBreakerRules({ loops: true }),
-  setPlanPause: (h) => h.setPlanPause(80),
+  setPlan: (h) => h.setPlan({ percent: 80 }),
   breakerContinue: (h) => h.breakerContinue("session:s1"),
   breakerKeep: (h) => h.breakerKeep("pool:desk"),
   ledger: (h) => Promise.all([h.ledger({ period: "day" }), h.ledger({ period: "week", session: "s1", before: "1~claude~k" })]),

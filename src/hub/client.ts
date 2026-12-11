@@ -30,6 +30,7 @@ import type {
   SpendView,
   Budget,
   BudgetsView,
+  PlanSetting,
   BreakerRules,
   BreakerView,
   LedgerPage,
@@ -437,17 +438,29 @@ export type SortRulesApi = ReturnType<typeof sortRulesOf>;
  *  no such boss there, an older hub, or one that won't say to this device. */
 const NO_BOSS: readonly number[] = [401, 403, 404, 405];
 
+/** Why a hub can't run a boss as one conversation: it is older than
+ *  them, or the store they are kept in didn't open. */
+export type CantConverse = "older" | "unopened";
+
 /** Your conversations with the boss `agent` on hub `hub`, which runs it. */
 export const bossOf = (hub: HubRef, agent: string) => {
   const path = `/api/desk/boss/${encodeURIComponent(agent)}`;
+  const read = () => hubCall<BossState>(hub, "GET", `${path}/state`);
   return {
     /** How it runs, and where each of its conversations with you stands;
      *  null where there's nothing to show. */
     state: (): Promise<BossState | null> =>
-      hubCall<BossState>(hub, "GET", `${path}/state`).catch((e: unknown) => {
+      read().catch((e: unknown) => {
         if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
         throw e;
       }),
+    /** Why the hub can't run it as one conversation; null when it can, or
+     *  won't say just now. */
+    cantConverse: (): Promise<CantConverse | null> =>
+      read().then(
+        () => null,
+        (e: unknown) => (noRoute(e) ? "older" : e instanceof HubError && e.status === 404 && e.message === "no_conversations" ? "unopened" : null),
+      ),
     /** Lifts your Stop, and a pause for failing turns, from each of them:
      *  why each it lifted was paused. */
     resume: async (): Promise<BossPauseWhy[]> =>
@@ -555,8 +568,9 @@ export class DeskHub {
     this.call("PATCH", `/api/desk/budgets/${encodeURIComponent(id)}`, patch);
   deleteBudget = (id: string): Promise<void> => this.call("DELETE", `/api/desk/budgets/${encodeURIComponent(id)}`);
   setBreakerRules = (rules: BreakerRules): Promise<BreakerRules> => this.call("PUT", "/api/desk/breaker/rules", rules);
-  /** Sets the percent of the weekly plan at which new background work pauses. */
-  setPlanPause = (percent: number): Promise<{ percent: number }> => this.call("PUT", "/api/desk/breaker/plan", { percent });
+  /** Sets the plan limit, whether bosses keep coordinating past it, or
+   *  both (an older hub takes only the limit). */
+  setPlan = (plan: PlanSetting): Promise<unknown> => this.call("PUT", "/api/desk/breaker/plan", plan);
   /** Lets what a breaker holds go on. */
   breakerContinue = (subject: string): Promise<BreakerView> => this.call("POST", "/api/desk/breakers/continue", { subject });
   /** Leaves what a breaker holds paused; its Floor need goes. */

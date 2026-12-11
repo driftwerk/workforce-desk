@@ -8,7 +8,7 @@ import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
 import { Message } from "./Message";
 import { dmOnScreen } from "../unread/presence";
-import { answerOptions, closest, recommended } from "./Answers";
+import { answerOptions, answeredText, closest, recommended } from "./Answers";
 import { decisionParts, firstSentence, readNeed, readNeedsPost } from "./Overseer";
 
 vi.mock("@workforce/rich", () => ({
@@ -32,7 +32,7 @@ const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, 
 
 beforeEach(() => {
   asked = [];
-  answer = () => ok({ done: "ok" });
+  answer = () => ok({ done: "Answered." });
   useDesk.setState({ hub: new DeskHub(transport) });
 });
 afterEach(() => {
@@ -337,6 +337,20 @@ describe("what I did", () => {
 });
 
 describe("a needs-you message", () => {
+  it("offers a plan limit's go on in one click, and says what the hub says came of it", async () => {
+    answer = (path) => (path.endsWith("/answer") ? ok({ done: "It stays paused: your plan is spent until Fri 14:00." }) : ok({}));
+    show(
+      said(
+        "**Needs you.** Your weekly Claude plan is at 95% (your limit). I'm still coordinating what's running (3 sessions, 2 watches) but won't start new work. Raise the limit or say \"go on\" to continue; the plan resets Fri 14:00.",
+        { item: { itemId: "go1", options: ["Go on"] } },
+        "question",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go on" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("You answered: Go on. It stays paused: your plan is spent until Fri 14:00."));
+    expect(asked).toContainEqual({ method: "POST", path: "/api/desk/items/go1/answer", body: { answer: "Go on" } });
+  });
+
   it("is set apart as the update's is, its notes faint", () => {
     const { container } = show(
       said(
@@ -419,6 +433,18 @@ describe("cards in the boss's posts", () => {
     const { container } = show(said("…", { update: { sessions: [{ sessionId: "x", name: "X", text: "did it", refs: [{ kind: "pr", id: "#1", url: "javascript:alert(1)" }] }] } }, "update"));
     expect(container.querySelector("a.ref")).toBeNull();
     expect(container.querySelector("span.ref")?.textContent).toBe("#1");
+  });
+});
+
+describe("what is said once answered", () => {
+  it("adds what the hub says came of it, never its plain acknowledgement", () => {
+    expect(answeredText("Go on", "Going on. New work starts past your limit until Fri 14:00.")).toBe(
+      "You answered: Go on. Going on. New work starts past your limit until Fri 14:00.",
+    );
+    expect(answeredText("Ship it?", "Kept at 95%.")).toBe("You answered: Ship it? Kept at 95%.");
+    expect(answeredText("Go on", "Answered.")).toBe("You answered: Go on");
+    expect(answeredText("Yes", " Sent. ")).toBe("You answered: Yes");
+    expect(answeredText("Yes", "")).toBe("You answered: Yes");
   });
 });
 

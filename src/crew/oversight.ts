@@ -1,6 +1,6 @@
 import { parse, stringify } from "smol-toml";
 import type { DeskHub } from "../hub/client";
-import type { FullBudget, OversightLevel } from "../hub/types";
+import type { BossRuntime, FullBudget, OversightLevel } from "../hub/types";
 
 /** An agent's `[oversight]`: whether it oversees the crew and how. */
 export interface Oversight {
@@ -9,6 +9,9 @@ export interface Oversight {
    *  ungrouped, as the main overseer. */
   group: string | null;
   level: OversightLevel;
+  /** How it runs: its classic check-ins, or one continuous conversation
+   *  (`runtime`, written only for that). */
+  runtime: BossRuntime;
   track: { crew: boolean; deskSessions: boolean; externalSessions: boolean; workspaces: boolean };
   /** Minutes of 0 mean it doesn't speak up for that. */
   wake: {
@@ -116,6 +119,7 @@ export const DEFAULT_OVERSIGHT: Oversight = {
   enabled: false,
   group: null,
   level: "watch",
+  runtime: "classic",
   track: { crew: true, deskSessions: true, externalSessions: true, workspaces: false },
   wake: { waitingMinutes: 5, quietMinutes: 30, onFinish: true, onFailure: true, onMessage: true, holdMinutes: HOLD_MINUTES },
   summaries: { morning: "09:00", evening: "" },
@@ -169,6 +173,8 @@ const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,99}$/;
 export const isModelName = (model: string): boolean => MODEL_NAME.test(model.trim());
 const modelOf = (v: unknown): string | null => (typeof v === "string" && MODEL_NAME.test(v.trim()) ? v.trim() : null);
 const withoutModel = ({ model: _model, ...rest }: Doc): Doc => rest;
+/** `t` without its keys set to nothing: the rest keep their places. */
+const defined = (t: Doc): Doc => Object.fromEntries(Object.entries(t).filter(([, v]) => v !== undefined));
 const time = (v: unknown, d: string): string => (typeof v === "string" && (v === "" || TIME.test(v)) ? v : d);
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -207,6 +213,7 @@ export const oversightOf = (source: string): Oversight => {
     enabled: bool(o.enabled, d.enabled),
     group: typeof o.group === "string" && o.group.trim() ? o.group : d.group,
     level: LEVELS.includes(o.level as OversightLevel) ? (o.level as OversightLevel) : d.level,
+    runtime: typeof o.runtime === "string" && o.runtime.trim() === "conversation" ? "conversation" : d.runtime,
     track: {
       crew: bool(track.crew, d.track.crew),
       deskSessions: bool(track.desk_sessions, d.track.deskSessions),
@@ -259,16 +266,18 @@ export const oversightOf = (source: string): Oversight => {
 };
 
 /** The config with `o` as its `[oversight]`; anything else in the file, and
- *  any key of `[oversight]` Desk doesn't know, stays. No group leaves no
- *  `group` key: the hub keeps a group apart while any config names it. */
+ *  any key of `[oversight]` Desk doesn't know, stays where it was. No group
+ *  leaves no `group` key: the hub keeps a group apart while any config
+ *  names it; and the classic runtime no `runtime` line. */
 export const withOversight = (source: string, o: Oversight): string => {
   const doc = (source.trim() ? parse(source) : {}) as Doc;
-  const { group: _group, ...was } = table(doc.oversight);
-  doc.oversight = {
+  const was = table(doc.oversight);
+  doc.oversight = defined({
     ...was,
     enabled: o.enabled,
-    ...(o.group ? { group: o.group } : {}),
+    group: o.group || undefined,
     level: o.level,
+    runtime: o.runtime === "conversation" ? o.runtime : undefined,
     track: {
       ...table(was.track),
       crew: o.track.crew,
@@ -314,7 +323,7 @@ export const withOversight = (source: string, o: Oversight): string => {
       max_turns_per_hour: Math.min(MAX_WORK_TURNS_PER_HOUR, Math.max(1, Math.round(o.work.maxTurnsPerHour))),
       close_finished: o.work.closeFinished,
     },
-  };
+  });
   // Act fully's table: written once anything of it is set, kept as it is
   // otherwise (a budget never set stays absent).
   const { budget_usd_per_day: _budget, budget_cleared_at: _cleared, ...wasFull } = table(was.full);
