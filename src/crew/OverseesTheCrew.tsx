@@ -17,7 +17,8 @@ import { askMove } from "../groups/move";
 import { startable } from "../engines/engines";
 import { ModelSelect } from "../engines/ModelSelect";
 import type { BossRuntime, Engine, EngineInfo } from "../hub/types";
-import { conversing, readBossState } from "../rooms/bossState";
+import { bossOf } from "../hub/client";
+import { readBossState } from "../rooms/bossState";
 import {
   MAX_CHECKINS_PER_HOUR,
   MAX_WORK_TURNS_PER_HOUR,
@@ -182,7 +183,7 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
   // The sidebar group it sits in, whose boss it may have been.
   const sitsIn = groups.find((g) => g.items.includes(`agent:${agentKey(agent)}`))?.name ?? null;
   // A group's boss oversees only that group.
-  const bossOf = o?.group ? (groups.find((g) => g.id === o.group)?.name ?? null) : null;
+  const bossedGroup = o?.group ? (groups.find((g) => g.id === o.group)?.name ?? null) : null;
 
   /** Saves `change`: whether it was saved. */
   const update = (change: Change): Promise<boolean> => {
@@ -212,14 +213,15 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
     );
   };
 
-  /** Runs it as one conversation or as before. Turned on, its DM's state
-   *  is read again: a hub that still runs it classic doesn't have the
+  /** Runs it as one conversation or as before, and its DM shows which.
+   *  Turned on, a hub that says it still runs it classic doesn't have the
    *  conversation, so the line comes out again and that is said. */
   const runAs = async (runtime: BossRuntime) => {
     const hub = hubs.find((h) => h.id === agent.hubId);
     if (!(await update((x) => ({ ...x, runtime }))) || !hub) return;
-    const state = await readBossState(key, hub, agent.id);
-    if (runtime === "classic" || state === undefined || conversing(state)) return;
+    const runs = runtime === "conversation" ? await bossOf(hub, agent.id).runtime().catch(() => null) : null;
+    void readBossState(key, hub, agent.id);
+    if (runs !== "classic") return;
     if (await update((x) => ({ ...x, runtime: "classic" }))) setStatus({ state: "failed", problem: NO_CONVERSATION });
   };
 
@@ -312,9 +314,9 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
             {name} keeps track of every agent and session and tells you what needs you. Only one crew member oversees at a time.
           </span>
           {o && !o.enabled && other && <span className="oversee-sub">{other} oversees the crew now.</span>}
-          {o?.enabled && bossOf && (
+          {o?.enabled && bossedGroup && (
             <span className="oversee-sub">
-              Oversees only {bossOf}: its sessions and agents.{" "}
+              Oversees only {bossedGroup}: its sessions and agents.{" "}
               {movable && o.group && (
                 <button type="button" className="link" onClick={() => askMove({ kind: "boss", id: agent.id, name, from: o.group! })}>
                   Move {name} to another group…
@@ -812,8 +814,8 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
                 )}
                 {o?.group ? (
                   <p>
-                    {name} stops overseeing only {bossOf ?? "its group"}: everything no boss of its own oversees is {name}’s from now on,{" "}
-                    {bossOf ?? "that group"} included. What {name} learned in {bossOf ?? "that group"} stays there: it won’t recall it as the main
+                    {name} stops overseeing only {bossedGroup ?? "its group"}: everything no boss of its own oversees is {name}’s from now on,{" "}
+                    {bossedGroup ?? "that group"} included. What {name} learned in {bossedGroup ?? "that group"} stays there: it won’t recall it as the main
                     boss.
                   </p>
                 ) : (

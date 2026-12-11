@@ -136,7 +136,7 @@ export function Budgets() {
             {view.coordinatePast !== undefined && (
               <SwitchRow
                 label="Keep coordinating past my background limit"
-                sub="Past that limit, your bosses keep steering the sessions and watches already running, but start nothing new. Off, they pause there too."
+                sub="Past that limit, a boss that runs as one conversation keeps steering the sessions and watches already running, but starts nothing new. Off, it pauses there too."
                 on={view.coordinatePast ?? true}
                 onChange={(coordinatePast) => void run(hub!.setPlan({ coordinatePast }))}
               />

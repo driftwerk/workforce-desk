@@ -10,6 +10,7 @@ import type {
   BossPlanDetail,
   BossPlanEdit,
   BossPlanState,
+  BossRuntime,
   BossState,
   OnPlanDrop,
   RegroupedPlan,
@@ -438,17 +439,35 @@ export type SortRulesApi = ReturnType<typeof sortRulesOf>;
  *  no such boss there, an older hub, or one that won't say to this device. */
 const NO_BOSS: readonly number[] = [401, 403, 404, 405];
 
+/** Whether `e` is a hub that has no conversations to run a boss as: one
+ *  without the route, or without the store they are kept in. Its own "no
+ *  such boss here" isn't. */
+const noConversations = (e: unknown): boolean => e instanceof HubError && (e.status === 405 || (e.status === 404 && e.message !== "no_boss"));
+
 /** Your conversations with the boss `agent` on hub `hub`, which runs it. */
 export const bossOf = (hub: HubRef, agent: string) => {
   const path = `/api/desk/boss/${encodeURIComponent(agent)}`;
+  const read = () => hubCall<BossState>(hub, "GET", `${path}/state`);
   return {
     /** How it runs, and where each of its conversations with you stands;
      *  null where there's nothing to show. */
     state: (): Promise<BossState | null> =>
-      hubCall<BossState>(hub, "GET", `${path}/state`).catch((e: unknown) => {
+      read().catch((e: unknown) => {
         if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
         throw e;
       }),
+    /** How the hub runs it now: classic too on a hub that can't run one as
+     *  a conversation; null where the hub won't say (no boss of that name
+     *  there, or not to this device). */
+    runtime: (): Promise<BossRuntime | null> =>
+      read().then(
+        (s) => s.runtime,
+        (e: unknown) => {
+          if (noConversations(e)) return "classic";
+          if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
+          throw e;
+        },
+      ),
     /** Lifts your Stop, and a pause for failing turns, from each of them:
      *  why each it lifted was paused. */
     resume: async (): Promise<BossPauseWhy[]> =>

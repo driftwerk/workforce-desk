@@ -540,13 +540,11 @@ describe("Oversees the crew", () => {
   describe("running as one conversation", () => {
     const ACTING = `${START}\n[oversight]\nenabled = true\nlevel = "act"\n`;
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
-    /** The hub's boss state, as it runs the boss now. */
-    const serveRuntime = (runtime: () => "classic" | "conversation" | null) =>
-      servePictures((url) => {
-        if (!url.pathname.endsWith("/api/desk/boss/ledger/state")) return json({});
-        const now = runtime();
-        return now ? json({ agent: "ledger", runtime: now, conversations: [] }) : new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
-      });
+    const refused = (status: number, error: string) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
+    /** The hub's answer to its boss state: as it runs the boss now, or `answer`. */
+    const serveState = (answer: () => Response) => servePictures((url) => (url.pathname.endsWith("/api/desk/boss/ledger/state") ? answer() : json({})));
+    const serveRuntime = (runtime: () => "classic" | "conversation") => serveState(() => json({ agent: "ledger", runtime: runtime(), conversations: [] }));
+    const NOT_YET = "This hub can’t run a boss as one conversation yet, so it keeps checking in as before. Update Desk to turn it on.";
     const one = () => screen.getByRole("checkbox", { name: /Run as one conversation/ }) as HTMLInputElement;
     afterEach(() => {
       vi.unstubAllGlobals();
@@ -572,30 +570,40 @@ describe("Oversees the crew", () => {
       await waitFor(() => expect("runtime" in oversight()!).toBe(false));
       expect(oversight()).toMatchObject({ enabled: true, level: "act" });
       expect(one().checked).toBe(false);
-      expect(fetch.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith("/state"))).toHaveLength(2);
+      expect(fetch.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith("/state"))).toHaveLength(3);
     });
 
-    it("takes the line out again and says so on a hub that still runs it as before", async () => {
+    it.each([
+      ["has no such route", () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } })],
+      ["answers the route's method not allowed", () => new Response("", { status: 405 })],
+      ["keeps no conversations", () => refused(404, "no_conversations")],
+      ["still runs it classic", () => json({ agent: "ledger", runtime: "classic", conversations: [] })],
+    ])("takes the line out again and says so on a hub that %s", async (_, answer) => {
       const hub = fakeHub();
-      serveRuntime(() => null);
+      serveState(answer);
       show(hub, ACTING);
       await act(async () => fireEvent.click(one()));
-      expect(
-        await screen.findByText("This hub can’t run a boss as one conversation yet, so it keeps checking in as before. Update Desk to turn it on."),
-      ).toBeTruthy();
+      expect(await screen.findByText(NOT_YET)).toBeTruthy();
       expect("runtime" in oversight()!).toBe(false);
       expect(hub.saveAgentConfig).toHaveBeenCalledTimes(2);
       expect(one().checked).toBe(false);
     });
 
-    it("leaves it on when the hub's state can't be read just now", async () => {
-      servePictures(() => new Response(JSON.stringify({ error: "unavailable" }), { status: 503, headers: { "content-type": "application/json" } }));
+    it.each([
+      ["can't be read just now", () => refused(503, "unavailable")],
+      ["isn't said to this device", () => refused(401, "unauthorized")],
+      ["doesn't know the boss yet", () => refused(404, "no_boss")],
+    ])("leaves it on when the hub's state %s", async (_, answer) => {
+      serveState(answer);
       vi.spyOn(console, "warn").mockImplementation(() => {});
-      show(fakeHub(), ACTING);
+      const hub = fakeHub();
+      show(hub, ACTING);
       await act(async () => fireEvent.click(one()));
       await waitFor(() => expect(oversight()?.runtime).toBe("conversation"));
       expect(one().checked).toBe(true);
       expect(screen.getByRole("status").textContent).toBe("Saved.");
+      expect(screen.queryByText(NOT_YET)).toBeNull();
+      expect(hub.saveAgentConfig).toHaveBeenCalledTimes(1);
     });
 
     it("shows the hub's own refusal and stays as it was", async () => {

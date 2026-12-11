@@ -143,14 +143,6 @@ describe("a boss's update, laid out", () => {
     expect(screen.queryByRole("button", { name: "Yes" })).toBeNull();
   });
 
-  it("says what the hub says came of a go-on answer, past its plain acknowledgement", async () => {
-    answer = (path) => (path.endsWith("/answer") ? ok({ done: "It stays paused: your plan is spent until Fri 14:00." }) : ok({}));
-    show(said("…", { update: { waiting: [{ itemId: "go1", text: "Your weekly Claude plan is at 95% (your limit).", options: ["Go on"] }] } }, "update"));
-    fireEvent.click(screen.getByRole("button", { name: "Go on" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("You answered: Go on. It stays paused: your plan is spent until Fri 14:00."));
-    expect(asked).toContainEqual({ method: "POST", path: "/api/desk/items/go1/answer", body: { answer: "Go on" } });
-  });
-
   it("answers what waits through the hub, which settles it", async () => {
     show(said("…", UPDATE, "update"));
     fireEvent.click(screen.getByRole("button", { name: "Only new ones" }));
@@ -345,6 +337,20 @@ describe("what I did", () => {
 });
 
 describe("a needs-you message", () => {
+  it("offers a plan limit's go on in one click, and says what the hub says came of it", async () => {
+    answer = (path) => (path.endsWith("/answer") ? ok({ done: "It stays paused: your plan is spent until Fri 14:00." }) : ok({}));
+    show(
+      said(
+        "**Needs you.** Your weekly Claude plan is at 95% (your limit). I'm still coordinating what's running (3 sessions, 2 watches) but won't start new work. Raise the limit or say \"go on\" to continue; the plan resets Fri 14:00.",
+        { item: { itemId: "go1", options: ["Go on"] } },
+        "question",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go on" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("You answered: Go on. It stays paused: your plan is spent until Fri 14:00."));
+    expect(asked).toContainEqual({ method: "POST", path: "/api/desk/items/go1/answer", body: { answer: "Go on" } });
+  });
+
   it("is set apart as the update's is, its notes faint", () => {
     const { container } = show(
       said(
