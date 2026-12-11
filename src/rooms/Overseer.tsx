@@ -195,17 +195,20 @@ const QUOTED = /\s*[:—–-]?\s*[“"]([^”"]{60,})[”"]\s*\.?/;
  *  folded away. */
 const NOTHING = /^(let (it|them|this|that|(the )?[\w.-]+( [\w.-]+)?) wait|left (it|them|\S+) alone|sent nothing|did nothing|held off)\.?$/i;
 
-/** A decision's parts: what it did, why, the message it sent, and whether
- *  it chose to do nothing. The hub's own fields when it gives them; read
- *  out of its line when it doesn't. */
-export function decisionParts(line: DecisionLine): { action: string; why: string; message: string | null; leftAlone: boolean } {
+/** A decision's parts: what it did (or, refused, what it didn't), why, the
+ *  message it sent, whether it chose to do nothing, and whether Desk
+ *  refused it. The hub's own fields when it gives them; read out of its
+ *  line when it doesn't. A refusal's short line is only "Didn't do it.",
+ *  so its line, which says what, is shown. */
+export function decisionParts(line: DecisionLine): { action: string; why: string; message: string | null; leftAlone: boolean; refused: boolean } {
   const text = line.text.trim();
+  const refused = line.kind === "refused";
   const quoted = line.message === undefined ? text.match(QUOTED) : null;
   const message = line.message ?? (quoted ? quoted[1]!.trim() : null);
   const stripped = quoted ? text.replace(QUOTED, " ").replace(/\s+/g, " ").trim() : text;
-  const action = (line.action ?? "").trim() || stripped || text;
+  const action = (refused ? "" : (line.action ?? "").trim()) || stripped || text;
   const leftAlone = line.kind ? line.kind === "left_alone" : NOTHING.test(action);
-  return { action: sentence(action), why: sentence(line.why ?? ""), message, leftAlone };
+  return { action: sentence(action), why: sentence(line.why ?? ""), message, leftAlone, refused };
 }
 
 const clock = (iso?: string | null): string => {
@@ -664,7 +667,7 @@ function WhatIDid({ decisions, labelled = true }: { decisions: readonly Decision
   );
 }
 
-function DecisionRow({ line, action, why, message, timed }: { line: DecisionLine; action: string; why: string; message: string | null; timed: boolean }) {
+function DecisionRow({ line, action, why, message, refused, timed }: { line: DecisionLine; action: string; why: string; message: string | null; refused: boolean; timed: boolean }) {
   const connected = useDesk((s) => !!s.hub);
   const { undone, isUndone, fixed, busy, problem, undo } = useUndo(line.id, !!line.undone);
   const [shown, setShown] = useState(false);
@@ -674,7 +677,7 @@ function DecisionRow({ line, action, why, message, timed }: { line: DecisionLine
     <li className="dec-row">
       {timed && <span className="dec-time">{clock(line.at)}</span>}
       <span className="dec-text">
-        <span className={`dec-action${isUndone ? " dec-undone" : ""}`}>{action}</span>
+        <span className={`dec-action${isUndone ? " dec-undone" : ""}${refused ? " state-blocked" : ""}`}>{action}</span>
         {why && <span className="muted"> {why}</span>}
         {isUndone && (
           <span className="faint small" role="status">

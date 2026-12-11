@@ -63,6 +63,7 @@ export const fromHub = (m: HubMessage): ChatMessage => {
     ...(m.mark?.answered_deleted ? { answeredDeleted: true } : {}),
     ...(m.mark?.starts_thread && m.from === "user" ? { startsThread: true } : {}),
     ...(m.mark?.steps?.length ? { steps: m.mark.steps } : {}),
+    ...(m.mark?.note && m.from !== "user" ? { note: true } : {}),
     ...(m.desk && m.from !== "user" ? { desk: m.desk } : {}),
     ...(author ? { author } : {}),
     ...(m.mark?.delivery ? { delivery: m.mark.delivery } : {}),
