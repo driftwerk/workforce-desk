@@ -225,6 +225,7 @@ describe("a boss's DM as its conversation", () => {
     const { container } = show([msg("w1", { content: "Ticket 3 finished.\nChecking its PR next.", note: true })]);
     await screen.findByRole("status", { name: "Where Allan is" });
     const note = container.querySelector("article.msg-working-note")!;
+    expect(note.querySelector("details.msg-note-fold > summary.msg-text")).toBeTruthy();
     expect(note.textContent).toContain("working note");
     const fold = note.querySelector("details.msg-note-fold") as HTMLDetailsElement;
     expect(fold.querySelector("summary")?.textContent).toBe("Ticket 3 finished.");
@@ -371,12 +372,14 @@ describe("telling you of what it posts", () => {
     });
   });
 
-  it("keeps a classic boss's update quiet, and asks nothing of a hub for one with its update", async () => {
+  it("keeps a classic boss's update quiet, and asks nothing of a hub for one with its update or one not kept", async () => {
     serve(() => json({ runtime: "classic", conversations: [] }));
     expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup" }, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
     useBossStates.setState({}, true);
     const fetch = serve(() => json(conversation(standing())));
     expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup", desk: { update: { headline: "Roundup" } } }, "Allan")).toMatchObject({ quiet: true });
+    expect(reads(fetch)).toBe(0);
+    expect(await dmNotice(HUB, delivered("update"), undefined, "Allan")).toMatchObject({ quiet: true });
     expect(reads(fetch)).toBe(0);
   });
 });

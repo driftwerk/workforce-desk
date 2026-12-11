@@ -56,13 +56,13 @@ export function BossBanner({ chatKey, hub, agent, name, standing }: { chatKey: s
   );
 }
 
-/** `summary`, opening to `text` in markdown (in `body`), which is rendered
- *  only once it is open. */
-function Fold({ className, body, summary, text }: { className: string; body: string; summary: (open: boolean) => ReactNode; text: string }) {
+/** `summary` (in `head`), opening to `text` in markdown (in `body`),
+ *  which is rendered only once it is open. */
+function Fold({ className, head, body, summary, text }: { className: string; head?: string; body: string; summary: (open: boolean) => ReactNode; text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <details className={className} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{summary(open)}</summary>
+      <summary className={head}>{summary(open)}</summary>
       {open && (
         <div className={`${body} rich`}>
           <ImageBudget>
@@ -95,7 +95,7 @@ export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMes
 export function WorkingNote({ text, host }: { text: string; host: RichHost }) {
   return (
     <RichHostProvider host={host}>
-      <Fold className="msg-note-fold" body="msg-text" summary={(open) => <span className="msg-text">{open ? "Show less" : firstLine(text)}</span>} text={text} />
+      <Fold className="msg-note-fold" head="msg-text" body="msg-text" summary={(open) => (open ? "Show less" : firstLine(text))} text={text} />
     </RichHostProvider>
   );
 }

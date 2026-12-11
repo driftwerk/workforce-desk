@@ -68,7 +68,7 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
  *  and kept there as `said`: a conversing boss's own post to you is a
  *  message, as any is. */
 export async function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Promise<Notice> {
-  const post = toldYou(d.kind, said?.desk) && conversing(await readBossState(`${hub.id}/${d.agentId}`, hub, d.agentId));
+  const post = !!said && toldYou(d.kind, said.desk) && conversing(await readBossState(`${hub.id}/${d.agentId}`, hub, d.agentId));
   return {
     place: { kind: "dm", hub: hub.id, agent: d.agentId },
     urgency: d.kind === "notice" ? "new" : "forYou",
