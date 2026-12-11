@@ -1,5 +1,5 @@
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
-import { memo, useState } from "react";
+import { memo, useState, type ReactNode } from "react";
 import type { ChatMessage } from "../chat/types";
 import { clock } from "../floor/time";
 import { bossOf } from "../hub/client";
@@ -9,10 +9,6 @@ import { ImageBudget } from "../shell/RemoteImage";
 import { plainError } from "../ui/plainError";
 import { firstLine } from "../unread/notices";
 import { readBossState, resumable } from "./bossState";
-
-// What a boss's DM shows when the DM is its one conversation: a banner with
-// where that conversation stands, the hub's own notices in it as compact
-// rows, as the Activity rail has them, and the boss's working notes muted.
 
 /** Under the DM's header: working or what it waits on, in a quiet line; or
  *  paused, why and what ends it, with Resume where Resume lifts it. */
@@ -60,6 +56,24 @@ export function BossBanner({ chatKey, hub, agent, name, standing }: { chatKey: s
   );
 }
 
+/** `summary`, opening to `text` in markdown (in `body`), which is rendered
+ *  only once it is open. */
+function Fold({ className, body, summary, text }: { className: string; body: string; summary: (open: boolean) => ReactNode; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className={className} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{summary(open)}</summary>
+      {open && (
+        <div className={`${body} rich`}>
+          <ImageBudget>
+            <RichMarkdown text={text} />
+          </ImageBudget>
+        </div>
+      )}
+    </details>
+  );
+}
+
 /** A notice the hub posted in the conversation: one compact row, opening
  *  to the rest of what it says. */
 export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMessage }) {
@@ -71,14 +85,7 @@ export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMes
         {clock(message.at)}
       </time>
       <span className="ev-dot ev-manager" aria-hidden="true" />
-      {more ? (
-        <details className="ev-text">
-          <summary>{head}</summary>
-          <span className="ev-reason dm-notice-more">{more}</span>
-        </details>
-      ) : (
-        <span className="ev-text">{head}</span>
-      )}
+      {more ? <Fold className="ev-text" body="dm-notice-more" summary={() => head} text={more} /> : <span className="ev-text">{head}</span>}
     </div>
   );
 });
@@ -86,19 +93,9 @@ export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMes
 /** A boss's working note, said between what it tells you: one muted line,
  *  opening to all of it. */
 export function WorkingNote({ text, host }: { text: string; host: RichHost }) {
-  const [open, setOpen] = useState(false);
   return (
-    <details className="msg-note-fold" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="msg-text">{open ? "Show less" : firstLine(text)}</summary>
-      {open && (
-        <RichHostProvider host={host}>
-          <div className="msg-text rich">
-            <ImageBudget>
-              <RichMarkdown text={text} />
-            </ImageBudget>
-          </div>
-        </RichHostProvider>
-      )}
-    </details>
+    <RichHostProvider host={host}>
+      <Fold className="msg-note-fold" body="msg-text" summary={(open) => <span className="msg-text">{open ? "Show less" : firstLine(text)}</span>} text={text} />
+    </RichHostProvider>
   );
 }

@@ -3902,11 +3902,11 @@ samp,
 /* Where the conversation stands, under the DM's header: a quiet line while
    it works or waits, the breaker's banner while it is paused. */
 .boss-banner {
-  margin: 0 28px 8px;
   display: flex;
   align-items: center;
   gap: 8px;
 }
+.boss-banner,
 .breaker-banner.boss-banner {
   margin: 0 28px 8px;
 }
@@ -3922,7 +3922,7 @@ samp,
   cursor: pointer;
 }
 .dm-notice-more {
-  white-space: pre-wrap;
+  margin-top: 4px;
 }
 /* The boss's working note: muted, one line until it is opened. */
 .msg-working-note .msg-text {

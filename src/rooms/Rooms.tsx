@@ -3,7 +3,8 @@ import { CopiedHint } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
 import { BossBanner, NoticeRow } from "./BossConversation";
-import { conversing, shownStanding, useBossState } from "./bossState";
+import { overseerShown } from "./Overseer";
+import { conversing, shownStanding, toldYou, useBossState } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
@@ -540,7 +541,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         </div>
       ) : (
         <>
-          {standing && hub && <BossBanner chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
+          {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">
@@ -820,13 +821,15 @@ export const DmMessage = memo(function DmMessage({
   /** It answered a message you deleted since. */
   orphan?: boolean;
   /** The DM is a boss's one conversation: the hub's notices in it are
-   *  compact rows. */
+   *  compact rows, and the boss's posts to you plain messages. */
   conversation?: boolean;
 }) {
   const relayed = useMemo(() => relayedOf(message, sentOn), [message, sentOn]);
   const chips = useMemo(() => (orphan ? <span className="faint small msg-note msg-orphan">Answered a deleted message</span> : undefined), [orphan]);
-  if (conversation && message.delivery === "notice") return <NoticeRow message={message} />;
-  return <Message message={message} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
+  const post = conversation && toldYou(message.delivery, message.desk);
+  const said = useMemo(() => (post ? { ...message, delivery: undefined } : message), [post, message]);
+  if (conversation && message.delivery === "notice" && !overseerShown(message.desk)) return <NoticeRow message={message} />;
+  return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });
 
 /** Whether `m`, at `i`, sets an exercise you've answered: one you wrote after

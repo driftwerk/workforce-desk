@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation } from "../chat/conversation";
@@ -7,9 +7,11 @@ import { FEATURES, type ChatMessage, type HubAccount } from "../chat/types";
 import { bossOf } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { BossStanding, BossState } from "../hub/types";
+import { dmNotice } from "../hubs/follow";
+import type { Delivered } from "../hubs/link";
 import { servePictures } from "../pictures/testing";
 import { useReads } from "../unread/reads";
-import { resumable, shownStanding, useBossStates } from "./bossState";
+import { BOSS_STATE_EVERY_MS, readBossState, resumable, shownStanding, useBossState, useBossStates } from "./bossState";
 import { Rooms } from "./Rooms";
 
 vi.mock("@workforce/rich", () => ({
@@ -54,6 +56,8 @@ const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
 /** The hub's answers: its banner's state, its resume, and `{}` for the rest. */
 const serve = (state: () => Response, resumed: () => Response = () => json({ resumed: [] })) =>
   servePictures((url) => (url.pathname.endsWith("/state") ? state() : url.pathname.endsWith("/resume") ? resumed() : json({})));
+
+const reads = (fetch: ReturnType<typeof servePictures>) => fetch.mock.calls.filter((call: unknown[]) => String(call[0]).endsWith("/api/desk/boss/allan/state")).length;
 
 const posts = (fetch: ReturnType<typeof servePictures>) =>
   fetch.mock.calls.filter((call: unknown[]) => (call[1] as RequestInit | undefined)?.method === "POST").map((call: unknown[]) => new URL(String(call[0])).pathname);
@@ -144,6 +148,18 @@ describe("a boss's DM as its conversation", () => {
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   });
 
+  it("says why Resume failed, until the conversation is paused anew", async () => {
+    serve(
+      () => json(conversation(paused("stop", "Paused: you stopped me."))),
+      () => json({ error: "unavailable" }, 503),
+    );
+    show([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+    act(() => useBossStates.setState({ "dw/allan": conversation(standing({ doing: "paused", paused: { why: "stop", at: "2026-12-11T15:00:00Z", until: null }, said: "Paused: you stopped me." })) }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("offers no Resume for a pause that lifts by itself, or when you write to it", async () => {
     serve(() => json(conversation(paused("runaway", 'Paused: I ran far more turns than usual. Say "go on" to let me continue.'))));
     show([]);
@@ -172,8 +188,36 @@ describe("a boss's DM as its conversation", () => {
       "I'm failing to run: the plan is spent",
       "Your weekly Claude plan is at 95%.",
     ]);
-    expect(rows[1]!.querySelector(".dm-notice-more")?.textContent).toBe("Raise the limit or say 'go on'.");
+    expect(rows[1]!.querySelector(".dm-notice-more")).toBeNull();
+    const fold = rows[1]!.querySelector("details") as HTMLDetailsElement;
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    expect(rows[1]!.querySelector(".dm-notice-more.rich")?.textContent).toBe("Raise the limit or say 'go on'.");
     expect(container.querySelector("article.msg")).toBeNull();
+  });
+
+  it("keeps a notice that carries a decision, with its Undo, as the boss's post", async () => {
+    serve(() => json(conversation(standing())));
+    const decision = { id: "d1", text: "told web to rebase", action: "Told web to rebase.", why: "Its branch was behind.", message: null, kind: "acted" as const, undo: "undo" as const };
+    const { container } = show([msg("n1", { content: "Told web to rebase.", delivery: "notice", desk: { decisions: [decision] } })]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    expect(container.querySelector(".dm-notice")).toBeNull();
+    expect(container.querySelector("article.msg .dec-action")?.textContent).toBe("Told web to rebase.");
+    expect(screen.getByRole("button", { name: /^Undo/ })).toBeTruthy();
+  });
+
+  it("shows the boss's post to you as a plain message, and a classic update as an update", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([msg("p1", { content: "The export is merged.", delivery: "update" })]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    expect(container.querySelector("article.msg")?.textContent).toContain("The export is merged.");
+    expect(container.querySelector(".msg-kind")).toBeNull();
+    cleanup();
+    useBossStates.setState({}, true);
+    serve(() => json({ runtime: "classic", conversations: [] }));
+    const classic = show([msg("p1", { content: "The export is merged.", delivery: "update" })]);
+    await waitFor(() => expect(useBossStates.getState()["dw/allan"]?.runtime).toBe("classic"));
+    expect(classic.container.querySelector(".msg-kind")?.textContent?.trim()).toBe("update");
   });
 
   it("shows its working notes muted, one line until opened", async () => {
@@ -228,5 +272,111 @@ describe("a boss's DM as its conversation", () => {
       expect(container.querySelector(".boss-banner")).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe("keeping it read", () => {
+  const hook = (shown = true) => renderHook(({ shown, again }) => useBossState("dw/allan", HUB, "allan", shown, again), { initialProps: { shown, again: 0 } });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  });
+
+  it("reads it on opening, as it changes, and every so often while it shows, and stops when it goes", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json(conversation(standing())));
+    const { rerender, unmount } = hook();
+    await act(async () => {});
+    expect(reads(fetch)).toBe(1);
+    rerender({ shown: true, again: 1 });
+    await act(async () => {});
+    expect(reads(fetch)).toBe(2);
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(3);
+    unmount();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 3));
+    expect(reads(fetch)).toBe(3);
+  });
+
+  it("reads nothing more while the DM is out of sight or Desk is hidden, and reads it as Desk comes back", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json(conversation(standing())));
+    const { rerender } = hook();
+    await act(async () => {});
+    rerender({ shown: false, again: 0 });
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(reads(fetch)).toBe(1);
+    rerender({ shown: true, again: 0 });
+    await act(async () => {});
+    expect(reads(fetch)).toBe(2);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(reads(fetch)).toBe(2);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(reads(fetch)).toBe(3);
+  });
+
+  it("keeps one timer however many views show it", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json(conversation(standing())));
+    const one = hook();
+    const two = hook();
+    await act(async () => {});
+    expect(reads(fetch)).toBe(2);
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(3);
+    one.unmount();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(4);
+    two.unmount();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(4);
+  });
+
+  it("reads a classic boss once, and never again on a timer", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json({ runtime: "classic", conversations: [] }));
+    const { rerender } = hook();
+    await act(async () => {});
+    rerender({ shown: true, again: 1 });
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(reads(fetch)).toBe(1);
+  });
+
+  it("keeps the latest read when an earlier one answers after it", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    servePictures(() => json({})).mockImplementation(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    const first = readBossState("dw/allan", HUB, "allan");
+    const second = readBossState("dw/allan", HUB, "allan");
+    answers[1]!(json(conversation(standing({ said: "Waiting on 1 watch." }))));
+    await second;
+    answers[0]!(json(conversation(paused("stop", "Paused: you stopped me."))));
+    await first;
+    expect(shownStanding(useBossStates.getState()["dw/allan"])?.said).toBe("Waiting on 1 watch.");
+  });
+});
+
+describe("telling you of what it posts", () => {
+  const delivered = (kind: Delivered["kind"]): Delivered => ({ agentId: "allan", channel: "desk", sessionId: "s", messageId: "p1", kind, place: { kind: "dm" }, spoken: false });
+
+  it("tells you of a conversing boss's post as a message, never a quiet update", async () => {
+    serve(() => json(conversation(standing())));
+    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "The export is merged." }, "Allan")).toMatchObject({
+      quiet: false,
+      urgency: "forYou",
+      title: "Allan · Message",
+      body: "The export is merged.",
+    });
+  });
+
+  it("keeps a classic boss's update quiet, and asks nothing of a hub for one with its update", async () => {
+    serve(() => json({ runtime: "classic", conversations: [] }));
+    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup" }, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
+    useBossStates.setState({}, true);
+    const fetch = serve(() => json(conversation(standing())));
+    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup", desk: { update: { headline: "Roundup" } } }, "Allan")).toMatchObject({ quiet: true });
+    expect(reads(fetch)).toBe(0);
   });
 });
