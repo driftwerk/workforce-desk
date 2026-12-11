@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation } from "../chat/conversation";
 import { useChat, type History } from "../chat/store";
-import type { ChatMessage, HubAccount } from "../chat/types";
+import { FEATURES, type ChatMessage, type HubAccount } from "../chat/types";
 import { bossOf } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { BossStanding, BossState } from "../hub/types";
@@ -58,12 +58,12 @@ const serve = (state: () => Response, resumed: () => Response = () => json({ res
 const posts = (fetch: ReturnType<typeof servePictures>) =>
   fetch.mock.calls.filter((call: unknown[]) => (call[1] as RequestInit | undefined)?.method === "POST").map((call: unknown[]) => new URL(String(call[0])).pathname);
 
-const show = (messages: ChatMessage[]) => {
+const show = (messages: ChatMessage[], live: ChatMessage[] = []) => {
   useChat.setState({
     hubs: [HUB],
     roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
     activeAgent: "dw/allan",
-    conversations: { "dw/allan": { ...emptyConversation(), connected: true, messages: [] } },
+    conversations: { "dw/allan": { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.clientIds]), messages: live } },
     histories: { "dw/allan": { state: "ready", messages, more: false, earlier: "idle", loadedAt: "2026-12-11T14:10:00Z" } satisfies History },
   });
   return render(<Rooms />);
@@ -189,6 +189,18 @@ describe("a boss's DM as its conversation", () => {
     fireEvent(fold, new Event("toggle"));
     expect(fold.querySelector("summary")?.textContent).toBe("Show less");
     expect(fold.querySelector(".rich")?.textContent).toBe("Ticket 3 finished.\nChecking its PR next.");
+  });
+
+  it("shows a working note once, muted, when the hub keeps what streamed live", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show(
+      [msg("w1", { content: "Looking at the export.", note: true, at: "2026-12-11T14:01:00Z" })],
+      [msg("m-live", { content: "Looking at the export.", at: "2026-12-11T14:01:00Z" })],
+    );
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const said = [...container.querySelectorAll("article.msg")];
+    expect(said).toHaveLength(1);
+    expect(said[0]!.className).toContain("msg-working-note");
   });
 
   it("leaves its working notes out of what's new", async () => {
