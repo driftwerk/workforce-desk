@@ -665,6 +665,63 @@
   display: flex;
   justify-content: flex-end;
 }
+.overseer-work .boss-banner {
+  margin: 0;
+}
+
+/* ── A conversing boss's work list and watches ──────────────────────────── */
+
+.boss-work {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.boss-work .ov-label {
+  margin-bottom: 6px;
+}
+.boss-work-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.boss-work-items .boss-work-items {
+  margin-top: 6px;
+  padding-left: 18px;
+  border-left: 1px solid var(--border);
+}
+.boss-work-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.boss-work-line > .dot {
+  align-self: center;
+  flex: none;
+}
+.boss-work-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.boss-work-closed .boss-work-title {
+  color: var(--muted);
+}
+.boss-work-detail {
+  margin: 2px 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.boss-holding {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ── First-run setup, said by Desk's agent ──────────────────────────────── */
 

@@ -10,6 +10,7 @@ import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { Manager } from "../hub/types";
 import { useOverview } from "../overview/store";
 import { deskState } from "../restore/boot";
+import { useBossStates } from "./bossState";
 import { Rooms } from "./Rooms";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -115,6 +116,18 @@ describe("the boss's Updates card, hidden or shown", () => {
     deskState.set(UPDATES_CARD_KEY, { shown: { "local/desk": "yes" } });
     render(<Rooms />);
     expect(card()).toBeNull();
+  });
+
+  it("isn't offered, or shown, for a boss that runs as one conversation: it tells you in its DM", () => {
+    deskState.set(UPDATES_CARD_KEY, { shown: { "local/desk": true } });
+    useBossStates.setState({ "local/desk": { runtime: "conversation", conversations: [] } });
+    try {
+      render(<Rooms />);
+      expect(card()).toBeNull();
+      expect(headButton()).toBeNull();
+    } finally {
+      useBossStates.setState({}, true);
+    }
   });
 
   it("isn't offered to an agent that oversees nothing", () => {

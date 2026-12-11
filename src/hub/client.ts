@@ -11,6 +11,7 @@ import type {
   BossPlanEdit,
   BossPlanState,
   BossState,
+  BossWork,
   OnPlanDrop,
   RegroupedPlan,
   ActivityFilter,
@@ -446,14 +447,18 @@ export type CantConverse = "older" | "unopened";
 export const bossOf = (hub: HubRef, agent: string) => {
   const path = `/api/desk/boss/${encodeURIComponent(agent)}`;
   const read = () => hubCall<BossState>(hub, "GET", `${path}/state`);
+  const orNone = <T>(asked: Promise<T>): Promise<T | null> =>
+    asked.catch((e: unknown) => {
+      if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
+      throw e;
+    });
   return {
     /** How it runs, and where each of its conversations with you stands;
      *  null where there's nothing to show. */
-    state: (): Promise<BossState | null> =>
-      read().catch((e: unknown) => {
-        if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
-        throw e;
-      }),
+    state: (): Promise<BossState | null> => orNone(read()),
+    /** Its work list and watches in each of its conversations with you;
+     *  null where there's nothing to show. */
+    work: (): Promise<BossWork | null> => orNone(hubCall<BossWork>(hub, "GET", `${path}/work`)),
     /** Why the hub can't run it as one conversation; null when it can, or
      *  won't say just now. */
     cantConverse: (): Promise<CantConverse | null> =>

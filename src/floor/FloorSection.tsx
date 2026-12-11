@@ -34,6 +34,7 @@ import { AgentMark } from "../ui/Mark";
 import type { Target } from "../shell/navigate";
 import type { FloorNeed, FloorWork } from "./merge";
 import { sessionKeyOfItem } from "./needs";
+import { BossWorkLists, Holding, useLocalBossWork } from "./BossWork";
 import { NeedRow } from "./NeedRow";
 import { FloorRow, useStaleNote, useWhoName } from "./Row";
 import { useFloor, useMerged } from "./store";
@@ -257,6 +258,7 @@ function WorkTile({ work, now, chip }: { work: FloorWork; now: number; chip: { i
           </span>
         )}
         {key && <SessionTicketChip session={key} />}
+        {work.who.kind === "session" && <Holding session={work.who.id} />}
         {chip && (
           <span className="chip chip-group" title={`In ${chip.name}`}>
             <GroupDot id={chip.id} />
@@ -347,6 +349,7 @@ export function DeskTile({ item, chip }: { item: DeskItem; chip: { id: string; n
       <div className="fsec-tile-foot">
         {item.engine && item.who.kind === "session" && <span className="chip">{ENGINE_TITLE[item.engine]}</span>}
         {item.who.kind === "session" && <SessionTicketChip session={item.who.id} />}
+        {item.who.kind === "session" && <Holding session={item.who.id} />}
         {chip && (
           <span className="chip chip-group" title={`In ${chip.name}`}>
             <GroupDot id={chip.id} />
@@ -397,8 +400,9 @@ const FoldIcon = () => (
   </svg>
 );
 
-/** A section: its header, then its needs (in view folded too), its plans,
- *  what's working and what's done today. */
+/** A section: its header, then its needs (in view folded too), its plans
+ *  or its conversing boss's work list, what's working and what's done
+ *  today. */
 export function FloorSection({ section, now }: { section: Section; now: number }) {
   const H = useSubHeading();
   const folded = useFolded((s) => !!s.folded[section.id]);
@@ -413,6 +417,10 @@ export function FloorSection({ section, now }: { section: Section; now: number }
   const boss = section.boss;
   const bossKey = boss ? localKey(boss.agent) : null;
   const ids = useFloorIds();
+  // A boss that runs as one conversation keeps a work list, not plans: the
+  // overseer's is on its own card, a group's boss's here.
+  const work = useLocalBossWork(boss?.agent);
+  const plans = work.conversing ? [] : section.plans;
   return (
     <section
       id={ids + sectionDomId(section.id)}
@@ -449,11 +457,12 @@ export function FloorSection({ section, now }: { section: Section; now: number }
         {section.needs.length > 0 && <Needs needs={section.needs} now={now} title={title} chipOf={chipOf} />}
         {!folded && (
           <>
-            {section.plans.length > 0 && (
+            {work.conversing && work.agent && section.kind !== "main" && <BossWorkLists work={work.work} boss={work.agent} now={now} />}
+            {plans.length > 0 && (
               <div>
-                <h3 className="ov-label">{section.plans.length === 1 ? "Plan" : `Plans · ${section.plans.length}`}</h3>
+                <h3 className="ov-label">{plans.length === 1 ? "Plan" : `Plans · ${plans.length}`}</h3>
                 <div className="fsec-plans">
-                  {section.plans.map((p) => (
+                  {plans.map((p) => (
                     <PlanProgressCard key={p.id} plan={p} />
                   ))}
                 </div>
@@ -475,7 +484,7 @@ export function FloorSection({ section, now }: { section: Section; now: number }
               </div>
             )}
             <DoneToday done={section.done} desk={section.desk.filter((d) => d.look === "done")} />
-            {section.needs.length + section.plans.length + workingIn(section) + doneIn(section) === 0 && (
+            {section.needs.length + plans.length + workingIn(section) + doneIn(section) === 0 && !(work.conversing && section.kind !== "main") && (
               <p className="faint small">Nothing here needs you, and nothing is running.</p>
             )}
           </>
