@@ -2,6 +2,9 @@ import { useCopyOnSelect } from "../ui/copyOnSelect";
 import { CopiedHint } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
+import { BossBanner, NoticeRow } from "./BossConversation";
+import { overseerShown } from "./Overseer";
+import { conversing, shownStanding, toldYou, useBossState } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
@@ -241,6 +244,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   useOnScreen(agent ? { kind: "dm", hub: agent.hubId, agent: agent.id } : null, scroller, newest, {
     enabled: tab === "chat" && !outOfSight,
   });
+  // Where a boss's conversation stands, read again as its turns and
+  // messages come and go.
+  const bossState = useBossState(activeAgent, hub, agent?.id, tab === "chat" && !outOfSight, `${isRunning(convo)}:${history?.messages.length}`);
+  const conversation = conversing(bossState);
+  const standing = shownStanding(bossState);
   const known = roster.some((a) => agentKey(a) === inPane);
   useEffect(() => {
     if (inPane && known) watchDm(inPane);
@@ -437,7 +445,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   };
   if (newLine.current === undefined && read && readAtOpen.current !== undefined) {
     const r = readAtOpen.current;
-    newLine.current = r ? (shown.find((m) => m.role === "assistant" && ms(m.at) > ms(r.at))?.id ?? null) : null;
+    newLine.current = r ? (shown.find((m) => m.role === "assistant" && !m.note && ms(m.at) > ms(r.at))?.id ?? null) : null;
   }
   // Only while following the newest: held with the end in sight, what
   // arrives next may land out of sight before the pill is measured.
@@ -448,8 +456,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     seenThen.current = new Set(shown.flatMap((m) => [m.id, saidKey(m)]));
   }
   // Only what the agent said counts: not what you sent, nor your queue
-  // going as a message.
-  const arrived = stay.away ? shown.filter((m) => m.role === "assistant" && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
+  // going as a message, nor a boss's working notes.
+  const arrived = stay.away ? shown.filter((m) => m.role === "assistant" && !m.note && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
 
   const chat = tab !== "settings" && !((tab === "files" || tab === "access" || tab === "connectors") && local);
   return (
@@ -533,6 +541,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         </div>
       ) : (
         <>
+          {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">
@@ -616,6 +625,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         onSubmitForm={submitForm}
                         onRetry={retry}
                         onRemove={discard}
+                        conversation={conversation}
                         orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                         answered={exerciseAnswered(m, i, lastYours)}
                         {...turnOf(shown, m, i)}
@@ -803,16 +813,23 @@ export const DmMessage = memo(function DmMessage({
   message,
   sentOn,
   orphan,
+  conversation,
   ...shown
 }: Omit<ComponentProps<typeof Message>, "relayed" | "chips"> & {
   message: ChatMessage;
   sentOn: Parameters<typeof relayedOf>[1];
   /** It answered a message you deleted since. */
   orphan?: boolean;
+  /** The DM is a boss's one conversation: the hub's notices in it are
+   *  compact rows, and the boss's posts to you plain messages. */
+  conversation?: boolean;
 }) {
   const relayed = useMemo(() => relayedOf(message, sentOn), [message, sentOn]);
   const chips = useMemo(() => (orphan ? <span className="faint small msg-note msg-orphan">Answered a deleted message</span> : undefined), [orphan]);
-  return <Message message={message} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
+  const post = conversation && toldYou(message.delivery, message.desk);
+  const said = useMemo(() => (post ? { ...message, delivery: undefined } : message), [post, message]);
+  if (conversation && message.delivery === "notice" && !overseerShown(message.desk)) return <NoticeRow message={message} />;
+  return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });
 
 /** Whether `m`, at `i`, sets an exercise you've answered: one you wrote after

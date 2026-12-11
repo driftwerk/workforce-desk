@@ -4,11 +4,13 @@ import type { TerminalPalette } from "../theme/xterm";
 import type { Provider } from "./providers";
 import type { SearchFilters } from "../rooms/search";
 import type {
+  BossPauseWhy,
   BossPlan,
   BossPlanChanged,
   BossPlanDetail,
   BossPlanEdit,
   BossPlanState,
+  BossState,
   OnPlanDrop,
   RegroupedPlan,
   ActivityFilter,
@@ -430,6 +432,28 @@ export const sortRulesOf = (hub: HubRef) => ({
 });
 
 export type SortRulesApi = ReturnType<typeof sortRulesOf>;
+
+/** What a hub answers about a boss when there is nothing for Desk to show:
+ *  no such boss there, an older hub, or one that won't say to this device. */
+const NO_BOSS: readonly number[] = [401, 403, 404, 405];
+
+/** Your conversations with the boss `agent` on hub `hub`, which runs it. */
+export const bossOf = (hub: HubRef, agent: string) => {
+  const path = `/api/desk/boss/${encodeURIComponent(agent)}`;
+  return {
+    /** How it runs, and where each of its conversations with you stands;
+     *  null where there's nothing to show. */
+    state: (): Promise<BossState | null> =>
+      hubCall<BossState>(hub, "GET", `${path}/state`).catch((e: unknown) => {
+        if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
+        throw e;
+      }),
+    /** Lifts your Stop, and a pause for failing turns, from each of them:
+     *  why each it lifted was paused. */
+    resume: async (): Promise<BossPauseWhy[]> =>
+      ((await hubCall<{ resumed?: { why: BossPauseWhy }[] }>(hub, "POST", `${path}/resume`)).resumed ?? []).map((r) => r.why),
+  };
+};
 
 /** Whether hub `hub` has email for agent `agentId`: whether it gives the
  *  agent the email skill's inbox, which it does only once an account is

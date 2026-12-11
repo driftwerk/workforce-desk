@@ -209,6 +209,24 @@ describe("what I did", () => {
     expect(did.querySelector(".dec-time")).toBeNull();
   });
 
+  it("says a decision Desk refused as not done, with why and no Undo", () => {
+    const { container } = show(
+      said("…", {
+        decisions: [
+          { id: "r1", text: "didn't do: start a session for the export ticket", action: "Didn't do it.", why: "Your weekly Claude plan is at 96%", message: null, kind: "refused", undo: null },
+          { id: "l1", text: "let it wait", action: "Let web wait.", why: "It was working.", message: null, kind: "left_alone" },
+        ],
+      }),
+    );
+    const rows = container.querySelectorAll(".dec-row");
+    const action = rows[0]!.querySelector(".dec-action")!;
+    expect(action.textContent).toBe("Didn't do: start a session for the export ticket.");
+    expect(action.className).toContain("state-blocked");
+    expect(rows[0]!.querySelector(".dec-text .muted")?.textContent?.trim()).toBe("Your weekly Claude plan is at 96%.");
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /I left it alone/ }).textContent).toBe("+ 1 time I left it alone, since it was working");
+  });
+
   it("folds the times it did nothing into one line that opens", () => {
     const { container } = show(said("…", UPDATE, "update"));
     const fold = screen.getByRole("button", { name: /I left it alone/ });
@@ -455,6 +473,18 @@ describe("reading the parts out of the words", () => {
     // Mentions waiting, but did something.
     expect(decisionParts({ id: "1", text: "Let it go ahead, then wait for review", why: "x" }).leftAlone).toBe(false);
     expect(decisionParts({ id: "1", text: "told it to wait for green CI", why: "x" }).leftAlone).toBe(false);
+  });
+
+  it("says what a refused decision didn't do, never as done or left alone", () => {
+    const refused = { id: "1", text: "didn't do: start a session for the export ticket", action: "Didn't do it.", why: "Your weekly Claude plan is at 96%", message: null, kind: "refused" as const };
+    expect(decisionParts(refused)).toEqual({
+      action: "Didn't do: start a session for the export ticket.",
+      why: "Your weekly Claude plan is at 96%.",
+      message: null,
+      leftAlone: false,
+      refused: true,
+    });
+    expect(decisionParts({ ...refused, kind: "acted" })).toMatchObject({ action: "Didn't do it.", refused: false });
   });
 });
 

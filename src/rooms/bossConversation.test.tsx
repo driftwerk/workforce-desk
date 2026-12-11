@@ -1,0 +1,385 @@
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyConversation } from "../chat/conversation";
+import { useChat, type History } from "../chat/store";
+import { FEATURES, type ChatMessage, type HubAccount } from "../chat/types";
+import { bossOf } from "../hub/client";
+import { useDesk } from "../hub/store";
+import type { BossStanding, BossState } from "../hub/types";
+import { dmNotice } from "../hubs/follow";
+import type { Delivered } from "../hubs/link";
+import { servePictures } from "../pictures/testing";
+import { useReads } from "../unread/reads";
+import { BOSS_STATE_EVERY_MS, readBossState, resumable, shownStanding, useBossState, useBossStates } from "./bossState";
+import { Rooms } from "./Rooms";
+
+vi.mock("@workforce/rich", () => ({
+  RichHostProvider: ({ children }: { children: ReactNode }) => children,
+  RichMarkdown: ({ text }: { text: string }) => text,
+}));
+
+// jsdom doesn't lay anything out.
+Element.prototype.scrollIntoView = () => {};
+
+const HUB: HubAccount = { id: "dw", label: "Driftwerk", url: "https://dw", local: false, revision: "t" };
+
+const standing = (over: Partial<BossStanding> = {}): BossStanding => ({
+  scope: "main",
+  doing: "waiting",
+  paused: null,
+  failures: 0,
+  pending: 0,
+  openWork: 0,
+  openWatches: 0,
+  said: "Nothing to do right now.",
+  ...over,
+});
+
+const paused = (why: string, said: string): BossStanding =>
+  standing({ doing: "paused", paused: { why, at: "2026-12-11T14:00:00Z", until: null }, said });
+
+const conversation = (...conversations: BossStanding[]): BossState => ({ runtime: "conversation", conversations });
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
+  id,
+  role: "assistant",
+  content: "",
+  at: "2026-12-11T14:00:00Z",
+  status: "complete",
+  tools: [],
+  ...over,
+});
+
+/** The hub's answers: its banner's state, its resume, and `{}` for the rest. */
+const serve = (state: () => Response, resumed: () => Response = () => json({ resumed: [] })) =>
+  servePictures((url) => (url.pathname.endsWith("/state") ? state() : url.pathname.endsWith("/resume") ? resumed() : json({})));
+
+const reads = (fetch: ReturnType<typeof servePictures>) => fetch.mock.calls.filter((call: unknown[]) => String(call[0]).endsWith("/api/desk/boss/allan/state")).length;
+
+const posts = (fetch: ReturnType<typeof servePictures>) =>
+  fetch.mock.calls.filter((call: unknown[]) => (call[1] as RequestInit | undefined)?.method === "POST").map((call: unknown[]) => new URL(String(call[0])).pathname);
+
+const show = (messages: ChatMessage[], live: ChatMessage[] = []) => {
+  useChat.setState({
+    hubs: [HUB],
+    roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
+    activeAgent: "dw/allan",
+    conversations: { "dw/allan": { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.clientIds]), messages: live } },
+    histories: { "dw/allan": { state: "ready", messages, more: false, earlier: "idle", loadedAt: "2026-12-11T14:10:00Z" } satisfies History },
+  });
+  return render(<Rooms />);
+};
+
+beforeEach(() => {
+  useDesk.setState({ activeRoom: null, hub: null });
+  useBossStates.setState({}, true);
+  useReads.setState({ local: {}, dms: {}, loaded: false });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("where a boss's conversation stands", () => {
+  it("shows one paused first, then one running, and nothing of a classic boss", () => {
+    const stopped = paused("stop", "Paused: you stopped me.");
+    expect(shownStanding(conversation(standing(), standing({ doing: "running" }), stopped))).toBe(stopped);
+    expect(shownStanding(conversation(standing(), standing({ doing: "running", said: "Working." })))?.said).toBe("Working.");
+    expect(shownStanding(conversation())).toBeNull();
+    expect(shownStanding({ runtime: "classic", conversations: [stopped] })).toBeNull();
+    expect(shownStanding(null)).toBeNull();
+    expect(shownStanding(undefined)).toBeNull();
+  });
+
+  it("is resumed only from your Stop or failing turns", () => {
+    expect(resumable(paused("stop", ""))).toBe(true);
+    expect(resumable(paused("failing", ""))).toBe(true);
+    for (const why of ["global_stop", "config", "plan", "limit", "budget", "runaway"]) expect(resumable(paused(why, ""))).toBe(false);
+    expect(resumable(standing({ doing: "running" }))).toBe(false);
+  });
+});
+
+describe("reading it from the boss's hub", () => {
+  it("is nothing where the hub has no such boss, is older, or won't say to this device", async () => {
+    for (const status of [401, 403, 404, 405]) {
+      serve(() => json({ error: "no_boss" }, status));
+      expect(await bossOf(HUB, "allan").state()).toBeNull();
+    }
+    serve(() => new Response("<html></html>", { headers: { "content-type": "text/html" } }));
+    expect(await bossOf(HUB, "allan").state()).toBeNull();
+  });
+
+  it("is read, and resumed, as you on the boss's own hub", async () => {
+    const state = conversation(paused("stop", "Paused: you stopped me."));
+    const fetch = serve(
+      () => json({ agent: "allan", ...state }),
+      () => json({ resumed: [{ scope: "main", why: "stop" }] }),
+    );
+    expect(await bossOf(HUB, "allan").state()).toEqual({ agent: "allan", ...state });
+    expect(await bossOf(HUB, "allan").resume()).toEqual(["stop"]);
+    expect(posts(fetch)).toEqual(["/api/desk/boss/allan/resume"]);
+  });
+
+  it("says why a read failed for any other answer", async () => {
+    serve(() => json({ error: "unavailable" }, 503));
+    await expect(bossOf(HUB, "allan").state()).rejects.toThrow("unavailable");
+  });
+});
+
+describe("a boss's DM as its conversation", () => {
+  it("says under its header where it stands, and Resume lifts your Stop", async () => {
+    let now = conversation(paused("stop", "Paused: you stopped me. Write to me, or resume, to go on."));
+    const fetch = serve(
+      () => json(now),
+      () => {
+        now = conversation(standing({ said: "Waiting on 2 watches." }));
+        return json({ resumed: [{ scope: "main", why: "stop" }] });
+      },
+    );
+    show([]);
+    const banner = await screen.findByRole("status", { name: "Allan is paused" });
+    expect(banner.textContent).toContain("Paused: you stopped me. Write to me, or resume, to go on.");
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect((await screen.findByRole("status", { name: "Where Allan is" })).textContent).toBe("Waiting on 2 watches.");
+    expect(posts(fetch)).toEqual(["/api/desk/boss/allan/resume"]);
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+
+  it("says why Resume failed, until the conversation is paused anew", async () => {
+    serve(
+      () => json(conversation(paused("stop", "Paused: you stopped me."))),
+      () => json({ error: "unavailable" }, 503),
+    );
+    show([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+    act(() => useBossStates.setState({ "dw/allan": conversation(standing({ doing: "paused", paused: { why: "stop", at: "2026-12-11T15:00:00Z", until: null }, said: "Paused: you stopped me." })) }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers no Resume for a pause that lifts by itself, or when you write to it", async () => {
+    serve(() => json(conversation(paused("runaway", 'Paused: I ran far more turns than usual. Say "go on" to let me continue.'))));
+    show([]);
+    expect((await screen.findByRole("status", { name: "Allan is paused" })).textContent).toContain('Say "go on"');
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+
+  it("shows working as a quiet line, never as paused", async () => {
+    serve(() => json(conversation(standing({ doing: "running", said: "Working." }))));
+    show([]);
+    const line = await screen.findByRole("status", { name: "Where Allan is" });
+    expect(line.textContent).toBe("Working.");
+    expect(line.querySelector(".dot-working")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Allan is paused" })).toBeNull();
+  });
+
+  it("shows the hub's notices as compact rows, opening to the rest", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([
+      msg("n1", { content: "I'm failing to run: the plan is spent", delivery: "notice" }),
+      msg("n2", { content: "Your weekly Claude plan is at 95%.\nRaise the limit or say 'go on'.", delivery: "notice" }),
+    ]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const rows = [...container.querySelectorAll(".dm-notice")];
+    expect(rows.map((r) => r.querySelector(".ev-text summary, span.ev-text")?.textContent)).toEqual([
+      "I'm failing to run: the plan is spent",
+      "Your weekly Claude plan is at 95%.",
+    ]);
+    expect(rows[1]!.querySelector(".dm-notice-more")).toBeNull();
+    const fold = rows[1]!.querySelector("details") as HTMLDetailsElement;
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    expect(rows[1]!.querySelector(".dm-notice-more.rich")?.textContent).toBe("Raise the limit or say 'go on'.");
+    expect(container.querySelector("article.msg")).toBeNull();
+  });
+
+  it("keeps a notice that carries a decision, with its Undo, as the boss's post", async () => {
+    serve(() => json(conversation(standing())));
+    const decision = { id: "d1", text: "told web to rebase", action: "Told web to rebase.", why: "Its branch was behind.", message: null, kind: "acted" as const, undo: "undo" as const };
+    const { container } = show([msg("n1", { content: "Told web to rebase.", delivery: "notice", desk: { decisions: [decision] } })]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    expect(container.querySelector(".dm-notice")).toBeNull();
+    expect(container.querySelector("article.msg .dec-action")?.textContent).toBe("Told web to rebase.");
+    expect(screen.getByRole("button", { name: /^Undo/ })).toBeTruthy();
+  });
+
+  it("shows the boss's post to you as a plain message, and a classic update as an update", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([msg("p1", { content: "The export is merged.", delivery: "update" })]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    expect(container.querySelector("article.msg")?.textContent).toContain("The export is merged.");
+    expect(container.querySelector(".msg-kind")).toBeNull();
+    cleanup();
+    useBossStates.setState({}, true);
+    serve(() => json({ runtime: "classic", conversations: [] }));
+    const classic = show([msg("p1", { content: "The export is merged.", delivery: "update" })]);
+    await waitFor(() => expect(useBossStates.getState()["dw/allan"]?.runtime).toBe("classic"));
+    expect(classic.container.querySelector(".msg-kind")?.textContent?.trim()).toBe("update");
+  });
+
+  it("shows its working notes muted, one line until opened", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([msg("w1", { content: "Ticket 3 finished.\nChecking its PR next.", note: true })]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const note = container.querySelector("article.msg-working-note")!;
+    expect(note.querySelector("details.msg-note-fold > summary.msg-text")).toBeTruthy();
+    expect(note.textContent).toContain("working note");
+    const fold = note.querySelector("details.msg-note-fold") as HTMLDetailsElement;
+    expect(fold.querySelector("summary")?.textContent).toBe("Ticket 3 finished.");
+    expect(fold.querySelector(".rich")).toBeNull();
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    expect(fold.querySelector("summary")?.textContent).toBe("Show less");
+    expect(fold.querySelector(".rich")?.textContent).toBe("Ticket 3 finished.\nChecking its PR next.");
+  });
+
+  it("shows a working note once, muted, when the hub keeps what streamed live", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show(
+      [msg("w1", { content: "Looking at the export.", note: true, at: "2026-12-11T14:01:00Z" })],
+      [msg("m-live", { content: "Looking at the export.", at: "2026-12-11T14:01:00Z" })],
+    );
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const said = [...container.querySelectorAll("article.msg")];
+    expect(said).toHaveLength(1);
+    expect(said[0]!.className).toContain("msg-working-note");
+  });
+
+  it("leaves its working notes out of what's new", async () => {
+    serve(() => json(conversation(standing())));
+    useReads.setState({ dms: { "dw/allan": { at: "2026-12-11T14:00:00Z", message: "u1" } }, loaded: true });
+    const { container } = show([
+      msg("u1", { role: "user", content: "keep the export moving", at: "2026-12-11T14:00:00Z" }),
+      msg("w1", { content: "Looking at the export.", note: true, at: "2026-12-11T14:01:00Z" }),
+      msg("p1", { content: "The export is merged.", delivery: "update", at: "2026-12-11T14:02:00Z" }),
+    ]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const divider = container.querySelector(".new-divider");
+    expect(divider?.nextElementSibling?.querySelector("[data-message-id]")?.getAttribute("data-message-id")).toBe("p1");
+  });
+
+  it("looks as it always has for a classic boss, or an agent that isn't one", async () => {
+    for (const answer of [() => json({ runtime: "classic", conversations: [] }), () => json({ error: "no_boss" }, 404)]) {
+      useBossStates.setState({}, true);
+      const fetch = serve(answer);
+      const { container } = show([msg("n1", { content: "Back: I'm running again.", delivery: "notice" })]);
+      await waitFor(() => expect(fetch.mock.calls.some((call: unknown[]) => String(call[0]).endsWith("/api/desk/boss/allan/state"))).toBe(true));
+      await act(async () => {});
+      expect(container.querySelector(".dm-notice")).toBeNull();
+      expect(container.querySelector("article.msg")?.textContent).toContain("Back: I'm running again.");
+      expect(container.querySelector(".boss-banner")).toBeNull();
+      cleanup();
+    }
+  });
+});
+
+describe("keeping it read", () => {
+  const hook = (shown = true) => renderHook(({ shown, again }) => useBossState("dw/allan", HUB, "allan", shown, again), { initialProps: { shown, again: 0 } });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  });
+
+  it("reads it on opening, as it changes, and every so often while it shows, and stops when it goes", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json(conversation(standing())));
+    const { rerender, unmount } = hook();
+    await act(async () => {});
+    expect(reads(fetch)).toBe(1);
+    rerender({ shown: true, again: 1 });
+    await act(async () => {});
+    expect(reads(fetch)).toBe(2);
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(3);
+    unmount();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 3));
+    expect(reads(fetch)).toBe(3);
+  });
+
+  it("reads nothing more while the DM is out of sight or Desk is hidden, and reads it as Desk comes back", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json(conversation(standing())));
+    const { rerender } = hook();
+    await act(async () => {});
+    rerender({ shown: false, again: 0 });
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(reads(fetch)).toBe(1);
+    rerender({ shown: true, again: 0 });
+    await act(async () => {});
+    expect(reads(fetch)).toBe(2);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(reads(fetch)).toBe(2);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(reads(fetch)).toBe(3);
+  });
+
+  it("keeps one timer however many views show it", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json(conversation(standing())));
+    const one = hook();
+    const two = hook();
+    await act(async () => {});
+    expect(reads(fetch)).toBe(2);
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(3);
+    one.unmount();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(4);
+    two.unmount();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(reads(fetch)).toBe(4);
+  });
+
+  it("reads a classic boss once, and never again on a timer", async () => {
+    vi.useFakeTimers();
+    const fetch = serve(() => json({ runtime: "classic", conversations: [] }));
+    const { rerender } = hook();
+    await act(async () => {});
+    rerender({ shown: true, again: 1 });
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(reads(fetch)).toBe(1);
+  });
+
+  it("keeps the latest read when an earlier one answers after it", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    servePictures(() => json({})).mockImplementation(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    const first = readBossState("dw/allan", HUB, "allan");
+    const second = readBossState("dw/allan", HUB, "allan");
+    answers[1]!(json(conversation(standing({ said: "Waiting on 1 watch." }))));
+    await second;
+    answers[0]!(json(conversation(paused("stop", "Paused: you stopped me."))));
+    await first;
+    expect(shownStanding(useBossStates.getState()["dw/allan"])?.said).toBe("Waiting on 1 watch.");
+  });
+});
+
+describe("telling you of what it posts", () => {
+  const delivered = (kind: Delivered["kind"]): Delivered => ({ agentId: "allan", channel: "desk", sessionId: "s", messageId: "p1", kind, place: { kind: "dm" }, spoken: false });
+
+  it("tells you of a conversing boss's post as a message, never a quiet update", async () => {
+    serve(() => json(conversation(standing())));
+    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "The export is merged." }, "Allan")).toMatchObject({
+      quiet: false,
+      urgency: "forYou",
+      title: "Allan · Message",
+      body: "The export is merged.",
+    });
+  });
+
+  it("keeps a classic boss's update quiet, and asks nothing of a hub for one with its update or one not kept", async () => {
+    serve(() => json({ runtime: "classic", conversations: [] }));
+    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup" }, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
+    useBossStates.setState({}, true);
+    const fetch = serve(() => json(conversation(standing())));
+    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup", desk: { update: { headline: "Roundup" } } }, "Allan")).toMatchObject({ quiet: true });
+    expect(reads(fetch)).toBe(0);
+    expect(await dmNotice(HUB, delivered("update"), undefined, "Allan")).toMatchObject({ quiet: true });
+    expect(reads(fetch)).toBe(0);
+  });
+});

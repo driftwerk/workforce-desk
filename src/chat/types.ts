@@ -194,6 +194,9 @@ export interface ChatMessage {
   replyTo?: string;
   /** The tools the turn that said it ran, as the hub kept them. */
   steps?: Step[];
+  /** A boss's working note in its conversation: shown muted and folded to
+   *  one line, never for you. */
+  note?: boolean;
   /** A turn's failure that a later answer has replaced: shown folded away. */
   superseded?: boolean;
   /** A command the hub answered itself (`/status`, `cmd: help`, an unknown
@@ -357,6 +360,12 @@ export interface DeskMark {
   /** Your message in the DM that started the thread on itself: its answer
    *  is in the thread. */
   starts_thread?: boolean;
+  /** Your message to a boss that runs its DM as one conversation, which it
+   *  was given as a notice. */
+  noticed?: boolean;
+  /** A boss's working note in its conversation, said between what it tells
+   *  you: shown muted, never for you. */
+  note?: boolean;
 }
 
 /** What a live turn is doing, as a snapshot says. */

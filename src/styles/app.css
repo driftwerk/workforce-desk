@@ -3897,6 +3897,47 @@ samp,
   margin-left: 4px;
 }
 
+/* ── A boss's DM as its one conversation ────────────────────────────────── */
+
+/* Where the conversation stands, under the DM's header: a quiet line while
+   it works or waits, the breaker's banner while it is paused. */
+.boss-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.boss-banner,
+.breaker-banner.boss-banner {
+  margin: 0 28px 8px;
+}
+.room-in-pane .boss-banner {
+  margin: 0 10px 6px;
+}
+/* The hub's own notice in it: a compact row, as the Activity rail's. */
+.ev.dm-notice {
+  padding: 0;
+  border-top: 0;
+}
+.dm-notice summary {
+  cursor: pointer;
+}
+.dm-notice-more {
+  margin-top: 4px;
+}
+/* The boss's working note: muted, one line until it is opened. */
+.msg-working-note .msg-text {
+  color: var(--muted);
+}
+.msg-note-fold > summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-note-fold[open] > summary {
+  margin-bottom: 6px;
+}
+
 .jump-pill-count {
   margin-left: 8px;
   font-family: var(--font-mono);

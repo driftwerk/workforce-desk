@@ -142,6 +142,27 @@ describe("reading a DM's history", () => {
     expect(Object.fromEntries(fetched.at(-1)!.searchParams)).toEqual({ limit: "200", channel: "desk:6f1c", after: "m4" });
   });
 
+  it("reads a boss's working notes, never your own words given to it", async () => {
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "user", text: "keep going", mark: { noticed: true } },
+          { id: "h2", from: "agent", text: "Looking at the export.", mark: { note: true } },
+          { id: "h3", from: "user", text: "odd", mark: { note: true } },
+          { id: "h4", from: "agent", text: "Merged." },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "scout");
+    expect(page!.messages.map((m) => [m.id, m.note])).toEqual([
+      ["h1", undefined],
+      ["h2", true],
+      ["h3", undefined],
+      ["h4", undefined],
+    ]);
+  });
+
   it("asks for the page before a message", async () => {
     answer(() => json({ messages: [], more: false }));
     await fetchHistory(hub, "scout", "h1");

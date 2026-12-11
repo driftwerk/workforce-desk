@@ -1014,6 +1014,36 @@ export interface Overview {
  *  (an older hub knows only the first three). */
 export type OversightLevel = "watch" | "suggest" | "act" | "full";
 
+/** How a boss runs: its classic loops, or one continuous conversation
+ *  whose DM is that conversation. */
+export type BossRuntime = "classic" | "conversation";
+
+/** What paused a boss's conversation: your Stop, Desk's global stop, its
+ *  config, a spent plan, your plan limit, its budget, running far more than
+ *  usual, or failing turns. */
+export type BossPauseWhy = "stop" | "global_stop" | "config" | "plan" | "limit" | "budget" | "runaway" | "failing";
+
+/** One of your conversations with a boss, as its banner shows it. */
+export interface BossStanding {
+  /** `main`, or the bossed group's key: never shown. */
+  scope: string;
+  doing: "running" | "waiting" | "paused";
+  paused: { why: BossPauseWhy | (string & {}); at: string; until: string | null } | null;
+  /** Turns failed in a row. */
+  failures: number;
+  pending: number;
+  openWork: number;
+  openWatches: number;
+  /** The banner's words, in plain words and Desk's timezone. */
+  said: string;
+}
+
+/** A boss's conversations with you, and how it runs. */
+export interface BossState {
+  runtime: BossRuntime;
+  conversations: BossStanding[];
+}
+
 /** The agent overseeing the crew, if any. */
 export interface Manager {
   agentId: string | null;
@@ -1134,8 +1164,9 @@ export interface DecisionLine {
   /** The message it sent, in full, when it sent one: shown on asking. */
   message?: string | null;
   /** `left_alone`: it chose to do nothing ("let it wait"); `escalated`:
-   *  it gave it to you; `undone`: you undid one. */
-  kind?: "acted" | "left_alone" | "escalated" | "undone" | null;
+   *  it gave it to you; `undone`: you undid one; `refused`: it meant to do
+   *  something and Desk didn't (`text` says what, `why` why). */
+  kind?: "acted" | "left_alone" | "escalated" | "undone" | "refused" | null;
   /** The button that undoes it; none when it can't be undone. */
   undo?: "undo" | "correct" | "stop" | "resume" | null;
   undone?: boolean;
