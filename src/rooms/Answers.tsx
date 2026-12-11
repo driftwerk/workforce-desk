@@ -73,8 +73,8 @@ const ACKNOWLEDGED: ReadonlySet<string> = new Set(["Answered.", "Sent."]);
 /** What is said once you answer `label`, with what the hub says came of it
  *  when that is more than that it was answered ("Going on. New work starts
  *  past your limit until Fri 14:00."). */
-export const answeredText = (label: string, done?: string | null): string => {
-  const said = done?.trim();
+export const answeredText = (label: string, done: string): string => {
+  const said = done.trim();
   if (!said || ACKNOWLEDGED.has(said)) return `You answered: ${label}`;
   return `You answered: ${label}${/[.!?]$/.test(label) ? "" : "."} ${said}`;
 };
@@ -174,7 +174,7 @@ export function Answers({
             type="button"
             className={`btn btn-sm${o.recommended ? " btn-blocked" : ""}`}
             disabled={busy !== null || !connected}
-            onClick={() => void act(o.label, () => hub()!.answerItem(id, o.label).then((r) => answeredText(o.label, r?.done)), o.label)}
+            onClick={() => void act(o.label, () => hub()!.answerItem(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
           >
             {o.label}
           </button>

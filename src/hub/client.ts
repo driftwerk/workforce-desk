@@ -10,7 +10,6 @@ import type {
   BossPlanDetail,
   BossPlanEdit,
   BossPlanState,
-  BossRuntime,
   BossState,
   OnPlanDrop,
   RegroupedPlan,
@@ -439,10 +438,9 @@ export type SortRulesApi = ReturnType<typeof sortRulesOf>;
  *  no such boss there, an older hub, or one that won't say to this device. */
 const NO_BOSS: readonly number[] = [401, 403, 404, 405];
 
-/** Whether `e` is a hub that has no conversations to run a boss as: one
- *  without the route, or without the store they are kept in. Its own "no
- *  such boss here" isn't. */
-const noConversations = (e: unknown): boolean => e instanceof HubError && (e.status === 405 || (e.status === 404 && e.message !== "no_boss"));
+/** Why a hub can't run a boss as one conversation: it is older than
+ *  them, or the store they are kept in didn't open. */
+export type CantConverse = "older" | "unopened";
 
 /** Your conversations with the boss `agent` on hub `hub`, which runs it. */
 export const bossOf = (hub: HubRef, agent: string) => {
@@ -456,17 +454,12 @@ export const bossOf = (hub: HubRef, agent: string) => {
         if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
         throw e;
       }),
-    /** How the hub runs it now: classic too on a hub that can't run one as
-     *  a conversation; null where the hub won't say (no boss of that name
-     *  there, or not to this device). */
-    runtime: (): Promise<BossRuntime | null> =>
+    /** Why the hub can't run it as one conversation; null when it can, or
+     *  won't say just now. */
+    cantConverse: (): Promise<CantConverse | null> =>
       read().then(
-        (s) => s.runtime,
-        (e: unknown) => {
-          if (noConversations(e)) return "classic";
-          if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
-          throw e;
-        },
+        () => null,
+        (e: unknown) => (noRoute(e) ? "older" : e instanceof HubError && e.status === 404 && e.message === "no_conversations" ? "unopened" : null),
       ),
     /** Lifts your Stop, and a pause for failing turns, from each of them:
      *  why each it lifted was paused. */
@@ -577,7 +570,7 @@ export class DeskHub {
   setBreakerRules = (rules: BreakerRules): Promise<BreakerRules> => this.call("PUT", "/api/desk/breaker/rules", rules);
   /** Sets the plan limit, whether bosses keep coordinating past it, or
    *  both (an older hub takes only the limit). */
-  setPlan = (plan: PlanSetting): Promise<Pick<BudgetsView, "planPauseAt" | "coordinatePast">> => this.call("PUT", "/api/desk/breaker/plan", plan);
+  setPlan = (plan: PlanSetting): Promise<unknown> => this.call("PUT", "/api/desk/breaker/plan", plan);
   /** Lets what a breaker holds go on. */
   breakerContinue = (subject: string): Promise<BreakerView> => this.call("POST", "/api/desk/breakers/continue", { subject });
   /** Leaves what a breaker holds paused; its Floor need goes. */

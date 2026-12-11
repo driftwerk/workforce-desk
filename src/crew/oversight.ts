@@ -173,6 +173,8 @@ const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,99}$/;
 export const isModelName = (model: string): boolean => MODEL_NAME.test(model.trim());
 const modelOf = (v: unknown): string | null => (typeof v === "string" && MODEL_NAME.test(v.trim()) ? v.trim() : null);
 const withoutModel = ({ model: _model, ...rest }: Doc): Doc => rest;
+/** `t` without its keys set to nothing: the rest keep their places. */
+const defined = (t: Doc): Doc => Object.fromEntries(Object.entries(t).filter(([, v]) => v !== undefined));
 const time = (v: unknown, d: string): string => (typeof v === "string" && (v === "" || TIME.test(v)) ? v : d);
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -264,18 +266,18 @@ export const oversightOf = (source: string): Oversight => {
 };
 
 /** The config with `o` as its `[oversight]`; anything else in the file, and
- *  any key of `[oversight]` Desk doesn't know, stays. No group leaves no
- *  `group` key: the hub keeps a group apart while any config names it, and
- *  the classic runtime no `runtime` line. */
+ *  any key of `[oversight]` Desk doesn't know, stays where it was. No group
+ *  leaves no `group` key: the hub keeps a group apart while any config
+ *  names it; and the classic runtime no `runtime` line. */
 export const withOversight = (source: string, o: Oversight): string => {
   const doc = (source.trim() ? parse(source) : {}) as Doc;
-  const { group: _group, runtime: _runtime, ...was } = table(doc.oversight);
-  doc.oversight = {
+  const was = table(doc.oversight);
+  doc.oversight = defined({
     ...was,
     enabled: o.enabled,
-    ...(o.group ? { group: o.group } : {}),
+    group: o.group || undefined,
     level: o.level,
-    ...(o.runtime === "conversation" ? { runtime: o.runtime } : {}),
+    runtime: o.runtime === "conversation" ? o.runtime : undefined,
     track: {
       ...table(was.track),
       crew: o.track.crew,
@@ -321,7 +323,7 @@ export const withOversight = (source: string, o: Oversight): string => {
       max_turns_per_hour: Math.min(MAX_WORK_TURNS_PER_HOUR, Math.max(1, Math.round(o.work.maxTurnsPerHour))),
       close_finished: o.work.closeFinished,
     },
-  };
+  });
   // Act fully's table: written once anything of it is set, kept as it is
   // otherwise (a budget never set stays absent).
   const { budget_usd_per_day: _budget, budget_cleared_at: _cleared, ...wasFull } = table(was.full);

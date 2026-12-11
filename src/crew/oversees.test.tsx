@@ -3,7 +3,7 @@ import { parse } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { Agent } from "../chat/types";
-import type { DeskHub } from "../hub/client";
+import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { useFloor } from "../floor/store";
 import { useOverview } from "../overview/store";
@@ -65,7 +65,7 @@ const boss = (unbound?: boolean) =>
     hubs: {
       local: {
         state: "ready",
-        floor: { bosses: [{ scope: { kind: "ungrouped" }, agent: "ledger", name: "Ledger", level: "full", state: "idle", ...(unbound === undefined ? {} : { unbound }) }] },
+        floor: { needs: [], bosses: [{ scope: { kind: "ungrouped" }, agent: "ledger", name: "Ledger", level: "full", state: "idle", ...(unbound === undefined ? {} : { unbound }) }] },
         usage: null,
         offset: 0,
         stale: false,
@@ -192,7 +192,7 @@ describe("Oversees the crew", () => {
         hubs: {
           local: {
             state: "ready",
-            floor: { bosses: [{ scope: { kind: "ungrouped" }, agent: "ledger", name: "Ledger", level: "act", state: "idle", actFully }] },
+            floor: { needs: [], bosses: [{ scope: { kind: "ungrouped" }, agent: "ledger", name: "Ledger", level: "act", state: "idle", actFully }] },
             usage: null,
             offset: 0,
             stale: false,
@@ -544,8 +544,9 @@ describe("Oversees the crew", () => {
     /** The hub's answer to its boss state: as it runs the boss now, or `answer`. */
     const serveState = (answer: () => Response) => servePictures((url) => (url.pathname.endsWith("/api/desk/boss/ledger/state") ? answer() : json({})));
     const serveRuntime = (runtime: () => "classic" | "conversation") => serveState(() => json({ agent: "ledger", runtime: runtime(), conversations: [] }));
-    const NOT_YET = "This hub can’t run a boss as one conversation yet, so it keeps checking in as before. Update Desk to turn it on.";
     const one = () => screen.getByRole("checkbox", { name: /Run as one conversation/ }) as HTMLInputElement;
+    /** How often the boss's state was read. */
+    const reads = (fetch: ReturnType<typeof vi.fn>) => fetch.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith("/state")).length;
     afterEach(() => {
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
@@ -570,29 +571,35 @@ describe("Oversees the crew", () => {
       await waitFor(() => expect("runtime" in oversight()!).toBe(false));
       expect(oversight()).toMatchObject({ enabled: true, level: "act" });
       expect(one().checked).toBe(false);
-      expect(fetch.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith("/state"))).toHaveLength(3);
+      expect(reads(fetch)).toBe(3);
     });
 
+    const OLDER = "This hub can’t run Ledger as one conversation yet, so Ledger keeps checking in as before. Update Desk to turn it on.";
+    const UNOPENED = "This hub couldn’t open where it keeps Ledger’s conversations, so Ledger keeps checking in as before. Restart Desk, then turn it on again.";
     it.each([
-      ["has no such route", () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } })],
-      ["answers the route's method not allowed", () => new Response("", { status: 405 })],
-      ["keeps no conversations", () => refused(404, "no_conversations")],
-      ["still runs it classic", () => json({ agent: "ledger", runtime: "classic", conversations: [] })],
-    ])("takes the line out again and says so on a hub that %s", async (_, answer) => {
+      ["has no such route", () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }), OLDER],
+      ["answers an API route it doesn't have as not found", () => refused(404, "not found"), OLDER],
+      ["answers the route's method not allowed", () => new Response("", { status: 405 }), OLDER],
+      ["couldn't open where it keeps them", () => refused(404, "no_conversations"), UNOPENED],
+    ])("takes the line out again and says why on a hub that %s", async (_, answer, why) => {
       const hub = fakeHub();
       serveState(answer);
       show(hub, ACTING);
       await act(async () => fireEvent.click(one()));
-      expect(await screen.findByText(NOT_YET)).toBeTruthy();
+      expect(await screen.findByText(why)).toBeTruthy();
       expect("runtime" in oversight()!).toBe(false);
+      expect(oversight()).toMatchObject({ enabled: true, level: "act" });
       expect(hub.saveAgentConfig).toHaveBeenCalledTimes(2);
       expect(one().checked).toBe(false);
+      expect(one().disabled).toBe(false);
     });
 
     it.each([
       ["can't be read just now", () => refused(503, "unavailable")],
       ["isn't said to this device", () => refused(401, "unauthorized")],
       ["doesn't know the boss yet", () => refused(404, "no_boss")],
+      ["is not found for a reason of its own", () => refused(404, "something_else")],
+      ["is read before the hub sees the new line", () => json({ agent: "ledger", runtime: "classic", conversations: [] })],
     ])("leaves it on when the hub's state %s", async (_, answer) => {
       serveState(answer);
       vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -600,23 +607,72 @@ describe("Oversees the crew", () => {
       show(hub, ACTING);
       await act(async () => fireEvent.click(one()));
       await waitFor(() => expect(oversight()?.runtime).toBe("conversation"));
+      await waitFor(() => expect(one().disabled).toBe(false));
       expect(one().checked).toBe(true);
       expect(screen.getByRole("status").textContent).toBe("Saved.");
-      expect(screen.queryByText(NOT_YET)).toBeNull();
+      expect(screen.queryByText(OLDER)).toBeNull();
       expect(hub.saveAgentConfig).toHaveBeenCalledTimes(1);
     });
 
+    it("takes no second click until the first has saved and been checked", async () => {
+      let answer: (r: Response) => void = () => {};
+      const fetch = vi.fn(() => new Promise<Response>((r) => (answer = r)));
+      vi.stubGlobal("fetch", fetch);
+      const hub = fakeHub();
+      show(hub, ACTING);
+      await act(async () => fireEvent.click(one()));
+      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      expect(one().disabled).toBe(true);
+      expect(hub.saveAgentConfig).toHaveBeenCalledTimes(1);
+      await act(async () => answer(new Response("", { status: 405 })));
+      expect(await screen.findByText(OLDER)).toBeTruthy();
+      expect(hub.saveAgentConfig).toHaveBeenCalledTimes(2);
+      expect(one().disabled).toBe(false);
+    });
+
+    it("waits on a settings file changed outside Desk, and says so", () => {
+      useFloor.setState({
+        hubs: {
+          local: {
+            state: "ready",
+            floor: {
+              needs: [
+                {
+                  id: "config:ledger:abc",
+                  kind: "approval",
+                  who: { kind: "agent", id: "ledger", name: "Ledger" },
+                  ask: "Ledger's settings file was changed outside Desk.",
+                  options: null,
+                  since: "2026-11-15T10:00:00Z",
+                  place: { kind: "dm" },
+                  answer: { kind: "decide", at: { kind: "config", agentId: "ledger", hash: "abc" } },
+                },
+              ],
+            },
+          },
+        },
+      } as never);
+      show(fakeHub(), ACTING);
+      expect(one().disabled).toBe(true);
+      expect(one().getAttribute("aria-describedby")).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toBe("The settings file was changed outside Desk: choose Use it or Keep saved above first.");
+    });
+
     it("shows the hub's own refusal and stays as it was", async () => {
-      serveRuntime(() => "classic");
+      const fetch = serveRuntime(() => "classic");
       const hub = fakeHub();
       (hub.saveAgentConfig as ReturnType<typeof vi.fn>).mockImplementation(() =>
-        Promise.reject(new Error("That change couldn’t be saved. How the overseer runs must be classic or conversation.")),
+        Promise.reject(
+          new HubError(409, "This agent's settings file was changed outside Desk. Use that change or keep the saved settings first; nothing is saved over it until then."),
+        ),
       );
       show(hub, ACTING);
       await act(async () => fireEvent.click(one()));
-      expect(await screen.findByText(/How the overseer runs must be classic or conversation/)).toBeTruthy();
+      expect(await screen.findByText(/nothing is saved over it until then/)).toBeTruthy();
       expect(one().checked).toBe(false);
+      expect(one().disabled).toBe(false);
       expect(hub.saveAgentConfig).toHaveBeenCalledTimes(1);
+      expect(reads(fetch)).toBe(0);
     });
   });
 

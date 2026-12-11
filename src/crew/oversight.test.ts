@@ -45,6 +45,19 @@ describe("[oversight] in an agent's config", () => {
     }
   });
 
+  it("switched on and off, changes only its own line: every other key, known or not, stays where it was", () => {
+    const source = `${CONFIG}\n[oversight]\nenabled = true\nfuture = "kept"\nlevel = "act"\nsoon = 3\n[oversight.wake]\nquiet_minutes = 10\nlater = true\n[oversight.full]\nbudget_usd_per_day = 25\n\n[tools]\nallow = ["git"]\n`;
+    const o = oversightOf(source);
+    const saved = withOversight(source, o);
+    const on = withOversight(saved, { ...o, runtime: "conversation" });
+    expect(on.replace('runtime = "conversation"\n', "")).toBe(saved);
+    expect(withOversight(on, { ...oversightOf(on), runtime: "classic" })).toBe(saved);
+    const keys = (toml: string) => Object.keys((parse(toml) as { oversight: object }).oversight);
+    expect(keys(on).filter((k) => k !== "runtime")).toEqual(keys(saved));
+    const byHand = `[oversight]\nruntime = "conversation"\nenabled = true\ngroup = "g-acme"\nlevel = "act"\n`;
+    expect(keys(withOversight(byHand, oversightOf(byHand))).slice(0, 4)).toEqual(["runtime", "enabled", "group", "level"]);
+  });
+
   it("reads and writes Act fully's repos, workflows and budget, and the hold, as the hub does", () => {
     const o = oversightOf(
       `${CONFIG}\n[oversight]\nenabled = true\nlevel = "full"\nwake = { hold_minutes = 5 }\n[oversight.full]\nrepos = ["acme/acme-web", " ~/dev/globex-api ", "acme/acme-web"]\nworkflows = ["deploy.yml", "123.yml", ".github/workflows/x.yml"]\nbudget_usd_per_day = 25\n`,

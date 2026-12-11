@@ -6,7 +6,7 @@ import { useFloor } from "../floor/store";
 import { useOverview } from "../overview/store";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
-import { useAgentConfigs } from "./agentBrain";
+import { useAgentConfigs, useSettingsHold } from "./agentBrain";
 import { LevelPicker } from "./LevelPicker";
 import { PRESET_NAME, presetOf, shownPreset, withPreset, type Preset } from "./presets";
 import { WhyNotInForce } from "./WhyNotInForce";
@@ -17,7 +17,7 @@ import { askMove } from "../groups/move";
 import { startable } from "../engines/engines";
 import { ModelSelect } from "../engines/ModelSelect";
 import type { BossRuntime, Engine, EngineInfo } from "../hub/types";
-import { bossOf } from "../hub/client";
+import { bossOf, type CantConverse } from "../hub/client";
 import { readBossState } from "../rooms/bossState";
 import {
   MAX_CHECKINS_PER_HOUR,
@@ -74,9 +74,17 @@ const ALWAYS_YOURS = [
 
 type Change = (o: Oversight) => Oversight;
 
-/** Said when the hub took the line but runs the boss as before: an older
- *  hub passes over a key it doesn't know. */
-const NO_CONVERSATION = "This hub can’t run a boss as one conversation yet, so it keeps checking in as before. Update Desk to turn it on.";
+/** Why `name` keeps checking in as before, the hub having said it can't
+ *  run it as one conversation. */
+const CANT_CONVERSE: Record<CantConverse, (name: string) => string> = {
+  older: (name) => `This hub can’t run ${name} as one conversation yet, so ${name} keeps checking in as before. Update Desk to turn it on.`,
+  unopened: (name) =>
+    `This hub couldn’t open where it keeps ${name}’s conversations, so ${name} keeps checking in as before. Restart Desk, then turn it on again.`,
+};
+
+/** Why the switch waits while the settings file holds a change made
+ *  outside Desk. */
+const HELD = "The settings file was changed outside Desk: choose Use it or Keep saved above first.";
 
 /** What's typed in a field, and the problem with it if it can't be used. */
 export interface Typed {
@@ -134,6 +142,8 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
   const { groups } = useLayout();
   const movable = useHubLayout((s) => s.layout !== null);
   const hubs = useChat((s) => s.hubs);
+  const held = useSettingsHold(agent);
+  const [switching, setSwitching] = useState(false);
   const [o, setO] = useState<Oversight | null>(null);
   const [fields, setFields] = useState<Record<Field, Typed> | null>(null);
   const [status, setStatus] = useState<{ state: "idle" | "saving" | "saved" } | { state: "failed"; problem: string }>({ state: "idle" });
@@ -188,7 +198,7 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
   /** Saves `change`: whether it was saved. */
   const update = (change: Change): Promise<boolean> => {
     if (!desk || !o) return Promise.resolve(false);
-    setO(change(o));
+    setO((x) => x && change(x));
     setStatus({ state: "saving" });
     saving.current += 1;
     const write = writes.current.then(() => setAgentOversight(desk, agent.id, change));
@@ -214,15 +224,19 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
   };
 
   /** Runs it as one conversation or as before, and its DM shows which.
-   *  Turned on, a hub that says it still runs it classic doesn't have the
-   *  conversation, so the line comes out again and that is said. */
+   *  Turned on, a hub that says it can't run one gets the line taken out
+   *  again, and why is said. */
   const runAs = async (runtime: BossRuntime) => {
     const hub = hubs.find((h) => h.id === agent.hubId);
-    if (!(await update((x) => ({ ...x, runtime }))) || !hub) return;
-    const runs = runtime === "conversation" ? await bossOf(hub, agent.id).runtime().catch(() => null) : null;
-    void readBossState(key, hub, agent.id);
-    if (runs !== "classic") return;
-    if (await update((x) => ({ ...x, runtime: "classic" }))) setStatus({ state: "failed", problem: NO_CONVERSATION });
+    setSwitching(true);
+    try {
+      if (!(await update((x) => ({ ...x, runtime }))) || !hub) return;
+      const cant = runtime === "conversation" ? await bossOf(hub, agent.id).cantConverse() : null;
+      if (!cant) return void readBossState(key, hub, agent.id);
+      if (await update((x) => ({ ...x, runtime: "classic" }))) setStatus({ state: "failed", problem: CANT_CONVERSE[cant](name) });
+    } finally {
+      setSwitching(false);
+    }
   };
 
   const setField = (f: Field, text: string) => setFields((x) => x && { ...x, [f]: { text, problem: null } });
@@ -387,7 +401,9 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
                 label="Run as one conversation"
                 sub={`New: ${name} keeps one ongoing conversation with you, its DM, and hears what its sessions do as it happens instead of checking in.`}
                 checked={o.runtime === "conversation"}
+                disabled={switching || !!held}
                 onChange={(on) => void runAs(on ? "conversation" : "classic")}
+                problem={{ id: `${ids}-runtime`, text: held ? HELD : null }}
               />
             </div>
           </div>
@@ -894,10 +910,12 @@ function Check({
   onChange,
   children,
   problem,
+  disabled,
 }: {
   label: string;
   sub?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (on: boolean) => void;
   children?: React.ReactNode;
   problem?: { id: string; text: string | null };
@@ -905,7 +923,13 @@ function Check({
   return (
     <div className="oversee-row">
       <label className="oversee-check">
-        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-describedby={problem?.text ? problem.id : undefined}
+          onChange={(e) => onChange(e.target.checked)}
+        />
         {sub ? (
           <span className="oversee-check-text">
             <b>{label}</b>

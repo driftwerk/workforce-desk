@@ -444,7 +444,6 @@ describe("what is said once answered", () => {
     expect(answeredText("Ship it?", "Kept at 95%.")).toBe("You answered: Ship it? Kept at 95%.");
     expect(answeredText("Go on", "Answered.")).toBe("You answered: Go on");
     expect(answeredText("Yes", " Sent. ")).toBe("You answered: Yes");
-    expect(answeredText("Yes", undefined)).toBe("You answered: Yes");
     expect(answeredText("Yes", "")).toBe("You answered: Yes");
   });
 });
