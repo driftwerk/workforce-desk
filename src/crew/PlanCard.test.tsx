@@ -330,7 +330,7 @@ describe("a running plan", () => {
     expect(within(asks).getAllByRole("button").map((b) => b.textContent)).toEqual(["Raise to 95%", "Keep", "Hold, I'll look"]);
     await act(async () => fireEvent.click(within(asks).getByRole("button", { name: "Raise to 95%" })));
     expect(answer).toHaveBeenCalledWith("item-1", "Raise to 95%");
-    await waitFor(() => expect(within(card()).getByText("You answered: Raise to 95%")).toBeTruthy());
+    await waitFor(() => expect(within(card()).getByText("You answered: Raise to 95%. Raised.")).toBeTruthy());
   });
 
   it("shows a change of scope the boss proposes, and runs on as approved until it is approved", async () => {

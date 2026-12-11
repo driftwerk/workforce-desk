@@ -132,7 +132,15 @@ export function Budgets() {
 
           <section className="prov-section" aria-label="Weekly plan">
             <h2 className="field-label">Weekly plan</h2>
-            <PlanPause at={view.planPauseAt ?? 90} onSave={(n) => run(hub!.setPlanPause(n))} />
+            <PlanPause at={view.planPauseAt ?? 90} onSave={(percent) => run(hub!.setPlan({ percent }))} />
+            {view.coordinatePast !== undefined && (
+              <SwitchRow
+                label="Keep coordinating past my background limit"
+                sub="Past that limit, your bosses keep steering the sessions and watches already running, but start nothing new. Off, they pause there too."
+                on={view.coordinatePast ?? true}
+                onChange={(coordinatePast) => void run(hub!.setPlan({ coordinatePast }))}
+              />
+            )}
           </section>
 
           <section className="prov-section" aria-label="Loops and failures">

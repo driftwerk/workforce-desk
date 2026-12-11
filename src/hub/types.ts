@@ -758,6 +758,16 @@ export interface BudgetsView {
   /** The percent of the weekly subscription plan at which Desk stops starting
    *  new background work; null is the default, 90. Absent from an older hub. */
   planPauseAt?: number | null;
+  /** Whether a boss keeps coordinating what runs past that limit, starting
+   *  nothing new; null is the default, on. Absent from a hub without it. */
+  coordinatePast?: boolean | null;
+}
+
+/** What `PUT /api/desk/breaker/plan` sets: the plan limit, whether bosses
+ *  keep coordinating past it, or both. */
+export interface PlanSetting {
+  percent?: number;
+  coordinatePast?: boolean;
 }
 
 export interface NewBudget {

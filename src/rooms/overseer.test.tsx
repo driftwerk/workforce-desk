@@ -8,7 +8,7 @@ import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
 import { Message } from "./Message";
 import { dmOnScreen } from "../unread/presence";
-import { answerOptions, closest, recommended } from "./Answers";
+import { answerOptions, answeredText, closest, recommended } from "./Answers";
 import { decisionParts, firstSentence, readNeed, readNeedsPost } from "./Overseer";
 
 vi.mock("@workforce/rich", () => ({
@@ -32,7 +32,7 @@ const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, 
 
 beforeEach(() => {
   asked = [];
-  answer = () => ok({ done: "ok" });
+  answer = () => ok({ done: "Answered." });
   useDesk.setState({ hub: new DeskHub(transport) });
 });
 afterEach(() => {
@@ -141,6 +141,14 @@ describe("a boss's update, laid out", () => {
     show(m);
     expect(screen.getByText(/Left open/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Yes" })).toBeNull();
+  });
+
+  it("says what the hub says came of a go-on answer, past its plain acknowledgement", async () => {
+    answer = (path) => (path.endsWith("/answer") ? ok({ done: "It stays paused: your plan is spent until Fri 14:00." }) : ok({}));
+    show(said("…", { update: { waiting: [{ itemId: "go1", text: "Your weekly Claude plan is at 95% (your limit).", options: ["Go on"] }] } }, "update"));
+    fireEvent.click(screen.getByRole("button", { name: "Go on" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("You answered: Go on. It stays paused: your plan is spent until Fri 14:00."));
+    expect(asked).toContainEqual({ method: "POST", path: "/api/desk/items/go1/answer", body: { answer: "Go on" } });
   });
 
   it("answers what waits through the hub, which settles it", async () => {
@@ -419,6 +427,19 @@ describe("cards in the boss's posts", () => {
     const { container } = show(said("…", { update: { sessions: [{ sessionId: "x", name: "X", text: "did it", refs: [{ kind: "pr", id: "#1", url: "javascript:alert(1)" }] }] } }, "update"));
     expect(container.querySelector("a.ref")).toBeNull();
     expect(container.querySelector("span.ref")?.textContent).toBe("#1");
+  });
+});
+
+describe("what is said once answered", () => {
+  it("adds what the hub says came of it, never its plain acknowledgement", () => {
+    expect(answeredText("Go on", "Going on. New work starts past your limit until Fri 14:00.")).toBe(
+      "You answered: Go on. Going on. New work starts past your limit until Fri 14:00.",
+    );
+    expect(answeredText("Ship it?", "Kept at 95%.")).toBe("You answered: Ship it? Kept at 95%.");
+    expect(answeredText("Go on", "Answered.")).toBe("You answered: Go on");
+    expect(answeredText("Yes", " Sent. ")).toBe("You answered: Yes");
+    expect(answeredText("Yes", undefined)).toBe("You answered: Yes");
+    expect(answeredText("Yes", "")).toBe("You answered: Yes");
   });
 });
 

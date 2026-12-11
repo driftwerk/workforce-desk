@@ -7,6 +7,8 @@ import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { useFloor } from "../floor/store";
 import { useOverview } from "../overview/store";
+import { servePictures } from "../pictures/testing";
+import { useBossStates } from "../rooms/bossState";
 import { useSettings } from "../settings/store";
 import { useAgentConfigs } from "./agentBrain";
 import { OverseesTheCrew } from "./OverseesTheCrew";
@@ -533,6 +535,81 @@ describe("Oversees the crew", () => {
     show(hub, `${START}\n[oversight]\nenabled = true\nlevel = "act"\n`);
     await waitFor(() => expect(hub.features).toHaveBeenCalled());
     expect(screen.queryByRole("combobox", { name: "Their model" })).toBeNull();
+  });
+
+  describe("running as one conversation", () => {
+    const ACTING = `${START}\n[oversight]\nenabled = true\nlevel = "act"\n`;
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    /** The hub's boss state, as it runs the boss now. */
+    const serveRuntime = (runtime: () => "classic" | "conversation" | null) =>
+      servePictures((url) => {
+        if (!url.pathname.endsWith("/api/desk/boss/ledger/state")) return json({});
+        const now = runtime();
+        return now ? json({ agent: "ledger", runtime: now, conversations: [] }) : new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
+      });
+    const one = () => screen.getByRole("checkbox", { name: /Run as one conversation/ }) as HTMLInputElement;
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      useBossStates.setState({}, true);
+    });
+
+    it("is offered only to an agent that oversees", () => {
+      show(fakeHub());
+      expect(screen.queryByRole("checkbox", { name: /Run as one conversation/ })).toBeNull();
+    });
+
+    it("writes the runtime line when switched on and takes it out when off, keeping the rest", async () => {
+      const fetch = serveRuntime(() => ((oversight()?.runtime as "conversation" | undefined) ?? "classic"));
+      show(fakeHub(), ACTING);
+      expect(one().checked).toBe(false);
+      await act(async () => fireEvent.click(one()));
+      await waitFor(() => expect(oversight()).toMatchObject({ enabled: true, level: "act", runtime: "conversation" }));
+      await waitFor(() => expect(useBossStates.getState()["local/ledger"]?.runtime).toBe("conversation"));
+      expect(one().checked).toBe(true);
+      expect(screen.getByRole("status").textContent).toBe("Saved.");
+      await act(async () => fireEvent.click(one()));
+      await waitFor(() => expect("runtime" in oversight()!).toBe(false));
+      expect(oversight()).toMatchObject({ enabled: true, level: "act" });
+      expect(one().checked).toBe(false);
+      expect(fetch.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith("/state"))).toHaveLength(2);
+    });
+
+    it("takes the line out again and says so on a hub that still runs it as before", async () => {
+      const hub = fakeHub();
+      serveRuntime(() => null);
+      show(hub, ACTING);
+      await act(async () => fireEvent.click(one()));
+      expect(
+        await screen.findByText("This hub can’t run a boss as one conversation yet, so it keeps checking in as before. Update Desk to turn it on."),
+      ).toBeTruthy();
+      expect("runtime" in oversight()!).toBe(false);
+      expect(hub.saveAgentConfig).toHaveBeenCalledTimes(2);
+      expect(one().checked).toBe(false);
+    });
+
+    it("leaves it on when the hub's state can't be read just now", async () => {
+      servePictures(() => new Response(JSON.stringify({ error: "unavailable" }), { status: 503, headers: { "content-type": "application/json" } }));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      show(fakeHub(), ACTING);
+      await act(async () => fireEvent.click(one()));
+      await waitFor(() => expect(oversight()?.runtime).toBe("conversation"));
+      expect(one().checked).toBe(true);
+      expect(screen.getByRole("status").textContent).toBe("Saved.");
+    });
+
+    it("shows the hub's own refusal and stays as it was", async () => {
+      serveRuntime(() => "classic");
+      const hub = fakeHub();
+      (hub.saveAgentConfig as ReturnType<typeof vi.fn>).mockImplementation(() =>
+        Promise.reject(new Error("That change couldn’t be saved. How the overseer runs must be classic or conversation.")),
+      );
+      show(hub, ACTING);
+      await act(async () => fireEvent.click(one()));
+      expect(await screen.findByText(/How the overseer runs must be classic or conversation/)).toBeTruthy();
+      expect(one().checked).toBe(false);
+      expect(hub.saveAgentConfig).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("says a watching overseer runs no sessions", () => {
