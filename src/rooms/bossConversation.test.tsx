@@ -245,20 +245,14 @@ describe("a boss's DM as its conversation", () => {
     expect(classic.container.querySelector(".msg-kind")?.textContent?.trim()).toBe("update");
   });
 
-  it("shows its working notes muted, one line until opened", async () => {
+  it("shows its working notes in full, open and muted, in markdown", async () => {
     serve(() => json(conversation(standing())));
-    const { container } = show([msg("w1", { content: "Ticket 3 finished.\nChecking its PR next.", note: true })]);
+    const { container } = show([msg("w1", { content: "Ticket 3 finished.\nChecking its **PR** next.", note: true })]);
     await screen.findByRole("status", { name: "Where Allan is" });
     const note = container.querySelector("article.msg-working-note")!;
-    expect(note.querySelector("details.msg-note-fold > summary.msg-text")).toBeTruthy();
+    expect(note.querySelector("details")).toBeNull();
     expect(note.textContent).toContain("working note");
-    const fold = note.querySelector("details.msg-note-fold") as HTMLDetailsElement;
-    expect(fold.querySelector("summary")?.textContent).toBe("Ticket 3 finished.");
-    expect(fold.querySelector(".rich")).toBeNull();
-    fold.open = true;
-    fireEvent(fold, new Event("toggle"));
-    expect(fold.querySelector("summary")?.textContent).toBe("Show less");
-    expect(fold.querySelector(".rich")?.textContent).toBe("Ticket 3 finished.\nChecking its PR next.");
+    expect(note.querySelector(".msg-text.rich")?.textContent).toBe("Ticket 3 finished.\nChecking its **PR** next.");
   });
 
   it("shows a working note once, muted, when the hub keeps what streamed live", async () => {
