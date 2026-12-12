@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { agentKey, type Agent } from "../chat/types";
 import { useChat } from "../chat/store";
+import { openInRooms } from "../rooms/AgentPanel";
 import { useDesk } from "../hub/store";
 import { thisComputer, thisComputerLower } from "../machines/words";
 import { Num, Problem } from "../crew/OverseesTheCrew";
@@ -32,6 +33,7 @@ import {
   notInForce,
   remoteBosses,
   SEES_NAME,
+  talkKey,
   type BossChoice,
   type BossDone,
   type BossLevel,
@@ -169,6 +171,15 @@ export function BossSheet({ group, preselect, onClose }: { group: string; presel
       setBusy(false);
     }
   };
+
+  /** Opens where the person talks with the boss, and closes the sheet. */
+  const message = () =>
+    run(async () => {
+      const key = await talkKey(group, hubs);
+      if (!key) return setProblem(`${bossName} isn’t ${name}’s boss any more.`);
+      openInRooms(key);
+      onClose();
+    });
 
   /** Makes `picked` the group's boss: a boss on another hub stopped first
    *  when another takes over. */
@@ -443,6 +454,11 @@ export function BossSheet({ group, preselect, onClose }: { group: string; presel
         <footer className="dialog-foot">
           {linkedHere && status && !changed && (
             <>
+              {!status.stopping && (
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={message}>
+                  Message {bossName}
+                </button>
+              )}
               {status.stopping ? null : status.paused ? (
                 <button type="button" className="btn btn-sm" disabled={busy} onClick={resume}>
                   Let {bossName} go on

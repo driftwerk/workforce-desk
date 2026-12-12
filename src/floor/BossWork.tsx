@@ -4,6 +4,7 @@
 // and a session's tile says which item of it the session holds.
 
 import { useChat } from "../chat/store";
+import { splitKey } from "../chat/thread";
 import { agentKey, type Agent } from "../chat/types";
 import { useSessionName } from "../groups/names";
 import { useDesk } from "../hub/store";
@@ -58,7 +59,7 @@ export const useHolding = (session: string | null | undefined): Held | null => {
 /** A tile's word that its session holds an item of a boss's work list. */
 export function Holding({ session }: { session: string | null | undefined }) {
   const held = useHolding(session);
-  const boss = useChat((s) => (held ? s.roster.find((a) => agentKey(a) === held.boss)?.name : undefined));
+  const boss = useChat((s) => (held ? s.roster.find((a) => agentKey(a) === splitKey(held.boss).agent)?.name : undefined));
   if (!held) return null;
   return (
     <span className="chip boss-holding" title={boss ? `On ${boss}’s work list` : "On its boss’s work list"}>

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
+import { BOSS_CHANNEL } from "../chat/thread";
 import { DESK_DM, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
@@ -78,6 +79,16 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
   };
 }
 
+/** What you're told of `d`, delivered into one of your conversations with
+ *  `name` on `hub` and kept there as `said`: in your DM, all of it as its
+ *  kind deserves but a boss's reaction, which shows on your message; in a
+ *  group's boss conversation, only the boss's own words
+ *  to you, as in its DM. A room's is told of once it's kept in the room. */
+export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
+  const told = (d.channel === DESK_DM && !said?.mark?.reacts_to) || (d.channel.startsWith(BOSS_CHANNEL) && !!said?.mark?.told);
+  return told ? dmNotice(hub, d, said, name) : null;
+}
+
 /** A message was delivered into one of your conversations on `hub`. */
 async function arrived(hub: HubAccount, d: Delivered) {
   await drainer.drain(hub, d.agentId, d.channel).catch(() => false);
@@ -85,12 +96,9 @@ async function arrived(hub: HubAccount, d: Delivered) {
   const { roster } = useChat.getState();
   const agent = roster.find((a) => a.hubId === hub.id && a.id === d.agentId);
   const text = said ? textOf(said) : "";
-  // A room's is told of once it's kept in the room.
-  if (d.channel === DESK_DM) {
-    void refreshDms(hub);
-    // A boss's reaction on your message shows on it: nothing to tell you.
-    if (!said?.mark?.reacts_to) notifyPlace(dmNotice(hub, d, said, agent?.name ?? d.agentId));
-  }
+  if (d.channel === DESK_DM) void refreshDms(hub);
+  const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
+  if (notice) notifyPlace(notice);
   if (d.spoken && agent && text) readAloud(agent, text);
 }
 

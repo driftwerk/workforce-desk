@@ -22,7 +22,7 @@ import type { BossState } from "../hub/types";
 import { conversing, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
-import { contextBefore, copyToChat, fetchThreads, splitKey, threadChannel, threadKey, type ThreadSummary } from "./thread";
+import { channelOf, contextBefore, copyToChat, fetchThreads, splitKey, threadKey, type ThreadSummary } from "./thread";
 import { readAround, type Around } from "./search";
 import { emptyQueue, heldRetryMs, keepQueue, keptItems, merged, readQueue, withKept, type Queue } from "./queue";
 import { deskState } from "../restore/boot";
@@ -507,8 +507,8 @@ const readShown = new Map<string, number>();
 const mySets = new Map<string, number>();
 
 /** The agent a conversation key is with, on its hub: a thread's key
- *  (`<agent>#<parent>`) is with the agent of the DM it is on, and `channel`
- *  is where on the hub it is kept. */
+ *  (`<agent>#<parent>`) and a boss conversation's are with the agent of the
+ *  DM they are beside, and `channel` is where on the hub each is kept. */
 const whereIs = (
   s: Pick<ChatStore, "roster" | "hubs">,
   key: string,
@@ -516,7 +516,8 @@ const whereIs = (
   const { agent: base, parent } = splitKey(key);
   const agent = s.roster.find((a) => agentKey(a) === base);
   const hub = agent && s.hubs.find((h) => h.id === agent.hubId);
-  return agent && hub ? { agent, hub, ...(parent ? { parent, channel: threadChannel(parent) } : {}) } : null;
+  const channel = channelOf(key);
+  return agent && hub ? { agent, hub, ...(parent ? { parent } : {}), ...(channel ? { channel } : {}) } : null;
 };
 
 /** Whether the thread on `parent` in DM `base` was started by its parent
@@ -545,7 +546,7 @@ export const turnOf = (key: string, voice?: DeskVoice): DeskTurn => {
 const ensure = (key: string): boolean => {
   if (live.has(key)) return true;
   const { roster, hubs } = useChat.getState();
-  const { agent: base, parent } = splitKey(key);
+  const { agent: base, parent, boss } = splitKey(key);
   const agent = roster.find((a) => agentKey(a) === base);
   const hub = agent && hubs.find((h) => h.id === agent.hubId);
   if (!agent || !hub) return false;
@@ -566,7 +567,8 @@ const ensure = (key: string): boolean => {
   const convo = new Conversation(hub, agent.id, (c) => {
     const was = useChat.getState().conversations[key];
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: c } }));
-    if (c.features && c.features !== was?.features) useChat.getState().learnFeatures(hub.id, c.features);
+    // A boss conversation is offered less than its hub's DMs are.
+    if (c.features && c.features !== was?.features && !boss) useChat.getState().learnFeatures(hub.id, c.features);
     if (!parent && c.features?.has(FEATURES.dmThreads) && !was?.features?.has(FEATURES.dmThreads)) void useChat.getState().loadThreads(key);
     // Back after the hub restarted, or told frames were missed: what was
     // said meanwhile is only in its copy.
@@ -610,7 +612,7 @@ const ensure = (key: string): boolean => {
           live.get(key)?.forget(t.ref);
         });
       });
-  }, parent ? threadChannel(parent) : undefined);
+  }, channelOf(key));
   convo.onQueued = (ticket, outcome) => settleQueued(key, ticket, outcome);
   live.set(key, convo);
   if (!parent) {
@@ -764,7 +766,7 @@ export const useChat = create<ChatStore>((set, get) => ({
   },
   reopenDm: () => {
     const key = get().activeAgent;
-    if (key && !live.has(key) && get().roster.some((a) => agentKey(a) === key)) get().openDm(key);
+    if (key && !live.has(key) && get().roster.some((a) => agentKey(a) === splitKey(key).agent)) get().openDm(key);
   },
   setPanelAgent: (key) => {
     set((s) => (s.panelAgent === key ? s : { panelAgent: key }));

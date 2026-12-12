@@ -6,17 +6,51 @@ import type { ChatMessage, DeskLine, HubAccount } from "./types";
 // own on a message, kept under the agent's key and the parent's id, so it has
 // its own history and queue and its turns run beside the DM's.
 
+// A group's boss on another hub that runs the group as one conversation
+// is had beside its DM too, on the channel its link opened: kept under the
+// agent's key, the group and the hub's key for the group.
+
 /** The key of the thread on DM message `parent` of agent `agent`. */
 export const threadKey = (agent: string, parent: string): string => `${agent}#${parent}`;
 
-/** The agent's key, and the parent of the thread when the key is one. */
-export const splitKey = (key: string): { agent: string; parent?: string } => {
+/** A group's boss conversation: the sidebar group it bosses, and the key its
+ *  hub knows the group by. */
+export interface BossOf {
+  group: string;
+  scope: string;
+}
+
+/** What follows `#` in a boss conversation's key, before its group. */
+const BOSS_MARK = "boss:";
+
+/** The key of agent `agent`'s boss conversation over `of`. */
+export const bossKey = (agent: string, of: BossOf): string => `${agent}#${BOSS_MARK}${of.group}:${of.scope}`;
+
+/** The agent's key, and the parent of the thread or the group of the boss
+ *  conversation when the key is one. */
+export const splitKey = (key: string): { agent: string; parent?: string; boss?: BossOf } => {
   const at = key.lastIndexOf("#");
-  return at < 0 ? { agent: key } : { agent: key.slice(0, at), parent: key.slice(at + 1) };
+  if (at < 0) return { agent: key };
+  const agent = key.slice(0, at);
+  const rest = key.slice(at + 1);
+  const of = rest.startsWith(BOSS_MARK) ? rest.slice(BOSS_MARK.length) : "";
+  const colon = of.lastIndexOf(":");
+  return colon > 0 && colon < of.length - 1
+    ? { agent, boss: { group: of.slice(0, colon), scope: of.slice(colon + 1) } }
+    : { agent, parent: rest };
 };
 
 /** The Desk channel of the thread on `parent`. */
 export const threadChannel = (parent: string): string => `desk:thread:${parent}`;
+
+/** What the channel of a group's boss conversation starts with. */
+export const BOSS_CHANNEL = "desk:boss:";
+
+/** The channel conversation `key` is kept on: none for a DM. */
+export const channelOf = (key: string): string | undefined => {
+  const { parent, boss } = splitKey(key);
+  return parent ? threadChannel(parent) : boss && `${BOSS_CHANNEL}${boss.scope}`;
+};
 
 /** One thread of the DM, as the hub lists it. */
 export interface ThreadSummary {

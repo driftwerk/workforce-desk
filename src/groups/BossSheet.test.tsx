@@ -332,3 +332,46 @@ describe("why Act fully isn't in force", () => {
     expect(fullLine("Allan")).toBe("Once Allan allows a request, Desk’s ship and irreversible checks no longer apply; its hold, breaker and agent-settings checks still do.");
   });
 });
+
+describe("messaging a group's boss on another hub", () => {
+  const talkedIn = (scope: string | null) =>
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === "boss_conversation" ? { hub: "driftwerk", agent: "allan", scope } : answers(cmd, args),
+    );
+
+  beforeEach(() => {
+    status = linked(FULL);
+    useChat.setState({ activeAgent: null });
+  });
+
+  it("opens its conversation over the group where its hub runs it as one", async () => {
+    talkedIn("9f2cab");
+    const closed = vi.fn();
+    render(<BossSheet group="acme" onClose={closed} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(calls.invoke).toHaveBeenCalledWith("boss_conversation", { group: "acme" });
+    expect(useChat.getState().activeAgent).toBe("driftwerk/allan#boss:acme:9f2cab");
+  });
+
+  it("opens the DM with a classic boss, as ever", async () => {
+    talkedIn(null);
+    const closed = vi.fn();
+    render(<BossSheet group="acme" onClose={closed} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(useChat.getState().activeAgent).toBe("driftwerk/allan");
+  });
+
+  it("says so when the group has no boss there any more, and offers no message while it is stopped", async () => {
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => (cmd === "boss_conversation" ? null : answers(cmd, args)));
+    render(<BossSheet group="acme" onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));
+    expect(await screen.findByText("Allan isn’t Acme’s boss any more.")).toBeTruthy();
+    cleanup();
+    status = linked(FULL, { stopping: true });
+    await open();
+    await screen.findByRole("button", { name: "Stop Allan again" });
+    expect(screen.queryByRole("button", { name: "Message Allan" })).toBeNull();
+  });
+});

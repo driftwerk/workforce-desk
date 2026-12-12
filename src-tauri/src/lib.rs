@@ -1424,6 +1424,7 @@ pub fn run() {
             key_copies::key_copies_kept,
             bosses::boss_offer,
             bosses::boss_status,
+            bosses::boss_conversation,
             bosses::boss_link,
             bosses::boss_set,
             bosses::boss_pause,
