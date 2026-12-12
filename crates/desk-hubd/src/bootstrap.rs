@@ -336,17 +336,17 @@ mod tests {
 
     /// A hub that refuses connections for `slow_for`, then answers 200 to
     /// everything. Returns its address and how many requests it has seen.
-    async fn slow_hub(
-        slow_for: Duration,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = probe.local_addr().unwrap();
-        drop(probe); // nothing listens yet: connections are refused
+    /// Its address is held from the start, so no other test's socket can
+    /// take it and answer or refuse in its place.
+    fn slow_hub(slow_for: Duration) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let addr = socket.local_addr().unwrap();
         let served = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = served.clone();
         tokio::spawn(async move {
             tokio::time::sleep(slow_for).await;
-            let l = tokio::net::TcpListener::bind(addr).await.unwrap();
+            let l = socket.listen(1024).unwrap();
             loop {
                 let (mut sock, _) = l.accept().await.unwrap();
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -383,7 +383,7 @@ mod tests {
     /// allow (scaled down) is still waited for.
     #[tokio::test]
     async fn pairing_keeps_waiting_for_a_slow_hub() {
-        let (base, served) = slow_hub(Duration::from_millis(700)).await;
+        let (base, served) = slow_hub(Duration::from_millis(700));
         let started = std::time::Instant::now();
         tokio::time::timeout(
             Duration::from_secs(10),
@@ -398,25 +398,31 @@ mod tests {
     /// A hub that is up answers the first poll without any waiting.
     #[tokio::test]
     async fn a_ready_hub_is_paired_at_once() {
-        let (base, _) = slow_hub(Duration::ZERO).await;
+        let (base, _) = slow_hub(Duration::ZERO);
         // Until it listens: on a busy machine that can take longer than any
         // fixed pause, and a refused first poll waits a retry.
         let addr = base.trim_start_matches("http://").to_string();
         while tokio::net::TcpStream::connect(&addr).await.is_err() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let retry = Retry::default();
-        let started = std::time::Instant::now();
-        wait_for_hub(&test_hub(base), &retry).await;
-        // Sooner than the first retry: the first poll was the one answered.
-        assert!(started.elapsed() < retry.first);
+        // A retry an hour away: only the first poll can be the one answered.
+        let retry = Retry {
+            first: Duration::from_secs(3600),
+            ..Retry::default()
+        };
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            wait_for_hub(&test_hub(base), &retry),
+        )
+        .await
+        .expect("the first poll wasn't answered");
     }
 
     /// The wait has no end of its own: it is stopped from outside, which is
     /// how a hub that exits ends it.
     #[tokio::test]
     async fn the_wait_ends_only_when_stopped() {
-        let (base, _) = slow_hub(Duration::from_secs(3600)).await;
+        let (base, _) = slow_hub(Duration::from_secs(3600));
         let waiting = tokio::spawn({
             let hub = test_hub(base);
             async move { wait_for_hub(&hub, &quick()).await }

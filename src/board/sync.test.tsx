@@ -699,6 +699,28 @@ describe("the link dialog", () => {
       });
     });
 
+    it("keeps a state the person maps the moment the hub's states show", async () => {
+      native.route = ghRoutes;
+      await open();
+      fireEvent.click(await screen.findByRole("button", { name: "Link a repository’s issues instead" }));
+      // Chosen in the same turn the states are drawn, before anything after that render runs.
+      const chosen = new Promise<void>((resolve) => {
+        const drawn = new MutationObserver(() => {
+          const doing = screen.queryByLabelText("Doing moves its issue to");
+          if (!doing) return;
+          drawn.disconnect();
+          fireEvent.change(doing, { target: { value: "label:in progress" } });
+          resolve();
+        });
+        drawn.observe(document.body, { subtree: true, childList: true });
+      });
+      fireEvent.change(await screen.findByLabelText("sam’s repository"), { target: { value: "sam/web" } });
+      await chosen;
+      await act(async () => {});
+      expect((screen.getByLabelText("Doing moves its issue to") as HTMLSelectElement).value).toBe("label:in progress");
+      expect((screen.getByLabelText("To do moves its issue to") as HTMLSelectElement).value).toBe("Open");
+    });
+
     it("lists another owner's projects when the owner is changed, and links a project with its id and a repo for new tickets", async () => {
       native.route = ghRoutes;
       await open();
