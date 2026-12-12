@@ -257,6 +257,20 @@ describe("a boss's DM as its conversation", () => {
     expect(note.querySelector(".msg-text.rich")?.textContent).toBe("Ticket 3 finished.\nChecking its **PR** next.");
   });
 
+  it("shows its reaction on your message, never as a message of its own", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([
+      msg("u1", { role: "user", content: "ok thanks", at: "2026-12-11T14:00:00Z" }),
+      msg("r1", { content: "👍", reactsTo: "u1", at: "2026-12-11T14:00:05Z" }),
+      msg("r2", { content: "👍", reactsTo: "u1", at: "2026-12-11T14:00:06Z" }),
+    ]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    expect([...container.querySelectorAll("[data-message-id]")].map((m) => m.getAttribute("data-message-id"))).toEqual(["u1"]);
+    const on = screen.getByRole("group", { name: "Reactions" });
+    expect(on.textContent).toBe("👍");
+    expect(on.closest(".room-msg")?.querySelector("[data-message-id]")?.getAttribute("data-message-id")).toBe("u1");
+  });
+
   it("shows a working note once, muted, when the hub keeps what streamed live", async () => {
     serve(() => json(conversation(standing())));
     const { container } = show(
@@ -520,6 +534,11 @@ describe("telling you of what it posts", () => {
   it("tells you of all your DM is given, as ever", () => {
     for (const said of [{ id: "p1", from: "agent" as const, text: "Roundup" }, undefined])
       for (const kind of ["update", "notice", "reminder"] as const) expect(deliveryNotice(HUB, delivered(kind), said, "Allan")).toEqual(dmNotice(HUB, delivered(kind), said, "Allan"));
+  });
+
+  it("tells you of no reaction a boss puts on your message in your DM", () => {
+    const reaction = { id: "r1", from: "agent" as const, text: "👍", mark: { reacts_to: "u1" } };
+    for (const kind of ["update", "reminder"] as const) expect(deliveryNotice(HUB, delivered(kind), reaction, "Allan")).toBeNull();
   });
 });
 

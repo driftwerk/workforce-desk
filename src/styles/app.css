@@ -4175,6 +4175,19 @@ samp,
 .msg-note {
   margin-left: 6px;
 }
+/* A boss's reaction on your message: a small emoji pill under it. */
+.msg-reactions {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.msg-reaction {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--raised);
+  font-size: 14px;
+  line-height: 20px;
+}
 .also-in-room {
   display: flex;
   align-items: center;

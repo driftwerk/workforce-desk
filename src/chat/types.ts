@@ -203,6 +203,9 @@ export interface ChatMessage {
   /** A notice the boss's conversation was given, by its kind: one compact
    *  row of its DM, never for you. */
   notice?: string;
+  /** A boss's reaction (its content, an emoji) on your message of this id:
+   *  shown on that message, never as one of its own. */
+  reactsTo?: string;
   /** A turn's failure that a later answer has replaced: shown folded away. */
   superseded?: boolean;
   /** A command the hub answered itself (`/status`, `cmd: help`, an unknown
@@ -378,6 +381,9 @@ export interface DeskMark {
   /** The kind of notice a boss's conversation was given (`turn_end`,
    *  `watch_end`, …), with `noticed`: one row of its DM, its whole text. */
   notice?: string;
+  /** A boss's reaction, an emoji, on your message of this id
+   *  (`crew.react`): shown on it, never as a message, and never notifies. */
+  reacts_to?: string;
 }
 
 /** What a live turn is doing, as a snapshot says. */
