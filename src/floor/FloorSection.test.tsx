@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { useCharges } from "../crew/chargeStore";
@@ -6,6 +6,8 @@ import { useHubLayout } from "../groups/hubLayout";
 import type { Layout } from "../groups/model";
 import { useDesk } from "../hub/store";
 import type { BossView, ChargeView, Need, PlanProgress, Session, Work } from "../hub/types";
+import { servePictures } from "../pictures/testing";
+import { useBossStates, useBossWorks } from "../rooms/bossState";
 import { useSettings } from "../settings/store";
 import { DeskTile, FloorSection, PlanProgressCard, SealedNotes, handledOf, handledSaid, useFolded } from "./FloorSection";
 import { useOverview } from "../overview/store";
@@ -152,6 +154,48 @@ describe("a group's section", () => {
     expect(within(within(sec).getByRole("article", { name: "acme-api" })).getByText("yours")).toBeTruthy();
     fireEvent.click(within(sec).getByRole("button", { name: "Done today · 1" }));
     expect(within(sec).getAllByText("acme-api").length).toBeGreaterThan(1);
+  });
+
+  it("shows its boss's work list in place of its plans while the boss runs as one conversation, and which item a session holds", async () => {
+    const said = { scope: "acme", doing: "running", paused: null, failures: 0, pending: 0, openWork: 1, openWatches: 0, said: "Working." };
+    const task = { kind: "task", title: "Rebase onto main", detail: "", state: "doing", holder: { kind: "session", session: "s-web" }, ticket: null, pr: null, waitsOn: null, dueAt: null, evidence: null, children: [] };
+    const answer = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    servePictures((url) =>
+      url.pathname.endsWith("/sarah/state")
+        ? answer({ runtime: "conversation", conversations: [said] })
+        : url.pathname.endsWith("/sarah/work")
+          ? answer({ runtime: "conversation", conversations: [{ scope: "acme", work: [task], moreWork: 0, watches: [] }] })
+          : answer({}),
+    );
+    try {
+      render(<FloorSection section={of("acme")} now={NOW} />);
+      const sec = screen.getByRole("region", { name: "Acme" });
+      const list = await within(sec).findByRole("group", { name: "Sarah’s work list" });
+      await waitFor(() => expect(list.textContent).toContain("Rebase onto main"));
+      expect(within(sec).queryByRole("group", { name: "Plan: Checkout v2" })).toBeNull();
+      expect(within(within(sec).getByRole("article", { name: "acme-web" })).getByText("holding: Rebase onto main")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+      useBossStates.setState({}, true);
+      useBossWorks.setState({}, true);
+    }
+  });
+
+  it("keeps its plans, and shows no work list, while its boss is classic", async () => {
+    const fetch = servePictures((url) =>
+      new Response(JSON.stringify(url.pathname.endsWith("/sarah/state") ? { runtime: "classic", conversations: [] } : {}), { headers: { "content-type": "application/json" } }),
+    );
+    try {
+      render(<FloorSection section={of("acme")} now={NOW} />);
+      await waitFor(() => expect(useBossStates.getState()["local/sarah"]?.runtime).toBe("classic"));
+      const sec = screen.getByRole("region", { name: "Acme" });
+      expect(within(sec).getByRole("group", { name: "Plan: Checkout v2" })).toBeTruthy();
+      expect(within(sec).queryByRole("group", { name: "Sarah’s work list" })).toBeNull();
+      expect(fetch.mock.calls.some((call: unknown[]) => String(call[0]).includes("/work"))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      useBossStates.setState({}, true);
+    }
   });
 
   it("keeps its needs in view when collapsed, and nothing else", () => {

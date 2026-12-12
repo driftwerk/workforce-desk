@@ -1054,6 +1054,59 @@ export interface BossState {
   conversations: BossStanding[];
 }
 
+/** Who holds an item of a boss's work list: one of your sessions, you,
+ *  the boss itself, or someone outside Desk. */
+export type BossHolder = { kind: "session"; session: string } | { kind: "person" } | { kind: "boss" } | { kind: "outside"; who: string };
+
+/** One item of a boss's work list, its children under it: what it owes,
+ *  who holds it and what it waits on. */
+export interface BossWorkItem {
+  kind: "goal" | "task" | "ask" | "promise";
+  title: string;
+  detail: string;
+  state: "open" | "doing" | "waiting" | "done" | "dropped";
+  holder: BossHolder;
+  ticket: string | null;
+  pr: string | null;
+  waitsOn: string | null;
+  dueAt: string | null;
+  /** What shows it done, or why it was dropped. */
+  evidence: string | null;
+  children: BossWorkItem[];
+}
+
+/** A wait a boss started itself: a pull request, a CI run, a branch or a
+ *  time, with its own note. */
+export interface BossWatch {
+  kind: "pr" | "run" | "branch" | "time";
+  repo: string | null;
+  number: number | null;
+  branch: string | null;
+  untilMerged: boolean;
+  note: string;
+  dueAt: string | null;
+  expiresAt: string;
+  /** Reads of it on GitHub in a row that failed. */
+  failures: number;
+}
+
+/** One of your conversations with a boss, as the Floor shows it. */
+export interface BossWorkOf {
+  /** `main`, or the bossed group's key: never shown. */
+  scope: string;
+  /** Its first items, in the list's order, up to as many as the hub shows. */
+  work: BossWorkItem[];
+  /** The items past those. */
+  moreWork: number;
+  watches: BossWatch[];
+}
+
+/** A boss's work lists and watches in its conversations with you. */
+export interface BossWork {
+  runtime: BossRuntime;
+  conversations: BossWorkOf[];
+}
+
 /** The agent overseeing the crew, if any. */
 export interface Manager {
   agentId: string | null;

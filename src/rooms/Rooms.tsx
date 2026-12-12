@@ -527,7 +527,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
               </button>
             ))}
           </div>
-          {overseeing && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
+          {overseeing && !conversation && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
         </header>
       )}
       {tab === "settings" ? (
@@ -710,8 +710,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             )}
           </div>
           {searching && <SearchResults s={search} name={agent.name} onPick={pick} />}
-          {/* How the boss tells you things, beside its chat. */}
-          {overseeing && !searching && !inPane && <UpdatesBeside agent={agent} focus={updatesFocus} />}
+          {/* How a classic boss tells you things, beside its chat: one that
+              runs as one conversation tells you in it. */}
+          {overseeing && !conversation && !searching && !inPane && <UpdatesBeside agent={agent} focus={updatesFocus} />}
           </div>
           {editNote && (
             <p className="composer-note small" role="status">

@@ -6,12 +6,12 @@ import { useChat, type History } from "../chat/store";
 import { FEATURES, type ChatMessage, type HubAccount } from "../chat/types";
 import { bossOf } from "../hub/client";
 import { useDesk } from "../hub/store";
-import type { BossStanding, BossState } from "../hub/types";
+import type { BossStanding, BossState, BossWork } from "../hub/types";
 import { dmNotice } from "../hubs/follow";
 import type { Delivered } from "../hubs/link";
 import { servePictures } from "../pictures/testing";
 import { useReads } from "../unread/reads";
-import { BOSS_STATE_EVERY_MS, readBossState, resumable, shownStanding, useBossState, useBossStates } from "./bossState";
+import { BOSS_STATE_EVERY_MS, readBossState, readBossWork, resumable, shownStanding, useBossState, useBossStates, useBossWork, useBossWorks } from "./bossState";
 import { Rooms } from "./Rooms";
 
 vi.mock("@workforce/rich", () => ({
@@ -76,6 +76,7 @@ const show = (messages: ChatMessage[], live: ChatMessage[] = []) => {
 beforeEach(() => {
   useDesk.setState({ activeRoom: null, hub: null });
   useBossStates.setState({}, true);
+  useBossWorks.setState({}, true);
   useReads.setState({ local: {}, dms: {}, loaded: false });
 });
 afterEach(() => {
@@ -393,6 +394,96 @@ describe("keeping it read", () => {
     answers[0]!(json(conversation(paused("stop", "Paused: you stopped me."))));
     await first;
     expect(shownStanding(useBossStates.getState()["dw/allan"])?.said).toBe("Waiting on 1 watch.");
+  });
+});
+
+describe("keeping its work list read", () => {
+  const listed = (title: string): BossWork => ({
+    runtime: "conversation",
+    conversations: [
+      {
+        scope: "main",
+        work: [{ kind: "task", title, detail: "", state: "open", holder: { kind: "boss" }, ticket: null, pr: null, waitsOn: null, dueAt: null, evidence: null, children: [] }],
+        moreWork: 0,
+        watches: [],
+      },
+    ],
+  });
+  const hook = (shown = true) => renderHook(({ shown }) => useBossWork("dw/allan", HUB, "allan", shown), { initialProps: { shown } });
+  const listReads = (fetch: ReturnType<typeof servePictures>) => fetch.mock.calls.filter((call: unknown[]) => String(call[0]).endsWith("/api/desk/boss/allan/work")).length;
+  const serveBoth = (state: () => BossState, work: () => BossWork = () => listed("Ship it")) =>
+    servePictures((url) => (url.pathname.endsWith("/state") ? json(state()) : url.pathname.endsWith("/work") ? json(work()) : json({})));
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  });
+
+  it("reads it once however many views show it, again as its state moves, and every so often, until the last view goes", async () => {
+    vi.useFakeTimers();
+    let open = 1;
+    const fetch = serveBoth(() => conversation(standing({ openWork: open })));
+    const one = hook();
+    const two = hook();
+    await act(async () => {});
+    expect(listReads(fetch)).toBe(1);
+    expect(one.result.current.work?.conversations[0]?.work[0]?.title).toBe("Ship it");
+    open = 2;
+    await act(async () => void readBossState("dw/allan", HUB, "allan"));
+    expect(listReads(fetch)).toBe(2);
+    await act(async () => void readBossState("dw/allan", HUB, "allan"));
+    expect(listReads(fetch)).toBe(2);
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(listReads(fetch)).toBe(3);
+    one.unmount();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS));
+    expect(listReads(fetch)).toBe(4);
+    two.unmount();
+    open = 3;
+    await act(async () => void readBossState("dw/allan", HUB, "allan"));
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 3));
+    expect(listReads(fetch)).toBe(4);
+  });
+
+  it("reads nothing while out of sight or while Desk is hidden, and nothing of a classic boss", async () => {
+    vi.useFakeTimers();
+    const fetch = serveBoth(() => conversation(standing()));
+    const { rerender } = hook(false);
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(listReads(fetch)).toBe(0);
+    rerender({ shown: true });
+    await act(async () => {});
+    expect(listReads(fetch)).toBe(1);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(listReads(fetch)).toBe(1);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(listReads(fetch)).toBe(2);
+    cleanup();
+    useBossStates.setState({}, true);
+    const classic = serveBoth(() => ({ runtime: "classic", conversations: [] }));
+    const { result } = hook();
+    await act(async () => void vi.advanceTimersByTime(BOSS_STATE_EVERY_MS * 2));
+    expect(listReads(classic)).toBe(0);
+    expect(result.current.work).toBeUndefined();
+  });
+
+  it("keeps the latest read when an earlier one answers after it, and what it knew when a read says the same", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    servePictures(() => json({})).mockImplementation(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    const first = readBossWork("dw/allan", HUB, "allan");
+    const second = readBossWork("dw/allan", HUB, "allan");
+    answers[1]!(json(listed("Latest")));
+    await second;
+    answers[0]!(json(listed("Earlier")));
+    await first;
+    const known = useBossWorks.getState()["dw/allan"];
+    expect(known?.conversations[0]?.work[0]?.title).toBe("Latest");
+    const third = readBossWork("dw/allan", HUB, "allan");
+    answers[2]!(json(listed("Latest")));
+    await third;
+    expect(useBossWorks.getState()["dw/allan"]).toBe(known);
   });
 });
 

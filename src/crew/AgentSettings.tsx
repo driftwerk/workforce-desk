@@ -23,6 +23,8 @@ import { useAgentImage } from "../pictures/who";
 import { CheckingIn, HowTheyRemember, HowTheyWork } from "./AgentAbilities";
 import { BossPlans } from "./PlanRow";
 import { UpdatesSettings } from "./Updates";
+import { conversing, useBossState } from "../rooms/bossState";
+import { useOutOfSight } from "../panels/Stage";
 import { OverseesTheCrew } from "./OverseesTheCrew";
 import { MailSorting, useMailSorting } from "./MailSorting";
 import { reachesEmail } from "./sortRules";
@@ -54,6 +56,8 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const { BossOfAGroup } = useContext(MainWindowParts);
   const config = useAgentConfigs((s) => s.configs[agentKey(agent)]);
   const mail = useMailSorting(hub, agent.id, !local || reachesEmail(config));
+  const inSight = !useOutOfSight();
+  const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
   return (
     <div className="agent-page">
       <div className="agent-settings">
@@ -81,7 +85,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {/* An agent on a paired hub (not a machine's engine) can boss one
             of the person's groups, through that group's Boss sheet. */}
         {hub && !local && !hub.machine && BossOfAGroup && <BossOfAGroup agent={agent} hub={hub} />}
-        {local && <UpdatesSettings agent={agent} />}
+        {local && !conversation && <UpdatesSettings agent={agent} />}
         {local && <BossPlans boss={agent.id} name={agent.name} />}
         {local && <FineTuning agent={agent} onOpen={onOpenFiles} />}
         {local && !agent.isDefault && <Remove agent={agent} />}
