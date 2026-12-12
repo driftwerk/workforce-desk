@@ -18,6 +18,7 @@ vi.mock("./conversation", async (original) => ({
     close() {
       this.closed = true;
     }
+    endsOwnTurns() {}
   },
 }));
 

@@ -9,6 +9,7 @@ import { ImageBudget } from "../shell/RemoteImage";
 import { plainError } from "../ui/plainError";
 import { firstLine } from "../unread/notices";
 import { readBossState, resumable } from "./bossState";
+import { overseerShown } from "./Overseer";
 
 /** Under the DM's header: working or what it waits on, in a quiet line; or
  *  paused, why and what ends it, with Resume where Resume lifts it. */
@@ -74,18 +75,60 @@ function Fold({ className, head, body, summary, text }: { className: string; hea
   );
 }
 
-/** A notice the hub posted in the conversation: one compact row, opening
- *  to the rest of what it says. */
+/** How each kind of notice a boss's conversation is given shows in its
+ *  DM: what it is, and its dot. A kind Desk doesn't know shows as a plain
+ *  notice. */
+const NOTICE_KINDS: Readonly<Record<string, { label: string; dot: string }>> = {
+  turn_end: { label: "Finished", dot: "ev-done" },
+  asked: { label: "Asks", dot: "ev-blocked" },
+  request: { label: "Request", dot: "ev-blocked" },
+  failed: { label: "Failed", dot: "ev-failed" },
+  delivery: { label: "Delivered", dot: "ev-manager" },
+  person_elsewhere: { label: "You wrote elsewhere", dot: "ev-you" },
+  watch_end: { label: "Watch ended", dot: "ev-done" },
+  limit: { label: "Plan limit", dot: "ev-blocked" },
+  handed: { label: "Handed over", dot: "ev-manager" },
+  preference: { label: "Preference", dot: "ev-manager" },
+  due: { label: "Due", dot: "ev-manager" },
+  quiet: { label: "Gone quiet", dot: "ev-quiet" },
+};
+
+/** Whether `m` shows as a notice row: a notice its conversation was given,
+ *  or, in a boss's conversation (`conversation`), any plain notice. */
+export const noticeRow = (m: ChatMessage, conversation: boolean): boolean =>
+  !!m.notice || (conversation && m.delivery === "notice" && !overseerShown(m.desk));
+
+/** A notice in the conversation: one compact row, its kind and first
+ *  line, opening to all it says. */
 export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMessage }) {
-  const [head = "", ...rest] = message.content.trim().split("\n");
-  const more = rest.join("\n").trim();
+  const kind = message.notice ? NOTICE_KINDS[message.notice] : undefined;
+  const text = message.content.trim();
+  const head = firstLine(text);
+  const label = kind && <span className="dm-notice-kind">{kind.label} · </span>;
   return (
     <div className="ev dm-notice" data-message-id={message.id}>
       <time className="ev-time" dateTime={message.at}>
         {clock(message.at)}
       </time>
-      <span className="ev-dot ev-manager" aria-hidden="true" />
-      {more ? <Fold className="ev-text" body="dm-notice-more" summary={() => head} text={more} /> : <span className="ev-text">{head}</span>}
+      <span className={`ev-dot ${kind?.dot ?? "ev-manager"}`} aria-hidden="true" />
+      {text === head ? (
+        <span className="ev-text">
+          {label}
+          {head}
+        </span>
+      ) : (
+        <Fold
+          className="ev-text"
+          body="dm-notice-more"
+          summary={(open) => (
+            <>
+              {label}
+              {open ? "Show less" : head}
+            </>
+          )}
+          text={text}
+        />
+      )}
     </div>
   );
 });

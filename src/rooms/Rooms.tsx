@@ -2,9 +2,8 @@ import { useCopyOnSelect } from "../ui/copyOnSelect";
 import { CopiedHint } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, NoticeRow } from "./BossConversation";
-import { overseerShown } from "./Overseer";
-import { conversing, shownStanding, toldYou, useBossState } from "./bossState";
+import { BossBanner, NoticeRow, noticeRow } from "./BossConversation";
+import { conversing, shownStanding, useBossState } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
@@ -74,6 +73,10 @@ const saidKey = (m: ChatMessage): string => `${m.role}\u0000${m.content.trim()}`
 
 /** A message's time in ms; 0 when it has none. */
 const ms = (iso: string): number => Date.parse(iso) || 0;
+
+/** Whether `m` is the agent's, said for you: not a boss's working note, nor
+ *  a notice row of its conversation (`conversation`). */
+const forYou = (m: ChatMessage, conversation: boolean): boolean => m.role === "assistant" && !m.note && !noticeRow(m, conversation);
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -445,7 +448,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   };
   if (newLine.current === undefined && read && readAtOpen.current !== undefined) {
     const r = readAtOpen.current;
-    newLine.current = r ? (shown.find((m) => m.role === "assistant" && !m.note && ms(m.at) > ms(r.at))?.id ?? null) : null;
+    const unread = r ? shown.filter((m) => ms(m.at) > ms(r.at)) : [];
+    // A plain notice is for you unless its DM is a boss's conversation: it
+    // waits until that's known.
+    if (bossState !== undefined || !unread.some((m) => m.delivery === "notice" && !m.notice))
+      newLine.current = unread.find((m) => forYou(m, conversation))?.id ?? null;
   }
   // Only while following the newest: held with the end in sight, what
   // arrives next may land out of sight before the pill is measured.
@@ -456,8 +463,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     seenThen.current = new Set(shown.flatMap((m) => [m.id, saidKey(m)]));
   }
   // Only what the agent said counts: not what you sent, nor your queue
-  // going as a message, nor a boss's working notes.
-  const arrived = stay.away ? shown.filter((m) => m.role === "assistant" && !m.note && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
+  // going as a message, nor a boss's working notes and notices.
+  const arrived = stay.away ? shown.filter((m) => forYou(m, conversation) && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
 
   const chat = tab !== "settings" && !((tab === "files" || tab === "access" || tab === "connectors") && local);
   return (
@@ -821,15 +828,14 @@ export const DmMessage = memo(function DmMessage({
   sentOn: Parameters<typeof relayedOf>[1];
   /** It answered a message you deleted since. */
   orphan?: boolean;
-  /** The DM is a boss's one conversation: the hub's notices in it are
-   *  compact rows, and the boss's posts to you plain messages. */
+  /** The DM is a boss's one conversation: the hub's plain notices in it
+   *  are compact rows, as its conversation's notices always are. */
   conversation?: boolean;
 }) {
   const relayed = useMemo(() => relayedOf(message, sentOn), [message, sentOn]);
   const chips = useMemo(() => (orphan ? <span className="faint small msg-note msg-orphan">Answered a deleted message</span> : undefined), [orphan]);
-  const post = conversation && toldYou(message.delivery, message.desk);
-  const said = useMemo(() => (post ? { ...message, delivery: undefined } : message), [post, message]);
-  if (conversation && message.delivery === "notice" && !overseerShown(message.desk)) return <NoticeRow message={message} />;
+  const said = useMemo(() => (message.told ? { ...message, delivery: undefined } : message), [message]);
+  if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
   return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });
 

@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation, type ConversationState } from "./conversation";
 import { cursorIn, fetchHistory, prepend, readConversation } from "./history";
 import { covered, settle, withHistory } from "./legacy";
-import { useChat } from "./store";
+import { STREAM_END_GRACE_MS, useChat } from "./store";
 import type { Attachment, ChatMessage, HubAccount } from "./types";
 import { setDevToken } from "../hub/devTokens";
+import { useBossStates } from "../rooms/bossState";
 
 /** The DMs opened, to tell what they hear and see what they're told. */
 const opened = vi.hoisted(
-  () => [] as { change: (s: ConversationState) => void; dropped: Set<string>[]; sent: unknown[][]; forgotten: string[] }[],
+  () => [] as { change: (s: ConversationState) => void; dropped: Set<string>[]; sent: unknown[][]; forgotten: string[]; lapsedOwn: number; endsOwn: boolean[] }[],
 );
 
 vi.mock("./conversation", async (original) => ({
@@ -17,6 +18,8 @@ vi.mock("./conversation", async (original) => ({
     dropped: Set<string>[] = [];
     sent: unknown[][] = [];
     forgotten: string[] = [];
+    lapsedOwn = 0;
+    endsOwn: boolean[] = [];
     constructor(_hub: unknown, _agent: unknown, readonly change: (s: ConversationState) => void) {
       opened.push(this);
     }
@@ -30,12 +33,18 @@ vi.mock("./conversation", async (original) => ({
     drop(ids: Set<string>) {
       this.dropped.push(ids);
     }
+    lapseOwn() {
+      this.lapsedOwn++;
+    }
     place() {}
     unkeep() {}
     remove() {}
     restore() {}
     cancel() {}
     close() {}
+    endsOwnTurns(on: boolean) {
+      this.endsOwn.push(on);
+    }
   },
 }));
 
@@ -160,6 +169,27 @@ describe("reading a DM's history", () => {
       ["h2", true],
       ["h3", undefined],
       ["h4", undefined],
+    ]);
+  });
+
+  it("reads a boss's own words to you and its conversation's notices by their kind, never as your words", async () => {
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "agent", text: "The export is merged.", mark: { delivery: "update", told: true } },
+          { id: "h2", from: "agent", text: "Ticket 3 finished.", mark: { delivery: "notice", noticed: true, notice: "turn_end" } },
+          { id: "h3", from: "agent", text: "Back: running again.", mark: { delivery: "notice" } },
+          { id: "h4", from: "user", text: "odd", mark: { told: true, noticed: true, notice: "turn_end" } },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "scout");
+    expect(page!.messages.map((m) => [m.id, m.delivery, m.told, m.notice])).toEqual([
+      ["h1", "update", true, undefined],
+      ["h2", "notice", undefined, "turn_end"],
+      ["h3", "notice", undefined, undefined],
+      ["h4", undefined, undefined, undefined],
     ]);
   });
 
@@ -816,6 +846,43 @@ describe("a DM's history in the store", () => {
     dm.change(live);
     await vi.waitFor(() => expect(fetched).toHaveLength(2));
     useChat.getState().forget("dw/scout");
+  });
+
+  it("is read again once after a turn you didn't start that runs on between its answers, and takes it as ended once it goes quiet", async () => {
+    const remote: HubAccount = { ...hub, id: "dw", local: false };
+    useChat.setState({ hubs: [remote], roster: [{ ...agent, hubId: "dw" }] });
+    answer(() => json({ messages: [], more: false }));
+    useChat.getState().openDm("dw/scout");
+    await vi.waitFor(() => expect(useChat.getState().histories["dw/scout"]?.state).toBe("ready"));
+    const dm = opened.at(-1)!;
+    const live: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true };
+    const writing = { since: 0, at: 0, phase: "writing" as const, step: "Writing" };
+    dm.change({ ...live, working: writing, unprompted: true, heardAt: Date.now() });
+    dm.change({ ...live, unprompted: true, heardAt: Date.now() });
+    dm.change({ ...live, working: writing, unprompted: true, heardAt: Date.now() });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetched).toHaveLength(1);
+    expect(dm.lapsedOwn).toBe(0);
+    dm.change(live);
+    await vi.waitFor(() => expect(fetched).toHaveLength(2));
+    dm.change({ ...live, unprompted: true, heardAt: Date.now() - STREAM_END_GRACE_MS });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(dm.lapsedOwn).toBe(1);
+    useChat.getState().forget("dw/scout");
+  });
+
+  it("tells a DM its boss's own turns end by saying so, while its boss runs as one conversation", async () => {
+    answer(() => json({ messages: [], more: false }));
+    useChat.getState().openDm("local/scout");
+    const dm = opened.at(-1)!;
+    expect(dm.endsOwn).toEqual([false]);
+    useBossStates.setState({ "local/scout": { runtime: "conversation", conversations: [] } });
+    useBossStates.setState({ "local/scout": { runtime: "classic", conversations: [] } });
+    expect(dm.endsOwn).toEqual([false, true, false]);
+    useChat.getState().forget("local/scout");
+    useBossStates.setState({ "local/scout": { runtime: "conversation", conversations: [] } });
+    expect(dm.endsOwn).toEqual([false, true, false]);
+    useBossStates.setState({}, true);
   });
 
   it("knows who you are on each hub that says, with your picture there", async () => {

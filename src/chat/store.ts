@@ -18,6 +18,8 @@ import {
   type PersonalRouteShown,
 } from "./types";
 import { pairedHub } from "../hub/net";
+import type { BossState } from "../hub/types";
+import { conversing, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
 import { contextBefore, copyToChat, fetchThreads, splitKey, threadChannel, threadKey, type ThreadSummary } from "./thread";
@@ -286,6 +288,8 @@ export const dmTurn = (voice?: DeskVoice): DeskTurn => ({
 });
 
 const live = new Map<string, Conversation>();
+/** Each open DM's watch on whether its agent is a boss in one conversation. */
+const bossWatch = new Map<string, () => void>();
 
 /** How long after its answer stopped streaming a turn the hub never said
  *  ended is taken as ended, so a queue can't wait on it for ever. */
@@ -337,6 +341,7 @@ const checkAgain = (key: string, ms: number) => {
 export const isRunning = (c: ConversationState | undefined, now = Date.now()): boolean =>
   !!c &&
   (!!c.working ||
+    (c.unprompted && now - (c.heardAt ?? now) < STREAM_END_GRACE_MS) ||
     (!!c.features?.has(FEATURES.stream) &&
       Object.values(c.turns).some(
         (t) => t.acked && t.state === "live" && !stopped.has(t.ref) && now - (t.heardAt ?? now) < STREAM_END_GRACE_MS,
@@ -357,8 +362,12 @@ const drain = (key: string) => {
   // and until then it's looked at again when the grace is up.
   const quiet = c.working ? [] : Object.values(c.turns).filter((t) => t.acked && t.state === "live" && !stopped.has(t.ref));
   for (const t of quiet) if (now - (t.heardAt ?? now) >= STREAM_END_GRACE_MS) convo.lapse(t.ref);
+  // So is a turn nothing you sent started, gone quiet between its answers.
+  const own = !c.working && c.unprompted && c.heardAt !== undefined ? [c.heardAt] : [];
+  if (own.some((at) => now - at >= STREAM_END_GRACE_MS)) convo.lapseOwn();
   if (isRunning(useChat.getState().conversations[key], now)) {
-    if (quiet.length) checkAgain(key, STREAM_END_GRACE_MS - Math.min(...quiet.map((t) => now - (t.heardAt ?? now))) + 5);
+    const heard = [...quiet.map((t) => t.heardAt ?? now), ...own];
+    if (heard.length) checkAgain(key, STREAM_END_GRACE_MS - Math.min(...heard.map((at) => now - at)) + 5);
     return;
   }
   // A queued message being edited that's gone (sent or taken out from
@@ -604,6 +613,11 @@ const ensure = (key: string): boolean => {
   }, parent ? threadChannel(parent) : undefined);
   convo.onQueued = (ticket, outcome) => settleQueued(key, ticket, outcome);
   live.set(key, convo);
+  if (!parent) {
+    const follow = (states: Record<string, BossState | null>) => convo.endsOwnTurns(conversing(states[key]));
+    follow(useBossStates.getState());
+    bossWatch.set(key, useBossStates.subscribe(follow));
+  }
   return true;
 };
 
@@ -1101,6 +1115,8 @@ export const useChat = create<ChatStore>((set, get) => ({
     later.delete(key);
     unwatch.get(key)?.();
     unwatch.delete(key);
+    bossWatch.get(key)?.();
+    bossWatch.delete(key);
     live.delete(key);
     set((s) => {
       const { [key]: _gone, ...conversations } = s.conversations;
