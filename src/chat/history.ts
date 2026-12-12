@@ -66,6 +66,7 @@ export const fromHub = (m: HubMessage): ChatMessage => {
     ...(m.mark?.note && m.from !== "user" ? { note: true } : {}),
     ...(m.mark?.told && m.from !== "user" ? { told: true } : {}),
     ...(m.mark?.noticed && m.mark.notice && m.from !== "user" ? { notice: m.mark.notice } : {}),
+    ...(m.mark?.reacts_to && m.from !== "user" ? { reactsTo: m.mark.reacts_to } : {}),
     ...(m.desk && m.from !== "user" ? { desk: m.desk } : {}),
     ...(author ? { author } : {}),
     ...(m.mark?.delivery ? { delivery: m.mark.delivery } : {}),

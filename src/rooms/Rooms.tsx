@@ -37,6 +37,7 @@ import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
 import { QueuedMessages } from "./QueuedMessages";
+import { Reactions, withReactions } from "./reactions";
 import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf } from "../chat/search";
@@ -368,7 +369,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
       }, all)
     : all;
   const asideSet = new Set(aside ?? []);
-  const shown = aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting;
+  const { messages: shown, on: reactionsOn } = withReactions(
+    aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
+  );
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
@@ -637,6 +640,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         answered={exerciseAnswered(m, i, lastYours)}
                         {...turnOf(shown, m, i)}
                       />
+                      {reactionsOn.has(m.id) && <Reactions emoji={reactionsOn.get(m.id)!} />}
                       {m.role === "assistant" && (
                         <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
                       )}

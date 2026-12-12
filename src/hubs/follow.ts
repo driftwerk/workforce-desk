@@ -88,7 +88,8 @@ async function arrived(hub: HubAccount, d: Delivered) {
   // A room's is told of once it's kept in the room.
   if (d.channel === DESK_DM) {
     void refreshDms(hub);
-    notifyPlace(dmNotice(hub, d, said, agent?.name ?? d.agentId));
+    // A boss's reaction on your message shows on it: nothing to tell you.
+    if (!said?.mark?.reacts_to) notifyPlace(dmNotice(hub, d, said, agent?.name ?? d.agentId));
   }
   if (d.spoken && agent && text) readAloud(agent, text);
 }
