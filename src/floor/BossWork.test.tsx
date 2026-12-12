@@ -149,12 +149,13 @@ describe("what a session holds of a boss's work list", () => {
     expect(document.querySelector(".boss-holding")).toBeNull();
   });
 
-  it("shows nothing while the item it holds is past what the Floor is shown of the list", () => {
+  it("shows the item it holds past what the Floor is shown of the list, as the hub sends it", () => {
     const shown = Array.from({ length: 250 }, (_, n) => item(`Item ${n + 1}`));
-    useBossWorks.setState({ "local/desk": work([item("Ship the export", { kind: "goal", children: shown })], [], 125) });
+    const held = item("Ship the export", { holder: { kind: "session", session: HELD } });
+    useBossWorks.setState({ "local/desk": work([item("Plan", { kind: "goal", children: [...shown, held] })], [], 125) });
     useBossStates.setState({ "local/desk": { runtime: "conversation", conversations: [standing] } });
     render(<Tile session={session()} now={Date.now()} />);
-    expect(document.querySelector(".boss-holding")).toBeNull();
+    expect(document.querySelector(".boss-holding")?.textContent).toBe("holding: Ship the export");
   });
 });
 

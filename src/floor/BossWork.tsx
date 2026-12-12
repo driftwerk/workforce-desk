@@ -31,8 +31,7 @@ let indexed: { works: Record<string, BossWork | null>; states: Record<string, Bo
 /** Each session holding an open item of a still conversing boss's list,
  *  by its id in lower case, with that item: the most particular first (a
  *  goal's task before the goal). Made once for each change of either store.
- *  An item past what the Floor is shown of a list is not known here, so
- *  its session shows none. */
+ *  The hub shows every item a session holds, past its cut too. */
 export const holdingsOf = (works: Record<string, BossWork | null>, states: Record<string, BossState | null>): ReadonlyMap<string, Held> => {
   if (indexed?.works === works && indexed.states === states) return indexed.by;
   const held = Object.entries(works)

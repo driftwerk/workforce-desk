@@ -1094,9 +1094,10 @@ export interface BossWatch {
 export interface BossWorkOf {
   /** `main`, or the bossed group's key: never shown. */
   scope: string;
-  /** Its first items, in the list's order, up to as many as the hub shows. */
+  /** Its first items, in the list's order, up to as many as the hub shows,
+   *  and each a session holds past those. */
   work: BossWorkItem[];
-  /** The items past those. */
+  /** How many items of the list were not sent. */
   moreWork: number;
   watches: BossWatch[];
 }
