@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { create, type StoreApi } from "zustand";
+import { splitKey } from "../chat/thread";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import type { BossStanding, BossState, BossWork } from "../hub/types";
@@ -11,8 +12,9 @@ import type { BossStanding, BossState, BossWork } from "../hub/types";
 /** How often a shown boss conversation's standing is read again. */
 export const BOSS_STATE_EVERY_MS = 15_000;
 
-/** Each DM's boss state, by agent key: null where there's nothing to show
- *  (not a boss, an older hub, or never read in time); absent until read. */
+/** Each DM's boss state, by agent key, and each group's boss conversation's
+ *  by its key: null where there's nothing to show (not a boss, an older hub,
+ *  or never read in time); absent until read. */
 export const useBossStates = create<Record<string, BossState | null>>(() => ({}));
 
 /** Each conversing boss's work lists and watches, by agent key, as
@@ -23,12 +25,12 @@ export const useBossWorks = create<Record<string, BossWork | null>>(() => ({}));
  *  it after each read. An earlier read answering after a later one is
  *  dropped; one that reads as before keeps what was known as it was, and
  *  one that can't be read keeps it too, or marks it null if nothing was. */
-const readerOf = <T>(store: StoreApi<Record<string, T | null>>, ask: (hub: HubRef, agent: string) => Promise<T | null>, what: string) => {
+const readerOf = <T>(store: StoreApi<Record<string, T | null>>, ask: (hub: HubRef, agent: string, scope?: string) => Promise<T | null>, what: string) => {
   const asked = new Map<string, number>();
   return (key: string, hub: HubRef, agent: string): Promise<T | null | undefined> => {
     const n = (asked.get(key) ?? 0) + 1;
     asked.set(key, n);
-    return ask(hub, agent)
+    return ask(hub, agent, splitKey(key).boss?.scope)
       .then(
         (read) => {
           if (asked.get(key) === n && JSON.stringify(read) !== JSON.stringify(store.getState()[key])) store.setState({ [key]: read });
@@ -42,13 +44,13 @@ const readerOf = <T>(store: StoreApi<Record<string, T | null>>, ask: (hub: HubRe
   };
 };
 
-/** Reads the state of DM `key`'s boss, `agent` on `hub`, again: what is
- *  known of it after. */
-export const readBossState = readerOf(useBossStates, (hub, agent) => bossOf(hub, agent).state(), "where the conversation stands");
+/** Reads the state of DM `key`'s boss, `agent` on `hub`, again (of its
+ *  group alone for a group's boss conversation): what is known of it after. */
+export const readBossState = readerOf(useBossStates, (hub, agent, scope) => bossOf(hub, agent, scope).state(), "where the conversation stands");
 
 /** Reads the work lists and watches of `key`'s boss, `agent` on `hub`,
  *  again: what is known of them after. */
-export const readBossWork = readerOf(useBossWorks, (hub, agent) => bossOf(hub, agent).work(), "the work list");
+export const readBossWork = readerOf(useBossWorks, (hub, agent, scope) => bossOf(hub, agent, scope).work(), "the work list");
 
 /** Whether `state` is of a boss whose DM is its conversation. */
 export const conversing = (state: BossState | null | undefined): state is BossState => state?.runtime === "conversation";

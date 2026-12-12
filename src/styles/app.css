@@ -3913,6 +3913,42 @@ samp,
 .room-in-pane .boss-banner {
   margin: 0 10px 6px;
 }
+/* A group's boss conversation's work list, folded under its banner. */
+.boss-conversation-work {
+  margin: 0 28px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.room-in-pane .boss-conversation-work {
+  margin: 0 10px 6px;
+}
+.boss-conversation-work > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+}
+.boss-conversation-work > summary::-webkit-details-marker {
+  display: none;
+}
+.boss-conversation-work > summary::before {
+  content: "›";
+  transition: transform 0.15s;
+}
+.boss-conversation-work[open] > summary::before {
+  transform: rotate(90deg);
+}
+.boss-conversation-work[open] > summary {
+  margin-bottom: 10px;
+}
+.boss-conversation-work .boss-work {
+  max-height: 40vh;
+  overflow-y: auto;
+}
 /* The hub's own notice in it: a compact row, as the Activity rail's. */
 .ev.dm-notice {
   padding: 0;

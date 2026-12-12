@@ -1,6 +1,9 @@
 import { RichMarkdown } from "@workforce/rich";
 import { memo, useState } from "react";
-import type { ChatMessage } from "../chat/types";
+import { splitKey } from "../chat/thread";
+import type { Agent, ChatMessage } from "../chat/types";
+import { BossWorkLists } from "../floor/BossWork";
+import { useMinute } from "../floor/RightNow";
 import { clock } from "../floor/time";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
@@ -8,7 +11,7 @@ import type { BossStanding } from "../hub/types";
 import { ImageBudget } from "../shell/RemoteImage";
 import { plainError } from "../ui/plainError";
 import { firstLine } from "../unread/notices";
-import { readBossState, resumable } from "./bossState";
+import { readBossState, resumable, useBossWork } from "./bossState";
 import { overseerShown } from "./Overseer";
 
 /** Under the DM's header: working or what it waits on, in a quiet line; or
@@ -26,7 +29,7 @@ export function BossBanner({ chatKey, hub, agent, name, standing }: { chatKey: s
   const resume = () => {
     setResuming(true);
     setProblem(null);
-    bossOf(hub, agent)
+    bossOf(hub, agent, splitKey(chatKey).boss?.scope)
       .resume()
       .then((lifted) => {
         if (!lifted.length) setProblem(`${name} isn’t stopped any more.`);
@@ -54,6 +57,21 @@ export function BossBanner({ chatKey, hub, agent, name, standing }: { chatKey: s
         </span>
       )}
     </div>
+  );
+}
+
+/** Above a group's boss conversation, folded: the boss's work list and
+ *  watches over that group, as the Floor shows a boss's, read while
+ *  `shown`. */
+export function BossConversationWork({ chatKey, hub, boss, shown }: { chatKey: string; hub: HubRef; boss: Agent; shown: boolean }) {
+  const { state, work } = useBossWork(chatKey, hub, boss.id, shown);
+  const now = useMinute();
+  const open = state?.conversations.reduce((n, c) => n + c.openWork, 0) ?? 0;
+  return (
+    <details className="boss-conversation-work">
+      <summary className="small">{`${boss.name}’s work here${open > 0 ? ` · ${open} open` : ""}`}</summary>
+      <BossWorkLists work={work} open={open} boss={boss} now={now} />
+    </details>
   );
 }
 
