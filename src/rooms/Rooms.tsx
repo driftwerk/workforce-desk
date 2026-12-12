@@ -37,7 +37,7 @@ import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
 import { QueuedMessages } from "./QueuedMessages";
-import { Reactions, withReactions } from "./reactions";
+import { Reactions, withReactions } from "./Reactions";
 import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf } from "../chat/search";
@@ -640,7 +640,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         answered={exerciseAnswered(m, i, lastYours)}
                         {...turnOf(shown, m, i)}
                       />
-                      {reactionsOn.has(m.id) && <Reactions emoji={reactionsOn.get(m.id)!} />}
+                      <Reactions emoji={reactionsOn.get(m.id)} />
                       {m.role === "assistant" && (
                         <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
                       )}

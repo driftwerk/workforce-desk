@@ -16,8 +16,9 @@ export function withReactions(messages: readonly ChatMessage[]): {
   return { messages: messages.filter((m) => !m.reactsTo), on };
 }
 
-/** The boss's reactions on one of your messages. */
-export function Reactions({ emoji }: { emoji: readonly string[] }) {
+/** The boss's reactions on one of your messages, when it has any. */
+export function Reactions({ emoji }: { emoji: readonly string[] | undefined }) {
+  if (!emoji) return null;
   return (
     <span className="msg-reactions" role="group" aria-label="Reactions">
       {emoji.map((e) => (
