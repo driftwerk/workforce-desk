@@ -443,10 +443,12 @@ const NO_BOSS: readonly number[] = [401, 403, 404, 405];
  *  them, or the store they are kept in didn't open. */
 export type CantConverse = "older" | "unopened";
 
-/** Your conversations with the boss `agent` on hub `hub`, which runs it. */
-export const bossOf = (hub: HubRef, agent: string) => {
+/** Your conversations with the boss `agent` on hub `hub`, which runs it:
+ *  only the one over the group the hub knows as `scope`, when given. */
+export const bossOf = (hub: HubRef, agent: string, scope?: string) => {
   const path = `/api/desk/boss/${encodeURIComponent(agent)}`;
-  const read = () => hubCall<BossState>(hub, "GET", `${path}/state`);
+  const of = scope ? `?scope=${encodeURIComponent(scope)}` : "";
+  const read = () => hubCall<BossState>(hub, "GET", `${path}/state${of}`);
   const orNone = <T>(asked: Promise<T>): Promise<T | null> =>
     asked.catch((e: unknown) => {
       if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
@@ -458,7 +460,7 @@ export const bossOf = (hub: HubRef, agent: string) => {
     state: (): Promise<BossState | null> => orNone(read()),
     /** Its work list and watches in each of its conversations with you;
      *  null where there's nothing to show. */
-    work: (): Promise<BossWork | null> => orNone(hubCall<BossWork>(hub, "GET", `${path}/work`)),
+    work: (): Promise<BossWork | null> => orNone(hubCall<BossWork>(hub, "GET", `${path}/work${of}`)),
     /** Why the hub can't run it as one conversation; null when it can, or
      *  won't say just now. */
     cantConverse: (): Promise<CantConverse | null> =>
@@ -469,7 +471,7 @@ export const bossOf = (hub: HubRef, agent: string) => {
     /** Lifts your Stop, and a pause for failing turns, from each of them:
      *  why each it lifted was paused. */
     resume: async (): Promise<BossPauseWhy[]> =>
-      ((await hubCall<{ resumed?: { why: BossPauseWhy }[] }>(hub, "POST", `${path}/resume`)).resumed ?? []).map((r) => r.why),
+      ((await hubCall<{ resumed?: { why: BossPauseWhy }[] }>(hub, "POST", `${path}/resume${of}`)).resumed ?? []).map((r) => r.why),
   };
 };
 

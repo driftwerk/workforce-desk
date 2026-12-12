@@ -13,6 +13,8 @@ import { servePictures } from "../pictures/testing";
 import { useReads } from "../unread/reads";
 import { BOSS_STATE_EVERY_MS, readBossState, readBossWork, resumable, shownStanding, useBossState, useBossStates, useBossWork, useBossWorks } from "./bossState";
 import { Rooms } from "./Rooms";
+import { bossKey } from "../chat/thread";
+import { useSettings } from "../settings/store";
 
 vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
@@ -498,5 +500,70 @@ describe("telling you of what it posts", () => {
   it("keeps any other update quiet, as an update", () => {
     for (const said of [{ id: "p1", from: "agent", text: "Roundup", mark: { delivery: "update" as const } }, { id: "p1", from: "agent", text: "Roundup" }, undefined])
       expect(dmNotice(HUB, delivered("update"), said, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
+  });
+});
+
+describe("a group's boss conversation on another hub", () => {
+  const KEY = bossKey("dw/allan", { group: "g-acme", scope: "9f2cab" });
+  const work: BossWork = {
+    runtime: "conversation",
+    conversations: [
+      {
+        scope: "9f2cab",
+        work: [{ kind: "task", title: "Ship acme-web", detail: "", state: "open", holder: { kind: "boss" }, ticket: null, pr: null, waitsOn: null, dueAt: null, evidence: null, children: [] }],
+        moreWork: 0,
+        watches: [],
+      },
+    ],
+  };
+  const asked = (fetch: ReturnType<typeof servePictures>) =>
+    fetch.mock.calls.map((call: unknown[]) => new URL(String(call[0]))).filter((u) => u.pathname.startsWith("/api/desk/boss/")).map((u) => `${u.pathname}${u.search}`);
+
+  const showGroup = () => {
+    useSettings.setState({ groups: [{ id: "g-acme", name: "Acme", collapsed: false, items: [] }], ungrouped: { collapsed: false, items: [] } } as never);
+    useChat.setState({
+      hubs: [HUB],
+      roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
+      activeAgent: KEY,
+      // As the hub offers it: none of what the DM alone has.
+      conversations: { [KEY]: { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.clientIds]), messages: [] } },
+      histories: { [KEY]: { state: "ready", messages: [], more: false, earlier: "idle", loadedAt: "2026-12-11T14:10:00Z" } satisfies History },
+    });
+    return render(<Rooms />);
+  };
+
+  it("is the boss over that group alone: its banner, its Resume and its work list, without the DM's tabs", async () => {
+    let now = conversation(paused("stop", "Paused: you stopped me."), standing({ scope: "9f2cab" }));
+    now = { ...now, conversations: [{ ...now.conversations[0]!, scope: "9f2cab", openWork: 1 }] };
+    const fetch = servePictures((url) =>
+      url.pathname.endsWith("/state")
+        ? json(now)
+        : url.pathname.endsWith("/work")
+          ? json(work)
+          : url.pathname.endsWith("/resume")
+            ? ((now = conversation(standing({ scope: "9f2cab", said: "Waiting on you." }))), json({ resumed: [{ scope: "9f2cab", why: "stop" }] }))
+            : json({}),
+    );
+    showGroup();
+    const room = await screen.findByRole("main", { name: "Allan, boss of Acme" });
+    expect(room.querySelector(".room-head .chip-group")?.textContent).toBe("Acme");
+    expect(room.textContent).toContain("Boss of Acme · on Driftwerk");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect((await screen.findByText("Allan’s work here · 1 open")).closest("details")).toBeTruthy();
+    expect(await screen.findByText("Ship acme-web")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    expect((await screen.findByRole("status", { name: "Where Allan is" })).textContent).toBe("Waiting on you.");
+    expect(new Set(asked(fetch))).toEqual(
+      new Set(["/api/desk/boss/allan/state?scope=9f2cab", "/api/desk/boss/allan/work?scope=9f2cab", "/api/desk/boss/allan/resume?scope=9f2cab"]),
+    );
+  });
+
+  it("shows nothing of a boss while its hub doesn't serve the group's conversation", async () => {
+    servePictures(() => new Response("", { status: 404 }));
+    showGroup();
+    await screen.findByRole("main", { name: "Allan, boss of Acme" });
+    await waitFor(() => expect(useBossStates.getState()[KEY]).toBeNull());
+    expect(screen.queryByRole("status", { name: "Where Allan is" })).toBeNull();
+    expect(screen.queryByText(/work here/)).toBeNull();
   });
 });

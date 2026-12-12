@@ -2158,6 +2158,61 @@ pub async fn hub_gone<E: Engine, H: BossHub>(kept_at: &Path, engines: &Engines<E
     }
 }
 
+// ── Its conversation ────────────────────────────────────────────────────
+
+/// What the channel of a group's boss conversation on its hub starts with.
+const CONVERSATION_PREFIX: &str = "desk:boss:";
+
+/// A group's boss conversation on its boss's hub, as the page opens it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conversation {
+    /// The paired hub's id.
+    pub hub: String,
+    pub agent: String,
+    /// The key the hub knows the group by.
+    pub scope: String,
+}
+
+/// The key the channel `channel` of a group's boss conversation names.
+fn scope_of(channel: &str) -> Option<&str> {
+    channel
+        .strip_prefix(CONVERSATION_PREFIX)
+        .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// The boss conversation of `l`'s group, opened on its boss's hub `hub`
+/// through the first of its engines' links the hub still holds. Never while
+/// it is being stopped.
+pub async fn conversation(hub: &impl BossHub, l: &GroupLink) -> Result<Conversation, String> {
+    if l.stopping {
+        return Err(format!("{} is being stopped in this group.", l.agent));
+    }
+    let mut why = format!("{} has no link in this group now: link it again.", l.agent);
+    for e in l.engines.values() {
+        let target = format!("{LINKS_PATH}/{}/conversation", seg(&e.token_id));
+        match hub.call("POST", &target, None).await {
+            Ok((status, body)) if ok(status) => {
+                return serde_json::from_slice::<Value>(&body)
+                    .ok()
+                    .and_then(|v| v["channel"].as_str().and_then(scope_of).map(str::to_string))
+                    .map(|scope| Conversation {
+                        hub: l.hub.clone(),
+                        agent: l.agent.clone(),
+                        scope,
+                    })
+                    .ok_or_else(|| {
+                        format!("{} didn't say where its conversation is.", l.hub_label)
+                    });
+            }
+            Ok((404, _)) => {}
+            Ok((status, body)) => why = said(status, &body),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
 // ── Status ──────────────────────────────────────────────────────────────
 
 /// One engine of a group's boss, as the page shows it.
@@ -2642,6 +2697,23 @@ pub async fn boss_status(
     let ids = machine_ids(&local, &kept_at, Some(&group)).await;
     let engines = engines_now(&local, &machines, &ids);
     Ok(status(&kept_at, &engines, &group).await)
+}
+
+/// Group `group`'s boss conversation on another hub ([`conversation`]);
+/// none when it has no boss there.
+#[tauri::command]
+pub async fn boss_conversation(
+    io: tauri::State<'_, HubIo>,
+    group: String,
+) -> CommandResult<Option<Conversation>> {
+    let Some(l) = load_group(&kept_path()?, &group).await else {
+        return Ok(None);
+    };
+    let paired = PairedHub {
+        io: &io,
+        hub: l.hub.clone(),
+    };
+    conversation(&paired, &l).await.map(Some)
 }
 
 /// Who revokes the tokens of a boss on a paired hub, as the commands

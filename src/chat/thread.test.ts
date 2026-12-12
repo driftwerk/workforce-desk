@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation } from "./conversation";
 import { useChat, turnOf } from "./store";
-import { contextBefore, copyToChat, CONTEXT_LINES, fetchThreads, splitKey, threadChannel, threadKey } from "./thread";
+import { bossKey, channelOf, contextBefore, copyToChat, CONTEXT_LINES, fetchThreads, splitKey, threadChannel, threadKey } from "./thread";
 import type { Agent, ChatMessage, HubAccount } from "./types";
 
 const net = vi.hoisted(() => ({ fetch: vi.fn() }));
@@ -22,6 +22,17 @@ describe("A thread's key and channel", () => {
     expect(splitKey("acme/scout#p1")).toEqual({ agent: "acme/scout", parent: "p1" });
     expect(splitKey("acme/scout")).toEqual({ agent: "acme/scout" });
     expect(threadChannel("p1")).toBe("desk:thread:p1");
+    expect(channelOf("acme/scout#p1")).toBe("desk:thread:p1");
+    expect(channelOf("acme/scout")).toBeUndefined();
+  });
+
+  it("is a group's boss conversation's too, kept on its channel and never a thread's", () => {
+    const key = bossKey("dw/allan", { group: "g-acme", scope: "9f2cab" });
+    expect(key).toBe("dw/allan#boss:g-acme:9f2cab");
+    expect(splitKey(key)).toEqual({ agent: "dw/allan", boss: { group: "g-acme", scope: "9f2cab" } });
+    expect(channelOf(key)).toBe("desk:boss:9f2cab");
+    expect(splitKey(bossKey("dw/allan", { group: "g:1", scope: "ab" }))).toEqual({ agent: "dw/allan", boss: { group: "g:1", scope: "ab" } });
+    for (const parent of ["boss:", "boss:g", "boss::ab", "boss:g:"]) expect(splitKey(`dw/allan#${parent}`)).toEqual({ agent: "dw/allan", parent });
   });
 });
 

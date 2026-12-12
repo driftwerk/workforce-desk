@@ -5,7 +5,10 @@
 // hands it over and writes the grants. The page sends ids and choices, and
 // is told names and states, never a token.
 
-import { HubError } from "../hub/client";
+import { bossKey } from "../chat/thread";
+import { agentKey } from "../chat/types";
+import { bossOf, HubError } from "../hub/client";
+import type { HubRef } from "../hub/net";
 import { invoke } from "../platform";
 
 /** How much the boss may do, as a grant says it (the Desk twin of the
@@ -83,6 +86,14 @@ export interface RemoteBoss {
 /** Whether a paired hub takes bosses from Desk. */
 export type BossOffer = { kind: "takes" } | { kind: "not"; why: string };
 
+/** A group's boss conversation on its boss's hub: the hub runs the group as
+ *  one conversation, kept under the key it knows the group by. */
+export interface BossConversationAt {
+  hub: string;
+  agent: string;
+  scope: string;
+}
+
 /** What a change did, engine by engine. */
 export interface BossDone {
   cancelled: boolean;
@@ -104,6 +115,8 @@ const sent = (c: BossChoice) => ({ level: c.level, sees: c.sees, budgetUsdPerDay
 export const remoteBosses = {
   offer: (hub: string) => call<BossOffer>("boss_offer", { hub }),
   status: (group: string) => call<RemoteBoss | null>("boss_status", { group }),
+  /** Opens the group's boss conversation on its hub; none without a boss there. */
+  conversation: (group: string) => call<BossConversationAt | null>("boss_conversation", { group }),
   link: (group: string, hub: string, agent: string, choice: BossChoice) => call<BossDone>("boss_link", { group, hub, agent, choice: sent(choice) }),
   set: (group: string, choice: BossChoice) => call<BossDone>("boss_set", { group, choice: sent(choice) }),
   pause: (group: string) => call<BossDone>("boss_pause", { group }),
@@ -115,6 +128,18 @@ export const remoteBosses = {
   unpauseEngine: (group: string, engine: string) => call<BossDone>("boss_unpause_engine", { group, engine }),
   /** The sidebar changed: the native side brings the grants up to date soon. */
   layoutChanged: () => invoke<void>("boss_layout_changed").catch(() => {}),
+};
+
+/** The conversation the person has group `group`'s boss on another hub
+ *  in: the one over the group where its hub runs the boss as one
+ *  conversation, else their DM with it; none without a boss there. */
+export const talkKey = async (group: string, hubs: readonly HubRef[]): Promise<string | null> => {
+  const at = await remoteBosses.conversation(group);
+  const hub = at && hubs.find((h) => h.id === at.hub);
+  if (!at || !hub) return null;
+  const dm = agentKey({ hubId: at.hub, id: at.agent });
+  const state = await bossOf(hub, at.agent, at.scope).state();
+  return state?.runtime === "conversation" ? bossKey(dm, { group, scope: at.scope }) : dm;
 };
 
 export const LEVEL_NAME: Record<BossLevel, string> = {

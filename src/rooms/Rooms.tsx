@@ -2,7 +2,7 @@ import { useCopyOnSelect } from "../ui/copyOnSelect";
 import { CopiedHint } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, NoticeRow, noticeRow } from "./BossConversation";
+import { BossBanner, BossConversationWork, NoticeRow, noticeRow } from "./BossConversation";
 import { conversing, shownStanding, useBossState } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
@@ -43,7 +43,7 @@ import { termsOf } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
 import { openDmThread, StartedChip, ThreadChip, threadsWorking, useDmThreads } from "./DmThread";
 import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
-import { threadChannel } from "../chat/thread";
+import { splitKey, threadChannel } from "../chat/thread";
 import { useOverview } from "../overview/store";
 import { useUi, type AgentTab } from "../shell/ui";
 import { draftKey, useDraft } from "../restore/drafts";
@@ -52,7 +52,7 @@ import { useReads } from "../unread/reads";
 import type { Agent, ChatMessage, HubAccount } from "../chat/types";
 import type { MenuEntry } from "../ui/Menu";
 import type { Step } from "../hub/types";
-import { GroupChip } from "../groups/GroupChip";
+import { BossedGroupChip, GroupChip, useGroupName } from "../groups/GroupChip";
 import { agentItem } from "../groups/model";
 import type { OversightLevel } from "../hub/types";
 import { useFocusRequest } from "../shell/focus";
@@ -125,7 +125,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const activeAgent = inPane ?? shownInRooms;
   const roster = useChat((s) => s.roster);
   const hubs = useChat((s) => s.hubs);
-  const agent = roster.find((a) => agentKey(a) === activeAgent);
+  // A group's boss conversation is had with the agent of the DM beside it.
+  const { agent: base, boss: overGroup } = splitKey(activeAgent ?? "");
+  const agent = roster.find((a) => agentKey(a) === base);
+  const groupName = useGroupName(overGroup?.group ?? "");
   const person = useChat((s) => (agent ? (s.me[agent.hubId]?.name ?? null) : null));
   const convo = useChat((s) => (activeAgent ? s.conversations[activeAgent] : undefined));
   const history = useChat((s) => (activeAgent ? s.histories[activeAgent] : undefined));
@@ -232,7 +235,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     if (activeAgent) leaveAround(activeAgent);
     stay.toLatest();
   }, [activeAgent, leaveAround, stay.toLatest]);
-  const tab: Tab = inPane ? "chat" : (activeAgent && tabs[activeAgent]) || "chat";
+  const tab: Tab = inPane || overGroup ? "chat" : (activeAgent && tabs[activeAgent]) || "chat";
   // The conversation is read while it's on screen, wherever this shows:
   // through the newest of the hub's copies of what the agent said, or the
   // newest its hub counts unread, whichever is later.
@@ -244,7 +247,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     if (!counted) return mine;
     return mine && !after({ createdAt: counted.at }, mine.at) ? mine : { at: counted.at, message: counted.message_id };
   }, [history?.messages, counted]);
-  useOnScreen(agent ? { kind: "dm", hub: agent.hubId, agent: agent.id } : null, scroller, newest, {
+  // A boss conversation isn't the DM: what it says leaves the DM's reads be.
+  useOnScreen(agent && !overGroup ? { kind: "dm", hub: agent.hubId, agent: agent.id } : null, scroller, newest, {
     enabled: tab === "chat" && !outOfSight,
   });
   // Where a boss's conversation stands, read again as its turns and
@@ -252,7 +256,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const bossState = useBossState(activeAgent, hub, agent?.id, tab === "chat" && !outOfSight, `${isRunning(convo)}:${history?.messages.length}`);
   const conversation = conversing(bossState);
   const standing = shownStanding(bossState);
-  const known = roster.some((a) => agentKey(a) === inPane);
+  const known = !!inPane && roster.some((a) => agentKey(a) === splitKey(inPane).agent);
   useEffect(() => {
     if (inPane && known) watchDm(inPane);
   }, [inPane, known, watchDm]);
@@ -325,7 +329,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const unsaved = dirtyFiles(drafts, activeAgent);
   const go = (next: Tab) => setAgentTab(activeAgent, next);
   const choose = (next: Tab) => (tab === "files" && next !== "files" && unsaved.length > 0 ? setLeaving(next) : go(next));
-  const shownTabs = local ? TABS : TABS.filter((t) => t.id !== "files" && t.id !== "access" && t.id !== "connectors");
+  const shownTabs = overGroup ? [] : local ? TABS : TABS.filter((t) => t.id !== "files" && t.id !== "access" && t.id !== "connectors");
   // What the hub reports stands in until the providers list says more; your
   // own route, where your turns take it, is what they run on.
   const brainSubtitle =
@@ -335,8 +339,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const overseeing = local && manager?.agentId === agent.id && manager.level ? manager.level : null;
   // The overseer's line says its brain too, as every other agent's does.
   const brainShown = local && brain && provider && !fallback ? brainLine(brain, provider) : "";
-  const subtitle =
-    overseeing && tab === "chat"
+  const subtitle = overGroup
+    ? `Boss of ${groupName ?? "a group"} · on ${hub?.label ?? agent.hubId}`
+    : overseeing && tab === "chat"
       ? [overseeingLine(roster, agent, trackedOverview ?? trackedSessions, overseeing), brainShown].filter(Boolean).join(" · ")
       : brainSubtitle;
   const Root = inPane ? "div" : "main";
@@ -473,7 +478,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         root.current = el;
       }}
       className={`${inPane ? "room room-in-pane" : "room"} drop-target`}
-      aria-label={`Conversation with ${agent.name}`}
+      aria-label={overGroup ? `${agent.name}, boss of ${groupName ?? "a group"}` : `Conversation with ${agent.name}`}
       {...(chat ? drop.handlers : {})}
       onKeyDown={(e) => {
         if (searching && e.key === "Escape" && !e.defaultPrevented) {
@@ -503,7 +508,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
           <span className="room-title">
             <span className="room-title-name">
               <h1 className="display-lg">{agent.name}</h1>
-              <GroupChip item={agentItem(agent)} />
+              {overGroup ? <BossedGroupChip group={overGroup.group} boss={agent.name} /> : <GroupChip item={agentItem(agent)} />}
               <AgentChip chatKey={activeAgent} convo={convo} />
             </span>
             <span className="faint small">
@@ -512,6 +517,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
               {convo.connected ? "" : " · reconnecting…"}
             </span>
           </span>
+          {shownTabs.length > 0 && (
           <div className="tabs agent-tabs" role="tablist" aria-label={agent.name}>
             {shownTabs.map((t) => (
               <button
@@ -527,6 +533,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
               </button>
             ))}
           </div>
+          )}
           {overseeing && !conversation && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
         </header>
       )}
@@ -549,15 +556,16 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
       ) : (
         <>
           {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
+          {overGroup && conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">
             <div
               ref={scrollerRef}
               className="room-scroll dm-scroll"
-              role={inPane ? undefined : "tabpanel"}
-              id={inPane ? undefined : "agent-tab-panel"}
-              aria-labelledby={inPane ? undefined : "agent-tab-chat"}
+              role={inPane || overGroup ? undefined : "tabpanel"}
+              id={inPane || overGroup ? undefined : "agent-tab-panel"}
+              aria-labelledby={inPane || overGroup ? undefined : "agent-tab-chat"}
               onScroll={(e) => {
                 if (e.currentTarget.scrollTop < 80 && history?.earlier === "idle") earlier();
               }}

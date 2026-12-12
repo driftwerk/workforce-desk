@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { Agent, HubAccount } from "../chat/types";
 import { useOverview } from "../overview/store";
+import { servePictures } from "../pictures/testing";
 import { BossSheet } from "./BossSheet";
 import { BossOfAGroup } from "../crew/BossOfAGroup";
 import { AgentSettings, MainWindowParts } from "../crew/AgentSettings";
@@ -330,5 +331,54 @@ describe("why Act fully isn't in force", () => {
 
   it("the line is the one agreed", () => {
     expect(fullLine("Allan")).toBe("Once Allan allows a request, Desk’s ship and irreversible checks no longer apply; its hold, breaker and agent-settings checks still do.");
+  });
+});
+
+describe("messaging a group's boss on another hub", () => {
+  const stateIs = (runtime: "conversation" | "classic") =>
+    servePictures((url) =>
+      url.pathname === "/api/desk/boss/allan/state" && url.searchParams.get("scope") === "9f2cab"
+        ? new Response(JSON.stringify({ runtime, conversations: [] }), { headers: { "content-type": "application/json" } })
+        : new Response("{}", { headers: { "content-type": "application/json" } }),
+    );
+
+  beforeEach(() => {
+    status = linked(FULL);
+    useChat.setState({ activeAgent: null });
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === "boss_conversation" ? { hub: "driftwerk", agent: "allan", scope: "9f2cab" } : answers(cmd, args),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens its conversation over the group where its hub runs it as one", async () => {
+    stateIs("conversation");
+    const closed = vi.fn();
+    render(<BossSheet group="acme" onClose={closed} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(calls.invoke).toHaveBeenCalledWith("boss_conversation", { group: "acme" });
+    expect(useChat.getState().activeAgent).toBe("driftwerk/allan#boss:acme:9f2cab");
+  });
+
+  it("opens the DM with a classic boss, as ever", async () => {
+    stateIs("classic");
+    const closed = vi.fn();
+    render(<BossSheet group="acme" onClose={closed} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(useChat.getState().activeAgent).toBe("driftwerk/allan");
+  });
+
+  it("says so when the group has no boss there any more, and offers no message while it is stopped", async () => {
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => (cmd === "boss_conversation" ? null : answers(cmd, args)));
+    render(<BossSheet group="acme" onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));
+    expect(await screen.findByText("Allan isn’t Acme’s boss any more.")).toBeTruthy();
+    cleanup();
+    status = linked(FULL, { stopping: true });
+    await open();
+    await screen.findByRole("button", { name: "Stop Allan again" });
+    expect(screen.queryByRole("button", { name: "Message Allan" })).toBeNull();
   });
 });

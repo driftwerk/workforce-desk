@@ -1441,3 +1441,101 @@ async fn a_question_without_the_hub_names_its_host() {
         .unwrap();
     assert!(seen.lock().unwrap()[0].contains("“Driftwerk” (driftwerk.example)"));
 }
+
+/// A hub answering a link's conversation with what it was given, by token.
+struct Conversing(BTreeMap<String, (u16, Value)>, Mutex<Vec<String>>);
+
+impl BossHub for Conversing {
+    fn call(
+        &self,
+        method: &str,
+        target: &str,
+        body: Option<&Zeroizing<String>>,
+    ) -> impl Future<Output = Result<(u16, Zeroizing<Vec<u8>>), String>> + Send {
+        assert_eq!((method, body.is_none()), ("POST", true));
+        self.1.lock().unwrap().push(target.into());
+        let token = target
+            .strip_prefix(&format!("{LINKS_PATH}/"))
+            .and_then(|t| t.strip_suffix("/conversation"))
+            .unwrap();
+        let (status, v) = self.0.get(token).cloned().unwrap_or((404, json!({})));
+        std::future::ready(Ok((status, Zeroizing::new(v.to_string().into_bytes()))))
+    }
+}
+
+/// A group's boss conversation is opened through a link its hub still
+/// holds, and named by the key the hub gave; never while it is stopped, and
+/// what the hub refuses is said.
+#[tokio::test]
+async fn a_groups_conversation_is_opened_through_a_link_its_hub_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = two();
+    linked(dir.path(), &e, &FakeHub::new(HubMode::Takes), suggest()).await;
+    let l = load_group(&dir.path().join(KEPT_FILE), ACME).await.unwrap();
+    let tokens: Vec<String> = l.engines.values().map(|e| e.token_id.clone()).collect();
+    let channel = |key: &str| json!({"sessionId": S1, "channel": format!("desk:boss:{key}")});
+
+    let hub = Conversing(
+        BTreeMap::from([(tokens[1].clone(), (200, channel("9f2cab")))]),
+        Mutex::default(),
+    );
+    assert_eq!(
+        conversation(&hub, &l).await,
+        Ok(Conversation {
+            hub: l.hub.clone(),
+            agent: "allan".into(),
+            scope: "9f2cab".into(),
+        })
+    );
+    assert_eq!(
+        hub.1.lock().unwrap().len(),
+        2,
+        "the first link is gone: the next"
+    );
+
+    for bad in [
+        channel(""),
+        channel("../x"),
+        json!({"channel": "desk:dm"}),
+        json!({}),
+    ] {
+        let hub = Conversing(
+            BTreeMap::from([(tokens[0].clone(), (200, bad))]),
+            Mutex::default(),
+        );
+        assert_eq!(
+            conversation(&hub, &l).await,
+            Err("Driftwerk didn't say where its conversation is.".into())
+        );
+    }
+
+    let refused = Conversing(
+        BTreeMap::from([(
+            tokens[0].clone(),
+            (403, json!({"error": "That boss doesn't converse."})),
+        )]),
+        Mutex::default(),
+    );
+    assert_eq!(
+        conversation(&refused, &l).await,
+        Err("That boss doesn't converse.".into())
+    );
+    let gone = Conversing(BTreeMap::new(), Mutex::default());
+    assert_eq!(
+        conversation(&gone, &l).await,
+        Err("allan has no link in this group now: link it again.".into())
+    );
+
+    let stopping = GroupLink {
+        stopping: true,
+        ..l
+    };
+    assert_eq!(
+        conversation(&gone, &stopping).await,
+        Err("allan is being stopped in this group.".into())
+    );
+    assert!(
+        gone.1.lock().unwrap().len() == 2,
+        "nothing asked once stopping"
+    );
+}
