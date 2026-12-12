@@ -3925,7 +3925,6 @@ samp,
   margin-top: 4px;
 }
 .dm-notice-kind {
-  margin-right: 6px;
   color: var(--faint);
 }
 /* The boss's working note: muted, one line until it is opened. */

@@ -337,6 +337,7 @@ const checkAgain = (key: string, ms: number) => {
 export const isRunning = (c: ConversationState | undefined, now = Date.now()): boolean =>
   !!c &&
   (!!c.working ||
+    (c.unprompted && now - (c.heardAt ?? now) < STREAM_END_GRACE_MS) ||
     (!!c.features?.has(FEATURES.stream) &&
       Object.values(c.turns).some(
         (t) => t.acked && t.state === "live" && !stopped.has(t.ref) && now - (t.heardAt ?? now) < STREAM_END_GRACE_MS,
@@ -357,8 +358,12 @@ const drain = (key: string) => {
   // and until then it's looked at again when the grace is up.
   const quiet = c.working ? [] : Object.values(c.turns).filter((t) => t.acked && t.state === "live" && !stopped.has(t.ref));
   for (const t of quiet) if (now - (t.heardAt ?? now) >= STREAM_END_GRACE_MS) convo.lapse(t.ref);
+  // So is a turn nothing you sent started, gone quiet between its answers.
+  const own = !c.working && c.unprompted && c.heardAt !== undefined ? [c.heardAt] : [];
+  if (own.some((at) => now - at >= STREAM_END_GRACE_MS)) convo.lapseOwn();
   if (isRunning(useChat.getState().conversations[key], now)) {
-    if (quiet.length) checkAgain(key, STREAM_END_GRACE_MS - Math.min(...quiet.map((t) => now - (t.heardAt ?? now))) + 5);
+    const heard = [...quiet.map((t) => t.heardAt ?? now), ...own];
+    if (heard.length) checkAgain(key, STREAM_END_GRACE_MS - Math.min(...heard.map((at) => now - at)) + 5);
     return;
   }
   // A queued message being edited that's gone (sent or taken out from

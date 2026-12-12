@@ -206,16 +206,16 @@ describe("a boss's DM as its conversation", () => {
     ]);
     const rows = [...container.querySelectorAll(".dm-notice")];
     expect(rows.map((r) => [r.querySelector(".dm-notice-kind")?.textContent ?? null, r.querySelector(".ev-dot")?.className])).toEqual([
-      ["Finished", "ev-dot ev-done"],
-      ["Failed", "ev-dot ev-failed"],
+      ["Finished · ", "ev-dot ev-done"],
+      ["Failed · ", "ev-dot ev-failed"],
       [null, "ev-dot ev-manager"],
     ]);
-    expect(rows[0]!.querySelector("summary")?.textContent).toBe("FinishedTicket 3 finished. Its reply:");
-    expect(rows[1]!.querySelector("span.ev-text")?.textContent).toBe("FailedThe push failed.");
+    expect(rows[0]!.querySelector("summary")?.textContent).toBe("Finished · Ticket 3 finished. Its reply:");
+    expect(rows[1]!.querySelector("span.ev-text")?.textContent).toBe("Failed · The push failed.");
     const fold = rows[0]!.querySelector("details") as HTMLDetailsElement;
     fold.open = true;
     fireEvent(fold, new Event("toggle"));
-    expect(fold.querySelector("summary")?.textContent).toBe("FinishedShow less");
+    expect(fold.querySelector("summary")?.textContent).toBe("Finished · Show less");
     expect(fold.querySelector(".dm-notice-more.rich")?.textContent).toBe("Ticket 3 finished. Its reply:\nMerged PR #620.");
     expect(container.querySelector("article.msg")).toBeNull();
   });
@@ -278,6 +278,7 @@ describe("a boss's DM as its conversation", () => {
     const { container } = show([
       msg("u1", { role: "user", content: "keep the export moving", at: "2026-12-11T14:00:00Z" }),
       msg("n1", { content: "Ticket 3 finished.", delivery: "notice", notice: "turn_end", at: "2026-12-11T14:00:30Z" }),
+      msg("n2", { content: "Back: I'm running again.", delivery: "notice", at: "2026-12-11T14:00:45Z" }),
       msg("w1", { content: "Looking at the export.", note: true, at: "2026-12-11T14:01:00Z" }),
       msg("p1", { content: "The export is merged.", delivery: "update", told: true, at: "2026-12-11T14:02:00Z" }),
     ]);

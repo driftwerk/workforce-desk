@@ -2,8 +2,7 @@ import { useCopyOnSelect } from "../ui/copyOnSelect";
 import { CopiedHint } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, NoticeRow } from "./BossConversation";
-import { overseerShown } from "./Overseer";
+import { BossBanner, NoticeRow, noticeRow } from "./BossConversation";
 import { conversing, shownStanding, useBossState } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
@@ -76,8 +75,8 @@ const saidKey = (m: ChatMessage): string => `${m.role}\u0000${m.content.trim()}`
 const ms = (iso: string): number => Date.parse(iso) || 0;
 
 /** Whether `m` is the agent's, said for you: not a boss's working note, nor
- *  a notice its conversation was given. */
-const forYou = (m: ChatMessage): boolean => m.role === "assistant" && !m.note && !m.notice;
+ *  a notice row of its conversation (`conversation`). */
+const forYou = (m: ChatMessage, conversation: boolean): boolean => m.role === "assistant" && !m.note && !noticeRow(m, conversation);
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -447,9 +446,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
       did: after.slice(1).flatMap((m) => m.steps ?? []),
     });
   };
-  if (newLine.current === undefined && read && readAtOpen.current !== undefined) {
+  // Once it's known whether notices in it are for you.
+  if (newLine.current === undefined && read && readAtOpen.current !== undefined && bossState !== undefined) {
     const r = readAtOpen.current;
-    newLine.current = r ? (shown.find((m) => forYou(m) && ms(m.at) > ms(r.at))?.id ?? null) : null;
+    newLine.current = r ? (shown.find((m) => forYou(m, conversation) && ms(m.at) > ms(r.at))?.id ?? null) : null;
   }
   // Only while following the newest: held with the end in sight, what
   // arrives next may land out of sight before the pill is measured.
@@ -461,7 +461,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   }
   // Only what the agent said counts: not what you sent, nor your queue
   // going as a message, nor a boss's working notes and notices.
-  const arrived = stay.away ? shown.filter((m) => forYou(m) && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
+  const arrived = stay.away ? shown.filter((m) => forYou(m, conversation) && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
 
   const chat = tab !== "settings" && !((tab === "files" || tab === "access" || tab === "connectors") && local);
   return (
@@ -831,7 +831,7 @@ export const DmMessage = memo(function DmMessage({
   const relayed = useMemo(() => relayedOf(message, sentOn), [message, sentOn]);
   const chips = useMemo(() => (orphan ? <span className="faint small msg-note msg-orphan">Answered a deleted message</span> : undefined), [orphan]);
   const said = useMemo(() => (message.told ? { ...message, delivery: undefined } : message), [message]);
-  if (message.notice || (conversation && message.delivery === "notice" && !overseerShown(message.desk))) return <NoticeRow message={message} />;
+  if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
   return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });
 

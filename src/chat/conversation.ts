@@ -99,6 +99,12 @@ export interface ConversationState {
    *  asked for on a hub that doesn't send it live) is running; its prompt
    *  isn't sent live, only kept. */
   unprompted: boolean;
+  /** When that turn was last heard of, while it runs between its answers. */
+  heardAt?: number;
+  /** The hub says when a turn nothing you sent started ends (a boss's own
+   *  turn's `turn_end`, of no ref): such a turn runs until it does, or a
+   *  grace after its last frame. */
+  endsOwn?: boolean;
   /** The turns Desk asked for, by ref, on a hub that streams them. */
   turns: Record<string, Turn>;
   prompts: Prompt[];
@@ -293,10 +299,20 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
     ...doneWith(folded, msg, now),
   };
   // A turn that starts while nothing was sent isn't the person's, and its
-  // prompt is only kept, unless the hub sends it on live.
-  const unprompted = !next.working || msg.type === USER_MESSAGE ? false : s.working ? s.unprompted : true;
-  return next.unprompted === unprompted ? next : { ...next, unprompted };
+  // prompt is only kept, unless the hub sends it on live. On a hub that
+  // says when such a turn ends, it runs on between its answers until then.
+  const own = streams(s) && !msg.turn_ref;
+  const endsOwn = !!s.endsOwn || (own && msg.type === "turn_end");
+  const between = endsOwn && own && s.unprompted && !OWN_TURN_ENDS.has(msg.type);
+  const unprompted = msg.type === USER_MESSAGE ? false : next.working ? (s.working ? s.unprompted : true) : between;
+  const heardAt = unprompted ? now : undefined;
+  return next.unprompted === unprompted && next.heardAt === heardAt && !!next.endsOwn === endsOwn
+    ? next
+    : { ...next, unprompted, heardAt, ...(endsOwn ? { endsOwn } : {}) };
 };
+
+/** The frames that end a turn nothing you sent started. */
+const OWN_TURN_ENDS: ReadonlySet<string> = new Set(["turn_end", "error"]);
 
 /** `after`'s messages with the ones a turn's frame made (an answer, a
  *  tool's bubble, an error) said to be in reply to the message the turn was
@@ -706,6 +722,7 @@ export const disconnected = (s: ConversationState): ConversationState => ({
   streaming: false,
   working: null,
   unprompted: false,
+  heardAt: undefined,
   turns: Object.fromEntries(
     Object.entries(s.turns).map(([ref, t]) => [ref, t.state === "live" ? { ...t, state: "stalled" as const } : t]),
   ),
@@ -1039,6 +1056,13 @@ export class Conversation {
     this.set({ ...this.state, turns: { ...this.state.turns, [ref]: { ...t, working: null, state: "ended" } } });
   }
 
+  /** Takes the turn nothing you sent started as ended: it went quiet
+   *  between its answers and the hub never said it ended. */
+  lapseOwn() {
+    if (!this.state.unprompted || this.state.working) return;
+    this.set({ ...this.state, unprompted: false, heardAt: undefined });
+  }
+
   /** Answers a permission prompt. */
   answer(requestId: string, choice: PermissionChoice): boolean {
     if (!this.ws || this.ws.readyState !== OPEN) return false;
@@ -1056,6 +1080,7 @@ export class Conversation {
       streaming: false,
       working: null,
       unprompted: false,
+      heardAt: undefined,
       messages: closeStreaming(this.state.messages),
     });
   }

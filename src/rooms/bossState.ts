@@ -12,7 +12,7 @@ import type { BossStanding, BossState } from "../hub/types";
 export const BOSS_STATE_EVERY_MS = 15_000;
 
 /** Each DM's boss state, by agent key: null where there's nothing to show
- *  (not a boss, or an older hub); absent until read. */
+ *  (not a boss, an older hub, or never read in time); absent until read. */
 export const useBossStates = create<Record<string, BossState | null>>(() => ({}));
 
 /** The latest read asked of each DM's boss: an earlier one answering after
@@ -20,7 +20,8 @@ export const useBossStates = create<Record<string, BossState | null>>(() => ({})
 const asked = new Map<string, number>();
 
 /** Reads the state of DM `key`'s boss, `agent` on `hub`, again: what is
- *  known of it after. One that can't be read keeps what was known. */
+ *  known of it after. One that can't be read keeps what was known, if
+ *  anything was. */
 export const readBossState = (key: string, hub: HubRef, agent: string): Promise<BossState | null | undefined> => {
   const n = (asked.get(key) ?? 0) + 1;
   asked.set(key, n);
@@ -30,7 +31,10 @@ export const readBossState = (key: string, hub: HubRef, agent: string): Promise<
       (state) => {
         if (asked.get(key) === n) useBossStates.setState({ [key]: state });
       },
-      (e: unknown) => console.warn(`couldn’t read where ${agent}’s conversation stands:`, e),
+      (e: unknown) => {
+        console.warn(`couldn’t read where ${agent}’s conversation stands:`, e);
+        if (asked.get(key) === n && !(key in useBossStates.getState())) useBossStates.setState({ [key]: null });
+      },
     )
     .then(() => useBossStates.getState()[key]);
 };

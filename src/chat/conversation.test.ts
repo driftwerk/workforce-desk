@@ -12,7 +12,7 @@ import {
   wsPath,
   type ConversationState,
 } from "./conversation";
-import { isRunning } from "./store";
+import { isRunning, STREAM_END_GRACE_MS } from "./store";
 import { FEATURES, type DeskTurn, type HubAccount, type ServerMessage } from "./types";
 
 const run = (
@@ -297,16 +297,41 @@ describe("conversation", () => {
     ).toBe(false);
   });
 
-  it("runs a boss's own turn, which nothing you sent started, from its typing to its end", () => {
+  describe("a turn nothing you sent started", () => {
     const streams: ConversationState = { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream]) };
-    const started = run([{ type: "typing" }], streams);
-    expect(started).toMatchObject({ unprompted: true, turns: {} });
-    expect(isRunning(started)).toBe(true);
-    const working = run([{ type: "tool_start", content: "crew.watch" }, { type: "tool_end" }], started);
-    expect(isRunning(working)).toBe(true);
-    const ended = run([{ type: "turn_end" }], working);
-    expect(ended).toMatchObject({ unprompted: false, working: null, turns: {} });
-    expect(isRunning(ended)).toBe(false);
+    const answer = (text: string): ServerMessage[] => [{ type: "typing" }, { type: "stream_start" }, { type: "stream_delta", content: text }, { type: "stream_end" }];
+    const tool: ServerMessage[] = [{ type: "tool_start", content: "crew.watch" }, { type: "tool_end" }];
+    /** Each state the turn's frames leave, after `from`. */
+    const states = (msgs: ServerMessage[], from: ConversationState) =>
+      msgs.reduce<ConversationState[]>((all, m) => [...all, reduce(all.at(-1) ?? from, m)], []);
+
+    it("ends at each answer on a hub that never says it ended, as it always has", () => {
+      const ended = run([...tool, ...answer("Looking.")], streams);
+      expect(ended).toMatchObject({ unprompted: false, working: null });
+      expect(isRunning(ended)).toBe(false);
+    });
+
+    it("runs on between its answers once the hub has said such a turn ends, until it does", () => {
+      const learned = run([{ type: "typing" }, { type: "turn_end" }], streams);
+      expect(learned).toMatchObject({ unprompted: false, endsOwn: true });
+      const turn = states([...answer("Looking."), ...tool, ...answer("Merged.")], learned);
+      expect(turn.map((c) => [c.unprompted, isRunning(c)])).toEqual(turn.map(() => [true, true]));
+      const ended = reduce(turn.at(-1)!, { type: "turn_end" });
+      expect(ended).toMatchObject({ unprompted: false, working: null, turns: {} });
+      expect(isRunning(ended)).toBe(false);
+    });
+
+    it("stops running a grace after its last frame when its end never comes", () => {
+      const between = run([{ type: "typing" }, { type: "turn_end" }, ...answer("Looking.")], streams);
+      expect(isRunning(between, between.heardAt! + STREAM_END_GRACE_MS - 1)).toBe(true);
+      expect(isRunning(between, between.heardAt! + STREAM_END_GRACE_MS)).toBe(false);
+    });
+
+    it("ends on its error, and never holds a turn of yours", () => {
+      const learned = run([{ type: "typing" }, { type: "turn_end" }], streams);
+      expect(run([...answer("Looking."), { type: "error", error: "It broke" }], learned)).toMatchObject({ unprompted: false });
+      expect(run([{ type: "typing", turn_ref: "r1" }, { type: "stream_start", turn_ref: "r1" }, { type: "stream_end", turn_ref: "r1" }], learned)).toMatchObject({ unprompted: false, working: null });
+    });
   });
 
   it("shows a message the overseer sent on as it arrives, before its answer, once", () => {

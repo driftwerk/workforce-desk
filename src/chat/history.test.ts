@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation, type ConversationState } from "./conversation";
 import { cursorIn, fetchHistory, prepend, readConversation } from "./history";
 import { covered, settle, withHistory } from "./legacy";
-import { useChat } from "./store";
+import { STREAM_END_GRACE_MS, useChat } from "./store";
 import type { Attachment, ChatMessage, HubAccount } from "./types";
 import { setDevToken } from "../hub/devTokens";
 
 /** The DMs opened, to tell what they hear and see what they're told. */
 const opened = vi.hoisted(
-  () => [] as { change: (s: ConversationState) => void; dropped: Set<string>[]; sent: unknown[][]; forgotten: string[] }[],
+  () => [] as { change: (s: ConversationState) => void; dropped: Set<string>[]; sent: unknown[][]; forgotten: string[]; lapsedOwn: number }[],
 );
 
 vi.mock("./conversation", async (original) => ({
@@ -17,6 +17,7 @@ vi.mock("./conversation", async (original) => ({
     dropped: Set<string>[] = [];
     sent: unknown[][] = [];
     forgotten: string[] = [];
+    lapsedOwn = 0;
     constructor(_hub: unknown, _agent: unknown, readonly change: (s: ConversationState) => void) {
       opened.push(this);
     }
@@ -29,6 +30,9 @@ vi.mock("./conversation", async (original) => ({
     }
     drop(ids: Set<string>) {
       this.dropped.push(ids);
+    }
+    lapseOwn() {
+      this.lapsedOwn++;
     }
     place() {}
     unkeep() {}
@@ -836,6 +840,29 @@ describe("a DM's history in the store", () => {
     dm.change({ ...live, working: { since: 0, at: 0, phase: "writing", step: "Writing" }, unprompted: true });
     dm.change(live);
     await vi.waitFor(() => expect(fetched).toHaveLength(2));
+    useChat.getState().forget("dw/scout");
+  });
+
+  it("is read again once after a turn you didn't start that runs on between its answers, and takes it as ended once it goes quiet", async () => {
+    const remote: HubAccount = { ...hub, id: "dw", local: false };
+    useChat.setState({ hubs: [remote], roster: [{ ...agent, hubId: "dw" }] });
+    answer(() => json({ messages: [], more: false }));
+    useChat.getState().openDm("dw/scout");
+    await vi.waitFor(() => expect(useChat.getState().histories["dw/scout"]?.state).toBe("ready"));
+    const dm = opened.at(-1)!;
+    const live: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true };
+    const writing = { since: 0, at: 0, phase: "writing" as const, step: "Writing" };
+    dm.change({ ...live, working: writing, unprompted: true, heardAt: Date.now() });
+    dm.change({ ...live, unprompted: true, heardAt: Date.now() });
+    dm.change({ ...live, working: writing, unprompted: true, heardAt: Date.now() });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetched).toHaveLength(1);
+    expect(dm.lapsedOwn).toBe(0);
+    dm.change(live);
+    await vi.waitFor(() => expect(fetched).toHaveLength(2));
+    dm.change({ ...live, unprompted: true, heardAt: Date.now() - STREAM_END_GRACE_MS });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(dm.lapsedOwn).toBe(1);
     useChat.getState().forget("dw/scout");
   });
 

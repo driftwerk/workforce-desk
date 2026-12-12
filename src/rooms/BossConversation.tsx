@@ -9,6 +9,7 @@ import { ImageBudget } from "../shell/RemoteImage";
 import { plainError } from "../ui/plainError";
 import { firstLine } from "../unread/notices";
 import { readBossState, resumable } from "./bossState";
+import { overseerShown } from "./Overseer";
 
 /** Under the DM's header: working or what it waits on, in a quiet line; or
  *  paused, why and what ends it, with Resume where Resume lifts it. */
@@ -92,13 +93,18 @@ const NOTICE_KINDS: Readonly<Record<string, { label: string; dot: string }>> = {
   quiet: { label: "Gone quiet", dot: "ev-quiet" },
 };
 
+/** Whether `m` shows as a notice row: a notice its conversation was given,
+ *  or, in a boss's conversation (`conversation`), any plain notice. */
+export const noticeRow = (m: ChatMessage, conversation: boolean): boolean =>
+  !!m.notice || (conversation && m.delivery === "notice" && !overseerShown(m.desk));
+
 /** A notice in the conversation: one compact row, its kind and first
  *  line, opening to all it says. */
 export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMessage }) {
   const kind = message.notice ? NOTICE_KINDS[message.notice] : undefined;
   const text = message.content.trim();
   const head = firstLine(text);
-  const label = kind && <span className="dm-notice-kind">{kind.label}</span>;
+  const label = kind && <span className="dm-notice-kind">{kind.label} · </span>;
   return (
     <div className="ev dm-notice" data-message-id={message.id}>
       <time className="ev-time" dateTime={message.at}>
