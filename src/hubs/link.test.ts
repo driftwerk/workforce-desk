@@ -6,7 +6,7 @@ const state = vi.hoisted(() => new Map<string, unknown>());
 const drained = vi.hoisted(() => [] as { hub: string; agent: string; channel: string }[]);
 const notified = vi.hoisted(() => [] as { title: string; body: string }[]);
 const spoken = vi.hoisted(() => [] as string[]);
-const said = vi.hoisted(() => ({ messages: [] as { id: string; from: string; text: string }[], done: true }));
+const said = vi.hoisted(() => ({ messages: [] as { id: string; from: string; text: string; mark?: { reacts_to?: string } }[], done: true }));
 
 vi.mock("../restore/boot", () => ({
   deskState: { get: (k: string) => state.get(k), set: (k: string, v: unknown) => void state.set(k, v), remove: (k: string) => void state.delete(k) },
@@ -168,6 +168,15 @@ describe("a hub link", () => {
     await flush();
     expect(notified).toEqual([]);
     expect(useUnread.getState().dms).toEqual({});
+  });
+
+  it("tells you of no reaction a boss puts on your message, however it was delivered", async () => {
+    said.messages = [{ id: "r1", from: "agent", text: "👍", mark: { reacts_to: "u1" } }];
+    const s = await link();
+    s.receive({ type: "desk_delivered", agent_id: "allan", channel: "desk", session_id: "s1", message_id: "r1", kind: "reminder", place: { kind: "dm" } });
+    await vi.waitFor(() => expect(drained).toHaveLength(1));
+    await flush();
+    expect(notified).toEqual([]);
   });
 
   it("is given up on a hub too old to have one, until it is paired again", async () => {
