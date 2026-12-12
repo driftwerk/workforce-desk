@@ -176,7 +176,7 @@ describe("a boss's DM as its conversation", () => {
     expect(screen.queryByRole("status", { name: "Allan is paused" })).toBeNull();
   });
 
-  it("shows the hub's notices as compact rows, opening to the rest", async () => {
+  it("shows the hub's notices as compact rows, opening to all they say", async () => {
     serve(() => json(conversation(standing())));
     const { container } = show([
       msg("n1", { content: "I'm failing to run: the plan is spent", delivery: "notice" }),
@@ -192,7 +192,31 @@ describe("a boss's DM as its conversation", () => {
     const fold = rows[1]!.querySelector("details") as HTMLDetailsElement;
     fold.open = true;
     fireEvent(fold, new Event("toggle"));
-    expect(rows[1]!.querySelector(".dm-notice-more.rich")?.textContent).toBe("Raise the limit or say 'go on'.");
+    expect(fold.querySelector("summary")?.textContent).toBe("Show less");
+    expect(rows[1]!.querySelector(".dm-notice-more.rich")?.textContent).toBe("Your weekly Claude plan is at 95%.\nRaise the limit or say 'go on'.");
+    expect(container.querySelector("article.msg")).toBeNull();
+  });
+
+  it("shows each notice its conversation was given as a row of its kind, before where it stands is read", async () => {
+    servePictures(() => json({})).mockImplementation(() => new Promise<Response>(() => {}));
+    const { container } = show([
+      msg("n1", { content: "Ticket 3 finished. Its reply:\nMerged PR #620.", delivery: "notice", notice: "turn_end" }),
+      msg("n2", { content: "The push failed.", delivery: "notice", notice: "failed" }),
+      msg("n3", { content: "Something new happened.", delivery: "notice", notice: "newer_kind" }),
+    ]);
+    const rows = [...container.querySelectorAll(".dm-notice")];
+    expect(rows.map((r) => [r.querySelector(".dm-notice-kind")?.textContent ?? null, r.querySelector(".ev-dot")?.className])).toEqual([
+      ["Finished", "ev-dot ev-done"],
+      ["Failed", "ev-dot ev-failed"],
+      [null, "ev-dot ev-manager"],
+    ]);
+    expect(rows[0]!.querySelector("summary")?.textContent).toBe("FinishedTicket 3 finished. Its reply:");
+    expect(rows[1]!.querySelector("span.ev-text")?.textContent).toBe("FailedThe push failed.");
+    const fold = rows[0]!.querySelector("details") as HTMLDetailsElement;
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    expect(fold.querySelector("summary")?.textContent).toBe("FinishedShow less");
+    expect(fold.querySelector(".dm-notice-more.rich")?.textContent).toBe("Ticket 3 finished. Its reply:\nMerged PR #620.");
     expect(container.querySelector("article.msg")).toBeNull();
   });
 
@@ -206,9 +230,9 @@ describe("a boss's DM as its conversation", () => {
     expect(screen.getByRole("button", { name: /^Undo/ })).toBeTruthy();
   });
 
-  it("shows the boss's post to you as a plain message, and a classic update as an update", async () => {
+  it("shows the boss's own words to you as a plain message, and an update as an update", async () => {
     serve(() => json(conversation(standing())));
-    const { container } = show([msg("p1", { content: "The export is merged.", delivery: "update" })]);
+    const { container } = show([msg("p1", { content: "The export is merged.", delivery: "update", told: true })]);
     await screen.findByRole("status", { name: "Where Allan is" });
     expect(container.querySelector("article.msg")?.textContent).toContain("The export is merged.");
     expect(container.querySelector(".msg-kind")).toBeNull();
@@ -248,13 +272,14 @@ describe("a boss's DM as its conversation", () => {
     expect(said[0]!.className).toContain("msg-working-note");
   });
 
-  it("leaves its working notes out of what's new", async () => {
+  it("leaves its working notes and notices out of what's new", async () => {
     serve(() => json(conversation(standing())));
     useReads.setState({ dms: { "dw/allan": { at: "2026-12-11T14:00:00Z", message: "u1" } }, loaded: true });
     const { container } = show([
       msg("u1", { role: "user", content: "keep the export moving", at: "2026-12-11T14:00:00Z" }),
+      msg("n1", { content: "Ticket 3 finished.", delivery: "notice", notice: "turn_end", at: "2026-12-11T14:00:30Z" }),
       msg("w1", { content: "Looking at the export.", note: true, at: "2026-12-11T14:01:00Z" }),
-      msg("p1", { content: "The export is merged.", delivery: "update", at: "2026-12-11T14:02:00Z" }),
+      msg("p1", { content: "The export is merged.", delivery: "update", told: true, at: "2026-12-11T14:02:00Z" }),
     ]);
     await screen.findByRole("status", { name: "Where Allan is" });
     const divider = container.querySelector(".new-divider");
@@ -362,24 +387,19 @@ describe("keeping it read", () => {
 describe("telling you of what it posts", () => {
   const delivered = (kind: Delivered["kind"]): Delivered => ({ agentId: "allan", channel: "desk", sessionId: "s", messageId: "p1", kind, place: { kind: "dm" }, spoken: false });
 
-  it("tells you of a conversing boss's post as a message, never a quiet update", async () => {
-    serve(() => json(conversation(standing())));
-    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "The export is merged." }, "Allan")).toMatchObject({
-      quiet: false,
+  it("tells you of a boss's own words to you as a message, never a quiet update", () => {
+    expect(dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "The export is merged.", mark: { delivery: "update", told: true } }, "Allan")).toEqual({
+      place: { kind: "dm", hub: "dw", agent: "allan" },
       urgency: "forYou",
+      quiet: false,
+      id: "dm:dw/allan/p1",
       title: "Allan · Message",
       body: "The export is merged.",
     });
   });
 
-  it("keeps a classic boss's update quiet, and asks nothing of a hub for one with its update or one not kept", async () => {
-    serve(() => json({ runtime: "classic", conversations: [] }));
-    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup" }, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
-    useBossStates.setState({}, true);
-    const fetch = serve(() => json(conversation(standing())));
-    expect(await dmNotice(HUB, delivered("update"), { id: "p1", from: "agent", text: "Roundup", desk: { update: { headline: "Roundup" } } }, "Allan")).toMatchObject({ quiet: true });
-    expect(reads(fetch)).toBe(0);
-    expect(await dmNotice(HUB, delivered("update"), undefined, "Allan")).toMatchObject({ quiet: true });
-    expect(reads(fetch)).toBe(0);
+  it("keeps any other update quiet, as an update", () => {
+    for (const said of [{ id: "p1", from: "agent", text: "Roundup", mark: { delivery: "update" as const } }, { id: "p1", from: "agent", text: "Roundup" }, undefined])
+      expect(dmNotice(HUB, delivered("update"), said, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
   });
 });

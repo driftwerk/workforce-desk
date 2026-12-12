@@ -163,6 +163,27 @@ describe("reading a DM's history", () => {
     ]);
   });
 
+  it("reads a boss's own words to you and its conversation's notices by their kind, never as your words", async () => {
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "agent", text: "The export is merged.", mark: { delivery: "update", told: true } },
+          { id: "h2", from: "agent", text: "Ticket 3 finished.", mark: { delivery: "notice", noticed: true, notice: "turn_end" } },
+          { id: "h3", from: "agent", text: "Back: running again.", mark: { delivery: "notice" } },
+          { id: "h4", from: "user", text: "odd", mark: { told: true, noticed: true, notice: "turn_end" } },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "scout");
+    expect(page!.messages.map((m) => [m.id, m.delivery, m.told, m.notice])).toEqual([
+      ["h1", "update", true, undefined],
+      ["h2", "notice", undefined, "turn_end"],
+      ["h3", "notice", undefined, undefined],
+      ["h4", undefined, undefined, undefined],
+    ]);
+  });
+
   it("asks for the page before a message", async () => {
     answer(() => json({ messages: [], more: false }));
     await fetchHistory(hub, "scout", "h1");

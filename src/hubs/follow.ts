@@ -4,7 +4,6 @@ import { useChat } from "../chat/store";
 import { DESK_DM, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
-import { conversing, readBossState, toldYou } from "../rooms/bossState";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -65,16 +64,16 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
 }
 
 /** What you're told of `d`, delivered into your DM with `name` on `hub`
- *  and kept there as `said`: a conversing boss's own post to you is a
- *  message, as any is. */
-export async function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Promise<Notice> {
-  const post = !!said && toldYou(d.kind, said.desk) && conversing(await readBossState(`${hub.id}/${d.agentId}`, hub, d.agentId));
+ *  and kept there as `said`: a boss's own words to you are a message, as
+ *  any is. */
+export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice {
+  const told = !!said?.mark?.told;
   return {
     place: { kind: "dm", hub: hub.id, agent: d.agentId },
     urgency: d.kind === "notice" ? "new" : "forYou",
-    quiet: !post && QUIET.has(d.kind),
+    quiet: !told && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
-    title: `${name} · ${(!post && DELIVERY_LABEL[d.kind]) || "Message"}`,
+    title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
   };
 }
@@ -89,7 +88,7 @@ async function arrived(hub: HubAccount, d: Delivered) {
   // A room's is told of once it's kept in the room.
   if (d.channel === DESK_DM) {
     void refreshDms(hub);
-    notifyPlace(await dmNotice(hub, d, said, agent?.name ?? d.agentId));
+    notifyPlace(dmNotice(hub, d, said, agent?.name ?? d.agentId));
   }
   if (d.spoken && agent && text) readAloud(agent, text);
 }

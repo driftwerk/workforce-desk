@@ -197,6 +197,12 @@ export interface ChatMessage {
   /** A boss's working note in its conversation: shown muted and folded to
    *  one line, never for you. */
   note?: boolean;
+  /** A boss's own words to you in its conversation: a message, whatever it
+   *  was delivered as. */
+  told?: boolean;
+  /** A notice the boss's conversation was given, by its kind: one compact
+   *  row of its DM, never for you. */
+  notice?: string;
   /** A turn's failure that a later answer has replaced: shown folded away. */
   superseded?: boolean;
   /** A command the hub answered itself (`/status`, `cmd: help`, an unknown
@@ -360,12 +366,18 @@ export interface DeskMark {
   /** Your message in the DM that started the thread on itself: its answer
    *  is in the thread. */
   starts_thread?: boolean;
-  /** Your message to a boss that runs its DM as one conversation, which it
-   *  was given as a notice. */
+  /** What a boss that runs its DM as one conversation was given as a
+   *  notice: your message, or a notice of its own (`notice`). */
   noticed?: boolean;
   /** A boss's working note in its conversation, said between what it tells
    *  you: shown muted, never for you. */
   note?: boolean;
+  /** A boss's own words to you in its conversation (`crew.tell_person`):
+   *  a message for you, which notifies. */
+  told?: boolean;
+  /** The kind of notice a boss's conversation was given (`turn_end`,
+   *  `watch_end`, …), with `noticed`: one row of its DM, its whole text. */
+  notice?: string;
 }
 
 /** What a live turn is doing, as a snapshot says. */

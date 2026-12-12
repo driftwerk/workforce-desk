@@ -12,7 +12,8 @@ import {
   wsPath,
   type ConversationState,
 } from "./conversation";
-import type { DeskTurn, HubAccount, ServerMessage } from "./types";
+import { isRunning } from "./store";
+import { FEATURES, type DeskTurn, type HubAccount, type ServerMessage } from "./types";
 
 const run = (
   msgs: ServerMessage[],
@@ -294,6 +295,18 @@ describe("conversation", () => {
       run([{ type: "message", content: "An answer the socket repeats" }])
         .unprompted,
     ).toBe(false);
+  });
+
+  it("runs a boss's own turn, which nothing you sent started, from its typing to its end", () => {
+    const streams: ConversationState = { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream]) };
+    const started = run([{ type: "typing" }], streams);
+    expect(started).toMatchObject({ unprompted: true, turns: {} });
+    expect(isRunning(started)).toBe(true);
+    const working = run([{ type: "tool_start", content: "crew.watch" }, { type: "tool_end" }], started);
+    expect(isRunning(working)).toBe(true);
+    const ended = run([{ type: "turn_end" }], working);
+    expect(ended).toMatchObject({ unprompted: false, working: null, turns: {} });
+    expect(isRunning(ended)).toBe(false);
   });
 
   it("shows a message the overseer sent on as it arrives, before its answer, once", () => {

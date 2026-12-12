@@ -1,10 +1,8 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import type { DeliveryKind } from "../chat/types";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
-import type { BossStanding, BossState, DeskExtras } from "../hub/types";
-import { overseerShown } from "./Overseer";
+import type { BossStanding, BossState } from "../hub/types";
 
 // The hub pushes nothing when a boss's conversation changes where it
 // stands, so its DM reads it on opening, as its turns and messages come
@@ -39,11 +37,6 @@ export const readBossState = (key: string, hub: HubRef, agent: string): Promise<
 
 /** Whether `state` is of a boss whose DM is its conversation. */
 export const conversing = (state: BossState | null | undefined): state is BossState => state?.runtime === "conversation";
-
-/** Whether a delivery into a conversing boss's DM is its own post to you
- *  (`crew.tell_person`), a message like any other: an update with none of
- *  what a classic update is shown from. */
-export const toldYou = (delivery: DeliveryKind | undefined, extras: DeskExtras | undefined): boolean => delivery === "update" && !overseerShown(extras);
 
 const RANK: Record<BossStanding["doing"], number> = { paused: 0, running: 1, waiting: 2 };
 
