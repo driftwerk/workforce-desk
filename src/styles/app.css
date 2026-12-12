@@ -3924,6 +3924,9 @@ samp,
 .dm-notice-more {
   margin-top: 4px;
 }
+.dm-notice-kind {
+  color: var(--faint);
+}
 /* The boss's working note: muted, one line until it is opened. */
 .msg-working-note .msg-text {
   color: var(--muted);

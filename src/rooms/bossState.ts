@@ -1,10 +1,8 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import type { DeliveryKind } from "../chat/types";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
-import type { BossStanding, BossState, DeskExtras } from "../hub/types";
-import { overseerShown } from "./Overseer";
+import type { BossStanding, BossState } from "../hub/types";
 
 // The hub pushes nothing when a boss's conversation changes where it
 // stands, so its DM reads it on opening, as its turns and messages come
@@ -14,7 +12,7 @@ import { overseerShown } from "./Overseer";
 export const BOSS_STATE_EVERY_MS = 15_000;
 
 /** Each DM's boss state, by agent key: null where there's nothing to show
- *  (not a boss, or an older hub); absent until read. */
+ *  (not a boss, an older hub, or never read in time); absent until read. */
 export const useBossStates = create<Record<string, BossState | null>>(() => ({}));
 
 /** The latest read asked of each DM's boss: an earlier one answering after
@@ -22,7 +20,8 @@ export const useBossStates = create<Record<string, BossState | null>>(() => ({})
 const asked = new Map<string, number>();
 
 /** Reads the state of DM `key`'s boss, `agent` on `hub`, again: what is
- *  known of it after. One that can't be read keeps what was known. */
+ *  known of it after. One that can't be read keeps what was known, if
+ *  anything was. */
 export const readBossState = (key: string, hub: HubRef, agent: string): Promise<BossState | null | undefined> => {
   const n = (asked.get(key) ?? 0) + 1;
   asked.set(key, n);
@@ -32,18 +31,16 @@ export const readBossState = (key: string, hub: HubRef, agent: string): Promise<
       (state) => {
         if (asked.get(key) === n) useBossStates.setState({ [key]: state });
       },
-      (e: unknown) => console.warn(`couldn’t read where ${agent}’s conversation stands:`, e),
+      (e: unknown) => {
+        console.warn(`couldn’t read where ${agent}’s conversation stands:`, e);
+        if (asked.get(key) === n && !(key in useBossStates.getState())) useBossStates.setState({ [key]: null });
+      },
     )
     .then(() => useBossStates.getState()[key]);
 };
 
 /** Whether `state` is of a boss whose DM is its conversation. */
 export const conversing = (state: BossState | null | undefined): state is BossState => state?.runtime === "conversation";
-
-/** Whether a delivery into a conversing boss's DM is its own post to you
- *  (`crew.tell_person`), a message like any other: an update with none of
- *  what a classic update is shown from. */
-export const toldYou = (delivery: DeliveryKind | undefined, extras: DeskExtras | undefined): boolean => delivery === "update" && !overseerShown(extras);
 
 const RANK: Record<BossStanding["doing"], number> = { paused: 0, running: 1, waiting: 2 };
 
