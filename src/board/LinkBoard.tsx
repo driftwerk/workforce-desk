@@ -335,11 +335,12 @@ export function LinkBoardDialog({ board, tickets = 0, onClose, onMade }: { board
           ? (project?.name ?? targetWords(system, targetKey))
           : (targetKey.split("/").pop() ?? targetKey)
         : targetKey;
+  const prefillKey = `${system}:${viaKey}:${sent}:${targetKey}`;
   const checkKey = JSON.stringify([system, viaKey, sent, ownerTyped, targetKey, team?.id, project?.id, filterReady ? filter : null, meNeeded ? me.trim() : null, asked]);
   const checkRun = useRef(0);
   useEffect(() => {
-    if (!system || !via || !ready || !targetGood) return;
     const run = ++checkRun.current;
+    if (!system || !via || !ready || !targetGood) return;
     const sync = localSync();
     if (!sync) return;
     const t = setTimeout(() => {
@@ -357,7 +358,14 @@ export function LinkBoardDialog({ board, tickets = 0, onClose, onMade }: { board
         })
         .catch((e: unknown): Checked => ({ ok: false, error: saidOf(e), paused: null, status: 0 }))
         .then((result) => {
-          if (checkRun.current === run) setChecked({ key: checkKey, result });
+          if (checkRun.current !== run) return;
+          setChecked({ key: checkKey, result });
+          // The state map starts from the hub's states, once per target, in the render that shows them.
+          const prefill = result.ok ? result.check.prefill : undefined;
+          if (prefill && prefilledFor.current !== prefillKey) {
+            prefilledFor.current = prefillKey;
+            setStates(prefill);
+          }
         });
     }, 400);
     return () => clearTimeout(t);
@@ -384,13 +392,6 @@ export function LinkBoardDialog({ board, tickets = 0, onClose, onMade }: { board
   /** GitHub: where several connections reach it, the hub names them. */
   const pickFrom = system === "github" && found?.workspaceWhy && found.workspaces?.length ? found.workspaces : workspaces;
   const remoteStates = found?.states ?? null;
-  // The state map starts from what the hub's states mean, once per target.
-  useEffect(() => {
-    const k = `${system}:${viaKey}:${sent}:${targetKey}`;
-    if (!found?.prefill || prefilledFor.current === k) return;
-    prefilledFor.current = k;
-    setStates(found.prefill);
-  }, [found, system, viaKey, sent, targetKey]);
 
   const hasTickets = !fresh && tickets > 0;
   /** What happens to the board's own tickets: kept beside the issues, or

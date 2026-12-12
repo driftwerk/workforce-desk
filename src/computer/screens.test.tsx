@@ -376,7 +376,9 @@ describe("what an agent does on its own", () => {
     const done = await screen.findByRole("list", { name: "What Allan did on its own" });
     expect(within(done).getByText("On its own")).toBeTruthy();
     expect(hub.computerActivity).toHaveBeenCalledWith({ agent: "allan", decided_by: "on_its_own" });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Ask me again" })));
+    const askAgain = screen.getByRole("button", { name: "Ask me again" });
+    await waitFor(() => expect(askAgain).toHaveProperty("disabled", false));
+    await act(async () => fireEvent.click(askAgain));
     expect(hub.askAgain).toHaveBeenCalledWith("allan");
     // What's allowed is read again: "Ask me again" forgot it too.
     expect(hub.computerGrants).toHaveBeenCalledTimes(2);
@@ -388,8 +390,8 @@ describe("what an agent does on its own", () => {
   it("waits below Full access", async () => {
     setUp(fakeHub(), '[computer]\naccess = "read_anywhere"\n');
     render(<AgentAccess agent={allan} />);
-    await waitFor(() => expect(region().getByText("These apply at Full access, asking only before irreversible things.")).toBeTruthy());
-    expect(levels("Run commands").getByRole("radio", { name: "On its own" })).toHaveProperty("disabled", true);
+    await waitFor(() => expect(levels("Run commands").getByRole("radio", { name: "On its own" })).toHaveProperty("disabled", true));
+    expect(region().getByText("These apply at Full access, asking only before irreversible things.")).toBeTruthy();
   });
 
   it("says one line at Do anything, which asks about nothing", async () => {
