@@ -299,22 +299,21 @@ describe("conversation", () => {
 
   describe("a turn nothing you sent started", () => {
     const streams: ConversationState = { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream]) };
+    const boss: ConversationState = { ...streams, endsOwn: true };
     const answer = (text: string): ServerMessage[] => [{ type: "typing" }, { type: "stream_start" }, { type: "stream_delta", content: text }, { type: "stream_end" }];
     const tool: ServerMessage[] = [{ type: "tool_start", content: "crew.watch" }, { type: "tool_end" }];
     /** Each state the turn's frames leave, after `from`. */
     const states = (msgs: ServerMessage[], from: ConversationState) =>
       msgs.reduce<ConversationState[]>((all, m) => [...all, reduce(all.at(-1) ?? from, m)], []);
 
-    it("ends at each answer on a hub that never says it ended, as it always has", () => {
+    it("ends at each answer outside a boss's DM, as it always has", () => {
       const ended = run([...tool, ...answer("Looking.")], streams);
       expect(ended).toMatchObject({ unprompted: false, working: null });
       expect(isRunning(ended)).toBe(false);
     });
 
-    it("runs on between its answers once the hub has said such a turn ends, until it does", () => {
-      const learned = run([{ type: "typing" }, { type: "turn_end" }], streams);
-      expect(learned).toMatchObject({ unprompted: false, endsOwn: true });
-      const turn = states([...answer("Looking."), ...tool, ...answer("Merged.")], learned);
+    it("runs on between its answers in a boss's DM, from its first turn until it ends", () => {
+      const turn = states([...answer("Looking."), ...tool, ...answer("Merged.")], boss);
       expect(turn.map((c) => [c.unprompted, isRunning(c)])).toEqual(turn.map(() => [true, true]));
       const ended = reduce(turn.at(-1)!, { type: "turn_end" });
       expect(ended).toMatchObject({ unprompted: false, working: null, turns: {} });
@@ -322,15 +321,14 @@ describe("conversation", () => {
     });
 
     it("stops running a grace after its last frame when its end never comes", () => {
-      const between = run([{ type: "typing" }, { type: "turn_end" }, ...answer("Looking.")], streams);
+      const between = run(answer("Looking."), boss);
       expect(isRunning(between, between.heardAt! + STREAM_END_GRACE_MS - 1)).toBe(true);
       expect(isRunning(between, between.heardAt! + STREAM_END_GRACE_MS)).toBe(false);
     });
 
     it("ends on its error, and never holds a turn of yours", () => {
-      const learned = run([{ type: "typing" }, { type: "turn_end" }], streams);
-      expect(run([...answer("Looking."), { type: "error", error: "It broke" }], learned)).toMatchObject({ unprompted: false });
-      expect(run([{ type: "typing", turn_ref: "r1" }, { type: "stream_start", turn_ref: "r1" }, { type: "stream_end", turn_ref: "r1" }], learned)).toMatchObject({ unprompted: false, working: null });
+      expect(run([...answer("Looking."), { type: "error", error: "It broke" }], boss)).toMatchObject({ unprompted: false });
+      expect(run([{ type: "typing", turn_ref: "r1" }, { type: "stream_start", turn_ref: "r1" }, { type: "stream_end", turn_ref: "r1" }], boss)).toMatchObject({ unprompted: false, working: null });
     });
   });
 

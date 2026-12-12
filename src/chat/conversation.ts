@@ -101,9 +101,8 @@ export interface ConversationState {
   unprompted: boolean;
   /** When that turn was last heard of, while it runs between its answers. */
   heardAt?: number;
-  /** The hub says when a turn nothing you sent started ends (a boss's own
-   *  turn's `turn_end`, of no ref): such a turn runs until it does, or a
-   *  grace after its last frame. */
+  /** A boss's DM, whose own turns the hub ends with a `turn_end` of no
+   *  ref: such a turn runs until it does, or a grace after its last frame. */
   endsOwn?: boolean;
   /** The turns Desk asked for, by ref, on a hub that streams them. */
   turns: Record<string, Turn>;
@@ -299,16 +298,12 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
     ...doneWith(folded, msg, now),
   };
   // A turn that starts while nothing was sent isn't the person's, and its
-  // prompt is only kept, unless the hub sends it on live. On a hub that
-  // says when such a turn ends, it runs on between its answers until then.
-  const own = streams(s) && !msg.turn_ref;
-  const endsOwn = !!s.endsOwn || (own && msg.type === "turn_end");
-  const between = endsOwn && own && s.unprompted && !OWN_TURN_ENDS.has(msg.type);
+  // prompt is only kept, unless the hub sends it on live. A boss's own runs
+  // on between its answers until it ends.
+  const between = !!s.endsOwn && streams(s) && !msg.turn_ref && s.unprompted && !OWN_TURN_ENDS.has(msg.type);
   const unprompted = msg.type === USER_MESSAGE ? false : next.working ? (s.working ? s.unprompted : true) : between;
   const heardAt = unprompted ? now : undefined;
-  return next.unprompted === unprompted && next.heardAt === heardAt && !!next.endsOwn === endsOwn
-    ? next
-    : { ...next, unprompted, heardAt, ...(endsOwn ? { endsOwn } : {}) };
+  return next.unprompted === unprompted && next.heardAt === heardAt ? next : { ...next, unprompted, heardAt };
 };
 
 /** The frames that end a turn nothing you sent started. */
@@ -1054,6 +1049,11 @@ export class Conversation {
     const t = this.state.turns[ref];
     if (!t || t.state !== "live") return;
     this.set({ ...this.state, turns: { ...this.state.turns, [ref]: { ...t, working: null, state: "ended" } } });
+  }
+
+  /** Says whether this is a boss's DM, whose own turns end by saying so. */
+  endsOwnTurns(on: boolean) {
+    if (!!this.state.endsOwn !== on) this.set({ ...this.state, endsOwn: on });
   }
 
   /** Takes the turn nothing you sent started as ended: it went quiet

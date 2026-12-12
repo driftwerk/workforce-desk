@@ -27,6 +27,7 @@ vi.mock("./conversation", async (original) => ({
     restore() {}
     cancel() {}
     close() {}
+    endsOwnTurns() {}
   },
 }));
 

@@ -5,10 +5,11 @@ import { covered, settle, withHistory } from "./legacy";
 import { STREAM_END_GRACE_MS, useChat } from "./store";
 import type { Attachment, ChatMessage, HubAccount } from "./types";
 import { setDevToken } from "../hub/devTokens";
+import { useBossStates } from "../rooms/bossState";
 
 /** The DMs opened, to tell what they hear and see what they're told. */
 const opened = vi.hoisted(
-  () => [] as { change: (s: ConversationState) => void; dropped: Set<string>[]; sent: unknown[][]; forgotten: string[]; lapsedOwn: number }[],
+  () => [] as { change: (s: ConversationState) => void; dropped: Set<string>[]; sent: unknown[][]; forgotten: string[]; lapsedOwn: number; endsOwn: boolean[] }[],
 );
 
 vi.mock("./conversation", async (original) => ({
@@ -18,6 +19,7 @@ vi.mock("./conversation", async (original) => ({
     sent: unknown[][] = [];
     forgotten: string[] = [];
     lapsedOwn = 0;
+    endsOwn: boolean[] = [];
     constructor(_hub: unknown, _agent: unknown, readonly change: (s: ConversationState) => void) {
       opened.push(this);
     }
@@ -40,6 +42,9 @@ vi.mock("./conversation", async (original) => ({
     restore() {}
     cancel() {}
     close() {}
+    endsOwnTurns(on: boolean) {
+      this.endsOwn.push(on);
+    }
   },
 }));
 
@@ -864,6 +869,20 @@ describe("a DM's history in the store", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(dm.lapsedOwn).toBe(1);
     useChat.getState().forget("dw/scout");
+  });
+
+  it("tells a DM its boss's own turns end by saying so, while its boss runs as one conversation", async () => {
+    answer(() => json({ messages: [], more: false }));
+    useChat.getState().openDm("local/scout");
+    const dm = opened.at(-1)!;
+    expect(dm.endsOwn).toEqual([false]);
+    useBossStates.setState({ "local/scout": { runtime: "conversation", conversations: [] } });
+    useBossStates.setState({ "local/scout": { runtime: "classic", conversations: [] } });
+    expect(dm.endsOwn).toEqual([false, true, false]);
+    useChat.getState().forget("local/scout");
+    useBossStates.setState({ "local/scout": { runtime: "conversation", conversations: [] } });
+    expect(dm.endsOwn).toEqual([false, true, false]);
+    useBossStates.setState({}, true);
   });
 
   it("knows who you are on each hub that says, with your picture there", async () => {

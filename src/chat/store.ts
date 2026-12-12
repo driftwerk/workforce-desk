@@ -18,6 +18,8 @@ import {
   type PersonalRouteShown,
 } from "./types";
 import { pairedHub } from "../hub/net";
+import type { BossState } from "../hub/types";
+import { conversing, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
 import { contextBefore, copyToChat, fetchThreads, splitKey, threadChannel, threadKey, type ThreadSummary } from "./thread";
@@ -286,6 +288,8 @@ export const dmTurn = (voice?: DeskVoice): DeskTurn => ({
 });
 
 const live = new Map<string, Conversation>();
+/** Each open DM's watch on whether its agent is a boss in one conversation. */
+const bossWatch = new Map<string, () => void>();
 
 /** How long after its answer stopped streaming a turn the hub never said
  *  ended is taken as ended, so a queue can't wait on it for ever. */
@@ -609,6 +613,11 @@ const ensure = (key: string): boolean => {
   }, parent ? threadChannel(parent) : undefined);
   convo.onQueued = (ticket, outcome) => settleQueued(key, ticket, outcome);
   live.set(key, convo);
+  if (!parent) {
+    const follow = (states: Record<string, BossState | null>) => convo.endsOwnTurns(conversing(states[key]));
+    follow(useBossStates.getState());
+    bossWatch.set(key, useBossStates.subscribe(follow));
+  }
   return true;
 };
 
@@ -1106,6 +1115,8 @@ export const useChat = create<ChatStore>((set, get) => ({
     later.delete(key);
     unwatch.get(key)?.();
     unwatch.delete(key);
+    bossWatch.get(key)?.();
+    bossWatch.delete(key);
     live.delete(key);
     set((s) => {
       const { [key]: _gone, ...conversations } = s.conversations;

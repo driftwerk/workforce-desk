@@ -287,6 +287,17 @@ describe("a boss's DM as its conversation", () => {
     expect(divider?.nextElementSibling?.querySelector("[data-message-id]")?.getAttribute("data-message-id")).toBe("p1");
   });
 
+  it("places the New line without waiting on where it stands, unless a plain notice is unread", async () => {
+    servePictures(() => json({})).mockImplementation(() => new Promise<Response>(() => {}));
+    useReads.setState({ dms: { "dw/allan": { at: "2026-12-11T14:00:00Z", message: "u1" } }, loaded: true });
+    const read = msg("u1", { role: "user", content: "keep the export moving", at: "2026-12-11T14:00:00Z" });
+    const { container } = show([read, msg("a1", { content: "On it.", at: "2026-12-11T14:01:00Z" })]);
+    expect(container.querySelector(".new-divider")?.nextElementSibling?.querySelector("[data-message-id]")?.getAttribute("data-message-id")).toBe("a1");
+    cleanup();
+    const waiting = show([read, msg("n1", { content: "Back: I'm running again.", delivery: "notice", at: "2026-12-11T14:00:30Z" }), msg("a1", { content: "On it.", at: "2026-12-11T14:01:00Z" })]);
+    expect(waiting.container.querySelector(".new-divider")).toBeNull();
+  });
+
   it("looks as it always has for a classic boss, or an agent that isn't one", async () => {
     for (const answer of [() => json({ runtime: "classic", conversations: [] }), () => json({ error: "no_boss" }, 404)]) {
       useBossStates.setState({}, true);
