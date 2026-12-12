@@ -339,8 +339,8 @@ export function LinkBoardDialog({ board, tickets = 0, onClose, onMade }: { board
   const checkKey = JSON.stringify([system, viaKey, sent, ownerTyped, targetKey, team?.id, project?.id, filterReady ? filter : null, meNeeded ? me.trim() : null, asked]);
   const checkRun = useRef(0);
   useEffect(() => {
-    if (!system || !via || !ready || !targetGood) return;
     const run = ++checkRun.current;
+    if (!system || !via || !ready || !targetGood) return;
     const sync = localSync();
     if (!sync) return;
     const t = setTimeout(() => {
@@ -360,8 +360,7 @@ export function LinkBoardDialog({ board, tickets = 0, onClose, onMade }: { board
         .then((result) => {
           if (checkRun.current !== run) return;
           setChecked({ key: checkKey, result });
-          // The state map starts from what the hub's states mean, once per
-          // target, in the same render that shows them.
+          // The state map starts from the hub's states, once per target, in the render that shows them.
           const prefill = result.ok ? result.check.prefill : undefined;
           if (prefill && prefilledFor.current !== prefillKey) {
             prefilledFor.current = prefillKey;
