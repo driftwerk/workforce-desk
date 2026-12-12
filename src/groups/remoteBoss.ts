@@ -7,7 +7,7 @@
 
 import { bossKey } from "../chat/thread";
 import { agentKey } from "../chat/types";
-import { bossOf, HubError } from "../hub/client";
+import { HubError } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { invoke } from "../platform";
 
@@ -86,12 +86,13 @@ export interface RemoteBoss {
 /** Whether a paired hub takes bosses from Desk. */
 export type BossOffer = { kind: "takes" } | { kind: "not"; why: string };
 
-/** A group's boss conversation on its boss's hub: the hub runs the group as
- *  one conversation, kept under the key it knows the group by. */
+/** Where the person talks with a group's boss on its boss's hub: the
+ *  group's conversation, kept under the key the hub knows the group by
+ *  (`scope`), where the hub runs it as one; else their DM with it. */
 export interface BossConversationAt {
   hub: string;
   agent: string;
-  scope: string;
+  scope: string | null;
 }
 
 /** What a change did, engine by engine. */
@@ -115,7 +116,8 @@ const sent = (c: BossChoice) => ({ level: c.level, sees: c.sees, budgetUsdPerDay
 export const remoteBosses = {
   offer: (hub: string) => call<BossOffer>("boss_offer", { hub }),
   status: (group: string) => call<RemoteBoss | null>("boss_status", { group }),
-  /** Opens the group's boss conversation on its hub; none without a boss there. */
+  /** Where the person talks with the group's boss on its hub, its
+   *  conversation opened there when it runs as one; none without a boss there. */
   conversation: (group: string) => call<BossConversationAt | null>("boss_conversation", { group }),
   link: (group: string, hub: string, agent: string, choice: BossChoice) => call<BossDone>("boss_link", { group, hub, agent, choice: sent(choice) }),
   set: (group: string, choice: BossChoice) => call<BossDone>("boss_set", { group, choice: sent(choice) }),
@@ -135,11 +137,9 @@ export const remoteBosses = {
  *  conversation, else their DM with it; none without a boss there. */
 export const talkKey = async (group: string, hubs: readonly HubRef[]): Promise<string | null> => {
   const at = await remoteBosses.conversation(group);
-  const hub = at && hubs.find((h) => h.id === at.hub);
-  if (!at || !hub) return null;
+  if (!at || !hubs.some((h) => h.id === at.hub)) return null;
   const dm = agentKey({ hubId: at.hub, id: at.agent });
-  const state = await bossOf(hub, at.agent, at.scope).state();
-  return state?.runtime === "conversation" ? bossKey(dm, { group, scope: at.scope }) : dm;
+  return at.scope ? bossKey(dm, { group, scope: at.scope }) : dm;
 };
 
 export const LEVEL_NAME: Record<BossLevel, string> = {

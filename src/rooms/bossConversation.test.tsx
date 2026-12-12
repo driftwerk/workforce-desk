@@ -7,7 +7,7 @@ import { FEATURES, type ChatMessage, type HubAccount } from "../chat/types";
 import { bossOf } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { BossStanding, BossState, BossWork } from "../hub/types";
-import { dmNotice } from "../hubs/follow";
+import { deliveryNotice, dmNotice } from "../hubs/follow";
 import type { Delivered } from "../hubs/link";
 import { servePictures } from "../pictures/testing";
 import { useReads } from "../unread/reads";
@@ -500,6 +500,26 @@ describe("telling you of what it posts", () => {
   it("keeps any other update quiet, as an update", () => {
     for (const said of [{ id: "p1", from: "agent", text: "Roundup", mark: { delivery: "update" as const } }, { id: "p1", from: "agent", text: "Roundup" }, undefined])
       expect(dmNotice(HUB, delivered("update"), said, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
+  });
+
+  it("tells you of a group's boss's own words to you in its conversation, as in its DM, and of nothing else there", () => {
+    const inGroup = (kind: Delivered["kind"]): Delivered => ({ ...delivered(kind), channel: "desk:boss:9f2cab" });
+    const told = { id: "p1", from: "agent" as const, text: "acme-web is merged.", mark: { delivery: "update" as const, told: true } };
+    expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")).toEqual(dmNotice(HUB, delivered("update"), told, "Allan"));
+    expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")).toMatchObject({ urgency: "forYou", quiet: false, title: "Allan · Message" });
+    const untold = [
+      { id: "p1", from: "agent" as const, text: "Ticket 3 finished", mark: { delivery: "notice" as const } },
+      { id: "p1", from: "agent" as const, text: "Looking at the PR first." },
+      { id: "p1", from: "agent" as const, text: "Roundup", mark: { delivery: "update" as const } },
+      undefined,
+    ];
+    for (const said of untold) for (const kind of ["update", "notice"] as const) expect(deliveryNotice(HUB, inGroup(kind), said, "Allan")).toBeNull();
+    expect(deliveryNotice(HUB, { ...delivered("update"), channel: "desk:room-1" }, told, "Allan")).toBeNull();
+  });
+
+  it("tells you of all your DM is given, as ever", () => {
+    for (const said of [{ id: "p1", from: "agent" as const, text: "Roundup" }, undefined])
+      for (const kind of ["update", "notice", "reminder"] as const) expect(deliveryNotice(HUB, delivered(kind), said, "Allan")).toEqual(dmNotice(HUB, delivered(kind), said, "Allan"));
   });
 });
 

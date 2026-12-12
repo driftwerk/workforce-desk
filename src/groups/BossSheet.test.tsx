@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { Agent, HubAccount } from "../chat/types";
 import { useOverview } from "../overview/store";
-import { servePictures } from "../pictures/testing";
 import { BossSheet } from "./BossSheet";
 import { BossOfAGroup } from "../crew/BossOfAGroup";
 import { AgentSettings, MainWindowParts } from "../crew/AgentSettings";
@@ -335,24 +334,18 @@ describe("why Act fully isn't in force", () => {
 });
 
 describe("messaging a group's boss on another hub", () => {
-  const stateIs = (runtime: "conversation" | "classic") =>
-    servePictures((url) =>
-      url.pathname === "/api/desk/boss/allan/state" && url.searchParams.get("scope") === "9f2cab"
-        ? new Response(JSON.stringify({ runtime, conversations: [] }), { headers: { "content-type": "application/json" } })
-        : new Response("{}", { headers: { "content-type": "application/json" } }),
+  const talkedIn = (scope: string | null) =>
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === "boss_conversation" ? { hub: "driftwerk", agent: "allan", scope } : answers(cmd, args),
     );
 
   beforeEach(() => {
     status = linked(FULL);
     useChat.setState({ activeAgent: null });
-    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
-      cmd === "boss_conversation" ? { hub: "driftwerk", agent: "allan", scope: "9f2cab" } : answers(cmd, args),
-    );
   });
-  afterEach(() => vi.unstubAllGlobals());
 
   it("opens its conversation over the group where its hub runs it as one", async () => {
-    stateIs("conversation");
+    talkedIn("9f2cab");
     const closed = vi.fn();
     render(<BossSheet group="acme" onClose={closed} />);
     fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));
@@ -362,7 +355,7 @@ describe("messaging a group's boss on another hub", () => {
   });
 
   it("opens the DM with a classic boss, as ever", async () => {
-    stateIs("classic");
+    talkedIn(null);
     const closed = vi.fn();
     render(<BossSheet group="acme" onClose={closed} />);
     fireEvent.click(await screen.findByRole("button", { name: "Message Allan" }));

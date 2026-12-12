@@ -2163,15 +2163,17 @@ pub async fn hub_gone<E: Engine, H: BossHub>(kept_at: &Path, engines: &Engines<E
 /// What the channel of a group's boss conversation on its hub starts with.
 const CONVERSATION_PREFIX: &str = "desk:boss:";
 
-/// A group's boss conversation on its boss's hub, as the page opens it.
+/// Where the person talks with a group's boss on its boss's hub, as the
+/// page opens it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     /// The paired hub's id.
     pub hub: String,
     pub agent: String,
-    /// The key the hub knows the group by.
-    pub scope: String,
+    /// The key the hub knows the group by, when the hub runs the group as
+    /// one conversation; none when the person's DM with the boss is where.
+    pub scope: Option<String>,
 }
 
 /// The key the channel `channel` of a group's boss conversation names.
@@ -2181,36 +2183,55 @@ fn scope_of(channel: &str) -> Option<&str> {
         .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// The boss conversation of `l`'s group, opened on its boss's hub `hub`
-/// through the first of its engines' links the hub still holds. Never while
-/// it is being stopped.
+/// Whether a hub's read of a link's conversation says it runs the group as
+/// one conversation.
+fn runs_one(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body).is_ok_and(|v| v["runtime"] == "conversation")
+}
+
+/// Where the person talks with `l`'s boss on its hub `hub`, asked through
+/// the first of its engines' links the hub still holds: the group's boss
+/// conversation, opened there, when the hub runs the group as one; else
+/// their DM with it, nothing opened. Never while it is being stopped.
 pub async fn conversation(hub: &impl BossHub, l: &GroupLink) -> Result<Conversation, String> {
+    let boss = capital(&l.agent);
     if l.stopping {
-        return Err(format!("{} is being stopped in this group.", l.agent));
+        return Err(format!("{boss} is being stopped in this group."));
     }
-    let mut why = format!("{} has no link in this group now: link it again.", l.agent);
+    let at = |scope: Option<String>| Conversation {
+        hub: l.hub.clone(),
+        agent: l.agent.clone(),
+        scope,
+    };
+    let mut why = format!("{boss} has no link in this group now: link it again.");
     for e in l.engines.values() {
         let target = format!("{LINKS_PATH}/{}/conversation", seg(&e.token_id));
-        match hub.call("POST", &target, None).await {
-            Ok((status, body)) if ok(status) => {
-                return serde_json::from_slice::<Value>(&body)
-                    .ok()
-                    .and_then(|v| v["channel"].as_str().and_then(scope_of).map(str::to_string))
-                    .map(|scope| Conversation {
-                        hub: l.hub.clone(),
-                        agent: l.agent.clone(),
-                        scope,
-                    })
-                    .ok_or_else(|| {
-                        format!("{} didn't say where its conversation is.", l.hub_label)
-                    });
+        match hub.call("GET", &target, None).await {
+            Ok((status, body)) if ok(status) && runs_one(&body) => {
+                return opened(hub, &target, &l.hub_label)
+                    .await
+                    .map(|scope| at(Some(scope)));
             }
+            // Read, or a hub older than the read: no conversation of its own.
+            Ok((status, _)) if ok(status) || status == 405 => return Ok(at(None)),
             Ok((404, _)) => {}
             Ok((status, body)) => why = said(status, &body),
             Err(e) => why = e,
         }
     }
     Err(why)
+}
+
+/// Opens the conversation at `target` on `hub`, which `label` names: the
+/// key its channel names, else what is said of it.
+async fn opened(hub: &impl BossHub, target: &str, label: &str) -> Result<String, String> {
+    match hub.call("POST", target, None).await? {
+        (status, body) if ok(status) => serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v["channel"].as_str().and_then(scope_of).map(str::to_string))
+            .ok_or_else(|| format!("{label} didn't say where its conversation is.")),
+        (status, body) => Err(said(status, &body)),
+    }
 }
 
 // ── Status ──────────────────────────────────────────────────────────────

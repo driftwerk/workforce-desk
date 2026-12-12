@@ -518,21 +518,21 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             </span>
           </span>
           {shownTabs.length > 0 && (
-          <div className="tabs agent-tabs" role="tablist" aria-label={agent.name}>
-            {shownTabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                id={`agent-tab-${t.id}`}
-                aria-selected={tab === t.id}
-                aria-controls="agent-tab-panel"
-                onClick={() => choose(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+            <div className="tabs agent-tabs" role="tablist" aria-label={agent.name}>
+              {shownTabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  id={`agent-tab-${t.id}`}
+                  aria-selected={tab === t.id}
+                  aria-controls="agent-tab-panel"
+                  onClick={() => choose(t.id)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           )}
           {overseeing && !conversation && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
         </header>
