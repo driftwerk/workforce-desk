@@ -2,7 +2,7 @@ import { useCopyOnSelect } from "../ui/copyOnSelect";
 import { CopiedHint } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, BossConversationWork, NoticeRow, noticeRow } from "./BossConversation";
+import { BossBanner, BossConversationWork, NoticeRow, foldsAway, noticeRow, turnsTold } from "./BossConversation";
 import { conversing, shownStanding, useBossState } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
@@ -377,6 +377,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const { messages: shown, on: reactionsOn } = withReactions(
     aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
   );
+  const told = turnsTold(shown);
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
@@ -646,6 +647,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         conversation={conversation}
                         orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                         answered={exerciseAnswered(m, i, lastYours)}
+                        folded={foldsAway(m, told)}
                         {...turnOf(shown, m, i)}
                       />
                       <Reactions emoji={reactionsOn.get(m.id)} />

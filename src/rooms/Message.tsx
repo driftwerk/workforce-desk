@@ -25,6 +25,7 @@ import { commandMarkdown, shownText } from "../chat/commands";
 import { formAnswerParts } from "../chat/forms";
 import { SetupCards, setupsSince, setupsStarted } from "../chat/SetupCard";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
+import { WorkingNote } from "./BossConversation";
 
 /** What a delivered message is badged as, for the kinds that are shown. */
 export const DELIVERY_BADGES: Partial<Record<DeliveryKind, string>> = {
@@ -120,6 +121,7 @@ export const Message = memo(function Message({
   onRemove,
   turnSince,
   turnUntil,
+  folded,
 }: {
   message: ChatMessage;
   author: string;
@@ -152,6 +154,9 @@ export const Message = memo(function Message({
   turnSince?: string;
   /** When the message after it came. */
   turnUntil?: string;
+  /** A working note of a turn that told you something: folded away under
+   *  what it told, one muted line. */
+  folded?: boolean;
 }) {
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
@@ -240,6 +245,8 @@ export const Message = memo(function Message({
           </p>
         ) : you && !relayed && formAnswerParts(message.content) ? (
           <FormAnswer {...formAnswerParts(message.content)!} />
+        ) : note && folded ? (
+          <WorkingNote text={message.content} host={host} />
         ) : message.role !== "assistant" ? (
           <p className="msg-text">
             <Linked text={relayed?.text ?? (message.role === "user" ? shownText(message.content) : message.content)} />

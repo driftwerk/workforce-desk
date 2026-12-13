@@ -257,6 +257,43 @@ describe("a boss's DM as its conversation", () => {
     expect(note.querySelector(".msg-text.rich")?.textContent).toBe("Ticket 3 finished.\nChecking its **PR** next.");
   });
 
+  it("folds a working note away under what its turn told you, one line until opened", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([
+      msg("u1", { role: "user", content: "Morning how is everything going?", at: "2026-12-11T14:00:00Z" }),
+      msg("p1", { content: "Morning! The export is merged.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:30Z" }),
+      msg("w1", { content: "I've sent Kingsley a morning update.\nThe export is merged.", note: true, turn: "c:4", at: "2026-12-11T14:00:40Z" }),
+    ]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const said = [...container.querySelectorAll("article.msg")].map((m) => m.getAttribute("data-message-id"));
+    expect(said).toEqual(["u1", "p1", "w1"]);
+    const note = container.querySelector("article.msg-working-note")!;
+    expect(note.textContent).toContain("working note");
+    const fold = note.querySelector("details.msg-note-fold") as HTMLDetailsElement;
+    expect(fold.querySelector("summary.msg-text")?.textContent).toBe("I've sent Kingsley a morning update.");
+    expect(fold.querySelector(".rich")).toBeNull();
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    expect(fold.querySelector("summary")?.textContent).toBe("Show less");
+    expect(fold.querySelector(".rich")?.textContent).toBe("I've sent Kingsley a morning update.\nThe export is merged.");
+    expect(container.querySelector('article[data-message-id="p1"] details')).toBeNull();
+  });
+
+  it("leaves open the working notes of turns that told you nothing", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([
+      msg("w1", { content: "Checking ticket 3.", note: true, turn: "c:3", at: "2026-12-11T14:00:00Z" }),
+      msg("p1", { content: "The export is merged.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:30Z" }),
+      msg("w2", { content: "Told them the export is merged.", note: true, turn: "c:4", at: "2026-12-11T14:00:40Z" }),
+      msg("p2", { content: "Ticket 5 is green.", delivery: "update", told: true, at: "2026-12-11T14:01:00Z" }),
+      msg("w3", { content: "Watching ticket 5.", note: true, at: "2026-12-11T14:01:10Z" }),
+    ]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const folded = (id: string) => !!container.querySelector(`article[data-message-id="${id}"] details.msg-note-fold`);
+    expect(["w1", "w2", "w3"].map(folded)).toEqual([false, true, false]);
+    expect(container.querySelector('article[data-message-id="w1"] .msg-text.rich')?.textContent).toBe("Checking ticket 3.");
+  });
+
   it("shows its reaction on your message, never as a message of its own", async () => {
     serve(() => json(conversation(standing())));
     const { container } = show([

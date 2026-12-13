@@ -194,9 +194,12 @@ export interface ChatMessage {
   replyTo?: string;
   /** The tools the turn that said it ran, as the hub kept them. */
   steps?: Step[];
-  /** A boss's working note in its conversation: shown muted and folded to
-   *  one line, never for you. */
+  /** A boss's working note in its conversation: shown muted, never for
+   *  you. */
   note?: boolean;
+  /** The turn of a boss's conversation that said it, where the hub said:
+   *  its words to you and its working note share it. */
+  turn?: string;
   /** A boss's own words to you in its conversation: a message, whatever it
    *  was delivered as. */
   told?: boolean;
@@ -384,6 +387,9 @@ export interface DeskMark {
   /** A boss's reaction, an emoji, on your message of this id
    *  (`crew.react`): shown on it, never as a message, and never notifies. */
   reacts_to?: string;
+  /** The turn of a boss's conversation that said it: its words to you
+   *  (`told`) and its working note (`note`) share it. */
+  turn?: string;
 }
 
 /** What a live turn is doing, as a snapshot says. */

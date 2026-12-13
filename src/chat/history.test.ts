@@ -172,6 +172,27 @@ describe("reading a DM's history", () => {
     ]);
   });
 
+  it("reads the turn of a boss's conversation that said each of its words, never of yours", async () => {
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "agent", text: "The export is merged.", mark: { delivery: "update", told: true, turn: "c:4" } },
+          { id: "h2", from: "agent", text: "Sent them an update.", mark: { note: true, turn: "c:4" } },
+          { id: "h3", from: "user", text: "odd", mark: { turn: "c:4" } },
+          { id: "h4", from: "agent", text: "Merged.", mark: { note: true } },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "scout");
+    expect(page!.messages.map((m) => [m.id, m.turn])).toEqual([
+      ["h1", "c:4"],
+      ["h2", "c:4"],
+      ["h3", undefined],
+      ["h4", undefined],
+    ]);
+  });
+
   it("reads a boss's own words to you and its conversation's notices by their kind, never as your words", async () => {
     answer(() =>
       json({

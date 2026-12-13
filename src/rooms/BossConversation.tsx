@@ -1,5 +1,5 @@
-import { RichMarkdown } from "@workforce/rich";
-import { memo, useState } from "react";
+import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
+import { memo, useState, type ReactNode } from "react";
 import { splitKey } from "../chat/thread";
 import type { Agent, ChatMessage } from "../chat/types";
 import { BossWorkLists } from "../floor/BossWork";
@@ -75,6 +75,43 @@ export function BossConversationWork({ chatKey, hub, boss, shown }: { chatKey: s
   );
 }
 
+/** `summary` (in `head`), opening to `text` in markdown (in `body`),
+ *  which is rendered only once it is open. */
+function Fold({ className, head, body, summary, text }: { className: string; head?: string; body: string; summary: (open: boolean) => ReactNode; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className={className} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className={head}>{summary(open)}</summary>
+      {open && (
+        <div className={`${body} rich`}>
+          <ImageBudget>
+            <RichMarkdown text={text} />
+          </ImageBudget>
+        </div>
+      )}
+    </details>
+  );
+}
+
+/** The turns of a boss's conversation in `messages` that told you
+ *  something. */
+export const turnsTold = (messages: readonly ChatMessage[]): ReadonlySet<string> =>
+  new Set(messages.flatMap((m) => (m.told && m.turn ? [m.turn] : [])));
+
+/** Whether `m` is a working note of a turn that told you something
+ *  (`told`): folded away under what it told. */
+export const foldsAway = (m: ChatMessage, told: ReadonlySet<string>): boolean => !!m.note && !!m.turn && told.has(m.turn);
+
+/** A boss's working note beside what its turn told you: one muted line,
+ *  opening to all of it. */
+export function WorkingNote({ text, host }: { text: string; host: RichHost }) {
+  return (
+    <RichHostProvider host={host}>
+      <Fold className="msg-note-fold" head="msg-text" body="msg-text" summary={(open) => (open ? "Show less" : firstLine(text))} text={text} />
+    </RichHostProvider>
+  );
+}
+
 /** How each kind of notice a boss's conversation is given shows in its
  *  DM: what it is, and its dot. A kind Desk doesn't know shows as a plain
  *  notice. */
@@ -101,7 +138,6 @@ export const noticeRow = (m: ChatMessage, conversation: boolean): boolean =>
 /** A notice in the conversation: one compact row, its kind and first
  *  line, opening to all it says, which is rendered only once it is open. */
 export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMessage }) {
-  const [open, setOpen] = useState(false);
   const kind = message.notice ? NOTICE_KINDS[message.notice] : undefined;
   const text = message.content.trim();
   const head = firstLine(text);
@@ -118,19 +154,17 @@ export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMes
           {head}
         </span>
       ) : (
-        <details className="ev-text" onToggle={(e) => setOpen(e.currentTarget.open)}>
-          <summary>
-            {label}
-            {open ? "Show less" : head}
-          </summary>
-          {open && (
-            <div className="dm-notice-more rich">
-              <ImageBudget>
-                <RichMarkdown text={text} />
-              </ImageBudget>
-            </div>
+        <Fold
+          className="ev-text"
+          body="dm-notice-more"
+          summary={(open) => (
+            <>
+              {label}
+              {open ? "Show less" : head}
+            </>
           )}
-        </details>
+          text={text}
+        />
       )}
     </div>
   );
