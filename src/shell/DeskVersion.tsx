@@ -9,11 +9,11 @@ import shippedHub from "../../hub.ref?raw";
  *  build time). */
 export const HUB_REVISION = shippedHub.trim().slice(0, 7);
 
-/** How the sidebar shows a version: `0.2.93`, or `0.2.93 nightly` for
+/** How the sidebar shows a version: `0.2.93`, or `0.2.93.42` for
  *  `0.2.93-nightly.20261210.42`. */
 export const shortVersion = (version: string): string =>
   isNightly(version)
-    ? `${stableOf(version)} nightly`
+    ? `${stableOf(version)}.${version.trim().split(".").at(-1)}`
     : version.trim().replace(/^v/, "");
 
 /** The Desk that's running, small beside the wordmark: hovering gives its
