@@ -16,17 +16,17 @@ beforeEach(() => {
 });
 
 describe("the version beside the wordmark", () => {
-  it("shows a stable version as it is and a nightly as its stable plus nightly", () => {
+  it("shows a stable version as it is and a nightly as its stable plus its build", () => {
     expect(shortVersion("0.2.93")).toBe("0.2.93");
     expect(shortVersion("v0.2.93")).toBe("0.2.93");
-    expect(shortVersion("0.2.94-nightly.20261210.42")).toBe("0.2.94 nightly");
+    expect(shortVersion("0.2.94-nightly.20261210.42")).toBe("0.2.94.42");
   });
 
   it("shows the running Desk, with the full version and the hub it ships on hover", async () => {
     vi.mocked(getVersion).mockResolvedValue("0.2.94-nightly.20261210.42");
     render(<DeskVersion />);
     const button = await screen.findByRole("button", {
-      name: "0.2.94 nightly",
+      name: "0.2.94.42",
     });
     expect(HUB_REVISION).toMatch(/^[0-9a-f]{7}$/);
     expect(shippedHub.trim().startsWith(HUB_REVISION)).toBe(true);
