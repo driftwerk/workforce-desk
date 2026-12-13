@@ -279,6 +279,24 @@ describe("a boss's DM as its conversation", () => {
     expect(container.querySelector('article[data-message-id="p1"] details')).toBeNull();
   });
 
+  it("folds the working note of a turn that told you twice under the last, leaving both open", async () => {
+    serve(() => json(conversation(standing())));
+    const { container } = show([
+      msg("p1", { content: "The export is merged.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:30Z" }),
+      msg("p2", { content: "Ticket 5 is green.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:35Z" }),
+      msg("w1", { content: "Told them both.", note: true, turn: "c:4", at: "2026-12-11T14:00:40Z" }),
+    ]);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    const said = [...container.querySelectorAll("article.msg")].map((m) => m.getAttribute("data-message-id"));
+    expect(said).toEqual(["p1", "p2", "w1"]);
+    expect(container.querySelector('article[data-message-id="w1"] details.msg-note-fold')).not.toBeNull();
+    expect(["p1", "p2"].map((id) => container.querySelector(`article[data-message-id="${id}"] .msg-text.rich`)?.textContent)).toEqual([
+      "The export is merged.",
+      "Ticket 5 is green.",
+    ]);
+    expect(container.querySelector('article[data-message-id="p1"] details, article[data-message-id="p2"] details')).toBeNull();
+  });
+
   it("leaves open the working notes of turns that told you nothing", async () => {
     serve(() => json(conversation(standing())));
     const { container } = show([
