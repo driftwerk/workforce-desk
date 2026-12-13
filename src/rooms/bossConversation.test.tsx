@@ -586,6 +586,19 @@ describe("telling you of what it posts", () => {
     expect(deliveryNotice(HUB, { ...delivered("update"), channel: "desk:room-1" }, told, "Allan")).toBeNull();
   });
 
+  it("tells you of a card a group's boss puts before you in its conversation, as a question in its DM", () => {
+    const inGroup: Delivered = { ...delivered("question"), channel: "desk:boss:9f2cab" };
+    const card = {
+      id: "p1",
+      from: "agent" as const,
+      text: "Suggested: Tell acme-api: Rebase on main.",
+      mark: { delivery: "question" as const },
+      desk: { suggestions: [{ id: "01KC2M7Q4ZJ8V3N5T6W9X0Y1AB", text: "Tell acme-api: Rebase on main.", state: "open" as const }] },
+    };
+    expect(deliveryNotice(HUB, inGroup, card, "Allan")).toEqual(dmNotice(HUB, delivered("question"), card, "Allan"));
+    expect(deliveryNotice(HUB, inGroup, { ...card, desk: {} }, "Allan")).toBeNull();
+  });
+
   it("tells you of all your DM is given, as ever", () => {
     for (const said of [{ id: "p1", from: "agent" as const, text: "Roundup" }, undefined])
       for (const kind of ["update", "notice", "reminder"] as const) expect(deliveryNotice(HUB, delivered(kind), said, "Allan")).toEqual(dmNotice(HUB, delivered(kind), said, "Allan"));

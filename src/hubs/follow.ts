@@ -82,10 +82,12 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
 /** What you're told of `d`, delivered into one of your conversations with
  *  `name` on `hub` and kept there as `said`: in your DM, all of it as its
  *  kind deserves but a boss's reaction, which shows on your message; in a
- *  group's boss conversation, only the boss's own words
- *  to you, as in its DM. A room's is told of once it's kept in the room. */
+ *  group's boss conversation, only the boss's own words to you and the
+ *  cards it puts before you, as in its DM. A room's is told of once it's
+ *  kept in the room. */
 export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
-  const told = (d.channel === DESK_DM && !said?.mark?.reacts_to) || (d.channel.startsWith(BOSS_CHANNEL) && !!said?.mark?.told);
+  const forYou = !!said?.mark?.told || !!said?.desk?.suggestions?.length;
+  const told = (d.channel === DESK_DM && !said?.mark?.reacts_to) || (d.channel.startsWith(BOSS_CHANNEL) && forYou);
   return told ? dmNotice(hub, d, said, name) : null;
 }
 
