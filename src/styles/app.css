@@ -3963,9 +3963,19 @@ samp,
 .dm-notice-kind {
   color: var(--faint);
 }
-/* The boss's working note: its words in full, muted. */
+/* The boss's working note: its words in full, muted; one line, folded,
+   beside what its turn told you. */
 .msg-working-note .msg-text {
   color: var(--muted);
+}
+.msg-note-fold > summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-note-fold[open] > summary {
+  margin-bottom: 6px;
 }
 
 .jump-pill-count {
