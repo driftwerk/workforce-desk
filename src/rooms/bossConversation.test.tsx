@@ -15,6 +15,7 @@ import { BOSS_STATE_EVERY_MS, readBossState, readBossWork, resumable, shownStand
 import { Rooms } from "./Rooms";
 import { bossKey } from "../chat/thread";
 import { useSettings } from "../settings/store";
+import { useUi } from "../shell/ui";
 
 vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
@@ -586,6 +587,15 @@ describe("telling you of what it posts", () => {
     expect(deliveryNotice(HUB, { ...delivered("update"), channel: "desk:room-1" }, told, "Allan")).toBeNull();
   });
 
+  it("tells you of a boss's own words to you in a thread of its DM, as in the DM, and of nothing else there", () => {
+    const inThread = (kind: Delivered["kind"]): Delivered => ({ ...delivered(kind), channel: "desk:thread:k4" });
+    const told = { id: "p1", from: "agent" as const, text: "Two tickets left.", mark: { delivery: "update" as const, told: true } };
+    expect(deliveryNotice(HUB, inThread("update"), told, "Allan")).toEqual(dmNotice(HUB, delivered("update"), told, "Allan"));
+    const reaction = { id: "r1", from: "agent" as const, text: "👍", mark: { reacts_to: "u1" } };
+    expect(deliveryNotice(HUB, inThread("update"), reaction, "Allan")).toBeNull();
+    expect(deliveryNotice(HUB, { ...delivered("update"), channel: "desk:thread:" }, told, "Allan")).toBeNull();
+  });
+
   it("tells you of a card a group's boss puts before you in its conversation, as a question in its DM", () => {
     const inGroup: Delivered = { ...delivered("question"), channel: "desk:boss:9f2cab" };
     const card = {
@@ -626,15 +636,15 @@ describe("a group's boss conversation on another hub", () => {
   const asked = (fetch: ReturnType<typeof servePictures>) =>
     fetch.mock.calls.map((call: unknown[]) => new URL(String(call[0]))).filter((u) => u.pathname.startsWith("/api/desk/boss/")).map((u) => `${u.pathname}${u.search}`);
 
-  const showGroup = () => {
+  const showGroup = (features: string[] = [], messages: ChatMessage[] = []) => {
     useSettings.setState({ groups: [{ id: "g-acme", name: "Acme", collapsed: false, items: [] }], ungrouped: { collapsed: false, items: [] } } as never);
     useChat.setState({
       hubs: [HUB],
       roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
       activeAgent: KEY,
       // As the hub offers it: none of what the DM alone has.
-      conversations: { [KEY]: { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.clientIds]), messages: [] } },
-      histories: { [KEY]: { state: "ready", messages: [], more: false, earlier: "idle", loadedAt: "2026-12-11T14:10:00Z" } satisfies History },
+      conversations: { [KEY]: { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.clientIds, ...features]), messages: [] } },
+      histories: { [KEY]: { state: "ready", messages, more: false, earlier: "idle", loadedAt: "2026-12-11T14:10:00Z" } satisfies History },
     });
     return render(<Rooms />);
   };
@@ -663,6 +673,21 @@ describe("a group's boss conversation on another hub", () => {
     expect(new Set(asked(fetch))).toEqual(
       new Set(["/api/desk/boss/allan/state?scope=9f2cab", "/api/desk/boss/allan/work?scope=9f2cab", "/api/desk/boss/allan/resume?scope=9f2cab"]),
     );
+  });
+
+  it("offers no thread, though its hub keeps threads on the DM", async () => {
+    servePictures((url) =>
+      url.pathname.endsWith("/state") ? json(conversation(standing({ scope: "9f2cab" }))) : url.pathname.endsWith("/work") ? json(work) : json({}),
+    );
+    showGroup([FEATURES.dmThreads, FEATURES.threadStarts], [
+      msg("k1", { role: "user", content: "What's left on the release?" }),
+      msg("k2", { role: "user", content: "And the docs?", startsThread: true }),
+    ]);
+    await screen.findByText("And the docs?");
+    expect(screen.queryByRole("button", { name: "Reply in thread" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open thread" })).toBeNull();
+    fireEvent.click(screen.getByText("And the docs?"));
+    expect(useUi.getState().dmThreads[KEY]).toBeUndefined();
   });
 
   it("shows nothing of a boss while its hub doesn't serve the group's conversation", async () => {

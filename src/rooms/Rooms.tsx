@@ -1,5 +1,4 @@
-import { useCopyOnSelect } from "../ui/copyOnSelect";
-import { CopiedHint } from "../ui/CopiedHint";
+import { CopyOnSelect } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
 import { BossBanner, BossConversationWork, NoticeRow, foldsAway, noticeRow, turnsTold } from "./BossConversation";
@@ -228,8 +227,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     [stay.pane],
   );
   const chosen = search.current >= 0 ? (search.matches[search.current]?.id ?? null) : null;
-  // What you select in the conversation is copied, as in Claude Code.
-  const copiedAt = useCopyOnSelect(paneEl);
   useSearchMarks(paneEl, searching ? termsOf(search.q) : [], chosen, `${history?.messages.length}:${convo?.messages.length}:${around?.around}`);
   /** The newest message, leaving a stretch shown around a match. */
   const latest = useCallback(() => {
@@ -403,8 +400,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             ? "A message with files can’t be edited. Send a new one instead."
             : null;
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
-  const threadable = !around && !!convo.features?.has(FEATURES.dmThreads);
-  const canThread = canStartThreads(convo.features);
+  // A group's boss conversation has no threads: its hub keeps them on the DM.
+  const threadable = !around && !overGroup && !!convo.features?.has(FEATURES.dmThreads);
+  const canThread = !overGroup && canStartThreads(convo.features);
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;
@@ -623,7 +621,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                       // A conversation of its own: opened by a click anywhere on it
                       // (not a link, a button or a selection).
                       onClick={
-                        m.startsThread
+                        m.startsThread && !overGroup
                           ? (e) => {
                               const t = e.target;
                               if (t instanceof Element && t.closest("a, button, input, textarea, select, summary, [role='button'], .msg-confirm")) return;
@@ -654,7 +652,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                       {m.role === "assistant" && (
                         <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
                       )}
-                      {!editing && deleting !== m.id && m.startsThread && (
+                      {!editing && deleting !== m.id && m.startsThread && !overGroup && (
                         <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
                       )}
                       {!editing && deleting !== m.id && !m.startsThread && threadsOf.has(m.id) && (
@@ -800,7 +798,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
           }}
         />
       )}
-      <CopiedHint at={copiedAt} />
+      <CopyOnSelect el={paneEl} />
     </Root>
   );
 }
