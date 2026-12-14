@@ -621,7 +621,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                       // A conversation of its own: opened by a click anywhere on it
                       // (not a link, a button or a selection).
                       onClick={
-                        m.startsThread
+                        m.startsThread && !overGroup
                           ? (e) => {
                               const t = e.target;
                               if (t instanceof Element && t.closest("a, button, input, textarea, select, summary, [role='button'], .msg-confirm")) return;
@@ -652,7 +652,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                       {m.role === "assistant" && (
                         <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
                       )}
-                      {!editing && deleting !== m.id && m.startsThread && (
+                      {!editing && deleting !== m.id && m.startsThread && !overGroup && (
                         <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
                       )}
                       {!editing && deleting !== m.id && !m.startsThread && threadsOf.has(m.id) && (

@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
-import { BOSS_CHANNEL } from "../chat/thread";
-import { DESK_DM, type HubAccount } from "../chat/types";
+import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
+import { agentKey, DESK_DM, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { drainer } from "../rooms/engine";
@@ -82,12 +82,13 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
 /** What you're told of `d`, delivered into one of your conversations with
  *  `name` on `hub` and kept there as `said`: in your DM, all of it as its
  *  kind deserves but a boss's reaction, which shows on your message; in a
- *  group's boss conversation, only the boss's own words to you and the
- *  cards it puts before you, as in its DM. A room's is told of once it's
- *  kept in the room. */
+ *  thread of it or a group's boss conversation, only the boss's own words
+ *  to you and the cards it puts before you, as in its DM. A room's is told
+ *  of once it's kept in the room. */
 export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
   const forYou = !!said?.mark?.told || !!said?.desk?.suggestions?.length;
-  const told = (d.channel === DESK_DM && !said?.mark?.reacts_to) || (d.channel.startsWith(BOSS_CHANNEL) && forYou);
+  const told =
+    (d.channel === DESK_DM && !said?.mark?.reacts_to) || ((d.channel.startsWith(BOSS_CHANNEL) || !!threadParent(d.channel)) && forYou);
   return told ? dmNotice(hub, d, said, name) : null;
 }
 
@@ -99,9 +100,21 @@ async function arrived(hub: HubAccount, d: Delivered) {
   const agent = roster.find((a) => a.hubId === hub.id && a.id === d.agentId);
   const text = said ? textOf(said) : "";
   if (d.channel === DESK_DM) void refreshDms(hub);
+  const parent = threadParent(d.channel);
+  if (parent && agent) threadAnswered(agentKey(agent), parent);
   const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
   if (notice) notifyPlace(notice);
   if (d.spoken && agent && text) readAloud(agent, text);
+}
+
+/** A thread of DM `base` on `parent` was posted in with no turn of its own
+ *  running there (a boss's answer): its count, and its replies when read,
+ *  are read again. */
+function threadAnswered(base: string, parent: string) {
+  const chat = useChat.getState();
+  void chat.loadThreads(base);
+  const key = threadKey(base, parent);
+  if (chat.histories[key]) void chat.refreshHistory(key);
 }
 
 const links = new Map<string, HubLink>();

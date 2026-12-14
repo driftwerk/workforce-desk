@@ -40,8 +40,15 @@ export const splitKey = (key: string): { agent: string; parent?: string; boss?: 
     : { agent, parent: rest };
 };
 
+/** What the channel of a thread of the DM starts with. */
+const THREAD_CHANNEL = "desk:thread:";
+
 /** The Desk channel of the thread on `parent`. */
-export const threadChannel = (parent: string): string => `desk:thread:${parent}`;
+export const threadChannel = (parent: string): string => `${THREAD_CHANNEL}${parent}`;
+
+/** The message the thread kept on `channel` is on, when it is a thread's. */
+export const threadParent = (channel: string): string | undefined =>
+  (channel.startsWith(THREAD_CHANNEL) && channel.slice(THREAD_CHANNEL.length)) || undefined;
 
 /** What the channel of a group's boss conversation starts with. */
 export const BOSS_CHANNEL = "desk:boss:";
