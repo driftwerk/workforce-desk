@@ -104,6 +104,9 @@ export interface ConversationState {
   /** A boss's DM, whose own turns the hub ends with a `turn_end` of no
    *  ref: such a turn runs until it does, or a grace after its last frame. */
   endsOwn?: boolean;
+  /** The hub says on a beat that its turn nothing you sent started still
+   *  runs (`turn_alive`): it works until it ends, between its answers too. */
+  beats?: boolean;
   /** The turns Desk asked for, by ref, on a hub that streams them. */
   turns: Record<string, Turn>;
   prompts: Prompt[];
@@ -192,6 +195,13 @@ const moved = (w: Working | null, next: Pick<Working, "phase" | "step" | "wait">
   w && w.step === next.step && w.phase === next.phase
     ? { ...w, wait: next.wait }
     : { since: w?.since ?? now, at: now, ...next };
+
+/** What a turn the hub says still runs is doing, while nothing says more. */
+const stillWorking = (w: Working | null, msg: ServerMessage, now: number): Working => {
+  if (w) return w;
+  const since = Date.parse(msg.since ?? "");
+  return { since: Number.isNaN(since) ? now : since, at: now, phase: "thinking", step: STEPS.thinking };
+};
 
 /** A snapshot's view of what the turn is doing, since `since`. */
 const snapshotWorking = (msg: ServerMessage, now: number): Working => {
@@ -301,9 +311,24 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   // prompt is only kept, unless the hub sends it on live. A boss's own runs
   // on between its answers until it ends.
   const between = !!s.endsOwn && streams(s) && !msg.turn_ref && s.unprompted && !OWN_TURN_ENDS.has(msg.type);
-  const unprompted = msg.type === USER_MESSAGE ? false : next.working ? (s.working ? s.unprompted : true) : between;
+  // One the hub says on a beat still runs works on between its answers.
+  const working = between && next.beats && !next.working && s.working ? moved(s.working, doing({ type: "typing" })!, now) : next.working;
+  const unprompted = msg.type === USER_MESSAGE ? false : working ? (s.working ? s.unprompted : true) : between;
   const heardAt = unprompted ? now : undefined;
-  return next.unprompted === unprompted && next.heardAt === heardAt ? next : { ...next, unprompted, heardAt };
+  const own = s.endsOwn && !msg.turn_ref && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, now) : next.messages;
+  return next.unprompted === unprompted && next.heardAt === heardAt && next.working === working && next.messages === own
+    ? next
+    : { ...next, working, unprompted, heardAt, messages: own };
+};
+
+/** `messages` once a boss's own turn ended, its closing words kept as `id`:
+ *  the live answer that said them is that one, last, as of its end. */
+const closedOwn = (messages: ChatMessage[], id: string, now: number): ChatMessage[] => {
+  if (messages.some((m) => m.id === id)) return messages;
+  const i = messages.findLastIndex((m) => m.role === "assistant" && m.id.startsWith(LOCAL_ID) && m.content.trim() !== "");
+  const m = messages[i];
+  if (!m) return messages;
+  return [...messages.slice(0, i), ...messages.slice(i + 1), { ...m, id, at: new Date(now).toISOString(), status: "complete" }];
 };
 
 /** The frames that end a turn nothing you sent started. */
@@ -581,6 +606,8 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     }
     case "turn_end":
       return { ...s, typing: false, streaming: false, working: null, messages: closeStreaming(s.messages) };
+    case "turn_alive":
+      return { ...s, beats: true, working: stillWorking(s.working, msg, now) };
     case "image": {
       const files = framed(msg);
       if (!files.length) return s;
@@ -1059,8 +1086,8 @@ export class Conversation {
   /** Takes the turn nothing you sent started as ended: it went quiet
    *  between its answers and the hub never said it ended. */
   lapseOwn() {
-    if (!this.state.unprompted || this.state.working) return;
-    this.set({ ...this.state, unprompted: false, heardAt: undefined });
+    if (!this.state.unprompted || (this.state.working && !this.state.beats)) return;
+    this.set({ ...this.state, unprompted: false, heardAt: undefined, working: null });
   }
 
   /** Answers a permission prompt. */

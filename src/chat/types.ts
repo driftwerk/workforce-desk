@@ -532,7 +532,7 @@ export interface ServerMessage {
   /** On a spoken turn's `stream_delta` and `message`: what to say for this
    *  frame, where that differs from `content`. */
   speech?: string;
-  /** On `turn_snapshot`. */
+  /** On `turn_snapshot`; `since` on `turn_alive` too. */
   status?: TurnPhase;
   since?: string;
   text?: string;
