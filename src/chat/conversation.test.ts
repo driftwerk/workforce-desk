@@ -343,6 +343,24 @@ describe("conversation", () => {
       expect(isRunning(quiet, quiet.heardAt! + ALIVE_GRACE_MS)).toBe(false);
     });
 
+    it("takes its next turn as one that never beats until the hub says it does", () => {
+      const ended = run([{ type: "turn_alive" }, ...answer("Looking."), { type: "turn_end" }], boss);
+      expect(ended).toMatchObject({ beats: undefined, ownSince: undefined });
+      const next = run(answer("Merged."), ended);
+      expect(isRunning(next, next.heardAt! + STREAM_END_GRACE_MS)).toBe(false);
+    });
+
+    it("never takes an earlier turn's words for the closing words of this one", () => {
+      const earlier = run([...answer("Looked."), { type: "turn_end" }], boss);
+      const said = run([{ type: "turn_alive" }, { type: "message", content: "Done.", id: "told-1" }], {
+        ...earlier,
+        messages: earlier.messages.map((m) => ({ ...m, at: new Date(0).toISOString() })),
+      });
+      const ended = reduce(said, { type: "turn_end", id: "reply-1" });
+      expect(ended.messages.map((m) => m.content)).toEqual(["Looked.", "Done."]);
+      expect(ended.messages.some((m) => m.id === "reply-1")).toBe(false);
+    });
+
     it("keeps its closing words last, as of its end, under the id they are kept by", () => {
       const said = run([...answer("Here they are, by theme."), { type: "message", content: "Still grouping.", id: "told-1" }], boss);
       const ended = reduce(said, { type: "turn_end", id: "reply-1" });

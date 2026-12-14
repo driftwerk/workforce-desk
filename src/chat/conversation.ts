@@ -107,6 +107,9 @@ export interface ConversationState {
   /** The hub says on a beat that its turn nothing you sent started still
    *  runs (`turn_alive`): it works until it ends, between its answers too. */
   beats?: boolean;
+  /** When that turn began, as Desk heard it: its answer is among what came
+   *  since. */
+  ownSince?: number;
   /** The turns Desk asked for, by ref, on a hub that streams them. */
   turns: Record<string, Turn>;
   prompts: Prompt[];
@@ -315,17 +318,29 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   const working = between && next.beats && !next.working && s.working ? moved(s.working, doing({ type: "typing" })!, now) : next.working;
   const unprompted = msg.type === USER_MESSAGE ? false : working ? (s.working ? s.unprompted : true) : between;
   const heardAt = unprompted ? now : undefined;
-  const own = s.endsOwn && !msg.turn_ref && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, now) : next.messages;
-  return next.unprompted === unprompted && next.heardAt === heardAt && next.working === working && next.messages === own
-    ? next
-    : { ...next, working, unprompted, heardAt, messages: own };
+  const ended = !msg.turn_ref && OWN_TURN_ENDS.has(msg.type);
+  const ownSince = ended ? undefined : (s.ownSince ?? (unprompted ? now : undefined));
+  const beats = ended ? undefined : next.beats;
+  const messages =
+    s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, s.ownSince, now) : next.messages;
+  const same =
+    next.unprompted === unprompted &&
+    next.heardAt === heardAt &&
+    next.working === working &&
+    next.messages === messages &&
+    next.ownSince === ownSince &&
+    next.beats === beats;
+  return same ? next : { ...next, working, unprompted, heardAt, ownSince, beats, messages };
 };
 
-/** `messages` once a boss's own turn ended, its closing words kept as `id`:
- *  the live answer that said them is that one, last, as of its end. */
-const closedOwn = (messages: ChatMessage[], id: string, now: number): ChatMessage[] => {
-  if (messages.some((m) => m.id === id)) return messages;
-  const i = messages.findLastIndex((m) => m.role === "assistant" && m.id.startsWith(LOCAL_ID) && m.content.trim() !== "");
+/** `messages` once a boss's own turn begun at `since` ended, its closing
+ *  words kept as `id`: the live answer of that turn that said them is that
+ *  one, last, as of its end. */
+const closedOwn = (messages: ChatMessage[], id: string, since: number | undefined, now: number): ChatMessage[] => {
+  if (since === undefined || messages.some((m) => m.id === id)) return messages;
+  const i = messages.findLastIndex(
+    (m) => m.role === "assistant" && m.id.startsWith(LOCAL_ID) && m.content.trim() !== "" && Date.parse(m.at) >= since,
+  );
   const m = messages[i];
   if (!m) return messages;
   return [...messages.slice(0, i), ...messages.slice(i + 1), { ...m, id, at: new Date(now).toISOString(), status: "complete" }];
@@ -1087,7 +1102,7 @@ export class Conversation {
    *  between its answers and the hub never said it ended. */
   lapseOwn() {
     if (!this.state.unprompted || (this.state.working && !this.state.beats)) return;
-    this.set({ ...this.state, unprompted: false, heardAt: undefined, working: null });
+    this.set({ ...this.state, unprompted: false, heardAt: undefined, working: null, beats: undefined, ownSince: undefined });
   }
 
   /** Answers a permission prompt. */
