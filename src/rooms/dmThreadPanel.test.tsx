@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../chat/types";
 
-// A thread of the DM copies what you select in it, as the chat does.
+// A thread of the DM beside the chat: what it shows, and what you select in
+// it copied, as the chat does.
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({
@@ -26,13 +27,14 @@ const hub = { id: "dw", label: "Acme", url: "https://acme.example.com", local: f
 const agent = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
 const BASE = "dw/allan";
 
-const message = (id: string, role: ChatMessage["role"], content: string): ChatMessage => ({
+const message = (id: string, role: ChatMessage["role"], content: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
   id,
   role,
   content,
   at: "2026-12-14T09:00:00Z",
   status: "complete",
   tools: [],
+  ...over,
 });
 
 const read = (messages: ChatMessage[]) => ({ state: "ready" as const, messages, more: false, earlier: "idle" as const, loadedAt: "2026-12-14T09:00:00Z" });
@@ -81,5 +83,20 @@ describe("a thread of the DM", () => {
 
     await Promise.resolve();
     expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("shows the boss's reaction on your reply, never as a reply of its own", () => {
+    useChat.setState({
+      histories: {
+        ...useChat.getState().histories,
+        [threadKey(BASE, "k4")]: read([message("u1", "user", "Thanks, that's all."), message("x1", "assistant", "👍", { reactsTo: "u1" })]),
+      },
+    });
+    render(<DmThreadPanel agent={agent} hub={hub} parent="k4" />);
+
+    expect(screen.getByText("1 reply")).toBeTruthy();
+    const on = screen.getByRole("group", { name: "Reactions" });
+    expect(on.textContent).toBe("👍");
+    expect(on.closest(".room-msg")?.textContent).toContain("Thanks, that's all.");
   });
 });

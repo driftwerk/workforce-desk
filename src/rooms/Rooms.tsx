@@ -400,8 +400,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             ? "A message with files can’t be edited. Send a new one instead."
             : null;
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
-  const threadable = !around && !!convo.features?.has(FEATURES.dmThreads);
-  const canThread = canStartThreads(convo.features);
+  // A group's boss conversation has no threads: its hub keeps them on the DM.
+  const threadable = !around && !overGroup && !!convo.features?.has(FEATURES.dmThreads);
+  const canThread = !overGroup && canStartThreads(convo.features);
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;

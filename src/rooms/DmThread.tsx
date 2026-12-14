@@ -6,7 +6,7 @@ import { onceEach, shownWith } from "../chat/reconcile";
 import { isRunning, useChat } from "../chat/store";
 import { splitKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
-import { agentKey, FEATURES, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
+import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
 import { SidePanel } from "../panels/Stage";
@@ -21,6 +21,7 @@ import { dayClock } from "../floor/time";
 import { AgentMark, YouMark } from "../ui/Mark";
 import { useDesk } from "../hub/store";
 import { CopyOnSelect } from "../ui/CopiedHint";
+import { Reactions, withReactions } from "./Reactions";
 
 // A thread in a DM: a column beside the chat holding the message it is on,
 // the replies, and a box to reply in. It is a conversation of its own (own
@@ -267,9 +268,11 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
   const liveShown = toShow(pending ? (convo?.messages ?? []).slice(0, -1) : (convo?.messages ?? [])).filter(
     (m) => !(m.role === "user" && m.clientId === parent && !m.undelivered),
   );
-  const replies: ChatMessage[] = convo?.features?.has(FEATURES.clientIds)
-    ? shownWith(history?.messages ?? [], liveShown)
-    : onceEach(withHistory(history?.messages ?? [], liveShown, history?.loadedAt ?? null));
+  const { messages: replies, on: reactionsOn } = withReactions(
+    convo?.features?.has(FEATURES.clientIds)
+      ? shownWith(history?.messages ?? [], liveShown)
+      : onceEach(withHistory(history?.messages ?? [], liveShown, history?.loadedAt ?? null)),
+  );
   useLayoutEffect(() => {
     stay.keep();
   });
@@ -327,6 +330,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
               {replies.map((m) => (
                 <div key={m.id} className="room-msg">
                   <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} />
+                  <Reactions emoji={reactionsOn.get(m.id)} />
                 </div>
               ))}
               {convo ? (

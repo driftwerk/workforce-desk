@@ -626,15 +626,15 @@ describe("a group's boss conversation on another hub", () => {
   const asked = (fetch: ReturnType<typeof servePictures>) =>
     fetch.mock.calls.map((call: unknown[]) => new URL(String(call[0]))).filter((u) => u.pathname.startsWith("/api/desk/boss/")).map((u) => `${u.pathname}${u.search}`);
 
-  const showGroup = () => {
+  const showGroup = (features: string[] = [], messages: ChatMessage[] = []) => {
     useSettings.setState({ groups: [{ id: "g-acme", name: "Acme", collapsed: false, items: [] }], ungrouped: { collapsed: false, items: [] } } as never);
     useChat.setState({
       hubs: [HUB],
       roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
       activeAgent: KEY,
       // As the hub offers it: none of what the DM alone has.
-      conversations: { [KEY]: { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.clientIds]), messages: [] } },
-      histories: { [KEY]: { state: "ready", messages: [], more: false, earlier: "idle", loadedAt: "2026-12-11T14:10:00Z" } satisfies History },
+      conversations: { [KEY]: { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.clientIds, ...features]), messages: [] } },
+      histories: { [KEY]: { state: "ready", messages, more: false, earlier: "idle", loadedAt: "2026-12-11T14:10:00Z" } satisfies History },
     });
     return render(<Rooms />);
   };
@@ -663,6 +663,15 @@ describe("a group's boss conversation on another hub", () => {
     expect(new Set(asked(fetch))).toEqual(
       new Set(["/api/desk/boss/allan/state?scope=9f2cab", "/api/desk/boss/allan/work?scope=9f2cab", "/api/desk/boss/allan/resume?scope=9f2cab"]),
     );
+  });
+
+  it("offers no thread, though its hub keeps threads on the DM", async () => {
+    servePictures((url) =>
+      url.pathname.endsWith("/state") ? json(conversation(standing({ scope: "9f2cab" }))) : url.pathname.endsWith("/work") ? json(work) : json({}),
+    );
+    showGroup([FEATURES.dmThreads, FEATURES.threadStarts], [msg("k1", { role: "user", content: "What's left on the release?" })]);
+    await screen.findByText("What's left on the release?");
+    expect(screen.queryByRole("button", { name: "Reply in thread" })).toBeNull();
   });
 
   it("shows nothing of a boss while its hub doesn't serve the group's conversation", async () => {
