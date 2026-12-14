@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { useCopyOnSelect } from "./copyOnSelect";
 
 /** "Copied", beside the pointer where a selection was copied. */
 export function CopiedHint({ at }: { at: { x: number; y: number } | null }) {
@@ -9,4 +10,10 @@ export function CopiedHint({ at }: { at: { x: number; y: number } | null }) {
     </span>,
     document.body,
   );
+}
+
+/** Copies what the mouse selects in the conversation pane `el`, as Claude
+ *  Code does, and says "Copied" beside the pointer. */
+export function CopyOnSelect({ el }: { el: HTMLElement | null }) {
+  return <CopiedHint at={useCopyOnSelect(el)} />;
 }
