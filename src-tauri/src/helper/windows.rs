@@ -20,6 +20,10 @@ pub struct Helper {
     backend: Backend,
 }
 
+/// The longest `Desk Helper.exe --stop` gets to stop the backend in WSL:
+/// never for good, when `wsl.exe` hangs.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
 /// The launcher, beside the app.
 pub fn launcher() -> Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(format!("{}.exe", desk_core::HELPER_EXECUTABLE)))
@@ -144,10 +148,10 @@ impl Login for Helper {
         if self.wsl().is_none() {
             return Ok(());
         }
-        let out = std::process::Command::new(launcher()?)
-            .arg("--stop")
-            .output()
-            .context("stopping Desk Helper")?;
+        let mut stop = std::process::Command::new(launcher()?);
+        stop.arg("--stop");
+        let out =
+            desk_core::host::output_within(stop, STOP_WAIT).context("stopping Desk Helper")?;
         if !out.status.success() {
             eyre::bail!("Desk Helper didn't stop");
         }
