@@ -295,7 +295,9 @@ impl Worker {
                 if keep {
                     set_state(&self.state, &*self.events, VoiceState::Transcribing);
                 }
-                let _ = reply.send(self.listener.finish_capture(keep, now));
+                let mut said = None;
+                self.listen(|l, out| said = l.finish_capture(keep, now, out));
+                let _ = reply.send(said);
             }
             Input::Mode(mode) => self.listener.set_mode(mode, now),
             Input::PushToTalk(true) => {

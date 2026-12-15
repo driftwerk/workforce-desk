@@ -1175,6 +1175,14 @@ impl Listener {
         text
     }
 
+    /// The ears were reset while someone spoke: no segment will say they
+    /// stopped, so it's said here.
+    fn heard_out(&self, out: &mut dyn FnMut(Heard)) {
+        if self.talking {
+            out(Heard::Speaking(false));
+        }
+    }
+
     /// Held: audio goes to push-to-talk instead of the wake path. Returns
     /// true when that interrupts playback.
     pub fn start_push_to_talk(&mut self, now: Instant) -> bool {
@@ -1198,6 +1206,7 @@ impl Listener {
         };
         self.conversation.speech_ended(now);
         self.ears.reset();
+        self.heard_out(out);
         if held.len() < SPEECH_RATE as usize / 4 {
             out(Heard::Nothing);
             return;
@@ -1231,10 +1240,16 @@ impl Listener {
 
     /// Ends the recording: what was said, if `keep` and anything was, else
     /// `None`.
-    pub fn finish_capture(&mut self, keep: bool, now: Instant) -> Option<String> {
+    pub fn finish_capture(
+        &mut self,
+        keep: bool,
+        now: Instant,
+        out: &mut dyn FnMut(Heard),
+    ) -> Option<String> {
         let (held, hearing) = self.capture.take()?;
         self.conversation.speech_ended(now);
         self.ears.reset();
+        self.heard_out(out);
         let text = (keep && held.len() >= SPEECH_RATE as usize / 4).then(|| {
             let text = match (hearing.learning(), self.cloud.clone()) {
                 (Some(language), Some(cloud)) => cloud
@@ -1531,18 +1546,18 @@ mod tests {
         let mut heard = Vec::new();
         let frame = |at: f32| vec![at; VAD_WINDOW];
         for _ in 0..60 {
-            listener.feed(&frame(0.05), now, &mut into(&mut heard));
+            listener.feed(&frame(0.05), now, &mut but_speaking(&mut heard));
         }
         told.lock().unwrap().says = says.to_string();
         told.lock().unwrap().sounds.push(Sound::SpeechStarted);
         for _ in 0..frames {
-            listener.feed(&frame(level), now, &mut into(&mut heard));
+            listener.feed(&frame(level), now, &mut but_speaking(&mut heard));
         }
         told.lock()
             .unwrap()
             .sounds
             .push(Sound::Segment(frame(level)));
-        listener.feed(&frame(0.05), now, &mut into(&mut heard));
+        listener.feed(&frame(0.05), now, &mut but_speaking(&mut heard));
         heard
     }
 
@@ -1558,7 +1573,7 @@ mod tests {
         let mut heard = Vec::new();
         for frame in sounds {
             told.lock().unwrap().sounds.extend(frame);
-            listener.feed(&[0.1; VAD_WINDOW], now, &mut into(&mut heard));
+            listener.feed(&[0.1; VAD_WINDOW], now, &mut but_speaking(&mut heard));
         }
         (listener, heard)
     }
@@ -1566,12 +1581,23 @@ mod tests {
     /// Collects what the listener says into `heard`, but for someone
     /// starting or stopping speaking (seen in
     /// `someone_starting_and_stopping_speaking_is_said_as_it_happens`).
-    fn into(heard: &mut Vec<Heard>) -> impl FnMut(Heard) + '_ {
+    fn but_speaking(heard: &mut Vec<Heard>) -> impl FnMut(Heard) + '_ {
         |h| {
             if !matches!(h, Heard::Speaking(_)) {
                 heard.push(h);
             }
         }
+    }
+
+    #[test]
+    fn speech_cut_short_by_push_to_talk_is_said_to_have_stopped() {
+        let (mut listener, told) = told_listener("Status?");
+        let mut heard = Vec::new();
+        told.lock().unwrap().sounds.push(Sound::SpeechStarted);
+        listener.feed(&[0.1; VAD_WINDOW], Instant::now(), &mut |h| heard.push(h));
+        listener.start_push_to_talk(Instant::now());
+        listener.finish_push_to_talk(Instant::now(), &mut |h| heard.push(h));
+        assert_eq!(heard[..2], [Heard::Speaking(true), Heard::Speaking(false)]);
     }
 
     #[test]
@@ -1623,7 +1649,11 @@ mod tests {
         let mut heard = Vec::new();
         for frame in sounds {
             told.lock().unwrap().sounds.extend(frame);
-            listener.feed(&[0.1; VAD_WINDOW], Instant::now(), &mut into(&mut heard));
+            listener.feed(
+                &[0.1; VAD_WINDOW],
+                Instant::now(),
+                &mut but_speaking(&mut heard),
+            );
         }
         heard
     }
@@ -1837,7 +1867,9 @@ mod tests {
             std::iter::repeat_n(vec![], 20).collect(),
         );
         assert_eq!(
-            listener.finish_capture(true, Instant::now()).as_deref(),
+            listener
+                .finish_capture(true, Instant::now(), &mut |_| {})
+                .as_deref(),
             Some("Onde fica a praia?")
         );
         assert!(told.lock().unwrap().heard_in.is_empty());
@@ -1857,7 +1889,9 @@ mod tests {
         );
         assert!(heard.is_empty(), "{heard:?}");
         assert_eq!(
-            listener.finish_capture(true, Instant::now()).as_deref(),
+            listener
+                .finish_capture(true, Instant::now(), &mut |_| {})
+                .as_deref(),
             Some("Eu preciso entregar o relatório.")
         );
         let told = told.lock().unwrap();
@@ -1874,11 +1908,20 @@ mod tests {
             &told,
             std::iter::repeat_n(vec![], 20).collect(),
         );
-        assert_eq!(listener.finish_capture(false, Instant::now()), None);
+        assert_eq!(
+            listener.finish_capture(false, Instant::now(), &mut |_| {}),
+            None
+        );
         listener.start_capture(Hearing::English, Instant::now());
         hear(&mut listener, &told, vec![vec![]]);
-        assert_eq!(listener.finish_capture(true, Instant::now()), None);
-        assert_eq!(listener.finish_capture(true, Instant::now()), None);
+        assert_eq!(
+            listener.finish_capture(true, Instant::now(), &mut |_| {}),
+            None
+        );
+        assert_eq!(
+            listener.finish_capture(true, Instant::now(), &mut |_| {}),
+            None
+        );
         assert!(told.lock().unwrap().heard_in.is_empty());
     }
 
@@ -2009,7 +2052,7 @@ mod tests {
         let mut hear = |sounds: Vec<Sound>, says: &str, listener: &mut Listener| {
             told.lock().unwrap().sounds.extend(sounds);
             told.lock().unwrap().says = says.into();
-            listener.feed(&[0.3; VAD_WINDOW], now, &mut into(&mut heard));
+            listener.feed(&[0.3; VAD_WINDOW], now, &mut but_speaking(&mut heard));
         };
         let segment = || Sound::Segment(vec![0.3; VAD_WINDOW]);
         hear(
@@ -2372,7 +2415,7 @@ mod tests {
         listener.start_push_to_talk(now);
         listener.feed(&[0.1; SPEECH_RATE as usize], now, &mut |_| {});
         let mut heard = Vec::new();
-        listener.finish_push_to_talk(now, &mut into(&mut heard));
+        listener.finish_push_to_talk(now, &mut but_speaking(&mut heard));
         assert!(
             heard
                 .iter()

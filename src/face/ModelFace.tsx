@@ -5,7 +5,8 @@ import { useMotion } from "./useMotion";
 
 /** A model's face, opened into its box by `open` and moved as Desk's own
  *  drawing is, with `meanwhile` shown until it has opened; tells `opened`
- *  who made it, or `failed` why it couldn't be shown. */
+ *  who made it, or `failed` why it couldn't be shown. Another model is
+ *  another `ModelFace` (a new key). */
 export function ModelFace({
   open,
   senses,
@@ -23,7 +24,7 @@ export function ModelFace({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const shown = useRef<Shown | null>(null);
-  const [openedBy, setOpenedBy] = useState<typeof open | null>(null);
+  const [ready, setReady] = useState(false);
   const told = useRef({ opened, failed });
   told.current = { opened, failed };
 
@@ -33,7 +34,7 @@ export function ModelFace({
       (face) => {
         if (gone) return face.dispose();
         shown.current = face;
-        setOpenedBy(() => open);
+        setReady(true);
         told.current.opened(face);
       },
       (e: unknown) => {
@@ -49,7 +50,6 @@ export function ModelFace({
 
   useMotion(senses, (pose, dt) => shown.current?.show(pose, dt));
 
-  const ready = openedBy === open;
   return (
     <>
       {!ready && meanwhile}

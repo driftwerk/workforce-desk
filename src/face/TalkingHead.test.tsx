@@ -143,4 +143,14 @@ describe("the talking head", () => {
     expect(face.read).toBe(2);
     expect(container.querySelector(".face-model:not(.face-opening)")).not.toBeNull();
   });
+
+  it("tries a model that couldn't be shown again when voice comes back on", async () => {
+    useFaceStore.setState({ failure: "The talking head's model can't be read: busy" });
+    useSettings.setState({ talkingHeadModel: "Atlas.vrm" });
+    const { container } = render(<TalkingHead />);
+    await settle();
+    expect(face.read).toBe(1);
+    expect(useFaceStore.getState().failure).toBeNull();
+    expect(container.querySelector(".face-model:not(.face-opening)")).not.toBeNull();
+  });
 });

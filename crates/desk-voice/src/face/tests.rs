@@ -338,7 +338,8 @@ fn listened(shown: bool) -> (Arc<Face>, Receiver<Signal>) {
         tx: OnceLock::from(tx),
         shown: Arc::new(AtomicBool::new(shown)),
         hearing: AtomicBool::new(true),
-        missed: AtomicBool::new(false),
+        unseen_until: AtomicU64::new(0),
+        born: Instant::now(),
         ids: AtomicU64::new(0),
     });
     (face, rx)
@@ -394,8 +395,13 @@ fn a_hidden_face_is_sent_nothing_and_shown_again_knows_speech_went_past() {
         24_000,
         Box::new(move || done.store(true, Ordering::SeqCst)),
     );
-    out.stop();
     assert_eq!(*speaker.played.lock().unwrap(), [(480, 24_000)]);
+    speaker
+        .done
+        .lock()
+        .unwrap()
+        .drain(..)
+        .for_each(|done| done());
     assert!(answered.load(Ordering::SeqCst));
     assert!(rx.try_recv().is_err());
     face.show(true);
@@ -405,6 +411,20 @@ fn a_hidden_face_is_sent_nothing_and_shown_again_knows_speech_went_past() {
         signals.as_slice(),
         [Signal::Shown { missed: true }, Signal::Queued { id: 0, .. }]
     ));
+}
+
+#[test]
+fn speech_that_went_past_unseen_is_forgotten_once_over_or_stopped() {
+    let (face, rx, _speaker, out) = tapped(false);
+    out.play(&[0.1; 480], 24_000, Box::new(|| {}));
+    out.stop();
+    face.show(true);
+    assert!(matches!(rx.try_recv(), Ok(Signal::Shown { missed: false })));
+    face.show(false);
+    face.unseen_until.store(1, Ordering::Relaxed);
+    std::thread::sleep(5 * MS);
+    face.show(true);
+    assert!(matches!(rx.try_recv(), Ok(Signal::Shown { missed: false })));
 }
 
 #[test]

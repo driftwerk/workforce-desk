@@ -230,10 +230,10 @@ async fn settings_save(
     let paths = app.paths.clone();
     written(move || {
         let written = files::save_settings(&paths, &settings).map_err(text)?;
+        app_handle.state::<voice::Voice>().follow_face(&written);
         // Running audio follows at once (what was written: an older window's
         // audio isn't): a new device or echo cancelling rebuilds it, the rest
         // applies as it is.
-        app_handle.state::<voice::Voice>().follow_face(&written);
         let before = desk_voice::audio::prefs::get();
         desk_voice::audio::prefs::set(written.audio.clone());
         if before.only_my_voice != written.audio.only_my_voice

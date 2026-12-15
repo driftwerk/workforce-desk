@@ -106,7 +106,7 @@ export function Playground() {
   };
 
   const tell = (e: FaceEvent) => (heard.current = told(heard.current, e, Date.now()));
-  const audio = () => (ctx.current ??= new AudioContext());
+  const audio = useCallback(() => (ctx.current ??= new AudioContext()), []);
 
   const hush = () => {
     const source = playing.current;
@@ -146,11 +146,11 @@ export function Playground() {
     const key = `${speaker}\n${words}`;
     const known = spoken.current.get(key);
     if (known) return known;
-    const clip = said((ctx.current ??= new AudioContext()), words, speaker);
+    const clip = said(audio(), words, speaker);
     spoken.current.set(key, clip);
     clip.catch(() => spoken.current.delete(key));
     return clip;
-  }, []);
+  }, [audio]);
 
   const say = (words: string) => void speak(() => reading(words, voice), moodOf(words));
 
@@ -216,6 +216,7 @@ export function Playground() {
         <div className="playground-face-box" style={{ width: size }}>
           {open ? (
             <ModelFace
+              key={faceId === "own" ? ownVrm?.url : faceId}
               className="playground-face"
               open={open}
               senses={senses}

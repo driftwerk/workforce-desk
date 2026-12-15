@@ -28,12 +28,18 @@ pub(super) fn keep(from: &Path, to: &Path) -> Result<(), String> {
     file.rewind().map_err(unreadable)?;
     let unkept = |e: std::io::Error| format!("Desk can't keep the model: {e}");
     let part = to.with_extension("part");
-    std::io::copy(&mut file, &mut File::create(&part).map_err(unkept)?)
-        .and_then(|_| std::fs::rename(&part, to))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            unkept(e)
-        })
+    std::io::copy(
+        &mut file.take(MOST_BYTES + 1),
+        &mut File::create(&part).map_err(unkept)?,
+    )
+    .and_then(|copied| match copied > MOST_BYTES {
+        true => Err(std::io::Error::other("it grew past the most a face can be")),
+        false => std::fs::rename(&part, to),
+    })
+    .map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        unkept(e)
+    })
 }
 
 /// The kept model's bytes.

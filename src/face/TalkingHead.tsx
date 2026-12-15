@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { subscribe } from "../platform";
 import { useSettings } from "../settings/store";
 import { useVoiceStore } from "../voice/store";
@@ -17,6 +17,7 @@ const openModel = async (box: HTMLElement): Promise<Shown> => {
 function Head() {
   const heard = useRef(NOTHING_HEARD);
   useEffect(() => subscribe(onFace((e) => (heard.current = told(heard.current, e, Date.now())))), []);
+  useEffect(() => useFaceStore.setState({ failure: null }), []);
   const senses = useSenses(heard, () => {
     const voice = useVoiceStore.getState();
     return { engaged: inConversation(voice.status, voice.thinking), thinking: voice.thinking, reply: voice.mood };
@@ -24,13 +25,12 @@ function Head() {
   const model = useSettings((s) => s.talkingHeadModel);
   const chosen = useFaceStore((s) => s.chosen);
   const failed = useFaceStore((s) => s.failure !== null);
-  const open = useMemo(() => (model ? (box: HTMLElement) => openModel(box) : null), [model]);
   const drawn = <Rig className="talking-head" senses={senses} />;
-  return open && !failed ? (
+  return model && !failed ? (
     <ModelFace
       key={chosen}
       className="talking-head"
-      open={open}
+      open={openModel}
       senses={senses}
       meanwhile={drawn}
       opened={(face) => useFaceStore.setState({ terms: face.terms })}

@@ -286,8 +286,10 @@ pub struct Face {
     shown: Arc<AtomicBool>,
     /// The person is speaking: only then is how loud they are wanted.
     hearing: AtomicBool,
-    /// Speech played past it while its setting was off.
-    missed: AtomicBool,
+    /// When speech played past it while its setting was off will have
+    /// ended, in ms after `born`.
+    unseen_until: AtomicU64,
+    born: Instant,
     ids: AtomicU64,
 }
 
@@ -300,7 +302,8 @@ impl Face {
             tx: OnceLock::new(),
             shown,
             hearing: AtomicBool::new(false),
-            missed: AtomicBool::new(false),
+            unseen_until: AtomicU64::new(0),
+            born: Instant::now(),
             ids: AtomicU64::new(0),
         })
     }
@@ -311,7 +314,7 @@ impl Face {
         if on && !self.shown.swap(true, Ordering::Relaxed) {
             self.tx.get_or_init(|| self.spawn());
             self.send(Signal::Shown {
-                missed: self.missed.swap(false, Ordering::Relaxed),
+                missed: self.unseen_until.load(Ordering::Relaxed) > self.age_ms(),
             });
         } else if !on {
             self.shown.store(false, Ordering::Relaxed);
@@ -335,6 +338,19 @@ impl Face {
         tx
     }
 
+    fn age_ms(&self) -> u64 {
+        self.born.elapsed().as_millis() as u64
+    }
+
+    /// Speech of `length` ms is to play past it, after any already queued.
+    fn unseen(&self, length: u64) {
+        let now = self.age_ms();
+        self.unseen_until
+            .update(Ordering::Relaxed, Ordering::Relaxed, |end| {
+                end.max(now) + length
+            });
+    }
+
     fn shown(&self) -> bool {
         self.shown.load(Ordering::Relaxed)
     }
@@ -342,6 +358,16 @@ impl Face {
     fn send(&self, signal: Signal) {
         if let Some(tx) = self.tx.get() {
             let _ = tx.send(signal);
+        }
+    }
+
+    /// What was queued is dropped: told when shown, else nothing unseen is
+    /// playing any more.
+    fn hush(&self) {
+        if self.shown() {
+            self.send(Signal::Hush);
+        } else {
+            self.unseen_until.store(0, Ordering::Relaxed);
         }
     }
 
@@ -383,7 +409,8 @@ struct Tapped {
 impl AudioOut for Tapped {
     fn play(&self, samples: &[f32], rate: u32, done: Box<dyn FnOnce() + Send>) {
         if !self.face.shown() {
-            self.face.missed.store(true, Ordering::Relaxed);
+            self.face
+                .unseen((samples.len() as u64 * 1000).div_ceil(u64::from(rate.max(1))));
             return self.out.play(samples, rate, done);
         }
         let id = self.face.ids.fetch_add(1, Ordering::Relaxed);
@@ -410,9 +437,7 @@ impl AudioOut for Tapped {
     /// Hushed first: stopping answers what was queued as played, which
     /// mustn't be taken for having been heard.
     fn stop(&self) {
-        if self.face.shown() {
-            self.face.send(Signal::Hush);
-        }
+        self.face.hush();
         self.out.stop();
     }
 
@@ -426,9 +451,7 @@ impl AudioOut for Tapped {
 impl Drop for Tapped {
     fn drop(&mut self) {
         self.face.hearing(false);
-        if self.face.shown() {
-            self.face.send(Signal::Hush);
-        }
+        self.face.hush();
     }
 }
 

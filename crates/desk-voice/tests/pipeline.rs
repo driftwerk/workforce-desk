@@ -688,7 +688,7 @@ fn a_recording_for_the_app_hears_portuguese_and_sends_nothing() {
     audio.extend(silence(0.5));
     let sent = listen(&mut l, &audio);
     assert!(sent.is_empty(), "{sent:?}");
-    let text = l.finish_capture(true, Instant::now()).unwrap();
+    let text = l.finish_capture(true, Instant::now(), &mut |_| {}).unwrap();
     eprintln!("{text}");
     assert!(
         words(&text).contains("preciso entregar o relatório"),
