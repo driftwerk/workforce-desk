@@ -127,13 +127,14 @@ pub fn plain(said: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{WslExe, plain};
-    use desk_core::host::Invocation;
-    use std::time::{Duration, Instant};
+    use super::plain;
 
     #[cfg(unix)]
     #[test]
     fn a_question_that_hangs_is_given_up_on_at_its_deadline() {
+        use super::WslExe;
+        use desk_core::host::Invocation;
+        use std::time::{Duration, Instant};
         let sh = WslExe::at("sh");
         let started = Instant::now();
         let asked = Invocation {
