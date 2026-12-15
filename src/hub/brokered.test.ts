@@ -22,7 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { brokered, BridgedSocket } from "./broker";
-import { DeskHub, HubError, OLDER_ENGINE } from "./client";
+import { DeskHub, HubError, OLDER_ENGINE, SILENT } from "./client";
 import { useDesk } from "./store";
 import type { Body, DeskSocket, DeskTransport } from "./transport";
 
@@ -49,7 +49,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   patchBudget: (h) => h.patchBudget("b1", { amount: 12 }),
   deleteBudget: (h) => h.deleteBudget("b1"),
   setBreakerRules: (h) => h.setBreakerRules({ loops: true }),
-  setPlanPause: (h) => h.setPlanPause(80),
+  setPlan: (h) => h.setPlan({ percent: 80 }),
   breakerContinue: (h) => h.breakerContinue("session:s1"),
   breakerKeep: (h) => h.breakerKeep("pool:desk"),
   ledger: (h) => Promise.all([h.ledger({ period: "day" }), h.ledger({ period: "week", session: "s1", before: "1~claude~k" })]),
@@ -559,7 +559,7 @@ describe("a bridged socket", () => {
 describe("the desk over the broker", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("connects, loads what the hub has, and reconnects when the hub goes away", async () => {
+  it("connects once the hub's snapshot is in, and reconnects when the hub goes away", async () => {
     vi.useFakeTimers();
     let opened = 0;
     native.answer = (cmd) => (cmd === "local_hub_socket_open" ? ++opened : undefined);
@@ -567,22 +567,49 @@ describe("the desk over the broker", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(native.calls[0]).toMatchObject({ cmd: "local_hub_socket_open", args: { path: "/api/desk/events" } });
     const say = (m: unknown) => native.channels.at(-1)!.onmessage(m);
+    const text = (e: object) => {
+      const data = JSON.stringify(e);
+      say({ type: "text", data, n: data.length });
+    };
     say({ type: "open" });
-    expect(useDesk.getState().connected).toBe(true);
-    const session = { id: "s1", engine: "claude", state: "running", name: "One" };
-    const snapshot = JSON.stringify({ type: "snapshot", sessions: [session], restore: [], rooms: [] });
-    say({ type: "text", data: snapshot, n: snapshot.length });
-    expect(useDesk.getState().loaded).toBe(true);
-    expect(Object.keys(useDesk.getState().sessions)).toEqual(["s1"]);
-    say({ type: "close", code: 1006, reason: "", clean: false });
     expect(useDesk.getState().connected).toBe(false);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(native.calls.filter((c) => c.cmd === "local_hub_socket_open")).toHaveLength(2);
-    say({ type: "open" });
+    expect(useDesk.getState().dropped).toBe(SILENT);
+    const session = (id: string) => ({ id, engine: "claude", state: "running", name: id });
+    text({ type: "snapshot", sessions: [session("s1"), session("s2")], restore: [], rooms: [], terminals: [], layout: { groups: [], ungrouped: {} } });
     expect(useDesk.getState().connected).toBe(true);
+    expect(useDesk.getState().loaded).toBe(true);
+    expect(Object.keys(useDesk.getState().sessions).sort()).toEqual(["s1", "s2"]);
+    say({ type: "close", code: 1006, reason: "the connection closed", clean: false });
+    expect(useDesk.getState().connected).toBe(false);
+    expect(useDesk.getState().dropped).toBe("the connection closed");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(native.calls.filter((c) => c.cmd === "local_hub_socket_open")).toHaveLength(2);
+    // Open and gone before a snapshot: never connected, and the next try waits longer.
+    say({ type: "open" });
+    say({ type: "close", code: 1006, reason: "Message too long", clean: false });
+    expect(useDesk.getState().connected).toBe(false);
+    expect(useDesk.getState().dropped).toBe("Message too long");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(native.calls.filter((c) => c.cmd === "local_hub_socket_open")).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(native.calls.filter((c) => c.cmd === "local_hub_socket_open")).toHaveLength(3);
+    // Asked to, it opens again now, without waiting for its next try.
+    const old = native.channels.at(-1)!;
+    useDesk.getState().reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(native.calls.filter((c) => c.cmd === "local_hub_socket_open")).toHaveLength(4);
+    // What the socket it left still says counts for nothing.
+    const late = JSON.stringify({ type: "snapshot", sessions: [], restore: [], rooms: [] });
+    old.onmessage({ type: "text", data: late, n: late.length });
+    expect(useDesk.getState().connected).toBe(false);
+    say({ type: "open" });
+    text({ type: "snapshot", sessions: [session("s1")], restore: [], rooms: [] });
+    expect(useDesk.getState().connected).toBe(true);
+    expect(useDesk.getState().dropped).toBeNull();
     stop();
     await vi.advanceTimersByTimeAsync(0);
-    expect(native.calls.at(-1)).toMatchObject({ cmd: "socket_close", args: { id: 2 } });
+    expect(native.calls.filter((c) => c.cmd === "socket_close").map((c) => c.args)).toEqual([{ id: 3 }, { id: 4 }]);
+    expect(useDesk.getState().connected).toBe(false);
     // Nothing the page sent or was given carried a token.
     expect(JSON.stringify(native.calls.map((c) => [c.cmd, c.args, c.options]))).not.toMatch(/token|bearer|authorization/i);
   });

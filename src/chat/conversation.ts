@@ -99,6 +99,17 @@ export interface ConversationState {
    *  asked for on a hub that doesn't send it live) is running; its prompt
    *  isn't sent live, only kept. */
   unprompted: boolean;
+  /** When that turn was last heard of, while it runs between its answers. */
+  heardAt?: number;
+  /** A boss's DM, whose own turns the hub ends with a `turn_end` of no
+   *  ref: such a turn runs until it does, or a grace after its last frame. */
+  endsOwn?: boolean;
+  /** The hub says on a beat that its turn nothing you sent started still
+   *  runs (`turn_alive`): it works until it ends, between its answers too. */
+  beats?: boolean;
+  /** When that turn began, as Desk heard it: its answer is among what came
+   *  since. */
+  ownSince?: number;
   /** The turns Desk asked for, by ref, on a hub that streams them. */
   turns: Record<string, Turn>;
   prompts: Prompt[];
@@ -187,6 +198,13 @@ const moved = (w: Working | null, next: Pick<Working, "phase" | "step" | "wait">
   w && w.step === next.step && w.phase === next.phase
     ? { ...w, wait: next.wait }
     : { since: w?.since ?? now, at: now, ...next };
+
+/** What a turn the hub says still runs is doing, while nothing says more. */
+const stillWorking = (w: Working | null, msg: ServerMessage, now: number): Working => {
+  if (w) return w;
+  const since = Date.parse(msg.since ?? "");
+  return { since: Number.isNaN(since) ? now : since, at: now, phase: "thinking", step: STEPS.thinking };
+};
 
 /** A snapshot's view of what the turn is doing, since `since`. */
 const snapshotWorking = (msg: ServerMessage, now: number): Working => {
@@ -293,10 +311,43 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
     ...doneWith(folded, msg, now),
   };
   // A turn that starts while nothing was sent isn't the person's, and its
-  // prompt is only kept, unless the hub sends it on live.
-  const unprompted = !next.working || msg.type === USER_MESSAGE ? false : s.working ? s.unprompted : true;
-  return next.unprompted === unprompted ? next : { ...next, unprompted };
+  // prompt is only kept, unless the hub sends it on live. A boss's own runs
+  // on between its answers until it ends.
+  const between = !!s.endsOwn && streams(s) && !msg.turn_ref && s.unprompted && !OWN_TURN_ENDS.has(msg.type);
+  // One the hub says on a beat still runs works on between its answers.
+  const working = between && next.beats && !next.working && s.working ? moved(s.working, doing({ type: "typing" })!, now) : next.working;
+  const unprompted = msg.type === USER_MESSAGE ? false : working ? (s.working ? s.unprompted : true) : between;
+  const heardAt = unprompted ? now : undefined;
+  const ended = !msg.turn_ref && OWN_TURN_ENDS.has(msg.type);
+  const ownSince = ended ? undefined : (s.ownSince ?? (unprompted ? now : undefined));
+  const beats = ended ? undefined : next.beats;
+  const messages =
+    s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, s.ownSince, now) : next.messages;
+  const same =
+    next.unprompted === unprompted &&
+    next.heardAt === heardAt &&
+    next.working === working &&
+    next.messages === messages &&
+    next.ownSince === ownSince &&
+    next.beats === beats;
+  return same ? next : { ...next, working, unprompted, heardAt, ownSince, beats, messages };
 };
+
+/** `messages` once a boss's own turn begun at `since` ended, its closing
+ *  words kept as `id`: the live answer of that turn that said them is that
+ *  one, last, as of its end. */
+const closedOwn = (messages: ChatMessage[], id: string, since: number | undefined, now: number): ChatMessage[] => {
+  if (since === undefined || messages.some((m) => m.id === id)) return messages;
+  const i = messages.findLastIndex(
+    (m) => m.role === "assistant" && m.id.startsWith(LOCAL_ID) && m.content.trim() !== "" && Date.parse(m.at) >= since,
+  );
+  const m = messages[i];
+  if (!m) return messages;
+  return [...messages.slice(0, i), ...messages.slice(i + 1), { ...m, id, at: new Date(now).toISOString(), status: "complete" }];
+};
+
+/** The frames that end a turn nothing you sent started. */
+const OWN_TURN_ENDS: ReadonlySet<string> = new Set(["turn_end", "error"]);
 
 /** `after`'s messages with the ones a turn's frame made (an answer, a
  *  tool's bubble, an error) said to be in reply to the message the turn was
@@ -570,6 +621,8 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     }
     case "turn_end":
       return { ...s, typing: false, streaming: false, working: null, messages: closeStreaming(s.messages) };
+    case "turn_alive":
+      return { ...s, beats: true, working: stillWorking(s.working, msg, now) };
     case "image": {
       const files = framed(msg);
       if (!files.length) return s;
@@ -706,6 +759,7 @@ export const disconnected = (s: ConversationState): ConversationState => ({
   streaming: false,
   working: null,
   unprompted: false,
+  heardAt: undefined,
   turns: Object.fromEntries(
     Object.entries(s.turns).map(([ref, t]) => [ref, t.state === "live" ? { ...t, state: "stalled" as const } : t]),
   ),
@@ -1039,6 +1093,18 @@ export class Conversation {
     this.set({ ...this.state, turns: { ...this.state.turns, [ref]: { ...t, working: null, state: "ended" } } });
   }
 
+  /** Says whether this is a boss's DM, whose own turns end by saying so. */
+  endsOwnTurns(on: boolean) {
+    if (!!this.state.endsOwn !== on) this.set({ ...this.state, endsOwn: on });
+  }
+
+  /** Takes the turn nothing you sent started as ended: it went quiet
+   *  between its answers and the hub never said it ended. */
+  lapseOwn() {
+    if (!this.state.unprompted || (this.state.working && !this.state.beats)) return;
+    this.set({ ...this.state, unprompted: false, heardAt: undefined, working: null, beats: undefined, ownSince: undefined });
+  }
+
   /** Answers a permission prompt. */
   answer(requestId: string, choice: PermissionChoice): boolean {
     if (!this.ws || this.ws.readyState !== OPEN) return false;
@@ -1056,6 +1122,7 @@ export class Conversation {
       streaming: false,
       working: null,
       unprompted: false,
+      heardAt: undefined,
       messages: closeStreaming(this.state.messages),
     });
   }

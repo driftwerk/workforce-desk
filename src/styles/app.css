@@ -277,6 +277,42 @@ body.side-resizing * {
   border-radius: 50%;
   background: var(--logo-dot);
 }
+/* The Desk that's running, small and quiet beside the wordmark: on the
+   same baseline, so the wordmark's height and the rows below never move. */
+.wordmark-version {
+  margin-left: 8px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: 0;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  transition:
+    opacity 0.12s,
+    color 0.12s;
+}
+.wordmark-version:hover,
+.wordmark-version:focus-visible {
+  color: var(--muted);
+  background: var(--raised);
+}
+/* A narrow sidebar keeps it out of sight until the wordmark is hovered. */
+@container sidebar (max-width: 260px) {
+  .wordmark-version {
+    opacity: 0;
+  }
+  .wordmark:hover .wordmark-version,
+  .wordmark-version:focus-visible {
+    opacity: 1;
+  }
+}
 
 .ask {
   display: flex;
@@ -3861,6 +3897,87 @@ samp,
   margin-left: 4px;
 }
 
+/* ── A boss's DM as its one conversation ────────────────────────────────── */
+
+/* Where the conversation stands, under the DM's header: a quiet line while
+   it works or waits, the breaker's banner while it is paused. */
+.boss-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.boss-banner,
+.breaker-banner.boss-banner {
+  margin: 0 28px 8px;
+}
+.room-in-pane .boss-banner {
+  margin: 0 10px 6px;
+}
+/* A group's boss conversation's work list, folded under its banner. */
+.boss-conversation-work {
+  margin: 0 28px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.room-in-pane .boss-conversation-work {
+  margin: 0 10px 6px;
+}
+.boss-conversation-work > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+}
+.boss-conversation-work > summary::-webkit-details-marker {
+  display: none;
+}
+.boss-conversation-work > summary::before {
+  content: "›";
+  transition: transform 0.15s;
+}
+.boss-conversation-work[open] > summary::before {
+  transform: rotate(90deg);
+}
+.boss-conversation-work[open] > summary {
+  margin-bottom: 10px;
+}
+.boss-conversation-work .boss-work {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+/* The hub's own notice in it: a compact row, as the Activity rail's. */
+.ev.dm-notice {
+  padding: 0;
+  border-top: 0;
+}
+.dm-notice summary {
+  cursor: pointer;
+}
+.dm-notice-more {
+  margin-top: 4px;
+}
+.dm-notice-kind {
+  color: var(--faint);
+}
+/* The boss's working note: its words in full, muted; one line, folded,
+   beside what its turn told you. */
+.msg-working-note .msg-text {
+  color: var(--muted);
+}
+.msg-note-fold > summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-note-fold[open] > summary {
+  margin-bottom: 6px;
+}
+
 .jump-pill-count {
   margin-left: 8px;
   font-family: var(--font-mono);
@@ -4067,6 +4184,19 @@ samp,
 }
 .msg-note {
   margin-left: 6px;
+}
+/* A boss's reaction on your message: a small emoji pill under it. */
+.msg-reactions {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.msg-reaction {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--raised);
+  font-size: 14px;
+  line-height: 20px;
 }
 .also-in-room {
   display: flex;

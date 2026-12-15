@@ -40,7 +40,10 @@ pub fn installed_script(w: &Wsl) -> String {
 
 pub fn installed(wsl: &WslExe, w: &Wsl) -> Result<Option<String>> {
     let host = Host::Wsl(w.clone());
-    let said = wsl.answer(&host.login_invocation(&installed_script(w)))?;
+    let said = wsl.ask(
+        &host.login_invocation(&installed_script(w)),
+        desk_core::backend::ASK_WAIT,
+    )?;
     Ok(scripts::parse_installed(&said))
 }
 

@@ -112,7 +112,7 @@ describe("groups in the sidebar", () => {
     expect(mic("Scout")).toBeNull();
   });
 
-  it("makes a new group, named in place", () => {
+  it("makes a new group, named in place", async () => {
     groups();
     fireEvent.click(screen.getByRole("button", { name: "New group" }));
     const field = screen.getByRole("textbox", { name: "Group name" });
@@ -120,7 +120,7 @@ describe("groups in the sidebar", () => {
     fireEvent.change(field, { target: { value: "Gamma" } });
     fireEvent.keyDown(field, { key: "Enter" });
     expect(section("Gamma")).toBeTruthy();
-    expect((lastSaved().groups as DeskGroup[]).map((g) => g.name)).toEqual(["Acme", "Beta", "Gamma"]);
+    await vi.waitFor(() => expect((lastSaved().groups as DeskGroup[]).map((g) => g.name)).toEqual(["Acme", "Beta", "Gamma"]));
     expect(document.activeElement).toBe(header("Gamma"));
   });
 
@@ -167,7 +167,7 @@ describe("groups in the sidebar", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("moves an item with Alt+↑/↓, over group edges, keeping focus and saying where", () => {
+  it("moves an item with Alt+↑/↓, over group edges, keeping focus and saying where", async () => {
     groups();
     row("Scout").focus();
     fireEvent.keyDown(row("Scout"), { key: "ArrowDown", altKey: true });
@@ -182,7 +182,9 @@ describe("groups in the sidebar", () => {
     expect(rows("Ungrouped")).toEqual(["Scout", "Ada", "web-release"]);
     fireEvent.keyDown(row("api-e7"), { key: "ArrowUp", altKey: true });
     expect(screen.getByText("Already at the top")).toBeTruthy();
-    expect((lastSaved().ungrouped as { items: string[] }).items).toEqual(["agent:local/scout", "agent:remote/ada", "session:s2"]);
+    await vi.waitFor(() =>
+      expect((lastSaved().ungrouped as { items: string[] }).items).toEqual(["agent:local/scout", "agent:remote/ada", "session:s2"]),
+    );
   });
 
   it("reorders groups with Alt+↑/↓ on their headers", () => {
@@ -241,7 +243,7 @@ describe("groups in the sidebar", () => {
     expect(document.activeElement).toBe(row("Scout"));
   });
 
-  it("renames and deletes a group from its options; its members go to Ungrouped", () => {
+  it("renames and deletes a group from its options; its members go to Ungrouped", async () => {
     groups();
     fireEvent.click(screen.getByRole("button", { name: "Acme options" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Rename group/ }));
@@ -258,7 +260,7 @@ describe("groups in the sidebar", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete group" }));
     expect(screen.queryByRole("group", { name: "Acme Labs" })).toBeNull();
     expect(rows("Ungrouped")).toEqual(["Ada", "web-release", "Scout", "api-e7"]);
-    expect((lastSaved().groups as DeskGroup[]).map((g) => g.id)).toEqual(["beta"]);
+    await vi.waitFor(() => expect((lastSaved().groups as DeskGroup[]).map((g) => g.id)).toEqual(["beta"]));
   });
 
   it("opens a group's Boss sheet from its options", async () => {

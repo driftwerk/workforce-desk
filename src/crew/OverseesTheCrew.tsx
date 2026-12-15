@@ -6,7 +6,7 @@ import { useFloor } from "../floor/store";
 import { useOverview } from "../overview/store";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
-import { useAgentConfigs } from "./agentBrain";
+import { useAgentConfigs, useSettingsHold } from "./agentBrain";
 import { LevelPicker } from "./LevelPicker";
 import { PRESET_NAME, presetOf, shownPreset, withPreset, type Preset } from "./presets";
 import { WhyNotInForce } from "./WhyNotInForce";
@@ -16,7 +16,9 @@ import { useHubLayout } from "../groups/hubLayout";
 import { askMove } from "../groups/move";
 import { startable } from "../engines/engines";
 import { ModelSelect } from "../engines/ModelSelect";
-import type { Engine, EngineInfo } from "../hub/types";
+import type { BossRuntime, Engine, EngineInfo } from "../hub/types";
+import { bossOf, type CantConverse } from "../hub/client";
+import { readBossState } from "../rooms/bossState";
 import {
   MAX_CHECKINS_PER_HOUR,
   MAX_WORK_TURNS_PER_HOUR,
@@ -71,6 +73,18 @@ const ALWAYS_YOURS = [
 ];
 
 type Change = (o: Oversight) => Oversight;
+
+/** Why `name` keeps checking in as before, the hub having said it can't
+ *  run it as one conversation. */
+const CANT_CONVERSE: Record<CantConverse, (name: string) => string> = {
+  older: (name) => `This hub can’t run ${name} as one conversation yet, so ${name} keeps checking in as before. Update Desk to turn it on.`,
+  unopened: (name) =>
+    `This hub couldn’t open where it keeps ${name}’s conversations, so ${name} keeps checking in as before. Restart Desk, then turn it on again.`,
+};
+
+/** Why the switch waits while the settings file holds a change made
+ *  outside Desk. */
+const HELD = "The settings file was changed outside Desk: choose Use it or Keep saved at the top of these settings first.";
 
 /** What's typed in a field, and the problem with it if it can't be used. */
 export interface Typed {
@@ -128,6 +142,8 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
   const { groups } = useLayout();
   const movable = useHubLayout((s) => s.layout !== null);
   const hubs = useChat((s) => s.hubs);
+  const held = useSettingsHold(agent);
+  const [switching, setSwitching] = useState(false);
   const [o, setO] = useState<Oversight | null>(null);
   const [fields, setFields] = useState<Record<Field, Typed> | null>(null);
   const [status, setStatus] = useState<{ state: "idle" | "saving" | "saved" } | { state: "failed"; problem: string }>({ state: "idle" });
@@ -177,16 +193,17 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
   // The sidebar group it sits in, whose boss it may have been.
   const sitsIn = groups.find((g) => g.items.includes(`agent:${agentKey(agent)}`))?.name ?? null;
   // A group's boss oversees only that group.
-  const bossOf = o?.group ? (groups.find((g) => g.id === o.group)?.name ?? null) : null;
+  const bossedGroup = o?.group ? (groups.find((g) => g.id === o.group)?.name ?? null) : null;
 
-  const update = (change: Change) => {
-    if (!desk || !o) return;
-    setO(change(o));
+  /** Saves `change`: whether it was saved. */
+  const update = (change: Change): Promise<boolean> => {
+    if (!desk || !o) return Promise.resolve(false);
+    setO((x) => x && change(x));
     setStatus({ state: "saving" });
     saving.current += 1;
     const write = writes.current.then(() => setAgentOversight(desk, agent.id, change));
     writes.current = write.catch(() => {});
-    write.then(
+    return write.then(
       (toml) => {
         saving.current -= 1;
         put(key, toml);
@@ -194,14 +211,32 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
         const s = useOverview.getState();
         void s.loadManager();
         if (s.overviewSupport === "yes") void s.loadOverview();
+        return true;
       },
       (e: unknown) => {
         saving.current -= 1;
         setStatus({ state: "failed", problem: plainError(e) });
         // Back to what the file says.
         if (config !== undefined) setO(oversightOf(useAgentConfigs.getState().configs[key] ?? config));
+        return false;
       },
     );
+  };
+
+  /** Runs it as one conversation or as before, and its DM shows which.
+   *  Turned on, a hub that says it can't run one gets the line taken out
+   *  again, and why is said. */
+  const runAs = async (runtime: BossRuntime) => {
+    const hub = hubs.find((h) => h.id === agent.hubId);
+    setSwitching(true);
+    try {
+      if (!(await update((x) => ({ ...x, runtime }))) || !hub) return;
+      const cant = runtime === "conversation" ? await bossOf(hub, agent.id).cantConverse() : null;
+      if (!cant) return void readBossState(key, hub, agent.id);
+      if (await update((x) => ({ ...x, runtime: "classic" }))) setStatus({ state: "failed", problem: CANT_CONVERSE[cant](name) });
+    } finally {
+      setSwitching(false);
+    }
   };
 
   const setField = (f: Field, text: string) => setFields((x) => x && { ...x, [f]: { text, problem: null } });
@@ -293,9 +328,9 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
             {name} keeps track of every agent and session and tells you what needs you. Only one crew member oversees at a time.
           </span>
           {o && !o.enabled && other && <span className="oversee-sub">{other} oversees the crew now.</span>}
-          {o?.enabled && bossOf && (
+          {o?.enabled && bossedGroup && (
             <span className="oversee-sub">
-              Oversees only {bossOf}: its sessions and agents.{" "}
+              Oversees only {bossedGroup}: its sessions and agents.{" "}
               {movable && o.group && (
                 <button type="button" className="link" onClick={() => askMove({ kind: "boss", id: agent.id, name, from: o.group! })}>
                   Move {name} to another group…
@@ -357,6 +392,20 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
             {presetOf(o) === null && (
               <span className="oversee-sub">Its switches below were changed from what {PRESET_NAME[shownPreset(o)]} sets; picking a level sets them again.</span>
             )}
+          </div>
+
+          <div className="oversee-part">
+            <h3>How {name} runs</h3>
+            <div className="oversee-card">
+              <Check
+                label="Run as one conversation"
+                sub={`New: ${name} keeps one ongoing conversation with you, its DM, and hears what its sessions do as it happens instead of checking in.`}
+                checked={o.runtime === "conversation"}
+                disabled={switching || !!held}
+                onChange={(on) => void runAs(on ? "conversation" : "classic")}
+                problem={{ id: `${ids}-runtime`, text: held ? HELD : null }}
+              />
+            </div>
           </div>
 
           <div className="oversee-part">
@@ -781,8 +830,8 @@ export function OverseesTheCrew({ agent }: { agent: Agent }) {
                 )}
                 {o?.group ? (
                   <p>
-                    {name} stops overseeing only {bossOf ?? "its group"}: everything no boss of its own oversees is {name}’s from now on,{" "}
-                    {bossOf ?? "that group"} included. What {name} learned in {bossOf ?? "that group"} stays there: it won’t recall it as the main
+                    {name} stops overseeing only {bossedGroup ?? "its group"}: everything no boss of its own oversees is {name}’s from now on,{" "}
+                    {bossedGroup ?? "that group"} included. What {name} learned in {bossedGroup ?? "that group"} stays there: it won’t recall it as the main
                     boss.
                   </p>
                 ) : (
@@ -861,10 +910,12 @@ function Check({
   onChange,
   children,
   problem,
+  disabled,
 }: {
   label: string;
   sub?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (on: boolean) => void;
   children?: React.ReactNode;
   problem?: { id: string; text: string | null };
@@ -872,7 +923,13 @@ function Check({
   return (
     <div className="oversee-row">
       <label className="oversee-check">
-        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-describedby={problem?.text ? problem.id : undefined}
+          onChange={(e) => onChange(e.target.checked)}
+        />
         {sub ? (
           <span className="oversee-check-text">
             <b>{label}</b>

@@ -126,21 +126,30 @@ fn is_hello(frame: &[u8]) -> bool {
 
 /// `hello` as the hub is told it: with the `extension`'s id, from the origin
 /// Chrome started Desk Helper for, so Desk can open Chrome's page for it.
-fn stamped(hello: &[u8], extension: &str) -> Vec<u8> {
+/// An older Web Store build is told as served ([`revision::served`]): the
+/// revision it runs is then the second, which Desk Helper's refusals go by.
+fn stamped(hello: &[u8], extension: &str) -> (Vec<u8>, Option<u64>) {
     match serde_json::from_slice::<serde_json::Value>(hello) {
         Ok(mut v) if v.is_object() => {
+            let served = revision::served(&v, extension);
+            if let Some(has) = served {
+                revision::as_served(&mut v, has);
+            }
             v["extension"] = serde_json::json!(extension);
-            serde_json::to_vec(&v).unwrap_or_else(|_| hello.to_vec())
+            match serde_json::to_vec(&v) {
+                Ok(told) => (told, served),
+                Err(_) => (hello.to_vec(), None),
+            }
         }
-        _ => hello.to_vec(),
+        _ => (hello.to_vec(), None),
     }
 }
 
 /// The extension said hello (once per port): it is told the revision Desk
 /// expects, straight away, hub or no hub, and how it stands is logged.
-fn greet(hello: &[u8]) {
+fn greet(hello: &[u8], extension: &str) {
     let v = serde_json::from_slice::<serde_json::Value>(hello).unwrap_or_default();
-    match revision::on_hello(&v) {
+    match revision::on_hello(&v, extension) {
         Some(line) => tracing::warn!("{line}"),
         None => tracing::info!(
             revision = revision::said(&v),
@@ -235,6 +244,9 @@ async fn relay(
     });
     let hub = std::sync::Arc::new(hub);
     let mut hello: Option<Vec<u8>> = None;
+    // The revision of an older Web Store build Desk serves as it is: the
+    // calls it can't be trusted with are refused here, at once.
+    let mut serving: Option<u64> = None;
     // The extension's word that its update didn't take, said again to a hub
     // that comes back, as its hello is.
     let mut stuck: Option<Vec<u8>> = None;
@@ -272,8 +284,10 @@ async fn relay(
                         _ = &mut deadline => break,
                         frame = chrome_rx.recv() => match frame {
                             Some(f) if is_hello(&f) => {
-                                greet(&f);
-                                hello = Some(stamped(&f, extension));
+                                greet(&f, extension);
+                                let (told, served) = stamped(&f, extension);
+                                hello = Some(told);
+                                serving = served;
                                 stuck = None;
                             }
                             Some(f) => {
@@ -327,9 +341,10 @@ async fn relay(
                 frame = chrome_rx.recv() => match frame {
                     Some(f) => {
                         let f = if is_hello(&f) {
-                            greet(&f);
-                            let f = stamped(&f, extension);
+                            greet(&f, extension);
+                            let (f, served) = stamped(&f, extension);
                             hello = Some(f.clone());
+                            serving = served;
                             stuck = None;
                             f
                         } else if let Some(line) = revision::updating(&f) {
@@ -360,6 +375,16 @@ async fn relay(
                             if let Some(failed) = too_big_for_chrome(&t)
                                 && to_hub.send(Message::text(failed)).await.is_err()
                             {
+                                break;
+                            }
+                            continue;
+                        }
+                        // A call the served older build can't be trusted
+                        // with fails now, plainly, and never reaches it.
+                        if let Some(has) = serving
+                            && let Some(failed) = revision::refused(&t, has)
+                        {
+                            if to_hub.send(Message::text(failed)).await.is_err() {
                                 break;
                             }
                             continue;
@@ -491,16 +516,48 @@ mod tests {
     #[test]
     fn only_the_hello_is_said_again() {
         assert!(is_hello(br#"{"type":"hello","key":"k"}"#));
-        let told: serde_json::Value = serde_json::from_slice(&stamped(
+        let (told, served) = stamped(
             br#"{"type":"hello","key":"k"}"#,
             "abcdefghijklmnopabcdefghijklmnop",
-        ))
-        .unwrap();
+        );
+        let told: serde_json::Value = serde_json::from_slice(&told).unwrap();
         assert_eq!(told["extension"], "abcdefghijklmnopabcdefghijklmnop");
         assert_eq!(told["key"], "k");
-        assert_eq!(stamped(b"not json", "x"), b"not json");
+        assert_eq!(served, None, "an unpacked build reloads itself");
+        assert_eq!(stamped(b"not json", "x"), (b"not json".to_vec(), None));
         assert!(!is_hello(br#"{"type":"result","id":1}"#));
         assert!(!is_hello(b"not json"));
+    }
+
+    /// DW-866: Chrome had the Web Store's copy at revision 2, Desk expected
+    /// 3, and the hub held every call ("updating itself … try again in a
+    /// moment") for a build that never updates itself.
+    #[test]
+    fn a_revision_2_store_hello_is_answered_without_holding_calls() {
+        let hello = serde_json::json!({ "type": "hello", "protocol": 1, "revision": 2, "version": "0.1.0", "key": "k", "label": "L" });
+        let (told, served) = stamped(&serde_json::to_vec(&hello).unwrap(), crate::STORE_ID);
+        assert_eq!(served, Some(2));
+        let told: serde_json::Value = serde_json::from_slice(&told).unwrap();
+        // The hub holds calls for a hello below the revision it needs (3);
+        // this one says the revision Desk expects, and the one it runs.
+        assert!(told["revision"].as_u64().unwrap() >= 3);
+        assert_eq!(told["revision"].as_u64(), Some(revision::expected()));
+        assert_eq!(told["serving"], 2);
+        assert_eq!(told["extension"], crate::STORE_ID);
+        assert_eq!(told["key"], "k");
+        // What it can do goes to Chrome; what it can't fails at once.
+        for go in [
+            "navigate", "open", "read", "where", "capture", "press", "select", "wait", "close",
+            "stop",
+        ] {
+            let call = serde_json::json!({ "type": "call", "id": 1, "cmd": go }).to_string();
+            assert_eq!(revision::refused(&call, 2), None, "{go}");
+        }
+        let click = r##"{"type":"call","id":4,"cmd":"click","session":"s","selector":"#save"}"##;
+        let failed: serde_json::Value =
+            serde_json::from_str(&revision::refused(click, 2).unwrap()).unwrap();
+        assert_eq!(failed["id"], 4);
+        assert_eq!(failed["ok"], false);
     }
 
     /// A hub that answers on the one path, with the token in a header,

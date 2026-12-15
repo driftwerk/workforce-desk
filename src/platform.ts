@@ -184,7 +184,20 @@ export const localHub = async (): Promise<DeskTransport> => {
 
 export const loadSettings = (): Promise<Settings> => invoke("settings_load");
 
-export const saveSettings = (settings: Settings): Promise<void> => invoke("settings_save", { settings });
+/** Desk writes its own files off its main thread, so their order is kept
+ *  here: a write waits for the one under way, however that one ends. */
+let writing: Promise<unknown> | null = null;
+const inOrder = <T>(write: () => Promise<T>): Promise<T> => {
+  const next = writing ? writing.then(write, write) : write();
+  const ended: Promise<unknown> = next.then(
+    () => writing === ended && (writing = null),
+    () => writing === ended && (writing = null),
+  );
+  writing = ended;
+  return next;
+};
+
+export const saveSettings = (settings: Settings): Promise<void> => inOrder(() => invoke("settings_save", { settings }));
 
 /** A remote picture, fetched by Desk (never the page): the length of its
  *  meta's JSON (four bytes), that JSON (`{"mime"}`), then its bytes. Rejects
@@ -198,7 +211,7 @@ export const themeFiles = (): Promise<ThemeFile[]> => invoke("themes_list");
 /** The font families installed on this computer, sorted. */
 export const systemFonts = (): Promise<string[]> => invoke("fonts_list");
 
-export const writeTheme = (id: string, source: string): Promise<void> => invoke("themes_write", { id, source });
+export const writeTheme = (id: string, source: string): Promise<void> => inOrder(() => invoke("themes_write", { id, source }));
 
 /** The theme proposals agents made, as `<id>.proposal.toml` beside the themes. */
 export const proposalFiles = (): Promise<ThemeFile[]> => invoke("themes_proposals");

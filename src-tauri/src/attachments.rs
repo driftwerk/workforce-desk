@@ -1157,8 +1157,8 @@ mod tests {
     }
 
     /// A hub on this computer that answers with `chunks` bytes of a
-    /// `total`-byte file, `every` apart, then holds the connection open
-    /// without sending more.
+    /// `total`-byte file, `every` apart, then holds the connection open for
+    /// good without sending more.
     async fn trickling_hub(total: usize, chunks: usize, every: Duration) -> String {
         use tokio::io::AsyncReadExt;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1177,7 +1177,7 @@ mod tests {
                     return;
                 }
             }
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            std::future::pending::<()>().await;
         });
         format!("http://{addr}/")
     }
@@ -1187,20 +1187,22 @@ mod tests {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let root = tempfile::tempdir().unwrap();
         let mut cache = MediaCache::new(root.path().to_path_buf(), MEDIA_CACHE_LIMIT);
-        cache.idle = Duration::from_millis(400);
+        let idle = Duration::from_secs(1);
+        cache.idle = idle;
         // Each read timed as the hub's clients time them: the whole takes
-        // three times longer than either timeout.
+        // more than twice as long as either timeout, and each byte comes
+        // well within them on a busy machine.
         let client = reqwest::Client::builder()
             .no_proxy()
-            .read_timeout(Duration::from_millis(400))
+            .read_timeout(idle)
             .build()
             .unwrap();
-        let url = trickling_hub(120, 12, Duration::from_millis(100)).await;
+        let url = trickling_hub(250, 25, Duration::from_millis(100)).await;
         let started = std::time::Instant::now();
         let response = client.get(url).send().await.unwrap();
         cache.store(&file("art_slow"), response).await.unwrap();
-        assert!(started.elapsed() > Duration::from_millis(1000));
-        assert_eq!(cache.held(&file("art_slow")).await.unwrap().len, 120);
+        assert!(started.elapsed() > idle * 2);
+        assert_eq!(cache.held(&file("art_slow")).await.unwrap().len, 250);
     }
 
     #[tokio::test]
@@ -1211,11 +1213,15 @@ mod tests {
         cache.idle = Duration::from_millis(300);
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let url = trickling_hub(1000, 2, Duration::from_millis(10)).await;
-        let started = std::time::Instant::now();
         let response = client.get(url).send().await.unwrap();
-        let stalled = cache.store(&file("art_stall"), response).await;
+        // The hub never ends it: only the cache's idle can, well before this.
+        let stalled = tokio::time::timeout(
+            Duration::from_secs(60),
+            cache.store(&file("art_stall"), response),
+        )
+        .await
+        .expect("the stalled copy was never given up");
         assert_eq!(stalled.unwrap_err(), "the download stalled");
-        assert!(started.elapsed() < Duration::from_secs(10));
         assert!(cache.held(&file("art_stall")).await.is_none());
         assert!(!cache.dir(&file("art_stall")).join(COPY_PARTIAL).exists());
     }

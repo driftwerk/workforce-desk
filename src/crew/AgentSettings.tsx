@@ -9,13 +9,13 @@ import { BrainDialog } from "../providers/BrainDialog";
 import { useProviders } from "../providers/store";
 import { useSettings } from "../settings/store";
 import { plainError } from "../ui/plainError";
-import { useAgentBrain, useAgentConfigs } from "./agentBrain";
+import { useAgentBrain, useAgentConfigs, useSettingsHold } from "./agentBrain";
 import { backgroundOf, conversationOf, effortShort, isDefaultEffort, isDefaultModel, modelName, modelOf, SAME_AS_CHAT, type Work } from "./brain";
 import { Failover } from "./Failover";
 import { AGENT_FILES, ago, useDrafts } from "./files";
 import { mentionPlace, NAME_TAKEN, nameTaken, purposeOf, renameLocalAgent, setAgentBackground, setAgentBrain, setAgentConversation, setAgentPurpose, setAgentVoice } from "./local";
 import { tickFloor, useFloor } from "../floor/store";
-import type { Choice, NameMention, Need } from "../hub/types";
+import type { Choice, NameMention } from "../hub/types";
 import { useOverview } from "../overview/store";
 import { useUi } from "../shell/ui";
 import { PictureField } from "../pictures/PictureField";
@@ -23,6 +23,8 @@ import { useAgentImage } from "../pictures/who";
 import { CheckingIn, HowTheyRemember, HowTheyWork } from "./AgentAbilities";
 import { BossPlans } from "./PlanRow";
 import { UpdatesSettings } from "./Updates";
+import { conversing, useBossState } from "../rooms/bossState";
+import { useOutOfSight } from "../panels/Stage";
 import { OverseesTheCrew } from "./OverseesTheCrew";
 import { MailSorting, useMailSorting } from "./MailSorting";
 import { reachesEmail } from "./sortRules";
@@ -54,6 +56,8 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const { BossOfAGroup } = useContext(MainWindowParts);
   const config = useAgentConfigs((s) => s.configs[agentKey(agent)]);
   const mail = useMailSorting(hub, agent.id, !local || reachesEmail(config));
+  const inSight = !useOutOfSight();
+  const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
   return (
     <div className="agent-page">
       <div className="agent-settings">
@@ -81,7 +85,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {/* An agent on a paired hub (not a machine's engine) can boss one
             of the person's groups, through that group's Boss sheet. */}
         {hub && !local && !hub.machine && BossOfAGroup && <BossOfAGroup agent={agent} hub={hub} />}
-        {local && <UpdatesSettings agent={agent} />}
+        {local && !conversation && <UpdatesSettings agent={agent} />}
         {local && <BossPlans boss={agent.id} name={agent.name} />}
         {local && <FineTuning agent={agent} onOpen={onOpenFiles} />}
         {local && !agent.isDefault && <Remove agent={agent} />}
@@ -522,17 +526,12 @@ function BackgroundRow({
   );
 }
 
-/** Whether `need` is the hold on `agent`'s settings file, changed outside
- *  Desk: every save for them waits on it. */
-const holdsSettings = (need: Need, agent: Agent): boolean =>
-  need.answer.kind === "decide" && need.answer.at.kind === "config" && need.answer.at.agentId === agent.id;
-
 /** A settings file changed outside Desk holds every save for this agent
  *  until the person chooses, so the choice is right here: Use it takes the
  *  file as it is now, Keep saved puts Desk's saved settings back. */
 function ChangedElsewhere({ agent }: { agent: Agent }) {
   const desk = useDesk((s) => s.hub);
-  const need = useFloor((s) => s.hubs[agent.hubId]?.floor?.needs.find((n) => holdsSettings(n, agent)));
+  const need = useSettingsHold(agent);
   const key = need ? `${agent.hubId}/${need.id}` : "";
   const deciding = useFloor((s) => (key ? s.deciding[key] : undefined));
   const problem = useFloor((s) => (key ? s.problems[key] : undefined));

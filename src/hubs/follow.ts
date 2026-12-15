@@ -1,14 +1,16 @@
 import { useEffect } from "react";
-import { textOf } from "../chat/history";
+import { textOf, type HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
-import { DESK_DM, type HubAccount } from "../chat/types";
+import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
+import { agentKey, DESK_DM, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { drainer } from "../rooms/engine";
-import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET } from "../unread/notices";
+import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
 import { readAloud } from "../voice/useVoice";
 import { DRAIN_PREFIX } from "./drain";
+import type { HubRef } from "../hub/net";
 import { HubLink, type Delivered } from "./link";
 import { activeConversations } from "./surface";
 
@@ -62,6 +64,34 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
   else retries.set(hub.id, setTimeout(() => void catchUp(hub, link, Math.min(CATCH_UP_MAX_MS, wait * 2)), wait));
 }
 
+/** What you're told of `d`, delivered into your DM with `name` on `hub`
+ *  and kept there as `said`: a boss's own words to you are a message, as
+ *  any is. */
+export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice {
+  const told = !!said?.mark?.told;
+  return {
+    place: { kind: "dm", hub: hub.id, agent: d.agentId },
+    urgency: d.kind === "notice" ? "new" : "forYou",
+    quiet: !told && QUIET.has(d.kind),
+    id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
+    title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
+    body: firstLine(said ? textOf(said) : ""),
+  };
+}
+
+/** What you're told of `d`, delivered into one of your conversations with
+ *  `name` on `hub` and kept there as `said`: in your DM, all of it as its
+ *  kind deserves but a boss's reaction, which shows on your message; in a
+ *  thread of it or a group's boss conversation, only the boss's own words
+ *  to you and the cards it puts before you, as in its DM. A room's is told
+ *  of once it's kept in the room. */
+export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
+  const forYou = !!said?.mark?.told || !!said?.desk?.suggestions?.length;
+  const told =
+    (d.channel === DESK_DM && !said?.mark?.reacts_to) || ((d.channel.startsWith(BOSS_CHANNEL) || !!threadParent(d.channel)) && forYou);
+  return told ? dmNotice(hub, d, said, name) : null;
+}
+
 /** A message was delivered into one of your conversations on `hub`. */
 async function arrived(hub: HubAccount, d: Delivered) {
   await drainer.drain(hub, d.agentId, d.channel).catch(() => false);
@@ -69,19 +99,22 @@ async function arrived(hub: HubAccount, d: Delivered) {
   const { roster } = useChat.getState();
   const agent = roster.find((a) => a.hubId === hub.id && a.id === d.agentId);
   const text = said ? textOf(said) : "";
-  // A room's is told of once it's kept in the room.
-  if (d.channel === DESK_DM) {
-    void refreshDms(hub);
-    notifyPlace({
-      place: { kind: "dm", hub: hub.id, agent: d.agentId },
-      urgency: d.kind === "notice" ? "new" : "forYou",
-      quiet: QUIET.has(d.kind),
-      id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
-      title: `${agent?.name ?? d.agentId} · ${DELIVERY_LABEL[d.kind] ?? "Message"}`,
-      body: firstLine(text),
-    });
-  }
+  if (d.channel === DESK_DM) void refreshDms(hub);
+  const parent = threadParent(d.channel);
+  if (parent && agent) threadAnswered(agentKey(agent), parent);
+  const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
+  if (notice) notifyPlace(notice);
   if (d.spoken && agent && text) readAloud(agent, text);
+}
+
+/** A thread of DM `base` on `parent` was posted in with no turn of its own
+ *  running there (a boss's answer): its count, and its replies when read,
+ *  are read again. */
+function threadAnswered(base: string, parent: string) {
+  const chat = useChat.getState();
+  void chat.loadThreads(base);
+  const key = threadKey(base, parent);
+  if (chat.histories[key]) void chat.refreshHistory(key);
 }
 
 const links = new Map<string, HubLink>();

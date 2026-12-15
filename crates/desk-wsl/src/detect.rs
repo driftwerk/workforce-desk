@@ -197,7 +197,7 @@ pub struct Detection {
 
 /// The distros `wsl --list --verbose` lists; none when WSL isn't there.
 pub fn list(wsl: &WslExe) -> Vec<Distro> {
-    wsl.run(&["--list", "--verbose"])
+    wsl.run_within(&["--list", "--verbose"], desk_core::backend::ASK_WAIT)
         .ok()
         .filter(|o| o.status.success())
         .map(|o| parse_list(&decode(&o.stdout)))

@@ -13,8 +13,8 @@ import { SidePanel } from "../panels/Stage";
 import { AgentMark } from "../ui/Mark";
 import { DirectMessage } from "./Rooms";
 
-/** Shows your DM with agent `key` in Rooms. */
-const openInRooms = (key: string): void => {
+/** Shows your DM with agent `key` in Rooms, or the conversation `key` is. */
+export const openInRooms = (key: string): void => {
   void useDesk.getState().openRoom(null);
   useChat.getState().openDm(key);
 };

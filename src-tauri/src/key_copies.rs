@@ -464,14 +464,18 @@ pub async fn key_copies_take(
 
 /// What was copied here from paired hub `remote`: no values.
 #[tauri::command]
-pub fn key_copies_kept(
+pub async fn key_copies_kept(
     app: tauri::State<'_, crate::App>,
     remote: String,
 ) -> CommandResult<Vec<Record>> {
-    Ok(read(&app.paths)
-        .into_iter()
-        .filter(|r| r.hub == remote)
-        .collect())
+    let paths = app.paths.clone();
+    crate::blocking(move || {
+        Ok(read(&paths)
+            .into_iter()
+            .filter(|r| r.hub == remote)
+            .collect())
+    })
+    .await
 }
 
 #[cfg(test)]

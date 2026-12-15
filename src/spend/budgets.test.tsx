@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
-import type { BreakerView, BudgetView, BudgetsView, LedgerRow, Session, Standing } from "../hub/types";
+import type { BreakerView, BudgetView, BudgetsView, LedgerRow, PlanSetting, Session, Standing } from "../hub/types";
 import { Budgets } from "../settings/Budgets";
 import { useUi } from "../shell/ui";
 import { BreakerBanner } from "./BreakerBanner";
@@ -193,7 +193,7 @@ describe("Settings → Budgets", () => {
       patchBudget: vi.fn(async () => budget()),
       deleteBudget: vi.fn(async () => undefined),
       setBreakerRules: vi.fn(async (r: unknown) => r),
-      setPlanPause: vi.fn(async (n: number) => ({ percent: n })),
+      setPlan: vi.fn(async (p: PlanSetting) => ({ planPauseAt: p.percent ?? null, coordinatePast: p.coordinatePast ?? null })),
       breakerContinue: vi.fn(async () => held("session:s-1")),
       ...more,
     };
@@ -279,16 +279,35 @@ describe("Settings → Budgets", () => {
     expect(screen.getByText("Work already running isn't stopped.")).toBeTruthy();
     fireEvent.change(field, { target: { value: "75" } });
     await act(async () => fireEvent.blur(field));
-    expect(hub.setPlanPause).toHaveBeenCalledWith(75);
+    expect(hub.setPlan).toHaveBeenCalledWith({ percent: 75 });
     fireEvent.change(field, { target: { value: "250" } });
     await act(async () => fireEvent.blur(field));
-    expect(hub.setPlanPause).toHaveBeenCalledTimes(1);
+    expect(hub.setPlan).toHaveBeenCalledTimes(1);
     expect(field.value).toBe("90");
   });
 
   it("reads the plan pause point the hub gives", async () => {
     await show(budgetsView({ planPauseAt: 60 }));
     expect((screen.getByLabelText(/Pause new background work at percent/) as HTMLInputElement).value).toBe("60");
+  });
+
+  it("keeps bosses coordinating past the plan limit unless turned off, and saves the switch alone", async () => {
+    const hub = await show(budgetsView({ coordinatePast: null }));
+    const keep = screen.getByRole("switch", { name: "Keep coordinating past my background limit" });
+    expect(keep.getAttribute("aria-checked")).toBe("true");
+    await act(async () => fireEvent.click(keep));
+    expect(hub.setPlan).toHaveBeenCalledWith({ coordinatePast: false });
+    expect(hub.budgets).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the switch off as the hub keeps it", async () => {
+    await show(budgetsView({ coordinatePast: false }));
+    expect(screen.getByRole("switch", { name: "Keep coordinating past my background limit" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("offers no coordinating switch on a hub that doesn't have it", async () => {
+    await show(budgetsView());
+    expect(screen.queryByRole("switch", { name: "Keep coordinating past my background limit" })).toBeNull();
   });
 
   it("keeps the editor open, with what was typed, when a change is refused", async () => {

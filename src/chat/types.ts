@@ -194,6 +194,21 @@ export interface ChatMessage {
   replyTo?: string;
   /** The tools the turn that said it ran, as the hub kept them. */
   steps?: Step[];
+  /** A boss's working note in its conversation: shown muted, never for
+   *  you. */
+  note?: boolean;
+  /** The turn of a boss's conversation that said it, where the hub said:
+   *  its words to you and its working note share it. */
+  turn?: string;
+  /** A boss's own words to you in its conversation: a message, whatever it
+   *  was delivered as. */
+  told?: boolean;
+  /** A notice the boss's conversation was given, by its kind: one compact
+   *  row of its DM, never for you. */
+  notice?: string;
+  /** A boss's reaction (its content, an emoji) on your message of this id:
+   *  shown on that message, never as one of its own. */
+  reactsTo?: string;
   /** A turn's failure that a later answer has replaced: shown folded away. */
   superseded?: boolean;
   /** A command the hub answered itself (`/status`, `cmd: help`, an unknown
@@ -357,6 +372,24 @@ export interface DeskMark {
   /** Your message in the DM that started the thread on itself: its answer
    *  is in the thread. */
   starts_thread?: boolean;
+  /** What a boss that runs its DM as one conversation was given as a
+   *  notice: your message, or a notice of its own (`notice`). */
+  noticed?: boolean;
+  /** A boss's working note in its conversation, said between what it tells
+   *  you: shown muted, never for you. */
+  note?: boolean;
+  /** A boss's own words to you in its conversation (`crew.tell_person`):
+   *  a message for you, which notifies. */
+  told?: boolean;
+  /** The kind of notice a boss's conversation was given (`turn_end`,
+   *  `watch_end`, …), with `noticed`: one row of its DM, its whole text. */
+  notice?: string;
+  /** A boss's reaction, an emoji, on your message of this id
+   *  (`crew.react`): shown on it, never as a message, and never notifies. */
+  reacts_to?: string;
+  /** The turn of a boss's conversation that said it: its words to you
+   *  (`told`) and its working note (`note`) share it. */
+  turn?: string;
 }
 
 /** What a live turn is doing, as a snapshot says. */
@@ -499,7 +532,7 @@ export interface ServerMessage {
   /** On a spoken turn's `stream_delta` and `message`: what to say for this
    *  frame, where that differs from `content`. */
   speech?: string;
-  /** On `turn_snapshot`. */
+  /** On `turn_snapshot`; `since` on `turn_alive` too. */
   status?: TurnPhase;
   since?: string;
   text?: string;

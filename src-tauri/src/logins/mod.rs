@@ -363,6 +363,9 @@ const LAST_DRAWN_WITHIN: Duration = Duration::from_millis(500);
 /// as one paste and the Enter as a key of its own, as a person's are.
 const ENTER_AFTER: Duration = Duration::from_millis(200);
 
+/// More than Codex's `auth.json` ever holds.
+const AUTH_MAX: u64 = 1024 * 1024;
+
 /// What `from` gives, a read at a time, read on a thread of its own so the
 /// sign-in can keep an eye on its clock and its CLI meanwhile.
 fn chunks(mut from: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
@@ -736,13 +739,17 @@ impl Logins {
                 std::thread::sleep(std::time::Duration::from_millis(250));
             };
             let cancelled = !finish(&slots, Plan::Chatgpt, id);
-            let auth = std::fs::read_to_string(home.join("auth.json"));
-            let _ = std::fs::remove_dir_all(&home);
+            let auth = backend
+                .read_end(&home.join("auth.json"), AUTH_MAX)
+                .ok()
+                .flatten()
+                .and_then(|auth| String::from_utf8(auth).ok());
+            cli::remove_private_dir(&backend, &home, &codex_home);
             if cancelled {
                 return;
             }
             report(match (status.success(), auth) {
-                (true, Ok(auth)) => {
+                (true, Some(auth)) => {
                     report(Progress::Saving);
                     match save(&backend, Plan::Chatgpt, &auth) {
                         Ok(()) => Progress::Done { account: None },

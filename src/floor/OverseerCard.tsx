@@ -10,6 +10,10 @@ import { PRESET_NAME, withPreset, type Preset } from "../crew/presets";
 import { suggestFull, type FullSuggestion } from "../crew/suggest";
 import { plainError } from "../ui/plainError";
 import { useSubHeading } from "./FloorShell";
+import { openLocalDm } from "../overview/people";
+import { BossBanner } from "../rooms/BossConversation";
+import { BossWorkLists, useLocalBossWork } from "./BossWork";
+import { useMinute } from "./RightNow";
 
 const DISMISSED_KEY = "desk.overseer-card.dismissed";
 const wasDismissed = (): boolean => {
@@ -49,11 +53,43 @@ interface FullPick {
   budget: string;
 }
 
+/** The Floor's card of who oversees the crew: while no one does, the pick
+ *  of who; while a boss that runs as one conversation does, where it
+ *  stands, its work list and its watches. A classic boss has none. */
+export function OverseerCard({ inSetup = false }: { inSetup?: boolean } = {}) {
+  const overseer = useOverview((s) => s.manager?.agentId ?? null);
+  return overseer && !inSetup ? <OverseerWork id={overseer} /> : <PickOverseer inSetup={inSetup} />;
+}
+
+/** The overseer's own card, while it runs as one conversation: where it
+ *  stands, as its DM's banner says it, then its work list and watches. */
+function OverseerWork({ id }: { id: string }) {
+  const H = useSubHeading();
+  const ids = useId();
+  const { agent, hub, conversing, standing, work, open } = useLocalBossWork(id);
+  const now = useMinute();
+  if (!agent || !hub || !conversing || !standing) return null;
+  return (
+    <section className="floor-card overseer-card overseer-work" aria-labelledby={`${ids}-title`}>
+      <div className="floor-card-head">
+        <H id={`${ids}-title`} className="display floor-card-title">
+          {agent.name} oversees your crew
+        </H>
+        <button type="button" className="btn btn-ghost btn-sm floor-card-close" onClick={() => openLocalDm(agent.id)}>
+          Message {agent.name}
+        </button>
+      </div>
+      <BossBanner chatKey={agentKey(agent)} hub={hub} agent={agent.id} name={agent.name} standing={standing} />
+      <BossWorkLists work={work} open={open} boss={agent} now={now} />
+    </section>
+  );
+}
+
 /** The Floor's card while no one oversees the crew: pick who, and how
  *  much it does on its own, in one step; Act fully's budget is suggested
  *  from this week's spend before anything is written. Overseeing is the person's to
  *  set, so this is Desk's own card, never an agent's. */
-export function OverseerCard({ inSetup = false }: { inSetup?: boolean } = {}) {
+function PickOverseer({ inSetup }: { inSetup: boolean }) {
   const H = useSubHeading();
   const hub = useDesk((s) => s.hub);
   const sessions = useDesk((s) => s.sessions);

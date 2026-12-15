@@ -51,6 +51,7 @@ pub const COMMANDS: &[&str] = &[
     "key_copies_kept",
     "boss_offer",
     "boss_status",
+    "boss_conversation",
     "local_boss_grants",
     "boss_link",
     "boss_set",

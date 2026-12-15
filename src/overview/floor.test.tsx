@@ -113,6 +113,7 @@ beforeEach(() => {
     decided: {},
   });
   useDesk.setState({ sessions: {}, restore: [], openId: null, view: "floor" });
+  useUi.setState({ activityOpen: true });
   useChat.setState({
     hubs: [{ id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" }],
     roster: [
@@ -273,8 +274,6 @@ describe("the Floor", () => {
 });
 
 describe("Activity beside the Floor", () => {
-  beforeEach(() => useUi.setState({ activityOpen: true }));
-
   it("closes into a tab on the right that says how many need you, and opens again from it", async () => {
     useDesk.setState({ hub: hubWith({}) });
     render(<Floor onNewSession={() => {}} />);
@@ -306,7 +305,7 @@ describe("pictures on the Floor", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("shows an agent's tile with their picture, still in the ring that says what they're doing", async () => {
-    servePictures();
+    servePictures(() => new Response(null, { status: 404 }));
     useChat.setState((s) => ({ roster: s.roster.map((a) => (a.id === "scout" ? { ...a, picture: { version: "v1", source: "chosen", at: "" } } : a)) }));
     useDesk.setState({ hub: hubWith({}) });
     render(<Floor onNewSession={() => {}} />);

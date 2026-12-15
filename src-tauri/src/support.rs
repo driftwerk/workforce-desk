@@ -1,14 +1,14 @@
 //! Settings → Help: a report of recent logs the person can save and send,
 //! and removing everything Desk keeps on this computer.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use desk_core::backend::Backend;
+use desk_core::backend::{Backend, read_end};
 use desk_core::host::Host;
-use desk_core::{Paths, device_token_account, read_ports};
+use desk_core::{Paths, device_token_account};
 use eyre::{Context, Result};
 
 use crate::helper::Login;
@@ -33,6 +33,11 @@ const BACKEND_LOGS: [&str; 8] = [
     "memory.log.1",
 ];
 const TAIL: u64 = 4 * 1024 * 1024;
+
+/// The longest Desk Helper gets to remove what it keeps: long enough for a
+/// large folder, never so long that a `wsl.exe` that hangs keeps Settings
+/// waiting for good.
+const REMOVE_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// The device tokens for remote hubs: the app's own secrets.
 fn remote_accounts(paths: &Paths) -> Vec<String> {
@@ -84,7 +89,7 @@ fn remove_backend(backend: &Backend) -> Result<()> {
         (Host::Native, None) => return remove_here(backend),
         (Host::Ssh(m), _) => eyre::bail!("Desk doesn't remove what {} keeps from here", m.name),
     };
-    let out = invocation.command().output()?;
+    let out = invocation.output_within(REMOVE_WAIT)?;
     if !out.status.success() {
         eyre::bail!(
             "Desk Helper couldn't remove what it keeps: {}",
@@ -107,19 +112,15 @@ fn remove_here(_: &Backend) -> Result<()> {
     eyre::bail!("Desk Helper is missing from this install of Desk")
 }
 
-/// The last `max` bytes of a file, from the start of a line.
-fn tail(path: &Path, max: u64) -> Result<String> {
-    let mut f = std::fs::File::open(path)?;
-    let len = f.metadata()?.len();
-    let start = len.saturating_sub(max);
-    f.seek(SeekFrom::Start(start))?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
-    let text = String::from_utf8_lossy(&buf).into_owned();
-    Ok(match (start > 0, text.find('\n')) {
+/// The last `max` bytes of a log's `end` (read a byte further back, to
+/// tell whether it goes on), from the start of a line when it does.
+fn whole_lines(end: &[u8], max: u64) -> String {
+    let kept = &end[end.len().saturating_sub(max as usize)..];
+    let text = String::from_utf8_lossy(kept);
+    match (end.len() > kept.len(), text.find('\n')) {
         (true, Some(i)) => text[i + 1..].to_string(),
-        _ => text,
-    })
+        _ => text.into_owned(),
+    }
 }
 
 /// A zip of the recent logs from the app's folder and the backend's, every
@@ -127,7 +128,7 @@ fn tail(path: &Path, max: u64) -> Result<String> {
 /// what was running.
 pub fn write_report(
     paths: &Paths,
-    backend: Option<&Paths>,
+    backend: Option<&Backend>,
     known: &[String],
     about: &str,
     to: &Path,
@@ -139,28 +140,36 @@ pub fn write_report(
         .unix_permissions(0o600);
     zip.start_file("about.txt", opts)?;
     zip.write_all(desk_core::redact::redact(about, known).as_bytes())?;
-    let logs = APP_LOGS.iter().map(|name| (paths, name)).chain(
-        backend
-            .into_iter()
-            .flat_map(|b| BACKEND_LOGS.iter().map(move |name| (b, name))),
-    );
-    for (root, name) in logs {
-        let path = root.logs().join(name);
-        if !path.is_file() {
-            continue;
-        }
-        let text = tail(&path, TAIL)?;
+    let app = APP_LOGS
+        .iter()
+        .map(|name| Ok((*name, read_end(&paths.logs().join(name), TAIL + 1)?)))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    // A backend that stops answering is asked for none of the rest.
+    let backend = backend
+        .into_iter()
+        .flat_map(|b| {
+            BACKEND_LOGS
+                .iter()
+                .map(move |name| (*name, b.read_end(&b.paths.logs().join(name), TAIL + 1)))
+        })
+        .map_while(|(name, end)| {
+            end.inspect_err(|e| tracing::warn!(log = name, error = %e, "a report stops reading the backend's logs"))
+                .ok()
+                .map(|end| (name, end))
+        });
+    for (name, end) in app.into_iter().chain(backend) {
+        let Some(end) = end else { continue };
         zip.start_file(format!("logs/{name}"), opts)?;
-        zip.write_all(desk_core::redact::redact(&text, known).as_bytes())?;
+        zip.write_all(desk_core::redact::redact(&whole_lines(&end, TAIL), known).as_bytes())?;
     }
     zip.finish()?;
     Ok(())
 }
 
-/// Waits for the hub, its Postgres and its memory store (in the backend's
-/// folder `paths`) to let go of their ports.
-fn wait_stopped(paths: &Paths, within: Duration) -> Result<()> {
-    let Some(ports) = read_ports(&paths.hub_state())? else {
+/// Waits for `backend`'s hub, its Postgres and its memory store to let go
+/// of their ports.
+fn wait_stopped(backend: &Backend, within: Duration) -> Result<()> {
+    let Some(ports) = backend.ports()? else {
         return Ok(());
     };
     let deadline = Instant::now() + within;
@@ -193,7 +202,7 @@ pub fn remove(paths: &Paths, backend: Option<&Backend>, everything: bool) -> Res
     // Read before the backend's half: natively it shares the app's folder.
     let remote = remote_accounts(paths);
     if let Some(backend) = backend {
-        wait_stopped(&backend.paths, Duration::from_secs(40))?;
+        wait_stopped(backend, Duration::from_secs(40))?;
         remove_backend(backend)?;
     }
     app_secrets(paths)?.forget_app(&remote)?;
@@ -207,6 +216,7 @@ pub fn remove(paths: &Paths, backend: Option<&Backend>, everything: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
 
     #[test]
     fn a_report_has_the_logs_and_none_of_the_secrets() {
@@ -227,7 +237,14 @@ mod tests {
         .unwrap();
         let out = dir.path().join("report.zip");
         let known = vec![token.to_string()];
-        write_report(&paths, Some(&paths), &known, "Desk 0.1.0", &out).unwrap();
+        write_report(
+            &paths,
+            Some(&Backend::native(paths.clone())),
+            &known,
+            "Desk 0.1.0",
+            &out,
+        )
+        .unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
         let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
         assert!(names.contains(&"about.txt".to_string()));
@@ -258,7 +275,7 @@ mod tests {
             .unwrap();
         }
         let out = dir.path().join("report.zip");
-        write_report(&app, Some(&backend), &[], "Desk", &out).unwrap();
+        write_report(&app, Some(&Backend::native(backend)), &[], "Desk", &out).unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
         let read = |zip: &mut zip::ZipArchive<std::fs::File>, name: &str| {
             let mut text = String::new();
@@ -274,13 +291,12 @@ mod tests {
 
     #[test]
     fn a_long_log_is_cut_at_a_line() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("a.log");
-        std::fs::write(&log, "first line\nsecond line\nthird\n").unwrap();
-        assert_eq!(tail(&log, 14).unwrap(), "third\n");
+        let log = b"first line\nsecond line\nthird\n";
+        assert_eq!(whole_lines(&log[log.len() - 15..], 14), "third\n");
+        assert_eq!(whole_lines(log, 1000), String::from_utf8_lossy(log));
         assert_eq!(
-            tail(&log, 1000).unwrap(),
-            "first line\nsecond line\nthird\n"
+            whole_lines(log, log.len() as u64),
+            String::from_utf8_lossy(log)
         );
     }
 
@@ -290,7 +306,8 @@ mod tests {
         let root = dir.path().join("Desk");
         let paths = Paths::at(&root);
         std::fs::create_dir_all(paths.logs()).unwrap();
-        wait_stopped(&paths, Duration::from_millis(10)).unwrap();
+        let backend = Backend::native(paths.clone());
+        wait_stopped(&backend, Duration::from_millis(10)).unwrap();
         let held = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = held.local_addr().unwrap().port();
         desk_core::write_ports(
@@ -303,8 +320,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(wait_stopped(&paths, Duration::from_millis(50)).is_err());
+        assert!(wait_stopped(&backend, Duration::from_millis(50)).is_err());
         drop(held);
-        wait_stopped(&paths, Duration::from_secs(2)).unwrap();
+        wait_stopped(&backend, Duration::from_secs(2)).unwrap();
     }
 }

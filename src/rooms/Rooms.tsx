@@ -1,7 +1,8 @@
-import { useCopyOnSelect } from "../ui/copyOnSelect";
-import { CopiedHint } from "../ui/CopiedHint";
+import { CopyOnSelect } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
+import { BossBanner, BossConversationWork, NoticeRow, foldsAway, noticeRow, turnsTold } from "./BossConversation";
+import { conversing, shownStanding, useBossState } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
@@ -35,13 +36,14 @@ import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
 import { QueuedMessages } from "./QueuedMessages";
+import { Reactions, withReactions } from "./Reactions";
 import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
 import { openDmThread, StartedChip, ThreadChip, threadsWorking, useDmThreads } from "./DmThread";
 import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
-import { threadChannel } from "../chat/thread";
+import { splitKey, threadChannel } from "../chat/thread";
 import { useOverview } from "../overview/store";
 import { useUi, type AgentTab } from "../shell/ui";
 import { draftKey, useDraft } from "../restore/drafts";
@@ -50,7 +52,7 @@ import { useReads } from "../unread/reads";
 import type { Agent, ChatMessage, HubAccount } from "../chat/types";
 import type { MenuEntry } from "../ui/Menu";
 import type { Step } from "../hub/types";
-import { GroupChip } from "../groups/GroupChip";
+import { BossedGroupChip, GroupChip, useGroupName } from "../groups/GroupChip";
 import { agentItem } from "../groups/model";
 import type { OversightLevel } from "../hub/types";
 import { useFocusRequest } from "../shell/focus";
@@ -71,6 +73,10 @@ const saidKey = (m: ChatMessage): string => `${m.role}\u0000${m.content.trim()}`
 
 /** A message's time in ms; 0 when it has none. */
 const ms = (iso: string): number => Date.parse(iso) || 0;
+
+/** Whether `m` is the agent's, said for you: not a boss's working note, nor
+ *  a notice row of its conversation (`conversation`). */
+const forYou = (m: ChatMessage, conversation: boolean): boolean => m.role === "assistant" && !m.note && !noticeRow(m, conversation);
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -119,7 +125,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const activeAgent = inPane ?? shownInRooms;
   const roster = useChat((s) => s.roster);
   const hubs = useChat((s) => s.hubs);
-  const agent = roster.find((a) => agentKey(a) === activeAgent);
+  // A group's boss conversation is had with the agent of the DM beside it.
+  const { agent: base, boss: overGroup } = splitKey(activeAgent ?? "");
+  const agent = roster.find((a) => agentKey(a) === base);
+  const groupName = useGroupName(overGroup?.group ?? "");
   const person = useChat((s) => (agent ? (s.me[agent.hubId]?.name ?? null) : null));
   const convo = useChat((s) => (activeAgent ? s.conversations[activeAgent] : undefined));
   const history = useChat((s) => (activeAgent ? s.histories[activeAgent] : undefined));
@@ -218,15 +227,13 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     [stay.pane],
   );
   const chosen = search.current >= 0 ? (search.matches[search.current]?.id ?? null) : null;
-  // What you select in the conversation is copied, as in Claude Code.
-  const copiedAt = useCopyOnSelect(paneEl);
   useSearchMarks(paneEl, searching ? termsOf(search.q) : [], chosen, `${history?.messages.length}:${convo?.messages.length}:${around?.around}`);
   /** The newest message, leaving a stretch shown around a match. */
   const latest = useCallback(() => {
     if (activeAgent) leaveAround(activeAgent);
     stay.toLatest();
   }, [activeAgent, leaveAround, stay.toLatest]);
-  const tab: Tab = inPane ? "chat" : (activeAgent && tabs[activeAgent]) || "chat";
+  const tab: Tab = inPane || overGroup ? "chat" : (activeAgent && tabs[activeAgent]) || "chat";
   // The conversation is read while it's on screen, wherever this shows:
   // through the newest of the hub's copies of what the agent said, or the
   // newest its hub counts unread, whichever is later.
@@ -238,10 +245,16 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     if (!counted) return mine;
     return mine && !after({ createdAt: counted.at }, mine.at) ? mine : { at: counted.at, message: counted.message_id };
   }, [history?.messages, counted]);
-  useOnScreen(agent ? { kind: "dm", hub: agent.hubId, agent: agent.id } : null, scroller, newest, {
+  // A boss conversation isn't the DM: what it says leaves the DM's reads be.
+  useOnScreen(agent && !overGroup ? { kind: "dm", hub: agent.hubId, agent: agent.id } : null, scroller, newest, {
     enabled: tab === "chat" && !outOfSight,
   });
-  const known = roster.some((a) => agentKey(a) === inPane);
+  // Where a boss's conversation stands, read again as its turns and
+  // messages come and go.
+  const bossState = useBossState(activeAgent, hub, agent?.id, tab === "chat" && !outOfSight, `${isRunning(convo)}:${history?.messages.length}`);
+  const conversation = conversing(bossState);
+  const standing = shownStanding(bossState);
+  const known = !!inPane && roster.some((a) => agentKey(a) === splitKey(inPane).agent);
   useEffect(() => {
     if (inPane && known) watchDm(inPane);
   }, [inPane, known, watchDm]);
@@ -314,7 +327,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const unsaved = dirtyFiles(drafts, activeAgent);
   const go = (next: Tab) => setAgentTab(activeAgent, next);
   const choose = (next: Tab) => (tab === "files" && next !== "files" && unsaved.length > 0 ? setLeaving(next) : go(next));
-  const shownTabs = local ? TABS : TABS.filter((t) => t.id !== "files" && t.id !== "access" && t.id !== "connectors");
+  const shownTabs = overGroup ? [] : local ? TABS : TABS.filter((t) => t.id !== "files" && t.id !== "access" && t.id !== "connectors");
   // What the hub reports stands in until the providers list says more; your
   // own route, where your turns take it, is what they run on.
   const brainSubtitle =
@@ -324,8 +337,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const overseeing = local && manager?.agentId === agent.id && manager.level ? manager.level : null;
   // The overseer's line says its brain too, as every other agent's does.
   const brainShown = local && brain && provider && !fallback ? brainLine(brain, provider) : "";
-  const subtitle =
-    overseeing && tab === "chat"
+  const subtitle = overGroup
+    ? `Boss of ${groupName ?? "a group"} · on ${hub?.label ?? agent.hubId}`
+    : overseeing && tab === "chat"
       ? [overseeingLine(roster, agent, trackedOverview ?? trackedSessions, overseeing), brainShown].filter(Boolean).join(" · ")
       : brainSubtitle;
   const Root = inPane ? "div" : "main";
@@ -357,7 +371,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
       }, all)
     : all;
   const asideSet = new Set(aside ?? []);
-  const shown = aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting;
+  const { messages: shown, on: reactionsOn } = withReactions(
+    aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
+  );
+  const told = turnsTold(shown);
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
@@ -383,8 +400,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             ? "A message with files can’t be edited. Send a new one instead."
             : null;
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
-  const threadable = !around && !!convo.features?.has(FEATURES.dmThreads);
-  const canThread = canStartThreads(convo.features);
+  // A group's boss conversation has no threads: its hub keeps them on the DM.
+  const threadable = !around && !overGroup && !!convo.features?.has(FEATURES.dmThreads);
+  const canThread = !overGroup && canStartThreads(convo.features);
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;
@@ -437,7 +455,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   };
   if (newLine.current === undefined && read && readAtOpen.current !== undefined) {
     const r = readAtOpen.current;
-    newLine.current = r ? (shown.find((m) => m.role === "assistant" && ms(m.at) > ms(r.at))?.id ?? null) : null;
+    const unread = r ? shown.filter((m) => ms(m.at) > ms(r.at)) : [];
+    // A plain notice is for you unless its DM is a boss's conversation: it
+    // waits until that's known.
+    if (bossState !== undefined || !unread.some((m) => m.delivery === "notice" && !m.notice))
+      newLine.current = unread.find((m) => forYou(m, conversation))?.id ?? null;
   }
   // Only while following the newest: held with the end in sight, what
   // arrives next may land out of sight before the pill is measured.
@@ -448,8 +470,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     seenThen.current = new Set(shown.flatMap((m) => [m.id, saidKey(m)]));
   }
   // Only what the agent said counts: not what you sent, nor your queue
-  // going as a message.
-  const arrived = stay.away ? shown.filter((m) => m.role === "assistant" && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
+  // going as a message, nor a boss's working notes and notices.
+  const arrived = stay.away ? shown.filter((m) => forYou(m, conversation) && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
 
   const chat = tab !== "settings" && !((tab === "files" || tab === "access" || tab === "connectors") && local);
   return (
@@ -458,7 +480,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         root.current = el;
       }}
       className={`${inPane ? "room room-in-pane" : "room"} drop-target`}
-      aria-label={`Conversation with ${agent.name}`}
+      aria-label={overGroup ? `${agent.name}, boss of ${groupName ?? "a group"}` : `Conversation with ${agent.name}`}
       {...(chat ? drop.handlers : {})}
       onKeyDown={(e) => {
         if (searching && e.key === "Escape" && !e.defaultPrevented) {
@@ -488,7 +510,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
           <span className="room-title">
             <span className="room-title-name">
               <h1 className="display-lg">{agent.name}</h1>
-              <GroupChip item={agentItem(agent)} />
+              {overGroup ? <BossedGroupChip group={overGroup.group} boss={agent.name} /> : <GroupChip item={agentItem(agent)} />}
               <AgentChip chatKey={activeAgent} convo={convo} />
             </span>
             <span className="faint small">
@@ -497,22 +519,24 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
               {convo.connected ? "" : " · reconnecting…"}
             </span>
           </span>
-          <div className="tabs agent-tabs" role="tablist" aria-label={agent.name}>
-            {shownTabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                id={`agent-tab-${t.id}`}
-                aria-selected={tab === t.id}
-                aria-controls="agent-tab-panel"
-                onClick={() => choose(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          {overseeing && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
+          {shownTabs.length > 0 && (
+            <div className="tabs agent-tabs" role="tablist" aria-label={agent.name}>
+              {shownTabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  id={`agent-tab-${t.id}`}
+                  aria-selected={tab === t.id}
+                  aria-controls="agent-tab-panel"
+                  onClick={() => choose(t.id)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {overseeing && !conversation && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
         </header>
       )}
       {tab === "settings" ? (
@@ -533,15 +557,17 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         </div>
       ) : (
         <>
+          {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
+          {overGroup && conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">
             <div
               ref={scrollerRef}
               className="room-scroll dm-scroll"
-              role={inPane ? undefined : "tabpanel"}
-              id={inPane ? undefined : "agent-tab-panel"}
-              aria-labelledby={inPane ? undefined : "agent-tab-chat"}
+              role={inPane || overGroup ? undefined : "tabpanel"}
+              id={inPane || overGroup ? undefined : "agent-tab-panel"}
+              aria-labelledby={inPane || overGroup ? undefined : "agent-tab-chat"}
               onScroll={(e) => {
                 if (e.currentTarget.scrollTop < 80 && history?.earlier === "idle") earlier();
               }}
@@ -595,7 +621,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                       // A conversation of its own: opened by a click anywhere on it
                       // (not a link, a button or a selection).
                       onClick={
-                        m.startsThread
+                        m.startsThread && !overGroup
                           ? (e) => {
                               const t = e.target;
                               if (t instanceof Element && t.closest("a, button, input, textarea, select, summary, [role='button'], .msg-confirm")) return;
@@ -616,14 +642,17 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         onSubmitForm={submitForm}
                         onRetry={retry}
                         onRemove={discard}
+                        conversation={conversation}
                         orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                         answered={exerciseAnswered(m, i, lastYours)}
+                        folded={foldsAway(m, told)}
                         {...turnOf(shown, m, i)}
                       />
+                      <Reactions emoji={reactionsOn.get(m.id)} />
                       {m.role === "assistant" && (
                         <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
                       )}
-                      {!editing && deleting !== m.id && m.startsThread && (
+                      {!editing && deleting !== m.id && m.startsThread && !overGroup && (
                         <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
                       )}
                       {!editing && deleting !== m.id && !m.startsThread && threadsOf.has(m.id) && (
@@ -693,8 +722,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             )}
           </div>
           {searching && <SearchResults s={search} name={agent.name} onPick={pick} />}
-          {/* How the boss tells you things, beside its chat. */}
-          {overseeing && !searching && !inPane && <UpdatesBeside agent={agent} focus={updatesFocus} />}
+          {/* How a classic boss tells you things, beside its chat: one that
+              runs as one conversation tells you in it. */}
+          {overseeing && !conversation && !searching && !inPane && <UpdatesBeside agent={agent} focus={updatesFocus} />}
           </div>
           {editNote && (
             <p className="composer-note small" role="status">
@@ -768,7 +798,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
           }}
         />
       )}
-      <CopiedHint at={copiedAt} />
+      <CopyOnSelect el={paneEl} />
     </Root>
   );
 }
@@ -803,16 +833,22 @@ export const DmMessage = memo(function DmMessage({
   message,
   sentOn,
   orphan,
+  conversation,
   ...shown
 }: Omit<ComponentProps<typeof Message>, "relayed" | "chips"> & {
   message: ChatMessage;
   sentOn: Parameters<typeof relayedOf>[1];
   /** It answered a message you deleted since. */
   orphan?: boolean;
+  /** The DM is a boss's one conversation: the hub's plain notices in it
+   *  are compact rows, as its conversation's notices always are. */
+  conversation?: boolean;
 }) {
   const relayed = useMemo(() => relayedOf(message, sentOn), [message, sentOn]);
   const chips = useMemo(() => (orphan ? <span className="faint small msg-note msg-orphan">Answered a deleted message</span> : undefined), [orphan]);
-  return <Message message={message} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
+  const said = useMemo(() => (message.told ? { ...message, delivery: undefined } : message), [message]);
+  if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
+  return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });
 
 /** Whether `m`, at `i`, sets an exercise you've answered: one you wrote after
