@@ -59,6 +59,8 @@ struct App {
     /// until Desk is set up inside WSL.
     backend: Option<Backend>,
     helper: Mutex<helper::Status>,
+    /// Why Desk last couldn't find this computer's hub; none once it has.
+    unreached: Mutex<Option<String>>,
     _themes: Mutex<Option<notify::RecommendedWatcher>>,
 }
 
@@ -69,6 +71,16 @@ const NOT_SET_UP: &str =
 impl App {
     fn backend(&self) -> CommandResult<Backend> {
         self.backend.clone().ok_or_else(|| NOT_SET_UP.to_string())
+    }
+
+    /// Logged once for as long as the same reason lasts, any secret taken out.
+    fn reached(&self, outcome: Result<(), &str>) {
+        let why = outcome.err().map(|w| desk_core::redact::redact(w, &[]));
+        let mut kept = self.unreached.lock().expect("unreached");
+        if let Some(why) = why.as_deref().filter(|w| kept.as_deref() != Some(*w)) {
+            tracing::warn!(%why, "Desk couldn't find its helper's hub");
+        }
+        *kept = why;
     }
 }
 
@@ -92,9 +104,12 @@ struct HubConnection {
     url: String,
 }
 
-impl From<desk_core::backend::Connection> for HubConnection {
-    fn from(c: desk_core::backend::Connection) -> Self {
-        Self { url: c.gateway_url }
+impl HubConnection {
+    /// The hub at `address`, as the page is told it.
+    fn at(address: &url::Url) -> Self {
+        Self {
+            url: address.origin().ascii_serialization(),
+        }
     }
 }
 
@@ -107,27 +122,37 @@ fn text<E: std::fmt::Display>(e: E) -> String {
 /// The local hub's address, once it has one and its token. On first launch
 /// `desk-hubd` is still creating them, so this waits for both.
 #[tauri::command]
-async fn hub_connection(app: State<'_, App>) -> CommandResult<HubConnection> {
+async fn hub_connection(
+    app: State<'_, App>,
+    broker: State<'_, broker::Broker>,
+) -> CommandResult<HubConnection> {
+    let reached = reach_local(&app, &broker).await;
+    app.reached(reached.as_ref().map(drop).map_err(String::as_str));
+    reached
+}
+
+async fn reach_local(app: &App, broker: &broker::Broker) -> CommandResult<HubConnection> {
     let backend = app.backend()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let deadline = Instant::now() + Duration::from_secs(120);
-        loop {
-            if let Some(c) = backend.connection().map_err(text)? {
-                return Ok(HubConnection::from(c));
-            }
-            // Say at once when Desk Helper can't start, rather than wait.
-            if let Some(why) = helper::login(&backend).status().blocked() {
-                return Err(why);
-            }
-            // The page shows how far it has got meanwhile, and asks again.
-            if Instant::now() > deadline {
-                return Err("Desk isn’t ready yet.".into());
-            }
-            std::thread::sleep(Duration::from_millis(500));
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Some(address) = broker.address().await? {
+            return Ok(HubConnection::at(&address));
         }
-    })
-    .await
-    .map_err(text)?
+        // Say at once when Desk Helper can't start, rather than wait.
+        let login = backend.clone();
+        let blocked =
+            tauri::async_runtime::spawn_blocking(move || helper::login(&login).status().blocked())
+                .await
+                .map_err(text)?;
+        if let Some(why) = blocked {
+            return Err(why);
+        }
+        // The page shows how far it has got meanwhile, and asks again.
+        if Instant::now() > deadline {
+            return Err("Desk isn’t ready yet.".into());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// What the page needs to know about this computer, read once at start.
@@ -427,11 +452,15 @@ async fn helper_start(app: State<'_, App>) -> CommandResult<helper::Status> {
     Ok(status)
 }
 
-/// What `desk-hubd.log` last said about Desk Helper stopping, if readable.
+/// Why Desk can't find Desk Helper's hub, while it can't; else what
+/// `desk-hubd.log` last said about Desk Helper stopping, if readable.
 #[tauri::command]
 fn helper_last_reason(app: State<'_, App>) -> Option<String> {
-    let paths = app.backend.as_ref().map_or(&app.paths, |b| &b.paths);
-    helper::last_reason_in(&paths.logs().join("desk-hubd.log"))
+    let unreached = app.unreached.lock().expect("unreached").clone();
+    unreached.or_else(|| {
+        let paths = app.backend.as_ref().map_or(&app.paths, |b| &b.paths);
+        helper::last_reason_in(&paths.logs().join("desk-hubd.log"))
+    })
 }
 
 /// How far Desk Helper has got since it last started, from its log; none
@@ -1335,6 +1364,7 @@ pub fn run() {
                 paths,
                 backend,
                 helper: Mutex::new(helper::Status::Starting),
+                unreached: Mutex::default(),
                 _themes: Mutex::new(Some(watcher)),
             });
             // The installed app makes Desk Helper start at login (on Windows
@@ -1758,16 +1788,9 @@ mod tests {
 
     /// What `hub_connection` hands the page, serialized as the IPC sends it.
     #[test]
-    fn hub_connection_never_carries_the_admin_token() {
-        const SENTINEL: &str = "SENTINEL-ADMIN-93ab";
-        let c = desk_core::backend::Connection {
-            gateway_url: "http://127.0.0.1:3".into(),
-            admin_token: SENTINEL.into(),
-            device_token: Some("device".into()),
-            version: None,
-        };
-        let json = serde_json::to_value(HubConnection::from(c)).unwrap();
+    fn hub_connection_is_the_hubs_origin_alone() {
+        let address = url::Url::parse("http://127.0.0.1:3/").unwrap();
+        let json = serde_json::to_value(HubConnection::at(&address)).unwrap();
         assert_eq!(json, serde_json::json!({ "url": "http://127.0.0.1:3" }));
-        assert!(!json.to_string().contains(SENTINEL));
     }
 }

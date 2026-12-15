@@ -74,6 +74,11 @@ pub fn remove_everything(paths: &Paths, secrets: &Secrets) -> Result<()> {
 /// the release tests it on (backend-build.yml's smoke test).
 pub const MIN_GLIBC: (u32, u32) = (2, 34);
 
+/// The longest Desk waits for its backend to answer a question (where its
+/// hub is, whether it answers): long enough for WSL to start its VM, never
+/// so long that a `wsl.exe` that hangs keeps Desk waiting for good.
+pub const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// What Desk needs of a Linux's C library, in the person's words.
 pub fn glibc_needed() -> String {
     format!(
@@ -183,8 +188,9 @@ impl Backend {
         }
     }
 
+    /// The connection, never waiting on the backend past [`ASK_WAIT`].
     pub fn connection(&self) -> Result<Option<Connection>> {
-        self.connection_with(|i| i.command().output())
+        self.connection_with(|i| i.output_within(ASK_WAIT))
     }
 
     /// The connection, with `run` running what a WSL backend is asked
