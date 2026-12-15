@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSettings } from "../settings/store";
 import { useVoiceStore } from "../voice/store";
 import type { FaceEvent } from "./api";
-import { inConversation, RESTING_MOUTH, TalkingHead, told, type Heard } from "./TalkingHead";
+import { RESTING_MOUTH, told, type Heard } from "./Rig";
+import { inConversation, TalkingHead } from "./TalkingHead";
 
 const face = vi.hoisted(() => ({
   shown: [] as boolean[],

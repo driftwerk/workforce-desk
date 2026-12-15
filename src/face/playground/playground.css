@@ -1,0 +1,127 @@
+/* The talking head's playground. Colours come from the theme's tokens. */
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+}
+.playground {
+  display: grid;
+  grid-template-columns: 1fr minmax(320px, 420px);
+  min-height: 100vh;
+}
+.playground-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+}
+.playground-face {
+  width: 100%;
+  aspect-ratio: 200 / 230;
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px var(--shadow-soft);
+  overflow: hidden;
+}
+.playground-note {
+  max-width: 420px;
+  margin: 0;
+  color: var(--blocked);
+  text-align: center;
+}
+.playground-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+}
+.playground-controls h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+}
+.playground-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.playground-panel h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.playground-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.playground button,
+.playground select,
+.playground textarea,
+.playground-file {
+  font: inherit;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+}
+.playground button:not(:disabled),
+.playground-file {
+  cursor: pointer;
+}
+.playground button:disabled {
+  color: var(--faint);
+}
+.playground button.on {
+  color: var(--on-signal);
+  background: var(--signal);
+  border-color: var(--signal);
+}
+.playground textarea {
+  resize: vertical;
+}
+.playground-file input {
+  display: none;
+}
+.playground-slider {
+  display: grid;
+  grid-template-columns: 96px 1fr 64px;
+  align-items: center;
+  gap: 8px;
+}
+.playground-slider output {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+.playground-meter {
+  --level: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--muted) calc(var(--level) * 100%), var(--sunken) 0);
+}
+.playground-meter.speaking {
+  background: linear-gradient(to right, var(--signal) calc(var(--level) * 100%), var(--sunken) 0);
+}
+.playground-hint {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}

@@ -1,12 +1,14 @@
 /* The talking head. Colours come from the theme's tokens. */
 
-.talking-head {
+.face {
   --face-skin: color-mix(in srgb, var(--ansi-yellow) 18%, var(--ansi-bright-white));
   --face-line: var(--ansi-black);
   --face-hair: color-mix(in srgb, var(--ansi-black) 80%, var(--signal));
   --face-mouth: color-mix(in srgb, var(--ansi-red) 45%, var(--ansi-black));
   --face-eye: var(--ansi-bright-white);
   --face-shirt: var(--signal);
+}
+.talking-head {
   position: fixed;
   right: 20px;
   bottom: 104px;
@@ -20,50 +22,50 @@
   overflow: hidden;
   pointer-events: none;
 }
-.talking-head svg {
+.face svg {
   display: block;
   width: 100%;
   height: 100%;
 }
-.talking-head .face-skin {
+.face .face-skin {
   fill: var(--face-skin);
 }
-.talking-head .face-hair {
+.face .face-hair {
   fill: var(--face-hair);
 }
-.talking-head .face-shirt {
+.face .face-shirt {
   fill: var(--face-shirt);
 }
-.talking-head .face-eye {
+.face .face-eye {
   fill: var(--face-eye);
   stroke: var(--face-line);
   stroke-width: 1.5;
 }
-.talking-head .face-pupil {
+.face .face-pupil {
   fill: var(--face-line);
 }
-.talking-head .face-glint {
+.face .face-glint {
   fill: var(--face-eye);
 }
-.talking-head .face-line {
+.face .face-line {
   fill: none;
   stroke: var(--face-line);
   stroke-width: 3.5;
   stroke-linecap: round;
 }
-.talking-head .face-nose {
+.face .face-nose {
   fill: none;
   stroke: var(--face-line);
   stroke-width: 2;
   stroke-linecap: round;
   opacity: 0.55;
 }
-.talking-head .face-mouth {
+.face .face-mouth {
   fill: var(--face-mouth);
   stroke: var(--face-line);
   stroke-width: 2.5;
   stroke-linejoin: round;
 }
-.talking-head .face-teeth {
+.face .face-teeth {
   fill: var(--face-eye);
 }
