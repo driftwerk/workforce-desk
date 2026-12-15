@@ -16,6 +16,8 @@ use std::time::Duration;
 use tauri::utils::config::WindowConfig;
 use tauri::{App, AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+use crate::navigation;
+
 /// The thread Desk's event loop runs on, as startup saw it.
 static MAIN: OnceLock<ThreadId> = OnceLock::new();
 
@@ -24,12 +26,8 @@ const GONE: Duration = Duration::from_secs(5);
 
 type Builder<'a, R> = WebviewWindowBuilder<'a, R, AppHandle<R>>;
 
-fn on_main() -> bool {
-    MAIN.get() == Some(&thread::current().id())
-}
-
 /// Makes the window `config` describes, at startup, after `set` has had
-/// its say, kept to Desk's own pages.
+/// its say. Startup runs on the main thread, so it's recorded here.
 pub fn at_startup<R: Runtime>(
     app: &App<R>,
     config: &WindowConfig,
@@ -37,28 +35,37 @@ pub fn at_startup<R: Runtime>(
 ) -> tauri::Result<WebviewWindow<R>> {
     MAIN.get_or_init(|| thread::current().id());
     let handle = app.handle();
-    set(crate::navigation::guard(
+    set(kept(
         WebviewWindowBuilder::from_config(handle, config)?,
-        crate::navigation::dev_url(handle),
+        handle,
     ))
     .build()
 }
 
-/// Makes window `label` showing Desk's page, after `set` has had its say,
-/// kept to Desk's own pages. Blocks until it's made: never on the main
-/// thread (an async command runs it through `blocking`).
+/// Makes window `label` showing Desk's page, after `set` has had its say.
+/// Blocks until it's made: never on the main thread (an async command runs
+/// it through `blocking`).
 pub fn make<R: Runtime>(
     app: &AppHandle<R>,
     label: &str,
     set: impl for<'a> FnOnce(Builder<'a, R>) -> Builder<'a, R>,
 ) -> tauri::Result<WebviewWindow<R>> {
-    if on_main() {
+    made(app, label, MAIN.get(), set)
+}
+
+fn made<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    main: Option<&ThreadId>,
+    set: impl for<'a> FnOnce(Builder<'a, R>) -> Builder<'a, R>,
+) -> tauri::Result<WebviewWindow<R>> {
+    if main == Some(&thread::current().id()) {
         tracing::error!(label, "a window was asked for on the main thread");
         return Err(std::io::Error::other("a window is never made on the main thread").into());
     }
-    let builder = crate::navigation::guard(
+    let builder = kept(
         WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into())),
-        crate::navigation::dev_url(app),
+        app,
     );
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -67,22 +74,45 @@ pub fn make<R: Runtime>(
     set(builder).build()
 }
 
+/// `builder` kept to Desk's own pages, and opening no windows.
+fn kept<'a, R: Runtime>(builder: Builder<'a, R>, app: &AppHandle<R>) -> Builder<'a, R> {
+    let dev = navigation::dev_url(app);
+    builder
+        .on_navigation(move |url| {
+            let ok = navigation::allowed(url, dev.as_ref());
+            if !ok {
+                tracing::warn!(scheme = url.scheme(), host = ?url.host_str(), "a window was kept from leaving Desk");
+            }
+            ok
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+}
+
 /// Takes `window` away and, off the main thread, waits until it's gone, so
 /// its label is free for the next one.
 pub fn unmake<R: Runtime>(window: &WebviewWindow<R>) {
+    let label = window.label();
+    if MAIN.get() == Some(&thread::current().id()) {
+        if let Err(e) = window.destroy() {
+            tracing::warn!(label, error = %e, "couldn't take a window away");
+        }
+        return;
+    }
     let (tx, rx) = mpsc::channel();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
             let _ = tx.send(());
         }
     });
-    let label = window.label();
-    if window.destroy().is_ok()
-        && !on_main()
-        && window.app_handle().get_webview_window(label).is_some()
-        && rx.recv_timeout(GONE).is_err()
-    {
-        tracing::warn!(label, "a window was slow to go");
+    match window.destroy() {
+        Err(e) => tracing::warn!(label, error = %e, "couldn't take a window away"),
+        Ok(()) => {
+            if window.app_handle().get_webview_window(label).is_some()
+                && rx.recv_timeout(GONE).is_err()
+            {
+                tracing::warn!(label, "a window was slow to go");
+            }
+        }
     }
 }
 
@@ -90,8 +120,7 @@ pub fn unmake<R: Runtime>(window: &WebviewWindow<R>) {
 mod tests {
     use std::path::Path;
 
-    /// Every window is made here: nothing else names the builder (the
-    /// navigation guard only passes one through).
+    /// Every window is made here: nothing else names a builder.
     #[test]
     fn windows_are_made_only_here() {
         fn sources(dir: &Path) -> Vec<std::path::PathBuf> {
@@ -104,12 +133,13 @@ mod tests {
                 .collect()
         }
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let here = src.join("windows.rs");
         let elsewhere: Vec<_> = sources(&src)
             .into_iter()
-            .filter(|p| !p.ends_with("windows.rs") && !p.ends_with("navigation.rs"))
+            .filter(|p| *p != here)
             .filter(|p| {
                 let source = std::fs::read_to_string(p).unwrap();
-                ["WindowBuilder", "WebviewBuilder", "WebviewWindow::builder"]
+                ["WindowBuilder", "WebviewBuilder", "Window::builder"]
                     .iter()
                     .any(|b| source.contains(b))
             })
@@ -127,14 +157,9 @@ mod tests {
     fn a_window_is_never_made_on_the_main_thread() {
         use tauri::Manager;
         let app = tauri::test::mock_app();
-        let handle = app.handle().clone();
-        std::thread::spawn(move || {
-            super::MAIN.set(std::thread::current().id()).unwrap();
-            assert!(super::make(&handle, "refused", |b| b).is_err());
-            assert!(handle.get_webview_window("refused").is_none());
-        })
-        .join()
-        .unwrap();
-        assert!(super::make(app.handle(), "made", |b| b).is_ok());
+        let main = std::thread::current().id();
+        assert!(super::made(app.handle(), "refused", Some(&main), |b| b).is_err());
+        assert!(app.get_webview_window("refused").is_none());
+        assert!(super::made(app.handle(), "made", None, |b| b).is_ok());
     }
 }

@@ -146,6 +146,44 @@ it("settles even when starting the helper never answers", async () => {
   expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
 });
 
+it("settles even when how far it got never answers", async () => {
+  platform.helperProgress.mockReturnValue(new Promise(() => {}));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + START_WAIT_MS + 200);
+  expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
+});
+
+it("says it's stuck at once, even when why never answers", async () => {
+  platform.helperLastReason.mockReturnValue(new Promise(() => {}));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + START_WAIT_MS + 200);
+  expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
+  expect(screen.queryByText("Details")).toBeNull();
+});
+
+it("says it's stuck when the helper keeps starting over", async () => {
+  let looks = 0;
+  platform.helperProgress.mockImplementation(async () => (looks++ % 2 ? "database" : "starting"));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + 2 * START_WAIT_MS + 200);
+  expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
+});
+
+it("keeps how far it got when a look can't tell", async () => {
+  const steps = ["starting", "database", "services", "connecting"] as const;
+  let at = 0;
+  let looks = 0;
+  platform.helperProgress.mockImplementation(async () => (looks++ % 2 ? null : steps[Math.min(at, 3)]));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + 100);
+  for (const _ of [1, 2, 3]) {
+    at += 1;
+    await tick(START_WAIT_MS);
+    expect(screen.queryByText(/stopped and didn’t start again/)).toBeNull();
+    expect(screen.queryByText("Starting Desk’s helper")).toBeNull();
+  }
+});
+
 describe("Desk's helper stops", () => {
   beforeEach(() => useDesk.setState({ connected: true, answered: true }));
 

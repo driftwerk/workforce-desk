@@ -62,16 +62,17 @@ impl SecretField {
             _ => "Sign in to a machine",
         };
         let answer = match open(app, title, tx) {
-            Ok(()) => rx.recv_timeout(WAIT).ok().flatten(),
+            Ok(window) => {
+                let answer = rx.recv_timeout(WAIT).ok().flatten();
+                crate::windows::unmake(&window);
+                answer
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "couldn't open Desk's password field");
                 None
             }
         };
         *self.asking.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if let Some(w) = app.get_webview_window(LABEL) {
-            crate::windows::unmake(&w);
-        }
         answer
     }
 
@@ -103,7 +104,7 @@ fn open<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     title: &str,
     answer: mpsc::Sender<Option<Secret>>,
-) -> tauri::Result<()> {
+) -> tauri::Result<tauri::WebviewWindow<R>> {
     if let Some(w) = app.get_webview_window(LABEL) {
         crate::windows::unmake(&w);
     }
@@ -124,7 +125,7 @@ fn open<R: tauri::Runtime>(
             let _ = answer.send(None);
         }
     });
-    Ok(())
+    Ok(window)
 }
 
 /// Only the field's own window may ask.
