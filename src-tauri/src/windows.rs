@@ -108,9 +108,10 @@ mod tests {
             .into_iter()
             .filter(|p| !p.ends_with("windows.rs") && !p.ends_with("navigation.rs"))
             .filter(|p| {
-                std::fs::read_to_string(p)
-                    .unwrap()
-                    .contains("WebviewWindowBuilder")
+                let source = std::fs::read_to_string(p).unwrap();
+                ["WindowBuilder", "WebviewBuilder", "WebviewWindow::builder"]
+                    .iter()
+                    .any(|b| source.contains(b))
             })
             .collect();
         assert!(
