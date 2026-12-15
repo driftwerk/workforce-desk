@@ -129,15 +129,17 @@ pub(super) fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<
 }
 
 /// What Desk knows of the person's voice, or `null` before they've taught it.
-/// Read under the session's lock, so it never meets a save half done.
+/// Read under the session's lock, so it never meets a save half done; off
+/// the main thread, since a save holds that lock while it works.
 #[tauri::command]
-pub fn voice_voiceprint(enrolling: State<'_, Enrolling>) -> CommandResult<Option<Summary>> {
-    let _session = lock(&enrolling.session);
-    enrolling
-        .store
-        .read()
-        .map(|print| print.map(|p| p.summary()))
-        .map_err(|e| format!("Desk couldn’t read what it knows of your voice: {e:#}"))
+pub async fn voice_voiceprint(app: AppHandle) -> CommandResult<Option<Summary>> {
+    crate::off_main(move || {
+        app.state::<Enrolling>()
+            .read_print()
+            .map(|print| print.map(|p| p.summary()))
+            .map_err(|e| format!("Desk couldn’t read what it knows of your voice: {e:#}"))
+    })
+    .await
 }
 
 /// Fetches and loads the voiceprint model, reporting progress as
@@ -239,17 +241,21 @@ pub async fn voice_enrol_finish(app: AppHandle) -> CommandResult<Summary> {
 }
 
 /// Forgets the person's voice: the voiceprint and the speech kept with it.
+/// Off the main thread, as [`voice_voiceprint`].
 #[tauri::command]
-pub fn voice_voiceprint_forget(app: AppHandle) -> CommandResult<()> {
-    let enrolling = app.state::<Enrolling>();
-    enrolling.cancel();
-    *lock(&enrolling.room) = Default::default();
-    enrolling
-        .store
-        .forget()
-        .map_err(|e| format!("Desk couldn’t forget your voice: {e:#}"))?;
-    super::only::changed(&app);
-    Ok(())
+pub async fn voice_voiceprint_forget(app: AppHandle) -> CommandResult<()> {
+    crate::off_main(move || {
+        let enrolling = app.state::<Enrolling>();
+        enrolling.cancel();
+        *lock(&enrolling.room) = Default::default();
+        enrolling
+            .store
+            .forget()
+            .map_err(|e| format!("Desk couldn’t forget your voice: {e:#}"))?;
+        super::only::changed(&app);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

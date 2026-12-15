@@ -3,11 +3,15 @@
 //! a WSL distro on Windows, where only Desk Helper reads its secrets and
 //! hands them over its output.
 
+use std::path::Path;
+
 use eyre::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::host::{Host, Invocation, Wsl};
-use crate::{LOCAL_HUB_ID, Paths, Secret, SecretStore, Secrets, device_token_account, read_ports};
+use crate::{
+    HubPorts, LOCAL_HUB_ID, Paths, Secret, SecretStore, Secrets, device_token_account, read_ports,
+};
 
 /// How to talk to the local hub. Its `Debug` leaves the tokens out.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +82,25 @@ pub const MIN_GLIBC: (u32, u32) = (2, 34);
 /// hub is, whether it answers): long enough for WSL to start its VM, never
 /// so long that a `wsl.exe` that hangs keeps Desk waiting for good.
 pub const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// More than a hub's `state.toml` ever holds.
+const STATE_MAX: u64 = 64 * 1024;
+
+/// The last `bytes` of the file at `path` on this computer; none when it
+/// isn't there.
+pub fn read_end(path: &Path, bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(bytes)))?;
+    let mut end = Vec::new();
+    file.read_to_end(&mut end)?;
+    Ok(Some(end))
+}
 
 /// What Desk needs of a Linux's C library, in the person's words.
 pub fn glibc_needed() -> String {
@@ -186,6 +209,57 @@ impl Backend {
             paths: Paths::at(host.host_path(&root)),
             host,
         }
+    }
+
+    /// The last `bytes` of the file at `path`, in the backend's folder as
+    /// [`Backend::paths`] names it; none when it isn't there. Elsewhere
+    /// than here it is asked for with `tail`, never waiting past
+    /// [`ASK_WAIT`]: a read through Windows' share of a distro can stall
+    /// for good.
+    pub fn read_end(&self, path: &Path, bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
+        match self.tail(path, bytes)? {
+            None => read_end(path, bytes),
+            Some(tail) => {
+                let out = tail.output_within(ASK_WAIT)?;
+                Ok(out.status.success().then_some(out.stdout))
+            }
+        }
+    }
+
+    /// `tail` of the last `bytes` of `path` where the backend runs; none
+    /// when that is here.
+    fn tail(&self, path: &Path, bytes: u64) -> std::io::Result<Option<Invocation>> {
+        let root = match &self.host {
+            Host::Native => return Ok(None),
+            Host::Wsl(w) => w.root(),
+            Host::Ssh(_) => crate::machine::MACHINE_ROOT.to_string(),
+        };
+        let rest = path.strip_prefix(&self.paths.root).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} isn't in the backend's folder", path.display()),
+            )
+        })?;
+        let there = rest
+            .iter()
+            .fold(root, |at, part| format!("{at}/{}", part.to_string_lossy()));
+        Ok(Some(
+            self.host
+                .invocation("tail", &["-c", &bytes.to_string(), &there]),
+        ))
+    }
+
+    /// The hub's ports, from its `state.toml`, read as
+    /// [`Backend::read_end`] reads.
+    pub fn ports(&self) -> Result<Option<HubPorts>> {
+        let state = self.paths.hub_state();
+        self.read_end(&state, STATE_MAX)
+            .with_context(|| format!("reading {}", state.display()))?
+            .map(|text| {
+                toml::from_str(&String::from_utf8_lossy(&text))
+                    .with_context(|| format!("reading {}", state.display()))
+            })
+            .transpose()
     }
 
     /// The connection, never waiting on the backend past [`ASK_WAIT`].
@@ -365,5 +439,60 @@ mod tests {
             std::path::PathBuf::from(r"\\wsl.localhost\Ubuntu\home\sarah\.local\share\Desk")
         );
         assert_eq!(Backend::native(Paths::at("/x")).paths, Paths::at("/x"));
+    }
+
+    #[test]
+    fn inside_wsl_a_file_is_asked_of_the_distro_never_read_through_its_share() {
+        let backend = Backend::wsl(Wsl {
+            distro: "Ubuntu".into(),
+            user: "sarah".into(),
+            home: "/home/sarah/".into(),
+            automount: "/mnt/".into(),
+        });
+        let log = backend.paths.logs().join("desk-hubd.log");
+        let tail = backend.tail(&log, 65536).unwrap().unwrap();
+        assert_eq!(tail.program, std::path::Path::new("wsl.exe"));
+        assert_eq!(
+            tail.args,
+            [
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/home/sarah/",
+                "--exec",
+                "tail",
+                "-c",
+                "65536",
+                "/home/sarah/.local/share/Desk/logs/desk-hubd.log"
+            ]
+        );
+        let elsewhere = Path::new("/etc/passwd");
+        assert_eq!(
+            backend.tail(elsewhere, 1).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
+    fn here_only_the_end_of_a_file_is_read_and_a_missing_one_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Backend::native(Paths::at(dir.path()));
+        let log = dir.path().join("a.log");
+        assert_eq!(backend.read_end(&log, 4).unwrap(), None);
+        std::fs::write(&log, b"start\xff end").unwrap();
+        assert_eq!(backend.read_end(&log, 4).unwrap().unwrap(), b" end");
+        assert_eq!(
+            backend.read_end(&log, 100).unwrap().unwrap(),
+            b"start\xff end"
+        );
+        assert_eq!(backend.ports().unwrap(), None);
+        let ports = HubPorts {
+            postgres: 1,
+            admin: 2,
+            gateway: 3,
+            memory: 4,
+        };
+        write_ports(&backend.paths.hub_state(), &ports).unwrap();
+        assert_eq!(backend.ports().unwrap(), Some(ports));
     }
 }

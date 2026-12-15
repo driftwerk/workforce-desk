@@ -234,10 +234,12 @@ pub async fn voice_room_finish(app: AppHandle) -> CommandResult<RoomSummary> {
     .map_err(|e| e.to_string())?
 }
 
-/// Whether Only my voice applies now, and if not why.
+/// Whether Only my voice applies now, and if not why. Off the main thread:
+/// it reads the voiceprint, as [`super::voiceprint::voice_voiceprint`], and
+/// the system's microphones.
 #[tauri::command]
-pub fn voice_only_my_voice(enrolling: State<'_, Enrolling>) -> super::only::Status {
-    super::only::current(&enrolling).0
+pub async fn voice_only_my_voice(app: AppHandle) -> CommandResult<super::only::Status> {
+    crate::off_main(move || Ok(super::only::current(&app.state::<Enrolling>()).0)).await
 }
 
 #[cfg(test)]

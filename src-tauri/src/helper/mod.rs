@@ -17,16 +17,15 @@ pub mod moving;
 #[cfg(windows)]
 mod windows;
 
-use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use desk_core::Paths;
-use desk_core::backend::{ASK_WAIT, Backend};
-use desk_core::host::{Host, Invocation, Wsl};
+use desk_core::backend::Backend;
 use eyre::Result;
 use serde::Serialize;
+use tokio::sync::watch;
 
 #[cfg(target_os = "linux")]
 use linux::Helper;
@@ -202,49 +201,28 @@ const HUBD_LOG: &str = "desk-hubd.log";
 /// How much of the end of [`HUBD_LOG`] is read.
 const TAIL_BYTES: u64 = 64 * 1024;
 
-/// The end of [`HUBD_LOG`]: from the backend's own folder on this computer
-/// (the app's, before Windows has a backend); inside WSL, through
-/// `wsl.exe`, never waiting past [`ASK_WAIT`], since a read through
-/// Windows' share of the distro can stall for good.
+/// How long a caller waits for a read of [`HUBD_LOG`] under way before it
+/// takes the last answer: the page asks again every second.
+pub const LOG_WAIT: Duration = Duration::from_secs(2);
+
+/// The end of [`HUBD_LOG`], as [`Backend::read_end`] reads it: the
+/// backend's (the app's own, before Windows has a backend).
 pub fn read_hubd_log(paths: &Paths, backend: Option<&Backend>) -> Option<String> {
-    if let Some(Host::Wsl(w)) = backend.map(|b| &b.host) {
-        let out = hubd_log_tail(w).output_within(ASK_WAIT).ok()?;
-        return out
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned());
+    match backend {
+        Some(b) => b.read_end(&b.paths.logs().join(HUBD_LOG), TAIL_BYTES),
+        None => desk_core::backend::read_end(&paths.logs().join(HUBD_LOG), TAIL_BYTES),
     }
-    local_tail(&backend.map_or(paths, |b| &b.paths).logs().join(HUBD_LOG))
-}
-
-/// `tail` of [`HUBD_LOG`] inside the distro.
-fn hubd_log_tail(w: &Wsl) -> Invocation {
-    Host::Wsl(w.clone()).invocation(
-        "tail",
-        &[
-            "-c",
-            &TAIL_BYTES.to_string(),
-            &format!("{}/logs/{HUBD_LOG}", w.root()),
-        ],
-    )
-}
-
-fn local_tail(path: &Path) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))
-        .ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    .ok()
+    .flatten()
+    .map(|end| String::from_utf8_lossy(&end).into_owned())
 }
 
 /// [`HUBD_LOG`]'s end, read off the calling thread and one read at a time:
-/// while one is under way, and once one outlasts its wait, the last read's
-/// answer stands. A read that never ends holds up no other.
+/// every caller waits for the read under way, starting one when none is,
+/// and takes the last answer once it has waited its while. A read that
+/// never ends holds up no caller past that, and starts no other.
 pub struct HubdLog {
-    last: Arc<Mutex<Option<String>>>,
+    last: watch::Sender<Option<String>>,
     reading: Arc<AtomicBool>,
     wait: Duration,
 }
@@ -261,33 +239,29 @@ impl Drop for Reading {
 impl HubdLog {
     pub fn new(wait: Duration) -> Self {
         Self {
-            last: Arc::default(),
+            last: watch::Sender::new(None),
             reading: Arc::default(),
             wait,
         }
     }
 
-    /// The log's end as `read` gives it, or the last answer while another
-    /// read is under way or this one takes longer than the wait.
+    /// The log's end as `read` gives it, or the last answer when the read
+    /// under way takes longer than the wait.
     pub async fn tail(
         &self,
         read: impl FnOnce() -> Option<String> + Send + 'static,
     ) -> Option<String> {
-        let last = || self.last.lock().expect("hubd log").clone();
-        if self.reading.swap(true, Ordering::AcqRel) {
-            return last();
+        let mut answered = self.last.subscribe();
+        if !self.reading.swap(true, Ordering::AcqRel) {
+            let (last, reading) = (self.last.clone(), Reading(Arc::clone(&self.reading)));
+            tauri::async_runtime::spawn_blocking(move || {
+                let got = read();
+                drop(reading);
+                last.send_replace(got);
+            });
         }
-        let (kept, reading) = (Arc::clone(&self.last), Reading(Arc::clone(&self.reading)));
-        let read = tauri::async_runtime::spawn_blocking(move || {
-            let _reading = reading;
-            let got = read();
-            *kept.lock().expect("hubd log") = got.clone();
-            got
-        });
-        match tokio::time::timeout(self.wait, read).await {
-            Ok(Ok(got)) => got,
-            Ok(Err(_)) | Err(_) => last(),
-        }
+        let _ = tokio::time::timeout(self.wait, answered.changed()).await;
+        answered.borrow().clone()
     }
 }
 
@@ -396,28 +370,6 @@ mod tests {
         assert_eq!(read_hubd_log(&app, None), None);
     }
 
-    #[test]
-    fn inside_wsl_the_log_is_asked_of_the_distro_never_read_through_its_share() {
-        let w = Wsl {
-            distro: "Ubuntu".into(),
-            user: "sarah".into(),
-            home: "/home/sarah".into(),
-            automount: "/mnt/".into(),
-        };
-        let asked = hubd_log_tail(&w);
-        assert_eq!(asked.program, Path::new("wsl.exe"));
-        assert_eq!(
-            asked.args[asked.args.len() - 4..],
-            [
-                "tail",
-                "-c",
-                "65536",
-                "/home/sarah/.local/share/Desk/logs/desk-hubd.log"
-            ]
-        );
-        assert!(!asked.args.iter().any(|a| a.contains("wsl.localhost")));
-    }
-
     #[tokio::test]
     async fn a_read_runs_off_the_calling_thread() {
         let log = HubdLog::new(Duration::from_secs(5));
@@ -426,6 +378,31 @@ mod tests {
             .tail(move || Some((std::thread::current().id() != caller).to_string()))
             .await;
         assert_eq!(elsewhere.as_deref(), Some("true"));
+    }
+
+    #[tokio::test]
+    async fn callers_together_share_one_read_and_its_answer() {
+        let log = HubdLog::new(Duration::from_secs(5));
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let counted = Arc::clone(&reads);
+        let first = log.tail(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            gate.recv().ok().map(|()| "first".to_string())
+        });
+        let counted = Arc::clone(&reads);
+        let second = log.tail(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some("second".into())
+        });
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            go.send(()).unwrap();
+        };
+        let (first, second, ()) = tokio::join!(first, second, release);
+        assert_eq!(first.as_deref(), Some("first"));
+        assert_eq!(second.as_deref(), Some("first"));
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

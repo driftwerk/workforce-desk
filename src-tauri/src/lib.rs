@@ -248,49 +248,73 @@ fn themes_proposal_remove(app: State<'_, App>, id: String) -> CommandResult<()> 
     files::remove_proposal(&app.paths.themes(), &id).map_err(text)
 }
 
+/// `f` off the main thread, which a file manager or a path on a share
+/// can keep waiting.
+async fn off_main<T: Send + 'static>(
+    f: impl FnOnce() -> CommandResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(text)?
+}
+
 /// Opens the themes folder in the system's file manager.
 #[tauri::command]
-fn themes_reveal(handle: tauri::AppHandle, app: State<'_, App>) -> CommandResult<()> {
+async fn themes_reveal(handle: tauri::AppHandle, app: State<'_, App>) -> CommandResult<()> {
     use tauri_plugin_opener::OpenerExt;
     let dir = app.paths.themes();
-    std::fs::create_dir_all(&dir).map_err(text)?;
-    handle
-        .opener()
-        .open_path(dir.to_string_lossy(), None::<&str>)
-        .map_err(text)
+    off_main(move || {
+        std::fs::create_dir_all(&dir).map_err(text)?;
+        handle
+            .opener()
+            .open_path(dir.to_string_lossy(), None::<&str>)
+            .map_err(text)
+    })
+    .await
 }
 
 /// Opens a folder the local hub keeps, such as an agent's documents, in the
 /// system's file manager.
 #[tauri::command]
-fn hub_path_open(
+async fn hub_path_open(
     handle: tauri::AppHandle,
     app: State<'_, App>,
     path: PathBuf,
 ) -> CommandResult<()> {
     use tauri_plugin_opener::OpenerExt;
-    let path = files::within_hub_data(&app.paths, &path).map_err(text)?;
-    handle
-        .opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(text)
+    let paths = app.paths.clone();
+    off_main(move || {
+        let path = files::within_hub_data(&paths, &path).map_err(text)?;
+        handle
+            .opener()
+            .open_path(path.to_string_lossy(), None::<&str>)
+            .map_err(text)
+    })
+    .await
 }
 
 /// Shows a place the local hub keeps in the system's file manager.
 #[tauri::command]
-fn hub_path_reveal(app: State<'_, App>, path: PathBuf) -> CommandResult<()> {
-    let path = files::within_hub_data(&app.paths, &path).map_err(text)?;
-    tauri_plugin_opener::reveal_item_in_dir(path).map_err(text)
+async fn hub_path_reveal(app: State<'_, App>, path: PathBuf) -> CommandResult<()> {
+    let paths = app.paths.clone();
+    off_main(move || {
+        let path = files::within_hub_data(&paths, &path).map_err(text)?;
+        tauri_plugin_opener::reveal_item_in_dir(path).map_err(text)
+    })
+    .await
 }
 
 /// Shows Desk's own log on this computer in the system's file manager.
 #[tauri::command]
-fn machine_reveal_log(app: State<'_, App>) -> CommandResult<()> {
+async fn machine_reveal_log(app: State<'_, App>) -> CommandResult<()> {
     let log = app.paths.logs().join("desk.log");
-    if !log.exists() {
-        return Err("Desk hasn't written its log on this computer yet.".into());
-    }
-    tauri_plugin_opener::reveal_item_in_dir(&log).map_err(text)
+    off_main(move || {
+        if !log.exists() {
+            return Err("Desk hasn't written its log on this computer yet.".into());
+        }
+        tauri_plugin_opener::reveal_item_in_dir(&log).map_err(text)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -405,13 +429,10 @@ async fn login_start(
     .map_err(text)?
 }
 
+/// Off the main thread: typing the code waits on the sign-in's terminal.
 #[tauri::command]
-fn login_code(
-    logins: State<'_, logins::Logins>,
-    plan: logins::Plan,
-    code: String,
-) -> CommandResult<()> {
-    logins.code(plan, &code)
+async fn login_code(app: tauri::AppHandle, plan: logins::Plan, code: String) -> CommandResult<()> {
+    off_main(move || app.state::<logins::Logins>().code(plan, &code)).await
 }
 
 /// Off the main thread: inside WSL, ending a sign-in runs `wsl.exe`.
@@ -559,13 +580,7 @@ async fn report_save(app: State<'_, App>, path: PathBuf, about: String) -> Comma
             os_version(backend.as_ref())
         );
         let known = support::known_secrets(&paths, backend.as_ref());
-        support::write_report(
-            &paths,
-            backend.as_ref().map(|b| &b.paths),
-            &known,
-            &about,
-            &path,
-        )
+        support::write_report(&paths, backend.as_ref(), &known, &about, &path)
     })
     .await
     .map_err(text)?
@@ -586,8 +601,7 @@ fn os_version(backend: Option<&Backend>) -> String {
         Some(host @ Host::Wsl(w)) => {
             let kernel = host
                 .invocation("uname", &["-r"])
-                .command()
-                .output()
+                .output_within(desk_core::backend::ASK_WAIT)
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_default();
             format!("{os}\nWSL: {} (kernel {kernel})", w.distro)
@@ -1377,7 +1391,7 @@ pub fn run() {
                 paths,
                 backend,
                 helper: Mutex::new(helper::Status::Starting),
-                hubd_log: helper::HubdLog::new(desk_core::backend::ASK_WAIT),
+                hubd_log: helper::HubdLog::new(helper::LOG_WAIT),
                 unreached: Mutex::default(),
                 _themes: Mutex::new(Some(watcher)),
             });
