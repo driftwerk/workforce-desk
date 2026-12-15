@@ -22,7 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { brokered, BridgedSocket } from "./broker";
-import { DeskHub, HubError, OLDER_ENGINE } from "./client";
+import { DeskHub, HubError, OLDER_ENGINE, SILENT } from "./client";
 import { useDesk } from "./store";
 import type { Body, DeskSocket, DeskTransport } from "./transport";
 
@@ -573,6 +573,7 @@ describe("the desk over the broker", () => {
     };
     say({ type: "open" });
     expect(useDesk.getState().connected).toBe(false);
+    expect(useDesk.getState().dropped).toBe(SILENT);
     const session = (id: string) => ({ id, engine: "claude", state: "running", name: id });
     text({ type: "snapshot", sessions: [session("s1"), session("s2")], restore: [], rooms: [], terminals: [], layout: { groups: [], ungrouped: {} } });
     expect(useDesk.getState().connected).toBe(true);
@@ -593,9 +594,14 @@ describe("the desk over the broker", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(native.calls.filter((c) => c.cmd === "local_hub_socket_open")).toHaveLength(3);
     // Asked to, it opens again now, without waiting for its next try.
+    const old = native.channels.at(-1)!;
     useDesk.getState().reconnect();
     await vi.advanceTimersByTimeAsync(0);
     expect(native.calls.filter((c) => c.cmd === "local_hub_socket_open")).toHaveLength(4);
+    // What the socket it left still says counts for nothing.
+    const late = JSON.stringify({ type: "snapshot", sessions: [], restore: [], rooms: [] });
+    old.onmessage({ type: "text", data: late, n: late.length });
+    expect(useDesk.getState().connected).toBe(false);
     say({ type: "open" });
     text({ type: "snapshot", sessions: [session("s1")], restore: [], rooms: [] });
     expect(useDesk.getState().connected).toBe(true);

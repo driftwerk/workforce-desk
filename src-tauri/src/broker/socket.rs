@@ -412,8 +412,6 @@ enum Carry {
     Query,
 }
 
-/// How every socket to a hub reads it: up to [`MAX_MESSAGE`] in a message
-/// and in a frame alike.
 fn limits() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
@@ -442,7 +440,6 @@ fn cause(e: &WsError) -> String {
 enum Failed {
     Late,
     Refused(StatusCode),
-    /// Anything else, with its [`cause`].
     Other(String),
     Unsendable,
     /// The proxy this computer goes through wouldn't tunnel to the hub.
@@ -656,9 +653,7 @@ async fn handshake_unix(
     }
 }
 
-/// Says in Desk's log why a socket didn't open, or broke: one to Desk's
-/// helper or a machine's as a warning, a workspace's (whose many
-/// conversations retry on their own) only when debugging.
+/// A workspace's sockets are many and retry on their own: only when debugging.
 fn log_trouble(pool: Pool, path: &str, what: &str, why: &str) {
     match pool {
         Pool::Local | Pool::Machine(_) => tracing::warn!(?pool, path, why, "{what}"),

@@ -301,6 +301,9 @@ const previewQuery = (ask: Pick<HandoffAsk, "engine" | "account" | "place" | "ba
   const q = params.toString();
   return q ? `?${q}` : "";
 };
+/** Why Desk's events aren't live when the socket opened but no snapshot came. */
+export const SILENT = "It answered, but hasn’t sent anything.";
+
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -1138,10 +1141,7 @@ export class DeskHub {
     }
   };
 
-  /** The hub's events, from a snapshot of everything on: `onState` says
-   *  the stream is live once that snapshot has arrived, and when it ends,
-   *  with why if the hub or Desk said (never once stopped). It opens again
-   *  by itself, waiting longer each time it ends before a snapshot arrives. */
+  /** Live once its first snapshot has arrived; `why` it isn't, when known. */
   events(onEvent: (e: DeskEvent) => void, onState: (live: boolean, why?: string) => void): () => void {
     let ws: DeskSocket | null = null;
     let closed = false;
@@ -1150,7 +1150,9 @@ export class DeskHub {
     const open = () => {
       let live = false;
       ws = this.t.socket("/api/desk/events");
+      ws.onopen = () => !closed && onState(false, SILENT);
       ws.onmessage = (m) => {
+        if (closed) return;
         const e = JSON.parse(m.data as string) as DeskEvent;
         onEvent(e);
         if (live || e.type !== "snapshot") return;

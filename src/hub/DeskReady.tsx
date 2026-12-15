@@ -209,7 +209,6 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       });
     // Desk's own restarts, capped: past the cap it says so and stops.
     const autoStart = () => (mayAutoStart(Date.now()) ? start() : stuckNow());
-    // Got as far as connecting: the helper runs, the connection is what fails.
     const stuckNow = () =>
       reached.current === "connecting"
         ? setStuck({ reason: null, connecting: true })
@@ -221,8 +220,7 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       // A new start: how far the last one got no longer counts.
       reached.current = null;
       setStage(null);
-      // The wait counts from where it stands now, not from the start's
-      // answer, which may never come.
+      // Not from the start's answer, which may never come.
       void helperProgress()
         .catch(() => null)
         .then((at) => {
