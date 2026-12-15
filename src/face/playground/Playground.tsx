@@ -3,11 +3,11 @@ import type { FaceEvent } from "../api";
 import { moodOf, type Mood } from "../mood";
 import type { Senses } from "../motion";
 import { NOTHING_HEARD, Rig, sensing, told, type Around } from "../Rig";
-import { FACES, type Shown } from "./faces";
+import type { Shown } from "../model";
+import { ModelFace } from "../ModelFace";
+import { openVrm } from "../vrm";
+import { FACES } from "./faces";
 import { gate, loudness, QUIET } from "./hearing";
-import { openLive2d } from "./live2d";
-import { ModelFace } from "./ModelFace";
-import { openVrm } from "./vrm";
 import { heardAt, lipsFor, louder, said, speakers, type Speaker } from "./voice";
 
 const SAMPLES: { label: string; text: string }[] = [
@@ -81,13 +81,20 @@ export function Playground() {
     };
   });
 
+  const [model, setModel] = useState<{ terms: string } | { failed: string } | null>(null);
+
   const open = useMemo((): ((box: HTMLElement) => Promise<Shown>) | null => {
-    if (faceId === "own") return ownVrm && ((box) => openVrm(box, ownVrm.url));
     const face = FACES.find((f) => f.id === faceId);
-    if (face?.kind === "vrm") return (box) => openVrm(box, face.url);
-    if (face?.kind === "live2d") return (box) => openLive2d(box, face.url, face.lift);
-    return null;
+    const bytes =
+      faceId === "own" && ownVrm
+        ? () => fetch(ownVrm.url).then((r) => r.arrayBuffer())
+        : face?.kind === "vrm"
+          ? () => fetch(face.url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`Couldn't fetch the model: ${r.status}`))))
+          : null;
+    return bytes && (async (box) => openVrm(box, await bytes()));
   }, [faceId, ownVrm]);
+
+  useEffect(() => setModel(null), [open]);
 
   const chooseVrm = (file: File | undefined) => {
     if (!file) return;
@@ -205,8 +212,20 @@ export function Playground() {
     <main className="playground">
       <div className="playground-stage">
         <div style={{ width: size }}>
-          {open ? <ModelFace key={faceId} open={open} senses={senses} /> : <Rig className="playground-face" senses={senses} />}
+          {open ? (
+            <ModelFace
+              className="playground-face"
+              open={open}
+              senses={senses}
+              opened={(face) => setModel({ terms: face.terms })}
+              failed={(why) => setModel({ failed: why })}
+            />
+          ) : (
+            <Rig className="playground-face" senses={senses} />
+          )}
         </div>
+        {open && !model && <p className="playground-hint">Fetching the model…</p>}
+        {model && ("failed" in model ? <p className="playground-note">{model.failed}</p> : <p className="playground-terms">{model.terms}</p>)}
         {busy ? <p className="playground-hint">Getting it ready to say…</p> : note && <p className="playground-note">{note}</p>}
       </div>
       <div className="playground-controls">

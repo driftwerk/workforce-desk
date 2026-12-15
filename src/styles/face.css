@@ -22,7 +22,8 @@
   overflow: hidden;
   pointer-events: none;
 }
-.face svg {
+.face svg,
+.face canvas {
   display: block;
   width: 100%;
   height: 100%;

@@ -16,6 +16,7 @@ vi.mock("./api", () => ({
     face.shown.push(on);
     return Promise.resolve();
   },
+  faceModel: () => Promise.reject(new Error("unreadable")),
   onFace: (f: (e: FaceEvent) => void) => {
     face.listener = f;
     return Promise.resolve(() => {
@@ -43,7 +44,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
   vi.stubGlobal("cancelAnimationFrame", () => undefined);
   face.shown = [];
-  useSettings.setState({ loaded: true, talkingHead: true });
+  useSettings.setState({ loaded: true, talkingHead: true, talkingHeadModel: null });
   useVoiceStore.setState({ status: { state: "live", agent: "Atlas" }, thinking: false, reply: null });
 });
 
@@ -102,5 +103,14 @@ describe("the talking head", () => {
     nextFrames(10);
     expect(mouth()).not.toBe(open);
     expect(container.querySelector(".face-teeth")!.getAttribute("opacity")).toBe("0");
+  });
+
+  it("wears Desk's drawing when the chosen model can't be read", async () => {
+    act(() => useSettings.setState({ talkingHeadModel: "/Models/gone.vrm" }));
+    const { container } = render(<TalkingHead />);
+    expect(container.querySelector(".face-model")).not.toBeNull();
+    await act(async () => vi.runAllTimersAsync());
+    expect(container.querySelector(".face-model")).toBeNull();
+    expect(container.querySelector(".face-mouth")).not.toBeNull();
   });
 });

@@ -169,6 +169,10 @@ pub struct Settings {
     /// turned on.
     #[serde(default)]
     pub talking_head: bool,
+    /// The talking head's model (a `.vrm` file); Desk's own drawing when
+    /// none is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talking_head_model: Option<String>,
     /// Older Desks' hold-to-talk and Ask anyone keys, read once into
     /// `shortcuts` and never written again.
     #[serde(default, skip_serializing)]
@@ -258,6 +262,7 @@ impl Default for Settings {
             emoticons: true,
             image_sites: Vec::new(),
             talking_head: false,
+            talking_head_model: None,
             push_to_talk_shortcut: None,
             ask_shortcut: None,
             setup: Setup::default(),
@@ -839,9 +844,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
-        assert!(!load_settings(&paths).unwrap().talking_head);
+        let older = load_settings(&paths).unwrap();
+        assert!(!older.talking_head);
+        assert_eq!(older.talking_head_model, None);
         let chosen = Settings {
             talking_head: true,
+            talking_head_model: Some("/models/atlas.vrm".into()),
             ..Settings::default()
         };
         save_settings(&paths, &chosen).unwrap();

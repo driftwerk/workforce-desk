@@ -15,4 +15,7 @@ export type FaceEvent =
 /** Whether the face is on screen: voice tells it nothing otherwise. */
 export const showFace = (on: boolean): Promise<void> => invoke("voice_face", { on });
 
+/** The talking head's chosen model, as its `.vrm` file's bytes. */
+export const faceModel = (): Promise<ArrayBuffer> => invoke("voice_face_model");
+
 export const onFace = (f: (event: FaceEvent) => void) => listen<FaceEvent>("voice-face", (e) => f(e.payload));

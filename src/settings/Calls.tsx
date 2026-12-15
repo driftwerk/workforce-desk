@@ -4,6 +4,7 @@ import { shortcutLabel } from "../shortcuts/keys";
 import { VOICE_ENGINES, voiceEngine } from "../voice/engines";
 import { SwitchRow } from "../ui/SwitchRow";
 import { AudioSettings } from "./Audio";
+import { FaceModel } from "./FaceModel";
 import { OnlyMyVoice } from "./OnlyMyVoice";
 import { useSettings } from "./store";
 
@@ -47,6 +48,7 @@ export function Calls() {
         on={talkingHead}
         onChange={(on) => set({ talkingHead: on })}
       />
+      {talkingHead && <FaceModel />}
       <AudioSettings />
       <OnlyMyVoice />
       {hasTuple && (

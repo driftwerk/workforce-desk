@@ -167,6 +167,20 @@ fn settings_load(app: State<'_, App>) -> CommandResult<files::Settings> {
     files::load_settings(&app.paths).map_err(text)
 }
 
+/// The talking head's chosen model (a `.vrm`), as its bytes.
+#[tauri::command]
+async fn voice_face_model(app: State<'_, App>) -> CommandResult<tauri::ipc::Response> {
+    let path = files::load_settings(&app.paths)
+        .map_err(text)?
+        .talking_head_model
+        .ok_or("No model is chosen for the talking head.")?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(&path))
+        .await
+        .map_err(text)?
+        .map_err(|e| format!("The talking head's model can't be read: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 fn settings_save(
     app: State<'_, App>,
@@ -1537,6 +1551,7 @@ pub fn run() {
             voice::voice_speak,
             voice::voice_stop_speaking,
             voice::voice_face,
+            voice_face_model,
             voice::voice_tool_result,
             voice::voice_try,
             voice::voice_kokoro_voices,

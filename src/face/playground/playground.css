@@ -31,22 +31,6 @@ body {
   box-shadow: 0 12px 32px var(--shadow-soft);
   overflow: hidden;
 }
-.playground-model {
-  position: relative;
-}
-.playground-model canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.playground-loading {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  color: var(--muted);
-}
 .playground-terms {
   max-width: 520px;
   margin: 0;
