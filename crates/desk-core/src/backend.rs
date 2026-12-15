@@ -217,22 +217,38 @@ impl Backend {
     /// [`ASK_WAIT`]: a read through Windows' share of a distro can stall
     /// for good.
     pub fn read_end(&self, path: &Path, bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
+        self.read_end_with(path, bytes, |i| i.output_within(ASK_WAIT))
+    }
+
+    /// [`Backend::read_end`], with `run` running the `tail` (`wsl.exe`, or
+    /// a stand-in).
+    pub fn read_end_with(
+        &self,
+        path: &Path,
+        bytes: u64,
+        run: impl FnOnce(&Invocation) -> std::io::Result<std::process::Output>,
+    ) -> std::io::Result<Option<Vec<u8>>> {
         match self.tail(path, bytes)? {
             None => read_end(path, bytes),
             Some(tail) => {
-                let out = tail.output_within(ASK_WAIT)?;
+                let out = run(&tail)?;
                 Ok(out.status.success().then_some(out.stdout))
             }
         }
     }
 
-    /// `tail` of the last `bytes` of `path` where the backend runs; none
-    /// when that is here.
+    /// `tail` of the last `bytes` of `path` inside WSL; none when the
+    /// backend is here.
     fn tail(&self, path: &Path, bytes: u64) -> std::io::Result<Option<Invocation>> {
         let root = match &self.host {
             Host::Native => return Ok(None),
             Host::Wsl(w) => w.root(),
-            Host::Ssh(_) => crate::machine::MACHINE_ROOT.to_string(),
+            Host::Ssh(m) => {
+                return Err(std::io::Error::other(format!(
+                    "{}'s files are read through its link",
+                    m.name
+                )));
+            }
         };
         let rest = path.strip_prefix(&self.paths.root).map_err(|_| {
             std::io::Error::new(
@@ -471,6 +487,41 @@ mod tests {
             backend.tail(elsewhere, 1).unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inside_wsl_a_missing_file_is_none_and_a_tail_that_never_answers_an_error() {
+        use std::os::unix::process::ExitStatusExt;
+        let backend = Backend::wsl(Wsl {
+            distro: "Ubuntu".into(),
+            user: "sarah".into(),
+            home: "/home/sarah".into(),
+            automount: "/mnt/".into(),
+        });
+        let log = backend.paths.logs().join("hub.log");
+        let said = |code: i32, stdout: &[u8]| {
+            let stdout = stdout.to_vec();
+            move |_: &Invocation| {
+                Ok(std::process::Output {
+                    status: std::process::ExitStatus::from_raw(code << 8),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        };
+        assert_eq!(
+            backend.read_end_with(&log, 4, said(0, b"end\n")).unwrap(),
+            Some(b"end\n".to_vec())
+        );
+        assert_eq!(backend.read_end_with(&log, 4, said(1, b"")).unwrap(), None);
+        let timed_out = backend.read_end_with(&log, 4, |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "no answer",
+            ))
+        });
+        assert_eq!(timed_out.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
 
     #[test]

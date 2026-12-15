@@ -133,7 +133,7 @@ pub(super) fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<
 /// the main thread, since a save holds that lock while it works.
 #[tauri::command]
 pub async fn voice_voiceprint(app: AppHandle) -> CommandResult<Option<Summary>> {
-    crate::off_main(move || {
+    crate::blocking(move || {
         app.state::<Enrolling>()
             .read_print()
             .map(|print| print.map(|p| p.summary()))
@@ -204,10 +204,16 @@ pub fn voice_enrol_stop(enrolling: State<'_, Enrolling>) {
     enrolling.stop();
 }
 
-/// Stops the step being recorded and drops the steps taken.
+/// Stops the step being recorded at once, and drops the steps taken off
+/// the main thread, as [`voice_voiceprint`].
 #[tauri::command]
-pub fn voice_enrol_cancel(enrolling: State<'_, Enrolling>) {
-    enrolling.cancel();
+pub async fn voice_enrol_cancel(app: AppHandle) -> CommandResult<()> {
+    app.state::<Enrolling>().stop();
+    crate::blocking(move || {
+        *lock(&app.state::<Enrolling>().session) = None;
+        Ok(())
+    })
+    .await
 }
 
 /// Makes the voiceprint from the steps taken and keeps it, in place of any
@@ -244,7 +250,7 @@ pub async fn voice_enrol_finish(app: AppHandle) -> CommandResult<Summary> {
 /// Off the main thread, as [`voice_voiceprint`].
 #[tauri::command]
 pub async fn voice_voiceprint_forget(app: AppHandle) -> CommandResult<()> {
-    crate::off_main(move || {
+    crate::blocking(move || {
         let enrolling = app.state::<Enrolling>();
         enrolling.cancel();
         *lock(&enrolling.room) = Default::default();

@@ -245,7 +245,7 @@ pub async fn dropped_files(
     paths: Vec<String>,
 ) -> CommandResult<Vec<DroppedFile>> {
     let checked = drops.check(webview.label(), &paths)?;
-    crate::off_main(move || {
+    crate::blocking(move || {
         checked
             .into_iter()
             .map(|path| {

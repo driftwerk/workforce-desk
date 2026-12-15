@@ -112,11 +112,12 @@ fn remove_here(_: &Backend) -> Result<()> {
     eyre::bail!("Desk Helper is missing from this install of Desk")
 }
 
-/// A log's `end`, read no further back than `max`: from the start of a
-/// line when it was cut there.
+/// The last `max` bytes of a log's `end` (read a byte further back, to
+/// tell whether it goes on), from the start of a line when it does.
 fn whole_lines(end: &[u8], max: u64) -> String {
-    let text = String::from_utf8_lossy(end);
-    match (end.len() as u64 >= max, text.find('\n')) {
+    let kept = &end[end.len().saturating_sub(max as usize)..];
+    let text = String::from_utf8_lossy(kept);
+    match (end.len() > kept.len(), text.find('\n')) {
         (true, Some(i)) => text[i + 1..].to_string(),
         _ => text.into_owned(),
     }
@@ -141,7 +142,7 @@ pub fn write_report(
     zip.write_all(desk_core::redact::redact(about, known).as_bytes())?;
     let app = APP_LOGS
         .iter()
-        .map(|name| Ok((*name, read_end(&paths.logs().join(name), TAIL)?)))
+        .map(|name| Ok((*name, read_end(&paths.logs().join(name), TAIL + 1)?)))
         .collect::<std::io::Result<Vec<_>>>()?;
     // A backend that stops answering is asked for none of the rest.
     let backend = backend
@@ -149,7 +150,7 @@ pub fn write_report(
         .flat_map(|b| {
             BACKEND_LOGS
                 .iter()
-                .map(move |name| (*name, b.read_end(&b.paths.logs().join(name), TAIL)))
+                .map(move |name| (*name, b.read_end(&b.paths.logs().join(name), TAIL + 1)))
         })
         .map_while(|(name, end)| {
             end.inspect_err(|e| tracing::warn!(log = name, error = %e, "a report stops reading the backend's logs"))
@@ -291,8 +292,12 @@ mod tests {
     #[test]
     fn a_long_log_is_cut_at_a_line() {
         let log = b"first line\nsecond line\nthird\n";
-        assert_eq!(whole_lines(&log[log.len() - 14..], 14), "third\n");
-        assert_eq!(whole_lines(log, 1000), "first line\nsecond line\nthird\n");
+        assert_eq!(whole_lines(&log[log.len() - 15..], 14), "third\n");
+        assert_eq!(whole_lines(log, 1000), String::from_utf8_lossy(log));
+        assert_eq!(
+            whole_lines(log, log.len() as u64),
+            String::from_utf8_lossy(log)
+        );
     }
 
     #[test]

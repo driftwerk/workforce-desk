@@ -239,7 +239,7 @@ pub async fn voice_room_finish(app: AppHandle) -> CommandResult<RoomSummary> {
 /// the system's microphones.
 #[tauri::command]
 pub async fn voice_only_my_voice(app: AppHandle) -> CommandResult<super::only::Status> {
-    crate::off_main(move || Ok(super::only::current(&app.state::<Enrolling>()).0)).await
+    crate::blocking(move || Ok(super::only::current(&app.state::<Enrolling>()).0)).await
 }
 
 #[cfg(test)]
