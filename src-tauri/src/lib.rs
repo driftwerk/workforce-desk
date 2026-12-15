@@ -59,8 +59,7 @@ struct App {
     /// until Desk is set up inside WSL.
     backend: Option<Backend>,
     helper: Mutex<helper::Status>,
-    /// Why the page last couldn't reach this computer's hub; none once it
-    /// has.
+    /// Why Desk last couldn't find this computer's hub; none once it has.
     unreached: Mutex<Option<String>>,
     _themes: Mutex<Option<notify::RecommendedWatcher>>,
 }
@@ -74,14 +73,12 @@ impl App {
         self.backend.clone().ok_or_else(|| NOT_SET_UP.to_string())
     }
 
-    /// Keeps whether the page reached this computer's hub, and why not (any
-    /// secret in it taken out): said in the log once for as long as the same
-    /// reason lasts.
+    /// Logged once for as long as the same reason lasts, any secret taken out.
     fn reached(&self, outcome: Result<(), &str>) {
         let why = outcome.err().map(|w| desk_core::redact::redact(w, &[]));
         let mut kept = self.unreached.lock().expect("unreached");
         if let Some(why) = why.as_deref().filter(|w| kept.as_deref() != Some(*w)) {
-            tracing::warn!(%why, "the page couldn't reach Desk's helper");
+            tracing::warn!(%why, "Desk couldn't find its helper's hub");
         }
         *kept = why;
     }
@@ -123,10 +120,7 @@ fn text<E: std::fmt::Display>(e: E) -> String {
 }
 
 /// The local hub's address, once it has one and its token. On first launch
-/// `desk-hubd` is still creating them, so this waits for both. Where it is
-/// is kept while it answers ([`broker::Broker::address`]), and no question
-/// to the backend is waited on for good; why it couldn't be reached is
-/// logged, and kept for the page ([`helper_last_reason`]).
+/// `desk-hubd` is still creating them, so this waits for both.
 #[tauri::command]
 async fn hub_connection(
     app: State<'_, App>,
@@ -458,7 +452,7 @@ async fn helper_start(app: State<'_, App>) -> CommandResult<helper::Status> {
     Ok(status)
 }
 
-/// Why the page couldn't reach Desk Helper's hub, while it can't; else what
+/// Why Desk can't find Desk Helper's hub, while it can't; else what
 /// `desk-hubd.log` last said about Desk Helper stopping, if readable.
 #[tauri::command]
 fn helper_last_reason(app: State<'_, App>) -> Option<String> {
