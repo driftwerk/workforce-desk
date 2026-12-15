@@ -128,7 +128,8 @@ it("says the connection fails, and opens it again, when the helper got all the w
   render(<Wired />);
   await tick(FIRST_WAIT_MS + START_WAIT_MS + 200);
   expect(screen.getByText("Desk can’t connect to its helper")).toBeTruthy();
-  expect(platform.helperLastReason).not.toHaveBeenCalled();
+  // No socket ever closed with a reason: the helper's own last one is said.
+  expect(screen.getByText("Postgres failed: port 5433 is busy")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await tick(10);
   expect(reconnect).toHaveBeenCalledTimes(1);

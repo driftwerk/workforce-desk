@@ -209,12 +209,12 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       });
     // Desk's own restarts, capped: past the cap it says so and stops.
     const autoStart = () => (mayAutoStart(Date.now()) ? start() : stuckNow());
-    const stuckNow = () =>
-      reached.current === "connecting"
-        ? setStuck({ reason: null, connecting: true })
-        : void helperLastReason()
-            .catch(() => null)
-            .then((reason) => live && setStuck({ reason, connecting: false }));
+    const stuckNow = () => {
+      const connecting = reached.current === "connecting";
+      void helperLastReason()
+        .catch(() => null)
+        .then((reason) => live && setStuck({ reason, connecting }));
+    };
     const start = () => {
       setStuck(null);
       // A new start: how far the last one got no longer counts.
@@ -300,7 +300,7 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       : status && blocks(status)
         ? { kind: "blocked", status }
         : stuck?.connecting
-          ? { kind: "cant-connect", reason: dropped }
+          ? { kind: "cant-connect", reason: dropped ?? stuck.reason }
           : stuck
             ? { kind: "stuck", reason: stuck.reason }
             : { kind: "getting-ready", stage, first: !answered };
