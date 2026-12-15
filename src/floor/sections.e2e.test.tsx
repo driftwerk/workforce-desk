@@ -23,7 +23,6 @@ import { Floor } from "./Floor";
 import { useFolded } from "./FloorSection";
 import { SETTLE_MS, useFloor, watchFloor } from "./store";
 import { NOW, agent, approval, at, fakeFetch, fakeHub, hub, need, session, view, work, type FakeHub } from "./testing";
-import { DESK_EVENTS } from "../hub/client";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
@@ -151,7 +150,7 @@ class Transport implements DeskTransport {
   };
   socket = (path: string): DeskSocket => {
     const s = new Socket();
-    if (path === DESK_EVENTS) this.events = s;
+    if (path === "/api/desk/events") this.events = s;
     return s;
   };
 }

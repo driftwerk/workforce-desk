@@ -907,7 +907,7 @@
   {
     "kind": "socket",
     "method": "GET",
-    "path": "/api/desk/events?parts=1"
+    "path": "/api/desk/events"
   },
   {
     "kind": "socket",

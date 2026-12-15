@@ -26,7 +26,6 @@ import { Memory } from "../settings/Memory";
 import { useSettings } from "../settings/store";
 import { EMPTY_LAYOUT } from "../groups/model";
 import { indexOf, note, notes, remembered, sessionOf, settingsOf } from "./testing";
-import { DESK_EVENTS } from "../hub/client";
 
 vi.mock("@xterm/xterm", () => ({ Terminal: class {} }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
@@ -181,7 +180,7 @@ class FakeHub implements DeskTransport {
 
   socket = (path: string): DeskSocket => {
     const s = new Socket();
-    if (path === DESK_EVENTS) this.events = s;
+    if (path === "/api/desk/events") this.events = s;
     return s;
   };
 }

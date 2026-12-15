@@ -509,7 +509,7 @@ impl Broker {
             self.reread().await;
         }
         let local = self.local().await?;
-        let mut url = at(&local.base, &allowed.path, allowed.query.as_deref())?;
+        let mut url = at(&local.base, &allowed.path, None)?;
         url.set_scheme("ws")
             .map_err(|_| "Desk's helper has no socket address.".to_string())?;
         let (source, kept) = (Arc::clone(&self.source), Arc::clone(&self.local));
@@ -1007,42 +1007,6 @@ mod tests {
         );
         // Read again only when its address failed: once for each failure.
         assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 3);
-    }
-
-    /// The event stream asks the hub for its snapshot in parts.
-    // The handshake callback's error type is tungstenite's own.
-    #[allow(clippy::result_large_err)]
-    #[tokio::test]
-    async fn a_sockets_allowed_query_reaches_the_hub() {
-        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let broker = broker_at(
-            &format!("http://{}", listener.local_addr().unwrap()),
-            vec![],
-        );
-        let (seen, mut asked) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let heard =
-                tokio_tungstenite::accept_hdr_async(stream, |req: &Request, res: Response| {
-                    let _ = seen.send(req.uri().to_string());
-                    Ok(res)
-                });
-            if let Ok(mut ws) = heard.await {
-                use futures_util::StreamExt;
-                while ws.next().await.is_some() {}
-            }
-        });
-        let none: socket::Events = Arc::new(|_| {});
-        broker
-            .open_socket("main", "/api/desk/events?parts=1", none)
-            .await
-            .unwrap();
-        let uri = tokio::time::timeout(Duration::from_secs(10), asked.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(uri, "/api/desk/events?parts=1");
     }
 
     /// A socket to the hub's old address fails; the next one the page opens

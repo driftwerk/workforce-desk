@@ -301,33 +301,6 @@ const previewQuery = (ask: Pick<HandoffAsk, "engine" | "account" | "place" | "ba
   const q = params.toString();
   return q ? `?${q}` : "";
 };
-/** Desk's event stream on a hub, its snapshot asked for in parts, none
- *  past the hub's limit (an older hub sends it whole). */
-export const DESK_EVENTS = "/api/desk/events?parts=1";
-
-type Snapshot = Extract<DeskEvent, { type: "snapshot" }>;
-
-/** Some of a snapshot's lists, ahead of the `snapshot` that closes it. */
-interface SnapshotPart {
-  type: "snapshotPart";
-  sessions: Session[];
-  restore: Session[];
-  rooms: Room[];
-  terminals: TerminalInfo[];
-}
-
-/** `snapshot` with the lists of the parts that came before it ahead of its own. */
-export const joined = (parts: readonly SnapshotPart[], snapshot: Snapshot): Snapshot =>
-  parts.length === 0
-    ? snapshot
-    : {
-        ...snapshot,
-        sessions: [...parts.flatMap((p) => p.sessions), ...snapshot.sessions],
-        restore: [...parts.flatMap((p) => p.restore), ...snapshot.restore],
-        rooms: [...parts.flatMap((p) => p.rooms), ...snapshot.rooms],
-        terminals: [...parts.flatMap((p) => p.terminals), ...(snapshot.terminals ?? [])],
-      };
-
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -1175,19 +1148,12 @@ export class DeskHub {
     let retry = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const open = () => {
-      let parts: SnapshotPart[] = [];
       let live = false;
-      ws = this.t.socket(DESK_EVENTS);
+      ws = this.t.socket("/api/desk/events");
       ws.onmessage = (m) => {
-        const e = JSON.parse(m.data as string) as DeskEvent | SnapshotPart;
-        if (e.type === "snapshotPart") {
-          parts.push(e);
-          return;
-        }
-        if (e.type !== "snapshot") return onEvent(e);
-        onEvent(joined(parts, e));
-        parts = [];
-        if (live) return;
+        const e = JSON.parse(m.data as string) as DeskEvent;
+        onEvent(e);
+        if (live || e.type !== "snapshot") return;
         live = true;
         retry = 0;
         onState(true);

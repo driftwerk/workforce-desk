@@ -559,13 +559,13 @@ describe("a bridged socket", () => {
 describe("the desk over the broker", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("connects once the hub's snapshot is in, joins one sent in parts, and reconnects when the hub goes away", async () => {
+  it("connects once the hub's snapshot is in, and reconnects when the hub goes away", async () => {
     vi.useFakeTimers();
     let opened = 0;
     native.answer = (cmd) => (cmd === "local_hub_socket_open" ? ++opened : undefined);
     const stop = useDesk.getState().connect(brokered);
     await vi.advanceTimersByTimeAsync(0);
-    expect(native.calls[0]).toMatchObject({ cmd: "local_hub_socket_open", args: { path: "/api/desk/events?parts=1" } });
+    expect(native.calls[0]).toMatchObject({ cmd: "local_hub_socket_open", args: { path: "/api/desk/events" } });
     const say = (m: unknown) => native.channels.at(-1)!.onmessage(m);
     const text = (e: object) => {
       const data = JSON.stringify(e);
@@ -574,10 +574,7 @@ describe("the desk over the broker", () => {
     say({ type: "open" });
     expect(useDesk.getState().connected).toBe(false);
     const session = (id: string) => ({ id, engine: "claude", state: "running", name: id });
-    text({ type: "snapshotPart", sessions: [session("s1")], restore: [], rooms: [], terminals: [] });
-    expect(useDesk.getState().loaded).toBe(false);
-    text({ type: "snapshotPart", sessions: [session("s2")], restore: [], rooms: [], terminals: [] });
-    text({ type: "snapshot", sessions: [], restore: [], rooms: [], terminals: [], layout: { groups: [], ungrouped: {} } });
+    text({ type: "snapshot", sessions: [session("s1"), session("s2")], restore: [], rooms: [], terminals: [], layout: { groups: [], ungrouped: {} } });
     expect(useDesk.getState().connected).toBe(true);
     expect(useDesk.getState().loaded).toBe(true);
     expect(Object.keys(useDesk.getState().sessions).sort()).toEqual(["s1", "s2"]);

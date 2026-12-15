@@ -20,7 +20,6 @@ import { DeskActions } from "../overview/DeskActions";
 import { useOverview } from "../overview/store";
 import { FakeViewport, PLAN, PlanHub, ticket, webFor } from "./planTesting";
 import { usePlans } from "./planStore";
-import { DESK_EVENTS } from "../hub/client";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
@@ -71,7 +70,7 @@ class FakeHub implements DeskTransport {
 
   socket = (path: string): DeskSocket => {
     const s = new Socket();
-    if (path === DESK_EVENTS) this.events = s;
+    if (path === "/api/desk/events") this.events = s;
     return s;
   };
 

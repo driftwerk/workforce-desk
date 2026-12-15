@@ -447,8 +447,7 @@ pub fn relay_machine(method: &str, target: &str) -> Result<Allowed, Refused> {
 
 /// The sockets the page keeps open to the local hub.
 const SOCKETS: &[Route] = &[
-    // `parts=1`: its snapshot in parts, none past the hub's limit.
-    with_query("GET", "/api/desk/events", &["parts"]),
+    route("GET", "/api/desk/events"),
     route("GET", "/api/desk/sessions/{}/pty"),
     route("GET", "/api/desk/terminals/{}/pty"),
 ];
@@ -1112,10 +1111,6 @@ mod tests {
     #[test]
     fn sockets_are_their_own_list() {
         assert!(socket("/api/desk/events").is_ok());
-        assert_eq!(
-            socket("/api/desk/events?parts=1").unwrap().query.as_deref(),
-            Some("parts=1")
-        );
         assert!(socket("/api/desk/sessions/s1/pty").is_ok());
         assert!(socket("/api/desk/terminals/t%201/pty").is_ok());
         for bad in [

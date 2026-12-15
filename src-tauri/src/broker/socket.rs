@@ -50,9 +50,8 @@ const HANDSHAKE: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(10)
 };
-/// The largest message, and so frame, Desk takes from a hub. A hub sends
-/// its event stream's snapshot in parts far smaller than this when asked;
-/// an older one sends it whole, as one frame, which a long history makes
+/// The largest message, and so frame, Desk takes from a hub: its event
+/// stream's snapshot comes whole, as one frame, which many sessions make
 /// large.
 pub const MAX_MESSAGE: usize = 64 << 20;
 /// The most a socket gives the page that it hasn't acknowledged.
