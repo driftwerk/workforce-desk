@@ -281,7 +281,7 @@ export class Turns {
     const agent = mic ? (chat.roster.find((a) => agentKey(a) === mic.agent) ?? null) : resolveAgent(u.agent, chat.roster, this.current, chat.activeAgent);
     const written = !!mic && !u.callId && replyOf(mic.agent) === "written";
     const reply = u.callId ? toModel(u.callId) : written ? inWriting : aloud(agent, !!mic);
-    useVoiceStore.setState({ transcript: u.text, heardBy: agent?.name ?? null, error: null, notice: null });
+    useVoiceStore.setState({ transcript: u.text, heardBy: agent?.name ?? null, reply: null, error: null, notice: null });
     if (!agent) {
       reply.answer(missingAgent(u.agent, wakeNames(chat.roster, () => [])));
       return;

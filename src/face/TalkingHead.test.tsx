@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSettings } from "../settings/store";
 import { useVoiceStore } from "../voice/store";
 import type { FaceEvent } from "./api";
-import { mouthPath } from "./draw";
-import { inConversation, TalkingHead, told, type Heard } from "./TalkingHead";
+import { inConversation, RESTING_MOUTH, TalkingHead, told, type Heard } from "./TalkingHead";
 
 const face = vi.hoisted(() => ({
   shown: [] as boolean[],
@@ -93,7 +92,7 @@ describe("the talking head", () => {
     const mouth = () => container.querySelector(".face-mouth")!.getAttribute("d");
     nextFrames(3);
     const rest = mouth();
-    expect(rest).toBe(mouthPath(0, 0, 0.12));
+    expect(rest).toBe(RESTING_MOUTH);
     act(() => face.listener!({ kind: "speak", at: Date.now(), step: 20, mouths: Array.from({ length: 50 }, () => [0.9, 0.2, 0] as const) }));
     nextFrames(5);
     expect(mouth()).not.toBe(rest);

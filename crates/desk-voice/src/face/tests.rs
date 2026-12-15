@@ -200,6 +200,29 @@ fn the_persons_loudness_is_told_only_while_they_speak_and_no_more_than_every_60_
 }
 
 #[test]
+fn the_person_is_told_to_start_or_stop_speaking_only_when_they_do() {
+    let (mut worker, told) = worker(true);
+    worker.handle(Signal::Hearing(false));
+    worker.handle(Signal::Hearing(true));
+    worker.handle(Signal::Hearing(true));
+    worker.handle(Signal::Hearing(false));
+    assert_eq!(
+        *told.lock().unwrap(),
+        [
+            FaceEvent::Hearing { speaking: true },
+            FaceEvent::Hearing { speaking: false },
+        ]
+    );
+}
+
+#[test]
+fn an_engine_letting_its_audio_go_leaves_the_face_hearing_nobody() {
+    let (_face, rx, _speaker, out) = tapped(true);
+    drop(out);
+    assert!(matches!(rx.try_recv(), Ok(Signal::Hearing(false))));
+}
+
+#[test]
 fn nothing_is_told_while_no_face_is_shown() {
     let (mut worker, told) = worker(false);
     worker.handle(queued(0, speech(0.1, 24_000), 24_000, Instant::now()));

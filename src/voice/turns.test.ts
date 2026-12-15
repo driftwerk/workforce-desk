@@ -89,6 +89,15 @@ describe("spoken turns", () => {
     expect(useVoiceStore.getState()).toMatchObject({ waiting: {}, speakingFor: key, thinking: false });
   });
 
+  it("keeps the agent's reply for the face until something more is said", () => {
+    useVoiceStore.setState({ reply: "Earlier news." });
+    const turns = fresh();
+    turns.heard({ agent: "Atlas", text: "what failed overnight?", callId: "fc-1" });
+    expect(useVoiceStore.getState().reply).toBeNull();
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests failed.") } }));
+    expect(useVoiceStore.getState().reply).toBe("Two tests failed.");
+  });
+
   it("tells the model when it named someone who isn't there", () => {
     fresh().heard({ agent: "Scout", text: "run it", callId: "fc-2" });
     expect(calls("voice_tool_result")).toEqual([

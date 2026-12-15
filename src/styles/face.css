@@ -9,7 +9,7 @@
   --face-shirt: var(--signal);
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: 104px;
   z-index: 15;
   width: 184px;
   aspect-ratio: 200 / 230;

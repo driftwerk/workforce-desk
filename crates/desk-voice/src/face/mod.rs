@@ -193,12 +193,13 @@ impl Worker {
                     self.tell(&FaceEvent::Hush);
                 }
             }
-            Signal::Hearing(speaking) => {
+            Signal::Hearing(speaking) if speaking != self.hearing => {
                 self.hearing = speaking;
                 self.loudest = 0.0;
                 self.told = None;
                 self.tell(&FaceEvent::Hearing { speaking });
             }
+            Signal::Hearing(_) => {}
             Signal::Level(level, at) => {
                 if !self.hearing {
                     return;
@@ -354,6 +355,13 @@ impl AudioOut for Tapped {
 
     fn lag(&self) -> Duration {
         self.out.lag()
+    }
+}
+
+/// An engine that stops hears nobody any more, whatever its last word was.
+impl Drop for Tapped {
+    fn drop(&mut self) {
+        self.face.hearing(false);
     }
 }
 

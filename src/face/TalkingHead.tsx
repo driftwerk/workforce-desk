@@ -4,7 +4,7 @@ import { useSettings } from "../settings/store";
 import type { VoiceStatus } from "../voice/api";
 import { useVoiceStore } from "../voice/store";
 import { onFace, showFace, type FaceEvent } from "./api";
-import { draw, EYES, mouthPath, type Drawn, type Part } from "./draw";
+import { draw, EYES, type Drawn, type Part } from "./draw";
 import { moodNow, moodOf, type Mood } from "./mood";
 import { still, step, type Senses } from "./motion";
 import { mouthAt, sounding, withRun, type Run } from "./speech";
@@ -12,7 +12,7 @@ import "../styles/face.css";
 
 /** How far ahead of the speech heard the mouth is read: what it takes the
  *  mouth to move there. */
-export const LEAD_MS = 30;
+const LEAD_MS = 30;
 
 /** Whether a spoken conversation is going on: a cloud session open, speech
  *  being heard, said or answered, or a DM holding the microphone. */
@@ -44,6 +44,9 @@ export const told = (h: Heard, e: FaceEvent, now: number): Heard => {
       return { ...h, level: e.level };
   }
 };
+
+/** The mouth at rest, as the face is drawn before it first moves. */
+export const RESTING_MOUTH = draw(still(0).pose).mouth;
 
 type Parts = Partial<Record<Part | "mouth" | "clip" | "teeth", SVGElement>>;
 
@@ -95,13 +98,12 @@ function Head() {
     };
   }, []);
 
-  const rest = mouthPath(0, 0, 0.12);
   return (
     <div className="talking-head" aria-hidden="true">
       <svg viewBox="0 0 200 230">
         <defs>
           <clipPath id={clip}>
-            <path ref={at("clip")} d={rest} />
+            <path ref={at("clip")} d={RESTING_MOUTH} />
           </clipPath>
         </defs>
         <g ref={at("body")}>
@@ -129,7 +131,7 @@ function Head() {
             <path ref={at("browLeft")} className="face-line" d="M62 90 Q74 83 86 88" />
             <path ref={at("browRight")} className="face-line" d="M114 88 Q126 83 138 90" />
             <path className="face-nose" d="M100 116 Q95 130 102 132" />
-            <path ref={at("mouth")} className="face-mouth" d={rest} />
+            <path ref={at("mouth")} className="face-mouth" d={RESTING_MOUTH} />
             <rect ref={at("teeth")} className="face-teeth" x="74" y="140" width="52" height="11" clipPath={`url(#${clip})`} opacity="0" />
           </g>
         </g>
