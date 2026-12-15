@@ -32,9 +32,12 @@ pub(super) fn keep(from: &Path, to: &Path) -> Result<(), String> {
         &mut file.take(MOST_BYTES + 1),
         &mut File::create(&part).map_err(unkept)?,
     )
-    .and_then(|copied| match copied > MOST_BYTES {
-        true => Err(std::io::Error::other("it grew past the most a face can be")),
-        false => std::fs::rename(&part, to),
+    .and_then(|copied| {
+        if copied > MOST_BYTES {
+            Err(std::io::Error::other("it grew past the most a face can be"))
+        } else {
+            std::fs::rename(&part, to)
+        }
     })
     .map_err(|e| {
         let _ = std::fs::remove_file(&part);

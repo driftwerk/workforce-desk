@@ -1177,7 +1177,7 @@ impl Listener {
 
     /// The ears were reset while someone spoke: no segment will say they
     /// stopped, so it's said here.
-    fn heard_out(&self, out: &mut dyn FnMut(Heard)) {
+    fn stopped_speaking(&self, out: &mut dyn FnMut(Heard)) {
         if self.talking {
             out(Heard::Speaking(false));
         }
@@ -1206,7 +1206,7 @@ impl Listener {
         };
         self.conversation.speech_ended(now);
         self.ears.reset();
-        self.heard_out(out);
+        self.stopped_speaking(out);
         if held.len() < SPEECH_RATE as usize / 4 {
             out(Heard::Nothing);
             return;
@@ -1249,7 +1249,7 @@ impl Listener {
         let (held, hearing) = self.capture.take()?;
         self.conversation.speech_ended(now);
         self.ears.reset();
-        self.heard_out(out);
+        self.stopped_speaking(out);
         let text = (keep && held.len() >= SPEECH_RATE as usize / 4).then(|| {
             let text = match (hearing.learning(), self.cloud.clone()) {
                 (Some(language), Some(cloud)) => cloud
