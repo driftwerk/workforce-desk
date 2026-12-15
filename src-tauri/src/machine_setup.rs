@@ -16,7 +16,7 @@ use desk_machine::hostkey::{
 use desk_machine::setup::Person;
 use tauri::{Emitter, Manager};
 
-use crate::CommandResult;
+use crate::{CommandResult, blocking};
 
 /// What the fleet asks of the app.
 pub struct AppHost {
@@ -220,15 +220,6 @@ impl<R: tauri::Runtime> TrustConfirm for crate::pair_gate::NativeConfirm<R> {
             "Continue",
         )
     }
-}
-
-/// Runs `f` on a blocking thread.
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> CommandResult<T> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -459,10 +450,11 @@ pub async fn machine_remote_log(
 
 /// The `Host` entries in the person's SSH config, read as text.
 #[tauri::command]
-pub fn machine_ssh_hosts(
+pub async fn machine_ssh_hosts(
     fleet: tauri::State<'_, Arc<Fleet>>,
-) -> Vec<desk_machine::suggest::HostEntry> {
-    fleet.ssh_hosts()
+) -> CommandResult<Vec<desk_machine::suggest::HostEntry>> {
+    let fleet = Arc::clone(&fleet);
+    blocking(move || Ok(fleet.ssh_hosts())).await
 }
 
 /// Changes machine `id`'s name, how it is reached, or both: a new address

@@ -122,7 +122,10 @@ pub async fn ensure(
     token: &str,
 ) -> Result<()> {
     match probe(socket, token).await {
-        Ok(Probe::Welcome) => return Ok(()),
+        Ok(Probe::Welcome) => {
+            tracing::info!(socket = %socket.display(), "PTY holder already running; keeping it");
+            return Ok(());
+        }
         Ok(Probe::Denied(why)) => {
             tracing::warn!(reason = %why, "the PTY holder turns the hub away; replacing it");
             let socket = socket.to_path_buf();

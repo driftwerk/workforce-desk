@@ -59,6 +59,7 @@ struct App {
     /// until Desk is set up inside WSL.
     backend: Option<Backend>,
     helper: Mutex<helper::Status>,
+    hubd_log: helper::HubdLog,
     /// Why Desk last couldn't find this computer's hub; none once it has.
     unreached: Mutex<Option<String>>,
     _themes: Mutex<Option<notify::RecommendedWatcher>>,
@@ -81,6 +82,15 @@ impl App {
             tracing::warn!(%why, "Desk couldn't find its helper's hub");
         }
         *kept = why;
+    }
+
+    /// The end of Desk Helper's log, never read on the calling thread: on
+    /// Windows the backend's folder is inside WSL.
+    async fn hubd_log(&self) -> Option<String> {
+        let (paths, backend) = (self.paths.clone(), self.backend.clone());
+        self.hubd_log
+            .tail(move || helper::read_hubd_log(&paths, backend.as_ref()))
+            .await
     }
 }
 
@@ -187,100 +197,154 @@ async fn host_info(app: State<'_, App>) -> CommandResult<HostInfo> {
     .map_err(text)?
 }
 
-#[tauri::command]
-fn settings_load(app: State<'_, App>) -> CommandResult<files::Settings> {
-    files::load_settings(&app.paths).map_err(text)
+/// Held while Desk writes its own files (settings, themes), one at a time
+/// as the main thread once kept them: a write reads what it replaces, and
+/// goes through a temporary file of the same name.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// `write` holding [`WRITING`], off the main thread.
+async fn written<T: Send + 'static>(
+    write: impl FnOnce() -> CommandResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    blocking(move || {
+        let _one = WRITING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        write()
+    })
+    .await
 }
 
 #[tauri::command]
-fn settings_save(
+async fn settings_load(app: State<'_, App>) -> CommandResult<files::Settings> {
+    let paths = app.paths.clone();
+    blocking(move || files::load_settings(&paths).map_err(text)).await
+}
+
+#[tauri::command]
+async fn settings_save(
     app: State<'_, App>,
     app_handle: tauri::AppHandle,
     settings: files::Settings,
 ) -> CommandResult<()> {
-    let written = files::save_settings(&app.paths, &settings).map_err(text)?;
-    // Running audio follows at once (what was written: an older window's
-    // audio isn't): a new device or echo cancelling rebuilds it, the rest
-    // applies as it is.
-    let before = desk_voice::audio::prefs::get();
-    desk_voice::audio::prefs::set(written.audio.clone());
-    if before.only_my_voice != written.audio.only_my_voice || before.input != written.audio.input {
-        voice::only::changed(&app_handle);
-    }
-    Ok(())
+    let paths = app.paths.clone();
+    written(move || {
+        let written = files::save_settings(&paths, &settings).map_err(text)?;
+        // Running audio follows at once (what was written: an older window's
+        // audio isn't): a new device or echo cancelling rebuilds it, the rest
+        // applies as it is.
+        let before = desk_voice::audio::prefs::get();
+        desk_voice::audio::prefs::set(written.audio.clone());
+        if before.only_my_voice != written.audio.only_my_voice
+            || before.input != written.audio.input
+        {
+            voice::only::changed(&app_handle);
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
-fn themes_list(app: State<'_, App>) -> CommandResult<Vec<files::ThemeFile>> {
-    files::list_themes(&app.paths.themes()).map_err(text)
+async fn themes_list(app: State<'_, App>) -> CommandResult<Vec<files::ThemeFile>> {
+    let themes = app.paths.themes();
+    blocking(move || files::list_themes(&themes).map_err(text)).await
 }
 
 #[tauri::command]
-fn themes_write(app: State<'_, App>, id: String, source: String) -> CommandResult<()> {
-    files::write_theme(&app.paths.themes(), &id, &source).map_err(text)
+async fn themes_write(app: State<'_, App>, id: String, source: String) -> CommandResult<()> {
+    let themes = app.paths.themes();
+    written(move || files::write_theme(&themes, &id, &source).map_err(text)).await
 }
 
 /// The theme proposals agents made, which the person hasn't kept.
 #[tauri::command]
-fn themes_proposals(app: State<'_, App>) -> CommandResult<Vec<files::ThemeFile>> {
-    files::list_proposals(&app.paths.themes()).map_err(text)
+async fn themes_proposals(app: State<'_, App>) -> CommandResult<Vec<files::ThemeFile>> {
+    let themes = app.paths.themes();
+    blocking(move || files::list_proposals(&themes).map_err(text)).await
 }
 
 /// Saves an agent's theme proposal: a proposal's file in the themes folder,
 /// never a theme, nor one of Desk's own.
 #[tauri::command]
-fn themes_propose(app: State<'_, App>, id: String, source: String) -> CommandResult<()> {
-    files::write_proposal(&app.paths.themes(), &id, &source).map_err(text)
+async fn themes_propose(app: State<'_, App>, id: String, source: String) -> CommandResult<()> {
+    let themes = app.paths.themes();
+    written(move || files::write_proposal(&themes, &id, &source).map_err(text)).await
 }
 
 #[tauri::command]
-fn themes_proposal_remove(app: State<'_, App>, id: String) -> CommandResult<()> {
-    files::remove_proposal(&app.paths.themes(), &id).map_err(text)
+async fn themes_proposal_remove(app: State<'_, App>, id: String) -> CommandResult<()> {
+    let themes = app.paths.themes();
+    written(move || files::remove_proposal(&themes, &id).map_err(text)).await
+}
+
+/// `f` off the main thread: no command waits there on a file, a lock or
+/// another program, which would freeze every window.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> CommandResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(text)?
 }
 
 /// Opens the themes folder in the system's file manager.
 #[tauri::command]
-fn themes_reveal(handle: tauri::AppHandle, app: State<'_, App>) -> CommandResult<()> {
+async fn themes_reveal(handle: tauri::AppHandle, app: State<'_, App>) -> CommandResult<()> {
     use tauri_plugin_opener::OpenerExt;
     let dir = app.paths.themes();
-    std::fs::create_dir_all(&dir).map_err(text)?;
-    handle
-        .opener()
-        .open_path(dir.to_string_lossy(), None::<&str>)
-        .map_err(text)
+    blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(text)?;
+        handle
+            .opener()
+            .open_path(dir.to_string_lossy(), None::<&str>)
+            .map_err(text)
+    })
+    .await
 }
 
 /// Opens a folder the local hub keeps, such as an agent's documents, in the
 /// system's file manager.
 #[tauri::command]
-fn hub_path_open(
+async fn hub_path_open(
     handle: tauri::AppHandle,
     app: State<'_, App>,
     path: PathBuf,
 ) -> CommandResult<()> {
     use tauri_plugin_opener::OpenerExt;
-    let path = files::within_hub_data(&app.paths, &path).map_err(text)?;
-    handle
-        .opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(text)
+    let paths = app.paths.clone();
+    blocking(move || {
+        let path = files::within_hub_data(&paths, &path).map_err(text)?;
+        handle
+            .opener()
+            .open_path(path.to_string_lossy(), None::<&str>)
+            .map_err(text)
+    })
+    .await
 }
 
 /// Shows a place the local hub keeps in the system's file manager.
 #[tauri::command]
-fn hub_path_reveal(app: State<'_, App>, path: PathBuf) -> CommandResult<()> {
-    let path = files::within_hub_data(&app.paths, &path).map_err(text)?;
-    tauri_plugin_opener::reveal_item_in_dir(path).map_err(text)
+async fn hub_path_reveal(app: State<'_, App>, path: PathBuf) -> CommandResult<()> {
+    let paths = app.paths.clone();
+    blocking(move || {
+        let path = files::within_hub_data(&paths, &path).map_err(text)?;
+        tauri_plugin_opener::reveal_item_in_dir(path).map_err(text)
+    })
+    .await
 }
 
 /// Shows Desk's own log on this computer in the system's file manager.
 #[tauri::command]
-fn machine_reveal_log(app: State<'_, App>) -> CommandResult<()> {
+async fn machine_reveal_log(app: State<'_, App>) -> CommandResult<()> {
     let log = app.paths.logs().join("desk.log");
-    if !log.exists() {
-        return Err("Desk hasn't written its log on this computer yet.".into());
-    }
-    tauri_plugin_opener::reveal_item_in_dir(&log).map_err(text)
+    blocking(move || {
+        if !log.exists() {
+            return Err("Desk hasn't written its log on this computer yet.".into());
+        }
+        tauri_plugin_opener::reveal_item_in_dir(&log).map_err(text)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -342,7 +406,7 @@ async fn hubs_remove(
 
 /// Names a paired workspace as it names itself (`/api/me`'s `workspace`).
 #[tauri::command]
-fn hubs_rename(
+async fn hubs_rename(
     app: State<'_, App>,
     io: State<'_, hub_io::HubIo>,
     id: String,
@@ -351,7 +415,8 @@ fn hubs_rename(
     if hubs::machine_of(&id).is_some() || id == desk_core::LOCAL_HUB_ID {
         return Err("Only a workspace is renamed here.".into());
     }
-    hubs::rename(&app.paths, &id, &label).map_err(text)?;
+    let paths = app.paths.clone();
+    blocking(move || hubs::rename(&paths, &id, &label).map_err(text)).await?;
     io.forget();
     Ok(())
 }
@@ -395,13 +460,10 @@ async fn login_start(
     .map_err(text)?
 }
 
+/// Off the main thread: typing the code waits on the sign-in's terminal.
 #[tauri::command]
-fn login_code(
-    logins: State<'_, logins::Logins>,
-    plan: logins::Plan,
-    code: String,
-) -> CommandResult<()> {
-    logins.code(plan, &code)
+async fn login_code(app: tauri::AppHandle, plan: logins::Plan, code: String) -> CommandResult<()> {
+    blocking(move || app.state::<logins::Logins>().code(plan, &code)).await
 }
 
 /// Off the main thread: inside WSL, ending a sign-in runs `wsl.exe`.
@@ -455,20 +517,23 @@ async fn helper_start(app: State<'_, App>) -> CommandResult<helper::Status> {
 /// Why Desk can't find Desk Helper's hub, while it can't; else what
 /// `desk-hubd.log` last said about Desk Helper stopping, if readable.
 #[tauri::command]
-fn helper_last_reason(app: State<'_, App>) -> Option<String> {
+async fn helper_last_reason(app: State<'_, App>) -> CommandResult<Option<String>> {
     let unreached = app.unreached.lock().expect("unreached").clone();
-    unreached.or_else(|| {
-        let paths = app.backend.as_ref().map_or(&app.paths, |b| &b.paths);
-        helper::last_reason_in(&paths.logs().join("desk-hubd.log"))
+    Ok(match unreached {
+        Some(why) => Some(why),
+        None => app
+            .hubd_log()
+            .await
+            .as_deref()
+            .and_then(helper::shown_reason),
     })
 }
 
 /// How far Desk Helper has got since it last started, from its log; none
 /// when it hasn't logged a start.
 #[tauri::command]
-fn helper_progress(app: State<'_, App>) -> Option<helper::Stage> {
-    let paths = app.backend.as_ref().map_or(&app.paths, |b| &b.paths);
-    helper::stage_in(&paths.logs().join("desk-hubd.log"))
+async fn helper_progress(app: State<'_, App>) -> CommandResult<Option<helper::Stage>> {
+    Ok(app.hubd_log().await.as_deref().and_then(helper::stage))
 }
 
 /// Copies Desk into the Applications folder, then quits and opens the copy
@@ -546,13 +611,7 @@ async fn report_save(app: State<'_, App>, path: PathBuf, about: String) -> Comma
             os_version(backend.as_ref())
         );
         let known = support::known_secrets(&paths, backend.as_ref());
-        support::write_report(
-            &paths,
-            backend.as_ref().map(|b| &b.paths),
-            &known,
-            &about,
-            &path,
-        )
+        support::write_report(&paths, backend.as_ref(), &known, &about, &path)
     })
     .await
     .map_err(text)?
@@ -573,8 +632,7 @@ fn os_version(backend: Option<&Backend>) -> String {
         Some(host @ Host::Wsl(w)) => {
             let kernel = host
                 .invocation("uname", &["-r"])
-                .command()
-                .output()
+                .output_within(desk_core::backend::ASK_WAIT)
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_default();
             format!("{os}\nWSL: {} (kernel {kernel})", w.distro)
@@ -637,8 +695,9 @@ fn desk_state_adopt(
 }
 
 #[tauri::command]
-fn desk_state_flush(store: State<'_, Arc<state::StateStore>>) -> CommandResult<()> {
-    store.flush().map_err(text)
+async fn desk_state_flush(store: State<'_, Arc<state::StateStore>>) -> CommandResult<()> {
+    let store = Arc::clone(&store);
+    blocking(move || store.flush().map_err(text)).await
 }
 
 /// The page has put back what was open and painted its theme: the window
@@ -923,13 +982,16 @@ fn sessions_kept(app: &App) -> bool {
 
 /// How this install of Desk gets a new version.
 #[tauri::command]
-fn updating(handle: tauri::AppHandle, app: State<'_, App>) -> CommandResult<updates::Updating> {
-    let endpoint = updater_endpoint(&handle);
-    Ok(updates::updating(
-        how_here(&app),
-        endpoint.as_deref(),
-        sessions_kept(&app),
-    ))
+async fn updating(handle: tauri::AppHandle) -> CommandResult<updates::Updating> {
+    blocking(move || {
+        let app = handle.state::<App>();
+        Ok(updates::updating(
+            how_here(&app),
+            updater_endpoint(&handle).as_deref(),
+            sessions_kept(&app),
+        ))
+    })
+    .await
 }
 
 /// The update found by the last check, and its download once made. The
@@ -953,10 +1015,14 @@ fn channel_here(app: &App) -> updates::Channel {
 /// check follows it; what an earlier one found is checked against it again
 /// before it downloads or installs.
 #[tauri::command]
-fn update_channel_set(app: State<'_, App>, channel: String) -> CommandResult<()> {
-    files::save_update_channel(&app.paths, &channel).map_err(text)?;
-    tracing::info!(%channel, "update channel set");
-    Ok(())
+async fn update_channel_set(app: State<'_, App>, channel: String) -> CommandResult<()> {
+    let paths = app.paths.clone();
+    written(move || {
+        files::save_update_channel(&paths, &channel).map_err(text)?;
+        tracing::info!(%channel, "update channel set");
+        Ok(())
+    })
+    .await
 }
 
 /// Looks in `feed` for a version newer than this Desk's and of the feed's
@@ -1123,13 +1189,15 @@ fn refuse_update(how: updates::How) -> String {
 }
 
 #[tauri::command]
-fn resume_later(app: State<'_, App>, ids: Vec<String>) -> CommandResult<()> {
-    updates::resume_later(&app.paths, &ids).map_err(text)
+async fn resume_later(app: State<'_, App>, ids: Vec<String>) -> CommandResult<()> {
+    let paths = app.paths.clone();
+    blocking(move || updates::resume_later(&paths, &ids).map_err(text)).await
 }
 
 #[tauri::command]
-fn resume_take(app: State<'_, App>) -> CommandResult<Vec<String>> {
-    updates::resume_take(&app.paths).map_err(text)
+async fn resume_take(app: State<'_, App>) -> CommandResult<Vec<String>> {
+    let paths = app.paths.clone();
+    blocking(move || updates::resume_take(&paths).map_err(text)).await
 }
 
 /// Logs to `logs/desk.log` when Finder or launchd started Desk (nothing
@@ -1364,6 +1432,7 @@ pub fn run() {
                 paths,
                 backend,
                 helper: Mutex::new(helper::Status::Starting),
+                hubd_log: helper::HubdLog::new(helper::LOG_WAIT),
                 unreached: Mutex::default(),
                 _themes: Mutex::new(Some(watcher)),
             });
