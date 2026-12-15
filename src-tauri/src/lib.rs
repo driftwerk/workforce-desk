@@ -38,6 +38,7 @@ mod terminals;
 mod tuple;
 mod updates;
 mod voice;
+mod windows;
 mod wsl;
 
 use std::collections::BTreeMap;
@@ -752,48 +753,64 @@ fn theme_colour(hex: &str) -> Option<tauri::window::Color> {
 #[derive(Default)]
 struct Frames(Mutex<BTreeMap<String, Arc<frame::Tracker>>>);
 
+/// Grid windows are opened and closed one at a time.
+#[derive(Default)]
+struct GridTurn(tokio::sync::Mutex<()>);
+
 /// Opens grid `grid`'s own window on its monitor (or brings it forward if
 /// it's open); answers the monitor it's on, or none when that monitor isn't
 /// connected (the grid waits for it).
 #[tauri::command]
-fn grid_window_open(
+async fn grid_window_open(
     app: tauri::AppHandle,
-    frames: State<'_, Frames>,
+    turn: State<'_, GridTurn>,
     store: State<'_, Arc<state::StateStore>>,
     grid: String,
     title: String,
     mode: grid_windows::Mode,
     monitor: Option<grid_windows::Wanted>,
 ) -> CommandResult<Option<grid_windows::MonitorInfo>> {
-    let label = grid_windows::label(&grid);
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.set_focus();
-        return Ok(grid_windows::monitor_of(&w));
-    }
-    let made = grid_windows::open(
-        &app,
-        store.inner().clone(),
-        &grid,
-        &title,
-        mode,
-        monitor.as_ref(),
-    )
-    .map_err(text)?;
-    Ok(made.map(|(tracker, monitor)| {
-        frames.0.lock().expect("frames").insert(label, tracker);
-        monitor
-    }))
+    let _turn = turn.0.lock().await;
+    let store = store.inner().clone();
+    blocking(move || {
+        let label = grid_windows::label(&grid);
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.set_focus();
+            return Ok(grid_windows::monitor_of(&w));
+        }
+        let made =
+            grid_windows::open(&app, store, &grid, &title, mode, monitor.as_ref()).map_err(text)?;
+        Ok(made.map(|(tracker, monitor)| {
+            app.state::<Frames>()
+                .0
+                .lock()
+                .expect("frames")
+                .insert(label, tracker);
+            monitor
+        }))
+    })
+    .await
 }
 
 /// Closes grid `grid`'s window, if it has one (its monitor went away, or
-/// the grid moved back to the main window).
+/// the grid moved back to the main window), and waits until it's gone.
 #[tauri::command]
-fn grid_window_close(app: tauri::AppHandle, frames: State<'_, Frames>, grid: String) {
+async fn grid_window_close(
+    app: tauri::AppHandle,
+    turn: State<'_, GridTurn>,
+    frames: State<'_, Frames>,
+    grid: String,
+) -> CommandResult<()> {
+    let _turn = turn.0.lock().await;
     let label = grid_windows::label(&grid);
     frames.0.lock().expect("frames").remove(&label);
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.destroy();
-    }
+    blocking(move || {
+        if let Some(w) = app.get_webview_window(&label) {
+            windows::unmake(&w);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Brings Desk's main window forward: shown, out of the Dock and focused
@@ -1280,6 +1297,7 @@ pub fn run() {
         .manage(logins::Logins::default())
         .manage(logins::install::Installs::default())
         .manage(Frames::default())
+        .manage(GridTurn::default())
         .manage(drops::Drops::default())
         .manage(drops::Copies::default())
         .manage(drops::Pastes::default())
@@ -1772,11 +1790,9 @@ mod tests {
             .build(tauri::generate_context!("tauri.conf.json", test = true))
             .unwrap();
         let ask = |label: &str, cmd: &str| {
-            let webview = app.get_webview_window(label).unwrap_or_else(|| {
-                tauri::WebviewWindowBuilder::new(&app, label, Default::default())
-                    .build()
-                    .unwrap()
-            });
+            let webview = app
+                .get_webview_window(label)
+                .unwrap_or_else(|| windows::make(app.handle(), label, |b| b).unwrap());
             let answer = get_ipc_response(
                 &webview,
                 InvokeRequest {

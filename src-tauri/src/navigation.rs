@@ -27,22 +27,6 @@ pub fn dev_url<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Url> {
     }
 }
 
-/// `builder` kept to Desk's own pages, and opening no windows.
-pub fn guard<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
-    builder: tauri::WebviewWindowBuilder<'a, R, M>,
-    dev: Option<Url>,
-) -> tauri::WebviewWindowBuilder<'a, R, M> {
-    builder
-        .on_navigation(move |url| {
-            let ok = allowed(url, dev.as_ref());
-            if !ok {
-                tracing::warn!(scheme = url.scheme(), host = ?url.host_str(), "a window was kept from leaving Desk");
-            }
-            ok
-        })
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

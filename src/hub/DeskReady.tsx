@@ -83,6 +83,9 @@ export const STEPS: readonly { stage: HelperStage; words: string }[] = [
   { stage: "connecting", words: "Connecting" },
 ];
 
+/** Which of the steps `stage` is; -1 when unknown. */
+const stepOf = (stage: HelperStage | null): number => STEPS.findIndex((s) => s.stage === stage);
+
 const loginItems = (platform: Platform): { where: string; label: string } =>
   platform === "windows"
     ? { where: "Settings → Apps → Startup", label: "Open Startup apps" }
@@ -181,6 +184,15 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
   const [tries, setTries] = useState(0);
   const last = useRef<HelperStatus | null>(null);
   const reached = useRef<HelperStage | null>(null);
+  /** The furthest step a look found since the last start; -1 before one did. */
+  const furthest = useRef(-1);
+  // A look that can't tell how far it got changes nothing.
+  const see = (at: HelperStage | null) => {
+    if (!at) return;
+    reached.current = at;
+    furthest.current = Math.max(furthest.current, stepOf(at));
+    setStage(at);
+  };
 
   useEffect(() => {
     if (connected || noLocal) {
@@ -191,6 +203,7 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       setTries(0);
       last.current = null;
       reached.current = null;
+      furthest.current = -1;
       return;
     }
     let live = true;
@@ -200,34 +213,38 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       last.current = s;
       setStatus(s);
     };
-    // Stuck only once a whole wait passes without the helper getting any
-    // further: a slow first start that is still moving is getting ready.
-    const waitFrom = (at: HelperStage | null) =>
-      later(START_WAIT_MS, () => {
-        if (reached.current !== at) return waitFrom(reached.current);
-        stuckNow();
-      });
+    // Stuck only once a whole wait passes without the helper getting further
+    // than it had: a slow first start that is still moving is getting ready,
+    // one that keeps starting over is not.
+    const waitFrom = (from: { step: number }) =>
+      later(START_WAIT_MS, () =>
+        furthest.current > from.step ? waitFrom({ step: furthest.current }) : stuckNow(),
+      );
     // Desk's own restarts, capped: past the cap it says so and stops.
     const autoStart = () => (mayAutoStart(Date.now()) ? start() : stuckNow());
+    // Said at once; why follows when the helper's log answers.
     const stuckNow = () => {
-      const connecting = reached.current === "connecting";
+      setStuck({ reason: null, connecting: reached.current === "connecting" });
       void helperLastReason()
         .catch(() => null)
-        .then((reason) => live && setStuck({ reason, connecting }));
+        .then((reason) => live && setStuck((s) => s && { ...s, reason }));
     };
     const start = () => {
       setStuck(null);
       // A new start: how far the last one got no longer counts.
       reached.current = null;
+      furthest.current = -1;
       setStage(null);
-      // Not from the start's answer, which may never come.
+      // Waited from where its first look finds it, but from now: that look
+      // may never answer, nor may the start.
+      const from = { step: -1 };
+      waitFrom(from);
       void helperProgress()
         .catch(() => null)
         .then((at) => {
           if (!live) return;
-          reached.current = at;
-          setStage(at);
-          waitFrom(at);
+          see(at);
+          from.step = furthest.current;
         });
       startHelper()
         .then((s) => live && settle(s))
@@ -236,11 +253,7 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
     let looks: ReturnType<typeof setInterval> | undefined;
     const readProgress = () =>
       void helperProgress()
-        .then((s) => {
-          if (!live) return;
-          reached.current = s;
-          setStage(s);
-        })
+        .then((s) => live && see(s))
         .catch(() => undefined);
     // Turned on in Login Items (seen when Desk comes forward, or on the next
     // look): started now, no reopening. The regular look stops once the
@@ -284,10 +297,7 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
     const every = setInterval(
       () =>
         void helperProgress()
-          .then((s) => {
-            reached.current = s;
-            setStage(s);
-          })
+          .then(see)
           .catch(() => undefined),
       PROGRESS_EVERY_MS,
     );
@@ -312,11 +322,8 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
 }
 
 /** How far along the steps `stage` is, 0 to 1; null when unknown. */
-export const progressOf = (stage: HelperStage | null): number | null => {
-  if (!stage) return null;
-  const at = STEPS.findIndex((s) => s.stage === stage);
-  return (at + 0.5) / STEPS.length;
-};
+export const progressOf = (stage: HelperStage | null): number | null =>
+  stage ? (stepOf(stage) + 0.5) / STEPS.length : null;
 
 /** The banner itself, for `readiness`; nothing while Desk is ready. */
 export function DeskReadyBanner({ readiness, onRetry }: { readiness: Readiness; onRetry: () => void }) {

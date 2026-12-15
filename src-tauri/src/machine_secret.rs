@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use desk_machine::fleet::keys::SecretQuestion;
 use desk_machine::secret::Secret;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::Manager;
 use zeroize::Zeroizing;
 
 use crate::CommandResult;
@@ -61,25 +61,18 @@ impl SecretField {
             desk_machine::fleet::keys::SecretKind::Passphrase => "Unlock your SSH key",
             _ => "Sign in to a machine",
         };
-        let opened = {
-            let app2 = app.clone();
-            let field = Arc::clone(self);
-            let title = title.to_string();
-            app.run_on_main_thread(move || {
-                if let Err(e) = open(&app2, &title, field) {
-                    tracing::warn!(error = %e, "couldn't open Desk's password field");
-                    let _ = tx.send(None);
-                }
-            })
-        };
-        let answer = match opened {
-            Ok(()) => rx.recv_timeout(WAIT).ok().flatten(),
-            Err(_) => None,
+        let answer = match open(app, title, tx) {
+            Ok(window) => {
+                let answer = rx.recv_timeout(WAIT).ok().flatten();
+                crate::windows::unmake(&window);
+                answer
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't open Desk's password field");
+                None
+            }
         };
         *self.asking.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if let Some(w) = app.get_webview_window(LABEL) {
-            let _ = w.destroy();
-        }
         answer
     }
 
@@ -104,41 +97,35 @@ impl SecretField {
     }
 }
 
-/// Makes the field's window, centred over Desk, in front.
+/// Makes the field's window, centred over Desk, in front; closing it
+/// answers `answer` with none, the same as Cancel. Off the main thread.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn open<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     title: &str,
-    field: Arc<SecretField>,
-) -> tauri::Result<()> {
+    answer: mpsc::Sender<Option<Secret>>,
+) -> tauri::Result<tauri::WebviewWindow<R>> {
     if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.destroy();
+        crate::windows::unmake(&w);
     }
-    let builder = crate::navigation::guard(
-        WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into())),
-        crate::navigation::dev_url(app),
-    )
-    .title(title)
-    .inner_size(460.0, 400.0)
-    .resizable(false)
-    .minimizable(false)
-    .maximizable(false)
-    .always_on_top(true)
-    .center()
-    .visible(false)
-    .focused(true);
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
-    let window = builder.build()?;
-    // Closed by its own close button: the same as Cancel.
+    let window = crate::windows::make(app, LABEL, |builder| {
+        builder
+            .title(title)
+            .inner_size(460.0, 400.0)
+            .resizable(false)
+            .minimizable(false)
+            .maximizable(false)
+            .always_on_top(true)
+            .center()
+            .visible(false)
+            .focused(true)
+    })?;
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
-            field.answer(None);
+            let _ = answer.send(None);
         }
     });
-    Ok(())
+    Ok(window)
 }
 
 /// Only the field's own window may ask.
