@@ -31,6 +31,13 @@ body {
   box-shadow: 0 12px 32px var(--shadow-soft);
   overflow: hidden;
 }
+.playground-face-box {
+  position: relative;
+}
+.playground-face.face-opening {
+  position: absolute;
+  inset: 0;
+}
 .playground-terms {
   max-width: 520px;
   margin: 0;

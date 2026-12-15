@@ -1,68 +1,52 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { subscribe } from "../platform";
 import { useSettings } from "../settings/store";
-import type { VoiceStatus } from "../voice/api";
 import { useVoiceStore } from "../voice/store";
-import { faceModel, onFace, showFace } from "./api";
+import { faceModel, onFace } from "./api";
 import type { Shown } from "./model";
 import { ModelFace } from "./ModelFace";
-import { moodOf, type Mood } from "./mood";
-import type { Senses } from "./motion";
-import { NOTHING_HEARD, Rig, sensing, told } from "./Rig";
+import { Rig } from "./Rig";
+import { inConversation, NOTHING_HEARD, told, useSenses } from "./senses";
+import { useFaceStore } from "./store";
 
-/** Whether a spoken conversation is going on: a cloud session open, speech
- *  being heard, said or answered, or a DM holding the microphone. */
-export const inConversation = (status: VoiceStatus, thinking: boolean): boolean =>
-  thinking ||
-  status.state === "live" ||
-  status.state === "heard-name" ||
-  status.state === "speaking" ||
-  status.state === "transcribing" ||
-  (status.state === "listening" && status.conversation !== null);
+const openModel = async (box: HTMLElement): Promise<Shown> => {
+  const [{ openVrm }, bytes] = await Promise.all([import("./vrm"), faceModel()]);
+  return openVrm(box, bytes);
+};
 
-/** The face as voice tells it: its speech, the person, and the
- *  conversation as the voice store has it. Drawn by Desk, or the VRM model
- *  Settings › Voice has chosen; the drawing again if that can't be shown. */
 function Head() {
   const heard = useRef(NOTHING_HEARD);
   useEffect(() => subscribe(onFace((e) => (heard.current = told(heard.current, e, Date.now())))), []);
-  const [senses] = useState(() => {
-    const sense = sensing();
-    let reply: { text: string | null; mood: Mood } = { text: null, mood: "neutral" };
-    return (now: number): Senses => {
-      const voice = useVoiceStore.getState();
-      if (voice.reply !== reply.text) reply = { text: voice.reply, mood: moodOf(voice.reply ?? "") };
-      return sense(heard.current, { engaged: inConversation(voice.status, voice.thinking), thinking: voice.thinking, reply: reply.mood }, now);
-    };
+  const senses = useSenses(heard, () => {
+    const voice = useVoiceStore.getState();
+    return { engaged: inConversation(voice.status, voice.thinking), thinking: voice.thinking, reply: voice.mood };
   });
   const model = useSettings((s) => s.talkingHeadModel);
-  const [failed, setFailed] = useState<string | null>(null);
-  const open = useMemo(
-    (): ((box: HTMLElement) => Promise<Shown>) | null =>
-      model
-        ? async (box) => {
-            const [{ openVrm }, bytes] = await Promise.all([import("./vrm"), faceModel()]);
-            return openVrm(box, bytes);
-          }
-        : null,
-    [model],
-  );
-  return open && failed !== model ? (
-    <ModelFace className="talking-head" open={open} senses={senses} failed={() => setFailed(model)} />
+  const chosen = useFaceStore((s) => s.chosen);
+  const failed = useFaceStore((s) => s.failure !== null);
+  const open = useMemo(() => (model ? (box: HTMLElement) => openModel(box) : null), [model]);
+  const drawn = <Rig className="talking-head" senses={senses} />;
+  return open && !failed ? (
+    <ModelFace
+      key={chosen}
+      className="talking-head"
+      open={open}
+      senses={senses}
+      meanwhile={drawn}
+      opened={(face) => useFaceStore.setState({ terms: face.terms })}
+      failed={(why) => useFaceStore.setState({ failure: why })}
+    />
   ) : (
-    <Rig className="talking-head" senses={senses} />
+    drawn
   );
 }
 
-/** A face that says what agents say aloud, lip-synced to their voices, and
- *  listens while the person speaks: on while Settings › Voice has it and
- *  voice is on. */
+/** A face that lip-syncs agents' spoken replies and listens while the
+ *  person speaks: shown while Settings › Voice has it and voice is on. It
+ *  wears Desk's drawing, or the VRM model chosen there, or the drawing
+ *  again if that can't be shown. */
 export function TalkingHead() {
   const on = useSettings((s) => s.talkingHead);
-  const loaded = useSettings((s) => s.loaded);
-  const voiceOn = useVoiceStore((s) => s.status.state !== "off");
-  useEffect(() => {
-    if (loaded) void showFace(on).catch(() => undefined);
-  }, [on, loaded]);
+  const voiceOn = useVoiceStore((s) => s.status.state !== "off" && s.status.state !== "downloading");
   return on && voiceOn ? <Head /> : null;
 }

@@ -48,15 +48,26 @@ export const openVrm = async (box: HTMLElement, bytes: ArrayBuffer): Promise<Sho
   const chest = bone("upperChest") ?? bone("chest");
 
   const renderer = new WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(window.devicePixelRatio);
   box.appendChild(renderer.domElement);
   const fit = () => {
+    renderer.setPixelRatio(window.devicePixelRatio);
     renderer.setSize(box.clientWidth, box.clientHeight);
     camera.aspect = box.clientWidth / Math.max(box.clientHeight, 1);
     camera.updateProjectionMatrix();
   };
   const sized = new ResizeObserver(fit);
   sized.observe(box);
+  const display = new AbortController();
+  const watchDisplay = () =>
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
+      "change",
+      () => {
+        fit();
+        watchDisplay();
+      },
+      { once: true, signal: display.signal },
+    );
+  watchDisplay();
   fit();
 
   return {
@@ -73,7 +84,9 @@ export const openVrm = async (box: HTMLElement, bytes: ArrayBuffer): Promise<Sho
     },
     dispose: () => {
       sized.disconnect();
+      display.abort();
       VRMUtils.deepDispose(vrm.scene);
+      renderer.forceContextLoss();
       renderer.dispose();
       renderer.domElement.remove();
     },

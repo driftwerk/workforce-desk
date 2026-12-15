@@ -89,13 +89,22 @@ describe("spoken turns", () => {
     expect(useVoiceStore.getState()).toMatchObject({ waiting: {}, speakingFor: key, thinking: false });
   });
 
-  it("keeps the agent's reply for the face until something more is said", () => {
-    useVoiceStore.setState({ reply: "Earlier news." });
+  it("gives the talking head the mood of each answer, or sorry when there's none, only while it's on", () => {
+    useSettings.setState({ talkingHead: true });
+    useVoiceStore.setState({ mood: "pleased" });
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "what failed overnight?", callId: "fc-1" });
-    expect(useVoiceStore.getState().reply).toBeNull();
+    expect(useVoiceStore.getState().mood).toBe("neutral");
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests failed.") } }));
-    expect(useVoiceStore.getState().reply).toBe("Two tests failed.");
+    expect(useVoiceStore.getState().mood).toBe("sorry");
+    turns.heard({ agent: "Nobody", text: "are you there?" });
+    expect(useVoiceStore.getState().mood).toBe("sorry");
+
+    useSettings.setState({ talkingHead: false });
+    const off = fresh();
+    off.heard({ agent: "Atlas", text: "anything new?", callId: "fc-2" });
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("All done, it passed.") } }));
+    expect(useVoiceStore.getState().mood).toBe("neutral");
   });
 
   it("tells the model when it named someone who isn't there", () => {

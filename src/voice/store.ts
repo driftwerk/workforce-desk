@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { OnlyMyVoiceStatus, VoiceStatus, Who } from "./api";
 import type { CloudVoiceProblem } from "./cloudVoice";
+import type { Mood } from "../face/mood";
 
 interface VoiceStore {
   status: VoiceStatus;
@@ -13,8 +14,8 @@ interface VoiceStore {
   waiting: Record<string, true>;
   /** Whose answer is being read aloud. */
   speakingFor: string | null;
-  /** What an agent last answered something said to it, or that it couldn't. */
-  reply: string | null;
+  /** How the latest answer to something said read, for the talking head. */
+  mood: Mood;
   /** Voice runs in this window (`useVoice` is mounted). */
   here: boolean;
   error: string | null;
@@ -36,7 +37,7 @@ export const useVoiceStore = create<VoiceStore>(() => ({
   thinking: false,
   waiting: {},
   speakingFor: null,
-  reply: null,
+  mood: "neutral",
   here: false,
   error: null,
   notice: null,

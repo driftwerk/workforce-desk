@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FaceEvent } from "../api";
 import { moodOf, type Mood } from "../mood";
 import type { Senses } from "../motion";
-import { NOTHING_HEARD, Rig, sensing, told, type Around } from "../Rig";
+import { Rig } from "../Rig";
+import { NOTHING_HEARD, told, useSenses, type Around } from "../senses";
 import type { Shown } from "../model";
 import { ModelFace } from "../ModelFace";
 import { openVrm } from "../vrm";
@@ -73,13 +74,14 @@ export function Playground() {
   const meter = useRef<HTMLDivElement>(null);
   const spoken = useRef(new Map<string, Promise<AudioBuffer>>());
 
-  const [senses] = useState(() => {
-    const sense = sensing();
-    return (now: number): Senses => {
-      const s = sense(heard.current, around.current, now);
+  const sensed = useSenses(heard, () => around.current);
+  const senses = useCallback(
+    (now: number): Senses => {
+      const s = sensed(now);
       return forced.current === "auto" ? s : { ...s, mood: forced.current };
-    };
-  });
+    },
+    [sensed],
+  );
 
   const [model, setModel] = useState<{ terms: string } | { failed: string } | null>(null);
 
@@ -140,15 +142,15 @@ export function Playground() {
   };
 
   /** `words` in `speaker`'s voice, read once. */
-  const reading = (words: string, speaker: string): Promise<AudioBuffer> => {
+  const reading = useCallback((words: string, speaker: string): Promise<AudioBuffer> => {
     const key = `${speaker}\n${words}`;
     const known = spoken.current.get(key);
     if (known) return known;
-    const clip = said(audio(), words, speaker);
+    const clip = said((ctx.current ??= new AudioContext()), words, speaker);
     spoken.current.set(key, clip);
     clip.catch(() => spoken.current.delete(key));
     return clip;
-  };
+  }, []);
 
   const say = (words: string) => void speak(() => reading(words, voice), moodOf(words));
 
@@ -165,7 +167,7 @@ export function Playground() {
 
   useEffect(() => {
     if (voices) SAMPLES.forEach((s) => void reading(s.text, voice).catch(() => undefined));
-  }, [voices, voice]);
+  }, [voices, voice, reading]);
 
   useEffect(() => {
     if (!micOn) return;
@@ -211,12 +213,13 @@ export function Playground() {
   return (
     <main className="playground">
       <div className="playground-stage">
-        <div style={{ width: size }}>
+        <div className="playground-face-box" style={{ width: size }}>
           {open ? (
             <ModelFace
               className="playground-face"
               open={open}
               senses={senses}
+              meanwhile={<Rig className="playground-face" senses={senses} />}
               opened={(face) => setModel({ terms: face.terms })}
               failed={(why) => setModel({ failed: why })}
             />
@@ -276,10 +279,15 @@ export function Playground() {
             </select>
             <label className="playground-file">
               Play a file…
-              <input type="file" accept="audio/*" disabled={busy} onChange={(e) => {
+              <input
+                type="file"
+                accept="audio/*"
+                disabled={busy}
+                onChange={(e) => {
                   playFile(e.target.files?.[0]);
                   e.target.value = "";
-                }} />
+                }}
+              />
             </label>
           </div>
         </Panel>
@@ -298,7 +306,9 @@ export function Playground() {
                 void audio().resume();
                 setMicOn((on) => !on);
               }}
-            >{micOn ? "Stop listening" : "Listen to me"}</button>
+            >
+              {micOn ? "Stop listening" : "Listen to me"}
+            </button>
             <label>
               <input type="checkbox" checked={engaged} onChange={(e) => setEngaged(e.target.checked)} /> In a conversation
             </label>

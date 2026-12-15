@@ -16,13 +16,6 @@ export const pickThemeFile = async (): Promise<PickedFile | null> => {
   return { name: baseName(path), source: await readTextFile(path) };
 };
 
-/** A VRM model for the talking head, by its path; null when the person
- *  cancels. */
-export const pickModelFile = async (): Promise<string | null> => {
-  const path = await open({ title: "Choose the talking head’s model", multiple: false, directory: false, filters: [{ name: "VRM model", extensions: ["vrm"] }] });
-  return typeof path === "string" ? path : null;
-};
-
 export const exportThemeFile = async (spec: ThemeSpec): Promise<void> => {
   const path = await save({
     title: "Export theme",

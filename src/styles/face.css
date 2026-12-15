@@ -1,4 +1,4 @@
-/* The talking head. Colours come from the theme's tokens. */
+/* The talking head. */
 
 .face {
   --face-skin: color-mix(in srgb, var(--ansi-yellow) 18%, var(--ansi-bright-white));
@@ -21,6 +21,9 @@
   box-shadow: 0 12px 32px var(--shadow-soft);
   overflow: hidden;
   pointer-events: none;
+}
+.face-opening {
+  visibility: hidden;
 }
 .face svg,
 .face canvas {

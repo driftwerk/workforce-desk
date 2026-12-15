@@ -1,4 +1,4 @@
-import type { Pose } from "./motion";
+import { clamp, still, type Pose } from "./motion";
 
 /** The face's centre line, and where its eyes and brows turn. */
 const CX = 100;
@@ -45,6 +45,8 @@ export const draw = (p: Pose): Drawn => {
       browRight: about(BROWS.right, `translate(0 ${n(-7 * p.browLift)}) rotate(${n(14 * p.browTilt)})`),
     },
     mouth: mouthPath(p.open, p.wide, p.smile),
-    teeth: n(Math.min(Math.max(1.3 * p.bite + 0.25 * p.open - 0.1, 0), 1)),
+    teeth: n(clamp(1.3 * p.bite + 0.25 * p.open - 0.1)),
   };
 };
+
+export const RESTING_MOUTH = draw(still(0).pose).mouth;

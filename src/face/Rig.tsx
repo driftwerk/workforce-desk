@@ -1,69 +1,8 @@
-import { useEffect, useId, useRef } from "react";
-import type { FaceEvent } from "./api";
-import { draw, EYES, type Drawn, type Part } from "./draw";
-import { moodNow, type Mood } from "./mood";
-import { still, step, type Pose, type Senses } from "./motion";
-import { mouthAt, sounding, withRun, type Run } from "./speech";
+import { useId, useState } from "react";
+import { draw, EYES, RESTING_MOUTH, type Drawn, type Part } from "./draw";
+import type { Senses } from "./motion";
+import { useMotion } from "./useMotion";
 import "../styles/face.css";
-
-/** How far ahead of the speech heard the mouth is read: what it takes the
- *  mouth to move there. */
-const LEAD_MS = 30;
-
-/** What the face has been told, as it stands. */
-export interface Heard {
-  runs: Run[];
-  hearing: boolean;
-  level: number;
-  hushedAt: number | null;
-}
-
-export const NOTHING_HEARD: Heard = { runs: [], hearing: false, level: 0, hushedAt: null };
-
-export const told = (h: Heard, e: FaceEvent, now: number): Heard => {
-  switch (e.kind) {
-    case "speak":
-      return { ...h, runs: withRun(h.runs, e, now) };
-    case "hush":
-      return { ...h, runs: [], hushedAt: now };
-    case "hearing":
-      return { ...h, hearing: e.speaking, level: 0 };
-    case "level":
-      return { ...h, level: e.level };
-  }
-};
-
-/** The conversation around the face: whether one is going on, whether an
- *  agent is working on what was asked, and how its latest reply reads. */
-export interface Around {
-  engaged: boolean;
-  thinking: boolean;
-  reply: Mood;
-}
-
-/** What the face takes in at `now`, from what it has been told and the
- *  conversation around it; it remembers when speech was last heard, for
- *  the reply's mood to linger. */
-export const sensing = (): ((heard: Heard, around: Around, now: number) => Senses) => {
-  let lastSpoke = -Infinity;
-  return (heard, { engaged, thinking, reply }, now) => {
-    const speaking = sounding(heard.runs, now);
-    if (speaking) lastSpoke = now;
-    return {
-      now,
-      mouth: mouthAt(heard.runs, now + LEAD_MS),
-      speaking,
-      hearing: heard.hearing,
-      level: heard.level,
-      engaged,
-      mood: moodNow({ thinking, reply, speaking, lastSpoke, now }),
-      hushedAt: heard.hushedAt,
-    };
-  };
-};
-
-/** The mouth at rest, as the face is drawn before it first moves. */
-export const RESTING_MOUTH = draw(still(0).pose).mouth;
 
 type Parts = Partial<Record<Part | "mouth" | "clip" | "teeth", SVGElement>>;
 
@@ -74,34 +13,32 @@ const paint = (parts: Parts, d: Drawn): void => {
   parts.teeth?.setAttribute("opacity", d.teeth);
 };
 
-/** Moves a face every frame by what `senses` says it takes in then (ms
- *  since the epoch), handing each pose to `show`. */
-export const useMotion = (senses: (now: number) => Senses, show: (pose: Pose, dt: number) => void): void => {
-  const latest = useRef({ senses, show });
-  latest.current = { senses, show };
-  useEffect(() => {
-    let motion = still(Date.now());
-    let frame = 0;
-    const tick = () => {
-      const was = motion.now;
-      motion = step(motion, latest.current.senses(Date.now()), Math.random);
-      latest.current.show(motion.pose, motion.now - was);
-      frame = requestAnimationFrame(tick);
+/** The drawing's parts as they're mounted, each found through a ref made
+ *  once. */
+const useParts = (): { parts: Parts; at: (key: keyof Parts) => (el: SVGElement | null) => void } => {
+  const [found] = useState(() => {
+    const parts: Parts = {};
+    const refs = new Map<keyof Parts, (el: SVGElement | null) => void>();
+    const at = (key: keyof Parts) => {
+      const known = refs.get(key);
+      if (known) return known;
+      const ref = (el: SVGElement | null) => {
+        parts[key] = el ?? undefined;
+      };
+      refs.set(key, ref);
+      return ref;
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, []);
+    return { parts, at };
+  });
+  return found;
 };
 
 /** Desk's own face, drawn, moved every frame by what `senses` says it takes
  *  in then (ms since the epoch). */
 export function Rig({ senses, className }: { senses: (now: number) => Senses; className: string }) {
   const clip = `face-mouth-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
-  const parts = useRef<Parts>({});
-  const at = (key: keyof Parts) => (el: SVGElement | null) => {
-    parts.current[key] = el ?? undefined;
-  };
-  useMotion(senses, (pose) => paint(parts.current, draw(pose)));
+  const { parts, at } = useParts();
+  useMotion(senses, (pose) => paint(parts, draw(pose)));
 
   return (
     <div className={`face ${className}`} aria-hidden="true">

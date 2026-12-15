@@ -1,5 +1,5 @@
 import type { VRMMeta } from "@pixiv/three-vrm";
-import type { Pose } from "./motion";
+import { clamp, type Pose } from "./motion";
 
 /** A model's face on screen: shown a pose every frame, `dt` ms after the
  *  last. */
@@ -9,8 +9,6 @@ export interface Shown {
   show: (pose: Pose, dt: number) => void;
   dispose: () => void;
 }
-
-const clamp = (x: number, low = 0, high = 1): number => Math.min(Math.max(x, low), high);
 
 const radians = (degrees: number): number => (degrees * Math.PI) / 180;
 

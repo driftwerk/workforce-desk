@@ -62,7 +62,11 @@ export type Random = () => number;
 
 export const BLINK_MS = 160;
 export const NOD_MS = 520;
-const MOST_STEP_MS = 100;
+/** The longest step taken at once: a longer gap (a hidden window) is one
+ *  this long, so nothing jumps. */
+export const MOST_STEP_MS = 100;
+
+export const clamp = (x: number, low = 0, high = 1): number => Math.min(Math.max(x, low), high);
 
 const REST_POSE: Pose = {
   yaw: 0,
@@ -140,8 +144,7 @@ const nodding = (m: Motion, s: Senses, dt: number, random: Random): Pick<Motion,
 const nodAngle = (nod: Nod | null, now: number): number =>
   nod ? nod.size * Math.abs(Math.sin((Math.PI * nod.times * (now - nod.start)) / (NOD_MS * nod.times))) : 0;
 
-/** The face at `s.now`, on from `m`, taking in `s`. A long gap (a hidden
- *  window) is taken as one short step, so nothing jumps. */
+/** The face at `s.now`, on from `m`, taking in `s`. */
 export const step = (m: Motion, s: Senses, random: Random): Motion => {
   const t = s.now;
   const d = Math.min(Math.max(t - m.now, 0), MOST_STEP_MS);
@@ -158,16 +161,17 @@ export const step = (m: Motion, s: Senses, random: Random): Motion => {
   const mood = MOODS[s.mood];
   const sway = listening ? 0.45 : s.speaking ? 1.2 : 1;
   const p = m.pose;
+  const pondering = s.mood === "thinking" && !s.speaking;
   const mouth: Mouth = s.speaking ? s.mouth : [0, 0, 0];
   const target = {
-    yaw: sway * (3 * Math.sin(t / 2300) + 1.4 * Math.sin(t / 1270 + 1.7)) + (s.mood === "thinking" && !s.speaking ? -6 : 0),
+    yaw: sway * (3 * Math.sin(t / 2300) + 1.4 * Math.sin(t / 1270 + 1.7)) + (pondering ? -6 : 0),
     pitch:
       1.2 * Math.sin(t / 3100 + 0.5) +
       (s.speaking ? 3 * p.open : 0) +
       nodAngle(nods.nod, t) -
       2.5 * alert +
-      (s.mood === "thinking" && !s.speaking ? -3 : 0),
-    roll: 1.6 * Math.sin(t / 3700 + 2.1) + (listening ? 3 : 0) + (s.mood === "thinking" && !s.speaking ? -4 : 0),
+      (pondering ? -3 : 0),
+    roll: 1.6 * Math.sin(t / 3700 + 2.1) + (listening ? 3 : 0) + (pondering ? -4 : 0),
   };
   const pose: Pose = {
     yaw: toward(p.yaw, target.yaw, 140, d),

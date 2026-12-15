@@ -10,6 +10,13 @@ describe("a reply's mood", () => {
     expect(moodOf("There are four open tickets.")).toBe("neutral");
   });
 
+  it("reads what's denied the other way round", () => {
+    expect(moodOf("All tests passed with no errors.")).toBe("pleased");
+    expect(moodOf("Nothing is broken: it's not failing any more.")).toBe("neutral");
+    expect(moodOf("It's not ready yet.")).toBe("sorry");
+    expect(moodOf("No, it failed again.")).toBe("sorry");
+  });
+
   it("takes bad news over good when a reply has both", () => {
     expect(moodOf("Most passed, but two failed.")).toBe("sorry");
   });
