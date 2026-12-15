@@ -57,7 +57,10 @@ export type Readiness =
   /** The system won't run the helper until the person does something. */
   | { kind: "blocked"; status: HelperStatus }
   /** Desk started its helper and nothing answered. */
-  | { kind: "stuck"; reason: string | null };
+  | { kind: "stuck"; reason: string | null }
+  /** Its helper runs, but Desk's connection to it never holds: `reason`,
+   *  why it last ended. */
+  | { kind: "cant-connect"; reason: string | null };
 
 export type ReadyAction = "login-items" | "move" | "retry" | "help";
 
@@ -101,6 +104,13 @@ export function readyWords(r: Readiness, platform: Platform): ReadyWords | null 
       return {
         title: "Desk’s helper stopped and didn’t start again",
         detail: "Try again. If it keeps stopping, Settings → Help can save a report for whoever helps you.",
+        logged: r.reason,
+        action: { kind: "retry", label: "Try again" },
+      };
+    case "cant-connect":
+      return {
+        title: "Desk can’t connect to its helper",
+        detail: "Its helper is running, but the connection to it keeps failing. Try again. If it keeps failing, Settings → Help can save a report for whoever helps you.",
         logged: r.reason,
         action: { kind: "retry", label: "Try again" },
       };
@@ -154,16 +164,20 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 /** Where Desk stands with its own helper. While it hasn't answered it is
  *  getting ready, with how far it has got; if it stops, Desk starts it again
- *  by itself, and says so only when that doesn't work. Login Items are
- *  looked at again whenever Desk comes forward. */
+ *  by itself, and says so only when that doesn't work. A helper that got all
+ *  the way to connecting but whose connection never holds is said as that,
+ *  with why. Login Items are looked at again whenever Desk comes forward.
+ *  `retry` opens the connection again and starts the helper if it isn't
+ *  running (one that runs is never restarted). */
 export function useDeskReady(): { readiness: Readiness; retry: () => void } {
   const connected = useDesk((s) => s.connected);
   const answered = useDesk((s) => s.answered);
+  const dropped = useDesk((s) => s.dropped);
   const noLocal = useHost((h) => h.platform === "windows" && h.host === null);
   const [shown, setShown] = useState(false);
   const [stage, setStage] = useState<HelperStage | null>(null);
   const [status, setStatus] = useState<HelperStatus | null>(null);
-  const [stuck, setStuck] = useState<{ reason: string | null } | null>(null);
+  const [stuck, setStuck] = useState<{ reason: string | null; connecting: boolean } | null>(null);
   const [tries, setTries] = useState(0);
   const last = useRef<HelperStatus | null>(null);
   const reached = useRef<HelperStage | null>(null);
@@ -195,30 +209,28 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       });
     // Desk's own restarts, capped: past the cap it says so and stops.
     const autoStart = () => (mayAutoStart(Date.now()) ? start() : stuckNow());
-    const stuckNow = () =>
+    const stuckNow = () => {
+      const connecting = reached.current === "connecting";
       void helperLastReason()
         .catch(() => null)
-        .then((reason) => live && setStuck({ reason }));
+        .then((reason) => live && setStuck({ reason, connecting }));
+    };
     const start = () => {
       setStuck(null);
       // A new start: how far the last one got no longer counts.
       reached.current = null;
       setStage(null);
-      startHelper()
-        .then((s) => {
+      // Not from the start's answer, which may never come.
+      void helperProgress()
+        .catch(() => null)
+        .then((at) => {
           if (!live) return;
-          settle(s);
-          if (blocks(s)) return;
-          // The wait counts from where this start has got to now.
-          void helperProgress()
-            .catch(() => null)
-            .then((at) => {
-              if (!live) return;
-              reached.current = at;
-              setStage(at);
-              waitFrom(at);
-            });
-        })
+          reached.current = at;
+          setStage(at);
+          waitFrom(at);
+        });
+      startHelper()
+        .then((s) => live && settle(s))
         .catch((e: unknown) => live && settle({ state: "failed", message: messageOf(e) }));
     };
     let looks: ReturnType<typeof setInterval> | undefined;
@@ -287,10 +299,16 @@ export function useDeskReady(): { readiness: Readiness; retry: () => void } {
       ? { kind: "ready" }
       : status && blocks(status)
         ? { kind: "blocked", status }
-        : stuck
-          ? { kind: "stuck", reason: stuck.reason }
-          : { kind: "getting-ready", stage, first: !answered };
-  return { readiness, retry: () => setTries((t) => t + 1) };
+        : stuck?.connecting
+          ? { kind: "cant-connect", reason: dropped ?? stuck.reason }
+          : stuck
+            ? { kind: "stuck", reason: stuck.reason }
+            : { kind: "getting-ready", stage, first: !answered };
+  const retry = () => {
+    useDesk.getState().reconnect();
+    setTries((t) => t + 1);
+  };
+  return { readiness, retry };
 }
 
 /** How far along the steps `stage` is, 0 to 1; null when unknown. */

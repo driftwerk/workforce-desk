@@ -301,6 +301,9 @@ const previewQuery = (ask: Pick<HandoffAsk, "engine" | "account" | "place" | "ba
   const q = params.toString();
   return q ? `?${q}` : "";
 };
+/** Why Desk's events aren't live when the socket opened but no snapshot came. */
+export const SILENT = "It answered, but hasn’t sent anything.";
+
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -1138,21 +1141,28 @@ export class DeskHub {
     }
   };
 
-  events(onEvent: (e: DeskEvent) => void, onState: (open: boolean) => void): () => void {
+  /** Live once its first snapshot has arrived; `why` it isn't, when known. */
+  events(onEvent: (e: DeskEvent) => void, onState: (live: boolean, why?: string) => void): () => void {
     let ws: DeskSocket | null = null;
     let closed = false;
     let retry = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const open = () => {
+      let live = false;
       ws = this.t.socket("/api/desk/events");
-      ws.onopen = () => {
+      ws.onopen = () => !closed && onState(false, SILENT);
+      ws.onmessage = (m) => {
+        if (closed) return;
+        const e = JSON.parse(m.data as string) as DeskEvent;
+        onEvent(e);
+        if (live || e.type !== "snapshot") return;
+        live = true;
         retry = 0;
         onState(true);
       };
-      ws.onmessage = (m) => onEvent(JSON.parse(m.data as string) as DeskEvent);
-      ws.onclose = () => {
-        onState(false);
+      ws.onclose = (ev?: CloseEvent) => {
         if (closed) return;
+        onState(false, ev?.reason || undefined);
         timer = setTimeout(open, Math.min(10_000, 500 * 2 ** retry++));
       };
     };
