@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import type { FaceEvent } from "./api";
 import { draw, EYES, type Drawn, type Part } from "./draw";
 import { moodNow, type Mood } from "./mood";
-import { still, step, type Senses } from "./motion";
+import { still, step, type Pose, type Senses } from "./motion";
 import { mouthAt, sounding, withRun, type Run } from "./speech";
 import "../styles/face.css";
 
@@ -74,28 +74,34 @@ const paint = (parts: Parts, d: Drawn): void => {
   parts.teeth?.setAttribute("opacity", d.teeth);
 };
 
-/** The face, moved every frame by what `senses` says it takes in then
- *  (ms since the epoch). */
-export function Rig({ senses, className }: { senses: (now: number) => Senses; className: string }) {
-  const clip = `face-mouth-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
-  const parts = useRef<Parts>({});
-  const latest = useRef(senses);
-  latest.current = senses;
-  const at = (key: keyof Parts) => (el: SVGElement | null) => {
-    parts.current[key] = el ?? undefined;
-  };
-
+/** Moves a face every frame by what `senses` says it takes in then (ms
+ *  since the epoch), handing each pose to `show`. */
+export const useMotion = (senses: (now: number) => Senses, show: (pose: Pose, dt: number) => void): void => {
+  const latest = useRef({ senses, show });
+  latest.current = { senses, show };
   useEffect(() => {
     let motion = still(Date.now());
     let frame = 0;
     const tick = () => {
-      motion = step(motion, latest.current(Date.now()), Math.random);
-      paint(parts.current, draw(motion.pose));
+      const was = motion.now;
+      motion = step(motion, latest.current.senses(Date.now()), Math.random);
+      latest.current.show(motion.pose, motion.now - was);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, []);
+};
+
+/** Desk's own face, drawn, moved every frame by what `senses` says it takes
+ *  in then (ms since the epoch). */
+export function Rig({ senses, className }: { senses: (now: number) => Senses; className: string }) {
+  const clip = `face-mouth-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
+  const parts = useRef<Parts>({});
+  const at = (key: keyof Parts) => (el: SVGElement | null) => {
+    parts.current[key] = el ?? undefined;
+  };
+  useMotion(senses, (pose) => paint(parts.current, draw(pose)));
 
   return (
     <div className={`face ${className}`} aria-hidden="true">

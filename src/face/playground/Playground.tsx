@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FaceEvent } from "../api";
 import { moodOf, type Mood } from "../mood";
 import type { Senses } from "../motion";
 import { NOTHING_HEARD, Rig, sensing, told, type Around } from "../Rig";
+import { FACES, type Shown } from "./faces";
 import { gate, loudness, QUIET } from "./hearing";
+import { openLive2d } from "./live2d";
+import { ModelFace } from "./ModelFace";
+import { openVrm } from "./vrm";
 import { heardAt, lipsFor, louder, said, speakers, type Speaker } from "./voice";
 
 const SAMPLES: { label: string; text: string }[] = [
@@ -54,6 +58,8 @@ export function Playground() {
   const [gain, setGain] = useState(1);
   const [nudge, setNudge] = useState(0);
   const [threshold, setThreshold] = useState(0.02);
+  const [faceId, setFaceId] = useState("drawn");
+  const [ownVrm, setOwnVrm] = useState<{ name: string; url: string } | null>(null);
 
   const heard = useRef(NOTHING_HEARD);
   const around = useRef<Around>({ engaged, thinking: false, reply: "neutral" });
@@ -74,6 +80,21 @@ export function Playground() {
       return forced.current === "auto" ? s : { ...s, mood: forced.current };
     };
   });
+
+  const open = useMemo((): ((box: HTMLElement) => Promise<Shown>) | null => {
+    if (faceId === "own") return ownVrm && ((box) => openVrm(box, ownVrm.url));
+    const face = FACES.find((f) => f.id === faceId);
+    if (face?.kind === "vrm") return (box) => openVrm(box, face.url);
+    if (face?.kind === "live2d") return (box) => openLive2d(box, face.url, face.lift);
+    return null;
+  }, [faceId, ownVrm]);
+
+  const chooseVrm = (file: File | undefined) => {
+    if (!file) return;
+    if (ownVrm) URL.revokeObjectURL(ownVrm.url);
+    setOwnVrm({ name: file.name, url: URL.createObjectURL(file) });
+    setFaceId("own");
+  };
 
   const tell = (e: FaceEvent) => (heard.current = told(heard.current, e, Date.now()));
   const audio = () => (ctx.current ??= new AudioContext());
@@ -184,12 +205,35 @@ export function Playground() {
     <main className="playground">
       <div className="playground-stage">
         <div style={{ width: size }}>
-          <Rig className="playground-face" senses={senses} />
+          {open ? <ModelFace key={faceId} open={open} senses={senses} /> : <Rig className="playground-face" senses={senses} />}
         </div>
         {busy ? <p className="playground-hint">Getting it ready to say…</p> : note && <p className="playground-note">{note}</p>}
       </div>
       <div className="playground-controls">
         <h1>Talking head</h1>
+        <Panel title="Face">
+          <div className="playground-row">
+            <select value={faceId} onChange={(e) => setFaceId(e.target.value)}>
+              {FACES.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+              {ownVrm && <option value="own">Yours: {ownVrm.name}</option>}
+            </select>
+            <label className="playground-file">
+              Your own .vrm…
+              <input
+                type="file"
+                accept=".vrm"
+                onChange={(e) => {
+                  chooseVrm(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+        </Panel>
         <Panel title="Speak">
           <div className="playground-row">
             {SAMPLES.map((s) => (
