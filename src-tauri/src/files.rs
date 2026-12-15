@@ -169,8 +169,8 @@ pub struct Settings {
     /// turned on.
     #[serde(default)]
     pub talking_head: bool,
-    /// The talking head's model (a `.vrm` file); Desk's own drawing when
-    /// none is chosen.
+    /// The name of the talking head's model, a `.vrm` file Desk keeps its
+    /// own copy of; Desk's own drawing when none is chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub talking_head_model: Option<String>,
     /// Older Desks' hold-to-talk and Ask anyone keys, read once into
@@ -849,7 +849,7 @@ mod tests {
         assert_eq!(older.talking_head_model, None);
         let chosen = Settings {
             talking_head: true,
-            talking_head_model: Some("/models/atlas.vrm".into()),
+            talking_head_model: Some("Atlas.vrm".into()),
             ..Settings::default()
         };
         save_settings(&paths, &chosen).unwrap();

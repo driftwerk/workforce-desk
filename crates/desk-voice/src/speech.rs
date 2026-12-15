@@ -59,6 +59,8 @@ const NAME_AUDIO: u64 = SPEECH_RATE as u64 * 3 / 5;
 pub enum Heard {
     /// Someone talked over playback: stop speaking.
     BargeIn,
+    /// Someone started (`true`) or stopped speaking.
+    Speaking(bool),
     /// A segment is being transcribed.
     Transcribing,
     Utterance(Utterance),
@@ -908,6 +910,7 @@ impl Listener {
                 }
                 Sound::SpeechStarted => {
                     tracing::info!("voice: speech started");
+                    out(Heard::Speaking(true));
                     if let Some(judge) = &mut self.judge {
                         judge.speaking(true);
                     }
@@ -923,6 +926,7 @@ impl Listener {
                 }
                 Sound::Segment(samples) => {
                     self.talking = false;
+                    out(Heard::Speaking(false));
                     if let Some(judge) = &mut self.judge {
                         judge.speaking(false);
                     }
@@ -1527,18 +1531,18 @@ mod tests {
         let mut heard = Vec::new();
         let frame = |at: f32| vec![at; VAD_WINDOW];
         for _ in 0..60 {
-            listener.feed(&frame(0.05), now, &mut |h| heard.push(h));
+            listener.feed(&frame(0.05), now, &mut into(&mut heard));
         }
         told.lock().unwrap().says = says.to_string();
         told.lock().unwrap().sounds.push(Sound::SpeechStarted);
         for _ in 0..frames {
-            listener.feed(&frame(level), now, &mut |h| heard.push(h));
+            listener.feed(&frame(level), now, &mut into(&mut heard));
         }
         told.lock()
             .unwrap()
             .sounds
             .push(Sound::Segment(frame(level)));
-        listener.feed(&frame(0.05), now, &mut |h| heard.push(h));
+        listener.feed(&frame(0.05), now, &mut into(&mut heard));
         heard
     }
 
@@ -1554,9 +1558,38 @@ mod tests {
         let mut heard = Vec::new();
         for frame in sounds {
             told.lock().unwrap().sounds.extend(frame);
-            listener.feed(&[0.1; VAD_WINDOW], now, &mut |h| heard.push(h));
+            listener.feed(&[0.1; VAD_WINDOW], now, &mut into(&mut heard));
         }
         (listener, heard)
+    }
+
+    /// Collects what the listener says into `heard`, but for someone
+    /// starting or stopping speaking (seen in
+    /// `someone_starting_and_stopping_speaking_is_said_as_it_happens`).
+    fn into(heard: &mut Vec<Heard>) -> impl FnMut(Heard) + '_ {
+        |h| {
+            if !matches!(h, Heard::Speaking(_)) {
+                heard.push(h);
+            }
+        }
+    }
+
+    #[test]
+    fn someone_starting_and_stopping_speaking_is_said_as_it_happens() {
+        let (mut listener, told) = told_listener("Status?");
+        let mut heard = Vec::new();
+        for frame in [
+            vec![Sound::SpeechStarted],
+            vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
+        ] {
+            told.lock().unwrap().sounds.extend(frame);
+            listener.feed(&[0.1; VAD_WINDOW], Instant::now(), &mut |h| heard.push(h));
+        }
+        let speaking: Vec<&Heard> = heard
+            .iter()
+            .filter(|h| matches!(h, Heard::Speaking(_)))
+            .collect();
+        assert_eq!(speaking, [&Heard::Speaking(true), &Heard::Speaking(false)]);
     }
 
     fn silence(frames: usize) -> impl Iterator<Item = Vec<Sound>> {
@@ -1590,7 +1623,7 @@ mod tests {
         let mut heard = Vec::new();
         for frame in sounds {
             told.lock().unwrap().sounds.extend(frame);
-            listener.feed(&[0.1; VAD_WINDOW], Instant::now(), &mut |h| heard.push(h));
+            listener.feed(&[0.1; VAD_WINDOW], Instant::now(), &mut into(&mut heard));
         }
         heard
     }
@@ -1976,7 +2009,7 @@ mod tests {
         let mut hear = |sounds: Vec<Sound>, says: &str, listener: &mut Listener| {
             told.lock().unwrap().sounds.extend(sounds);
             told.lock().unwrap().says = says.into();
-            listener.feed(&[0.3; VAD_WINDOW], now, &mut |h| heard.push(h));
+            listener.feed(&[0.3; VAD_WINDOW], now, &mut into(&mut heard));
         };
         let segment = || Sound::Segment(vec![0.3; VAD_WINDOW]);
         hear(
@@ -2339,7 +2372,7 @@ mod tests {
         listener.start_push_to_talk(now);
         listener.feed(&[0.1; SPEECH_RATE as usize], now, &mut |_| {});
         let mut heard = Vec::new();
-        listener.finish_push_to_talk(now, &mut |h| heard.push(h));
+        listener.finish_push_to_talk(now, &mut into(&mut heard));
         assert!(
             heard
                 .iter()

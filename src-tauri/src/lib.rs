@@ -215,20 +215,6 @@ async fn written<T: Send + 'static>(
     .await
 }
 
-/// The talking head's chosen model (a `.vrm`), as its bytes.
-#[tauri::command]
-async fn voice_face_model(app: State<'_, App>) -> CommandResult<tauri::ipc::Response> {
-    let path = files::load_settings(&app.paths)
-        .map_err(text)?
-        .talking_head_model
-        .ok_or("No model is chosen for the talking head.")?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(&path))
-        .await
-        .map_err(text)?
-        .map_err(|e| format!("The talking head's model can't be read: {e}"))?;
-    Ok(tauri::ipc::Response::new(bytes))
-}
-
 #[tauri::command]
 async fn settings_load(app: State<'_, App>) -> CommandResult<files::Settings> {
     let paths = app.paths.clone();
@@ -247,6 +233,7 @@ async fn settings_save(
         // Running audio follows at once (what was written: an older window's
         // audio isn't): a new device or echo cancelling rebuilds it, the rest
         // applies as it is.
+        app_handle.state::<voice::Voice>().follow_face(&written);
         let before = desk_voice::audio::prefs::get();
         desk_voice::audio::prefs::set(written.audio.clone());
         if before.only_my_voice != written.audio.only_my_voice
@@ -1333,15 +1320,16 @@ pub fn run() {
             }
             let watcher = files::watch_themes(app.handle().clone(), &paths.themes())?;
             let handle = app.handle().clone();
-            let face = desk_voice::face::Face::start(move |event| {
+            let face = desk_voice::face::Face::new(move |event| {
                 let _ = handle.emit("voice-face", event);
             });
+            let voice = voice::Voice::new(&paths, backend.clone(), face);
             // Voice opens the microphone the person chose from the start.
             if let Ok(settings) = files::load_settings(&paths) {
+                voice.follow_face(&settings);
                 desk_voice::audio::prefs::set(settings.audio);
-                face.show(settings.talking_head);
             }
-            app.manage(voice::Voice::new(&paths, backend.clone(), face));
+            app.manage(voice);
             app.manage(voice::Enrolling::new(&paths));
             // Every hub socket the page holds, the local hub's admin ones
             // and every paired hub's, and the hubs it reaches by id.
@@ -1650,8 +1638,8 @@ pub fn run() {
             voice::voice_push_to_talk,
             voice::voice_speak,
             voice::voice_stop_speaking,
-            voice::voice_face,
-            voice_face_model,
+            voice::voice_face_choose,
+            voice::voice_face_model,
             voice::voice_tool_result,
             voice::voice_try,
             voice::voice_kokoro_voices,

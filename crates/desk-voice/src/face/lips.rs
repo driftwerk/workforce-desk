@@ -3,9 +3,10 @@
 //! rounded (where its energy lies: rounded vowels sit low, spread ones carry
 //! a strong second formant), and how much it bites (hiss above 3.5 kHz).
 
+use std::num::NonZeroU32;
+
 use serde::Serialize;
 
-/// One frame every this many milliseconds.
 pub const STEP_MS: u32 = 20;
 
 /// Quieter than this is silence: the mouth rests.
@@ -83,20 +84,14 @@ impl Biquad {
     }
 }
 
-/// Mean square energy of a frame, overall and in each band.
-#[derive(Debug, Default, Clone, Copy)]
-struct Energy {
-    all: f32,
-    low: f32,
-    mid: f32,
-    high: f32,
-}
+/// Mean square energy of a frame: overall, then low, mid and high.
+type Energy = [f32; 4];
 
 /// Reads mouths from speech at one rate, carrying what doesn't fill a frame
 /// over to the next samples.
 #[derive(Debug, Clone)]
 pub struct Lips {
-    rate: u32,
+    rate: NonZeroU32,
     frame: usize,
     bands: [Biquad; 3],
     carry: Vec<f32>,
@@ -104,21 +99,22 @@ pub struct Lips {
 }
 
 impl Lips {
-    pub fn new(rate: u32) -> Self {
+    pub fn new(rate: NonZeroU32) -> Self {
+        let hz = rate.get();
         Self {
             rate,
-            frame: (rate as usize * STEP_MS as usize / 1000).max(1),
+            frame: (hz as usize * STEP_MS as usize / 1000).max(1),
             bands: [
-                Biquad::new(Band::Low, rate, 1000.0, 0.707),
-                Biquad::new(Band::Pass, rate, 2300.0, 1.4),
-                Biquad::new(Band::High, rate, 3500.0, 0.707),
+                Biquad::new(Band::Low, hz, 1000.0, 0.707),
+                Biquad::new(Band::Pass, hz, 2300.0, 1.4),
+                Biquad::new(Band::High, hz, 3500.0, 0.707),
             ],
             carry: Vec::new(),
             peak: LEAST_PEAK,
         }
     }
 
-    pub fn rate(&self) -> u32 {
+    pub(crate) fn rate(&self) -> NonZeroU32 {
         self.rate
     }
 
@@ -137,34 +133,26 @@ impl Lips {
     }
 
     fn energy(&mut self, frame: &[f32]) -> Energy {
-        let sum = frame.iter().fold(Energy::default(), |e, &x| {
-            let [low, mid, high] = [0, 1, 2].map(|i| self.bands[i].next(x));
-            Energy {
-                all: e.all + x * x,
-                low: e.low + low * low,
-                mid: e.mid + mid * mid,
-                high: e.high + high * high,
-            }
-        });
         let n = frame.len() as f32;
-        Energy {
-            all: sum.all / n,
-            low: sum.low / n,
-            mid: sum.mid / n,
-            high: sum.high / n,
-        }
+        frame
+            .iter()
+            .fold([0.0; 4], |[all, low, mid, high], &x| {
+                let [l, m, h] = self.bands.each_mut().map(|b| b.next(x));
+                [all + x * x, low + l * l, mid + m * m, high + h * h]
+            })
+            .map(|sum| sum / n)
     }
 
-    fn mouth(&mut self, e: Energy) -> Mouth {
-        let rms = e.all.sqrt();
+    fn mouth(&mut self, [all, low, mid, high]: Energy) -> Mouth {
+        let rms = all.sqrt();
         self.peak = (self.peak * PEAK_FADE).max(rms).max(LEAST_PEAK);
         if rms < GATE {
             return Mouth::REST;
         }
-        let bite = shape(e.high / (e.all + f32::EPSILON), 0.25, 0.65);
+        let bite = shape(high / (all + f32::EPSILON), 0.25, 0.65);
         let loud = 1.0 + 20.0 * (rms / self.peak).log10() / RANGE_DB;
         let open = loud.clamp(0.0, 1.0) * (1.0 - 0.6 * bite);
-        let tilt = 10.0 * ((e.mid + f32::EPSILON) / (e.low + f32::EPSILON)).log10();
+        let tilt = 10.0 * ((mid + f32::EPSILON) / (low + f32::EPSILON)).log10();
         let wide = ((tilt + 9.0) / 5.0).clamp(-1.0, 1.0);
         Mouth { open, wide, bite }
     }
@@ -180,6 +168,7 @@ mod tests {
     use super::*;
 
     const RATE: u32 = 24_000;
+    const HZ: NonZeroU32 = NonZeroU32::new(RATE).unwrap();
 
     /// `seconds` of a vowel: a 120 Hz voice's harmonics, shaped by the
     /// formants given as (Hz, amplitude), at `gain`.
@@ -224,18 +213,13 @@ mod tests {
 
     /// How the mouth settles on `samples`: the mean of its later frames.
     fn settled(samples: &[f32]) -> Mouth {
-        let mouths = Lips::new(RATE).feed(samples);
+        let mouths = Lips::new(HZ).feed(samples);
         let later = &mouths[mouths.len() / 2..];
-        let n = later.len() as f32;
-        let sum = later.iter().fold(Mouth::REST, |s, m| Mouth {
-            open: s.open + m.open,
-            wide: s.wide + m.wide,
-            bite: s.bite + m.bite,
-        });
+        let mean = |of: fn(&Mouth) -> f32| later.iter().map(of).sum::<f32>() / later.len() as f32;
         Mouth {
-            open: sum.open / n,
-            wide: sum.wide / n,
-            bite: sum.bite / n,
+            open: mean(|m| m.open),
+            wide: mean(|m| m.wide),
+            bite: mean(|m| m.bite),
         }
     }
 
@@ -245,14 +229,14 @@ mod tests {
 
     #[test]
     fn silence_leaves_the_mouth_at_rest() {
-        let mouths = Lips::new(RATE).feed(&vec![0.0; RATE as usize / 2]);
+        let mouths = Lips::new(HZ).feed(&vec![0.0; RATE as usize / 2]);
         assert_eq!(mouths.len(), 25);
         assert!(mouths.iter().all(|m| *m == Mouth::REST));
     }
 
     #[test]
     fn a_frame_is_made_only_once_its_samples_have_all_come() {
-        let mut lips = Lips::new(RATE);
+        let mut lips = Lips::new(HZ);
         let speech = vowel(AH, 0.1, 0.3);
         let (first, rest) = speech.split_at(700);
         assert_eq!(lips.feed(first).len(), 1);
@@ -261,7 +245,7 @@ mod tests {
 
     #[test]
     fn loud_speech_opens_the_mouth_more_than_quiet_speech_after_it() {
-        let mut lips = Lips::new(RATE);
+        let mut lips = Lips::new(HZ);
         let loud = lips.feed(&vowel(AH, 0.4, 0.3));
         let quiet = lips.feed(&vowel(AH, 0.4, 0.03));
         let last = |m: &[Mouth]| m.last().copied().unwrap_or(Mouth::REST);

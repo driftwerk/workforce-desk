@@ -352,6 +352,7 @@ impl Worker {
                 stop(out, generation, events, StopReason::BargeIn);
                 barged = true;
             }
+            Heard::Speaking(speaking) => events.hearing(speaking),
             Heard::Transcribing => set_state(state, events, VoiceState::Transcribing),
             Heard::Utterance(u) => events.utterance(&u),
             Heard::NotToThem(n) => events.notice(&n.message()),

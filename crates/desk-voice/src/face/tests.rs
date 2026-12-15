@@ -50,6 +50,45 @@ fn the_speakers_latency_is_learnt_from_how_late_chunks_are_heard() {
 }
 
 #[test]
+fn the_first_lateness_heard_is_taken_whole_and_later_ones_move_it_gently() {
+    let t0 = Instant::now();
+    let mut timeline = Timeline::default();
+    timeline.queue(0, t0, 100 * MS);
+    timeline.queue(1, t0, 100 * MS);
+    timeline.played(0, t0 + 300 * MS);
+    assert_eq!(timeline.latency(), 200 * MS);
+    timeline.played(1, t0 + 200 * MS);
+    assert_eq!(timeline.latency(), 140 * MS);
+}
+
+#[test]
+fn speech_that_may_follow_some_never_seen_teaches_nothing_until_a_fresh_run() {
+    let t0 = Instant::now();
+    let mut timeline = Timeline::default();
+    timeline.reveal(true);
+    timeline.queue(0, t0, 100 * MS);
+    timeline.queue(1, t0, 100 * MS);
+    timeline.played(0, t0 + 400 * MS);
+    timeline.played(1, t0 + 450 * MS);
+    assert_eq!(timeline.latency(), Duration::ZERO);
+    timeline.queue(2, t0 + 600 * MS, 100 * MS);
+    timeline.played(2, t0 + 750 * MS);
+    assert_eq!(timeline.latency(), 50 * MS);
+}
+
+#[test]
+fn shown_again_with_nothing_missed_the_face_trusts_the_next_run() {
+    let t0 = Instant::now();
+    let mut timeline = Timeline::default();
+    timeline.queue(0, t0, 100 * MS);
+    timeline.reveal(false);
+    timeline.played(0, t0 + 150 * MS);
+    timeline.queue(1, t0 + 10 * MS, 100 * MS);
+    timeline.played(1, t0 + 160 * MS);
+    assert_eq!(timeline.latency(), 50 * MS);
+}
+
+#[test]
 fn a_chunk_cut_short_or_heard_implausibly_late_teaches_nothing() {
     let t0 = Instant::now();
     let mut timeline = Timeline::default();
@@ -154,10 +193,10 @@ fn mouths_are_told_as_late_as_the_speaker_has_shown_itself_to_be() {
     worker.handle(queued(1, speech(0.1, 24_000), 24_000, later));
     let runs = spoken(&told);
     let latency = worker.timeline.latency().as_millis() as u64;
-    assert_eq!(latency, 60);
+    assert_eq!(latency, 200);
     assert_eq!(runs.len(), 2);
     let gap = runs[1].0 - runs[0].0;
-    assert!((455..=465).contains(&gap), "{gap}");
+    assert!((595..=605).contains(&gap), "{gap}");
 }
 
 #[test]
@@ -180,14 +219,15 @@ fn a_hush_is_told_only_when_something_was_still_to_be_heard() {
 fn the_persons_loudness_is_told_only_while_they_speak_and_no_more_than_every_60_ms() {
     let (mut worker, told) = worker(true);
     let t0 = Instant::now();
-    worker.handle(Signal::Level(0.5, t0));
+    let level = |level, at| Signal::Level { level, at };
+    worker.handle(level(0.5, t0));
     worker.handle(Signal::Hearing(true));
-    for (i, level) in [0.1, 0.3, 0.2, 0.05].into_iter().enumerate() {
-        worker.handle(Signal::Level(level, t0 + 20 * MS * i as u32));
+    for (i, l) in [0.1, 0.3, 0.2, 0.05].into_iter().enumerate() {
+        worker.handle(level(l, t0 + 20 * MS * i as u32));
     }
-    worker.handle(Signal::Level(0.04, t0 + 70 * MS));
+    worker.handle(level(0.04, t0 + 70 * MS));
     worker.handle(Signal::Hearing(false));
-    worker.handle(Signal::Level(0.9, t0 + 200 * MS));
+    worker.handle(level(0.9, t0 + 200 * MS));
     assert_eq!(
         *told.lock().unwrap(),
         [
@@ -216,10 +256,44 @@ fn the_person_is_told_to_start_or_stop_speaking_only_when_they_do() {
 }
 
 #[test]
-fn an_engine_letting_its_audio_go_leaves_the_face_hearing_nobody() {
+fn an_engine_letting_its_audio_go_leaves_the_face_hearing_nobody_and_hushed() {
     let (_face, rx, _speaker, out) = tapped(true);
     drop(out);
-    assert!(matches!(rx.try_recv(), Ok(Signal::Hearing(false))));
+    let signals: Vec<Signal> = rx.try_iter().collect();
+    assert!(matches!(
+        signals.as_slice(),
+        [Signal::Hearing(false), Signal::Hush]
+    ));
+}
+
+#[test]
+fn speech_whose_voice_changes_rate_mid_run_starts_a_fresh_mouth_where_it_plays() {
+    let (mut worker, told) = worker(true);
+    let now = Instant::now();
+    worker.handle(queued(0, speech(0.1, 24_000), 24_000, now));
+    worker.handle(queued(1, speech(0.1, 16_000), 16_000, now));
+    let runs = spoken(&told);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[1].0 - runs[0].0, 100);
+    assert_eq!(worker.lips.as_ref().map(|l| l.rate().get()), Some(16_000));
+}
+
+#[test]
+fn a_face_never_shown_has_no_thread_and_is_sent_nothing() {
+    let told: Told = Arc::default();
+    let sink = Arc::clone(&told);
+    let face = Face::new(move |e: &FaceEvent| sink.lock().unwrap().push(e.clone()));
+    let speaker: SharedAudioOut = Arc::new(Speaker::default());
+    let out = face.tap(Box::new(|_, _| {}), move |_| Ok(speaker)).unwrap();
+    out.play(&speech(0.1, 24_000), 24_000, Box::new(|| {}));
+    face.hearing(true);
+    out.stop();
+    assert!(face.tx.get().is_none());
+    assert!(face.worker.lock().unwrap().is_some());
+    face.show(true);
+    assert!(face.tx.get().is_some());
+    assert!(face.worker.lock().unwrap().is_none());
+    assert!(told.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -256,13 +330,22 @@ impl AudioOut for Speaker {
     }
 }
 
-fn tapped(shown: bool) -> (Arc<Face>, Receiver<Signal>, Arc<Speaker>, SharedAudioOut) {
+/// A face whose signals come to the receiver, as its thread would take them.
+fn listened(shown: bool) -> (Arc<Face>, Receiver<Signal>) {
     let (tx, rx) = channel();
     let face = Arc::new(Face {
-        tx,
+        worker: Mutex::new(None),
+        tx: OnceLock::from(tx),
         shown: Arc::new(AtomicBool::new(shown)),
+        hearing: AtomicBool::new(true),
+        missed: AtomicBool::new(false),
         ids: AtomicU64::new(0),
     });
+    (face, rx)
+}
+
+fn tapped(shown: bool) -> (Arc<Face>, Receiver<Signal>, Arc<Speaker>, SharedAudioOut) {
+    let (face, rx) = listened(shown);
     let speaker = Arc::new(Speaker::default());
     let inner: SharedAudioOut = speaker.clone();
     let out = face.tap(Box::new(|_, _| {}), move |_| Ok(inner)).unwrap();
@@ -302,28 +385,58 @@ fn the_tapped_speaker_plays_stops_and_lags_as_its_own_and_answers_each_chunk_onc
 }
 
 #[test]
-fn a_hidden_face_is_sent_no_speech_or_microphone_audio() {
-    let (face, rx, _speaker, out) = tapped(false);
-    out.play(&[0.1; 480], 24_000, Box::new(|| {}));
+fn a_hidden_face_is_sent_nothing_and_shown_again_knows_speech_went_past() {
+    let (face, rx, speaker, out) = tapped(false);
+    let answered = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&answered);
+    out.play(
+        &[0.1; 480],
+        24_000,
+        Box::new(move || done.store(true, Ordering::SeqCst)),
+    );
     out.stop();
+    assert_eq!(*speaker.played.lock().unwrap(), [(480, 24_000)]);
+    assert!(answered.load(Ordering::SeqCst));
+    assert!(rx.try_recv().is_err());
+    face.show(true);
+    out.play(&[0.1; 480], 24_000, Box::new(|| {}));
     let signals: Vec<Signal> = rx.try_iter().collect();
     assert!(matches!(
         signals.as_slice(),
-        [Signal::Hush, Signal::Played { .. }]
+        [Signal::Shown { missed: true }, Signal::Queued { id: 0, .. }]
     ));
-    face.show(true);
-    out.play(&[0.1; 480], 24_000, Box::new(|| {}));
-    assert!(matches!(rx.try_recv(), Ok(Signal::Queued { id: 1, .. })));
+}
+
+#[test]
+fn the_persons_loudness_is_sent_only_while_they_speak() {
+    let (face, rx) = listened(true);
+    face.hearing(false);
+    let mic: Arc<Mutex<Option<AudioIn>>> = Arc::default();
+    let opened = Arc::clone(&mic);
+    let _out = face
+        .tap(Box::new(|_, _| {}), move |input| {
+            *opened.lock().unwrap() = Some(input);
+            Ok(Arc::new(Speaker::default()) as SharedAudioOut)
+        })
+        .unwrap();
+    let mic = mic.lock().unwrap().take().unwrap();
+    mic(&[0.5; 4], 48_000);
+    face.hearing(true);
+    mic(&[0.5; 4], 48_000);
+    let signals: Vec<Signal> = rx.try_iter().collect();
+    assert!(matches!(
+        signals.as_slice(),
+        [
+            Signal::Hearing(false),
+            Signal::Hearing(true),
+            Signal::Level { .. }
+        ]
+    ));
 }
 
 #[test]
 fn the_microphone_reaches_its_listener_and_the_face_hears_how_loud_it_is() {
-    let (tx, rx) = channel();
-    let face = Arc::new(Face {
-        tx,
-        shown: Arc::new(AtomicBool::new(true)),
-        ids: AtomicU64::new(0),
-    });
+    let (face, rx) = listened(true);
     let heard = Arc::new(Mutex::new(Vec::new()));
     let into = Arc::clone(&heard);
     let mic: Arc<Mutex<Option<AudioIn>>> = Arc::default();
@@ -340,5 +453,5 @@ fn the_microphone_reaches_its_listener_and_the_face_hears_how_loud_it_is() {
     let mic = mic.lock().unwrap().take().unwrap();
     mic(&[0.5, -0.5, 0.5, -0.5], 48_000);
     assert_eq!(*heard.lock().unwrap(), [(4, 48_000)]);
-    assert!(matches!(rx.try_recv(), Ok(Signal::Level(level, _)) if (level - 0.5).abs() < 1e-6));
+    assert!(matches!(rx.try_recv(), Ok(Signal::Level { level, .. }) if (level - 0.5).abs() < 1e-6));
 }

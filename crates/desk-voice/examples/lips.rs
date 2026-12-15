@@ -4,12 +4,13 @@
 //! (`npm run face`) reads the speech it plays through this.
 
 use std::io::{Read, Write};
+use std::num::NonZeroU32;
 
 use desk_voice::face::{Lips, STEP_MS};
 use eyre::{Result, eyre};
 
 fn main() -> Result<()> {
-    let rate: u32 = std::env::args()
+    let rate: NonZeroU32 = std::env::args()
         .nth(1)
         .ok_or_else(|| eyre!("usage: lips <sample rate>"))?
         .parse()?;

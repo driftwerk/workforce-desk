@@ -3,19 +3,22 @@
 //! the speech as it's queued to play (so every engine and voice is covered,
 //! with no round trip), when the person starts and stops speaking, and how
 //! loud they are meanwhile. The face wraps the audio an engine opens
-//! ([`Face::tap`]); nothing is read or said while it's hidden.
+//! ([`Face::tap`]); nothing is read or said while its setting is off.
 //!
 //! Mouths are placed on the wall clock at the moment they'll be heard. A
 //! queued chunk starts when the chunk before it ends; when it's heard is
-//! learnt from the speaker's own word that it has been ([`Timeline`]), which
-//! covers the output's latency (Bluetooth's can be a fifth of a second).
+//! learnt from the speaker's own word that it has been ([`Timeline`]). On
+//! macOS that word comes once the device has played it, so it covers the
+//! output's latency (Bluetooth's can be a fifth of a second); elsewhere it
+//! comes as the device takes it, so a device's own latency isn't covered.
 
 mod lips;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eyre::Result;
@@ -23,6 +26,7 @@ use serde::Serialize;
 
 pub use lips::{Lips, Mouth, STEP_MS};
 
+use crate::mix::rms;
 use crate::{AudioIn, AudioOut, SharedAudioOut};
 
 /// How often, at most, the person's loudness is told while they speak.
@@ -54,40 +58,47 @@ pub enum FaceEvent {
 /// When queued speech will be heard: each chunk after the one before it,
 /// late by what the speaker has shown its latency to be.
 #[derive(Debug, Default)]
-pub struct Timeline {
-    /// When what's queued so far will have been played out.
+pub(crate) struct Timeline {
     end: Option<Instant>,
-    latency: Duration,
-    /// When each chunk not yet heard was expected to end.
-    expected: HashMap<u64, Instant>,
+    /// None until the speaker has shown it once.
+    latency: Option<Duration>,
+    /// When each chunk not yet heard was expected to end; none for one placed
+    /// blind, whose lateness isn't the speaker's.
+    expected: HashMap<u64, Option<Instant>>,
+    /// Speech the face never saw queued may still be playing.
+    unseen: bool,
+    /// The run under way started while some was.
+    blind: bool,
 }
 
 /// Where a queued chunk lies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Placed {
-    /// When it starts to play.
+pub(crate) struct Placed {
     pub start: Instant,
     /// It follows straight on from the chunk before.
     pub follows: bool,
 }
 
 impl Timeline {
-    pub fn queue(&mut self, id: u64, now: Instant, length: Duration) -> Placed {
+    pub(crate) fn queue(&mut self, id: u64, now: Instant, length: Duration) -> Placed {
         let (start, follows) = match self.end {
             Some(end) if end > now => (end, true),
             _ => (now, false),
         };
+        if !follows {
+            self.blind = std::mem::take(&mut self.unseen);
+        }
         let end = start + length;
         self.end = Some(end);
-        self.expected.insert(id, end);
+        self.expected.insert(id, (!self.blind).then_some(end));
         Placed { start, follows }
     }
 
     /// Chunk `id` was heard to its end `at`. How late that was, against
-    /// when it was due, is the speaker's latency; a chunk cut short, or one
-    /// that was never played, says nothing.
-    pub fn played(&mut self, id: u64, at: Instant) {
-        let Some(due) = self.expected.remove(&id) else {
+    /// when it was due, is the speaker's latency; a chunk cut short, one
+    /// placed blind, or one that was never played, says nothing.
+    pub(crate) fn played(&mut self, id: u64, at: Instant) {
+        let Some(Some(due)) = self.expected.remove(&id) else {
             return;
         };
         let Some(late) = at
@@ -96,22 +107,32 @@ impl Timeline {
         else {
             return;
         };
-        self.latency = self
-            .latency
-            .mul_f64(1.0 - LATENCY_WEIGHT)
-            .saturating_add(late.mul_f64(LATENCY_WEIGHT));
+        self.latency = Some(self.latency.map_or(late, |latency| {
+            latency
+                .mul_f64(1.0 - LATENCY_WEIGHT)
+                .saturating_add(late.mul_f64(LATENCY_WEIGHT))
+        }));
     }
 
     /// Drops everything queued; whether anything was still to be heard.
-    pub fn hush(&mut self) -> bool {
+    pub(crate) fn hush(&mut self) -> bool {
         self.end = None;
+        self.unseen = false;
+        self.blind = false;
         let waiting = !self.expected.is_empty();
         self.expected.clear();
         waiting
     }
 
-    pub fn latency(&self) -> Duration {
-        self.latency
+    /// The face is shown again: what it knew may be stale, and when speech
+    /// was `missed`, some it never saw queued may still be playing.
+    pub(crate) fn reveal(&mut self, missed: bool) {
+        self.hush();
+        self.unseen = missed;
+    }
+
+    pub(crate) fn latency(&self) -> Duration {
+        self.latency.unwrap_or_default()
     }
 }
 
@@ -138,8 +159,14 @@ enum Signal {
         at: Instant,
     },
     Hush,
+    Shown {
+        missed: bool,
+    },
     Hearing(bool),
-    Level(f32, Instant),
+    Level {
+        level: f32,
+        at: Instant,
+    },
 }
 
 type Sink = Box<dyn Fn(&FaceEvent) + Send>;
@@ -151,7 +178,6 @@ struct Worker {
     shown: Arc<AtomicBool>,
     timeline: Timeline,
     lips: Option<Lips>,
-    /// When the next mouth starts to play.
     next: Instant,
     hearing: bool,
     loudest: f32,
@@ -193,6 +219,10 @@ impl Worker {
                     self.tell(&FaceEvent::Hush);
                 }
             }
+            Signal::Shown { missed } => {
+                self.lips = None;
+                self.timeline.reveal(missed);
+            }
             Signal::Hearing(speaking) if speaking != self.hearing => {
                 self.hearing = speaking;
                 self.loudest = 0.0;
@@ -200,7 +230,7 @@ impl Worker {
                 self.tell(&FaceEvent::Hearing { speaking });
             }
             Signal::Hearing(_) => {}
-            Signal::Level(level, at) => {
+            Signal::Level { level, at } => {
                 if !self.hearing {
                     return;
                 }
@@ -220,16 +250,16 @@ impl Worker {
     }
 
     fn queued(&mut self, id: u64, samples: &[f32], rate: u32, at: Instant) {
-        if samples.is_empty() || rate == 0 {
+        let Some(hz) = NonZeroU32::new(rate).filter(|_| !samples.is_empty()) else {
             return;
-        }
+        };
         let length = Duration::from_secs_f64(samples.len() as f64 / f64::from(rate));
         let placed = self.timeline.queue(id, at, length);
         let lips = match &mut self.lips {
-            Some(lips) if placed.follows && lips.rate() == rate => lips,
+            Some(lips) if placed.follows && lips.rate() == hz => lips,
             slot => {
                 self.next = placed.start;
-                slot.insert(Lips::new(rate))
+                slot.insert(Lips::new(hz))
             }
         };
         let mouths = lips.feed(samples);
@@ -248,35 +278,61 @@ impl Worker {
 }
 
 /// The face's side of voice: one for the app, outliving the engines whose
-/// audio it taps.
+/// audio it taps. Until its setting first turns it on it has no thread, and
+/// while the setting is off the audio passes it by.
 pub struct Face {
-    tx: Sender<Signal>,
+    worker: Mutex<Option<Worker>>,
+    tx: OnceLock<Sender<Signal>>,
     shown: Arc<AtomicBool>,
+    /// The person is speaking: only then is how loud they are wanted.
+    hearing: AtomicBool,
+    /// Speech played past it while its setting was off.
+    missed: AtomicBool,
     ids: AtomicU64,
 }
 
 impl Face {
-    /// Tells `sink` what the face should do, from a thread of its own.
-    pub fn start(sink: impl Fn(&FaceEvent) + Send + 'static) -> Arc<Self> {
+    /// A face that tells `sink` what to do, from a thread of its own.
+    pub fn new(sink: impl Fn(&FaceEvent) + Send + 'static) -> Arc<Self> {
         let shown = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = channel();
-        let mut worker = Worker::new(Box::new(sink), Arc::clone(&shown));
-        if let Err(e) = std::thread::Builder::new()
-            .name("voice-face".into())
-            .spawn(move || rx.into_iter().for_each(|s| worker.handle(s)))
-        {
-            tracing::warn!("voice: the face can't start: {e}");
-        }
         Arc::new(Self {
-            tx,
+            worker: Mutex::new(Some(Worker::new(Box::new(sink), Arc::clone(&shown)))),
+            tx: OnceLock::new(),
             shown,
+            hearing: AtomicBool::new(false),
+            missed: AtomicBool::new(false),
             ids: AtomicU64::new(0),
         })
     }
 
-    /// Whether a face is on screen: only then is anything read or told.
+    /// Whether the talking head's setting is on: only then is anything read
+    /// or told.
     pub fn show(&self, on: bool) {
-        self.shown.store(on, Ordering::Relaxed);
+        if on && !self.shown.swap(true, Ordering::Relaxed) {
+            self.tx.get_or_init(|| self.spawn());
+            self.send(Signal::Shown {
+                missed: self.missed.swap(false, Ordering::Relaxed),
+            });
+        } else if !on {
+            self.shown.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn spawn(&self) -> Sender<Signal> {
+        let (tx, rx) = channel();
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(mut worker) = worker
+            && let Err(e) = std::thread::Builder::new()
+                .name("voice-face".into())
+                .spawn(move || rx.into_iter().for_each(|s| worker.handle(s)))
+        {
+            tracing::warn!("voice: the face can't start: {e}");
+        }
+        tx
     }
 
     fn shown(&self) -> bool {
@@ -284,11 +340,14 @@ impl Face {
     }
 
     fn send(&self, signal: Signal) {
-        let _ = self.tx.send(signal);
+        if let Some(tx) = self.tx.get() {
+            let _ = tx.send(signal);
+        }
     }
 
     /// The person started (`true`) or stopped speaking.
     pub fn hearing(&self, speaking: bool) {
+        self.hearing.store(speaking, Ordering::Relaxed);
         self.send(Signal::Hearing(speaking));
     }
 
@@ -301,10 +360,11 @@ impl Face {
     ) -> Result<SharedAudioOut> {
         let face = Arc::clone(self);
         let out = open(Box::new(move |samples, rate| {
-            if face.shown() && !samples.is_empty() {
-                let rms =
-                    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
-                face.send(Signal::Level(rms, Instant::now()));
+            if face.shown() && face.hearing.load(Ordering::Relaxed) {
+                face.send(Signal::Level {
+                    level: rms(samples),
+                    at: Instant::now(),
+                });
             }
             input(samples, rate);
         }))?;
@@ -315,7 +375,6 @@ impl Face {
     }
 }
 
-/// An engine's speaker, as the face sees it.
 struct Tapped {
     out: SharedAudioOut,
     face: Arc<Face>,
@@ -323,15 +382,17 @@ struct Tapped {
 
 impl AudioOut for Tapped {
     fn play(&self, samples: &[f32], rate: u32, done: Box<dyn FnOnce() + Send>) {
-        let id = self.face.ids.fetch_add(1, Ordering::Relaxed);
-        if self.face.shown() {
-            self.face.send(Signal::Queued {
-                id,
-                samples: samples.to_vec(),
-                rate,
-                at: Instant::now(),
-            });
+        if !self.face.shown() {
+            self.face.missed.store(true, Ordering::Relaxed);
+            return self.out.play(samples, rate, done);
         }
+        let id = self.face.ids.fetch_add(1, Ordering::Relaxed);
+        self.face.send(Signal::Queued {
+            id,
+            samples: samples.to_vec(),
+            rate,
+            at: Instant::now(),
+        });
         let face = Arc::clone(&self.face);
         self.out.play(
             samples,
@@ -349,7 +410,9 @@ impl AudioOut for Tapped {
     /// Hushed first: stopping answers what was queued as played, which
     /// mustn't be taken for having been heard.
     fn stop(&self) {
-        self.face.send(Signal::Hush);
+        if self.face.shown() {
+            self.face.send(Signal::Hush);
+        }
         self.out.stop();
     }
 
@@ -358,10 +421,14 @@ impl AudioOut for Tapped {
     }
 }
 
-/// An engine that stops hears nobody any more, whatever its last word was.
+/// An engine that lets its audio go hears nobody any more and says nothing
+/// more, whatever it was doing.
 impl Drop for Tapped {
     fn drop(&mut self) {
         self.face.hearing(false);
+        if self.face.shown() {
+            self.face.send(Signal::Hush);
+        }
     }
 }
 

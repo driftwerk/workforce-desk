@@ -7,11 +7,14 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeConfig, type Connect, type Plugin } from "vite";
-import base from "./vite.config.ts";
+import base, { nonApp } from "./vite.config.ts";
 
 const here = import.meta.dirname;
 /** Built by `npm run face` before the server starts. */
-const lips = join(process.env.CARGO_TARGET_DIR ?? join(here, "target"), "debug", "examples", "lips");
+const lips = join(process.env.CARGO_TARGET_DIR ?? join(here, "target"), "debug", "examples", process.platform === "win32" ? "lips.exe" : "lips");
+
+/** The sample rates speech comes at, in Hz. */
+const RATES = { least: 8_000, most: 192_000 };
 
 /** What `command` prints, fed `input`. */
 const run = (command: string, args: string[], input?: Buffer): Promise<Buffer> =>
@@ -20,6 +23,7 @@ const run = (command: string, args: string[], input?: Buffer): Promise<Buffer> =
     const out: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
     child.on("error", fail);
+    child.stdin.on("error", fail);
     child.on("close", (code) => (code === 0 ? done(Buffer.concat(out)) : fail(new Error(`${command} stopped with ${code}`))));
     child.stdin.end(input);
   });
@@ -60,9 +64,9 @@ const playground = (): Plugin => ({
     server.middlewares.use(
       "/face/lips",
       answer(async (req) => {
-        const rate = new URL(req.originalUrl ?? "", "http://playground").searchParams.get("rate") ?? "";
-        if (!/^\d+$/.test(rate)) throw new Error("No sample rate");
-        return { type: "application/json", data: await run(lips, [rate], await body(req)) };
+        const rate = Number(new URL(req.originalUrl ?? "", "http://playground").searchParams.get("rate"));
+        if (!Number.isInteger(rate) || rate < RATES.least || rate > RATES.most) throw new Error("No sample rate");
+        return { type: "application/json", data: await run(lips, [String(rate)], await body(req)) };
       }),
     );
     server.middlewares.use(
@@ -94,9 +98,13 @@ const playground = (): Plugin => ({
   },
 });
 
+const PAGE = "src/face/playground/index.html";
+
 // The base config ignores every `.worktrees/` folder, this one's own too
 // when it runs in a worktree; the playground ignores only the ones it holds.
+const ignored = nonApp.map((glob) => (glob === "**/.worktrees/**" ? join(here, ".worktrees/**") : glob));
+
 export default mergeConfig(
-  { ...base, server: { ...base.server, watch: { ignored: [join(here, ".worktrees/**"), "**/target/**"] } } },
-  { plugins: [playground()], server: { port: 5190, open: "/src/face/playground/index.html" } },
+  { ...base, server: { ...base.server, watch: { ignored } }, optimizeDeps: { entries: [PAGE] } },
+  { plugins: [playground()], server: { port: 5190, open: `/${PAGE}` } },
 );
