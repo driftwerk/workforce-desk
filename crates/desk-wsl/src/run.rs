@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use desk_core::host::Invocation;
 use eyre::{Context, Result};
@@ -36,9 +37,21 @@ impl WslExe {
     }
 
     pub fn run<S: AsRef<std::ffi::OsStr>>(&self, args: &[S]) -> Result<Output> {
-        self.command(args)
-            .output()
-            .with_context(|| format!("running {}", self.program.display()))
+        self.ran(self.command(args).output())
+    }
+
+    /// Like [`WslExe::run`], for a question: never waited for past
+    /// `deadline` (see [`desk_core::host::output_within`]).
+    pub fn run_within<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        args: &[S],
+        deadline: Duration,
+    ) -> Result<Output> {
+        self.ran(desk_core::host::output_within(self.command(args), deadline))
+    }
+
+    fn ran(&self, output: std::io::Result<Output>) -> Result<Output> {
+        output.with_context(|| format!("running {}", self.program.display()))
     }
 
     /// A WSL host's invocation (`Host::Wsl(…).invocation(…)`), through this
@@ -51,24 +64,35 @@ impl WslExe {
     /// What WSL said when it fails goes to the log (a report has it), not
     /// into the words the person reads.
     pub fn answer(&self, invocation: &Invocation) -> Result<String> {
-        let out = self.invoke(invocation)?;
-        if !out.status.success() {
-            tracing::warn!(
-                args = %invocation.args.join(" "),
-                code = ?out.status.code(),
-                said = %crate::detect::decode(&out.stderr).trim(),
-                "a command in WSL failed"
-            );
-            let said = crate::detect::decode(&out.stderr);
-            match plain(&said) {
-                Some(plain) => eyre::bail!("{plain}"),
-                None => eyre::bail!(
-                    "Linux said no (Settings → Help can save a report with what it said)"
-                ),
+        said(invocation, self.invoke(invocation)?)
+    }
+
+    /// Like [`WslExe::answer`], for a question: never waited for past
+    /// `deadline`.
+    pub fn ask(&self, invocation: &Invocation, deadline: Duration) -> Result<String> {
+        said(invocation, self.run_within(&invocation.args, deadline)?)
+    }
+}
+
+/// `out`'s standard output when `invocation` succeeded; why not, plainly,
+/// when it didn't.
+fn said(invocation: &Invocation, out: Output) -> Result<String> {
+    if !out.status.success() {
+        tracing::warn!(
+            args = %invocation.args.join(" "),
+            code = ?out.status.code(),
+            said = %crate::detect::decode(&out.stderr).trim(),
+            "a command in WSL failed"
+        );
+        let said = crate::detect::decode(&out.stderr);
+        match plain(&said) {
+            Some(plain) => eyre::bail!("{plain}"),
+            None => {
+                eyre::bail!("Linux said no (Settings → Help can save a report with what it said)")
             }
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// What WSL or the Linux in it said, in the person's words, when it is
@@ -103,7 +127,28 @@ pub fn plain(said: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::plain;
+    use super::{WslExe, plain};
+    use desk_core::host::Invocation;
+    use std::time::{Duration, Instant};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_question_that_hangs_is_given_up_on_at_its_deadline() {
+        let sh = WslExe::at("sh");
+        let started = Instant::now();
+        let asked = Invocation {
+            program: "sh".into(),
+            args: vec!["-c".into(), "sleep 30".into()],
+        };
+        let e = sh.ask(&asked, Duration::from_millis(300)).unwrap_err();
+        assert!(format!("{e:#}").contains("didn't answer within"), "{e:#}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let quick = Invocation {
+            program: "sh".into(),
+            args: vec!["-c".into(), "printf here".into()],
+        };
+        assert_eq!(sh.ask(&quick, Duration::from_secs(10)).unwrap(), "here");
+    }
 
     #[test]
     fn what_people_can_fix_is_said_plainly_and_the_rest_not_at_all() {

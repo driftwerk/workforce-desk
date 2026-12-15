@@ -67,7 +67,10 @@ pub fn check(wsl: &WslExe, w: &Wsl, url: &str) -> Reach {
         return Reach::Ready;
     }
     let inside = wsl
-        .answer(&Host::Wsl(w.clone()).login_invocation(&wsl_script(url)))
+        .ask(
+            &Host::Wsl(w.clone()).login_invocation(&wsl_script(url)),
+            desk_core::backend::ASK_WAIT,
+        )
         .is_ok_and(|said| answered(&said));
     reach(false, inside)
 }
