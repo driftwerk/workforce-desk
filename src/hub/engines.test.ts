@@ -41,6 +41,7 @@ import { drivable, keyOf, readMachine, readState, sessionKey, splitKey } from ".
 import { deskListeners, engineListeners, hubFor, hubOf, localSessions, useDesk, type EngineEvent } from "./store";
 import type { DeskEvent, Room, Session } from "./types";
 import { sessionActions } from "../session/actions";
+import { DESK_EVENTS } from "./client";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -64,7 +65,7 @@ const room = (id: string): Room => ({ id, name: id, slug: id }) as Room;
 
 /** Engine `machine`'s events socket says `e`. */
 const say = (machine: string, e: DeskEvent) => {
-  const s = native.sockets.filter((x) => x.machine === machine && x.path === "/api/desk/events").at(-1)!;
+  const s = native.sockets.filter((x) => x.machine === machine && x.path === DESK_EVENTS).at(-1)!;
   s.events.onmessage({ type: "text", data: JSON.stringify(e), n: 1 });
 };
 const open = (machine: string) => native.sockets.filter((x) => x.machine === machine).forEach((s) => s.events.onmessage({ type: "open" }));
@@ -155,10 +156,10 @@ describe("several engines", () => {
     });
     // Each engine's events socket, by machine id.
     expect(native.sockets.map((s) => [s.cmd, s.machine, s.path])).toEqual([
-      ["local_hub_socket_open", "local", "/api/desk/events"],
-      ["machine_socket_open", "devbox", "/api/desk/events"],
+      ["local_hub_socket_open", "local", DESK_EVENTS],
+      ["machine_socket_open", "devbox", DESK_EVENTS],
     ]);
-    expect(native.calls.find((c) => c.cmd === "machine_socket_open")!.args).toMatchObject({ machine: "devbox", path: "/api/desk/events" });
+    expect(native.calls.find((c) => c.cmd === "machine_socket_open")!.args).toMatchObject({ machine: "devbox", path: DESK_EVENTS });
     const sent = JSON.stringify(native.calls.map((c) => [c.cmd, c.options]));
     expect(sent).not.toMatch(/token|bearer|authorization/i);
   });

@@ -18,7 +18,7 @@ export type View = "rooms" | "floor" | "grids" | "board";
  *  runs its own sessions, boss, board, lines, budgets and breaker. */
 export interface EngineConn {
   hub: DeskHub;
-  /** Its events socket is open. */
+  /** Its events are live: its snapshot has arrived. */
   connected: boolean;
   /** It has said which sessions it has. */
   loaded: boolean;
@@ -29,8 +29,12 @@ interface DeskState {
   /** This computer's engine (`engines.local`), as everything that is about
    *  this computer alone reaches it. */
   hub: DeskHub | null;
-  /** This computer's engine's events socket is open. */
+  /** This computer's engine's events are live: its snapshot has arrived. */
   connected: boolean;
+  /** Why its events last ended, if the hub or Desk said. */
+  dropped: string | null;
+  /** Opens its events again now, rather than when the next try is due. */
+  reconnect: () => void;
   /** It has been open at least once since Desk started: until then Desk is
    *  still getting ready, not stopped. */
   answered: boolean;
@@ -328,6 +332,8 @@ const patched = (engines: Record<MachineId, EngineConn>, machine: MachineId, pat
 export const useDesk = create<DeskState>((set, get) => ({
   hub: null,
   connected: false,
+  dropped: null,
+  reconnect: () => {},
   answered: false,
   engines: {},
   sessions: {},
@@ -373,47 +379,66 @@ export const useDesk = create<DeskState>((set, get) => ({
       detached: opts?.notify === false,
       engines: { ...s.engines, [LOCAL]: { hub, connected: false, loaded: false, error: null } },
     }));
-    return hub.events(
-      (e) => {
-        set((s) => ({
-          rooms: applyRooms(s.rooms, e),
-          timelines:
-            e.type === "roomMessage" && s.timelines[e.message.roomId]
-              ? { ...s.timelines, [e.message.roomId]: arrived(s.timelines[e.message.roomId]!, e.message) }
-              : s.timelines,
-          roomDrafts: e.type === "roomMessage" ? answered(s.roomDrafts, e.message) : s.roomDrafts,
-          // A room gone while Desk was closed is no longer open; one the hub
-          // still has stays open through its restart.
-          activeRoom:
-            (e.type === "roomRemoved" && s.activeRoom === e.id) ||
-            (e.type === "snapshot" && s.activeRoom && !e.rooms.some((r) => r.id === s.activeRoom))
-              ? null
-              : s.activeRoom,
-          loaded: s.loaded || e.type === "snapshot",
-          sessions: apply(s.sessions, e),
-          restore:
-            e.type === "snapshot"
-              ? e.restore
-              : e.type === "session" && s.restore.some((r) => r.id === e.session.id)
-                ? s.restore.filter((r) => r.id !== e.session.id)
-                : s.restore,
-          openId: e.type === "removed" && s.openId === e.id ? null : s.openId,
-          engines: e.type === "snapshot" ? patched(s.engines, LOCAL, { loaded: true }) : s.engines,
-        }));
-        announce(e);
+    const listen = () =>
+      hub.events(
+        (e) => {
+          set((s) => ({
+            rooms: applyRooms(s.rooms, e),
+            timelines:
+              e.type === "roomMessage" && s.timelines[e.message.roomId]
+                ? { ...s.timelines, [e.message.roomId]: arrived(s.timelines[e.message.roomId]!, e.message) }
+                : s.timelines,
+            roomDrafts: e.type === "roomMessage" ? answered(s.roomDrafts, e.message) : s.roomDrafts,
+            // A room gone while Desk was closed is no longer open; one the hub
+            // still has stays open through its restart.
+            activeRoom:
+              (e.type === "roomRemoved" && s.activeRoom === e.id) ||
+              (e.type === "snapshot" && s.activeRoom && !e.rooms.some((r) => r.id === s.activeRoom))
+                ? null
+                : s.activeRoom,
+            loaded: s.loaded || e.type === "snapshot",
+            sessions: apply(s.sessions, e),
+            restore:
+              e.type === "snapshot"
+                ? e.restore
+                : e.type === "session" && s.restore.some((r) => r.id === e.session.id)
+                  ? s.restore.filter((r) => r.id !== e.session.id)
+                  : s.restore,
+            openId: e.type === "removed" && s.openId === e.id ? null : s.openId,
+            engines: e.type === "snapshot" ? patched(s.engines, LOCAL, { loaded: true }) : s.engines,
+          }));
+          announce(e);
+        },
+        (connected, why) => {
+          set((s) => ({
+            connected,
+            dropped: connected ? null : (why ?? null),
+            answered: s.answered || connected,
+            engines: s.engines[LOCAL]?.hub === hub ? patched(s.engines, LOCAL, { connected }) : s.engines,
+          }));
+          // Back after a hub restart (or first connected after a restore):
+          // the open room shows what was said meanwhile.
+          const room = get().activeRoom;
+          if (connected && room) void get().reloadRoom(room);
+        },
+      );
+    let stop = listen();
+    let gone = false;
+    set({
+      reconnect: () => {
+        if (gone) return;
+        stop();
+        stop = listen();
       },
-      (connected) => {
-        set((s) => ({
-          connected,
-          answered: s.answered || connected,
-          engines: s.engines[LOCAL]?.hub === hub ? patched(s.engines, LOCAL, { connected }) : s.engines,
-        }));
-        // Back after a hub restart (or first connected after a restore):
-        // the open room shows what was said meanwhile.
-        const room = get().activeRoom;
-        if (connected && room) void get().reloadRoom(room);
-      },
-    );
+    });
+    return () => {
+      gone = true;
+      stop();
+      set((s) => ({
+        connected: false,
+        engines: s.engines[LOCAL]?.hub === hub ? patched(s.engines, LOCAL, { connected: false }) : s.engines,
+      }));
+    };
   },
   connectMachine: (machine, transport) => {
     if (machine === LOCAL) throw new Error("This computer's engine is connected with `connect`.");

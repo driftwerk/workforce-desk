@@ -24,6 +24,7 @@ import { SessionCard } from "../session/SessionCard";
 import { useCharges } from "./chargeStore";
 import { useGrantBosses } from "./grantBoss";
 import { useHubLayout } from "../groups/hubLayout";
+import { DESK_EVENTS } from "../hub/client";
 
 const terms: { field?: HTMLTextAreaElement }[] = [];
 vi.mock("@xterm/xterm", () => ({
@@ -143,7 +144,7 @@ class FakeHub implements DeskTransport {
   };
 
   socket = (path: string): DeskSocket => {
-    if (path === "/api/desk/events") return (this.events = new Socket());
+    if (path === DESK_EVENTS) return (this.events = new Socket());
     // The session's terminal: the person's keys reach it, and Desk's hub
     // gives the person the wheel once they type (it looks every few
     // seconds; here, at once).

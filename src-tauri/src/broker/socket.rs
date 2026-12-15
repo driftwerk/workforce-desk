@@ -26,6 +26,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header::AUTHORIZATION};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 /// The most of the local hub's admin sockets the page may hold open at
@@ -49,6 +50,11 @@ const HANDSHAKE: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(10)
 };
+/// The largest message, and so frame, Desk takes from a hub. A hub sends
+/// its event stream's snapshot in parts far smaller than this when asked;
+/// an older one sends it whole, as one frame, which a long history makes
+/// large.
+pub const MAX_MESSAGE: usize = 64 << 20;
 /// The most a socket gives the page that it hasn't acknowledged.
 pub const WINDOW: usize = 1 << 20;
 /// The most of a socket's binary frames given to the page as one.
@@ -407,11 +413,38 @@ enum Carry {
     Query,
 }
 
+/// How every socket to a hub reads it: up to [`MAX_MESSAGE`] in a message
+/// and in a frame alike.
+fn limits() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE))
+}
+
+/// What went wrong on a socket, in words safe to log and to show: never the
+/// request, whose URL may carry a token.
+fn cause(e: &WsError) -> String {
+    match e {
+        WsError::Io(e) => e.kind().to_string(),
+        WsError::Capacity(e) => e.to_string(),
+        WsError::Protocol(e) => e.to_string(),
+        WsError::Utf8(_) => "a text frame that isn't UTF-8".into(),
+        WsError::Http(r) => format!("it answered {}", r.status()),
+        WsError::HttpFormat(_) => "its answer wasn't HTTP".into(),
+        WsError::Tls(_) => "TLS failed".into(),
+        WsError::Url(_) => "its address can't be reached".into(),
+        WsError::ConnectionClosed | WsError::AlreadyClosed => "the connection closed".into(),
+        WsError::WriteBufferFull(_) => "too much was waiting to be sent".into(),
+        WsError::AttackAttempt => "it looked like an attack".into(),
+    }
+}
+
 /// Why one handshake didn't open a socket.
 enum Failed {
     Late,
     Refused(StatusCode),
-    Other,
+    /// Anything else, with its [`cause`].
+    Other(String),
     Unsendable,
     /// The proxy this computer goes through wouldn't tunnel to the hub.
     Proxy(super::tunnel::Refused),
@@ -429,7 +462,12 @@ impl Failed {
         match self {
             Failed::Late => format!("{hub} didn't answer in time."),
             Failed::Refused(status) => format!("{hub} refused the connection ({status})."),
-            Failed::Other => format!("Desk couldn't reach {it}."),
+            Failed::Other(cause) => {
+                format!(
+                    "Desk couldn't reach {it} ({}).",
+                    cause.trim_end_matches('.')
+                )
+            }
             Failed::Unsendable => format!("{hub} has a token Desk can't send."),
             Failed::Proxy(super::tunnel::Refused::Status(status)) => {
                 format!("This computer's proxy refused to reach {it} ({status}).")
@@ -452,7 +490,7 @@ fn tls() -> Result<Arc<rustls::ClientConfig>, Failed> {
     }
     let config = rustls::ClientConfig::with_platform_verifier().map_err(|e| {
         tracing::warn!(error = %e, "no TLS for sockets");
-        Failed::Other
+        Failed::Other("no TLS".into())
     })?;
     Ok(CONFIG.get_or_init(|| Arc::new(config)).clone())
 }
@@ -466,7 +504,7 @@ async fn attempt(url: &Url, token: &str, carry: Carry) -> Result<Ws, Failed> {
     let mut request = url
         .as_str()
         .into_client_request()
-        .map_err(|_| Failed::Other)?;
+        .map_err(|e| Failed::Other(cause(&e)))?;
     if carry == Carry::Header {
         let mut auth =
             HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Failed::Unsendable)?;
@@ -481,23 +519,34 @@ async fn attempt(url: &Url, token: &str, carry: Carry) -> Result<Ws, Failed> {
         let opened = match super::tunnel::system_proxy_for(&url) {
             // Through the proxy's tunnel, TLS to the hub inside it.
             Some(proxy) => {
-                let host = url.host_str().ok_or(Failed::Other)?;
-                let port = url.port_or_known_default().ok_or(Failed::Other)?;
+                let unplaced = || Failed::Other("its address has no host or port".into());
+                let host = url.host_str().ok_or_else(unplaced)?;
+                let port = url.port_or_known_default().ok_or_else(unplaced)?;
                 let stream = super::tunnel::connect(&proxy, host, port)
                     .await
                     .map_err(Failed::Proxy)?;
-                tokio_tungstenite::client_async_tls_with_config(request, stream, None, connector)
-                    .await
+                tokio_tungstenite::client_async_tls_with_config(
+                    request,
+                    stream,
+                    Some(limits()),
+                    connector,
+                )
+                .await
             }
             None => {
-                tokio_tungstenite::connect_async_tls_with_config(request, None, false, connector)
-                    .await
+                tokio_tungstenite::connect_async_tls_with_config(
+                    request,
+                    Some(limits()),
+                    false,
+                    connector,
+                )
+                .await
             }
         };
         match opened {
             Ok((ws, _)) => Ok(ws),
             Err(WsError::Http(r)) => Err(Failed::Refused(r.status())),
-            Err(_) => Err(Failed::Other),
+            Err(e) => Err(Failed::Other(cause(&e))),
         }
     };
     tokio::time::timeout(HANDSHAKE, connect)
@@ -517,7 +566,7 @@ async fn attempt(url: &Url, token: &str, carry: Carry) -> Result<Ws, Failed> {
 async fn handshake(dial: &Dial) -> Result<Ws, Failed> {
     let legacy = dial.legacy.as_ref();
     if let Some(l) = legacy.filter(|l| l.hubs.known(&l.hub)) {
-        let token = (dial.bearer)(false).await.map_err(|_| Failed::Other)?;
+        let token = (dial.bearer)(false).await.map_err(Failed::Other)?;
         return attempt(&dial.url, &token, Carry::Query)
             .await
             .inspect_err(|_| {
@@ -527,7 +576,7 @@ async fn handshake(dial: &Dial) -> Result<Ws, Failed> {
     }
     let mut fresh = false;
     loop {
-        let token = (dial.bearer)(fresh).await.map_err(|_| Failed::Other)?;
+        let token = (dial.bearer)(fresh).await.map_err(Failed::Other)?;
         match attempt(&dial.url, &token, Carry::Header).await {
             Err(Failed::Refused(StatusCode::UNAUTHORIZED)) if !fresh => fresh = true,
             Err(Failed::Refused(StatusCode::UNAUTHORIZED)) if legacy.is_some() => {
@@ -568,12 +617,12 @@ async fn handshake_unix(
 ) -> Result<tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>, Failed> {
     let mut fresh = false;
     loop {
-        let token = (dial.bearer)(fresh).await.map_err(|_| Failed::Other)?;
+        let token = (dial.bearer)(fresh).await.map_err(Failed::Other)?;
         let mut request = dial
             .url
             .as_str()
             .into_client_request()
-            .map_err(|_| Failed::Other)?;
+            .map_err(|e| Failed::Other(cause(&e)))?;
         let mut auth =
             HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Failed::Unsendable)?;
         auth.set_sensitive(true);
@@ -581,8 +630,8 @@ async fn handshake_unix(
         // The Host the hub is at on the machine, not the name that
         // resolves nowhere.
         if let Some(port) = dial.url.port() {
-            let host =
-                HeaderValue::from_str(&format!("127.0.0.1:{port}")).map_err(|_| Failed::Other)?;
+            let host = HeaderValue::from_str(&format!("127.0.0.1:{port}"))
+                .map_err(|_| Failed::Other("its port can't be sent".into()))?;
             request
                 .headers_mut()
                 .insert(tokio_tungstenite::tungstenite::http::header::HOST, host);
@@ -590,11 +639,12 @@ async fn handshake_unix(
         let connect = async {
             let stream = tokio::net::UnixStream::connect(path)
                 .await
-                .map_err(|_| Failed::Other)?;
-            match tokio_tungstenite::client_async(request, stream).await {
+                .map_err(|e| Failed::Other(e.kind().to_string()))?;
+            match tokio_tungstenite::client_async_with_config(request, stream, Some(limits())).await
+            {
                 Ok((ws, _)) => Ok(ws),
                 Err(WsError::Http(r)) => Err(Failed::Refused(r.status())),
-                Err(_) => Err(Failed::Other),
+                Err(e) => Err(Failed::Other(cause(&e))),
             }
         };
         match tokio::time::timeout(HANDSHAKE, connect)
@@ -607,20 +657,39 @@ async fn handshake_unix(
     }
 }
 
+/// Says in Desk's log why a socket didn't open, or broke: one to Desk's
+/// helper or a machine's as a warning, a workspace's (whose many
+/// conversations retry on their own) only when debugging.
+fn log_trouble(pool: Pool, path: &str, what: &str, why: &str) {
+    match pool {
+        Pool::Local | Pool::Machine(_) => tracing::warn!(?pool, path, why, "{what}"),
+        Pool::Hubs => tracing::debug!(path, why, "{what}"),
+    }
+}
+
 async fn relay(dial: Dial, said: mpsc::Receiver<Said>, events: Events, credit: Arc<Credit>) {
+    let path = dial.url.path().to_string();
     let failed = |why: Failed| {
         if !matches!(why, Failed::Refused(_) | Failed::Unsendable)
             && let Some(unreachable) = &dial.unreachable
         {
             unreachable();
         }
+        let said = why.said(dial.pool);
+        log_trouble(dial.pool, &path, "a socket to a hub didn't open", &said);
         events(event(serde_json::json!({ "type": "error" })));
-        events(closed(1006, &why.said(dial.pool)));
+        events(closed(1006, &said));
+    };
+    let ended = |(code, reason): (u16, String)| {
+        if code == 1006 {
+            log_trouble(dial.pool, &path, "a socket to a hub broke", &reason);
+        }
+        events(closed(code, &reason));
     };
     #[cfg(unix)]
     if let Some(path) = &dial.unix {
         match handshake_unix(&dial, path).await {
-            Ok(ws) => pump(ws, said, &events, &credit).await,
+            Ok(ws) => ended(pump(ws, said, &events, &credit).await),
             Err(why) => failed(why),
         }
         return;
@@ -628,23 +697,25 @@ async fn relay(dial: Dial, said: mpsc::Receiver<Said>, events: Events, credit: A
     #[cfg(not(unix))]
     let _ = &dial.unix;
     match handshake(&dial).await {
-        Ok(ws) => pump(ws, said, &events, &credit).await,
+        Ok(ws) => ended(pump(ws, said, &events, &credit).await),
         Err(why) => failed(why),
     }
 }
 
-/// Relays an open socket `ws` until either side closes it.
+/// Relays an open socket `ws` until either side closes it: the close's
+/// code and reason.
 async fn pump<S>(
     mut ws: tokio_tungstenite::WebSocketStream<S>,
     mut said: mpsc::Receiver<Said>,
     events: &Events,
     credit: &Credit,
-) where
+) -> (u16, String)
+where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     events(event(serde_json::json!({ "type": "open" })));
     let mut batch = Vec::new();
-    let (code, reason) = 'relay: loop {
+    'relay: loop {
         let room = credit.room();
         tokio::select! {
             heard = ws.next(), if room => {
@@ -666,9 +737,13 @@ async fn pump<S>(
                             break 'relay frame.map_or((1005, String::new()), |f| (u16::from(f.code), f.reason.to_string()));
                         }
                         Some(Ok(_)) => {}
-                        Some(Err(_)) | None => {
+                        Some(Err(e)) => {
                             flush(events, credit, &mut batch);
-                            break 'relay (1006, String::new());
+                            break 'relay (1006, cause(&e));
+                        }
+                        None => {
+                            flush(events, credit, &mut batch);
+                            break 'relay (1006, cause(&WsError::ConnectionClosed));
                         }
                     }
                     if batch.len() < BATCH && credit.unacked.load(Ordering::Acquire) + batch.len() < WINDOW {
@@ -681,10 +756,10 @@ async fn pump<S>(
             () = credit.acked.notified(), if !room => {}
             out = said.recv() => match out {
                 Some(Said::Frame(Out::Text(t))) => {
-                    if ws.send(Message::Text(t.into())).await.is_err() { break (1006, String::new()); }
+                    if let Err(e) = ws.send(Message::Text(t.into())).await { break (1006, cause(&e)); }
                 }
                 Some(Said::Frame(Out::Binary(b))) => {
-                    if ws.send(Message::Binary(b.into())).await.is_err() { break (1006, String::new()); }
+                    if let Err(e) = ws.send(Message::Binary(b.into())).await { break (1006, cause(&e)); }
                 }
                 Some(Said::Close) | None => {
                     let _ = ws.close(None).await;
@@ -693,8 +768,7 @@ async fn pump<S>(
                 }
             },
         }
-    };
-    events(closed(code, &reason));
+    }
 }
 
 #[cfg(test)]
@@ -1140,5 +1214,75 @@ mod tests {
             "{messages} messages for {} frames",
             TOTAL / 8192
         );
+    }
+
+    /// A hub that takes the socket, then says a text frame `len` bytes long
+    /// is coming and sends the first `sent` of them.
+    async fn hub_announcing(len: usize, sent: usize) -> Url {
+        let (listener, url) = listener().await;
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let head = [&[0x81, 127][..], &(len as u64).to_be_bytes()].concat();
+            let raw = ws.get_mut();
+            let _ = raw.write_all(&head).await;
+            let _ = raw.write_all(&vec![b'x'; sent]).await;
+            while ws.next().await.is_some() {}
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_whole_snapshot_past_the_librarys_frame_default_still_arrives() {
+        let len = 20 << 20;
+        let sockets = Sockets::default();
+        let (events, mut rx) = recorder();
+        sockets
+            .open(
+                "main",
+                0,
+                hub_announcing(len, len).await,
+                token("t"),
+                None,
+                events,
+            )
+            .unwrap();
+        assert_eq!(said(&mut rx).await["type"], "open");
+        let text = said(&mut rx).await;
+        assert_eq!(text["type"], "text");
+        assert_eq!(text["n"], len);
+    }
+
+    #[tokio::test]
+    async fn a_frame_past_the_limit_closes_the_socket_saying_why() {
+        let sockets = Sockets::default();
+        let (events, mut rx) = recorder();
+        sockets
+            .open(
+                "main",
+                0,
+                hub_announcing(MAX_MESSAGE + 1, 0).await,
+                token("t"),
+                None,
+                events,
+            )
+            .unwrap();
+        assert_eq!(said(&mut rx).await["type"], "open");
+        let close = said(&mut rx).await;
+        assert_eq!(close["code"], 1006);
+        let reason = close["reason"].as_str().unwrap();
+        assert!(reason.contains(&MAX_MESSAGE.to_string()), "{reason}");
+    }
+
+    #[test]
+    fn a_cause_never_carries_the_request() {
+        use tokio_tungstenite::tungstenite::error::UrlError;
+        let unreachable = WsError::Url(UrlError::UnableToConnect(
+            "ws://127.0.0.1:1/api/desk/events?token=SENTINEL".into(),
+        ));
+        assert!(!cause(&unreachable).contains("SENTINEL"));
+        let refused = WsError::Io(std::io::ErrorKind::ConnectionRefused.into());
+        assert_eq!(cause(&refused), "connection refused");
     }
 }
