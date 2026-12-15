@@ -323,12 +323,14 @@ export class Turns {
       const after = s.conversations[key];
       if (!before || !after || before === after) return;
       const answers = newAnswers(before, after, since);
+      if (answers.length) useVoiceStore.setState({ reply: answers.map((a) => a.content).join(" ") });
       for (const answer of answers) {
         if (cloud) whole.push(forModel(answer.content));
         else if (!hushed.has(key)) reply.answer(speakable(answer.speech ?? answer.content));
       }
       const failure = failureIn(before, after);
       if (failure !== null) {
+        useVoiceStore.setState({ reply: `${name} couldn't answer.` });
         done();
         if (cloud && whole.length) reply.answer(whole.join(" "));
         else if (!hushed.has(key)) reply.answer(`${name} couldn't answer. ${ERROR_IN_CHAT}`);

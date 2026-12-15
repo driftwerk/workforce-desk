@@ -165,6 +165,10 @@ pub struct Settings {
     /// shown without a click; the rest wait for "Show image".
     #[serde(default)]
     pub image_sites: Vec<String>,
+    /// A face that talks and listens while voice is on. Off unless
+    /// turned on.
+    #[serde(default)]
+    pub talking_head: bool,
     /// Older Desks' hold-to-talk and Ask anyone keys, read once into
     /// `shortcuts` and never written again.
     #[serde(default, skip_serializing)]
@@ -253,6 +257,7 @@ impl Default for Settings {
             layout_on_hub: false,
             emoticons: true,
             image_sites: Vec::new(),
+            talking_head: false,
             push_to_talk_shortcut: None,
             ask_shortcut: None,
             setup: Setup::default(),
@@ -825,6 +830,25 @@ mod tests {
             std::fs::read_to_string(paths.settings())
                 .unwrap()
                 .contains(r#""emoticons": false"#)
+        );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn the_talking_head_is_off_unless_turned_on_and_the_choice_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
+        assert!(!load_settings(&paths).unwrap().talking_head);
+        let chosen = Settings {
+            talking_head: true,
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        assert!(
+            std::fs::read_to_string(paths.settings())
+                .unwrap()
+                .contains(r#""talkingHead": true"#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

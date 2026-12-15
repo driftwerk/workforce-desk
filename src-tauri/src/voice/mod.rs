@@ -23,6 +23,7 @@ use desk_core::Paths;
 use desk_core::backend::Backend;
 use desk_voice::cascade::Voices;
 use desk_voice::conversation::Timing;
+use desk_voice::face::Face;
 use desk_voice::hub::{CloudSpeech, Grant, Hub, Sessions, SpeechError};
 use desk_voice::learner::{KeySource, OpenAiEars};
 use desk_voice::lookup::{self, Endpoints, Lookup};
@@ -113,10 +114,12 @@ pub struct Voice {
     /// What the running engine listens for (see [`only::Plan::key`]); `None`
     /// when it hears everyone.
     judging: Mutex<Option<String>>,
+    /// The talking head's view of whichever engine has the audio.
+    face: Arc<Face>,
 }
 
 impl Voice {
-    pub fn new(paths: &Paths, backend: Option<Backend>) -> Self {
+    pub fn new(paths: &Paths, backend: Option<Backend>, face: Arc<Face>) -> Self {
         Self {
             models: Models::new(default_dir(paths)),
             engine: Mutex::new(None),
@@ -139,6 +142,7 @@ impl Voice {
             held: AtomicBool::new(false),
             enabling: AtomicBool::new(false),
             judging: Mutex::new(None),
+            face,
         }
     }
 
@@ -186,6 +190,7 @@ impl Voice {
         Shared {
             hub: self.hub.clone(),
             kokoro: self.kokoro.clone(),
+            face: self.face.clone(),
         }
     }
 }
@@ -245,6 +250,12 @@ impl VoiceEvents for Events {
 
     fn heard(&self, who: Who) {
         let _ = self.app.emit("voice-heard", who);
+    }
+
+    fn hearing(&self, speaking: bool) {
+        if let Some(voice) = self.app.try_state::<Voice>() {
+            voice.face.hearing(speaking);
+        }
     }
 
     fn cloud_voice_failed(&self, failed: &desk_voice::CloudVoiceFailed) {
@@ -319,6 +330,7 @@ fn kokoro(slot: &Mutex<Option<Arc<Speaker>>>, models: &Models) -> eyre::Result<A
 struct Shared {
     hub: Arc<LocalHub>,
     kokoro: Arc<Mutex<Option<Arc<Speaker>>>>,
+    face: Arc<Face>,
 }
 
 /// Fetches what `kind` runs on and starts it; `None` when voice was turned
@@ -341,7 +353,8 @@ fn start(
     if off.load(Ordering::SeqCst) {
         return Ok(None);
     }
-    let open = desk_voice::audio::open;
+    let face = shared.face.clone();
+    let open = move |input| face.tap(input, desk_voice::audio::open);
     // Only my voice paused is listening as it used to, and the page says so.
     let judge = plan.and_then(|plan| {
         only::judge(&events.app, models, &events, plan, off)
@@ -617,6 +630,13 @@ pub fn voice_speak(
     } else {
         Err("Voice isn't running, so that wasn't read out.".into())
     }
+}
+
+/// Whether the talking head is on screen: only then does voice tell it
+/// anything (`voice-face`).
+#[tauri::command]
+pub fn voice_face(voice: State<'_, Voice>, on: bool) {
+    voice.face.show(on);
 }
 
 #[tauri::command]

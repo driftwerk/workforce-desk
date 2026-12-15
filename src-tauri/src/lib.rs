@@ -1221,11 +1221,16 @@ pub fn run() {
                 });
             }
             let watcher = files::watch_themes(app.handle().clone(), &paths.themes())?;
+            let handle = app.handle().clone();
+            let face = desk_voice::face::Face::start(move |event| {
+                let _ = handle.emit("voice-face", event);
+            });
             // Voice opens the microphone the person chose from the start.
             if let Ok(settings) = files::load_settings(&paths) {
                 desk_voice::audio::prefs::set(settings.audio);
+                face.show(settings.talking_head);
             }
-            app.manage(voice::Voice::new(&paths, backend.clone()));
+            app.manage(voice::Voice::new(&paths, backend.clone(), face));
             app.manage(voice::Enrolling::new(&paths));
             // Every hub socket the page holds, the local hub's admin ones
             // and every paired hub's, and the hubs it reaches by id.
@@ -1531,6 +1536,7 @@ pub fn run() {
             voice::voice_push_to_talk,
             voice::voice_speak,
             voice::voice_stop_speaking,
+            voice::voice_face,
             voice::voice_tool_result,
             voice::voice_try,
             voice::voice_kokoro_voices,

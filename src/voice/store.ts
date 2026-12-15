@@ -13,6 +13,8 @@ interface VoiceStore {
   waiting: Record<string, true>;
   /** Whose answer is being read aloud. */
   speakingFor: string | null;
+  /** What an agent last answered something said to it, or that it couldn't. */
+  reply: string | null;
   /** Voice runs in this window (`useVoice` is mounted). */
   here: boolean;
   error: string | null;
@@ -34,6 +36,7 @@ export const useVoiceStore = create<VoiceStore>(() => ({
   thinking: false,
   waiting: {},
   speakingFor: null,
+  reply: null,
   here: false,
   error: null,
   notice: null,
