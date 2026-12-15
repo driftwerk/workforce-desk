@@ -9,6 +9,8 @@ import { inConversation, TalkingHead } from "./TalkingHead";
 const face = vi.hoisted(() => ({
   shown: [] as boolean[],
   listener: null as ((e: FaceEvent) => void) | null,
+  models: 0,
+  drawn: 0,
 }));
 
 vi.mock("./api", () => ({
@@ -16,7 +18,10 @@ vi.mock("./api", () => ({
     face.shown.push(on);
     return Promise.resolve();
   },
-  faceModel: () => Promise.reject(new Error("unreadable")),
+  faceModel: () => {
+    face.models++;
+    return Promise.reject(new Error("unreadable"));
+  },
   onFace: (f: (e: FaceEvent) => void) => {
     face.listener = f;
     return Promise.resolve(() => {
@@ -24,6 +29,11 @@ vi.mock("./api", () => ({
     });
   },
 }));
+
+vi.mock("./vrm", () => {
+  face.drawn++;
+  return { openVrm: () => Promise.reject(new Error("unreadable")) };
+});
 
 let frames: FrameRequestCallback[] = [];
 const nextFrames = (n: number, ms = 16) => {
@@ -44,6 +54,8 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
   vi.stubGlobal("cancelAnimationFrame", () => undefined);
   face.shown = [];
+  face.models = 0;
+  face.drawn = 0;
   useSettings.setState({ loaded: true, talkingHead: true, talkingHeadModel: null });
   useVoiceStore.setState({ status: { state: "live", agent: "Atlas" }, thinking: false, reply: null });
 });
@@ -78,6 +90,15 @@ describe("what the face is told", () => {
 });
 
 describe("the talking head", () => {
+  it("is off as Desk starts: nothing drawn, read or loaded, and voice tells it nothing", async () => {
+    useSettings.setState({ talkingHead: useSettings.getInitialState().talkingHead, talkingHeadModel: "/Models/atlas.vrm" });
+    const { container } = render(<TalkingHead />);
+    await act(async () => vi.runAllTimersAsync());
+    expect(container.innerHTML).toBe("");
+    expect(frames).toEqual([]);
+    expect(face).toMatchObject({ shown: [false], listener: null, models: 0, drawn: 0 });
+  });
+
   it("is shown only while its setting and voice are both on, and tells voice so", async () => {
     const { container, rerender } = render(<TalkingHead />);
     expect(container.querySelector(".talking-head")).not.toBeNull();
