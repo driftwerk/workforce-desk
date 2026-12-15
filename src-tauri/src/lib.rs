@@ -59,6 +59,7 @@ struct App {
     /// until Desk is set up inside WSL.
     backend: Option<Backend>,
     helper: Mutex<helper::Status>,
+    hubd_log: helper::HubdLog,
     /// Why Desk last couldn't find this computer's hub; none once it has.
     unreached: Mutex<Option<String>>,
     _themes: Mutex<Option<notify::RecommendedWatcher>>,
@@ -81,6 +82,15 @@ impl App {
             tracing::warn!(%why, "Desk couldn't find its helper's hub");
         }
         *kept = why;
+    }
+
+    /// The end of Desk Helper's log, never read on the calling thread: on
+    /// Windows the backend's folder is inside WSL.
+    async fn hubd_log(&self) -> Option<String> {
+        let (paths, backend) = (self.paths.clone(), self.backend.clone());
+        self.hubd_log
+            .tail(move || helper::read_hubd_log(&paths, backend.as_ref()))
+            .await
     }
 }
 
@@ -455,20 +465,23 @@ async fn helper_start(app: State<'_, App>) -> CommandResult<helper::Status> {
 /// Why Desk can't find Desk Helper's hub, while it can't; else what
 /// `desk-hubd.log` last said about Desk Helper stopping, if readable.
 #[tauri::command]
-fn helper_last_reason(app: State<'_, App>) -> Option<String> {
+async fn helper_last_reason(app: State<'_, App>) -> CommandResult<Option<String>> {
     let unreached = app.unreached.lock().expect("unreached").clone();
-    unreached.or_else(|| {
-        let paths = app.backend.as_ref().map_or(&app.paths, |b| &b.paths);
-        helper::last_reason_in(&paths.logs().join("desk-hubd.log"))
+    Ok(match unreached {
+        Some(why) => Some(why),
+        None => app
+            .hubd_log()
+            .await
+            .as_deref()
+            .and_then(helper::shown_reason),
     })
 }
 
 /// How far Desk Helper has got since it last started, from its log; none
 /// when it hasn't logged a start.
 #[tauri::command]
-fn helper_progress(app: State<'_, App>) -> Option<helper::Stage> {
-    let paths = app.backend.as_ref().map_or(&app.paths, |b| &b.paths);
-    helper::stage_in(&paths.logs().join("desk-hubd.log"))
+async fn helper_progress(app: State<'_, App>) -> CommandResult<Option<helper::Stage>> {
+    Ok(app.hubd_log().await.as_deref().and_then(helper::stage))
 }
 
 /// Copies Desk into the Applications folder, then quits and opens the copy
@@ -1364,6 +1377,7 @@ pub fn run() {
                 paths,
                 backend,
                 helper: Mutex::new(helper::Status::Starting),
+                hubd_log: helper::HubdLog::new(desk_core::backend::ASK_WAIT),
                 unreached: Mutex::default(),
                 _themes: Mutex::new(Some(watcher)),
             });

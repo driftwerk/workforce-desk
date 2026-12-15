@@ -17,7 +17,14 @@ pub mod moving;
 #[cfg(windows)]
 mod windows;
 
-use desk_core::backend::Backend;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use desk_core::Paths;
+use desk_core::backend::{ASK_WAIT, Backend};
+use desk_core::host::{Host, Invocation, Wsl};
 use eyre::Result;
 use serde::Serialize;
 
@@ -149,10 +156,10 @@ pub fn last_reason(log: &str) -> Option<String> {
     None
 }
 
-/// The reason from the log file at `path`, reading only its end, with any
-/// secret in it taken out (it is shown on screen).
-pub fn last_reason_in(path: &std::path::Path) -> Option<String> {
-    last_reason(&log_tail(path)?).map(|r| desk_core::redact::redact(&r, &[]))
+/// The [`last_reason`] in `log`, with any secret in it taken out (it is
+/// shown on screen).
+pub fn shown_reason(log: &str) -> Option<String> {
+    last_reason(log).map(|r| desk_core::redact::redact(&r, &[]))
 }
 
 /// How far Desk Helper has got since it last started, as its log says.
@@ -189,20 +196,99 @@ pub fn stage(log: &str) -> Option<Stage> {
     )
 }
 
-/// The [`stage`] in the log file at `path`, reading only its end.
-pub fn stage_in(path: &std::path::Path) -> Option<Stage> {
-    stage(&log_tail(path)?)
+/// Desk Helper's own log, in the backend's `logs` folder.
+const HUBD_LOG: &str = "desk-hubd.log";
+
+/// How much of the end of [`HUBD_LOG`] is read.
+const TAIL_BYTES: u64 = 64 * 1024;
+
+/// The end of [`HUBD_LOG`]: from the backend's own folder on this computer
+/// (the app's, before Windows has a backend); inside WSL, through
+/// `wsl.exe`, never waiting past [`ASK_WAIT`], since a read through
+/// Windows' share of the distro can stall for good.
+pub fn read_hubd_log(paths: &Paths, backend: Option<&Backend>) -> Option<String> {
+    if let Some(Host::Wsl(w)) = backend.map(|b| &b.host) {
+        let out = hubd_log_tail(w).output_within(ASK_WAIT).ok()?;
+        return out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    local_tail(&backend.map_or(paths, |b| &b.paths).logs().join(HUBD_LOG))
 }
 
-fn log_tail(path: &std::path::Path) -> Option<String> {
+/// `tail` of [`HUBD_LOG`] inside the distro.
+fn hubd_log_tail(w: &Wsl) -> Invocation {
+    Host::Wsl(w.clone()).invocation(
+        "tail",
+        &[
+            "-c",
+            &TAIL_BYTES.to_string(),
+            &format!("{}/logs/{HUBD_LOG}", w.root()),
+        ],
+    )
+}
+
+fn local_tail(path: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)))
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))
         .ok()?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// [`HUBD_LOG`]'s end, read off the calling thread and one read at a time:
+/// while one is under way, and once one outlasts its wait, the last read's
+/// answer stands. A read that never ends holds up no other.
+pub struct HubdLog {
+    last: Arc<Mutex<Option<String>>>,
+    reading: Arc<AtomicBool>,
+    wait: Duration,
+}
+
+/// Lets the next read start once this one has ended, however it ended.
+struct Reading(Arc<AtomicBool>);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl HubdLog {
+    pub fn new(wait: Duration) -> Self {
+        Self {
+            last: Arc::default(),
+            reading: Arc::default(),
+            wait,
+        }
+    }
+
+    /// The log's end as `read` gives it, or the last answer while another
+    /// read is under way or this one takes longer than the wait.
+    pub async fn tail(
+        &self,
+        read: impl FnOnce() -> Option<String> + Send + 'static,
+    ) -> Option<String> {
+        let last = || self.last.lock().expect("hubd log").clone();
+        if self.reading.swap(true, Ordering::AcqRel) {
+            return last();
+        }
+        let (kept, reading) = (Arc::clone(&self.last), Reading(Arc::clone(&self.reading)));
+        let read = tauri::async_runtime::spawn_blocking(move || {
+            let _reading = reading;
+            let got = read();
+            *kept.lock().expect("hubd log") = got.clone();
+            got
+        });
+        match tokio::time::timeout(self.wait, read).await {
+            Ok(Ok(got)) => got,
+            Ok(Err(_)) | Err(_) => last(),
+        }
+    }
 }
 
 /// A development run, which manages nothing: `DESK_HOME` set, unless
@@ -267,13 +353,13 @@ mod tests {
     #[test]
     fn the_reason_shown_has_its_secrets_taken_out() {
         let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("desk-hubd.log");
+        std::fs::create_dir_all(dir.path().join("logs")).unwrap();
         std::fs::write(
-            &log,
+            dir.path().join("logs").join(HUBD_LOG),
             "t ERROR desk_hubd::supervise: exiting: Postgres failed: postgres://desk:s3cretpassw0rd@127.0.0.1:5433/desk refused\n",
         )
         .unwrap();
-        let said = last_reason_in(&log).unwrap();
+        let said = shown_reason(&read_hubd_log(&Paths::at(dir.path()), None).unwrap()).unwrap();
         assert!(said.starts_with("Postgres failed"), "{said}");
         assert!(!said.contains("s3cretpassw0rd"), "{said}");
     }
@@ -293,6 +379,82 @@ mod tests {
         let again = format!("{paired}{first}");
         assert_eq!(stage(&again), Some(Stage::Starting));
         assert_eq!(stage(""), None);
+    }
+
+    #[test]
+    fn only_the_end_of_the_backends_own_log_is_read_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Paths::at(dir.path().join("app"));
+        let backend = Backend::native(Paths::at(dir.path().join("backend")));
+        let logs = backend.paths.logs();
+        std::fs::create_dir_all(&logs).unwrap();
+        let log = format!("{}end", "x".repeat(2 * TAIL_BYTES as usize));
+        std::fs::write(logs.join(HUBD_LOG), &log).unwrap();
+        let read = read_hubd_log(&app, Some(&backend)).unwrap();
+        assert_eq!(read.len() as u64, TAIL_BYTES);
+        assert!(read.ends_with("end"));
+        assert_eq!(read_hubd_log(&app, None), None);
+    }
+
+    #[test]
+    fn inside_wsl_the_log_is_asked_of_the_distro_never_read_through_its_share() {
+        let w = Wsl {
+            distro: "Ubuntu".into(),
+            user: "sarah".into(),
+            home: "/home/sarah".into(),
+            automount: "/mnt/".into(),
+        };
+        let asked = hubd_log_tail(&w);
+        assert_eq!(asked.program, Path::new("wsl.exe"));
+        assert_eq!(
+            asked.args[asked.args.len() - 4..],
+            [
+                "tail",
+                "-c",
+                "65536",
+                "/home/sarah/.local/share/Desk/logs/desk-hubd.log"
+            ]
+        );
+        assert!(!asked.args.iter().any(|a| a.contains("wsl.localhost")));
+    }
+
+    #[tokio::test]
+    async fn a_read_runs_off_the_calling_thread() {
+        let log = HubdLog::new(Duration::from_secs(5));
+        let caller = std::thread::current().id();
+        let elsewhere = log
+            .tail(move || Some((std::thread::current().id() != caller).to_string()))
+            .await;
+        assert_eq!(elsewhere.as_deref(), Some("true"));
+    }
+
+    #[tokio::test]
+    async fn a_read_that_never_ends_holds_up_no_caller_and_starts_no_other() {
+        let log = HubdLog::new(Duration::from_millis(100));
+        assert_eq!(
+            log.tail(|| Some("first".into())).await.as_deref(),
+            Some("first")
+        );
+        let (_never, stalled) = std::sync::mpsc::channel::<()>();
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&reads);
+        let stuck = move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _ = stalled.recv();
+            None
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(log.tail(stuck).await.as_deref(), Some("first"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let counted = Arc::clone(&reads);
+        let again = log
+            .tail(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Some("second".into())
+            })
+            .await;
+        assert_eq!(again.as_deref(), Some("first"));
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
 
     #[cfg(target_os = "macos")]
