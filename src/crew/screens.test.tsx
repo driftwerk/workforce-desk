@@ -632,3 +632,38 @@ describe("Updates in a boss's Settings", () => {
     expect(screen.queryByRole("heading", { name: "Updates" })).toBeNull();
   });
 });
+
+describe("Updates read aloud in an agent's Settings", () => {
+  const remote = { id: "dw", label: "Driftwerk", url: "https://dw.example", local: false, revision: "t" };
+  const allan: Agent = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
+  const bea: Agent = { ...allan, id: "bea", name: "Bea" };
+  const choice = () => screen.getByRole("combobox", { name: /Read their updates aloud/ }) as HTMLSelectElement;
+
+  beforeEach(() => {
+    useChat.setState({ hubs: [remote], roster: [allan, bea], hubFeatures: { dw: new Set(["desk.speech"]) } });
+    useSettings.setState({ voice: true, spokenUpdates: {} });
+  });
+
+  it("is chosen for each agent on its own, Off until chosen", () => {
+    const { unmount } = render(<AgentSettings agent={allan} hub={remote} onOpenFiles={() => {}} />);
+    expect(choice().value).toBe("");
+    fireEvent.change(choice(), { target: { value: "important" } });
+    unmount();
+    render(<AgentSettings agent={bea} hub={remote} onOpenFiles={() => {}} />);
+    expect(choice().value).toBe("");
+    fireEvent.change(choice(), { target: { value: "all" } });
+    expect(useSettings.getState().spokenUpdates).toEqual({ "dw/allan": "important", "dw/bea": "all" });
+    fireEvent.change(choice(), { target: { value: "" } });
+    expect(useSettings.getState().spokenUpdates).toEqual({ "dw/allan": "important" });
+  });
+
+  it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {
+    useSettings.setState({ voice: false });
+    const { unmount } = render(<AgentSettings agent={allan} hub={remote} onOpenFiles={() => {}} />);
+    expect(screen.getByText(/Turn on Talk to agents by name in Settings → Voice to hear them\./)).toBeTruthy();
+    unmount();
+    useChat.setState({ hubFeatures: {} });
+    render(<AgentSettings agent={allan} hub={remote} onOpenFiles={() => {}} />);
+    expect(screen.queryByRole("combobox", { name: /Read their updates aloud/ })).toBeNull();
+  });
+});

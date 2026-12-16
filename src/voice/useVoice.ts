@@ -2,7 +2,10 @@ import { useEffect } from "react";
 import { acknowledgement } from "./ack";
 import { shown } from "./heard";
 import { hubOf, useChat } from "../chat/store";
-import { agentKey, type Agent, type DeskVoice } from "../chat/types";
+import type { HubMessage } from "../chat/history";
+import { agentKey, type Agent, type DeliveryKind, type DeskVoice } from "../chat/types";
+import { deskCall } from "../hub/client";
+import type { HubRef } from "../hub/net";
 import { useSettings } from "../settings/store";
 import { useAppHold, useAppShortcut, useGlobalShortcut } from "../shortcuts/manager";
 import {
@@ -39,6 +42,7 @@ import type { VoiceSpec } from "../platform";
 import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 import { ERROR_IN_CHAT, speakable } from "./speakable";
 import { NORMAL, withSpeed } from "./speed";
+import { heardAt, newsOf, SPEECH_FEATURE, updateInChat, type SpokenUpdates } from "./updates";
 import { useVoiceStore } from "./store";
 import { moodOf, type Mood } from "../face/mood";
 import { failureKey, whoseVoice } from "./cloudVoice";
@@ -189,11 +193,60 @@ export const setSpeed = (agent: string, speed: number): void => {
   set({ voiceSpeeds: withSpeed(voiceSpeeds, agent, speed) });
 };
 
+/** Which of `agent`'s (by key) updates are read aloud, if any. */
+export const spokenUpdatesOf = (agent: string): SpokenUpdates | null => useSettings.getState().spokenUpdates[agent] ?? null;
+
+/** Has `agent`'s (by key) updates read aloud at `level`, or none, from now on. */
+export const setSpokenUpdates = (agent: string, level: SpokenUpdates | null): void => {
+  const { spokenUpdates, set } = useSettings.getState();
+  const { [agent]: _was, ...others } = spokenUpdates;
+  set({ spokenUpdates: level ? { ...others, [agent]: level } : others });
+};
+
+/** Whether voice is on and its engine running, to say anything with. */
+const voiceOn = (): boolean => useSettings.getState().voice && useVoiceStore.getState().status.state !== "off";
+
 /** Reads `text`, something delivered to be spoken, aloud in `agent`'s voice
  *  while voice is on. */
 export const readAloud = (agent: Agent, text: string): void => {
-  if (!useSettings.getState().voice || useVoiceStore.getState().status.state === "off") return;
+  if (!voiceOn()) return;
   aloud(agent).answer(speakable(text));
+};
+
+/** Updates read aloud lately, by hub, agent and message: each of a hub's
+ *  replicas signals a delivery. */
+const updatesRead = new Set<string>();
+const UPDATES_KEPT = 500;
+
+/** The last update on its way to being said: each waits for the one before,
+ *  so they're heard in the order they came. */
+let updatesSaid: Promise<void> = Promise.resolve();
+
+/** `text`, `agent`'s words on `hub`, as the hub writes them to be heard in
+ *  `agent`'s voice; that it's in the chat where the hub can't. */
+const toHear = async (hub: HubRef, agent: Agent, text: string): Promise<string> => {
+  if (!useChat.getState().hubFeatures[hub.id]?.has(SPEECH_FEATURE)) return updateInChat(agent.name);
+  try {
+    const { speech } = await deskCall<{ speech: string }>(hub, "POST", `/api/desk/agents/${encodeURIComponent(agent.id)}/speech`, {
+      text,
+      voice: speechOf(voiceOf(agent)),
+    });
+    return speech.trim() || updateInChat(agent.name);
+  } catch {
+    return updateInChat(agent.name);
+  }
+};
+
+/** Reads `said` (its text `text`), delivered as `kind` by `agent` on `hub`,
+ *  aloud as an update, once, while voice is on and `agent`'s updates of its
+ *  news are to be heard: in the words the hub writes for hearing it. */
+export const readUpdate = (hub: HubRef, agent: Agent, kind: DeliveryKind, said: HubMessage, text: string): void => {
+  const key = `${agentKey(agent)}/${said.id}`;
+  if (!voiceOn() || updatesRead.has(key) || !heardAt(spokenUpdatesOf(agentKey(agent)), newsOf(kind, said))) return;
+  updatesRead.add(key);
+  if (updatesRead.size > UPDATES_KEPT) updatesRead.delete(updatesRead.values().next().value!);
+  const words = toHear(hub, agent, text);
+  updatesSaid = updatesSaid.then(() => words).then((w) => readAloud(agent, w));
 };
 
 /** Agents whose answers aren't wanted aloud any more: stopped, or the
