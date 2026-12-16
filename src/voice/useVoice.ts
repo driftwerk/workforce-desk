@@ -440,7 +440,7 @@ export class Turns {
     const baseline = asked(useChat.getState().conversations[key]);
     const whole: string[] = [];
     const toldIds = new Set<string>();
-    const turnsTold = new Set<string | undefined>();
+    const turnsTold = new Set<string>();
     let closing: ReturnType<typeof setTimeout> | null = null;
     let closingId: string | undefined;
     let inTurn = false;
@@ -497,8 +497,8 @@ export class Turns {
       if (!useChat.getState().conversations[key]?.endsOwn) return false;
       if (toldIds.has(id)) return true;
       toldIds.add(id);
-      if (!closing || !turnsTold.has(turn)) hear([{ content: text }]);
-      if (!closing) turnsTold.add(turn);
+      if (!closing || turn === undefined || !turnsTold.has(turn)) hear([{ content: text }]);
+      if (!closing && turn !== undefined) turnsTold.add(turn);
       if (id === closingId) answered();
       return true;
     };

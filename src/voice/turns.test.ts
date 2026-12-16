@@ -464,6 +464,15 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     expect(useVoiceStore.getState().waiting).toEqual({});
   });
 
+  it("says closing words whose turn the hub doesn't name", () => {
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(given, ...ownTurn("Checking."));
+    bossTold(key, "m1", "On it.", { closing: false });
+    frames(ownTurnEnds);
+    bossTold(key, "kept-1", "Both wait on review.", { closing: true });
+    expect(said()).toEqual(["On it.", "Both wait on review."]);
+  });
+
   it("says its answer once when the closing words that say it again come before its turn's end", () => {
     fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
     frames(given, ...ownTurn("Checking."));
