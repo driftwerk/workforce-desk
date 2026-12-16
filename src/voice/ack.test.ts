@@ -22,6 +22,11 @@ describe("the line said at once to a spoken request", () => {
     "Is the build green?",
     "Are the tests passing?",
     "What failed overnight?",
+    "Do I have any meetings today?",
+    "How many emails do I have?",
+    "Is my flight on time?",
+    "How's the build looking?",
+    "What's going on with the build?",
   ])("says it's looking when asked to find something out: %s", (text) => {
     expect(acknowledgement(text)).toMatch(/look|check/i);
   });
@@ -35,6 +40,11 @@ describe("the line said at once to a spoken request", () => {
     "Yes, do it.",
     "Sounds good, go for it.",
     "Please update the ticket.",
+    "Run the tests.",
+    "Kick off the deploy.",
+    "Email Eden and say thanks.",
+    "Text my wife I'm late.",
+    "Restart the server.",
   ])("says it's on it when asked to do something: %s", (text) => {
     expect(acknowledgement(text)).toMatch(/on it|get that done/i);
   });
@@ -85,6 +95,9 @@ describe("the line said at once to a spoken request", () => {
     "Are there any questions?",
     "What was that?",
     "What a great week!",
+    "Read it again.",
+    "Can you read that back?",
+    "What was the first one?",
     "I’m good, thanks.",
     "",
     "   ",

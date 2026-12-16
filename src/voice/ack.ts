@@ -2,7 +2,7 @@
  *  work, so the person hears it was taken: nothing for anything else, which
  *  the agent answers as quickly as anything could. */
 
-const DO = "send|reply|respond|write|draft|book|schedule|create|add|update|change|fix|set up|cancel|move|delete|remove|order|buy|remind|deploy|merge|build|prepare|plan|organi[sz]e|sort out|upload|download|install|forward|archive|accept|decline|post|publish|pay";
+const DO = "send|reply|respond|write|draft|book|schedule|create|add|update|change|fix|set up|cancel|move|delete|remove|order|buy|remind|deploy|merge|build|prepare|plan|organi[sz]e|sort out|upload|download|install|forward|archive|accept|decline|post|publish|pay|run|restart|kick off|email|text|message";
 
 /** The start of what's said, past words that only lead into it. */
 const LEAD = "(?:^|[.,;!?]\\s*)(?:(?:okay|ok|so|now|then|also|and|right|alright|just|um|uh|oh|actually|yes|yeah) )*";
@@ -15,10 +15,10 @@ const COMMAND = new RegExp(`(?:${ASKED}|\\bgo ahead and )(?:${DO})\\b|${LEAD}(?:
 
 /** Asked to find something out, or asked about the person's things or what's happened. */
 const LOOKUP = new RegExp(
-  `${ASKED}(?:check|(?:look|have a look|take a look) (?:at|into|up|for|through|over|in)|find|search|summari[sz]e|read|review|research|investigate|compare|analy[sz]e|go through|dig into|pull up|figure out|work out|see (?:if|whether|what|who|when|how|why|where)|tell me (?:what|who|when|whether|if|how|about))\\b` +
+  `${ASKED}(?:check|(?:look|have a look|take a look) (?:at|into|up|for|through|over|in)|find|search|summari[sz]e|read(?! (?:it|that|this)\\b)|review|research|investigate|compare|analy[sz]e|go through|dig into|pull up|figure out|work out|see (?:if|whether|what|who|when|how|why|where)|tell me (?:what|who|when|whether|if|how|about))\\b` +
     `|${LEAD}(?:did|has|is there|are there|was there|were there)\\b(?! (?:you|i|anything else|any questions)\\b)` +
-    `|${LEAD}(?:is|are|was|were) the\\b` +
-    `|${LEAD}(?:what|who|when|which|where|how many|how much)(?:'s)?\\b(?:(?=[^.?!]*\\b(?:my|our|me|us|failed|happened|status|today|tonight|tomorrow|yesterday|overnight)\\b)| (?:did|has|have|was|were) (?!(?:you|i|that|it)\\b))` +
+    `|${LEAD}(?:(?:is|are|was|were) the|do i have|have i got|is my|are my|how(?:'s| is) the|what's going on with)\\b` +
+    `|${LEAD}(?:what|who|when|which|where|how many|how much)(?:'s)?\\b(?:(?=[^.?!]*\\b(?:my|our|me|us|i have|failed|happened|status|today|tonight|tomorrow|yesterday|overnight)\\b)| (?:did|has|have) (?!(?:you|i|that|it)\\b))` +
     "|\\bany(?:thing)? (?:new|news|update|updates|word|reply|replies|email|emails|mail|message|messages)\\b",
   "i",
 );
