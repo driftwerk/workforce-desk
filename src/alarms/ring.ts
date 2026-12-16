@@ -37,7 +37,7 @@ const voiceOf = (key: string): VoiceSpec => {
 };
 
 /** Desk's own player: the voice engine, or the speakers while voice is off. */
-export const player: Player = {
+export const alarmPlayer: Player = {
   play: (r, ring, gain) => invoke<number | null>("voice_alarm", { ring, gain, ...clipOf(r, voiceOf(r.agentKey)) }),
   stop: (ring) => invoke<void>("voice_alarm_stop", { ring }),
 };
@@ -73,7 +73,7 @@ const keyOf = (r: Ringing) => `${r.id}@${r.at}`;
 
 /** Keeps the alarm that should be sounding sounding, with `player`, until
  *  the answer is called. */
-export function conduct(play: Player = player, now = Date.now): () => void {
+export function conduct(play: Player = alarmPlayer, now = Date.now): () => void {
   const since = now();
   const started = new Set<string>();
   const done = new Set<string>();

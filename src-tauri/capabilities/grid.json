@@ -113,6 +113,7 @@
     "allow-voice-stop-speaking",
     "allow-voice-tool-result",
     "allow-voice-try",
+    "allow-voice-alarm",
     "allow-voice-kokoro-voices",
     "allow-voice-engine-voices",
     "allow-voice-lookup",
