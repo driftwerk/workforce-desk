@@ -382,6 +382,34 @@ describe("conversation", () => {
       expect(kept.messages.map((m) => m.id)).toEqual([said.messages[0]!.id, "told-1", "reply-1"]);
     });
 
+    it("shows what it says live as working notes, as the hub keeps them, and its closing words as one once it ends", () => {
+      const said = run([...tool, ...answer("Looking."), { type: "message", content: "Two tickets are blocked.", id: "told-1" }, ...answer("Both wait on review.")], boss);
+      expect(said.messages.map((m) => [m.content, !!m.note])).toEqual([
+        ["Looking.", true],
+        ["Two tickets are blocked.", false],
+        ["Both wait on review.", true],
+      ]);
+      const ended = reduce(said, { type: "turn_end", id: "reply-1" });
+      expect(ended.messages.at(-1)).toMatchObject({ id: "reply-1", content: "Both wait on review.", note: true, status: "complete" });
+      const snapshot = run([{ type: "turn_snapshot", id: "live-1", text: "Grouping." }], boss);
+      expect(snapshot.messages[0]).toMatchObject({ id: "live-1", note: true });
+    });
+
+    it("never takes a word it told you for its closing words", () => {
+      const said = run([...answer("Looking."), { type: "message", content: "Two tickets are blocked." }], boss);
+      const ended = reduce(said, { type: "turn_end", id: "reply-1" });
+      expect(ended.messages.map((m) => [m.id === "reply-1", m.content, !!m.note])).toEqual([
+        [false, "Two tickets are blocked.", false],
+        [true, "Looking.", true],
+      ]);
+    });
+
+    it("shows an answer to you as one, outside a boss's own turn or DM", () => {
+      const ofYours: ServerMessage[] = [{ type: "stream_start", turn_ref: "r1" }, { type: "stream_delta", turn_ref: "r1", content: "Green." }, { type: "stream_end", turn_ref: "r1" }];
+      expect(run(ofYours, boss).messages.some((m) => m.note)).toBe(false);
+      expect(run([...tool, ...answer("Looking.")], streams).messages.some((m) => m.note)).toBe(false);
+    });
+
     it("ends on its error, and never holds a turn of yours", () => {
       expect(run([...answer("Looking."), { type: "error", error: "It broke" }], boss)).toMatchObject({ unprompted: false });
       expect(run([{ type: "typing", turn_ref: "r1" }, { type: "stream_start", turn_ref: "r1" }, { type: "stream_end", turn_ref: "r1" }], boss)).toMatchObject({ unprompted: false, working: null });
