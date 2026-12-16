@@ -142,6 +142,8 @@ describe("spoken turns", () => {
     expect(useVoiceStore.getState().talkingWith).toBe("local/kai");
     turns.heard({ agent: "Atlas", text: "anything new?", callId: "fc-4" });
     turns.status({ state: "live", agent: "Kai" });
+    turns.status({ state: "speaking" });
+    turns.status({ state: "live", agent: "Kai" });
     expect(useVoiceStore.getState().talkingWith).toBe(key);
   });
 
