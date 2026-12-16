@@ -9,7 +9,7 @@ import { FakeSocket } from "../testing/sockets";
 import { claimMode, owner, QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { acknowledgement } from "./ack";
-import { endConversation, REPLY_SILENCE_MS, sayInTalk, setSpeed, switchConversation, talkOrEnd, Turns } from "./useVoice";
+import { bossTold, BOSS_QUIET_MS, endConversation, REPLY_SILENCE_MS, sayInTalk, setSpeed, switchConversation, talkOrEnd, Turns } from "./useVoice";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/plugin-global-shortcut", () => ({ register: vi.fn(), unregister: vi.fn() }));
@@ -259,20 +259,31 @@ const streamed = (ref: string, text: string, speech?: string): ServerMessage[] =
   { type: "stream_end", turn_ref: ref },
 ];
 
-describe("a spoken answer on a hub that says when turns end", () => {
-  /** The turn the next thing said gets, once the store has sent it. */
-  const sendsTurn = (ref: string) =>
-    useChat.setState({
-      send: vi.fn(() => {
-        useChat.setState((s) => {
-          const c = s.conversations[key]!;
-          const turn = { ref, replyId: null, text: "", working: null, tools: [], attachments: [], state: "live" as const, acked: false };
-          return { conversations: { ...s.conversations, [key]: { ...c, turns: { ...c.turns, [ref]: turn } } } };
-        });
-        return true;
-      }),
-    });
+/** The turn the next thing said gets, once the store has sent it, asked
+ *  with the message of `clientId` where the hub names one. */
+const sendsTurn = (ref: string, clientId?: string) =>
+  useChat.setState({
+    send: vi.fn(() => {
+      useChat.setState((s) => {
+        const c = s.conversations[key]!;
+        const turn = {
+          ref,
+          replyId: null,
+          text: "",
+          working: null,
+          tools: [],
+          attachments: [],
+          state: "live" as const,
+          acked: false,
+          ...(clientId ? { clientId } : {}),
+        };
+        return { conversations: { ...s.conversations, [key]: { ...c, turns: { ...c.turns, [ref]: turn } } } };
+      });
+      return true;
+    }),
+  });
 
+describe("a spoken answer on a hub that says when turns end", () => {
   beforeEach(() => {
     useChat.setState({
       conversations: { [key]: { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream, FEATURES.place]) } },
@@ -360,6 +371,159 @@ describe("a spoken answer on a hub that says when turns end", () => {
       return { conversations: { ...s.conversations, [key]: { ...c, messages: [old, ...c.messages] } } };
     });
     expect(said()).toEqual([ack("did the build pass?")]);
+  });
+});
+
+describe("a spoken answer from a boss that runs its DM as one conversation", () => {
+  /** The boss's own turn: its working note, streamed with no turn of yours. */
+  const ownTurn = (note: string): ServerMessage[] => [
+    { type: "typing" },
+    { type: "stream_start" },
+    { type: "stream_delta", content: note },
+    { type: "stream_end" },
+  ];
+  const ownTurnEnds: ServerMessage = { type: "turn_end", id: "kept-1" };
+  /** The hub takes what was said into the boss's conversation, ending its turn at once. */
+  const given: ServerMessage = { type: "turn_end", turn_ref: "t1" };
+
+  beforeEach(() => {
+    useChat.setState({
+      conversations: { [key]: { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.place]) } },
+    });
+    sendsTurn("t1");
+  });
+
+  it("says its words to you, never its working notes, through its turn to the closing words after it", () => {
+    const turns = fresh();
+    useMic.setState({ talk: key });
+    turns.heard({ agent: null, text: "what's blocking the release?" });
+    frames(given);
+    expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+    frames(...ownTurn("Checking the board."));
+    expect(bossTold(key, "m1", "Two tickets are blocked.")).toBe(true);
+    frames(...ownTurn("Reading the second one."), ownTurnEnds);
+    expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+    expect(bossTold(key, "kept-1", "Both wait on review.")).toBe(true);
+    expect(said()).toEqual(["Two tickets are blocked.", "Both wait on review."]);
+    expect(useVoiceStore.getState()).toMatchObject({ waiting: {}, thinking: false });
+    expect(bossTold(key, "m3", "Something later.")).toBe(false);
+    expect(said()).toHaveLength(2);
+  });
+
+  it("says each of its words once, however often they're delivered", () => {
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(given, ...ownTurn("Looking."));
+    expect(bossTold(key, "m1", "Nothing new.")).toBe(true);
+    expect(bossTold(key, "m1", "Nothing new.")).toBe(true);
+    expect(said()).toEqual(["Nothing new."]);
+  });
+
+  it("stops waiting once its closing words haven't come after its turn", () => {
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(given, ...ownTurn("Looking."));
+    bossTold(key, "m1", "Nothing new.");
+    frames(ownTurnEnds);
+    vi.advanceTimersByTime(BOSS_QUIET_MS - 1);
+    expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+    vi.advanceTimersByTime(1);
+    expect(useVoiceStore.getState().waiting).toEqual({});
+    expect(bossTold(key, "m2", "Something later.")).toBe(false);
+  });
+
+  it("goes on waiting through another turn it takes to answer", () => {
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(given, ...ownTurn("Looking."), ownTurnEnds, ...ownTurn("Answering what was left."));
+    vi.advanceTimersByTime(BOSS_QUIET_MS);
+    expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+    frames(ownTurnEnds);
+    expect(bossTold(key, "kept-1", "Nothing new.")).toBe(true);
+    expect(said()).toEqual(["Nothing new."]);
+    expect(useVoiceStore.getState().waiting).toEqual({});
+  });
+
+  it("takes its words told after its turn ended as more of the answer, until the closing words that turn kept", () => {
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(given, ...ownTurn("Checking."), ownTurnEnds);
+    bossTold(key, "m1", "Two tickets are blocked.");
+    expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+    bossTold(key, "kept-1", "Both wait on review.");
+    expect(said()).toEqual(["Two tickets are blocked.", "Both wait on review."]);
+    expect(useVoiceStore.getState().waiting).toEqual({});
+  });
+
+  it("is answered at its turn's end when its closing words came first", () => {
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(given, ...ownTurn("Checking."));
+    bossTold(key, "kept-1", "Nothing is.");
+    expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+    frames(ownTurnEnds);
+    expect(useVoiceStore.getState().waiting).toEqual({});
+  });
+
+  it("stops waiting on a boss that takes no turn for what it was given", () => {
+    useSettings.setState({ voiceEngine: "gpt-live" });
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?", callId: "fc-1" });
+    frames(given);
+    vi.advanceTimersByTime(BOSS_QUIET_MS - 1);
+    expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+    vi.advanceTimersByTime(1);
+    expect(calls("voice_tool_result")).toEqual([["voice_tool_result", { callId: "fc-1", text: "Atlas had nothing to say." }]]);
+  });
+
+  it("says the answer of a turn the hub ran itself, as any agent's", () => {
+    sendsTurn("t1", "c1");
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(...ownTurn("A note of its own."), ownTurnEnds, ...streamed("t1", "Nothing is."));
+    expect(said()).toEqual(["Nothing is."]);
+    frames({ type: "turn_end", turn_ref: "t1" });
+    expect(useVoiceStore.getState().waiting).toEqual({});
+  });
+
+  it("says nothing more once the conversation ended", () => {
+    const turns = fresh();
+    useMic.setState({ talk: key });
+    turns.heard({ agent: null, text: "what's blocking the release?" });
+    endConversation(key);
+    frames(given, ...ownTurn("Looking."));
+    expect(bossTold(key, "m1", "Nothing new.")).toBe(true);
+    expect(said()).toEqual([]);
+  });
+
+  it("is answered in writing when the DM says so", () => {
+    useMic.setState({ talk: key });
+    useSettings.setState({ writtenReplies: [key] });
+    fresh().heard({ agent: null, text: "note the release date" });
+    frames(given, ...ownTurn("Noting."));
+    expect(bossTold(key, "m1", "Noted: the 14th.")).toBe(true);
+    expect(calls("voice_speak")).toHaveLength(0);
+  });
+
+  it("hands a voice model all its words at once, at their end", () => {
+    useSettings.setState({ voiceEngine: "gpt-live" });
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?", callId: "fc-1" });
+    frames(given, ...ownTurn("Checking the board."));
+    bossTold(key, "m1", "Two tickets are blocked.");
+    expect(calls("voice_tool_result")).toHaveLength(0);
+    frames(ownTurnEnds);
+    bossTold(key, "kept-1", "**Both** wait on review.");
+    expect(calls("voice_tool_result")).toEqual([["voice_tool_result", { callId: "fc-1", text: "Two tickets are blocked. Both wait on review." }]]);
+  });
+
+  it("tells a voice model when it had nothing to say", () => {
+    useSettings.setState({ voiceEngine: "gpt-live" });
+    fresh().heard({ agent: "Atlas", text: "thanks", callId: "fc-1" });
+    frames(given, ...ownTurn("Reacting."), ownTurnEnds);
+    vi.advanceTimersByTime(BOSS_QUIET_MS);
+    expect(calls("voice_tool_result")).toEqual([["voice_tool_result", { callId: "fc-1", text: "Atlas had nothing to say." }]]);
+  });
+
+  it("leaves words of a boss nothing said aloud waits on, and of an agent whose turns answer, to be read as delivered", () => {
+    fresh();
+    expect(bossTold(key, "m1", "The export is merged.")).toBe(false);
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: { ...s.conversations[key]!, endsOwn: false } } }));
+    made[0]!.heard({ agent: "Atlas", text: "what's blocking the release?" });
+    expect(bossTold(key, "m1", "The export is merged.")).toBe(false);
+    expect(said()).toEqual([]);
   });
 });
 

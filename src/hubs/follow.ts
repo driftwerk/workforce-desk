@@ -3,13 +3,13 @@ import { textOf, type HubMessage } from "../chat/history";
 import { ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
-import { agentKey, DESK_DM, type HubAccount } from "../chat/types";
+import { agentKey, DESK_DM, type Agent, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
-import { readAloud } from "../voice/useVoice";
+import { bossTold, readAloud } from "../voice/useVoice";
 import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { HubLink, type Delivered } from "./link";
@@ -93,20 +93,29 @@ export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | und
   return told ? dmNotice(hub, d, said, name) : null;
 }
 
+/** Reads `said`, delivered as `d` by `agent`, aloud: a boss's own words to
+ *  you in its DM as its answer to what you said to it aloud, else what the
+ *  hub says is to be heard. */
+export function readDelivered(agent: Agent, d: Delivered, said: HubMessage | undefined) {
+  const text = said ? textOf(said) : "";
+  if (!text) return;
+  if (d.channel === DESK_DM && said?.mark?.told && bossTold(agentKey(agent), d.messageId, text)) return;
+  if (d.spoken) readAloud(agent, text);
+}
+
 /** A message was delivered into one of your conversations on `hub`. */
 async function arrived(hub: HubAccount, d: Delivered) {
   await drainer.drain(hub, d.agentId, d.channel).catch(() => false);
   const said = drainer.said(hub.id, d.agentId, d.messageId);
   const { roster } = useChat.getState();
   const agent = roster.find((a) => a.hubId === hub.id && a.id === d.agentId);
-  const text = said ? textOf(said) : "";
   if (d.channel === DESK_DM) void refreshDms(hub);
   const parent = threadParent(d.channel);
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
   if (notice) notifyPlace(notice);
   if (ringsAloud(sourceKey(hub.id, d.agentId, d.messageId))) return;
-  if (d.spoken && agent && text) readAloud(agent, text);
+  if (agent) readDelivered(agent, d, said);
 }
 
 /** A thread of DM `base` on `parent` was posted in with no turn of its own
