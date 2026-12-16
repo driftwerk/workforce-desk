@@ -320,6 +320,15 @@ describe("conversation", () => {
       expect(isRunning(ended)).toBe(false);
     });
 
+    it("keeps in a boss's DM the id its own turn's end kept its closing words under, until another ends", () => {
+      const kept = run([...answer("Merged."), { type: "turn_end", id: "kept-1" }], boss);
+      expect(kept.closedWith).toBe("kept-1");
+      expect(reduce(kept, { type: "turn_end", turn_ref: "t1" }).closedWith).toBe("kept-1");
+      expect(run([...answer("Again."), { type: "turn_end" }], kept).closedWith).toBeUndefined();
+      expect(run([...answer("Again."), { type: "error", error: "failed" }], kept).closedWith).toBeUndefined();
+      expect(run([...answer("Merged."), { type: "turn_end", id: "kept-1" }], streams).closedWith).toBeUndefined();
+    });
+
     it("stops running a grace after its last frame when its end never comes", () => {
       const between = run(answer("Looking."), boss);
       expect(isRunning(between, between.heardAt! + STREAM_END_GRACE_MS - 1)).toBe(true);
