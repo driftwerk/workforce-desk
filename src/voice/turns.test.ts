@@ -8,6 +8,7 @@ import { setDevToken } from "../hub/devTokens";
 import { FakeSocket } from "../testing/sockets";
 import { claimMode, owner, QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
+import { acknowledgement } from "./ack";
 import { endConversation, REPLY_SILENCE_MS, sayInTalk, setSpeed, switchConversation, talkOrEnd, Turns } from "./useVoice";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -34,6 +35,8 @@ const fresh = (): Turns => {
 };
 
 const calls = (command: string) => vi.mocked(invoke).mock.calls.filter(([c]) => c === command);
+const said = () => calls("voice_speak").map(([, a]) => (a as { text: string }).text);
+const ack = (text: string) => acknowledgement(text, [])!;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -74,19 +77,40 @@ describe("spoken turns", () => {
     expect(calls("voice_speak")).toHaveLength(0);
   });
 
-  it("reads the cascade's answers aloud, and says nothing before them", () => {
+  it("reads the cascade's answers aloud, saying at once that it's on the request", () => {
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "what failed overnight?" });
+    expect(calls("voice_speak")).toEqual([["voice_speak", { text: ack("what failed overnight?"), voice: fish }]]);
     expect(useChat.getState().send).toHaveBeenCalledWith(key, "what failed overnight?", {
       voice: { reply: "spoken", speech: { provider: "fish_audio" } },
     });
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
     vi.advanceTimersByTime(60_000);
-    expect(calls("voice_speak")).toHaveLength(0);
+    expect(calls("voice_speak")).toHaveLength(1);
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests failed.") } }));
-    expect(calls("voice_speak")).toEqual([["voice_speak", { text: "Two tests failed.", voice: fish }]]);
+    expect(calls("voice_speak").at(-1)).toEqual(["voice_speak", { text: "Two tests failed.", voice: fish }]);
     expect(calls("voice_tool_result")).toHaveLength(0);
     expect(useVoiceStore.getState()).toMatchObject({ waiting: {}, speakingFor: key, thinking: false });
+  });
+
+  it("says nothing before the answer to small talk", () => {
+    fresh().heard({ agent: "Atlas", text: "Hey Atlas, how are you?" });
+    vi.advanceTimersByTime(60_000);
+    expect(calls("voice_speak")).toHaveLength(0);
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("All good.") } }));
+    expect(said()).toEqual(["All good."]);
+  });
+
+  it("stops at a barge-in on what it said at once, and speaks up when something more is said", () => {
+    const turns = fresh();
+    turns.heard({ agent: "Atlas", text: "check my email" });
+    turns.stopped();
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Nothing new.") } }));
+    expect(said()).toEqual([ack("check my email")]);
+    turns.heard({ agent: "Atlas", text: "and the calendar?" });
+    const next = answer("Two meetings.");
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: { ...next, messages: [{ ...next.messages[0]!, id: "a2" }] } } }));
+    expect(said()).toEqual([ack("check my email"), ack("and the calendar?"), "Two meetings."]);
   });
 
   it("tells the model when it named someone who isn't there", () => {
@@ -198,21 +222,21 @@ describe("a spoken answer on a hub that says when turns end", () => {
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "what failed?" });
     frames(...streamed("t1", "Let me check."));
-    expect(calls("voice_speak").map(([, a]) => (a as { text: string }).text)).toEqual(["Let me check."]);
+    expect(said()).toEqual([ack("what failed?"), "Let me check."]);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
     frames({ type: "tool_start", turn_ref: "t1", content: "logs" }, { type: "tool_end", turn_ref: "t1", content: "logs" });
     frames(...streamed("t1", "Two tests failed."));
-    expect(calls("voice_speak").map(([, a]) => (a as { text: string }).text)).toEqual(["Let me check.", "Two tests failed."]);
+    expect(said()).toEqual([ack("what failed?"), "Let me check.", "Two tests failed."]);
     frames({ type: "turn_end", turn_ref: "t1" });
     expect(useVoiceStore.getState().waiting).toEqual({});
     frames(...streamed("other", "Something later."));
-    expect(calls("voice_speak")).toHaveLength(2);
+    expect(calls("voice_speak")).toHaveLength(3);
   });
 
   it("says what the voice is to say, and shows what's to be shown", () => {
     fresh().heard({ agent: "Atlas", text: "what failed?" });
     frames(...streamed("t1", "Found it.", "(excited) Found it."));
-    expect(calls("voice_speak")[0]![1]).toMatchObject({ text: "(excited) Found it." });
+    expect(calls("voice_speak").at(-1)![1]).toMatchObject({ text: "(excited) Found it." });
     expect(useChat.getState().conversations[key]!.messages.at(-1)!.content).toBe("Found it.");
   });
 
@@ -239,7 +263,7 @@ describe("a spoken answer on a hub that says when turns end", () => {
     frames(...streamed("t1", "Let me check."));
     turns.stopped();
     frames(...streamed("t1", "Two tests failed."));
-    expect(calls("voice_speak")).toHaveLength(1);
+    expect(said()).toEqual([ack("what failed?"), "Let me check."]);
   });
 
   it("speaks up again when something is said after that", () => {
@@ -249,7 +273,7 @@ describe("a spoken answer on a hub that says when turns end", () => {
     sendsTurn("t2");
     turns.heard({ agent: "Atlas", text: "actually, which one?" });
     frames({ type: "injected" }, ...streamed("t1", "The first."));
-    expect(calls("voice_speak").map(([, a]) => (a as { text: string }).text)).toEqual(["The first."]);
+    expect(said()).toEqual([ack("what failed?"), ack("actually, which one?"), "The first."]);
   });
 
   it("goes on to say the live turn's answer to what was absorbed into it", () => {
@@ -259,7 +283,7 @@ describe("a spoken answer on a hub that says when turns end", () => {
     sendsTurn("t2");
     turns.heard({ agent: "Atlas", text: "and yesterday?" });
     frames({ type: "injected" }, { type: "stream_delta", turn_ref: "t1", content: "Both days." }, { type: "stream_end", turn_ref: "t1" });
-    expect(calls("voice_speak").map(([, a]) => (a as { text: string }).text)).toEqual(["Both days."]);
+    expect(said()).toEqual([ack("what failed?"), ack("and yesterday?"), "Both days."]);
     frames({ type: "turn_end", turn_ref: "t1" });
     expect(useVoiceStore.getState().waiting).toEqual({});
   });
@@ -271,7 +295,7 @@ describe("a spoken answer on a hub that says when turns end", () => {
       const old: ChatMessage = { id: "h", role: "assistant", content: "Last week.", status: "complete", at: "2020-01-01T00:00:00Z", tools: [] };
       return { conversations: { ...s.conversations, [key]: { ...c, messages: [old, ...c.messages] } } };
     });
-    expect(calls("voice_speak")).toHaveLength(0);
+    expect(said()).toEqual([ack("what failed?")]);
   });
 });
 
@@ -286,10 +310,14 @@ describe("the engine that says a DM's answer", () => {
   const listening = (turns: Turns) => turns.status({ state: "listening", conversation: null });
   const flush = () => vi.advanceTimersByTimeAsync(0);
 
-  it("stays up from a hold until the answer has been said, not while it's thought about", async () => {
+  it("stays up from a hold while what it says at once and then the answer are said, not while it's thought about", async () => {
     const turns = fresh();
     useMic.setState({ hold: key, pressed: false });
     turns.heard({ agent: null, text: "what failed?" });
+    expect(claimMode()).toBe("held");
+    await flush();
+    speaking(turns);
+    listening(turns);
     expect(claimMode()).toBeNull();
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests.") } }));
     expect(claimMode()).toBe("held");
@@ -318,7 +346,7 @@ describe("the engine that says a DM's answer", () => {
     fresh().heard({ agent: "Atlas", text: "what failed?" });
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests.") } }));
     expect(claimMode()).toBeNull();
-    expect(calls("voice_speak")).toHaveLength(1);
+    expect(said()).toEqual([ack("what failed?"), "Two tests."]);
   });
 
   it("lets go when there's nothing to say it with, and says so", async () => {
@@ -337,10 +365,9 @@ describe("the engine that says a DM's answer", () => {
   it("says a reply that was only a direction, with nothing to read", () => {
     useMic.setState({ talk: key });
     fresh().heard({ agent: null, text: "tell me a joke" });
-    const said = { ...answer(""), messages: [{ ...answer("").messages[0]!, speech: "(laughing)" }] };
-    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: said } }));
-    expect(calls("voice_speak")).toHaveLength(1);
-    expect(vi.mocked(invoke).mock.calls.find(([c]) => c === "voice_speak")?.[1]).toMatchObject({ text: "(laughing)" });
+    const direction = { ...answer(""), messages: [{ ...answer("").messages[0]!, speech: "(laughing)" }] };
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: direction } }));
+    expect(said()).toEqual([ack("tell me a joke"), "(laughing)"]);
   });
 
   describe("when the engine doesn't say it's speaking", () => {
@@ -348,8 +375,8 @@ describe("the engine that says a DM's answer", () => {
     const answered = async () => {
       const turns = fresh();
       useMic.setState({ talk: key });
-      turns.heard({ agent: null, text: "what failed?" });
-      useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests.") } }));
+      turns.heard({ agent: null, text: "how are you?" });
+      useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Good, thanks.") } }));
       useMic.setState({ talk: null });
       await flush();
       expect(useMic.getState().replying).toBe(1);
@@ -401,7 +428,7 @@ describe("the engine that says a DM's answer", () => {
     expect(useMic.getState().talk).toBeNull();
     expect(calls("voice_stop_speaking")).toHaveLength(1);
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests.") } }));
-    expect(calls("voice_speak")).toHaveLength(0);
+    expect(said()).toEqual([ack("what failed?")]);
   });
 
   it("moving the conversation to another agent stops what the first was saying, and hears the next", () => {
@@ -412,7 +439,7 @@ describe("the engine that says a DM's answer", () => {
     expect(useMic.getState()).toMatchObject({ talk: "local/scout", from: key });
     expect(calls("voice_stop_speaking")).toHaveLength(1);
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests.") } }));
-    expect(calls("voice_speak")).toHaveLength(0);
+    expect(said()).toEqual([ack("what failed?")]);
     switchConversation("local/scout");
     expect(calls("voice_stop_speaking")).toHaveLength(1);
   });
@@ -507,6 +534,7 @@ describe("an exercise answered in a talk", () => {
       voice: { reply: "spoken", speech: expect.anything() },
     });
     expect(useVoiceStore.getState().transcript).toBe("Quiz: 2 of 3.");
+    expect(calls("voice_speak")).toHaveLength(0);
     turns.stop();
     expect(sayInTalk(key, "again", "again")).toBe(false);
   });

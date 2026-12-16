@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { acknowledgement } from "./ack";
 import { shown } from "./heard";
 import { hubOf, useChat } from "../chat/store";
 import { agentKey, type Agent, type DeskVoice } from "../chat/types";
@@ -237,7 +238,7 @@ let running: Turns | null = null;
 export const sayInTalk = (key: string, text: string, shown: string): boolean => {
   const { talk, hold } = useMic.getState();
   if (!running || talk !== key || hold || replyOf(key) === "written") return false;
-  running.heard({ agent: null, text });
+  running.heard({ agent: null, text }, false);
   useVoiceStore.setState({ transcript: shown });
   return true;
 };
@@ -274,7 +275,9 @@ export class Turns {
     repliesOver();
   }
 
-  heard(u: Utterance) {
+  /** `acknowledge`: say at once, to a spoken request that takes work, that
+   *  it was taken. */
+  heard(u: Utterance, acknowledge = true) {
     const chat = useChat.getState();
     const mic = owner();
     if (mic?.mode === "hold") holdDone();
@@ -293,6 +296,8 @@ export class Turns {
       this.current = agent;
       chat.openDm(key);
     }
+    const ack = acknowledge && !u.callId && !written ? acknowledgement(u.text, chat.roster.map((a) => a.name)) : null;
+    if (ack) reply.answer(ack);
     const voice: DeskVoice = written
       ? { reply: "written" }
       : { reply: "spoken", speech: u.callId ? { provider: voiceEngine(useSettings.getState().voiceEngine).id } : speechOf(voiceOf(agent)) };
