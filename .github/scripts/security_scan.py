@@ -15,8 +15,7 @@ import os
 import subprocess
 import sys
 
-TRIVY = "aquasec/trivy:0.69.3"
-XEOL = "noqcks/xeol:v0.10.8"
+TRIVY = "public.ecr.aws/aquasecurity/trivy:0.69.3"
 TRIVY_CACHE = os.path.expanduser("~/.cache/trivy")
 DOCKER_SOCKET = ["-v", "/var/run/docker.sock:/var/run/docker.sock"]
 
@@ -33,6 +32,8 @@ def trivy(target_args):
     report = run_json([
         "docker", "run", "--rm", *DOCKER_SOCKET, "-v", f"{TRIVY_CACHE}:/root/.cache/trivy", *target_args[0],
         TRIVY, *target_args[1], "--quiet", "--scanners", "vuln", "--severity", "CRITICAL,HIGH",
+        "--db-repository", "public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2",
+        "--java-db-repository", "public.ecr.aws/aquasecurity/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1",
         "--format", "json", *target_args[2],
     ])
     findings = []
@@ -50,26 +51,6 @@ def trivy(target_args):
     return sorted(unique.values(), key=lambda f: (f["severity"] != "CRITICAL", f["package"], f["id"]))
 
 
-def xeol(image):
-    report = run_json(["docker", "run", "--rm", *DOCKER_SOCKET, XEOL, "--platform", "linux/amd64", "-q", "-l", "3m", "-o", "json", image])
-    today = datetime.date.today().isoformat()
-    found = []
-    for match in report.get("matches") or []:
-        cycle, artifact = match["Cycle"], match["artifact"]
-        found.append({
-            "product": cycle["ProductName"],
-            "version": artifact.get("version") or cycle["ReleaseCycle"],
-            "eol": cycle["Eol"],
-            "past": cycle["Eol"] <= today,
-        })
-    return found
-
-
-def scan_image(image):
-    vulns = trivy(([], ["image", "--platform", "linux/amd64"], [image]))
-    return {"target": image, "vulns": vulns, "eol": xeol(image)}
-
-
 def eol_matches(report):
     today = datetime.date.today().isoformat()
     found = []
@@ -84,11 +65,19 @@ def eol_matches(report):
     return found
 
 
+def xeol(target, *flags):
+    return eol_matches(run_json(["xeol", *flags, "-q", "-l", "3m", "-o", "json", target]))
+
+
+def scan_image(image):
+    vulns = trivy(([], ["image", "--platform", "linux/amd64"], [image]))
+    return {"target": image, "vulns": vulns, "eol": xeol(image, "--platform", "linux/amd64")}
+
+
 def scan_tree(path):
     mount = os.path.abspath(path)
     vulns = trivy((["-v", f"{mount}:/src:ro"], ["fs", "--skip-dirs", "**/node_modules,**/target"], ["/src"]))
-    eol = eol_matches(run_json(["docker", "run", "--rm", "-v", f"{mount}:/src:ro", XEOL, "-q", "-l", "3m", "-o", "json", "dir:/src"]))
-    return {"target": f"source: {path}", "vulns": vulns, "eol": eol}
+    return {"target": f"source: {path}", "vulns": vulns, "eol": xeol(f"dir:{mount}")}
 
 
 def needs_action(scan):
