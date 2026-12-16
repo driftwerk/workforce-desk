@@ -12,6 +12,7 @@ on:
     branches: [main]
     paths:
       - '.github/scripts/security_scan.py'
+      - '.github/scripts/test_security_scan.py'
       - '.github/scripts/security-scan-issue.sh'
       - '.github/workflows/security-scan.yml'
 
@@ -47,6 +48,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/xeol"
           tar -xzf "$archive" -C "$RUNNER_TEMP/xeol" xeol
           echo "$RUNNER_TEMP/xeol" >> "$GITHUB_PATH"
+      - name: Test the scan script
+        run: python3 .github/scripts/test_security_scan.py
       - name: Scan
         id: scan
         run: |
