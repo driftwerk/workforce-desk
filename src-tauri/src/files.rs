@@ -192,6 +192,49 @@ pub struct Settings {
     /// but `nightly` is Stable.
     #[serde(default = "default_update_channel")]
     pub update_channel: String,
+    /// How reminders and scheduled jobs ring, unless one says otherwise.
+    /// Older files have none: Desk's defaults.
+    #[serde(default)]
+    pub alarms: AlarmPrefs,
+}
+
+/// How an alarm rings unless the reminder or job says otherwise. Its
+/// position, sound and tone are kept as text so a newer Desk's choice
+/// survives; the UI checks them and falls back to its defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AlarmPrefs {
+    /// Reminders ring.
+    pub reminders: bool,
+    /// Scheduled jobs ring when they deliver.
+    pub jobs: bool,
+    /// Where on the screen it shows (`top_right`, `center`, …).
+    pub position: String,
+    /// `tone`, `voice`, `tone_then_voice` or `silent`.
+    pub sound: String,
+    /// Which tone (`chime`, `bell`, …).
+    pub tone: String,
+    /// How long it goes on sounding; none rings once.
+    pub repeat_minutes: u32,
+    /// How long a snooze lasts.
+    pub snooze_minutes: u32,
+    /// How many times it can be snoozed.
+    pub snoozes: u32,
+}
+
+impl Default for AlarmPrefs {
+    fn default() -> Self {
+        Self {
+            reminders: true,
+            jobs: true,
+            position: "top_right".into(),
+            sound: "tone".into(),
+            tone: "chime".into(),
+            repeat_minutes: 1,
+            snooze_minutes: 5,
+            snoozes: 3,
+        }
+    }
 }
 
 /// The first-run setup's progress, kept so it can be picked up again.
@@ -272,6 +315,7 @@ impl Default for Settings {
             ask_shortcut: None,
             setup: Setup::default(),
             update_channel: default_update_channel(),
+            alarms: AlarmPrefs::default(),
         }
     }
 }
@@ -924,6 +968,39 @@ mod tests {
                 .unwrap()
                 .contains(r#""voiceSpeeds": {"#)
         );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn alarms_round_trip_and_older_files_ring_as_desk_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system","voice":true}"#).unwrap();
+        assert_eq!(load_settings(&paths).unwrap().alarms, AlarmPrefs::default());
+        std::fs::write(
+            paths.settings(),
+            r#"{"alarms":{"jobs":false,"repeatMinutes":5}}"#,
+        )
+        .unwrap();
+        let partial = load_settings(&paths).unwrap().alarms;
+        assert_eq!(
+            partial,
+            AlarmPrefs {
+                jobs: false,
+                repeat_minutes: 5,
+                ..AlarmPrefs::default()
+            }
+        );
+        let chosen = Settings {
+            alarms: AlarmPrefs {
+                position: "bottom_left".into(),
+                sound: "tone_then_voice".into(),
+                snoozes: 0,
+                ..AlarmPrefs::default()
+            },
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }
 
