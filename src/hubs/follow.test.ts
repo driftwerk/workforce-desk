@@ -35,13 +35,13 @@ describe("reading a delivery aloud", () => {
   it("gives a boss's own words to you in its DM to what you said to it aloud", () => {
     vi.mocked(bossTold).mockReturnValue(true);
     readDelivered(hub, allan, delivered({ spoken: true }), told);
-    expect(bossTold).toHaveBeenCalledWith("hub-1/allan", "m1", "The export is merged.", false);
+    expect(bossTold).toHaveBeenCalledWith("hub-1/allan", "m1", "The export is merged.", { closing: false });
     expect(readAloud).not.toHaveBeenCalled();
   });
 
   it("says which of a boss's words to you are the closing words its turn kept: no delivery of its own", () => {
     readDelivered(hub, allan, delivered({ messageId: "kept-1" }), { id: "kept-1", from: "agent", text: "Both wait on review.", mark: { told: true, turn: "c:2" } });
-    expect(bossTold).toHaveBeenCalledWith("hub-1/allan", "kept-1", "Both wait on review.", true);
+    expect(bossTold).toHaveBeenCalledWith("hub-1/allan", "kept-1", "Both wait on review.", { closing: true, turn: "c:2" });
   });
 
   it("reads what the hub says is to be heard when nothing said aloud waits on it", () => {

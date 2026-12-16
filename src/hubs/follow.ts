@@ -9,7 +9,7 @@ import { deskState } from "../restore/boot";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
-import { bossTold, readAloud, readUpdate } from "../voice/useVoice";
+import { bossTold, readAloud, readUpdate, type Told } from "../voice/useVoice";
 import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { HubLink, type Delivered } from "./link";
@@ -93,15 +93,21 @@ export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | und
   return told ? dmNotice(hub, d, said, name) : null;
 }
 
+/** What a boss's own words to you, kept with `mark`, are: its turn's
+ *  closing words are no delivery of its own. */
+const toldAs = (mark: NonNullable<HubMessage["mark"]>): Told => ({
+  closing: !mark.delivery,
+  ...(mark.turn ? { turn: mark.turn } : {}),
+});
+
 /** Reads `said`, delivered as `d` by `agent` on `hub`, aloud: a boss's own
- *  words to you in its DM as its answer to what you said to it aloud (its
- *  turn's closing words are no delivery of its own), else
+ *  words to you in its DM as its answer to what you said to it aloud, else
  *  what the hub says is to be heard, else as an update, when you hear
  *  `agent`'s. */
 export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: HubMessage | undefined) {
   const text = said ? textOf(said) : "";
   if (!said || !text) return;
-  if (d.channel === DESK_DM && said.mark?.told && bossTold(agentKey(agent), d.messageId, text, !said.mark.delivery)) return;
+  if (d.channel === DESK_DM && said.mark?.told && bossTold(agentKey(agent), d.messageId, text, toldAs(said.mark))) return;
   if (d.spoken) readAloud(agent, text);
   else readUpdate(hub, agent, d.kind, said, text);
 }

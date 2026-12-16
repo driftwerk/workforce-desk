@@ -383,6 +383,9 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     { type: "stream_end" },
   ];
   const ownTurnEnds: ServerMessage = { type: "turn_end", id: "kept-1" };
+  /** A word the boss told you in its turn, and the closing words that turn kept. */
+  const word = { closing: false, turn: "c:1" };
+  const closing = { closing: true, turn: "c:1" };
   /** The hub takes what was said into the boss's conversation, ending its turn at once. */
   const given: ServerMessage = { type: "turn_end", turn_ref: "t1" };
 
@@ -400,34 +403,34 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     frames(given);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
     frames(...ownTurn("Checking the board."));
-    expect(bossTold(key, "m1", "Two tickets are blocked.", false)).toBe(true);
+    expect(bossTold(key, "m1", "Two tickets are blocked.", word)).toBe(true);
     frames(...ownTurn("Reading the second one."), ownTurnEnds);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
-    expect(bossTold(key, "kept-1", "Both wait on review.", true)).toBe(true);
+    expect(bossTold(key, "kept-1", "Both wait on review.", closing)).toBe(true);
     expect(said()).toEqual(["Two tickets are blocked."]);
     expect(useVoiceStore.getState()).toMatchObject({ waiting: {}, thinking: false });
-    expect(bossTold(key, "m3", "Something later.", false)).toBe(false);
+    expect(bossTold(key, "m3", "Something later.", word)).toBe(false);
     expect(said()).toHaveLength(1);
   });
 
   it("says each of its words once, however often they're delivered", () => {
     fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
     frames(given, ...ownTurn("Looking."));
-    expect(bossTold(key, "m1", "Nothing new.", false)).toBe(true);
-    expect(bossTold(key, "m1", "Nothing new.", false)).toBe(true);
+    expect(bossTold(key, "m1", "Nothing new.", word)).toBe(true);
+    expect(bossTold(key, "m1", "Nothing new.", word)).toBe(true);
     expect(said()).toEqual(["Nothing new."]);
   });
 
   it("stops waiting once its closing words haven't come after its turn", () => {
     fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
     frames(given, ...ownTurn("Looking."));
-    bossTold(key, "m1", "Nothing new.", false);
+    bossTold(key, "m1", "Nothing new.", word);
     frames(ownTurnEnds);
     vi.advanceTimersByTime(BOSS_QUIET_MS - 1);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
     vi.advanceTimersByTime(1);
     expect(useVoiceStore.getState().waiting).toEqual({});
-    expect(bossTold(key, "m2", "Something later.", false)).toBe(false);
+    expect(bossTold(key, "m2", "Something later.", word)).toBe(false);
   });
 
   it("goes on waiting through another turn it takes to answer", () => {
@@ -436,7 +439,7 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     vi.advanceTimersByTime(BOSS_QUIET_MS);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
     frames(ownTurnEnds);
-    expect(bossTold(key, "kept-1", "Nothing new.", true)).toBe(true);
+    expect(bossTold(key, "kept-1", "Nothing new.", closing)).toBe(true);
     expect(said()).toEqual(["Nothing new."]);
     expect(useVoiceStore.getState().waiting).toEqual({});
   });
@@ -444,18 +447,28 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
   it("takes its words told after its turn ended as the answer, until the closing words that turn kept, which say it again", () => {
     fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
     frames(given, ...ownTurn("Checking."), ownTurnEnds);
-    bossTold(key, "m1", "Two tickets are blocked.", false);
+    bossTold(key, "m1", "Two tickets are blocked.", word);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
-    bossTold(key, "kept-1", "Both wait on review.", true);
+    bossTold(key, "kept-1", "Both wait on review.", closing);
     expect(said()).toEqual(["Two tickets are blocked."]);
+    expect(useVoiceStore.getState().waiting).toEqual({});
+  });
+
+  it("says the closing words of a turn that told you nothing, though one before it did", () => {
+    fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
+    frames(given, ...ownTurn("Checking."));
+    bossTold(key, "m1", "On it.", word);
+    frames(ownTurnEnds, ...ownTurn("Answering what was left."), { type: "turn_end", id: "kept-2" });
+    bossTold(key, "kept-2", "Both wait on review.", { closing: true, turn: "c:2" });
+    expect(said()).toEqual(["On it.", "Both wait on review."]);
     expect(useVoiceStore.getState().waiting).toEqual({});
   });
 
   it("says its answer once when the closing words that say it again come before its turn's end", () => {
     fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
     frames(given, ...ownTurn("Checking."));
-    bossTold(key, "m1", "Two tickets are blocked.", false);
-    bossTold(key, "kept-1", "Two tickets are blocked, and I noted it on the ticket.", true);
+    bossTold(key, "m1", "Two tickets are blocked.", word);
+    bossTold(key, "kept-1", "Two tickets are blocked, and I noted it on the ticket.", closing);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
     frames(ownTurnEnds);
     expect(said()).toEqual(["Two tickets are blocked."]);
@@ -465,7 +478,7 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
   it("is answered at its turn's end when its closing words came first", () => {
     fresh().heard({ agent: "Atlas", text: "what's blocking the release?" });
     frames(given, ...ownTurn("Checking."));
-    bossTold(key, "kept-1", "Nothing is.", true);
+    bossTold(key, "kept-1", "Nothing is.", closing);
     expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
     frames(ownTurnEnds);
     expect(useVoiceStore.getState().waiting).toEqual({});
@@ -496,7 +509,7 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     turns.heard({ agent: null, text: "what's blocking the release?" });
     endConversation(key);
     frames(given, ...ownTurn("Looking."));
-    expect(bossTold(key, "m1", "Nothing new.", false)).toBe(true);
+    expect(bossTold(key, "m1", "Nothing new.", word)).toBe(true);
     expect(said()).toEqual([]);
   });
 
@@ -505,7 +518,7 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     useSettings.setState({ writtenReplies: [key] });
     fresh().heard({ agent: null, text: "note the release date" });
     frames(given, ...ownTurn("Noting."));
-    expect(bossTold(key, "m1", "Noted: the 14th.", false)).toBe(true);
+    expect(bossTold(key, "m1", "Noted: the 14th.", word)).toBe(true);
     expect(calls("voice_speak")).toHaveLength(0);
   });
 
@@ -513,10 +526,10 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     useSettings.setState({ voiceEngine: "gpt-live" });
     fresh().heard({ agent: "Atlas", text: "what's blocking the release?", callId: "fc-1" });
     frames(given, ...ownTurn("Checking the board."));
-    bossTold(key, "m1", "Two tickets are blocked.", false);
+    bossTold(key, "m1", "Two tickets are blocked.", word);
     expect(calls("voice_tool_result")).toHaveLength(0);
     frames(ownTurnEnds);
-    bossTold(key, "kept-1", "**Both** wait on review.", true);
+    bossTold(key, "kept-1", "**Both** wait on review.", closing);
     expect(calls("voice_tool_result")).toEqual([["voice_tool_result", { callId: "fc-1", text: "Two tickets are blocked." }]]);
   });
 
@@ -530,10 +543,10 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
 
   it("leaves words of a boss nothing said aloud waits on, and of an agent whose turns answer, to be read as delivered", () => {
     fresh();
-    expect(bossTold(key, "m1", "The export is merged.", false)).toBe(false);
+    expect(bossTold(key, "m1", "The export is merged.", word)).toBe(false);
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: { ...s.conversations[key]!, endsOwn: false } } }));
     made[0]!.heard({ agent: "Atlas", text: "what's blocking the release?" });
-    expect(bossTold(key, "m1", "The export is merged.", false)).toBe(false);
+    expect(bossTold(key, "m1", "The export is merged.", word)).toBe(false);
     expect(said()).toEqual([]);
   });
 });
