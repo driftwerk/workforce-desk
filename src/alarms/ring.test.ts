@@ -65,6 +65,15 @@ describe("sounding an alarm", () => {
     expect(played).toEqual(["a"]);
   });
 
+  it("waits out an agent speaking, and rings once it is done, even one that rings only once", async () => {
+    const answers = [null, null, RING_MS];
+    const player = { play: vi.fn(async () => (answers.length ? answers.shift()! : RING_MS)), stop: vi.fn(async () => undefined) };
+    const done = sound(alarm("a", { repeatMinutes: 0 }), new AbortController().signal, player, 1);
+    await pass(3 * PAUSE_MS + RING_MS);
+    await done;
+    expect(player.play).toHaveBeenCalledTimes(3);
+  });
+
   it("stops as soon as it is told to", async () => {
     const { played, player } = recorder();
     const stop = new AbortController();

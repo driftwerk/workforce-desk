@@ -14,10 +14,11 @@ import { useAlarms } from "./store";
 /** The pause between one ring and the next. */
 export const PAUSE_MS = 1_500;
 
-/** Plays one ring of an alarm as `ring`, answering its length (ms), and
- *  stops `ring`, played or still being made. */
+/** Plays one ring of an alarm as `ring`, answering its length (ms), or
+ *  null when it can't yet (an agent is speaking), and stops `ring`, played
+ *  or still being made. */
 export interface Player {
-  play: (r: Ringing, ring: number) => Promise<number>;
+  play: (r: Ringing, ring: number) => Promise<number | null>;
   stop: (ring: number) => Promise<void>;
 }
 
@@ -37,7 +38,7 @@ const voiceOf = (key: string): VoiceSpec => {
 
 /** Desk's own player: the voice engine, or the speakers while voice is off. */
 export const player: Player = {
-  play: (r, ring) => invoke<number>("voice_alarm", { ring, ...clipOf(r, voiceOf(r.agentKey)) }),
+  play: (r, ring) => invoke<number | null>("voice_alarm", { ring, ...clipOf(r, voiceOf(r.agentKey)) }),
   stop: (ring) => invoke<void>("voice_alarm_stop", { ring }),
 };
 
@@ -55,11 +56,13 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> =>
  *  or until `signal` aborts. */
 export async function sound(r: Ringing, signal: AbortSignal, player: Player, ring: number, now = Date.now): Promise<void> {
   const until = soundsUntil(r);
+  let rang = false;
   do {
     const ms = await player.play(r, ring);
     if (signal.aborted) return;
-    await pause(ms + PAUSE_MS, signal);
-  } while (!signal.aborted && now() < until);
+    rang ||= ms !== null;
+    await pause((ms ?? 0) + PAUSE_MS, signal);
+  } while (!signal.aborted && (now() < until || !rang));
 }
 
 const keyOf = (r: Ringing) => `${r.id}@${r.at}`;

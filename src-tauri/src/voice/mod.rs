@@ -815,9 +815,10 @@ impl AlarmRings {
 /// sample is and kept for the next ring. Words that can't be made are
 /// left out, and an alarm with nothing else rings the usual tone: it is
 /// never silent. With voice on it plays as the engine's own speech, so the
-/// conversation knows it for what it says and its echo is cancelled; with
-/// voice off, through the speakers. How long it rings, in milliseconds:
-/// none for a ring stopped while its words were being made.
+/// conversation knows it for what it says and its echo is cancelled, but
+/// never behind an agent speaking: `None`, to ring again once it is done.
+/// With voice off it plays through the speakers. How long it rings, in
+/// milliseconds: none for a ring stopped while its words were being made.
 #[tauri::command]
 pub async fn voice_alarm(
     app: AppHandle,
@@ -826,7 +827,7 @@ pub async fn voice_alarm(
     tone: Option<Tone>,
     say: Option<String>,
     voice: Option<VoiceSpec>,
-) -> CommandResult<u64> {
+) -> CommandResult<Option<u64>> {
     let speech = match (say, voice) {
         (Some(text), Some(spec)) => alarm_speech(&app, &desk, spec, text)
             .await
@@ -839,10 +840,16 @@ pub async fn voice_alarm(
     let millis = tones::millis(&audio);
     let mut rings = lock(&desk.alarm_rings);
     if !rings.start(ring) {
-        return Ok(0);
+        return Ok(Some(0));
+    }
+    let speaking = lock(&desk.engine)
+        .as_ref()
+        .is_some_and(|running| running.engine().state() == VoiceState::Speaking);
+    if speaking {
+        return Ok(None);
     }
     desk.play(&desk.alarm, audio)?;
-    Ok(millis)
+    Ok(Some(millis))
 }
 
 /// `text` in `spec`, as the alarm said it last or made now.
