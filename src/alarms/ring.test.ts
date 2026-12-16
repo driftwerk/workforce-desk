@@ -50,7 +50,7 @@ describe("one ring", () => {
 describe("sounding an alarm", () => {
   it("rings again after each pause until its minutes are up, then stops", async () => {
     const { played, player } = recorder();
-    const done = sound(alarm("a", { repeatMinutes: 1 }), new AbortController().signal, player);
+    const done = sound(alarm("a", { repeatMinutes: 1 }), new AbortController().signal, player, 1);
     await pass(60_000 + RING_MS + PAUSE_MS);
     await done;
     const rings = Math.ceil(60_000 / (RING_MS + PAUSE_MS));
@@ -59,28 +59,16 @@ describe("sounding an alarm", () => {
 
   it("rings once when it repeats for no minutes", async () => {
     const { played, player } = recorder();
-    const done = sound(alarm("a", { repeatMinutes: 0 }), new AbortController().signal, player);
+    const done = sound(alarm("a", { repeatMinutes: 0 }), new AbortController().signal, player, 1);
     await pass(RING_MS + PAUSE_MS);
     await done;
     expect(played).toEqual(["a"]);
   });
 
-  it("stops a ring told to stop while it was still being made", async () => {
-    let made = (_ms: number) => undefined as void;
-    const player = { play: vi.fn(() => new Promise<number>((done) => (made = done))), stop: vi.fn(async () => undefined) };
-    const stop = new AbortController();
-    const done = sound(alarm("a", { repeatMinutes: 5 }), stop.signal, player);
-    stop.abort();
-    made(RING_MS);
-    await done;
-    expect(player.stop).toHaveBeenCalledTimes(1);
-    expect(player.play).toHaveBeenCalledTimes(1);
-  });
-
   it("stops as soon as it is told to", async () => {
     const { played, player } = recorder();
     const stop = new AbortController();
-    const done = sound(alarm("a", { repeatMinutes: 5 }), stop.signal, player);
+    const done = sound(alarm("a", { repeatMinutes: 5 }), stop.signal, player, 1);
     await pass(RING_MS);
     stop.abort();
     await done;
@@ -121,6 +109,24 @@ describe("which alarm sounds", () => {
     await pass(60_000);
     expect(played).toEqual(["old", "new"]);
     stop();
+  });
+
+  it("stops only the ring it stopped, never the next one's, even while the first is still being made", async () => {
+    const rings: number[] = [];
+    const player = {
+      play: vi.fn((_r: Ringing, ring: number) => (rings.push(ring), ring === rings[0] ? new Promise<number>(() => undefined) : Promise.resolve(RING_MS))),
+      stop: vi.fn(async (_ring: number) => undefined),
+    };
+    const stop = conduct(player);
+    raise(alarm("old", { repeatMinutes: 5 }));
+    await pass(0);
+    raise(alarm("new", { repeatMinutes: 5 }));
+    await pass(0);
+    expect(rings).toHaveLength(2);
+    expect(rings[1]).toBeGreaterThan(rings[0]!);
+    expect(player.stop.mock.calls).toEqual([[rings[0]]]);
+    stop();
+    expect(player.stop.mock.calls).toEqual([[rings[0]], [rings[1]]]);
   });
 
   it("shows, but never sounds, one left ringing when Desk last quit whose time is up", async () => {

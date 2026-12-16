@@ -10,7 +10,7 @@
 //! cascade listens for that conversation alone; otherwise voice by name runs
 //! on the engine Settings name, if it's on.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod face;
@@ -93,15 +93,14 @@ pub struct Voice {
     kokoro: Arc<Mutex<Option<Arc<Speaker>>>>,
     /// The speaker-only output samples play through while voice is off.
     trial: Mutex<Option<SharedAudioOut>>,
-    /// The speaker-only output alarms ring through, voice on or off: apart
-    /// from the engine's, so stopping one never cuts off an agent's speech.
+    /// The speaker-only output alarms ring through while voice is off,
+    /// stopped apart from a sample's.
     alarm: Mutex<Option<SharedAudioOut>>,
     /// The words an alarm said last, as spoken, so a ring repeated says
     /// them again without making them again.
     alarm_said: Mutex<Option<(VoiceSpec, String, Audio)>>,
-    /// Counts `voice_alarm_stop`s, so a ring whose words were still being
-    /// made when it was stopped never plays.
-    alarm_stops: AtomicU64,
+    /// Which alarm rings play and which were stopped.
+    alarm_rings: Mutex<AlarmRings>,
     /// Whether voice by name is wanted off.
     off: AtomicBool,
     /// How the conversation holding the microphone listens; `None` while
@@ -146,7 +145,7 @@ impl Voice {
             trial: Mutex::new(None),
             alarm: Mutex::new(None),
             alarm_said: Mutex::new(None),
-            alarm_stops: AtomicU64::new(0),
+            alarm_rings: Mutex::new(AlarmRings::default()),
             off: AtomicBool::new(true),
             claim: Mutex::new(None),
             claim_hearing: Mutex::new(Hearing::English),
@@ -221,13 +220,23 @@ impl Voice {
     }
 
     /// Plays `audio`, even with voice off: through the running engine, else
-    /// through `out`.
+    /// through `out`, a speaker-only output made when first needed.
     fn play(&self, out: &Mutex<Option<SharedAudioOut>>, audio: Audio) -> CommandResult<()> {
         if let Some(running) = lock(&self.engine).as_ref() {
             running.engine().play(audio);
             return Ok(());
         }
-        speaker(out, audio)
+        let out = {
+            let mut held = lock(out);
+            match held.as_ref() {
+                Some(out) => out.clone(),
+                None => held
+                    .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
+                    .clone(),
+            }
+        };
+        out.play(&audio.samples, audio.rate, Box::new(|| {}));
+        Ok(())
     }
 
     fn shared(&self) -> Shared {
@@ -777,21 +786,47 @@ pub async fn voice_try(
     desk.play(&desk.trial, audio)
 }
 
-/// Rings an alarm once: `tone`, then `say` in `voice`, made as a sample
-/// is and kept for the next ring. Words that can't be made are
+/// The alarm rings a page numbers, rising: which plays, and up to which
+/// were stopped, so a stop reaches only its own ring however the two cross.
+#[derive(Debug, Default)]
+struct AlarmRings {
+    playing: u64,
+    stopped: u64,
+}
+
+impl AlarmRings {
+    /// Whether `ring` may play now, as it does if so.
+    fn start(&mut self, ring: u64) -> bool {
+        let may = ring > self.stopped;
+        if may {
+            self.playing = ring;
+        }
+        may
+    }
+
+    /// Stops `ring` and any before it: whether it is the one playing.
+    fn stop(&mut self, ring: u64) -> bool {
+        self.stopped = self.stopped.max(ring);
+        self.playing == ring
+    }
+}
+
+/// Rings an alarm once as `ring`: `tone`, then `say` in `voice`, made as a
+/// sample is and kept for the next ring. Words that can't be made are
 /// left out, and an alarm with nothing else rings the usual tone: it is
-/// never silent. Plays through the speakers apart from the voice engine,
-/// voice on or off; `voice_alarm_stop` stops it. How long it rings, in
-/// milliseconds: none for a ring stopped while its words were being made.
+/// never silent. With voice on it plays as the engine's own speech, so the
+/// conversation knows it for what it says and its echo is cancelled; with
+/// voice off, through the speakers. How long it rings, in milliseconds:
+/// none for a ring stopped while its words were being made.
 #[tauri::command]
 pub async fn voice_alarm(
     app: AppHandle,
     desk: State<'_, Voice>,
+    ring: u64,
     tone: Option<Tone>,
     say: Option<String>,
     voice: Option<VoiceSpec>,
 ) -> CommandResult<u64> {
-    let stops = desk.alarm_stops.load(Ordering::SeqCst);
     let speech = match (say, voice) {
         (Some(text), Some(spec)) => alarm_speech(&app, &desk, spec, text)
             .await
@@ -800,28 +835,14 @@ pub async fn voice_alarm(
         (Some(_), None) => return Err("An alarm's words need a voice to say them.".into()),
         (None, _) => None,
     };
-    if desk.alarm_stops.load(Ordering::SeqCst) != stops {
-        return Ok(0);
-    }
     let audio = tones::ring(tone, speech.as_ref());
     let millis = tones::millis(&audio);
-    speaker(&desk.alarm, audio)?;
+    let mut rings = lock(&desk.alarm_rings);
+    if !rings.start(ring) {
+        return Ok(0);
+    }
+    desk.play(&desk.alarm, audio)?;
     Ok(millis)
-}
-
-/// Plays `audio` through `out`, a speaker-only output made when first needed.
-fn speaker(out: &Mutex<Option<SharedAudioOut>>, audio: Audio) -> CommandResult<()> {
-    let out = {
-        let mut held = lock(out);
-        match held.as_ref() {
-            Some(out) => out.clone(),
-            None => held
-                .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
-                .clone(),
-        }
-    };
-    out.play(&audio.samples, audio.rate, Box::new(|| {}));
-    Ok(())
 }
 
 /// `text` in `spec`, as the alarm said it last or made now.
@@ -849,11 +870,14 @@ async fn alarm_speech(
     Ok(audio)
 }
 
-/// Stops an alarm's ring, and any whose words are still being made.
+/// Stops the alarm's `ring`, played or still being made. A ring the voice
+/// engine plays finishes as said: stopping it would stop the agent's
+/// speech with it.
 #[tauri::command]
-pub fn voice_alarm_stop(desk: State<'_, Voice>) {
-    desk.alarm_stops.fetch_add(1, Ordering::SeqCst);
-    if let Some(out) = lock(&desk.alarm).as_ref() {
+pub fn voice_alarm_stop(desk: State<'_, Voice>, ring: u64) {
+    if lock(&desk.alarm_rings).stop(ring)
+        && let Some(out) = lock(&desk.alarm).as_ref()
+    {
         out.stop();
     }
 }
@@ -1087,6 +1111,24 @@ const TEST_SECONDS: f32 = 3.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_reaches_only_its_own_ring_however_the_two_cross() {
+        let mut rings = AlarmRings::default();
+        assert!(rings.start(1));
+        assert!(rings.stop(1), "the one playing stops");
+        assert!(
+            !rings.start(1),
+            "stopped while its words were made: never plays"
+        );
+        assert!(rings.start(3));
+        assert!(
+            !rings.stop(2),
+            "a stop late for an older ring leaves the newer playing"
+        );
+        assert!(!rings.start(2));
+        assert!(rings.start(4), "a stop for none after it");
+    }
 
     #[test]
     fn a_conversation_holding_the_microphone_runs_the_cascade() {

@@ -14,11 +14,11 @@ import { useAlarms } from "./store";
 /** The pause between one ring and the next. */
 export const PAUSE_MS = 1_500;
 
-/** Plays one ring of an alarm, answering its length (ms), and stops
- *  whatever of an alarm is playing. */
+/** Plays one ring of an alarm as `ring`, answering its length (ms), and
+ *  stops `ring`, played or still being made. */
 export interface Player {
-  play: (r: Ringing) => Promise<number>;
-  stop: () => Promise<void>;
+  play: (r: Ringing, ring: number) => Promise<number>;
+  stop: (ring: number) => Promise<void>;
 }
 
 /** What one ring of `r` plays: its tone, its words in `voice`, or both. */
@@ -35,11 +35,15 @@ const voiceOf = (key: string): VoiceSpec => {
   return agent ? voiceFor(agent, agentVoices, defaultVoice, voiceSpeeds) : defaultVoice;
 };
 
-/** Desk's own player: the speakers, apart from the voice engine. */
+/** Desk's own player: the voice engine, or the speakers while voice is off. */
 export const player: Player = {
-  play: (r) => invoke<number>("voice_alarm", clipOf(r, voiceOf(r.agentKey))),
-  stop: () => invoke<void>("voice_alarm_stop"),
+  play: (r, ring) => invoke<number>("voice_alarm", { ring, ...clipOf(r, voiceOf(r.agentKey)) }),
+  stop: (ring) => invoke<void>("voice_alarm_stop", { ring }),
 };
+
+let lastRing = 0;
+/** A ring's number: rising, past those of a page loaded before this one. */
+const nextRing = () => (lastRing = Math.max(Date.now(), lastRing + 1));
 
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((done) => {
@@ -47,13 +51,13 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
   });
 
-/** Sounds `r` with `player` until its time is up, at least once, or until
- *  `signal` aborts. */
-export async function sound(r: Ringing, signal: AbortSignal, player: Player, now = Date.now): Promise<void> {
+/** Sounds `r` with `player` as `ring` until its time is up, at least once,
+ *  or until `signal` aborts. */
+export async function sound(r: Ringing, signal: AbortSignal, player: Player, ring: number, now = Date.now): Promise<void> {
   const until = soundsUntil(r);
   do {
-    const ms = await player.play(r);
-    if (signal.aborted) return player.stop();
+    const ms = await player.play(r, ring);
+    if (signal.aborted) return;
     await pause(ms + PAUSE_MS, signal);
   } while (!signal.aborted && now() < until);
 }
@@ -66,7 +70,7 @@ export function conduct(play: Player = player, now = Date.now): () => void {
   const since = now();
   const started = new Set<string>();
   const done = new Set<string>();
-  let current: { key: string; abort: AbortController } | null = null;
+  let current: { key: string; ring: number; abort: AbortController } | null = null;
 
   // One that rang before Desk last quit shows, but sounds only while it has time left.
   const due = (r: Ringing) => now() < soundsUntil(r) || (!started.has(keyOf(r)) && r.at >= since);
@@ -80,17 +84,19 @@ export function conduct(play: Player = player, now = Date.now): () => void {
 
   const stopCurrent = () => {
     if (!current) return;
-    current.abort.abort();
+    const { abort, ring } = current;
+    abort.abort();
     current = null;
-    void play.stop().catch(() => undefined);
+    void play.stop(ring).catch(() => undefined);
   };
 
   const start = (r: Ringing) => {
     const key = keyOf(r);
     const abort = new AbortController();
     started.add(key);
-    current = { key, abort };
-    void sound(r, abort.signal, play, now)
+    const ring = nextRing();
+    current = { key, ring, abort };
+    void sound(r, abort.signal, play, ring, now)
       .catch((e: unknown) => console.warn(`couldn't sound ${r.name}:`, e))
       .finally(() => {
         if (abort.signal.aborted) return;
