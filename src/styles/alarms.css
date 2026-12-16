@@ -3,12 +3,14 @@
 .alarm-window {
   position: fixed;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   padding: 12px;
   overflow-y: auto;
   background: var(--bg);
+}
+.alarm-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .pop {
@@ -85,6 +87,10 @@
   font-size: 19px;
   line-height: 1.25;
   overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
 }
 .pop.large .pop-title {
   font-size: 24px;

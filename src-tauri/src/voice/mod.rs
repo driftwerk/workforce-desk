@@ -811,10 +811,10 @@ impl AlarmRings {
     }
 }
 
-/// Rings an alarm once as `ring`: `tone`, then `say` in `voice`, made as a
-/// sample is and kept for the next ring, at `gain` of full loudness. Words that can't be made are
-/// left out, and an alarm with nothing else rings the usual tone: it is
-/// never silent. With voice on it plays as the engine's own speech, so the
+/// Rings an alarm once as `ring`, at `gain` of full loudness: `tone`, then
+/// `say` in `voice`, made as a sample is and kept for the next ring. Words
+/// that can't be made are left out, and an alarm with nothing else rings
+/// the usual tone: it is never silent. With voice on it plays as the engine's own speech, so the
 /// conversation knows it for what it says and its echo is cancelled, but
 /// never behind an agent speaking: `None`, to ring again once it is done.
 /// With voice off it plays through the speakers. How long it rings, in

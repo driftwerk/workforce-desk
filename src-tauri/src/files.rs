@@ -987,8 +987,10 @@ mod tests {
                 AgentAlarm {
                     position: Some("bottom_left".into()),
                     size: Some("large".into()),
+                    screen: Some("every".into()),
                     over_full_screen: Some(true),
                     sound: Some("tone_then_voice".into()),
+                    louder: Some(true),
                     says: Some("title_and_note".into()),
                     snoozes: Some(0),
                     ..AgentAlarm::default()
@@ -1005,8 +1007,10 @@ mod tests {
             serde_json::json!({"hub/ada": {
                 "position": "bottom_left",
                 "size": "large",
+                "screen": "every",
                 "overFullScreen": true,
                 "sound": "tone_then_voice",
+                "louder": true,
                 "says": "title_and_note",
                 "snoozes": 0
             }})

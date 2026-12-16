@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { thisWindow } from "../grids/windows";
 import { subscribe } from "../platform";
 import "../styles/alarms.css";
 import { useToldTheme } from "../theme/told";
 import { Mark } from "../ui/Mark";
 import { minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing } from "./alarm";
-import { alarmReady, askAlarm, onAlarmState, type AlarmAction, type AlarmItem } from "./window";
+import { alarmReady, askAlarm, EDGE, fitsOf, onAlarmState, tellFit, type AlarmAction, type AlarmItem } from "./window";
 
 /** How long after its sound's time is up an unanswered alarm shows as
- *  missed: its last ring has played out. */
-export const MISSED_AFTER_MS = 10_000;
+ *  missed: its last ring, words and all, has played out. */
+export const MISSED_AFTER_MS = 30_000;
 
 /** A time of day, as a popup says it. */
 export const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -48,7 +48,7 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
       {r.size === "compact" ? "✕" : "Dismiss"}
     </button>
   );
-  const snooze = snoozes > 0 && state === "ringing" && (
+  const snooze = snoozes > 0 && state !== "last" && (
     <button type="button" className="btn" onClick={act(r.id, "snooze")} aria-label={`Snooze ${minutesLabel(r.snoozeMinutes)}, ${snoozes} left`}>
       {r.size === "compact" ? (
         `Snooze · ${snoozes}`
@@ -71,12 +71,11 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
             {r.agent} · {state === "missed" ? `missed · ${clock(r.at)}` : r.snoozes === 0 ? kind : snoozes ? `${snoozes} snooze${snoozes === 1 ? "" : "s"} left` : "no snoozes left"}
           </span>
         </div>
-        {state === "missed" ? (
+        {snooze}
+        {state === "missed" && (
           <button type="button" className="btn" onClick={act(r.id, "open")}>
             Open
           </button>
-        ) : (
-          snooze
         )}
         {dismiss}
       </article>
@@ -109,16 +108,17 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
         </div>
       )}
       <div className="pop-actions">
-        {state === "missed" ? (
-          <button type="button" className="btn" onClick={act(r.id, "open")}>
-            Open in Desk
-          </button>
-        ) : state === "last" ? (
+        {state === "last" ? (
           <button type="button" className="btn" disabled>
             No snoozes left
           </button>
         ) : (
           snooze
+        )}
+        {state === "missed" && (
+          <button type="button" className="btn" onClick={act(r.id, "open")}>
+            Open in Desk
+          </button>
         )}
         {dismiss}
       </div>
@@ -146,13 +146,29 @@ function SnoozedPill({ r, due }: { r: Ringing; due: number }) {
   );
 }
 
+/** Tells the main window how tall `items` stand in this window (`stack`)
+ *  each time that changes, so the window fits them. */
+function useFit(stack: RefObject<HTMLElement | null>, items: readonly AlarmItem[] | null) {
+  useEffect(() => {
+    const el = stack.current;
+    if (!el || !items || typeof ResizeObserver === "undefined") return;
+    const fits = fitsOf(items);
+    const tell = () => void tellFit({ label: thisWindow(), fits, height: Math.ceil(el.getBoundingClientRect().height) + 2 * EDGE }).catch(() => undefined);
+    const watching = new ResizeObserver(tell);
+    watching.observe(el);
+    return () => watching.disconnect();
+  }, [items]);
+}
+
 /** The whole of one alarm window: what rings, was missed or is snoozed at
  *  its spot, newest first, in the theme the main window says. Shown once
  *  it has first been told. */
 export function AlarmWindow() {
   const [items, setItems] = useState<AlarmItem[] | null>(null);
   const [now, setNow] = useState(Date.now);
+  const stack = useRef<HTMLDivElement>(null);
   const wear = useToldTheme();
+  useFit(stack, items);
   useEffect(() => {
     const listening = onAlarmState((next) => {
       setItems(next.items);
@@ -169,9 +185,11 @@ export function AlarmWindow() {
   return (
     items && (
       <main className="alarm-window" aria-label="Reminders" aria-live="assertive">
-        {items.map((item) =>
-          item.kind === "ringing" ? <RingingCard key={`${item.alarm.id}@${item.alarm.at}`} r={item.alarm} now={now} /> : <SnoozedPill key={item.alarm.id} r={item.alarm} due={item.due} />,
-        )}
+        <div className="alarm-stack" ref={stack}>
+          {items.map((item) =>
+            item.kind === "ringing" ? <RingingCard key={`${item.alarm.id}@${item.alarm.at}`} r={item.alarm} now={now} /> : <SnoozedPill key={item.alarm.id} r={item.alarm} due={item.due} />,
+          )}
+        </div>
       </main>
     )
   );

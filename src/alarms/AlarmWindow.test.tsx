@@ -4,7 +4,7 @@ import { deskReady, windowBackground } from "../platform";
 import { resolveTheme } from "../theme/store";
 import { ringing, type Ringing } from "./alarm";
 import { AlarmWindow, hearing, left, MISSED_AFTER_MS, stateOf } from "./AlarmWindow";
-import { alarmReady, askAlarm, type AlarmItem, type AlarmState } from "./window";
+import { alarmReady, askAlarm, fitsOf, tellFit, type AlarmItem, type AlarmState } from "./window";
 
 const told = vi.hoisted(() => ({ state: null as ((s: AlarmState) => void) | null }));
 
@@ -16,6 +16,7 @@ vi.mock("./window", async (original) => ({
   },
   alarmReady: vi.fn(() => Promise.resolve()),
   askAlarm: vi.fn(() => Promise.resolve()),
+  tellFit: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("../grids/windows", async (original) => ({
@@ -89,13 +90,14 @@ it("rings the last time with no Snooze once its snoozes are spent, and none ever
   expect(none.textContent).not.toContain("No snoozes left");
 });
 
-it("shows as missed once its sound has run out, silent until dismissed, and opens its agent", async () => {
+it("shows as missed once its sound has run out, silent until dismissed, still to snooze while it may, and opens its agent", async () => {
   await shown([rings(alarm("a", "reminder", { repeatMinutes: 1 }))]);
   const card = screen.getByRole("article", { name: "Ada: Stand-up" });
   act(() => vi.advanceTimersByTime(60_000 + MISSED_AFTER_MS));
   expect(card.textContent).toContain("missed");
   expect(card.textContent).toContain("It stays here, silent, until you dismiss it.");
-  expect(within(card).queryByRole("button", { name: /Snooze/ })).toBeNull();
+  fireEvent.click(within(card).getByRole("button", { name: "Snooze 5 min, 3 left" }));
+  expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "snooze" });
   fireEvent.click(within(card).getByRole("button", { name: "Open in Desk" }));
   expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "open" });
 });
@@ -130,4 +132,24 @@ it("says what you hear, how long is left, and which state it rings in", () => {
   ]);
   expect([left(0), left(59_001), left(125_000), left(-5)]).toEqual(["0:00", "1:00", "2:05", "0:00"]);
   expect([stateOf(r, NOW), stateOf({ ...r, snoozed: 3 }, NOW), stateOf(r, NOW + 60_000 + MISSED_AFTER_MS)]).toEqual(["ringing", "last", "missed"]);
+});
+
+it("tells the main window how tall what it shows stands, each time that changes", async () => {
+  const watched: (() => void)[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(f: () => void) {
+        watched.push(f);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const items = [rings(alarm("a", "reminder"))];
+  await shown(items);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 230.4 } as DOMRect);
+  act(() => watched.at(-1)!());
+  expect(tellFit).toHaveBeenLastCalledWith({ label: "alarm-top_right-0", fits: fitsOf(items), height: 231 + 24 });
+  vi.unstubAllGlobals();
 });

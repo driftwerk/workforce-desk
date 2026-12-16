@@ -100,11 +100,15 @@ describe("snoozing", () => {
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);
   });
 
-  it("snoozes a trial for seconds", () => {
+  it("snoozes a trial for seconds, and never keeps one past Desk quitting", () => {
+    const stop = restoreAlarms();
     raise(alarm("t", { trial: true }));
+    expect(state.has(RINGING_KEY)).toBe(false);
     snooze("t");
+    expect(state.has(SNOOZED_KEY)).toBe(false);
     vi.advanceTimersByTime(4_000);
     expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "t", snoozed: 1 })]);
+    stop();
   });
 
   it("keeps what is snoozed on this computer, and forgets it once it rings", () => {

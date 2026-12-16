@@ -37,7 +37,8 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const rung = new Map<string, number>();
 
 const store = (key: string, list: readonly unknown[]) => (list.length ? deskState.set(key, list) : deskState.remove(key));
-const keep = (snoozed: readonly Snoozed[]) => store(SNOOZED_KEY, snoozed);
+/** Keeps what is snoozed on this computer: a trial never outlasts Desk. */
+const keep = (snoozed: readonly Snoozed[]) => store(SNOOZED_KEY, snoozed.filter((s) => !s.alarm.trial));
 
 /** Rings `r`, unless it already is. */
 export function raise(r: Ringing): void {
@@ -107,7 +108,7 @@ export function restoreAlarms(): () => void {
     snoozed,
   }));
   snoozed.forEach(arm);
-  const unsubscribe = useAlarms.subscribe((s, was) => s.ringing !== was.ringing && store(RINGING_KEY, s.ringing));
+  const unsubscribe = useAlarms.subscribe((s, was) => s.ringing !== was.ringing && store(RINGING_KEY, s.ringing.filter((r) => !r.trial)));
   return () => {
     unsubscribe();
     timers.forEach(clearTimeout);

@@ -210,7 +210,7 @@ export function AgentAlarms({ agent }: { agent: Agent }) {
           <div className="set-group">
             <Segmented label="Keep ringing for" options={RINGS} value={String(now.repeatMinutes)} onPick={(m) => change({ repeatMinutes: Number(m) })} />
             <span className="small faint">Then it goes quiet. The popup stays until you answer it.</span>
-            <Check label="Start soft and get louder" on={now.louder} onChange={(louder) => change({ louder })} />
+            {now.repeatMinutes > 0 && <Check label="Start soft and get louder" on={now.louder} onChange={(louder) => change({ louder })} />}
           </div>
           <Segmented label="Snooze for" options={SNOOZE_FOR} value={String(now.snoozeMinutes)} onPick={(m) => change({ snoozeMinutes: Number(m) })} />
           <div className="set-group">

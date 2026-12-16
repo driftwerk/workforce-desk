@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDesk } from "../hub/store";
 import { focusMainWindow, invoke, subscribe } from "../platform";
 import { openAgent } from "../rooms/AgentPanel";
 import { useTheme } from "../theme/store";
 import { conduct } from "./ring";
 import { dismiss, restoreAlarms, snooze, useAlarms, wake } from "./store";
-import { chooseScreens, onAlarmAction, onAlarmReady, plan, sendAlarmState, type AlarmAction, type AlarmItem, type Screens } from "./window";
+import { chooseScreens, onAlarmAction, onAlarmFit, onAlarmReady, plan, sendAlarmState, type AlarmAction, type AlarmFit, type AlarmItem, type Screens } from "./window";
 
 /** What the popups show: each alarm ringing, then each snoozed, newest
  *  first. */
@@ -36,6 +36,7 @@ export function Alarms() {
   const snoozed = useAlarms((s) => s.snoozed);
   const items = useMemo(() => itemsOf({ ringing, snoozed }), [ringing, snoozed]);
   const theme = useTheme();
+  const [fitted, setFitted] = useState<ReadonlyMap<string, AlarmFit>>(new Map());
   const told = useRef(new Map<string, AlarmItem[]>());
   const chosen = useRef(new Map<string, string>());
   const placing = useRef(Promise.resolve());
@@ -49,13 +50,13 @@ export function Alarms() {
       .then(async () => {
         const screens = items.length ? await invoke<Screens>("alarm_screens") : { screens: [], desk: null, active: null };
         chosen.current = chooseScreens(items, screens, chosen.current);
-        const { shown, told: now } = plan(items, screens, chosen.current);
+        const { shown, told: now } = plan(items, screens, chosen.current, fitted);
         told.current = now;
         await invoke<void>("alarm_windows_show", { shown });
         await Promise.all([...now].map(([label, shows]) => sendAlarmState(label, { items: shows, theme: themed.current })));
       })
       .catch((e: unknown) => useDesk.getState().fail(e, { what: "showing an alarm" }));
-  }, [items]);
+  }, [items, fitted]);
   useEffect(() => {
     told.current.forEach((shows, label) => void sendAlarmState(label, { items: shows, theme }).catch(() => undefined));
   }, [theme]);
@@ -64,6 +65,18 @@ export function Alarms() {
     [],
   );
   useEffect(() => subscribe(onAlarmAction(answer)), []);
+  useEffect(
+    () =>
+      subscribe(
+        onAlarmFit((fit) =>
+          setFitted((was) => {
+            const had = was.get(fit.label);
+            return had?.fits === fit.fits && had.height === fit.height ? was : new Map(was).set(fit.label, fit);
+          }),
+        ),
+      ),
+    [],
+  );
   useEffect(() => () => void invoke<void>("alarm_windows_show", { shown: [] }).catch(() => undefined), []);
   return null;
 }
