@@ -41,7 +41,10 @@ enum Input {
     },
     Mode(ListenMode),
     PushToTalk(bool),
-    Speak(Speech),
+    Speak {
+        speech: Speech,
+        meanwhile: bool,
+    },
     StopSpeaking,
     /// A sentence of it has gone to the speaker.
     Playing {
@@ -144,6 +147,7 @@ impl Cascade {
                 generation,
                 jobs: jobs_tx,
                 pending: 0,
+                replying: false,
             };
             std::thread::Builder::new()
                 .name("voice-listener".into())
@@ -158,6 +162,10 @@ impl Cascade {
 
     fn send(&self, input: Input) {
         let _ = self.tx.send(input);
+    }
+
+    fn say(&self, speech: Speech, meanwhile: bool) {
+        self.send(Input::Speak { speech, meanwhile });
     }
 
     /// Listens this way from now on: by name, or for the one conversation
@@ -204,11 +212,15 @@ impl VoiceEngine for Cascade {
     }
 
     fn speak(&self, text: String, voice: Option<VoiceSpec>) {
-        self.send(Input::Speak(Speech::Text(text, voice)));
+        self.say(Speech::Text(text, voice), false);
+    }
+
+    fn say_meanwhile(&self, text: String, voice: Option<VoiceSpec>) {
+        self.say(Speech::Text(text, voice), true);
     }
 
     fn play(&self, audio: Audio) {
-        self.send(Input::Speak(Speech::Audio(audio)));
+        self.say(Speech::Audio(audio), false);
     }
 
     fn stop_speaking(&self) {
@@ -247,6 +259,8 @@ struct Worker {
     generation: Arc<AtomicU64>,
     jobs: Sender<Job>,
     pending: usize,
+    /// What's being said includes a reply, not only things said meanwhile.
+    replying: bool,
 }
 
 impl Worker {
@@ -306,8 +320,9 @@ impl Worker {
                 }
             }
             Input::PushToTalk(false) => self.listen(|l, out| l.finish_push_to_talk(now, out)),
-            Input::Speak(speech) => {
+            Input::Speak { speech, meanwhile } => {
                 self.pending += 1;
+                self.replying |= !meanwhile;
                 tracing::info!(chars = speech.words().len(), "voice: speaking");
                 self.listener.set_lag(self.out.lag());
                 self.listener.speaking();
@@ -318,7 +333,7 @@ impl Worker {
                 if self.pending > 0 {
                     self.silence(StopReason::Asked);
                 }
-                self.listener.spoken(now);
+                self.listener.spoken(now, true);
             }
             Input::Playing { generation, text } => {
                 if generation == self.generation.load(Ordering::SeqCst) {
@@ -335,7 +350,8 @@ impl Worker {
                     self.pending -= 1;
                     if self.pending == 0 {
                         tracing::info!("voice: speech finished");
-                        self.listener.spoken(now);
+                        let replied = std::mem::take(&mut self.replying);
+                        self.listener.spoken(now, replied);
                     }
                 }
             }
@@ -365,12 +381,14 @@ impl Worker {
         });
         if barged {
             self.pending = 0;
+            self.replying = false;
         }
     }
 
     fn silence(&mut self, reason: StopReason) {
         stop(&self.out, &self.generation, &*self.events, reason);
         self.pending = 0;
+        self.replying = false;
     }
 
     fn publish(&self, state: VoiceState) {

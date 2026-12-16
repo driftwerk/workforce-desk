@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { acknowledgement } from "./ack";
 import { shown } from "./heard";
 import { hubOf, useChat } from "../chat/store";
 import { agentKey, type Agent, type DeskVoice } from "../chat/types";
@@ -19,11 +20,13 @@ import {
   onlyMyVoiceStatus,
   onVoiceState,
   pushToTalk,
+  sayMeanwhile,
   setVoiceRoster,
   speak,
   stopSpeaking,
   toolResult,
   voiceStatus,
+  type StopReason,
   type Utterance,
   type VoiceStatus,
   type Hearing,
@@ -64,7 +67,8 @@ export const retryVoice = (): void => {
  *  model that asked, which says it in its own words, or nowhere but the
  *  DM, where it's read. */
 interface Reply {
-  answer: (text: string) => void;
+  /** `meanwhile`: said while the answer is still to come. */
+  answer: (text: string, meanwhile?: boolean) => void;
 }
 
 /** An answer on its way to the engine, which is told before it's over. */
@@ -102,13 +106,13 @@ const watchReply = (): void => {
  *  (`held`) keeps the engine up to say it, starting it again if nobody has
  *  the microphone now. */
 const aloud = (agent: Agent | null, held = false): Reply => ({
-  answer: (text) => {
+  answer: (text, meanwhile = false) => {
     if (!text.trim()) return;
     useVoiceStore.setState({ speakingFor: agent && agentKey(agent) });
     if (held) replyStarted();
     const say = () => {
       saying++;
-      void speak(text, agent ? voiceOf(agent) : undefined)
+      void (meanwhile ? sayMeanwhile : speak)(text, agent ? voiceOf(agent) : undefined)
         .then(() => {
           if (held) watchReply();
         })
@@ -243,7 +247,7 @@ let running: Turns | null = null;
 export const sayInTalk = (key: string, text: string, shown: string): boolean => {
   const { talk, hold } = useMic.getState();
   if (!running || talk !== key || hold || replyOf(key) === "written") return false;
-  running.heard({ agent: null, text });
+  running.heard({ agent: null, text }, false);
   useVoiceStore.setState({ transcript: shown });
   return true;
 };
@@ -254,6 +258,8 @@ export const sayInTalk = (key: string, text: string, shown: string): boolean => 
 export class Turns {
   private current: Agent | null = null;
   private waiting = new Map<string, () => void>();
+  /** Agents nothing has been said for yet but what was said at once. */
+  private acked = new Set<string>();
   private speaking = false;
 
   constructor() {
@@ -273,14 +279,17 @@ export class Turns {
 
   /** What was being read out was stopped: the rest of those answers aren't
    *  wanted, unless something more is said to the agent, and the engine needn't
-   *  stay up to say them. */
-  stopped() {
-    for (const key of this.waiting.keys()) hushed.add(key);
+   *  stay up to say them. What was said at once, stopped by anything but
+   *  Desk asking, leaves the answer to come. */
+  stopped(reason: StopReason) {
+    for (const key of this.waiting.keys()) if (!this.acked.delete(key) || reason === "asked") hushed.add(key);
     unwatchReply();
     repliesOver();
   }
 
-  heard(u: Utterance) {
+  /** `acknowledge`: say at once, to a spoken request that takes work, that
+   *  it was taken. */
+  heard(u: Utterance, acknowledge = true) {
     const chat = useChat.getState();
     const mic = owner();
     if (mic?.mode === "hold") holdDone();
@@ -300,10 +309,13 @@ export class Turns {
       this.current = agent;
       chat.openDm(key);
     }
+    const ack = acknowledge && !u.callId && !written ? acknowledgement(u.text) : null;
+    if (ack) reply.answer(ack, true);
     const voice: DeskVoice = written
       ? { reply: "written" }
       : { reply: "spoken", speech: u.callId ? { provider: voiceEngine(useSettings.getState().voiceEngine).id } : speechOf(voiceOf(agent)) };
     const done = this.awaitAnswer(key, agent.name, reply, Boolean(u.callId));
+    if (ack) this.acked.add(key);
     const attempt = (n: number) => {
       if (useChat.getState().send(key, u.text, { voice })) return;
       if (n < SEND_TRIES) setTimeout(() => attempt(n + 1), SEND_RETRY_MS);
@@ -331,7 +343,10 @@ export class Turns {
       const after = s.conversations[key];
       if (!before || !after || before === after) return;
       const answers = newAnswers(before, after, since);
-      if (answers.length) feel(moodOf(answers.map((a) => a.content).join(" ")));
+      if (answers.length) {
+        this.acked.delete(key);
+        feel(moodOf(answers.map((a) => a.content).join(" ")));
+      }
       for (const answer of answers) {
         if (cloud) whole.push(forModel(answer.content));
         else if (!hushed.has(key)) reply.answer(speakable(answer.speech ?? answer.content));
@@ -352,7 +367,10 @@ export class Turns {
     const done = () => {
       clearTimeout(giveUp);
       unsubscribe();
-      if (this.waiting.get(key) === done) this.waiting.delete(key);
+      if (this.waiting.get(key) === done) {
+        this.waiting.delete(key);
+        this.acked.delete(key);
+      }
       // The turn is over, but its last part may only now be starting to be said.
       if (useMic.getState().replying > 0) watchReply();
       useVoiceStore.setState((s) => {
@@ -457,7 +475,7 @@ export function useVoice(enabled: boolean) {
       }),
       onUtterance((u) => turns.heard(u)),
       onUnheard(holdDone),
-      onSpeechStopped(() => turns.stopped()),
+      onSpeechStopped((reason) => turns.stopped(reason)),
       onVoiceError((message) => useVoiceStore.setState({ error: message })),
       onCloudVoiceFailed((failed) => {
         const problem = { ...failed, agent: whoseVoice(failed, useVoiceStore.getState().speakingFor, useSettings.getState().agentVoices) };

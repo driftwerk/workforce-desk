@@ -76,7 +76,7 @@ fn listen(listener: &mut Listener, audio: &[f32]) -> Vec<Utterance> {
         });
         if said.len() > before {
             listener.speaking();
-            listener.spoken(at(fed));
+            listener.spoken(at(fed), true);
         }
         listener.tick(at(fed));
     }
