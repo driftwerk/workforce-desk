@@ -94,13 +94,14 @@ export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | und
 }
 
 /** Reads `said`, delivered as `d` by `agent` on `hub`, aloud: a boss's own
- *  words to you in its DM as its answer to what you said to it aloud, else
+ *  words to you in its DM as its answer to what you said to it aloud (its
+ *  turn's closing words are no delivery of its own), else
  *  what the hub says is to be heard, else as an update, when you hear
  *  `agent`'s. */
 export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: HubMessage | undefined) {
   const text = said ? textOf(said) : "";
   if (!said || !text) return;
-  if (d.channel === DESK_DM && said.mark?.told && bossTold(agentKey(agent), d.messageId, text)) return;
+  if (d.channel === DESK_DM && said.mark?.told && bossTold(agentKey(agent), d.messageId, text, !said.mark.delivery)) return;
   if (d.spoken) readAloud(agent, text);
   else readUpdate(hub, agent, d.kind, said, text);
 }

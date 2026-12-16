@@ -307,7 +307,9 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
     ...folded,
     messages: msg.turn_ref
       ? heard(ofTurn(asked(s.messages, folded.messages, clientId), msg.turn_ref, msg, clientId), clientId, msg)
-      : folded.messages,
+      : s.endsOwn && streams(s) && OWN_NOTES.has(msg.type)
+        ? noted(s.messages, folded.messages)
+        : folded.messages,
     turns: msg.turn_ref ? foldTurn(folded.turns, msg.turn_ref, msg, now) : folded.turns,
     prompts: foldPrompts(folded.prompts, msg),
     ...doneWith(folded, msg, now),
@@ -337,13 +339,25 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   return same ? next : { ...next, working, unprompted, heardAt, ownSince, beats, closedWith, messages };
 };
 
+/** The frames of a boss's own turn that start what it says live: a working
+ *  note, as the hub keeps it, until the hub tells it you. */
+const OWN_NOTES: ReadonlySet<string> = new Set(["stream_start", "turn_snapshot", "tool_start"]);
+
+/** `after`'s messages with the answers new since `before` marked as working
+ *  notes. */
+const noted = (before: ChatMessage[], after: ChatMessage[]): ChatMessage[] => {
+  if (after === before) return after;
+  const had = new Set(before.map((m) => m.id));
+  return after.map((m) => (m.role === "assistant" && !had.has(m.id) ? { ...m, note: true } : m));
+};
+
 /** `messages` once a boss's own turn begun at `since` ended, its closing
- *  words kept as `id`: the live answer of that turn that said them is that
- *  one, last, as of its end. */
+ *  words kept as `id`: the live working note of that turn that said them is
+ *  that one, last, as of its end. */
 const closedOwn = (messages: ChatMessage[], id: string, since: number | undefined, now: number): ChatMessage[] => {
   if (since === undefined || messages.some((m) => m.id === id)) return messages;
   const i = messages.findLastIndex(
-    (m) => m.role === "assistant" && m.id.startsWith(LOCAL_ID) && m.content.trim() !== "" && Date.parse(m.at) >= since,
+    (m) => !!m.note && m.id.startsWith(LOCAL_ID) && m.content.trim() !== "" && Date.parse(m.at) >= since,
   );
   const m = messages[i];
   if (!m) return messages;
