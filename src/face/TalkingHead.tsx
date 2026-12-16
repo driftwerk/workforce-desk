@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useDesk } from "../hub/store";
 import { invoke, subscribe } from "../platform";
 import { useSettings } from "../settings/store";
-import { resolveTheme, useThemeStore } from "../theme/store";
+import { useTheme } from "../theme/store";
 import { useMic } from "../voice/mic";
 import { useVoiceStore } from "../voice/store";
 import { inConversation } from "./senses";
@@ -36,10 +36,7 @@ const useFaceState = (): FaceState => {
   const engaged = useVoiceStore((s) => inConversation(s.status, s.thinking));
   const thinking = useVoiceStore((s) => s.thinking);
   const reply = useVoiceStore((s) => s.mood);
-  const choice = useThemeStore((s) => s.choice);
-  const custom = useThemeStore((s) => s.custom);
-  const systemDark = useThemeStore((s) => s.systemDark);
-  const theme = useMemo(() => resolveTheme(choice, custom, systemDark), [choice, custom, systemDark]);
+  const theme = useTheme();
   return useMemo(
     () => ({ wearing: face === null ? null : { face, id: choiceId(chosen) }, around: { engaged, thinking, reply }, theme }),
     [face, chosen, engaged, thinking, reply, theme],

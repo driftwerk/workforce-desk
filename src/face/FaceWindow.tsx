@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { deskReady, subscribe, windowBackground } from "../platform";
-import { applyTheme } from "../theme/store";
-import type { Theme } from "../theme/tokens";
+import { subscribe } from "../platform";
+import { useToldTheme } from "../theme/told";
 import { faceModel, onFace } from "./api";
 import type { Shown } from "./model";
 import { ModelFace } from "./ModelFace";
@@ -81,24 +80,15 @@ function Face({ state }: { state: FaceState }) {
  *  pulling its corner. Shown once it has first been told. */
 export function FaceWindow() {
   const [state, setState] = useState<FaceState | null>(null);
-  const [theme, setTheme] = useState<Theme | null>(null);
+  const wear = useToldTheme();
   useEffect(() => {
     const listening = onFaceState((next) => {
       setState(next);
-      setTheme((was) => (was && JSON.stringify(was) === JSON.stringify(next.theme) ? was : next.theme));
+      wear(next.theme);
     });
     void listening.then(() => faceReady()).catch(() => undefined);
     return subscribe(listening);
   }, []);
-
-  const shown = useRef(false);
-  useEffect(() => {
-    if (!theme) return;
-    applyTheme(theme);
-    const ground = theme.colors.raised;
-    void (shown.current ? windowBackground(ground) : deskReady(ground)).catch(() => undefined);
-    shown.current = true;
-  }, [theme]);
 
   return state && <Face state={state} />;
 }

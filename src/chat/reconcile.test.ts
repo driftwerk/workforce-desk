@@ -172,6 +172,22 @@ describe("a DM on a hub with client ids", () => {
     expect(shown.map((m) => m.id)).toEqual(["h-q", "A"]);
     expect(shown[1]!.steps).toEqual([{ tool: "web.search", ok: true, ms: 5 }]);
   });
+
+  it("shows a boss's closing words as the working note they streamed as, until the hub keeps them told", () => {
+    let s: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    s = fold(s, [
+      { type: "turn_alive" },
+      { type: "stream_start" },
+      { type: "stream_delta", content: "Both wait on review." },
+      { type: "stream_end" },
+      { type: "turn_end", id: "R" },
+    ]);
+    expect(shownWith([], toShow(s.messages)).map((m) => [m.id, !!m.note])).toEqual([["R", true]]);
+    const kept = [row({ id: "R", from: "agent", text: "Both wait on review.", seq: 6, mark: { told: true, turn: "c:2" } })];
+    s = refreshed(s, kept);
+    const shown = shownWith(kept, toShow(s.messages));
+    expect(shown.map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", false, true]]);
+  });
 });
 
 describe("an answer Desk heard after it restarted mid-turn", () => {

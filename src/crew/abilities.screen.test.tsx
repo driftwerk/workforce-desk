@@ -231,6 +231,7 @@ describe("The Settings tab", () => {
       "About",
       "How they think",
       "How they sound",
+      "Reminders",
       "How they remember",
       "How they work",
       "What they see",
