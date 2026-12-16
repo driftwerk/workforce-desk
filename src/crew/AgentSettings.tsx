@@ -36,6 +36,7 @@ import { VoiceSpeed } from "./VoiceSpeed";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEARN_LANGUAGES, type LearnLanguage } from "../voice/api";
+import { AgentAlarms } from "../alarms/AgentAlarms";
 import { setHearsMore, setLearning, setSpokenUpdates } from "../voice/useVoice";
 import { SPEECH_FEATURE, type SpokenUpdates } from "../voice/updates";
 import { atSpeed, NORMAL } from "../voice/speed";
@@ -59,17 +60,19 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const { BossOfAGroup } = useContext(MainWindowParts);
   const config = useAgentConfigs((s) => s.configs[agentKey(agent)]);
   const mail = useMailSorting(hub, agent.id, !local || reachesEmail(config));
+  const detached = useDesk((s) => s.detached);
   const inSight = !useOutOfSight();
   const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
   return (
     <div className="agent-page">
       <div className="agent-settings">
-        {local && <SectionLinks mail={mail.load !== "missing"} />}
+        {local && <SectionLinks mail={mail.load !== "missing"} alarms={!detached} />}
         {local && <ChangedElsewhere agent={agent} />}
         <About agent={agent} hub={hub} local={local} />
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
         <Sound agent={agent} local={local} />
         <Replying agent={agent} />
+        <AgentAlarms agent={agent} />
         {local && <HowTheyRemember agent={agent} ago={ago} />}
         {local && <HowTheyWork agent={agent} />}
         <WhatTheySee agent={agent} hub={hub} />
@@ -101,6 +104,7 @@ const SECTIONS: { id: string; name: string }[] = [
   { id: "about", name: "About" },
   { id: "think", name: "How they think" },
   { id: "sound", name: "How they sound" },
+  { id: "alarms", name: "Reminders" },
   { id: "remember", name: "How they remember" },
   { id: "work", name: "How they work" },
   { id: "sees", name: "What they see" },
@@ -110,10 +114,10 @@ const SECTIONS: { id: string; name: string }[] = [
 ];
 
 /** Links to each section of a long Settings tab. */
-function SectionLinks({ mail }: { mail: boolean }) {
+function SectionLinks({ mail, alarms }: { mail: boolean; alarms: boolean }) {
   return (
     <nav className="section-links" aria-label="Sections">
-      {SECTIONS.filter((s) => mail || s.id !== "mail").map((s) => (
+      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (alarms || s.id !== "alarms")).map((s) => (
         <a
           key={s.id}
           href={`#${s.id}`}

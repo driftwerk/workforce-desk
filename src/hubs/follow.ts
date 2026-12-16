@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
+import { ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
 import { agentKey, DESK_DM, type Agent, type HubAccount } from "../chat/types";
@@ -9,7 +10,7 @@ import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
 import { bossTold, readAloud, readUpdate } from "../voice/useVoice";
-import { DRAIN_PREFIX } from "./drain";
+import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { HubLink, type Delivered } from "./link";
 import { activeConversations } from "./surface";
@@ -115,6 +116,7 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
   if (notice) notifyPlace(notice);
+  if (ringsAloud(sourceKey(hub.id, d.agentId, d.messageId))) return;
   if (agent) readDelivered(hub, agent, d, said);
 }
 

@@ -22,6 +22,7 @@ import { useAppShortcut, useGlobalShortcut, useShortcuts } from "../shortcuts/ma
 import { useTuple } from "../tuple/useTuple";
 import { CloudVoiceNote, TalkPill, useVoice } from "../voice";
 import { TalkingHead } from "../face/TalkingHead";
+import { Alarms } from "../alarms/Alarms";
 import { useHubLinks } from "../hubs/follow";
 import { forgetHubs, startUnread } from "../unread/summary";
 import { useAppBadge } from "../unread/icon";
@@ -523,6 +524,7 @@ export function App() {
         <Watchers />
         <AppBadge />
         <TalkingHead />
+        <Alarms />
         {error ? (
           <div className="toast toast-error toast-problem" role="alert">
             <ProblemNote problem={error} onDone={clearError} />

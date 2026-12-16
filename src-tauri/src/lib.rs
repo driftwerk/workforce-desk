@@ -1,3 +1,4 @@
+mod alarm_window;
 mod attachments;
 mod badge;
 mod bosses;
@@ -898,6 +899,41 @@ async fn face_window_close(
     .await
 }
 
+/// Shows the alarm's own window at `position` (as `alarm_window::Position`
+/// names it), `height` tall, or moves and sizes it where it's open.
+#[tauri::command]
+async fn alarm_window_show(
+    app: tauri::AppHandle,
+    turn: State<'_, WindowTurn>,
+    position: String,
+    height: f64,
+) -> CommandResult<()> {
+    let _turn = turn.0.lock().await;
+    blocking(move || {
+        alarm_window::show(&app, alarm_window::Position::named(&position), height).map_err(text)?;
+        // The main window went while this one was made: it goes too.
+        if app.get_webview_window("main").is_none() {
+            alarm_window::close(&app);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Closes the alarm's own window, if it's open, and waits until it's gone.
+#[tauri::command]
+async fn alarm_window_close(
+    app: tauri::AppHandle,
+    turn: State<'_, WindowTurn>,
+) -> CommandResult<()> {
+    let _turn = turn.0.lock().await;
+    blocking(move || {
+        alarm_window::close(&app);
+        Ok(())
+    })
+    .await
+}
+
 /// Puts this grid window in a window mode.
 #[tauri::command]
 fn grid_window_mode(
@@ -1562,12 +1598,13 @@ pub fn run() {
             {
                 sockets.close_owned(window.label());
             }
-            // The face has no frame to close it by: it goes with the main
-            // window, whose page alone says what it shows.
+            // The face and the alarm have no frame to close them by: they go
+            // with the main window, whose page alone says what they show.
             if let tauri::WindowEvent::Destroyed = event
                 && window.label() == "main"
             {
                 close_face(window.app_handle());
+                alarm_window::close(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1690,6 +1727,8 @@ pub fn run() {
             grid_window_close,
             face_window_open,
             face_window_close,
+            alarm_window_show,
+            alarm_window_close,
             grid_windows_open,
             main_window_focus,
             grid_window_mode,
@@ -1732,6 +1771,8 @@ pub fn run() {
             voice::voice_face_model,
             voice::voice_tool_result,
             voice::voice_try,
+            voice::voice_alarm,
+            voice::voice_alarm_stop,
             voice::voice_kokoro_voices,
             voice::voice_engine_voices,
             voice::voice_lookup,
@@ -1966,6 +2007,27 @@ mod tests {
             assert!(
                 refused.contains("not allowed"),
                 "{cmd} in the face: {refused}"
+            );
+        }
+        // The alarm's own window shows itself and tells the main window what
+        // was pressed, and can do nothing else of Desk's.
+        let own = ask(alarm_window::LABEL, "desk_ready");
+        assert!(
+            !own.contains("not allowed"),
+            "desk_ready in the alarm: {own}"
+        );
+        for cmd in [
+            "hub_fetch",
+            "settings_save",
+            "voice_alarm",
+            "voice_alarm_stop",
+            "alarm_window_show",
+            "alarm_window_close",
+        ] {
+            let refused = ask(alarm_window::LABEL, cmd);
+            assert!(
+                refused.contains("not allowed"),
+                "{cmd} in the alarm: {refused}"
             );
         }
     }
