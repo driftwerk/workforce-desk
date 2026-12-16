@@ -2248,24 +2248,150 @@ button.thread-bar:hover {
   height: var(--title-h);
   z-index: 30;
 }
-/* What shows in the title strip, centred above the strip that moves the
-   window: the spoken conversation and "Desk is using the browser". Every
-   view leaves the strip's height clear at its top. */
-.title-slot {
+/* What shows in the title strip, above the strip that moves the window:
+   in the centre of the window the spoken conversation and "Desk is using
+   the browser", and either side of it the plans' usage the person put
+   there (the left side starts past the sidebar). Every view leaves the
+   strip's height clear at its top. Only what's drawn takes the pointer, so
+   the rest of the strip still moves the window. */
+.title-row {
   position: fixed;
-  top: 0;
+  inset: 0 0 auto 0;
   height: var(--title-h);
-  left: 50%;
-  transform: translateX(-50%);
   z-index: 31;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  pointer-events: none;
+}
+.title-slot {
+  grid-row: 1;
+  grid-column: 2;
   display: flex;
   align-items: center;
   gap: 8px;
   max-width: calc(100vw - 160px);
-  pointer-events: none;
 }
 .title-slot > * {
   pointer-events: auto;
+}
+.title-side {
+  grid-row: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+.title-side-left {
+  grid-column: 1;
+  padding-left: calc(var(--title-left, 0px) + 12px);
+}
+.title-side-right {
+  grid-column: 3;
+  padding-right: 12px;
+}
+/* Widgets that don't fit wrap onto a second line, which is cut off; the
+   "+N" beside it holds them. */
+.title-usage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 0 4px;
+  overflow: hidden;
+}
+.title-side-right .title-usage {
+  justify-content: flex-end;
+}
+.tb-usage {
+  pointer-events: auto;
+  height: 32px;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: default;
+}
+.tb-usage:hover,
+.tb-usage[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.tb-usage-name {
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9.5px;
+  line-height: 10px;
+  letter-spacing: 0.02em;
+}
+.tb-usage-bars,
+.tb-usage-bar {
+  display: flex;
+  align-items: center;
+}
+.tb-usage-bars {
+  gap: 10px;
+}
+.tb-usage-bar {
+  gap: 5px;
+}
+.tb-usage-tag,
+.tb-usage-pct {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 10px;
+}
+.tb-usage-pct {
+  min-width: 4ch;
+}
+.tb-usage-track {
+  position: relative;
+  width: 48px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  overflow: hidden;
+}
+.tb-usage-more {
+  pointer-events: auto;
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.tb-usage-more:hover {
+  color: var(--text);
+}
+.tb-usage-details,
+.tb-usage-more-row,
+.tb-usage-more-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tb-usage-more-list {
+  gap: 14px;
+}
+.tb-usage-more-row {
+  gap: 8px;
 }
 
 /* ── A turn's card ──────────────────────────────────────────────────────── */

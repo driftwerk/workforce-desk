@@ -23,6 +23,7 @@ pub mod realtime;
 pub mod resample;
 pub mod room;
 pub mod speech;
+pub mod tones;
 pub mod trials;
 pub mod voiceprint;
 pub mod voices;

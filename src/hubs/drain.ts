@@ -67,6 +67,8 @@ export interface DrainDeps {
   close: (hub: HubAccount, agentId: string, channel: string, undelivered: string[]) => Promise<void>;
   /** A DM gained `messages`: what shows it reads it again. */
   dm: (hub: HubAccount, agentId: string, messages: HubMessage[]) => void;
+  /** `messages` of `agentId`'s on `hub` were read, as drained. */
+  heard: (hub: HubAccount, agentId: string, messages: readonly HubMessage[]) => void;
   /** An agent's answer was posted into a room for the first time. */
   replied: (room: Room, hub: HubAccount, agentId: string, posted: RoomMessage, said: HubMessage) => void;
   /** The hand-off a message an agent said in `roomId` is at, as far as Desk
@@ -145,6 +147,7 @@ export class Drainer {
       const at = await this.page(hub, agentId, channel, cursor, key);
       if (!at.page) return true;
       this.heard(hub.id, agentId, at.page.messages);
+      this.deps.heard(hub, agentId, at.page.messages);
       const { done, through } = await this.place(hub, agentId, channel, at.page.messages);
       const placed = at.page.messages.slice(0, at.page.messages.findIndex((m) => m.id === through) + 1);
       const next = cursorIn(placed, "last");
