@@ -51,6 +51,8 @@ const SEND_TRIES = 60;
 const SEND_RETRY_MS = 150;
 /** How long an engine given something to say may go without saying it's speaking. */
 export const REPLY_SILENCE_MS = 10_000;
+/** How long a boss's closing words may take to arrive after its own turn ends. */
+export const CLOSING_WORDS_MS = 10_000;
 
 const failed = (e: unknown) => useVoiceStore.setState({ error: e instanceof Error ? e.message : String(e) });
 
@@ -237,7 +239,7 @@ export const endHold = (): void => {
   void pushToTalk(false).catch(failed);
 };
 
-/** The latest Turns, until it stops, for `sayInTalk`. */
+/** The latest Turns, until it stops, for `sayInTalk` and `bossTold`. */
 let running: Turns | null = null;
 
 /** Your answer to an exercise or form in `key`'s DM while you're talking
@@ -252,12 +254,23 @@ export const sayInTalk = (key: string, text: string, shown: string): boolean => 
   return true;
 };
 
+/** Takes `text`, a boss's own words to you in its DM (message `id`), as its
+ *  answer to what was said to it aloud. False when nothing said to it
+ *  waits for one. */
+export const bossTold = (key: string, id: string, text: string): boolean => running?.told(key, id, text) ?? false;
+
+/** An answer waited for: `told` takes a boss's own words to you as part of it. */
+interface Wait {
+  done: () => void;
+  told: (id: string, text: string) => boolean;
+}
+
 /** Spoken turns: each utterance goes to its agent's DM through the chat
  *  store — the DM holding the microphone's, else the agent it named — and
  *  the answer goes back when it finishes. */
 export class Turns {
   private current: Agent | null = null;
-  private waiting = new Map<string, () => void>();
+  private waiting = new Map<string, Wait>();
   /** Agents nothing has been said for yet but what was said at once. */
   private acked = new Set<string>();
   private speaking = false;
@@ -344,28 +357,49 @@ export class Turns {
     attempt(0);
   }
 
+  /** A boss's own words to you in `key`'s DM, `id`, for the answer waited
+   *  for there. */
+  told(key: string, id: string, text: string): boolean {
+    return this.waiting.get(key)?.told(id, text) ?? false;
+  }
+
   /** Waits for the agent to answer, until its turn ends: each part of the
    *  answer is read out as it finishes, or for a voice model, which can take
-   *  one result, all of it at the end. */
+   *  one result, all of it at the end. A boss that runs its DM as one
+   *  conversation answers in its own words (`told`), never in the turn,
+   *  until its closing words follow its own turn's end, or haven't in
+   *  `CLOSING_WORDS_MS` and it took no other turn. */
   private awaitAnswer(key: string, name: string, reply: Reply, cloud: boolean): () => void {
-    this.waiting.get(key)?.();
+    this.waiting.get(key)?.done();
     const since = Date.now();
     const baseline = asked(useChat.getState().conversations[key]);
     const whole: string[] = [];
+    const toldIds = new Set<string>();
+    let closing: ReturnType<typeof setTimeout> | null = null;
     const giveUp = setTimeout(() => done(), ANSWER_WAIT_MS);
+    const unclose = () => {
+      if (closing) clearTimeout(closing);
+      closing = null;
+    };
+    const hear = (parts: readonly { content: string; speech?: string }[]) => {
+      if (!parts.length) return;
+      this.acked.delete(key);
+      feel(moodOf(parts.map((p) => p.content).join(" ")));
+      for (const part of parts) {
+        if (cloud) whole.push(forModel(part.content));
+        else if (!hushed.has(key)) reply.answer(speakable(part.speech ?? part.content));
+      }
+    };
+    const answered = () => {
+      done();
+      if (cloud) reply.answer(whole.length ? whole.join(" ") : `${name} had nothing to say.`);
+    };
     const unsubscribe = useChat.subscribe((s, prev) => {
       const before = prev.conversations[key];
       const after = s.conversations[key];
       if (!before || !after || before === after) return;
-      const answers = newAnswers(before, after, since);
-      if (answers.length) {
-        this.acked.delete(key);
-        feel(moodOf(answers.map((a) => a.content).join(" ")));
-      }
-      for (const answer of answers) {
-        if (cloud) whole.push(forModel(answer.content));
-        else if (!hushed.has(key)) reply.answer(speakable(answer.speech ?? answer.content));
-      }
+      const answers = after.endsOwn ? [] : newAnswers(before, after, since);
+      hear(answers);
       const failure = failureIn(before, after);
       if (failure !== null) {
         feel("sorry");
@@ -374,15 +408,27 @@ export class Turns {
         else if (!hushed.has(key)) reply.answer(`${name} couldn't answer. ${ERROR_IN_CHAT}`);
         return;
       }
+      if (after.endsOwn) {
+        if (after.ownSince !== undefined) unclose();
+        else if (before.ownSince !== undefined && !closing) closing = setTimeout(answered, CLOSING_WORDS_MS);
+        return;
+      }
       const over = saysWhenTurnsEnd(after) ? turnsOver(before, after, baseline) : answers.length > 0;
-      if (!over) return;
-      done();
-      if (cloud) reply.answer(whole.length ? whole.join(" ") : `${name} had nothing to say.`);
+      if (over) answered();
     });
+    const told = (id: string, text: string): boolean => {
+      if (!useChat.getState().conversations[key]?.endsOwn) return false;
+      if (toldIds.has(id)) return true;
+      toldIds.add(id);
+      hear([{ content: text }]);
+      if (closing) answered();
+      return true;
+    };
     const done = () => {
       clearTimeout(giveUp);
+      unclose();
       unsubscribe();
-      if (this.waiting.get(key) === done) {
+      if (this.waiting.get(key) === wait) {
         this.waiting.delete(key);
         this.acked.delete(key);
       }
@@ -393,14 +439,15 @@ export class Turns {
         return { thinking: this.waiting.size > 0, waiting };
       });
     };
-    this.waiting.set(key, done);
+    const wait: Wait = { done, told };
+    this.waiting.set(key, wait);
     useVoiceStore.setState((s) => ({ thinking: true, waiting: { ...s.waiting, [key]: true } }));
     return done;
   }
 
   stop() {
     if (running === this) running = null;
-    for (const done of [...this.waiting.values()]) done();
+    for (const wait of [...this.waiting.values()]) wait.done();
     this.current = null;
   }
 }
