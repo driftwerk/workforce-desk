@@ -1299,10 +1299,10 @@ impl Listener {
         self.said.finished(self.heard_until());
     }
 
-    /// Playback ended; our own voice is still in the spotter's context, so
-    /// it starts afresh.
-    pub fn spoken(&mut self, now: Instant) {
-        self.conversation.spoken(now);
+    /// Playback ended, with a reply in it when `replied`; our own voice is
+    /// still in the spotter's context, so it starts afresh.
+    pub fn spoken(&mut self, now: Instant, replied: bool) {
+        self.conversation.spoken(now, replied);
         self.said.over(self.heard_until());
         self.ears.reset_spotter();
     }

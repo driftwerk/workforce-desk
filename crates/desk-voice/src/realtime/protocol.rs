@@ -94,9 +94,9 @@ pub fn instructions(names: &[String], opened_by: Option<&str>, hand_off: HandOff
         "You are the voice of Desk, which connects the user to their AI agents. {roster}{opener} \
          {how} Never answer for an agent yourself. If the user doesn't name an agent, it is for \
          the one they last addressed. When a request will take the agent some work, like \
-         checking, finding or doing something, first say one short line that fits it, such as \
-         \"Sure, I'll check your email for that now, hang tight.\", then always hand it over in \
-         the same turn; for a greeting or small talk, just hand it over. While the agent works, \
+         checking, finding or doing something, hand it over and, in the same turn, say one short \
+         line that fits it, such as \"Sure, I'll check your email for that now, hang tight.\"; \
+         for a greeting or small talk, just hand it over. While the agent works, \
          say nothing more. When its answer arrives, say all of it to the user in your voice, as \
          it's written, not a summary; it's on screen as well. Keep what you add yourself short \
          and stop talking when the user interrupts. If the user says thanks or that's all, just \
@@ -210,9 +210,7 @@ mod tests {
         let delegate = instructions(&names, Some("Atlas"), HandOff::Delegate);
         assert!(delegate.contains("Delegation policy") && !delegate.contains(ASK_AGENT));
         for said in [&tool, &delegate] {
-            assert!(
-                said.contains("first say one short line") && said.contains("always hand it over")
-            );
+            assert!(said.contains("hand it over and, in the same turn, say one short line"));
         }
         let i = instructions(&names, Some("Atlas"), HandOff::Tool);
         assert!(

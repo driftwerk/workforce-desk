@@ -195,6 +195,11 @@ pub trait VoiceEngine: Send + Sync {
     fn push_to_talk(&self, pressed: bool);
     /// Say `text` in `voice` (the engine's default when `None`).
     fn speak(&self, text: String, voice: Option<VoiceSpec>);
+    /// Say `text` while the reply to what was asked is still to come: once
+    /// it's said, the conversation goes on waiting for that reply.
+    fn say_meanwhile(&self, text: String, voice: Option<VoiceSpec>) {
+        self.speak(text, voice);
+    }
     /// Play speech that is already synthesised, as if spoken.
     fn play(&self, audio: Audio);
     fn stop_speaking(&self);

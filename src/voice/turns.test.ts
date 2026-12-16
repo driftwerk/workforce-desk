@@ -80,7 +80,7 @@ describe("spoken turns", () => {
   it("reads the cascade's answers aloud, saying at once that it's on the request", () => {
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "did anything fail overnight?" });
-    expect(calls("voice_speak")).toEqual([["voice_speak", { text: ack("did anything fail overnight?"), voice: fish }]]);
+    expect(calls("voice_speak")).toEqual([["voice_speak", { text: ack("did anything fail overnight?"), voice: fish, meanwhile: true }]]);
     expect(useChat.getState().send).toHaveBeenCalledWith(key, "did anything fail overnight?", {
       voice: { reply: "spoken", speech: { provider: "fish_audio" } },
     });
@@ -104,9 +104,17 @@ describe("spoken turns", () => {
   it("still says the answer when only what it said at once was stopped", () => {
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "check my email" });
-    turns.stopped();
+    turns.stopped("barge-in");
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Nothing new.") } }));
     expect(said()).toEqual([ack("check my email"), "Nothing new."]);
+  });
+
+  it("says no more when Stop is pressed on what it said at once", () => {
+    const turns = fresh();
+    turns.heard({ agent: "Atlas", text: "check my email" });
+    turns.stopped("asked");
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Nothing new.") } }));
+    expect(said()).toEqual([ack("check my email")]);
   });
 
   it("gives the talking head the mood of each answer, or sorry when there's none, only while it's on", () => {
@@ -275,7 +283,7 @@ describe("a spoken answer on a hub that says when turns end", () => {
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "did the build pass?" });
     frames(...streamed("t1", "Let me check."));
-    turns.stopped();
+    turns.stopped("barge-in");
     frames(...streamed("t1", "Two tests failed."));
     expect(said()).toEqual([ack("did the build pass?"), "Let me check."]);
   });
@@ -284,7 +292,7 @@ describe("a spoken answer on a hub that says when turns end", () => {
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "did the build pass?" });
     frames(...streamed("t1", "Let me check."));
-    turns.stopped();
+    turns.stopped("barge-in");
     frames(...streamed("t1", "Two tests failed."));
     sendsTurn("t2");
     turns.heard({ agent: "Atlas", text: "actually, which one?" });
@@ -423,7 +431,7 @@ describe("the engine that says a DM's answer", () => {
 
     it("lets go as soon as speech is reported stopped", async () => {
       const turns = await answered();
-      turns.stopped();
+      turns.stopped("barge-in");
       expect(useMic.getState().replying).toBe(0);
     });
 

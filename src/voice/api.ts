@@ -74,6 +74,11 @@ export const pushToTalk = (pressed: boolean): Promise<void> =>
 export const speak = (text: string, voice?: VoiceSpec): Promise<void> =>
   invoke("voice_speak", { text, voice });
 
+/** Says `text` while the answer to what was asked is still to come, so the
+ *  conversation goes on waiting for it. */
+export const sayMeanwhile = (text: string, voice?: VoiceSpec): Promise<void> =>
+  invoke("voice_speak", { text, voice, meanwhile: true });
+
 /** A DM takes the microphone: `"open"`, everything said is for it;
  *  `"held"`, only push-to-talk. `null` gives it back to voice by name.
  *  `hears`: what the agent it's for is heard in. */
@@ -120,10 +125,13 @@ export const onUtterance = (f: (u: Utterance) => void): Promise<() => void> =>
 export const onUnheard = (f: () => void): Promise<() => void> =>
   listen("voice-unheard", () => f());
 
-/** What was being read out was stopped (barge-in, push-to-talk, Stop): no more
- *  of that answer is wanted. */
-export const onSpeechStopped = (f: () => void): Promise<() => void> =>
-  listen("voice-stopped", () => f());
+/** Why what was being read out stopped: someone talked over it, pressed
+ *  push-to-talk, or Desk asked (Stop, End). */
+export type StopReason = "barge-in" | "push-to-talk" | "asked";
+
+/** What was being read out was stopped: no more of that answer is wanted. */
+export const onSpeechStopped = (f: (reason: StopReason) => void): Promise<() => void> =>
+  listen<StopReason>("voice-stopped", (e) => f(e.payload));
 
 export const onVoiceError = (
   f: (message: string) => void,

@@ -297,12 +297,15 @@ impl Conversation {
         self.speaking = true;
     }
 
-    /// Playback finished: the reply has been said.
-    pub fn spoken(&mut self, now: Instant) {
+    /// Playback finished: the reply has been said when `replied`, else only
+    /// something meanwhile, and the reply is still awaited.
+    pub fn spoken(&mut self, now: Instant, replied: bool) {
         self.speaking = false;
         self.quiet_until = Some(now + self.timing.echo_tail);
         self.last = now;
-        self.awaiting = None;
+        if replied {
+            self.awaiting = None;
+        }
     }
 
     /// Ends the conversation after the silence; true when it did.
@@ -388,7 +391,7 @@ mod tests {
             sent(Some("Atlas"), "what failed overnight?")
         );
         c.speaking();
-        c.spoken(clock.at(6_000));
+        c.spoken(clock.at(6_000), true);
         assert_eq!(
             said(&mut c, &clock, 7_000, 8_000, "And the night before?"),
             sent(None, "And the night before?")
@@ -565,7 +568,7 @@ mod tests {
         c.speech_ended(clock.at(1_000));
         c.transcript("Atlas, status?", clock.at(1_000));
         c.speaking();
-        c.spoken(clock.at(3_000));
+        c.spoken(clock.at(3_000), true);
         assert!(!c.tick(clock.at(10_900)));
         assert!(c.tick(clock.at(11_000)));
         assert_eq!(c.phase(), &Phase::Idle);
@@ -583,6 +586,23 @@ mod tests {
     }
 
     #[test]
+    fn what_is_said_meanwhile_leaves_the_reply_awaited() {
+        let (mut c, clock) = start();
+        c.speech_started(clock.at(0));
+        c.keyword("Atlas", clock.at(300));
+        c.speech_ended(clock.at(1_000));
+        c.transcript("Atlas, check my email", clock.at(1_000));
+        c.speaking();
+        c.spoken(clock.at(3_000), false);
+        assert!(!c.tick(clock.at(30_000)));
+        assert_eq!(c.phase(), &Phase::Engaged("Atlas".into()));
+        c.speaking();
+        c.spoken(clock.at(40_000), true);
+        assert!(!c.tick(clock.at(47_000)));
+        assert!(c.tick(clock.at(48_000)));
+    }
+
+    #[test]
     fn waiting_for_a_reply_is_not_silence() {
         let (mut c, clock) = start();
         c.speech_started(clock.at(0));
@@ -591,7 +611,7 @@ mod tests {
         c.transcript("Atlas, run the suite", clock.at(1_000));
         assert!(!c.tick(clock.at(30_000)));
         c.speaking();
-        c.spoken(clock.at(40_000));
+        c.spoken(clock.at(40_000), true);
         assert!(!c.tick(clock.at(47_000)));
         assert!(c.tick(clock.at(48_000)));
     }
@@ -634,7 +654,7 @@ mod tests {
         let (mut c, clock) = start();
         c.speaking();
         assert!(!c.keyword("Atlas", clock.at(100)));
-        c.spoken(clock.at(1_000));
+        c.spoken(clock.at(1_000), true);
         assert!(!c.keyword("Atlas", clock.at(1_400)));
         assert!(c.keyword("Atlas", clock.at(1_700)));
     }

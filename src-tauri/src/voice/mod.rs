@@ -631,14 +631,23 @@ pub fn voice_push_to_talk(app: AppHandle, voice: State<'_, Voice>, pressed: bool
 }
 
 /// Speaks `text` in `voice` (the agent's; the engine's default when
-/// absent). With no engine to say it, says so, rather than saying nothing.
+/// absent), `meanwhile` while the reply to what was asked is still to come.
+/// With no engine to say it, says so, rather than saying nothing.
 #[tauri::command]
 pub fn voice_speak(
     desk: State<'_, Voice>,
     text: String,
     voice: Option<VoiceSpec>,
+    meanwhile: Option<bool>,
 ) -> CommandResult<()> {
-    if desk.with_engine(|e| e.speak(text, voice)) {
+    let said = desk.with_engine(|e| {
+        if meanwhile.unwrap_or_default() {
+            e.say_meanwhile(text, voice)
+        } else {
+            e.speak(text, voice)
+        }
+    });
+    if said {
         Ok(())
     } else {
         Err("Voice isn't running, so that wasn't read out.".into())
