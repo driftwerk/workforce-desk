@@ -135,6 +135,46 @@ describe("spoken turns", () => {
     expect(useVoiceStore.getState().mood).toBe("neutral");
   });
 
+  it("remembers who was last spoken to, through someone missing, until voice goes off", () => {
+    useVoiceStore.setState({ talkingWith: null });
+    const turns = fresh();
+    turns.heard({ agent: "Atlas", text: "status?" });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+    useVoiceStore.setState({ talkingWith: null });
+    turns.heard({ agent: "Atlas", text: "status?", callId: "fc-3" });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+    turns.heard({ agent: "Nobody", text: "are you there?" });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+    turns.status({ state: "listening", conversation: null });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+    turns.status({ state: "off" });
+    expect(useVoiceStore.getState().talkingWith).toBeNull();
+  });
+
+  it("talks with whoever is called by name, through what's heard after, until someone else is spoken to", () => {
+    const kai: Agent = { ...atlas, id: "kai", name: "Kai" };
+    useChat.setState({ roster: [atlas, kai] });
+    useVoiceStore.setState({ talkingWith: key });
+    const turns = fresh();
+    turns.status({ state: "heard-name", agent: "Kai" });
+    expect(useVoiceStore.getState().talkingWith).toBe("local/kai");
+    turns.status({ state: "transcribing" });
+    expect(useVoiceStore.getState().talkingWith).toBe("local/kai");
+  });
+
+  it("talks with the agent a cloud session opened for, then whoever it's asked of", () => {
+    const kai: Agent = { ...atlas, id: "kai", name: "Kai" };
+    useChat.setState({ roster: [atlas, kai] });
+    const turns = fresh();
+    turns.status({ state: "live", agent: "Kai" });
+    expect(useVoiceStore.getState().talkingWith).toBe("local/kai");
+    turns.heard({ agent: "Atlas", text: "anything new?", callId: "fc-4" });
+    turns.status({ state: "live", agent: "Kai" });
+    turns.status({ state: "speaking" });
+    turns.status({ state: "live", agent: "Kai" });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+  });
+
   it("tells the model when it named someone who isn't there", () => {
     fresh().heard({ agent: "Scout", text: "run it", callId: "fc-2" });
     expect(calls("voice_tool_result")).toEqual([

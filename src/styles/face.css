@@ -8,19 +8,35 @@
   --face-eye: var(--ansi-bright-white);
   --face-shirt: var(--signal);
 }
-.talking-head {
+.face-window {
   position: fixed;
-  right: 20px;
-  bottom: 104px;
-  z-index: 15;
-  width: 184px;
-  aspect-ratio: 200 / 230;
-  border-radius: var(--radius-lg);
+  inset: 0;
   background: var(--raised);
-  border: 1px solid var(--border);
-  box-shadow: 0 12px 32px var(--shadow-soft);
   overflow: hidden;
-  pointer-events: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.face-window:active {
+  cursor: grabbing;
+}
+.talking-head {
+  position: absolute;
+  inset: 0;
+}
+.face-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  cursor: nwse-resize;
+  opacity: 0.4;
+  transition: opacity 0.15s;
+  background: linear-gradient(135deg, transparent 55%, var(--border) 55%, var(--border) 65%, transparent 65%, transparent 75%, var(--border) 75%, var(--border) 85%, transparent 85%);
+}
+.face-window:hover .face-corner {
+  opacity: 1;
 }
 .face-opening {
   visibility: hidden;

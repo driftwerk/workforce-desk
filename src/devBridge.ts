@@ -53,6 +53,7 @@ let settings = {
   emoticons: true,
   talkingHead: false,
   talkingHeadModel: null,
+  talkingHeadModels: {},
 };
 
 // ── Desk's state file and the hub's state store, for the preview ──────────

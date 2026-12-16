@@ -8,6 +8,7 @@ mod commands;
 mod crew_relay;
 mod drops;
 mod edit_menu;
+mod face_window;
 mod files;
 mod fonts;
 mod frame;
@@ -226,10 +227,17 @@ async fn settings_load(app: State<'_, App>) -> CommandResult<files::Settings> {
 async fn settings_save(
     app: State<'_, App>,
     app_handle: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     settings: files::Settings,
 ) -> CommandResult<()> {
     let paths = app.paths.clone();
+    let from_main = window.label() == "main";
     written(move || {
+        let settings = if from_main {
+            settings
+        } else {
+            files::with_faces_on_file(&paths, settings)
+        };
         let written = files::save_settings(&paths, &settings).map_err(text)?;
         app_handle.state::<voice::Voice>().follow_face(&written);
         // Running audio follows at once (what was written: an older window's
@@ -754,9 +762,10 @@ fn theme_colour(hex: &str) -> Option<tauri::window::Color> {
 #[derive(Default)]
 struct Frames(Mutex<BTreeMap<String, Arc<frame::Tracker>>>);
 
-/// Grid windows are opened and closed one at a time.
+/// Desk's windows of their own (grids', the face's) are opened and closed
+/// one at a time.
 #[derive(Default)]
-struct GridTurn(tokio::sync::Mutex<()>);
+struct WindowTurn(tokio::sync::Mutex<()>);
 
 /// Opens grid `grid`'s own window on its monitor (or brings it forward if
 /// it's open); answers the monitor it's on, or none when that monitor isn't
@@ -764,7 +773,7 @@ struct GridTurn(tokio::sync::Mutex<()>);
 #[tauri::command]
 async fn grid_window_open(
     app: tauri::AppHandle,
-    turn: State<'_, GridTurn>,
+    turn: State<'_, WindowTurn>,
     store: State<'_, Arc<state::StateStore>>,
     grid: String,
     title: String,
@@ -798,7 +807,7 @@ async fn grid_window_open(
 #[tauri::command]
 async fn grid_window_close(
     app: tauri::AppHandle,
-    turn: State<'_, GridTurn>,
+    turn: State<'_, WindowTurn>,
     frames: State<'_, Frames>,
     grid: String,
 ) -> CommandResult<()> {
@@ -833,6 +842,60 @@ fn grid_windows_open(app: tauri::AppHandle) -> Vec<String> {
         .keys()
         .filter_map(|l| l.strip_prefix("grid-").map(str::to_string))
         .collect()
+}
+
+/// Opens the talking head's own window, unless it's open.
+#[tauri::command]
+async fn face_window_open(
+    app: tauri::AppHandle,
+    turn: State<'_, WindowTurn>,
+    store: State<'_, Arc<state::StateStore>>,
+) -> CommandResult<()> {
+    let _turn = turn.0.lock().await;
+    let store = store.inner().clone();
+    blocking(move || {
+        if app.get_webview_window(face_window::LABEL).is_none() {
+            let tracker = face_window::open(&app, store).map_err(text)?;
+            app.state::<Frames>()
+                .0
+                .lock()
+                .expect("frames")
+                .insert(face_window::LABEL.into(), tracker);
+            // The main window went while this one was made: it goes too.
+            if app.get_webview_window("main").is_none() {
+                close_face(&app);
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Takes the talking head's own window away, if it's open.
+fn close_face<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    app.state::<Frames>()
+        .0
+        .lock()
+        .expect("frames")
+        .remove(face_window::LABEL);
+    if let Some(w) = app.get_webview_window(face_window::LABEL) {
+        windows::unmake(&w);
+    }
+}
+
+/// Closes the talking head's own window, if it's open, and waits until it's
+/// gone.
+#[tauri::command]
+async fn face_window_close(
+    app: tauri::AppHandle,
+    turn: State<'_, WindowTurn>,
+) -> CommandResult<()> {
+    let _turn = turn.0.lock().await;
+    blocking(move || {
+        close_face(&app);
+        Ok(())
+    })
+    .await
 }
 
 /// Puts this grid window in a window mode.
@@ -1298,7 +1361,7 @@ pub fn run() {
         .manage(logins::Logins::default())
         .manage(logins::install::Installs::default())
         .manage(Frames::default())
-        .manage(GridTurn::default())
+        .manage(WindowTurn::default())
         .manage(drops::Drops::default())
         .manage(drops::Copies::default())
         .manage(drops::Pastes::default())
@@ -1499,6 +1562,13 @@ pub fn run() {
             {
                 sockets.close_owned(window.label());
             }
+            // The face has no frame to close it by: it goes with the main
+            // window, whose page alone says what it shows.
+            if let tauri::WindowEvent::Destroyed = event
+                && window.label() == "main"
+            {
+                close_face(window.app_handle());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             hub_connection,
@@ -1618,6 +1688,8 @@ pub fn run() {
             repo_facts,
             grid_window_open,
             grid_window_close,
+            face_window_open,
+            face_window_close,
             grid_windows_open,
             main_window_focus,
             grid_window_mode,
@@ -1876,6 +1948,24 @@ mod tests {
             assert!(
                 refused.contains("not allowed"),
                 "{cmd} in the field: {refused}"
+            );
+        }
+        // The face's own window reads its model and shows itself, and can
+        // do nothing else of Desk's.
+        for cmd in ["voice_face_model", "desk_ready"] {
+            let own = ask(face_window::LABEL, cmd);
+            assert!(!own.contains("not allowed"), "{cmd} in the face: {own}");
+        }
+        for cmd in [
+            "hub_fetch",
+            "settings_save",
+            "voice_face_choose",
+            "face_window_close",
+        ] {
+            let refused = ask(face_window::LABEL, cmd);
+            assert!(
+                refused.contains("not allowed"),
+                "{cmd} in the face: {refused}"
             );
         }
     }

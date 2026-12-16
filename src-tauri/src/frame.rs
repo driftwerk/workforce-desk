@@ -323,6 +323,8 @@ pub struct Tracker {
     shown: AtomicBool,
     /// Full screen waits until the window is shown.
     fullscreen_on_show: AtomicBool,
+    /// Showing the window focuses it.
+    focus_on_show: bool,
     closed: AtomicBool,
     /// Off while a grid's window fills its monitor: that frame isn't the one
     /// to go back to.
@@ -380,16 +382,19 @@ impl Tracker {
             store,
             &screens,
             placement.is_some_and(|p| p.fullscreen),
+            true,
         ))
     }
 
     /// Keeps the frame of a window made hidden elsewhere (a grid's own
-    /// window) from now on, and shows it when its page is ready.
+    /// window, the face's) from now on, and shows it when its page is ready,
+    /// focused if `focus_on_show`.
     pub fn keep<R: Runtime>(
         window: &WebviewWindow<R>,
         store: Arc<StateStore>,
         screens: &[Screen],
         fullscreen_on_show: bool,
+        focus_on_show: bool,
     ) -> Arc<Self> {
         let label = window.label();
         let tracker = Arc::new(Self {
@@ -398,6 +403,7 @@ impl Tracker {
             current: Mutex::new(key(label, screens)),
             shown: AtomicBool::new(false),
             fullscreen_on_show: AtomicBool::new(fullscreen_on_show),
+            focus_on_show,
             closed: AtomicBool::new(false),
             keeping: AtomicBool::new(true),
         });
@@ -450,7 +456,9 @@ impl Tracker {
         if self.fullscreen_on_show.swap(false, Ordering::SeqCst) {
             let _ = window.set_fullscreen(true);
         }
-        let _ = window.set_focus();
+        if self.focus_on_show {
+            let _ = window.set_focus();
+        }
     }
 
     fn flush(&self) {

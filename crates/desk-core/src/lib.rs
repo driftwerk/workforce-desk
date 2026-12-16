@@ -178,6 +178,10 @@ impl Paths {
     pub fn face_model(&self) -> PathBuf {
         self.root.join("face.vrm")
     }
+    /// Desk's copies of agents' own talking head models.
+    pub fn agent_faces(&self) -> PathBuf {
+        self.root.join("faces")
+    }
     pub fn hubs(&self) -> PathBuf {
         self.root.join("hubs.json")
     }

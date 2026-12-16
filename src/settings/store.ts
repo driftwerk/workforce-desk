@@ -25,6 +25,7 @@ interface SettingsStore extends Settings {
   imageSites: string[];
   talkingHead: boolean;
   talkingHeadModel: string | null;
+  talkingHeadModels: Record<string, string>;
   setup: SetupProgress;
   /** Which builds Desk updates to ("stable" or "nightly"), as read; only
    *  `useUpdates().switchChannel` changes it. */
@@ -76,6 +77,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     imageSites: s.imageSites ?? [],
     talkingHead: s.talkingHead ?? false,
     talkingHeadModel: s.talkingHeadModel ?? null,
+    talkingHeadModels: s.talkingHeadModels ?? {},
     setup: s.setup ?? NO_SETUP,
     updateChannel: s.updateChannel === "nightly" ? "nightly" : "stable",
     writtenReplies: s.writtenReplies ?? [],
@@ -118,6 +120,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   imageSites: [],
   talkingHead: false,
   talkingHeadModel: null,
+  talkingHeadModels: {},
   setup: NO_SETUP,
   updateChannel: "stable",
   keys: defaultShortcuts(),
@@ -159,6 +162,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       imageSites: s.imageSites,
       talkingHead: s.talkingHead,
       talkingHeadModel: s.talkingHeadModel,
+      talkingHeadModels: s.talkingHeadModels,
       setup: s.setup,
     });
   },

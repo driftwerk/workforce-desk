@@ -156,6 +156,8 @@ export interface Settings {
   /** The talking head's model (a `.vrm` file); Desk's own drawing when
    *  none. */
   talkingHeadModel?: string | null;
+  /** Agents' own talking head models, by agent key; older files have none. */
+  talkingHeadModels?: Record<string, string>;
   /** Sites (host names, lowercased) whose pictures in agent markdown show
    *  without a click; older files have none. */
   imageSites?: string[];

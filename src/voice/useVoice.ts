@@ -261,6 +261,9 @@ export class Turns {
   /** Agents nothing has been said for yet but what was said at once. */
   private acked = new Set<string>();
   private speaking = false;
+  /** The name the engine last said it heard called, or opened a cloud
+   *  session for. */
+  private named: string | null = null;
 
   constructor() {
     running = this;
@@ -268,6 +271,8 @@ export class Turns {
 
   status(s: VoiceStatus) {
     if (s.state === "off" || (s.state === "listening" && s.conversation === null)) this.current = null;
+    if (s.state === "off" && useVoiceStore.getState().talkingWith) useVoiceStore.setState({ talkingWith: null });
+    if (s.state !== "speaking") this.calling(s.state === "heard-name" || s.state === "live" ? s.agent : null);
     if (s.state !== "listening" && s.state !== "speaking" && useVoiceStore.getState().notice) useVoiceStore.setState({ notice: null });
     if (s.state !== "speaking" && useVoiceStore.getState().speakingFor) useVoiceStore.setState({ speakingFor: null });
     if (s.state === "speaking") this.speaking = true;
@@ -275,6 +280,15 @@ export class Turns {
       this.speaking = false;
       repliesOver();
     }
+  }
+
+  /** Whoever is newly called by name, or opened a cloud session, is who
+   *  the person is talking with, until something said goes to someone else. */
+  private calling(named: string | null) {
+    if (named === this.named) return;
+    this.named = named;
+    const agent = named && resolveAgent(named, useChat.getState().roster, null, null);
+    if (agent) useVoiceStore.setState({ talkingWith: agentKey(agent) });
   }
 
   /** What was being read out was stopped: the rest of those answers aren't
@@ -304,6 +318,7 @@ export class Turns {
     }
     const key = agentKey(agent);
     hushed.delete(key);
+    useVoiceStore.setState({ talkingWith: key });
     if (mic) chat.watchDm(key);
     else {
       this.current = agent;

@@ -201,7 +201,7 @@ pub fn open<R: Runtime>(
             .inner_size(rect.width, rect.height)
             .min_inner_size(MIN.0, MIN.1)
     })?;
-    let tracker = Tracker::keep(&window, store, &screens, mode == Mode::Fullscreen);
+    let tracker = Tracker::keep(&window, store, &screens, mode == Mode::Fullscreen, true);
     tracker.set_keeping(mode == Mode::Free);
     let w = window.clone();
     window.on_window_event(move |event| {

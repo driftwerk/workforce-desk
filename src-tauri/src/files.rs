@@ -173,6 +173,10 @@ pub struct Settings {
     /// own copy of; Desk's own drawing when none is chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub talking_head_model: Option<String>,
+    /// Agents' own talking head models, by agent key: the name of each
+    /// `.vrm` file Desk keeps its own copy of.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub talking_head_models: std::collections::BTreeMap<String, String>,
     /// Older Desks' hold-to-talk and Ask anyone keys, read once into
     /// `shortcuts` and never written again.
     #[serde(default, skip_serializing)]
@@ -263,6 +267,7 @@ impl Default for Settings {
             image_sites: Vec::new(),
             talking_head: false,
             talking_head_model: None,
+            talking_head_models: Default::default(),
             push_to_talk_shortcut: None,
             ask_shortcut: None,
             setup: Setup::default(),
@@ -341,6 +346,20 @@ pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<Settings> {
     }
     desk_core::write_private(&paths.settings(), &serde_json::to_string_pretty(&settings)?)?;
     Ok(settings)
+}
+
+/// `settings` with the talking head's faces as the file has them: what a
+/// window other than the main one saves, which never chooses them and may
+/// not have heard of a choice made since it read the file.
+pub fn with_faces_on_file(paths: &Paths, settings: Settings) -> Settings {
+    match load_settings(paths) {
+        Ok(held) => Settings {
+            talking_head_model: held.talking_head_model,
+            talking_head_models: held.talking_head_models,
+            ..settings
+        },
+        Err(_) => settings,
+    }
 }
 
 /// Sets which builds Desk updates to (`stable` or `nightly`), and nothing
@@ -847,9 +866,14 @@ mod tests {
         let older = load_settings(&paths).unwrap();
         assert!(!older.talking_head);
         assert_eq!(older.talking_head_model, None);
+        assert!(older.talking_head_models.is_empty());
         let chosen = Settings {
             talking_head: true,
             talking_head_model: Some("Atlas.vrm".into()),
+            talking_head_models: std::collections::BTreeMap::from([(
+                "hub/kai".into(),
+                "Kai.vrm".into(),
+            )]),
             ..Settings::default()
         };
         save_settings(&paths, &chosen).unwrap();
@@ -859,6 +883,29 @@ mod tests {
                 .contains(r#""talkingHead": true"#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn a_window_that_never_chooses_faces_keeps_those_on_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let chosen = Settings {
+            talking_head_model: Some("Atlas.vrm".into()),
+            talking_head_models: std::collections::BTreeMap::from([(
+                "hub/kai".into(),
+                "Kai.vrm".into(),
+            )]),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        let stale = Settings {
+            emoticons: false,
+            ..Settings::default()
+        };
+        let kept = with_faces_on_file(&paths, stale);
+        assert!(!kept.emoticons);
+        assert_eq!(kept.talking_head_model, chosen.talking_head_model);
+        assert_eq!(kept.talking_head_models, chosen.talking_head_models);
     }
 
     #[test]

@@ -1,52 +1,72 @@
-import { useEffect, useRef } from "react";
-import { subscribe } from "../platform";
+import { useEffect, useMemo, useRef } from "react";
+import { useDesk } from "../hub/store";
+import { invoke, subscribe } from "../platform";
 import { useSettings } from "../settings/store";
+import { resolveTheme, useThemeStore } from "../theme/store";
+import { useMic } from "../voice/mic";
 import { useVoiceStore } from "../voice/store";
-import { faceModel, onFace } from "./api";
-import type { Shown } from "./model";
-import { ModelFace } from "./ModelFace";
-import { Rig } from "./Rig";
-import { inConversation, NOTHING_HEARD, told, useSenses } from "./senses";
-import { useFaceStore } from "./store";
+import { inConversation } from "./senses";
+import { choiceId, faceShown, knownOf, retryFaces, useFaceStore } from "./store";
+import { faceFor, facing } from "./wearing";
+import { latest, onFaceReady, onFaceReport, sendFaceState, type FaceState } from "./window";
 
-const openModel = async (box: HTMLElement): Promise<Shown> => {
-  const [{ openVrm }, bytes] = await Promise.all([import("./vrm"), faceModel()]);
-  return openVrm(box, bytes);
+/** Opens the face's window, or closes it. */
+export const showFaceWindow = latest((on) =>
+  invoke<void>(on ? "face_window_open" : "face_window_close").then(
+    () => true,
+    (e: unknown) => {
+      useDesk.getState().fail(e);
+      return false;
+    },
+  ),
+);
+
+/** What the face's window is told, as it stands. */
+const useFaceState = (): FaceState => {
+  const speakingFor = useVoiceStore((s) => s.speakingFor);
+  const talkingWith = useVoiceStore((s) => s.talkingWith);
+  const talk = useMic((s) => s.talk);
+  const hold = useMic((s) => s.hold);
+  const agent = facing({ speakingFor, talkingWith }, { talk, hold });
+  const own = useSettings((s) => s.talkingHeadModels);
+  const usual = useSettings((s) => s.talkingHeadModel);
+  const faces = useFaceStore((s) => s.faces);
+  const face = faceFor(agent, own, usual, faces);
+  const chosen = face === null ? 0 : knownOf(faces, face).chosen;
+  const engaged = useVoiceStore((s) => inConversation(s.status, s.thinking));
+  const thinking = useVoiceStore((s) => s.thinking);
+  const reply = useVoiceStore((s) => s.mood);
+  const choice = useThemeStore((s) => s.choice);
+  const custom = useThemeStore((s) => s.custom);
+  const systemDark = useThemeStore((s) => s.systemDark);
+  const theme = useMemo(() => resolveTheme(choice, custom, systemDark), [choice, custom, systemDark]);
+  return useMemo(
+    () => ({ wearing: face === null ? null : { face, id: choiceId(chosen) }, around: { engaged, thinking, reply }, theme }),
+    [face, chosen, engaged, thinking, reply, theme],
+  );
 };
 
-function Head() {
-  const heard = useRef(NOTHING_HEARD);
-  useEffect(() => subscribe(onFace((e) => (heard.current = told(heard.current, e, Date.now())))), []);
-  useEffect(() => useFaceStore.setState({ failure: null }), []);
-  const senses = useSenses(heard, () => {
-    const voice = useVoiceStore.getState();
-    return { engaged: inConversation(voice.status, voice.thinking), thinking: voice.thinking, reply: voice.mood };
-  });
-  const model = useSettings((s) => s.talkingHeadModel);
-  const chosen = useFaceStore((s) => s.chosen);
-  const failed = useFaceStore((s) => s.failure !== null);
-  const drawn = <Rig className="talking-head" senses={senses} />;
-  return model && !failed ? (
-    <ModelFace
-      key={chosen}
-      className="talking-head"
-      open={openModel}
-      senses={senses}
-      meanwhile={drawn}
-      opened={(face) => useFaceStore.setState({ terms: face.terms })}
-      failed={(why) => useFaceStore.setState({ failure: why })}
-    />
-  ) : (
-    drawn
-  );
+function Kept() {
+  const voiceOn = useVoiceStore((s) => s.status.state !== "off" && s.status.state !== "downloading");
+  useEffect(() => {
+    if (voiceOn) retryFaces();
+    void showFaceWindow(voiceOn);
+    return () => void showFaceWindow(false);
+  }, [voiceOn]);
+
+  const state = useFaceState();
+  const told = useRef(state);
+  told.current = state;
+  useEffect(() => void sendFaceState(state).catch(() => undefined), [state]);
+  useEffect(() => subscribe(onFaceReady(() => void sendFaceState(told.current).catch(() => undefined))), []);
+  useEffect(() => subscribe(onFaceReport(faceShown)), []);
+  return null;
 }
 
-/** A face that lip-syncs agents' spoken replies and listens while the
- *  person speaks: shown while Settings › Voice has it and voice is on. It
- *  wears Desk's drawing, or the VRM model chosen there, or the drawing
- *  again if that can't be shown. */
+/** The talking head, in a window of its own while Settings › Voice has it
+ *  and voice is on: told what to wear (the agent being talked with's own
+ *  face, else the usual one, else Desk's drawing) and the conversation
+ *  around it, and telling how each model went on screen. */
 export function TalkingHead() {
-  const on = useSettings((s) => s.talkingHead);
-  const voiceOn = useVoiceStore((s) => s.status.state !== "off" && s.status.state !== "downloading");
-  return on && voiceOn ? <Head /> : null;
+  return useSettings((s) => s.talkingHead) ? <Kept /> : null;
 }
