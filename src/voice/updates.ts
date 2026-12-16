@@ -142,4 +142,4 @@ export const updateInChat = (name: string, count = 1): string =>
   count === 1 ? `${name} has an update for you. It's in the chat.` : `${name} has ${count} updates for you. They're in the chat.`;
 
 /** What a test update says, for an agent with no words of its own yet. */
-export const SAMPLE_UPDATE = "PR #504 merged → main\nbranch dw-872-talking-head-per-agent\nchecks ✓ 3/3";
+export const SAMPLE_UPDATE = "DW-872 merged → main\nbranch dw-872-talking-head-per-agent · `release/4`\nchecks ✓ 3/3";
