@@ -51,8 +51,9 @@ const SEND_TRIES = 60;
 const SEND_RETRY_MS = 150;
 /** How long an engine given something to say may go without saying it's speaking. */
 export const REPLY_SILENCE_MS = 10_000;
-/** How long a boss's closing words may take to arrive after its own turn ends. */
-export const CLOSING_WORDS_MS = 10_000;
+/** How long a boss given what was said may go with no turn of its own,
+ *  or without its closing words after one, before its answer is over. */
+export const BOSS_QUIET_MS = 10_000;
 
 const failed = (e: unknown) => useVoiceStore.setState({ error: e instanceof Error ? e.message : String(e) });
 
@@ -366,9 +367,9 @@ export class Turns {
   /** Waits for the agent to answer, until its turn ends: each part of the
    *  answer is read out as it finishes, or for a voice model, which can take
    *  one result, all of it at the end. A boss that runs its DM as one
-   *  conversation answers in its own words (`told`), never in the turn,
-   *  until its closing words follow its own turn's end, or haven't in
-   *  `CLOSING_WORDS_MS` and it took no other turn. */
+   *  conversation and takes what was said into it answers in its own words
+   *  (`told`), until the closing words its own turn ended with come, or it
+   *  has been `BOSS_QUIET_MS` without a turn. */
   private awaitAnswer(key: string, name: string, reply: Reply, cloud: boolean): () => void {
     this.waiting.get(key)?.done();
     const since = Date.now();
@@ -376,10 +377,21 @@ export class Turns {
     const whole: string[] = [];
     const toldIds = new Set<string>();
     let closing: ReturnType<typeof setTimeout> | null = null;
+    let closingId: string | undefined;
+    let inTurn = false;
     const giveUp = setTimeout(() => done(), ANSWER_WAIT_MS);
     const unclose = () => {
       if (closing) clearTimeout(closing);
       closing = null;
+      closingId = undefined;
+    };
+    const quiet = () => {
+      closing ??= setTimeout(answered, BOSS_QUIET_MS);
+    };
+    const ownEnded = (id: string | undefined) => {
+      closingId = id;
+      if (id !== undefined && toldIds.has(id)) answered();
+      else quiet();
     };
     const hear = (parts: readonly { content: string; speech?: string }[]) => {
       if (!parts.length) return;
@@ -398,7 +410,8 @@ export class Turns {
       const before = prev.conversations[key];
       const after = s.conversations[key];
       if (!before || !after || before === after) return;
-      const answers = after.endsOwn ? [] : newAnswers(before, after, since);
+      const answers = newAnswers(before, after, since).filter((m) => !after.endsOwn || m.replyTo !== undefined);
+      if (answers.length) inTurn = true;
       hear(answers);
       const failure = failureIn(before, after);
       if (failure !== null) {
@@ -408,20 +421,19 @@ export class Turns {
         else if (!hushed.has(key)) reply.answer(`${name} couldn't answer. ${ERROR_IN_CHAT}`);
         return;
       }
-      if (after.endsOwn) {
-        if (after.ownSince !== undefined) unclose();
-        else if (before.ownSince !== undefined && !closing) closing = setTimeout(answered, CLOSING_WORDS_MS);
-        return;
-      }
       const over = saysWhenTurnsEnd(after) ? turnsOver(before, after, baseline) : answers.length > 0;
-      if (over) answered();
+      if (!after.endsOwn || inTurn) {
+        if (over) answered();
+      } else if (after.ownSince !== undefined) unclose();
+      else if (before.ownSince !== undefined) ownEnded(after.closedWith);
+      else if (over) quiet();
     });
     const told = (id: string, text: string): boolean => {
       if (!useChat.getState().conversations[key]?.endsOwn) return false;
       if (toldIds.has(id)) return true;
       toldIds.add(id);
       hear([{ content: text }]);
-      if (closing) answered();
+      if (id === closingId) answered();
       return true;
     };
     const done = () => {

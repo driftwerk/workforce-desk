@@ -110,6 +110,8 @@ export interface ConversationState {
   /** When that turn began, as Desk heard it: its answer is among what came
    *  since. */
   ownSince?: number;
+  /** The id a boss's own turn that ended last kept its closing words under. */
+  closedWith?: string;
   /** The turns Desk asked for, by ref, on a hub that streams them. */
   turns: Record<string, Turn>;
   prompts: Prompt[];
@@ -321,6 +323,7 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   const ended = !msg.turn_ref && OWN_TURN_ENDS.has(msg.type);
   const ownSince = ended ? undefined : (s.ownSince ?? (unprompted ? now : undefined));
   const beats = ended ? undefined : next.beats;
+  const closedWith = s.endsOwn && ended ? (msg.type === "turn_end" ? msg.id : undefined) : next.closedWith;
   const messages =
     s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, s.ownSince, now) : next.messages;
   const same =
@@ -329,8 +332,9 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
     next.working === working &&
     next.messages === messages &&
     next.ownSince === ownSince &&
-    next.beats === beats;
-  return same ? next : { ...next, working, unprompted, heardAt, ownSince, beats, messages };
+    next.beats === beats &&
+    next.closedWith === closedWith;
+  return same ? next : { ...next, working, unprompted, heardAt, ownSince, beats, closedWith, messages };
 };
 
 /** `messages` once a boss's own turn begun at `since` ended, its closing
