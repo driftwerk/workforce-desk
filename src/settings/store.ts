@@ -17,6 +17,7 @@ export const laterSetup = (mine: SetupProgress, theirs: SetupProgress | undefine
 import { choose, defaultShortcuts, resolve, type ShortcutId } from "../shortcuts/keys";
 import { knownLanguages, type LearnLanguage } from "../voice/api";
 import { knownSpeeds } from "../voice/speed";
+import { knownLevels, type SpokenUpdates } from "../voice/updates";
 import { DEFAULT_PICK, useThemeStore } from "../theme/store";
 import { knownAgentAlarms, type AgentAlarm } from "../alarms/alarm";
 
@@ -42,6 +43,8 @@ interface SettingsStore extends Settings {
   learning: Record<string, LearnLanguage>;
   /** How fast agents (by key) speak, where it isn't their voice's own pace. */
   voiceSpeeds: Record<string, number>;
+  /** Which of agents' (by key) updates are read aloud. */
+  spokenUpdates: Record<string, SpokenUpdates>;
   /** Each shortcut's keys: the chosen ones, else the default. */
   keys: Record<ShortcutId, string>;
   loaded: boolean;
@@ -90,6 +93,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     multilingual: s.multilingual ?? [],
     learning: knownLanguages(s.learning),
     voiceSpeeds: knownSpeeds(s.voiceSpeeds),
+    spokenUpdates: knownLevels(s.spokenUpdates),
     loaded: true,
   });
 };
@@ -111,6 +115,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   multilingual: [],
   learning: {},
   voiceSpeeds: {},
+  spokenUpdates: {},
   voiceEngine: "cascade",
   audio: DEFAULT_AUDIO,
   shortcuts: {},
@@ -153,6 +158,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       multilingual: s.multilingual,
       learning: s.learning,
       voiceSpeeds: s.voiceSpeeds,
+      spokenUpdates: s.spokenUpdates,
       voiceEngine: s.voiceEngine,
       audio: s.audio,
       audioAt: s.audioAt,

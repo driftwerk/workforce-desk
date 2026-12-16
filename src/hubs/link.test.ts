@@ -21,7 +21,7 @@ vi.mock("../rooms/engine", () => ({
   },
 }));
 vi.mock("../shell/notify", () => ({ notify: async (n: { title: string; body: string }) => void notified.push(n) }));
-vi.mock("../voice/useVoice", () => ({ readAloud: (_agent: unknown, text: string) => void spoken.push(text) }));
+vi.mock("../voice/useVoice", () => ({ readAloud: (_agent: unknown, text: string) => void spoken.push(text), readUpdate: () => undefined }));
 const floor = vi.hoisted(() => ({ heard: [] as [string, string[]][], unheard: [] as string[], asked: [] as string[][] }));
 vi.mock("../floor/store", () => ({
   floorHeard: (hubId: string, features: ReadonlySet<string>) => void floor.heard.push([hubId, [...features]]),
