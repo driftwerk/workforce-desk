@@ -10,9 +10,8 @@
 //! cascade listens for that conversation alone; otherwise voice by name runs
 //! on the engine Settings name, if it's on.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 
 mod face;
 pub mod only;
@@ -94,14 +93,15 @@ pub struct Voice {
     kokoro: Arc<Mutex<Option<Arc<Speaker>>>>,
     /// The speaker-only output samples play through while voice is off.
     trial: Mutex<Option<SharedAudioOut>>,
-    /// The speaker-only output alarms ring through while voice is off,
-    /// stopped apart from a sample's.
+    /// The speaker-only output alarms ring through, voice on or off: apart
+    /// from the engine's, so stopping one never cuts off an agent's speech.
     alarm: Mutex<Option<SharedAudioOut>>,
     /// The words an alarm said last, as spoken, so a ring repeated says
     /// them again without making them again.
     alarm_said: Mutex<Option<(VoiceSpec, String, Audio)>>,
-    /// Until when the running engine plays an alarm's ring.
-    alarm_until: Mutex<Option<Instant>>,
+    /// Counts `voice_alarm_stop`s, so a ring whose words were still being
+    /// made when it was stopped never plays.
+    alarm_stops: AtomicU64,
     /// Whether voice by name is wanted off.
     off: AtomicBool,
     /// How the conversation holding the microphone listens; `None` while
@@ -146,7 +146,7 @@ impl Voice {
             trial: Mutex::new(None),
             alarm: Mutex::new(None),
             alarm_said: Mutex::new(None),
-            alarm_until: Mutex::new(None),
+            alarm_stops: AtomicU64::new(0),
             off: AtomicBool::new(true),
             claim: Mutex::new(None),
             claim_hearing: Mutex::new(Hearing::English),
@@ -221,23 +221,13 @@ impl Voice {
     }
 
     /// Plays `audio`, even with voice off: through the running engine, else
-    /// through `out`, a speaker-only output made when first needed.
+    /// through `out`.
     fn play(&self, out: &Mutex<Option<SharedAudioOut>>, audio: Audio) -> CommandResult<()> {
         if let Some(running) = lock(&self.engine).as_ref() {
             running.engine().play(audio);
             return Ok(());
         }
-        let out = {
-            let mut held = lock(out);
-            match held.as_ref() {
-                Some(out) => out.clone(),
-                None => held
-                    .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
-                    .clone(),
-            }
-        };
-        out.play(&audio.samples, audio.rate, Box::new(|| {}));
-        Ok(())
+        speaker(out, audio)
     }
 
     fn shared(&self) -> Shared {
@@ -790,8 +780,9 @@ pub async fn voice_try(
 /// Rings an alarm once: `tone`, then `say` in `voice`, made as a sample
 /// is and kept for the next ring. Words that can't be made are
 /// left out, and an alarm with nothing else rings the usual tone: it is
-/// never silent. Plays even with voice off; `voice_alarm_stop` stops it.
-/// How long it rings, in milliseconds.
+/// never silent. Plays through the speakers apart from the voice engine,
+/// voice on or off; `voice_alarm_stop` stops it. How long it rings, in
+/// milliseconds: none for a ring stopped while its words were being made.
 #[tauri::command]
 pub async fn voice_alarm(
     app: AppHandle,
@@ -800,6 +791,7 @@ pub async fn voice_alarm(
     say: Option<String>,
     voice: Option<VoiceSpec>,
 ) -> CommandResult<u64> {
+    let stops = desk.alarm_stops.load(Ordering::SeqCst);
     let speech = match (say, voice) {
         (Some(text), Some(spec)) => alarm_speech(&app, &desk, spec, text)
             .await
@@ -808,11 +800,28 @@ pub async fn voice_alarm(
         (Some(_), None) => return Err("An alarm's words need a voice to say them.".into()),
         (None, _) => None,
     };
+    if desk.alarm_stops.load(Ordering::SeqCst) != stops {
+        return Ok(0);
+    }
     let audio = tones::ring(tone, speech.as_ref());
     let millis = tones::millis(&audio);
-    desk.play(&desk.alarm, audio)?;
-    *lock(&desk.alarm_until) = Some(Instant::now() + Duration::from_millis(millis));
+    speaker(&desk.alarm, audio)?;
     Ok(millis)
+}
+
+/// Plays `audio` through `out`, a speaker-only output made when first needed.
+fn speaker(out: &Mutex<Option<SharedAudioOut>>, audio: Audio) -> CommandResult<()> {
+    let out = {
+        let mut held = lock(out);
+        match held.as_ref() {
+            Some(out) => out.clone(),
+            None => held
+                .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
+                .clone(),
+        }
+    };
+    out.play(&audio.samples, audio.rate, Box::new(|| {}));
+    Ok(())
 }
 
 /// `text` in `spec`, as the alarm said it last or made now.
@@ -840,17 +849,12 @@ async fn alarm_speech(
     Ok(audio)
 }
 
-/// Stops an alarm's ring; the engine's speech only while it is the alarm's.
+/// Stops an alarm's ring, and any whose words are still being made.
 #[tauri::command]
 pub fn voice_alarm_stop(desk: State<'_, Voice>) {
+    desk.alarm_stops.fetch_add(1, Ordering::SeqCst);
     if let Some(out) = lock(&desk.alarm).as_ref() {
         out.stop();
-    }
-    let ringing = lock(&desk.alarm_until)
-        .take()
-        .is_some_and(|until| Instant::now() < until);
-    if ringing {
-        desk.with_engine(|e| e.stop_speaking());
     }
 }
 

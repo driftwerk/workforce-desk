@@ -59,12 +59,13 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const { BossOfAGroup } = useContext(MainWindowParts);
   const config = useAgentConfigs((s) => s.configs[agentKey(agent)]);
   const mail = useMailSorting(hub, agent.id, !local || reachesEmail(config));
+  const detached = useDesk((s) => s.detached);
   const inSight = !useOutOfSight();
   const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
   return (
     <div className="agent-page">
       <div className="agent-settings">
-        {local && <SectionLinks mail={mail.load !== "missing"} />}
+        {local && <SectionLinks mail={mail.load !== "missing"} alarms={!detached} />}
         {local && <ChangedElsewhere agent={agent} />}
         <About agent={agent} hub={hub} local={local} />
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
@@ -112,10 +113,10 @@ const SECTIONS: { id: string; name: string }[] = [
 ];
 
 /** Links to each section of a long Settings tab. */
-function SectionLinks({ mail }: { mail: boolean }) {
+function SectionLinks({ mail, alarms }: { mail: boolean; alarms: boolean }) {
   return (
     <nav className="section-links" aria-label="Sections">
-      {SECTIONS.filter((s) => mail || s.id !== "mail").map((s) => (
+      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (alarms || s.id !== "alarms")).map((s) => (
         <a
           key={s.id}
           href={`#${s.id}`}

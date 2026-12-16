@@ -66,7 +66,7 @@ export function AlarmWindow() {
 
   return (
     ringing && (
-      <main className="alarm-window" aria-label="Alarms">
+      <main className="alarm-window" aria-label="Alarms" aria-live="assertive">
         {ringing.map((r) => (
           <Card key={`${r.id}@${r.at}`} r={r} />
         ))}

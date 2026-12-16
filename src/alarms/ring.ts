@@ -35,7 +35,7 @@ const voiceOf = (key: string): VoiceSpec => {
   return agent ? voiceFor(agent, agentVoices, defaultVoice, voiceSpeeds) : defaultVoice;
 };
 
-/** Desk's own player: the voice engine, or the speakers while voice is off. */
+/** Desk's own player: the speakers, apart from the voice engine. */
 export const player: Player = {
   play: (r) => invoke<number>("voice_alarm", clipOf(r, voiceOf(r.agentKey))),
   stop: () => invoke<void>("voice_alarm_stop"),
@@ -53,7 +53,7 @@ export async function sound(r: Ringing, signal: AbortSignal, player: Player, now
   const until = soundsUntil(r);
   do {
     const ms = await player.play(r);
-    if (signal.aborted) return;
+    if (signal.aborted) return player.stop();
     await pause(ms + PAUSE_MS, signal);
   } while (!signal.aborted && now() < until);
 }
@@ -63,14 +63,20 @@ const keyOf = (r: Ringing) => `${r.id}@${r.at}`;
 /** Keeps the alarm that should be sounding sounding, with `player`, until
  *  the answer is called. */
 export function conduct(play: Player = player, now = Date.now): () => void {
+  const since = now();
   const started = new Set<string>();
   const done = new Set<string>();
   let current: { key: string; abort: AbortController } | null = null;
 
-  const next = (): Ringing | undefined =>
-    useAlarms
-      .getState()
-      .ringing.find((r) => r.sound !== "silent" && !done.has(keyOf(r)) && (!started.has(keyOf(r)) || now() < soundsUntil(r)));
+  // One that rang before Desk last quit shows, but sounds only while it has time left.
+  const due = (r: Ringing) => now() < soundsUntil(r) || (!started.has(keyOf(r)) && r.at >= since);
+
+  const next = (): Ringing | undefined => useAlarms.getState().ringing.find((r) => r.sound !== "silent" && !done.has(keyOf(r)) && due(r));
+
+  const forgetGone = () => {
+    const ringing = new Set(useAlarms.getState().ringing.map(keyOf));
+    for (const seen of [started, done]) for (const key of seen) if (!ringing.has(key)) seen.delete(key);
+  };
 
   const stopCurrent = () => {
     if (!current) return;
@@ -95,6 +101,7 @@ export function conduct(play: Player = player, now = Date.now): () => void {
   };
 
   const sync = () => {
+    forgetGone();
     const r = next();
     if (current?.key === (r && keyOf(r))) return;
     stopCurrent();

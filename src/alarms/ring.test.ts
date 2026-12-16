@@ -65,6 +65,18 @@ describe("sounding an alarm", () => {
     expect(played).toEqual(["a"]);
   });
 
+  it("stops a ring told to stop while it was still being made", async () => {
+    let made = (_ms: number) => undefined as void;
+    const player = { play: vi.fn(() => new Promise<number>((done) => (made = done))), stop: vi.fn(async () => undefined) };
+    const stop = new AbortController();
+    const done = sound(alarm("a", { repeatMinutes: 5 }), stop.signal, player);
+    stop.abort();
+    made(RING_MS);
+    await done;
+    expect(player.stop).toHaveBeenCalledTimes(1);
+    expect(player.play).toHaveBeenCalledTimes(1);
+  });
+
   it("stops as soon as it is told to", async () => {
     const { played, player } = recorder();
     const stop = new AbortController();
@@ -108,6 +120,16 @@ describe("which alarm sounds", () => {
     expect(played).toEqual(["old", "new"]);
     await pass(60_000);
     expect(played).toEqual(["old", "new"]);
+    stop();
+  });
+
+  it("shows, but never sounds, one left ringing when Desk last quit whose time is up", async () => {
+    const { played, player } = recorder();
+    raise(alarm("before", { at: NOW - 10 * 60_000, repeatMinutes: 1 }));
+    raise(alarm("still", { at: NOW - 30_000, repeatMinutes: 1 }));
+    const stop = conduct(player);
+    await pass(0);
+    expect(played).toEqual(["still"]);
     stop();
   });
 

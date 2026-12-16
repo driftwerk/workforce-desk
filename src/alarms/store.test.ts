@@ -9,7 +9,7 @@ vi.mock("../restore/boot", () => ({
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
 const { useSettings } = await import("../settings/store");
-const { alarmsFrom, dismiss, LATE_MS, raise, resetAlarms, restoreSnoozed, ringsAloud, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
+const { alarmsFrom, dismiss, LATE_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringsAloud, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
 const { ringing } = await import("./alarm");
 
 const NOW = Date.parse("2026-12-16T14:00:00Z");
@@ -99,11 +99,25 @@ describe("snoozing", () => {
       { alarm: alarm("later"), due: NOW + 60_000 },
       { alarm: { id: "broken" }, due: NOW },
     ]);
-    const stop = restoreSnoozed();
+    const stop = restoreAlarms();
     vi.advanceTimersByTime(0);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["due"]);
     vi.advanceTimersByTime(60_000);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["later", "due"]);
     stop();
+  });
+
+  it("keeps what rings on this computer, and takes it up again beside what rang meanwhile", () => {
+    state.set(RINGING_KEY, [alarm("unanswered"), { id: "broken" }]);
+    raise(alarm("new"));
+    const stop = restoreAlarms();
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["new", "unanswered"]);
+    dismiss("new");
+    expect(state.get(RINGING_KEY)).toEqual([expect.objectContaining({ id: "unanswered" })]);
+    dismiss("unanswered");
+    expect(state.has(RINGING_KEY)).toBe(false);
+    stop();
+    raise(alarm("after"));
+    expect(state.has(RINGING_KEY)).toBe(false);
   });
 });

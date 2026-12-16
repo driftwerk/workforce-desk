@@ -3,7 +3,7 @@ import { useDesk } from "../hub/store";
 import { invoke, subscribe } from "../platform";
 import { useTheme } from "../theme/store";
 import { conduct } from "./ring";
-import { dismiss, restoreSnoozed, snooze, useAlarms } from "./store";
+import { dismiss, restoreAlarms, snooze, useAlarms } from "./store";
 import { heightFor, onAlarmAction, onAlarmReady, sendAlarmState, type AlarmState } from "./window";
 
 /** Shows the popup where the newest alarm says, sized for what rings, or
@@ -23,7 +23,7 @@ const place = (() => {
   };
 })();
 
-/** Alarms, from the main window: what was snoozed taken up again, the one
+/** Alarms, from the main window: what rang and was snoozed taken up again, the one
  *  that should be sounding sounding, and the popup shown, told what rings
  *  and answering its Snooze and Dismiss. */
 export function Alarms() {
@@ -33,7 +33,7 @@ export function Alarms() {
   const told = useRef(state);
   told.current = state;
 
-  useEffect(() => restoreSnoozed(), []);
+  useEffect(() => restoreAlarms(), []);
   useEffect(() => conduct(), []);
   useEffect(() => void place({ ringing }), [ringing]);
   useEffect(() => void sendAlarmState({ ringing, theme }).catch(() => undefined), [ringing, theme]);

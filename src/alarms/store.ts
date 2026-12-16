@@ -9,7 +9,7 @@ import { useSettings } from "../settings/store";
 import { isRinging, ringing, snoozesLeft, type Ringing } from "./alarm";
 
 // What rings on Desk, newest first, and what is snoozed, kept on this
-// computer so a snooze outlasts Desk quitting. Only the main window rings.
+// computer so both outlast Desk quitting. Only the main window rings.
 
 /** A snoozed alarm and when it rings again (ms). */
 export interface Snoozed {
@@ -25,16 +25,19 @@ interface Alarms {
 export const useAlarms = create<Alarms>(() => ({ ringing: [], snoozed: [] }));
 
 export const SNOOZED_KEY = "alarms.snoozed";
+export const RINGING_KEY = "alarms.ringing";
 
 /** How long after it fired a firing Desk only now hears of (it was asleep,
  *  or away from its hub) still rings. */
 export const LATE_MS = 30 * 60_000;
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
-/** The firings already rung, by key. */
-const rung = new Set<string>();
+/** The firings already rung, by key, and when each fired: one older than
+ *  `LATE_MS` never rings again anyway, so it is forgotten. */
+const rung = new Map<string, number>();
 
-const keep = (snoozed: readonly Snoozed[]) => (snoozed.length ? deskState.set(SNOOZED_KEY, snoozed) : deskState.remove(SNOOZED_KEY));
+const store = (key: string, list: readonly unknown[]) => (list.length ? deskState.set(key, list) : deskState.remove(key));
+const keep = (snoozed: readonly Snoozed[]) => store(SNOOZED_KEY, snoozed);
 
 /** Rings `r`, unless it already is. */
 export function raise(r: Ringing): void {
@@ -78,14 +81,24 @@ export function snooze(id: string, now = Date.now()): void {
 const isSnoozed = (v: unknown): v is Snoozed =>
   typeof v === "object" && v !== null && isRinging((v as Snoozed).alarm) && typeof (v as Snoozed).due === "number";
 
-/** Takes up what was snoozed when Desk last ran: what fell due meanwhile
- *  rings now. */
-export function restoreSnoozed(): () => void {
-  const kept = deskState.get(SNOOZED_KEY);
-  const snoozed = Array.isArray(kept) ? kept.filter(isSnoozed) : [];
-  useAlarms.setState({ snoozed });
+const kept = <T,>(key: string, is: (v: unknown) => v is T): T[] => {
+  const list = deskState.get(key);
+  return Array.isArray(list) ? list.filter(is) : [];
+};
+
+/** Takes up what rang and was snoozed when Desk last ran: what still rang
+ *  rings again, what fell due meanwhile rings now, and the rest when due.
+ *  Keeps what rings from then on. */
+export function restoreAlarms(): () => void {
+  const snoozed = kept(SNOOZED_KEY, isSnoozed);
+  useAlarms.setState((s) => ({
+    ringing: [...s.ringing, ...kept(RINGING_KEY, isRinging).filter((r) => !s.ringing.some((x) => x.id === r.id))],
+    snoozed,
+  }));
   snoozed.forEach(arm);
+  const unsubscribe = useAlarms.subscribe((s, was) => s.ringing !== was.ringing && store(RINGING_KEY, s.ringing));
   return () => {
+    unsubscribe();
     timers.forEach(clearTimeout);
     timers.clear();
   };
@@ -99,11 +112,13 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
   const agent = useChat.getState().roster.find((a) => a.hubId === hubId && a.id === agentId);
   const key = agent ? agentKey(agent) : `${hubId}/${agentId}`;
   const { agentAlarms } = useSettings.getState();
+  for (const [id, at] of rung) if (now - at > LATE_MS) rung.delete(id);
   for (const m of messages) {
     const alarm = m.mark?.alarm;
     const id = sourceKey(hubId, agentId, m.id);
-    if (!alarm || rung.has(id) || !(now - Date.parse(m.at ?? "") <= LATE_MS)) continue;
-    rung.add(id);
+    const at = Date.parse(m.at ?? "");
+    if (!alarm || rung.has(id) || !(now - at <= LATE_MS)) continue;
+    rung.set(id, at);
     const r = ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: agent?.name ?? agentId, agentKey: key, text: textOf(m), alarm }, now);
     if (r) raise(r);
   }
