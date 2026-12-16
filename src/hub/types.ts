@@ -1391,8 +1391,8 @@ export interface MentionedUpdate {
   roundup?: Roundup | null;
 }
 
-/** Which of the five kinds of news an item is: where the cadence sends it. */
-export type EventKind = "needs_you" | "problem" | "finished" | "progress" | "routine";
+/** Which of the six kinds of news an item is: where the cadence sends it. */
+export type EventKind = "needs_you" | "problem" | "finished" | "progress" | "routine" | "stopped";
 
 /** The session an item links to; a closed one opens read-only, with Resume. */
 export interface SessionLink {

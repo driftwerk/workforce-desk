@@ -382,6 +382,11 @@ export interface DeskMark {
   /** A boss's own words to you in its conversation (`crew.tell_person`):
    *  a message for you, which notifies. */
   told?: boolean;
+  /** What kind of report a boss's own words to you are, as your update
+   *  settings weighed them (`problem`, `finished`, `progress`, `routine`,
+   *  `stopped`, `needs_you`, `decision`, `roundup`): none on its answer to
+   *  your words, and from a hub that doesn't weigh them. */
+  said?: string;
   /** The kind of notice a boss's conversation was given (`turn_end`,
    *  `watch_end`, …), with `noticed`: one row of its DM, its whole text. */
   notice?: string;
