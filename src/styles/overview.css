@@ -1545,19 +1545,265 @@ a.ref {
   margin-top: 4px;
 }
 
-/* Shape C, the roundup: sections by what they mean to you. */
-.rnd {
+/* Shape C, the roundup: one card, as the agreed board has it. Its headline
+   and counts first, what needs you on the blocked colour's soft ground,
+   what happened a line a session with its state's dot, what it decided
+   folded, and the routine last. */
+.rnd-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding-bottom: 22px;
+  background: var(--surface);
+  box-shadow: 0 18px 40px var(--shadow-soft);
 }
-.rnd-section {
+.rnd-head {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 22px 26px 18px;
+}
+.rnd-when {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+.rnd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.rnd-next {
+  margin-left: auto;
+}
+.msg-text.overseer .rnd-headline {
+  font-family: var(--font-display);
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.rnd-tally {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.msg-text.overseer .rnd-upToYou .sec-label {
+.rnd-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.rnd-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--rnd-tone, var(--idle));
+}
+.rnd-count-upToYou,
+.rnd-item-upToYou {
+  --rnd-tone: var(--blocked);
+}
+.rnd-count-finished,
+.rnd-item-finished {
+  --rnd-tone: var(--done);
+}
+.rnd-count-worthKnowing,
+.rnd-item-worthKnowing {
+  --rnd-tone: var(--ansi-red);
+}
+.rnd-count-stillGoing,
+.rnd-item-stillGoing {
+  --rnd-tone: var(--working);
+}
+.rnd-count-decided {
+  --rnd-tone: var(--idle);
+}
+/* What needs you: on the blocked colour's soft ground, its answers as the
+   chat has them. */
+.rnd-needs {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0 26px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--blocked-soft);
+}
+.msg-text.overseer .rnd-needs .sec-label {
   color: var(--blocked);
+}
+.rnd-needs .needs {
+  padding-left: 0;
+  box-shadow: none;
+}
+/* What happened: a line a session, its dot, its name, its time at the
+   right, what it says muted under, its ids and session as small pills. */
+.rnd-happened {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 26px 6px;
+}
+.rnd-group + .rnd-group {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.rnd-items {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rnd-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 3px;
+  align-items: baseline;
+}
+.rnd-item > .rnd-dot {
+  width: 9px;
+  height: 9px;
+  align-self: center;
+}
+.rnd-item-stillGoing > .rnd-dot {
+  border: 2px solid var(--rnd-tone);
+  background: none;
+}
+.rnd-item-title {
+  grid-column: 2;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.rnd-item-at {
+  grid-column: 3;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+.msg-text.overseer .rnd-item-text {
+  grid-column: 2 / -1;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.rnd-item-links {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.chip.rnd-open {
+  background: none;
+  cursor: pointer;
+}
+.chip.rnd-open:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+/* What it decided for you: one line, open on a click. */
+.rnd-decided {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 14px 26px 0;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--border);
+}
+.rnd-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.rnd-fold-chev {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.rnd-fold[aria-expanded="true"] .rnd-fold-chev {
+  transform: rotate(90deg);
+}
+.rnd-fold-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rnd-fold-text b {
+  font-weight: 600;
+  color: var(--text);
+}
+.rnd-rest {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 26px 0;
+}
+.rnd-rest:empty {
+  display: none;
+}
+@container chat (max-width: 520px) {
+  .rnd-card {
+    padding-bottom: 16px;
+  }
+  .rnd-head {
+    padding: 16px 16px 14px;
+  }
+  .msg-text.overseer .rnd-headline {
+    font-size: 20px;
+  }
+  .rnd-needs {
+    margin: 0 12px;
+    padding: 14px;
+  }
+  .rnd-happened {
+    padding: 16px 16px 4px;
+  }
+  .rnd-decided {
+    margin: 12px 16px 0;
+  }
+  .rnd-rest {
+    padding: 12px 16px 0;
+  }
 }
 .rnd-lines {
   margin: 0;
@@ -1576,12 +1822,6 @@ a.ref {
 .rnd-mark {
   font-weight: 700;
   color: var(--faint);
-}
-.rnd-mark.finished {
-  color: var(--done);
-}
-.rnd-mark.worthKnowing {
-  color: var(--blocked);
 }
 .rnd-mark.decided {
   color: var(--signal);
@@ -1604,12 +1844,6 @@ a.ref {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.rnd-upToYou .rnd-line {
-  grid-template-columns: minmax(0, 1fr);
-}
-.rnd-upToYou .rnd-mark {
-  display: none;
 }
 
 /* The Updates card beside an overseer's chat, and its settings in full. */
