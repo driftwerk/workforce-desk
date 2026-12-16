@@ -23,6 +23,8 @@ import { App } from "./shell/App";
 import { SECRET_WINDOW, SecretWindow } from "./machines/SecretWindow";
 import { FaceWindow } from "./face/FaceWindow";
 import { FACE_WINDOW } from "./face/window";
+import { AlarmWindow } from "./alarms/AlarmWindow";
+import { ALARM_WINDOW } from "./alarms/window";
 import { thisWindow } from "./grids/windows";
 import { loadHost } from "./shell/host";
 import { followInput } from "./updates/away";
@@ -69,7 +71,11 @@ const follow = (followers: readonly (() => void)[]): void =>
 
 // Desk's own field for a machine's password, and the talking head, are
 // windows of their own: nothing else of the app runs in them.
-const OWN_WINDOWS: Readonly<Record<string, ComponentType | undefined>> = { [SECRET_WINDOW]: SecretWindow, [FACE_WINDOW]: FaceWindow };
+const OWN_WINDOWS: Readonly<Record<string, ComponentType | undefined>> = {
+  [SECRET_WINDOW]: SecretWindow,
+  [FACE_WINDOW]: FaceWindow,
+  [ALARM_WINDOW]: AlarmWindow,
+};
 const Own = OWN_WINDOWS[thisWindow()];
 
 // Grids, the rooms' order (and the boards', under the sidebar's), how far each conversation has been drained and

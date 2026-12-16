@@ -196,6 +196,39 @@ pub struct Settings {
     /// but `nightly` is Stable.
     #[serde(default = "default_update_channel")]
     pub update_channel: String,
+    /// How each agent's reminders and scheduled jobs ring, by agent key;
+    /// what one leaves out rings as Desk's own, and a reminder or job may
+    /// say otherwise.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub agent_alarms: std::collections::BTreeMap<String, AgentAlarm>,
+}
+
+/// How one agent's alarms ring: each setting left out is Desk's own. The
+/// position, sound and tone are kept as text so a newer Desk's choice
+/// survives; the UI checks them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAlarm {
+    /// Whether its reminders and jobs ring at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ring: Option<bool>,
+    /// Where on the screen it shows (`top_right`, `center`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    /// `tone`, `voice`, `tone_then_voice` or `silent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+    /// Which tone (`chime`, `bell`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    /// How long it goes on sounding; 0 rings once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze_minutes: Option<u32>,
+    /// How many times it can be snoozed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozes: Option<u32>,
 }
 
 /// The first-run setup's progress, kept so it can be picked up again.
@@ -277,6 +310,7 @@ impl Default for Settings {
             ask_shortcut: None,
             setup: Setup::default(),
             update_channel: default_update_channel(),
+            agent_alarms: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -928,6 +962,35 @@ mod tests {
             std::fs::read_to_string(paths.settings())
                 .unwrap()
                 .contains(r#""voiceSpeeds": {"#)
+        );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn agents_alarms_round_trip_and_older_files_have_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system","voice":true}"#).unwrap();
+        assert!(load_settings(&paths).unwrap().agent_alarms.is_empty());
+        let chosen = Settings {
+            agent_alarms: [(
+                "hub/ada".to_string(),
+                AgentAlarm {
+                    position: Some("bottom_left".into()),
+                    sound: Some("tone_then_voice".into()),
+                    snoozes: Some(0),
+                    ..AgentAlarm::default()
+                },
+            )]
+            .into(),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(paths.settings()).unwrap()).unwrap();
+        assert_eq!(
+            saved["agentAlarms"],
+            serde_json::json!({"hub/ada": {"position": "bottom_left", "sound": "tone_then_voice", "snoozes": 0}})
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

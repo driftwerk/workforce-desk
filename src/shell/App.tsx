@@ -4,6 +4,8 @@ import { ShareAsk } from "../rooms/share";
 import { useChat } from "../chat/store";
 import { Dashboard } from "../dashboard/Dashboard";
 import { watchFloor } from "../floor/store";
+import { TitleRow } from "../floor/TopBarUsage";
+import { useSideWidth } from "./sideWidth";
 import { hearElsewhere } from "./elsewhere";
 import { GridsMain } from "../grids/Grids";
 import { newTerminalHere, useGrids } from "../grids/store";
@@ -22,6 +24,7 @@ import { useAppShortcut, useGlobalShortcut, useShortcuts } from "../shortcuts/ma
 import { useTuple } from "../tuple/useTuple";
 import { CloudVoiceNote, TalkPill, useVoice } from "../voice";
 import { TalkingHead } from "../face/TalkingHead";
+import { Alarms } from "../alarms/Alarms";
 import { useHubLinks } from "../hubs/follow";
 import { forgetHubs, startUnread } from "../unread/summary";
 import { useAppBadge } from "../unread/icon";
@@ -84,6 +87,9 @@ import { SetupDock } from "../chat/SetupDock";
 import { UpdateNotice, useRestartWhenIdle, useUpdateChecks } from "../updates/UpdateNotice";
 import { useSidebarJumps } from "./jump";
 import { openSession } from "../overview/people";
+
+/** Settings' own list of sections, as wide as `.settings-nav`. */
+const SETTINGS_NAV_WIDTH = 240;
 
 // An `@` by an agent's name before a rename still reaches them.
 rememberFormerNames();
@@ -197,6 +203,7 @@ export function App() {
   useEffect(() => startUnread(), []);
   useEffect(() => forgetHubs(hubs), [hubs]);
   const settings = useUi((u) => u.settings !== null);
+  const sideWidth = useSideWidth((s) => s.width);
   const platform = useHost((h) => h.platform);
   const needsSetup = useHost((h) => h.platform === "windows" && h.host === null);
   const setupOpen = useSetup((s) => s.open);
@@ -456,10 +463,10 @@ export function App() {
             content), so this strip is what moves it; elsewhere the system's
             title bar does. */}
         {platform === "macos" && <div className="titlebar" onMouseDown={dragWindow} />}
-        <div className="title-slot">
+        <TitleRow left={settings ? SETTINGS_NAV_WIDTH : sideWidth}>
           <TalkPill />
           {platform === "macos" && <BrowserPill place="titlebar" />}
-        </div>
+        </TitleRow>
         {platform !== "macos" && <BrowserPill place="band" />}
         {setupOpen && (
           <ErrorBoundary name="setup">
@@ -523,6 +530,7 @@ export function App() {
         <Watchers />
         <AppBadge />
         <TalkingHead />
+        <Alarms />
         {error ? (
           <div className="toast toast-error toast-problem" role="alert">
             <ProblemNote problem={error} onDone={clearError} />

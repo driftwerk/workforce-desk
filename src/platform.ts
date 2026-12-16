@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl as openExternal } from "@tauri-apps/plugin-opener";
 import type { Attachment, HubAccount } from "./chat/types";
 import type { LearnLanguage } from "./voice/api";
+import type { AgentAlarm } from "./alarms/alarm";
 import type { SpokenUpdates } from "./voice/updates";
 import type { BrainChoice } from "./crew/brain";
 import type { DeskGroup, Ungrouped } from "./groups/model";
@@ -162,6 +163,9 @@ export interface Settings {
   talkingHeadModel?: string | null;
   /** Agents' own talking head models, by agent key; older files have none. */
   talkingHeadModels?: Record<string, string>;
+  /** How agents' reminders and jobs ring, by agent key; older files have
+   *  none (Desk's own way). */
+  agentAlarms?: Record<string, AgentAlarm>;
   /** Sites (host names, lowercased) whose pictures in agent markdown show
    *  without a click; older files have none. */
   imageSites?: string[];
