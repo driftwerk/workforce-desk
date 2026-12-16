@@ -79,12 +79,13 @@ export function ShowUpdates({ agent, focus }: { agent: string; focus: RefObject<
 }
 
 /** The card beside the boss's chat, while it's shown. */
-export function UpdatesBeside({ agent, focus }: { agent: Agent; focus: RefObject<UpdatesFocus> }) {
+export function UpdatesBeside({ agent, boss, focus }: { agent: Agent; boss?: string; focus: RefObject<UpdatesFocus> }) {
   const key = agentKey(agent);
   if (!useUpdatesShown(key)) return null;
   return (
     <UpdatesCard
       agent={agent}
+      boss={boss}
       hideRef={focusIfAsked(focus, "card")}
       onHide={() => {
         focus.current = "head";

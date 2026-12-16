@@ -8,8 +8,12 @@ import type { DeskHub } from "../hub/client";
 export type Route = "right_away" | "roundup" | "ask";
 export type RoundupEvery = "30m" | "1h" | "2h" | "meals" | "never";
 export type Decided = "important" | "important_right_away" | "all" | "ask";
-export type PresetName = "as_it_happens" | "balanced" | "roundups_only";
-export type Row = "needs_you" | "problems" | "finished" | "progress" | "routine";
+export type PresetName = "as_it_happens" | "balanced" | "roundups_only" | "very_quiet";
+export type Row = "needs_you" | "problems" | "finished" | "progress" | "routine" | "stopped";
+export type WorkingNotes = "off" | "important" | "all";
+/** What a hub that runs its boss as one conversation understands beyond
+ *  the classic settings, as its updates API lists them. */
+export type UpdatesOption = "needs_you_off" | "stopped" | "working_notes" | "very_quiet";
 
 export interface Cadence {
   needs_you: Route;
@@ -17,12 +21,16 @@ export interface Cadence {
   finished: Route;
   progress: Route;
   routine: Route;
+  /** The boss itself stopped (failing, out of plan or budget), and back. */
+  stopped: Route;
   roundup: RoundupEvery;
   /** "22:00" to "07:00"; null for none. */
   quiet: { from: string; until: string } | null;
   /** In the quiet hours, what needs you still comes at once. */
   quietNeedsYou: boolean;
   decisions: Decided;
+  /** Which of its working notes the chat shows. */
+  workingNotes: WorkingNotes;
 }
 
 export const ROWS: readonly { key: Row; title: string; about: string }[] = [
@@ -51,6 +59,11 @@ export const ROWS: readonly { key: Row; title: string; about: string }[] = [
     title: "Routine",
     about: "Nudges, checks, “left it alone”",
   },
+  {
+    key: "stopped",
+    title: "Boss stopped",
+    about: "It is failing, out of plan or budget, and when it’s back",
+  },
 ];
 
 export const ROUTES: readonly { key: Route; title: string }[] = [
@@ -74,26 +87,57 @@ export const DECIDED: readonly { key: Decided; title: string }[] = [
   { key: "ask", title: "Only when I ask" },
 ];
 
-export const PRESETS: readonly { key: PresetName; title: string }[] = [
-  { key: "as_it_happens", title: "As it happens" },
-  { key: "balanced", title: "Balanced" },
-  { key: "roundups_only", title: "Roundups only" },
+export const PRESETS: readonly { key: PresetName; title: string; about: string }[] = [
+  { key: "as_it_happens", title: "As it happens", about: "Everything at once" },
+  { key: "balanced", title: "Balanced", about: "Urgent now, the rest in roundups" },
+  { key: "roundups_only", title: "Roundups only", about: "Only what needs you between roundups" },
+  { key: "very_quiet", title: "Very quiet", about: "Nothing interrupts: a roundup every 2 h, no notes" },
 ];
 
-const ROW_SETS: Record<PresetName, { rows: [Route, Route, Route, Route, Route]; roundup: RoundupEvery }> = {
+export const WORKING_NOTES: readonly { key: WorkingNotes; title: string; about: string }[] = [
+  { key: "off", title: "Off", about: "None in the chat. The roundup sums them up." },
+  { key: "important", title: "Important only", about: "A failure, a question, a request, a limit, or a turn where it acted." },
+  { key: "all", title: "All", about: "Every note, as it works." },
+];
+
+/** What each preset sets: the six rows (in `ROWS`' order), the roundup
+ *  and the working notes. */
+const ROW_SETS: Record<PresetName, { rows: readonly Route[]; roundup: RoundupEvery; workingNotes: WorkingNotes }> = {
   as_it_happens: {
-    rows: ["right_away", "right_away", "right_away", "right_away", "ask"],
+    rows: ["right_away", "right_away", "right_away", "right_away", "ask", "right_away"],
     roundup: "never",
+    workingNotes: "important",
   },
   balanced: {
-    rows: ["right_away", "right_away", "roundup", "roundup", "ask"],
+    rows: ["right_away", "right_away", "roundup", "roundup", "ask", "right_away"],
     roundup: "1h",
+    workingNotes: "important",
   },
   roundups_only: {
-    rows: ["right_away", "roundup", "roundup", "roundup", "ask"],
+    rows: ["right_away", "roundup", "roundup", "roundup", "ask", "right_away"],
     roundup: "1h",
+    workingNotes: "important",
+  },
+  very_quiet: {
+    rows: ["roundup", "roundup", "roundup", "ask", "ask", "roundup"],
+    roundup: "2h",
+    workingNotes: "off",
   },
 };
+
+/** What the settings offer, by what the hub understands (`options`; none
+ *  for a classic boss): the rows, the presets, needs-you Off, and the
+ *  working notes. */
+export const offeredBy = (options: readonly string[]) => {
+  const has = (o: UpdatesOption) => options.includes(o);
+  return {
+    rows: ROWS.filter((r) => r.key !== "stopped" || has("stopped")),
+    presets: PRESETS.filter((p) => p.key !== "very_quiet" || has("very_quiet")),
+    needsYouOff: has("needs_you_off"),
+    workingNotes: has("working_notes"),
+  };
+};
+export type Offered = ReturnType<typeof offeredBy>;
 
 export const BALANCED: Cadence = {
   needs_you: "right_away",
@@ -101,32 +145,33 @@ export const BALANCED: Cadence = {
   finished: "roundup",
   progress: "roundup",
   routine: "ask",
+  stopped: "right_away",
   roundup: "1h",
   quiet: { from: "22:00", until: "07:00" },
   quietNeedsYou: true,
   decisions: "important",
+  workingNotes: "important",
 };
 
-/** `c` with preset `p`'s five rows and roundup; the rest as it was. */
+/** `c` with preset `p`'s six rows, roundup and working notes; the rest as
+ *  it was. */
 export const withPreset = (c: Cadence, p: PresetName): Cadence => {
-  const { rows, roundup } = ROW_SETS[p];
-  return {
-    ...c,
-    needs_you: rows[0],
-    problems: rows[1],
-    finished: rows[2],
-    progress: rows[3],
-    routine: rows[4],
-    roundup,
-  };
+  const { rows, roundup, workingNotes } = ROW_SETS[p];
+  return { ...c, ...Object.fromEntries(ROWS.map((r, i) => [r.key, rows[i]])), roundup, workingNotes };
 };
 
-/** The preset `c`'s rows and roundup are; null: Custom. */
+/** The preset `c`'s rows, roundup and working notes are; null: Custom. */
 export const presetOf = (c: Cadence): PresetName | null =>
   PRESETS.find(({ key }) => {
-    const { rows, roundup } = ROW_SETS[key];
-    return ROWS.every((r, i) => c[r.key] === rows[i]) && c.roundup === roundup;
+    const { rows, roundup, workingNotes } = ROW_SETS[key];
+    return ROWS.every((r, i) => c[r.key] === rows[i]) && c.roundup === roundup && c.workingNotes === workingNotes;
   })?.key ?? null;
+
+/** A change to a boss's update settings: a preset, or some of them. */
+export type CadenceChange = { preset: PresetName } | { set: Partial<Cadence> };
+
+/** `c` changed by `change`. */
+export const changed = (c: Cadence, change: CadenceChange): Cadence => ("preset" in change ? withPreset(c, change.preset) : { ...c, ...change.set });
 
 type Doc = Record<string, unknown>;
 const table = (v: unknown): Doc => (v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) ? (v as Doc) : {});
@@ -145,34 +190,35 @@ const ROW_NAME: Record<Row, string> = {
   finished: "finished work",
   progress: "progress",
   routine: "routine things",
+  stopped: "the boss stopping",
 };
 
 /** The cadence an agent's config says (Balanced where it says nothing), and
  *  what the hub would refuse in it, in the hub's words. A refused file
  *  oversees nothing at all: the cadence is then Balanced only as the base
- *  Desk writes afresh from. Read as the hub reads it: values trimmed, an
- *  hour of one digit or two. */
+ *  Desk writes afresh from. */
 export const readCadence = (source: string): { cadence: Cadence; problem: string | null } => {
-  let doc: Doc = {};
   try {
-    doc = source.trim() ? (parse(source) as Doc) : {};
+    const doc = (source.trim() ? parse(source) : {}) as Doc;
+    return readUpdates(table(table(doc.oversight).updates));
   } catch {
     return { cadence: BALANCED, problem: "Their settings file has a mistake in it." };
   }
-  const u = table(table(doc.oversight).updates);
+};
+
+/** The cadence `[oversight.updates]` keys `u` say (Balanced where they say
+ *  nothing), as a config has them or the hub's updates API answers them,
+ *  and what the hub would refuse in them, in its words: then Balanced. Read
+ *  as the hub reads them: values trimmed, an hour of one digit or two. */
+export const readUpdates = (u: Readonly<Record<string, unknown>>): { cadence: Cadence; problem: string | null } => {
   const d = BALANCED;
   const text = (v: unknown): string | null => (typeof v === "string" ? v.trim() : null);
   const problems: string[] = [];
-  const route = (row: Row, what: string): Route => {
+  const route = (row: Row): Route => {
     if (!(row in u)) return d[row];
     const v = text(u[row]);
-    const ask = row !== "needs_you";
-    if (v === "right_away" || v === "roundup" || (ask && v === "ask")) return v;
-    problems.push(
-      ask
-        ? `When you hear of ${what} must be right away, in the roundup, or only if you ask.`
-        : `When you hear of ${what} must be right away or in the roundup.`,
-    );
+    if (v === "right_away" || v === "roundup" || v === "ask") return v;
+    problems.push(`When you hear of ${ROW_NAME[row]} must be right away, in the roundup, or only if you ask.`);
     return d[row];
   };
   const one = <T extends string>(key: string, keys: readonly { key: T }[], fallback: T, wrong: string): T => {
@@ -194,11 +240,12 @@ export const readCadence = (source: string): { cadence: Cadence; problem: string
     return d.quiet;
   };
   const cadence: Cadence = {
-    needs_you: route("needs_you", "what needs you"),
-    problems: route("problems", "problems"),
-    finished: route("finished", "finished work"),
-    progress: route("progress", "progress"),
-    routine: route("routine", "routine things"),
+    needs_you: route("needs_you"),
+    problems: route("problems"),
+    finished: route("finished"),
+    progress: route("progress"),
+    routine: route("routine"),
+    stopped: route("stopped"),
     roundup: one(
       "roundup",
       EVERY,
@@ -218,6 +265,7 @@ export const readCadence = (source: string): { cadence: Cadence; problem: string
       d.decisions,
       "Which of its decisions you hear of must be the important ones in the roundup, the important ones right away, every one in the roundup, or only when you ask.",
     ),
+    workingNotes: one("working_notes", WORKING_NOTES, d.workingNotes, "Which of its working notes you see must be none, the important ones, or all."),
   };
   const problem = problems[0] ?? problemOf(cadence);
   // Refused: the base Desk writes afresh from.
@@ -236,6 +284,32 @@ export const problemOf = (c: Cadence): string | null => {
   return `With no roundups, ${waiting.join(" and ")} would never be told: send ${waiting.length === 1 ? "it" : "them"} right away or only if you ask, or choose how often the roundup comes.`;
 };
 
+const quietSaid = (q: Cadence["quiet"]): string => (q ? `${q.from}-${q.until}` : "");
+
+/** `[oversight.updates]`'s key for each of a cadence's fields. */
+const KEY_OF: Record<keyof Cadence, string> = {
+  needs_you: "needs_you",
+  problems: "problems",
+  finished: "finished",
+  progress: "progress",
+  routine: "routine",
+  stopped: "stopped",
+  roundup: "roundup",
+  quiet: "quiet_hours",
+  quietNeedsYou: "quiet_needs_you",
+  decisions: "decisions",
+  workingNotes: "working_notes",
+};
+
+/** `change` as the hub's updates API takes it: its preset, or the keys it
+ *  sets and nothing else. */
+export const wireOf = (change: CadenceChange): Record<string, unknown> =>
+  "preset" in change
+    ? { preset: change.preset }
+    : Object.fromEntries(
+        (Object.entries(change.set) as [keyof Cadence, unknown][]).map(([k, v]) => [KEY_OF[k], k === "quiet" ? quietSaid(v as Cadence["quiet"]) : v]),
+      );
+
 /** The config with `c` as its cadence keys; everything else as it was. */
 export const withCadence = (source: string, c: Cadence): string => {
   const doc = (source.trim() ? parse(source) : {}) as Doc;
@@ -250,7 +324,7 @@ export const withCadence = (source: string, c: Cadence): string => {
       progress: c.progress,
       routine: c.routine,
       roundup: c.roundup,
-      quiet_hours: c.quiet ? `${c.quiet.from}-${c.quiet.until}` : "",
+      quiet_hours: quietSaid(c.quiet),
       quiet_needs_you: c.quietNeedsYou,
       decisions: c.decisions,
     },
@@ -289,13 +363,34 @@ const ROW_SAID: Record<Row, string> = {
   finished: "finished work",
   progress: "progress",
   routine: "routine nudges and checks",
+  stopped: "the boss stopping",
 };
+
+const NOTES_SAID: Record<WorkingNotes, string> = {
+  off: "off",
+  important: "important only",
+  all: "all of them",
+};
+
+const EVERY_SHORT: Record<RoundupEvery, string> = {
+  "30m": "Roundups every 30 min",
+  "1h": "Roundups every hour",
+  "2h": "Roundups every 2 h",
+  meals: "Roundups morning, lunch and end of day",
+  never: "No roundups",
+};
+
+/** How it reports, in one line: "Roundups every 2 h · working notes:
+ *  important only". */
+export const reportsOf = (c: Cadence, offered: Offered): string =>
+  [EVERY_SHORT[c.roundup], offered.workingNotes ? `working notes: ${NOTES_SAID[c.workingNotes]}` : null].filter(Boolean).join(" · ");
 
 const list = (xs: string[]): string => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
-/** The card's summary: a label and what it covers, each line. */
-export const summaryOf = (c: Cadence): { label: string; text: string }[] => {
-  const of = (r: Route) => ROWS.filter((x) => c[x.key] === r).map((x) => ROW_SAID[x.key]);
+/** The card's summary of what `offered` offers: a label and what it
+ *  covers, each line. */
+export const summaryOf = (c: Cadence, offered: Offered = offeredBy([])): { label: string; text: string }[] => {
+  const of = (r: Route) => offered.rows.filter((x) => c[x.key] === r).map((x) => ROW_SAID[x.key]);
   const out: { label: string; text: string }[] = [];
   const now = of("right_away");
   if (now.length) out.push({ label: "Right away:", text: list(now) });
@@ -318,6 +413,7 @@ export const summaryOf = (c: Cadence): { label: string; text: string }[] => {
   });
   const ask = of("ask");
   if (ask.length) out.push({ label: "Only if you ask:", text: list(ask) });
+  if (offered.workingNotes) out.push({ label: "Working notes:", text: NOTES_SAID[c.workingNotes] });
   if (c.quiet)
     out.push({
       label: `Quiet ${c.quiet.from}–${c.quiet.until}:`,

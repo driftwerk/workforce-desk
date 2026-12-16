@@ -621,7 +621,7 @@ describe("Updates in a boss's Settings", () => {
   });
   afterEach(() => useBossStates.setState({}, true));
 
-  it("are kept for a classic boss, and left out for one that runs as one conversation", async () => {
+  it("are kept for a classic boss, and left out for one that runs as one conversation on a hub that doesn't answer for them", async () => {
     useBossStates.setState({ "local/desk": { runtime: "classic", conversations: [] } });
     const { unmount } = render(<AgentSettings agent={boss} hub={local} onOpenFiles={() => {}} />);
     expect(await screen.findByRole("heading", { name: "Updates" })).toBeTruthy();

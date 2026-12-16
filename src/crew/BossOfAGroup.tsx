@@ -4,11 +4,15 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { Agent, HubAccount } from "../chat/types";
+import { useChat } from "../chat/store";
+import { splitKey } from "../chat/thread";
 import { BossSheet } from "../groups/BossSheet";
+import { talkKey } from "../groups/remoteBoss";
 import { below } from "../groups/rows";
 import { newGroup, useLayout } from "../groups/store";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { useGrantBosses } from "./grantBoss";
+import { UpdatesSettings } from "./Updates";
 
 const newId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `g-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -16,6 +20,27 @@ const newId = (): string =>
 /** The groups `party` (`<hub>/<agent>`) is the boss of, as last read. */
 export const groupsRunBy = (byGroup: Readonly<Record<string, { id: string } | null>>, groups: readonly { id: string; name: string }[], party: string) =>
   groups.filter((g) => byGroup[g.id]?.id === party);
+
+/** How `agent` tells you what happened in group `group` (`name`), which it
+ *  runs as one conversation: through that conversation, on its hub. None
+ *  for a classic boss, whose owner sets it. */
+function GroupUpdates({ agent, group, name }: { agent: Agent; group: string; name: string }) {
+  const hubs = useChat((s) => s.hubs);
+  const [boss, setBoss] = useState<string | null>(null);
+  const reached = hubs.map((h) => h.id).join(",");
+  useEffect(() => {
+    let live = true;
+    talkKey(group, hubs).then(
+      (key) => live && setBoss(key && splitKey(key).boss ? key : null),
+      (e: unknown) => console.warn(`couldn’t find ${agent.name}’s conversation over ${name}:`, e),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [group, reached]);
+  return boss && <UpdatesSettings agent={agent} boss={boss} place={name} />;
+}
 
 export function BossOfAGroup({ agent, hub }: { agent: Agent; hub: HubAccount }) {
   const head = useId();
@@ -82,6 +107,9 @@ export function BossOfAGroup({ agent, hub }: { agent: Agent; hub: HubAccount }) 
           }}
         />
       )}
+      {runs.map((g) => (
+        <GroupUpdates key={g.id} agent={agent} group={g.id} name={g.name} />
+      ))}
       {sheet && (
         <BossSheet
           group={sheet}

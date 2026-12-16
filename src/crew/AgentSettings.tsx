@@ -88,7 +88,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {/* An agent on a paired hub (not a machine's engine) can boss one
             of the person's groups, through that group's Boss sheet. */}
         {hub && !local && !hub.machine && BossOfAGroup && <BossOfAGroup agent={agent} hub={hub} />}
-        {local && !conversation && <UpdatesSettings agent={agent} />}
+        {local && <UpdatesSettings agent={agent} boss={conversation ? agentKey(agent) : undefined} />}
         {local && <BossPlans boss={agent.id} name={agent.name} />}
         {local && <FineTuning agent={agent} onOpen={onOpenFiles} />}
         {local && !agent.isDefault && <Remove agent={agent} />}

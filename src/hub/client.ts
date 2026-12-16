@@ -11,7 +11,9 @@ import type {
   BossPlanEdit,
   BossPlanState,
   BossState,
+  BossUpdates,
   BossWork,
+  RoundupAsked,
   OnPlanDrop,
   RegroupedPlan,
   ActivityFilter,
@@ -475,6 +477,14 @@ export const bossOf = (hub: HubRef, agent: string, scope?: string) => {
      *  why each it lifted was paused. */
     resume: async (): Promise<BossPauseWhy[]> =>
       ((await hubCall<{ resumed?: { why: BossPauseWhy }[] }>(hub, "POST", `${path}/resume${of}`)).resumed ?? []).map((r) => r.why),
+    /** Its update settings for you; null where there are none to show (a
+     *  classic boss, or a hub older than them). */
+    updates: (): Promise<BossUpdates | null> => orNone(hubCall<BossUpdates>(hub, "GET", `${path}/updates${of}`)),
+    /** Changes them by `change` (a preset, or `[oversight.updates]` keys):
+     *  how they stand after. */
+    setUpdates: (change: Record<string, unknown>): Promise<BossUpdates> => hubCall<BossUpdates>(hub, "PUT", `${path}/updates${of}`, change),
+    /** Asks for a roundup now. */
+    roundupNow: (): Promise<RoundupAsked> => hubCall<RoundupAsked>(hub, "POST", `${path}/updates/roundup${of}`),
   };
 };
 

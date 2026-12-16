@@ -3,7 +3,7 @@ import { create, type StoreApi } from "zustand";
 import { splitKey } from "../chat/thread";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
-import type { BossStanding, BossState, BossWork } from "../hub/types";
+import type { BossStanding, BossState, BossUpdates, BossWork } from "../hub/types";
 
 // The hub pushes nothing when a boss's conversation changes where it
 // stands, so its DM reads it on opening, as its turns and messages come
@@ -21,13 +21,23 @@ export const useBossStates = create<Record<string, BossState | null>>(() => ({})
  *  `useBossStates` keeps its state. */
 export const useBossWorks = create<Record<string, BossWork | null>>(() => ({}));
 
+/** Each conversing boss's update settings for you, by agent key, as
+ *  `useBossStates` keeps its state. */
+export const useBossUpdatesOf = create<Record<string, BossUpdates | null>>(() => ({}));
+
 /** A reader of what the hub says of a boss into `store`: what is known of
  *  it after each read. An earlier read answering after a later one is
  *  dropped; one that reads as before keeps what was known as it was, and
- *  one that can't be read keeps it too, or marks it null if nothing was. */
+ *  one that can't be read keeps it too, or marks it null if nothing was.
+ *  Its `known` takes what the hub answered otherwise (to a change) as what
+ *  is known now, so no read asked before it lands over it. */
 const readerOf = <T>(store: StoreApi<Record<string, T | null>>, ask: (hub: HubRef, agent: string, scope?: string) => Promise<T | null>, what: string) => {
   const asked = new Map<string, number>();
-  return (key: string, hub: HubRef, agent: string): Promise<T | null | undefined> => {
+  const known = (key: string, value: T | null) => {
+    asked.set(key, (asked.get(key) ?? 0) + 1);
+    store.setState({ [key]: value });
+  };
+  const read = (key: string, hub: HubRef, agent: string): Promise<T | null | undefined> => {
     const n = (asked.get(key) ?? 0) + 1;
     asked.set(key, n);
     return ask(hub, agent, splitKey(key).boss?.scope)
@@ -42,6 +52,7 @@ const readerOf = <T>(store: StoreApi<Record<string, T | null>>, ask: (hub: HubRe
       )
       .then(() => store.getState()[key]);
   };
+  return Object.assign(read, { known });
 };
 
 /** Reads the state of DM `key`'s boss, `agent` on `hub`, again (of its
@@ -51,6 +62,10 @@ export const readBossState = readerOf(useBossStates, (hub, agent, scope) => boss
 /** Reads the work lists and watches of `key`'s boss, `agent` on `hub`,
  *  again: what is known of them after. */
 export const readBossWork = readerOf(useBossWorks, (hub, agent, scope) => bossOf(hub, agent, scope).work(), "the work list");
+
+/** Reads the update settings of `key`'s boss, `agent` on `hub`, again:
+ *  what is known of them after. */
+export const readBossUpdates = readerOf(useBossUpdatesOf, (hub, agent, scope) => bossOf(hub, agent, scope).updates(), "the update settings");
 
 /** Whether `state` is of a boss whose DM is its conversation. */
 export const conversing = (state: BossState | null | undefined): state is BossState => state?.runtime === "conversation";
@@ -164,4 +179,26 @@ export function useBossWork(
     [shown, live, key, hub, agent],
   );
   return { state, work: live ? work : undefined };
+}
+
+/** `key`'s boss's update settings for you, `agent` on `hub`, kept read
+ *  while `shown`: once, and every `BOSS_STATE_EVERY_MS`, however many views
+ *  show them. Null where there are none to show. */
+export function useBossUpdates(key: string | null | undefined, hub: HubRef | undefined, agent: string | undefined, shown: boolean): BossUpdates | null | undefined {
+  const updates = useBossUpdatesOf((s) => (key ? s[key] : undefined));
+  useEffect(
+    () =>
+      shown && key && hub && agent
+        ? keepRead(
+            `updates:${key}`,
+            () => void readBossUpdates(key, hub, agent),
+            (again) => {
+              again();
+              return () => {};
+            },
+          )
+        : undefined,
+    [shown, key, hub, agent],
+  );
+  return updates;
 }
