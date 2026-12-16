@@ -141,6 +141,7 @@ describe("a boss that runs as one conversation", () => {
   let refusal: string | null;
   let roundup: RoundupAsked;
   let route: boolean;
+  let also: Record<string, unknown>;
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 
   beforeEach(() => {
@@ -157,6 +158,7 @@ describe("a boss that runs as one conversation", () => {
     refusal = null;
     roundup = { asked: true };
     route = true;
+    also = {};
     useBossUpdatesOf.setState({}, true);
     useChat.setState({ hubs: [HUB] });
     vi.stubGlobal(
@@ -172,7 +174,7 @@ describe("a boss that runs as one conversation", () => {
           if (refusal) return json({ error: refusal }, 400);
           const { preset, ...set } = change;
           const base = preset ? wireOf({ set: withPreset(readUpdates(body.settings).cadence, preset as PresetName) }) : {};
-          body = { ...body, settings: { ...body.settings, ...base, ...set } };
+          body = { ...body, settings: { ...body.settings, ...base, ...set, ...also } };
           return json(body);
         }
         if (url.pathname === `${PATH}/roundup` && method === "POST") return json(roundup);
@@ -234,6 +236,16 @@ describe("a boss that runs as one conversation", () => {
     await act(async () => fireEvent.click(first));
     expect((await screen.findByRole("alert")).textContent).toBe(refusal);
     expect((screen.getByRole("radio", { name: "Finished: In the roundup" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("shows what the hub answered once the change lands, not what was asked", async () => {
+    also = { roundup: "2h" };
+    settings();
+    const finished = await screen.findByRole("radio", { name: "Finished: Right away" });
+    await act(async () => fireEvent.click(finished));
+    await vi.waitFor(() => expect((screen.getByRole("radio", { name: "Every 2 hours" }) as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByRole("radio", { name: "Finished: Right away" }) as HTMLInputElement).checked).toBe(true);
+    expect(changes).toEqual([{ finished: "right_away" }]);
   });
 
   it("offers only what its hub understands", async () => {

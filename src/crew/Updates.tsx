@@ -61,10 +61,11 @@ interface Updates {
 }
 
 /** `server`, the settings as they stand, shown with the changes on their
- *  way through `write`, one at a time: until the last lands, what's shown
- *  is ours; one refused puts back what stands. A change the hub would
- *  refuse is said and never sent. */
-function useWrites(server: Cadence | null, write: (change: CadenceChange) => Promise<void>) {
+ *  way through `write`, one at a time, which answers with what then stands:
+ *  until the last lands, what's shown is ours, then what it answered; one
+ *  refused puts back what stands. A change the hub would refuse is said
+ *  and never sent. */
+function useWrites(server: Cadence | null, write: (change: CadenceChange) => Promise<Cadence>) {
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const [shown, setShown] = useState<Cadence | null>(null);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
@@ -85,9 +86,11 @@ function useWrites(server: Cadence | null, write: (change: CadenceChange) => Pro
     const done = writes.current.then(() => write(change));
     writes.current = done.catch(() => {});
     done.then(
-      () => {
+      (stands) => {
         pending.current -= 1;
-        if (pending.current === 0) setStatus({ state: "saved" });
+        if (pending.current > 0) return;
+        setShown(stands);
+        setStatus({ state: "saved" });
       },
       (e: unknown) => {
         pending.current -= 1;
@@ -145,7 +148,9 @@ function useConfigUpdates(agent: Agent): Updates | null {
   const server = useMemo(() => (config === undefined ? null : cadenceOf(config)), [config]);
   const { shown, save, status } = useWrites(server, async (change) => {
     if (!hub) throw new Error("Desk isn’t connected to its hub.");
-    put(key, await setAgentCadence(hub, agent.id, (c) => changed(c, change)));
+    const toml = await setAgentCadence(hub, agent.id, (c) => changed(c, change));
+    put(key, toml);
+    return cadenceOf(toml);
   });
   if (!hub || !shown || config === undefined || !oversightOf(config).enabled) return null;
   return {
@@ -175,7 +180,9 @@ function useConversationUpdates(agent: Agent, boss: string): Updates | null {
     return bossOf(hub, agent.id, splitKey(boss).boss?.scope);
   };
   const { shown, save, status } = useWrites(server?.cadence ?? null, async (change) => {
-    readBossUpdates.known(boss, await of().setUpdates(wireOf(change)));
+    const stands = await of().setUpdates(wireOf(change));
+    readBossUpdates.known(boss, stands);
+    return readUpdates(stands.settings).cadence;
   });
   if (!updates || !server || !shown) return null;
   return {
@@ -260,7 +267,7 @@ function RoundupNow({ updates }: { updates: Updates }) {
   };
   return (
     <>
-      <button type="button" className="btn btn-sm" disabled={asked.state === "asking"} onClick={() => void ask()}>
+      <button type="button" className="btn btn-sm btn-signal" disabled={asked.state === "asking"} onClick={() => void ask()}>
         Roundup now
       </button>
       {asked.state === "asked" && (

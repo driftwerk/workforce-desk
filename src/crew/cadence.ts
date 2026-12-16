@@ -91,7 +91,7 @@ export const PRESETS: readonly { key: PresetName; title: string; about: string }
   { key: "as_it_happens", title: "As it happens", about: "Everything at once" },
   { key: "balanced", title: "Balanced", about: "Urgent now, the rest in roundups" },
   { key: "roundups_only", title: "Roundups only", about: "Only what needs you between roundups" },
-  { key: "very_quiet", title: "Very quiet", about: "Nothing interrupts: a roundup every 2 h, no notes" },
+  { key: "very_quiet", title: "Very quiet", about: "Nothing interrupts" },
 ];
 
 export const WORKING_NOTES: readonly { key: WorkingNotes; title: string; about: string }[] = [

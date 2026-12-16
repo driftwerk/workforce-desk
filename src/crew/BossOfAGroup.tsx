@@ -3,7 +3,7 @@
 // opens with the agent picked (the sheet's own flow from there).
 
 import { useEffect, useId, useRef, useState } from "react";
-import type { Agent, HubAccount } from "../chat/types";
+import { agentKey, type Agent, type HubAccount } from "../chat/types";
 import { useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
 import { BossSheet } from "../groups/BossSheet";
@@ -21,24 +21,42 @@ const newId = (): string =>
 export const groupsRunBy = (byGroup: Readonly<Record<string, { id: string } | null>>, groups: readonly { id: string; name: string }[], party: string) =>
   groups.filter((g) => byGroup[g.id]?.id === party);
 
+/** The key of group `group`'s conversation with `party`, its boss: asked of
+ *  its hub (asking opens it there) until found, then kept while Desk runs;
+ *  none where the boss runs no conversation of its own. */
+const conversations = new Map<string, Promise<string | null>>();
+const conversationOf = (group: string, party: string, hubs: readonly HubAccount[]): Promise<string | null> => {
+  const at = `${party} ${group}`;
+  const known =
+    conversations.get(at) ??
+    talkKey(group, hubs).then((key) => (key && splitKey(key).agent === party && splitKey(key).boss ? key : null));
+  conversations.set(at, known);
+  known.then(
+    (key) => key ?? conversations.delete(at),
+    () => conversations.delete(at),
+  );
+  return known;
+};
+
 /** How `agent` tells you what happened in group `group` (`name`), which it
  *  runs as one conversation: through that conversation, on its hub. None
  *  for a classic boss, whose owner sets it. */
 function GroupUpdates({ agent, group, name }: { agent: Agent; group: string; name: string }) {
   const hubs = useChat((s) => s.hubs);
   const [boss, setBoss] = useState<string | null>(null);
-  const reached = hubs.map((h) => h.id).join(",");
+  const party = agentKey(agent);
+  const reached = hubs.some((h) => h.id === agent.hubId);
   useEffect(() => {
+    if (!reached) return;
     let live = true;
-    talkKey(group, hubs).then(
-      (key) => live && setBoss(key && splitKey(key).boss ? key : null),
+    conversationOf(group, party, useChat.getState().hubs).then(
+      (key) => live && setBoss(key),
       (e: unknown) => console.warn(`couldn’t find ${agent.name}’s conversation over ${name}:`, e),
     );
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group, reached]);
+  }, [group, party, reached, agent.name, name]);
   return boss && <UpdatesSettings agent={agent} boss={boss} place={name} />;
 }
 
