@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { deskReady } from "../platform";
+import { deskReady, windowBackground } from "../platform";
 import { resolveTheme } from "../theme/store";
 import type { FaceEvent } from "./api";
 import { RESTING_MOUTH } from "./draw";
@@ -44,6 +44,7 @@ vi.mock("./window", async (original) => ({
 vi.mock("../platform", async (original) => ({
   ...(await original<typeof import("../platform")>()),
   deskReady: vi.fn(() => Promise.resolve()),
+  windowBackground: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("./vrm", () => ({ openVrm: () => face.open() }));
@@ -73,6 +74,7 @@ beforeEach(() => {
   vi.stubGlobal("cancelAnimationFrame", () => undefined);
   Object.assign(face, { listener: null, state: null, read: [], model: () => Promise.resolve(new ArrayBuffer(8)), open: () => Promise.resolve(shown()) });
   vi.mocked(deskReady).mockClear();
+  vi.mocked(windowBackground).mockClear();
   vi.mocked(faceReady).mockClear();
   vi.mocked(reportFace).mockClear();
   vi.mocked(dragFaceWindow).mockClear();
@@ -85,7 +87,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("shows nothing until told, says it's listening, and shows itself once in the theme it's told", async () => {
+it("shows nothing until told, says it's listening, shows itself once in the theme it's told, and follows the theme", async () => {
   const { container } = render(<FaceWindow />);
   await settle();
   expect(container.innerHTML).toBe("");
@@ -94,8 +96,10 @@ it("shows nothing until told, says it's listening, and shows itself once in the 
   tell(null);
   expect(container.querySelector(".face-window .talking-head .face-mouth")).not.toBeNull();
   expect(deskReady).toHaveBeenCalledWith(theme.colors.raised);
-  act(() => face.state!({ wearing: null, around, theme: resolveTheme("system", [], false) }));
+  const light = resolveTheme("system", [], false);
+  act(() => face.state!({ wearing: null, around, theme: light }));
   expect(deskReady).toHaveBeenCalledTimes(1);
+  expect(windowBackground).toHaveBeenLastCalledWith(light.colors.raised);
 });
 
 it("moves its mouth with the speech it's told of, and shuts it when hushed", () => {
@@ -170,9 +174,14 @@ it("is dragged from anywhere on it, and sized by pulling its corner", () => {
   expect(sizeFaceWindow).not.toHaveBeenCalled();
   fireEvent.pointerDown(corner, { button: 0, pointerId: 1, screenX: 600, screenY: 500 });
   expect(dragFaceWindow).toHaveBeenCalledTimes(1);
+  fireEvent.pointerMove(corner, { screenX: 1000, screenY: 900 });
   fireEvent.pointerMove(corner, { screenX: 1600, screenY: 1300 });
+  expect(sizeFaceWindow).not.toHaveBeenCalled();
+  nextFrames(1);
+  expect(sizeFaceWindow).toHaveBeenCalledTimes(1);
   expect(sizeFaceWindow).toHaveBeenLastCalledWith({ width: 1184, height: 1012 });
   fireEvent.pointerUp(corner);
   fireEvent.pointerMove(corner, { screenX: 0, screenY: 0 });
+  nextFrames(1);
   expect(sizeFaceWindow).toHaveBeenCalledTimes(1);
 });

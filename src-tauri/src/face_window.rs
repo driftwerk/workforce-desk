@@ -1,6 +1,7 @@
-//! The talking head's own window (`face`): frameless, always on top, and
-//! never taking focus from Desk's other windows; its page moves and sizes it
-//! (`src/face/FaceWindow.tsx`). Its frame is kept per monitor arrangement
+//! The talking head's own window (`face`): frameless, always on top, on
+//! every Space, and never taking focus from Desk's other windows; its page
+//! moves and sizes it (`src/face/FaceWindow.tsx`), and it goes with the main
+//! window. Its frame is kept per monitor arrangement
 //! under `window.face.<arrangement>` by the same `frame::Tracker` the main
 //! window uses, and is never put out of reach.
 
@@ -46,6 +47,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, store: Arc<StateStore>) -> tauri::Re
             .decorations(false)
             .always_on_top(true)
             .skip_taskbar(true)
+            .visible_on_all_workspaces(true)
             .focusable(false)
             .focused(false)
             .accept_first_mouse(true)
@@ -58,8 +60,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, store: Arc<StateStore>) -> tauri::Re
             None => builder.inner_size(DEFAULT.0, DEFAULT.1),
         }
     })?;
-    let tracker = Tracker::keep(&window, store, &screens, false);
-    tracker.set_focus_on_show(false);
+    let tracker = Tracker::keep(&window, store, &screens, false, false);
     tracing::info!(placed = ?at, "face window made");
     Ok(tracker)
 }

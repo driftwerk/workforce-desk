@@ -33,10 +33,11 @@ export const onFaceReady = (f: () => void) => listen<null>("face-ready", () => f
 export const reportFace = (report: Report): Promise<void> => emitTo("main", "face-shown", report);
 export const onFaceReport = (f: (report: Report) => void) => listen<Report>("face-shown", (e) => f(e.payload));
 
-/** `apply` (which says its own failures), made to hold for the latest wish,
- *  one at a time: wishes made together come to the last of them, and the
- *  first is always applied. */
-export const latest = (apply: (on: boolean) => Promise<void>): ((on: boolean) => Promise<void>) => {
+/** `apply` (which says its own failures, answering whether it applied),
+ *  made to hold for the latest wish, one at a time: wishes made together
+ *  come to the last of them, the first is always applied, and one that
+ *  failed is tried again with the next wish. */
+export const latest = (apply: (on: boolean) => Promise<boolean>): ((on: boolean) => Promise<void>) => {
   let wanted = false;
   let applied: boolean | null = null;
   let applying: Promise<void> | null = null;
@@ -46,7 +47,10 @@ export const latest = (apply: (on: boolean) => Promise<void>): ((on: boolean) =>
       await Promise.resolve();
       while (applied !== wanted) {
         const next = wanted;
-        await apply(next);
+        if (!(await apply(next))) {
+          applied = null;
+          break;
+        }
         applied = next;
       }
       applying = null;

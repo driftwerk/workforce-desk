@@ -11,7 +11,15 @@ import { faceFor, facing } from "./wearing";
 import { latest, onFaceReady, onFaceReport, sendFaceState, type FaceState } from "./window";
 
 /** Opens the face's window, or closes it. */
-export const showFaceWindow = latest((on) => invoke<void>(on ? "face_window_open" : "face_window_close").catch(useDesk.getState().fail));
+export const showFaceWindow = latest((on) =>
+  invoke<void>(on ? "face_window_open" : "face_window_close").then(
+    () => true,
+    (e: unknown) => {
+      useDesk.getState().fail(e);
+      return false;
+    },
+  ),
+);
 
 /** What the face's window is told, as it stands. */
 const useFaceState = (): FaceState => {

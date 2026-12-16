@@ -7,7 +7,7 @@ describe("opening and closing the face's window", () => {
     let finish = () => undefined as void;
     const apply = vi.fn((on: boolean) => {
       applied.push(on);
-      return new Promise<void>((done) => (finish = done));
+      return new Promise<boolean>((done) => (finish = () => done(true)));
     });
     const show = latest(apply);
 
@@ -29,11 +29,20 @@ describe("opening and closing the face's window", () => {
   });
 
   it("comes to the last of wishes made together", async () => {
-    const apply = vi.fn(() => Promise.resolve());
+    const apply = vi.fn(() => Promise.resolve(true));
     const show = latest(apply);
     void show(true);
     await show(false);
     expect(apply.mock.calls).toEqual([[false]]);
+  });
+
+  it("tries a wish that failed again with the next one", async () => {
+    const apply = vi.fn((_: boolean) => Promise.resolve(apply.mock.calls.length > 1));
+    const show = latest(apply);
+    await show(true);
+    await show(true);
+    await show(true);
+    expect(apply.mock.calls).toEqual([[true], [true]]);
   });
 });
 

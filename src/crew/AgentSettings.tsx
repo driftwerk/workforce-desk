@@ -8,6 +8,7 @@ import type { Provider } from "../hub/providers";
 import { BrainDialog } from "../providers/BrainDialog";
 import { useProviders } from "../providers/store";
 import { FaceModel } from "../settings/FaceModel";
+import { detachedGrid } from "../grids/windows";
 import { useSettings } from "../settings/store";
 import { plainError } from "../ui/plainError";
 import { useAgentBrain, useAgentConfigs, useSettingsHold } from "./agentBrain";
@@ -643,7 +644,8 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
         onChange={(next) => setHearsMore(key, next)}
       />
       {hearsMore && <Learning agent={agent} learning={learning} onChange={(l) => setLearning(key, l)} />}
-      {talkingHead && <FaceModel agent={{ key, name: agent.name }} />}
+      {/* Chosen in the main window, which the face's own window tells how each model went. */}
+      {talkingHead && !detachedGrid() && <FaceModel agent={{ key, name: agent.name }} />}
       {choosing && (
         <VoiceDialog
           title={`How ${agent.name} sounds`}

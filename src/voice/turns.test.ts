@@ -112,6 +112,9 @@ describe("spoken turns", () => {
     const turns = fresh();
     turns.heard({ agent: "Atlas", text: "status?" });
     expect(useVoiceStore.getState().talkingWith).toBe(key);
+    useVoiceStore.setState({ talkingWith: null });
+    turns.heard({ agent: "Atlas", text: "status?", callId: "fc-3" });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
     turns.heard({ agent: "Nobody", text: "are you there?" });
     expect(useVoiceStore.getState().talkingWith).toBe(key);
     turns.status({ state: "listening", conversation: null });

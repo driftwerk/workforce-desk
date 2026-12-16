@@ -31,7 +31,7 @@
   width: 20px;
   height: 20px;
   cursor: nwse-resize;
-  opacity: 0;
+  opacity: 0.4;
   transition: opacity 0.15s;
   background: linear-gradient(135deg, transparent 55%, var(--border) 55%, var(--border) 65%, transparent 65%, transparent 75%, var(--border) 75%, var(--border) 85%, transparent 85%);
 }

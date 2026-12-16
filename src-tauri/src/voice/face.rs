@@ -6,22 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::Once;
 
 use desk_core::Paths;
 use sha2::{Digest, Sha256};
 
-use super::lock;
-
 /// The most a model may weigh.
 const MOST_BYTES: u64 = 256 << 20;
 
-/// Where Desk keeps its copies, and which agents had a face of their own as
-/// settings last said (none until they first have).
+/// Where Desk keeps its copies.
 pub(super) struct Kept {
     usual: PathBuf,
     agents: PathBuf,
-    named: Mutex<Option<BTreeSet<String>>>,
+    swept: Once,
 }
 
 impl Kept {
@@ -29,7 +26,7 @@ impl Kept {
         Self {
             usual: paths.face_model(),
             agents: paths.agent_faces(),
-            named: Mutex::new(None),
+            swept: Once::new(),
         }
     }
 
@@ -48,34 +45,24 @@ impl Kept {
         )
     }
 
-    /// Lets go of the copies settings no longer name: the usual face's when
-    /// there's none, and the agents' whose face was taken away. The first
-    /// time, every agent's copy no agent names goes; after that only those
-    /// of agents named before and not now, so a copy just kept for a choice
-    /// the settings don't say yet stays.
-    pub(super) fn follow(&self, usual: Option<&str>, agents: &BTreeMap<String, String>) {
-        if usual.is_none() {
-            forget(&self.usual);
-        }
-        let named: BTreeSet<String> = agents.keys().cloned().collect();
-        match lock(&self.named).replace(named.clone()) {
-            Some(before) => before
-                .difference(&named)
-                .for_each(|agent| forget(&self.at(Some(agent.as_str())))),
-            None => self.sweep(&named),
-        }
-    }
-
-    fn sweep(&self, named: &BTreeSet<String>) {
-        let kept: BTreeSet<PathBuf> = named.iter().map(|a| self.at(Some(a.as_str()))).collect();
-        let Ok(entries) = std::fs::read_dir(&self.agents) else {
-            return;
-        };
-        entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "vrm") && !kept.contains(p))
-            .for_each(|p| forget(&p));
+    /// Lets go of the copies the settings Desk starts with don't name (and
+    /// any copy cut short), once: every window's settings are the file's
+    /// then, so none older can take away a model just chosen.
+    pub(super) fn sweep(&self, usual: Option<&str>, agents: &BTreeMap<String, String>) {
+        self.swept.call_once(|| {
+            if usual.is_none() {
+                forget(&self.usual);
+            }
+            let named: BTreeSet<PathBuf> = agents.keys().map(|a| self.at(Some(a))).collect();
+            let Ok(entries) = std::fs::read_dir(&self.agents) else {
+                return;
+            };
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| !named.contains(p))
+                .for_each(|p| forget(&p));
+        });
     }
 }
 
@@ -202,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn copies_no_longer_named_are_let_go() {
+    fn copies_no_longer_named_go_once_as_desk_starts() {
         let dir = tempfile::tempdir().unwrap();
         let kept = Kept::new(&Paths::at(dir.path()));
         let faces = |names: &[&str]| -> BTreeMap<String, String> {
@@ -217,24 +204,29 @@ mod tests {
             std::fs::write(&at, glb(64)).unwrap();
             at
         };
-        let (usual, kai, ada, gone) = (
-            put(None),
-            put(Some("hub/kai")),
-            put(Some("hub/ada")),
-            put(Some("hub/gone")),
+        let (usual, kai, gone) = (put(None), put(Some("hub/kai")), put(Some("hub/gone")));
+        let cut_short = kai.with_extension("part");
+        std::fs::write(&cut_short, b"glTF").unwrap();
+
+        kept.sweep(Some("Atlas.vrm"), &faces(&["hub/kai"]));
+        assert!(usual.exists() && kai.exists());
+        assert!(!gone.exists() && !cut_short.exists());
+
+        let chosen = put(Some("hub/new"));
+        kept.sweep(None, &faces(&[]));
+        assert!(
+            usual.exists() && kai.exists() && chosen.exists(),
+            "a save from a window that hasn't heard of a choice takes nothing away"
         );
+    }
 
-        kept.follow(Some("Atlas.vrm"), &faces(&["hub/kai", "hub/ada"]));
-        assert!(usual.exists() && kai.exists() && ada.exists());
-        assert!(!gone.exists(), "at first, a copy nobody names goes");
-
-        let new = put(Some("hub/new"));
-        kept.follow(Some("Atlas.vrm"), &faces(&["hub/kai"]));
-        assert!(!ada.exists(), "a face taken away goes");
-        assert!(new.exists(), "a copy kept for a choice not saved yet stays");
-
-        kept.follow(None, &faces(&["hub/kai", "hub/new"]));
-        assert!(!usual.exists() && kai.exists() && new.exists());
+    #[test]
+    fn without_a_usual_face_its_copy_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::new(&Paths::at(dir.path()));
+        std::fs::write(kept.at(None), glb(64)).unwrap();
+        kept.sweep(None, &BTreeMap::new());
+        assert!(!kept.at(None).exists());
     }
 
     #[test]

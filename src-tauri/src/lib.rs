@@ -860,20 +860,28 @@ async fn face_window_open(
     .await
 }
 
+/// Takes the talking head's own window away, if it's open.
+fn close_face<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    app.state::<Frames>()
+        .0
+        .lock()
+        .expect("frames")
+        .remove(face_window::LABEL);
+    if let Some(w) = app.get_webview_window(face_window::LABEL) {
+        windows::unmake(&w);
+    }
+}
+
 /// Closes the talking head's own window, if it's open, and waits until it's
 /// gone.
 #[tauri::command]
 async fn face_window_close(
     app: tauri::AppHandle,
     turn: State<'_, WindowTurn>,
-    frames: State<'_, Frames>,
 ) -> CommandResult<()> {
     let _turn = turn.0.lock().await;
-    frames.0.lock().expect("frames").remove(face_window::LABEL);
     blocking(move || {
-        if let Some(w) = app.get_webview_window(face_window::LABEL) {
-            windows::unmake(&w);
-        }
+        close_face(&app);
         Ok(())
     })
     .await
@@ -1542,6 +1550,13 @@ pub fn run() {
                 && let Some(sockets) = window.try_state::<Arc<broker::socket::Sockets>>()
             {
                 sockets.close_owned(window.label());
+            }
+            // The face has no frame to close it by: it goes with the main
+            // window, whose page alone says what it shows.
+            if let tauri::WindowEvent::Destroyed = event
+                && window.label() == "main"
+            {
+                close_face(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![

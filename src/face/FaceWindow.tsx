@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { deskReady, subscribe } from "../platform";
+import { deskReady, subscribe, windowBackground } from "../platform";
 import { applyTheme } from "../theme/store";
 import { faceModel, onFace } from "./api";
 import type { Shown } from "./model";
@@ -32,9 +32,10 @@ function Model({ wearing, meanwhile, senses }: { wearing: Wearing; meanwhile: Re
 }
 
 /** Pulling the corner sizes the window, from where on the screen the pull
- *  started. */
+ *  started, once a frame. */
 function Corner() {
   const from = useRef<Parameters<typeof resized>[0] | null>(null);
+  const to = useRef<{ x: number; y: number } | null>(null);
   const start = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -42,7 +43,14 @@ function Corner() {
     from.current = { x: e.screenX, y: e.screenY, width: window.innerWidth, height: window.innerHeight };
   };
   const pull = (e: PointerEvent<HTMLDivElement>) => {
-    if (from.current) void sizeFaceWindow(resized(from.current, { x: e.screenX, y: e.screenY })).catch(() => undefined);
+    if (!from.current) return;
+    const waiting = to.current !== null;
+    to.current = { x: e.screenX, y: e.screenY };
+    if (waiting) return;
+    requestAnimationFrame(() => {
+      if (from.current && to.current) void sizeFaceWindow(resized(from.current, to.current)).catch(() => undefined);
+      to.current = null;
+    });
   };
   const stop = () => {
     from.current = null;
@@ -82,9 +90,9 @@ export function FaceWindow() {
   useEffect(() => {
     if (!theme) return;
     applyTheme(theme);
-    if (shown.current) return;
+    const ground = theme.colors.raised;
+    void (shown.current ? windowBackground(ground) : deskReady(ground)).catch(() => undefined);
     shown.current = true;
-    void deskReady(theme.colors.raised).catch(() => undefined);
   }, [theme]);
 
   return state && <Face state={state} />;

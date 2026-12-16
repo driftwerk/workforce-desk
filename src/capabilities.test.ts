@@ -251,7 +251,7 @@ describe("each window's capabilities", () => {
     const own = new Set([...reachable(["./face/FaceWindow.tsx"])].filter((f) => f.startsWith("./face/")));
     const used = [...own].flatMap((file) => invokesIn(file).filter((i) => runs(own, file, i.within)).map((i) => i.cmd));
     expect(used).toEqual(["voice_face_model"]);
-    expect([...granted].sort()).toEqual(["desk_ready", "voice_face_model"]);
+    expect([...granted].sort()).toEqual(["desk_ready", "voice_face_model", "window_background"]);
     expect([...identifiers(face)].filter((p) => !p.startsWith("allow-")).sort()).toEqual(["core:default", "core:window:allow-set-size", "core:window:allow-start-dragging"]);
     for (const name of ["main", "grid", "secret"] as const) expect(capability(name).windows).not.toContain("face");
   });

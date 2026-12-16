@@ -189,11 +189,11 @@ impl Voice {
             || lock(&self.roster).iter().any(|m| !m.hears.is_english())
     }
 
-    /// Puts the talking head as `settings` have it: shown or not, and
-    /// without Desk's copies of models no longer chosen.
+    /// Puts the talking head as `settings` have it: shown or not, and, as
+    /// Desk starts, without Desk's copies of models no longer chosen.
     pub fn follow_face(&self, settings: &crate::files::Settings) {
         self.face.show(settings.talking_head);
-        self.faces.follow(
+        self.faces.sweep(
             settings.talking_head_model.as_deref(),
             &settings.talking_head_models,
         );
