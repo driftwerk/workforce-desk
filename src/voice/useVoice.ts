@@ -308,15 +308,24 @@ export const sayInTalk = (key: string, text: string, shown: string): boolean => 
   return true;
 };
 
+/** What a boss's own words to you are: the closing words its turn kept, or
+ *  a word it told on the way, and the turn of its conversation that said
+ *  them, where the hub says. */
+export interface Told {
+  closing: boolean;
+  turn?: string;
+}
+
 /** Takes `text`, a boss's own words to you in its DM (message `id`), as its
- *  answer to what was said to it aloud. False when nothing said to it
- *  waits for one. */
-export const bossTold = (key: string, id: string, text: string): boolean => running?.told(key, id, text) ?? false;
+ *  answer to what was said to it aloud: the closing words a turn kept are
+ *  only said when that turn told you nothing before them. False when
+ *  nothing said to it waits for one. */
+export const bossTold = (key: string, id: string, text: string, how: Told): boolean => running?.told(key, id, text, how) ?? false;
 
 /** An answer waited for: `told` takes a boss's own words to you as part of it. */
 interface Wait {
   done: () => void;
-  told: (id: string, text: string) => boolean;
+  told: (id: string, text: string, how: Told) => boolean;
 }
 
 /** Spoken turns: each utterance goes to its agent's DM through the chat
@@ -413,8 +422,8 @@ export class Turns {
 
   /** A boss's own words to you in `key`'s DM, `id`, for the answer waited
    *  for there. */
-  told(key: string, id: string, text: string): boolean {
-    return this.waiting.get(key)?.told(id, text) ?? false;
+  told(key: string, id: string, text: string, how: Told): boolean {
+    return this.waiting.get(key)?.told(id, text, how) ?? false;
   }
 
   /** Waits for the agent to answer, until its turn ends: each part of the
@@ -422,13 +431,16 @@ export class Turns {
    *  one result, all of it at the end. A boss that runs its DM as one
    *  conversation and takes what was said into it answers in its own words
    *  (`told`), until the closing words its own turn ended with come, or it
-   *  has been `BOSS_QUIET_MS` without a turn. */
+   *  has been `BOSS_QUIET_MS` without a turn. A turn's closing words are
+   *  said only when it told you nothing before them: else they say it
+   *  again. */
   private awaitAnswer(key: string, name: string, reply: Reply, cloud: boolean): () => void {
     this.waiting.get(key)?.done();
     const since = Date.now();
     const baseline = asked(useChat.getState().conversations[key]);
     const whole: string[] = [];
     const toldIds = new Set<string>();
+    const turnsTold = new Set<string>();
     let closing: ReturnType<typeof setTimeout> | null = null;
     let closingId: string | undefined;
     let inTurn = false;
@@ -481,11 +493,12 @@ export class Turns {
       else if (before.ownSince !== undefined) ownEnded(after.closedWith);
       else if (over) quiet();
     });
-    const told = (id: string, text: string): boolean => {
+    const told = (id: string, text: string, { closing, turn }: Told): boolean => {
       if (!useChat.getState().conversations[key]?.endsOwn) return false;
       if (toldIds.has(id)) return true;
       toldIds.add(id);
-      hear([{ content: text }]);
+      if (!closing || turn === undefined || !turnsTold.has(turn)) hear([{ content: text }]);
+      if (!closing && turn !== undefined) turnsTold.add(turn);
       if (id === closingId) answered();
       return true;
     };
