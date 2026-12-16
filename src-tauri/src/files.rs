@@ -122,6 +122,10 @@ pub struct Settings {
     /// their voice's own pace; the rest speak at it.
     #[serde(default)]
     pub voice_speeds: std::collections::BTreeMap<String, f32>,
+    /// Which of agents' updates, by agent key, are read aloud: "important"
+    /// or "all"; the rest are read to no one.
+    #[serde(default)]
+    pub spoken_updates: std::collections::BTreeMap<String, String>,
     /// Which voice engine: "cascade" (on-device), "gpt-live" or
     /// "gemini-live". Kept as text so a newer Desk's choice survives.
     #[serde(default = "default_voice_engine")]
@@ -254,6 +258,7 @@ impl Default for Settings {
             multilingual: Vec::new(),
             learning: Default::default(),
             voice_speeds: Default::default(),
+            spoken_updates: Default::default(),
             voice_engine: default_voice_engine(),
             audio: Default::default(),
             audio_at: None,
@@ -923,6 +928,25 @@ mod tests {
             std::fs::read_to_string(paths.settings())
                 .unwrap()
                 .contains(r#""voiceSpeeds": {"#)
+        );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn agents_spoken_updates_round_trip_and_older_files_have_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
+        assert!(load_settings(&paths).unwrap().spoken_updates.is_empty());
+        let chosen = Settings {
+            spoken_updates: [("local/sarah".to_string(), "important".to_string())].into(),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        assert!(
+            std::fs::read_to_string(paths.settings())
+                .unwrap()
+                .contains(r#""spokenUpdates": {"#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

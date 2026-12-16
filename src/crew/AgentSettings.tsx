@@ -36,7 +36,8 @@ import { VoiceSpeed } from "./VoiceSpeed";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEARN_LANGUAGES, type LearnLanguage } from "../voice/api";
-import { setHearsMore, setLearning } from "../voice/useVoice";
+import { setHearsMore, setLearning, setSpokenUpdates } from "../voice/useVoice";
+import { SPEECH_FEATURE, type SpokenUpdates } from "../voice/updates";
 import { atSpeed, NORMAL } from "../voice/speed";
 import { canStartThreads, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
 
@@ -637,6 +638,7 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
       <h2 id="sound-head">How they sound</h2>
       <VoiceCard who={agent.name} spec={atSpeed(own ?? defaultVoice, speed)} isDefault={!own} withModel onChange={() => setChoosing(true)} />
       <VoiceSpeed agent={agent} speed={speed} />
+      <UpdatesAloud agent={agent} />
       <SwitchRow
         label="Understand more than English"
         sub={`Talk to ${agent.name} in Portuguese, Spanish, French or another European language as well as English: each thing you say is heard in the language you said it in. Desk fetches a 490 MB speech model the first time.`}
@@ -701,6 +703,32 @@ function Learning({ agent, learning, onChange }: { agent: Agent; learning: Learn
 }
 
 const OPENAI_KEY = "speech/openai/api_key";
+
+/** Which of `agent`'s updates are read to you while voice is on, where its
+ *  hub writes them to be heard. */
+function UpdatesAloud({ agent }: { agent: Agent }) {
+  const key = agentKey(agent);
+  const offered = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
+  const level = useSettings((s) => s.spokenUpdates[key] ?? null);
+  const voice = useSettings((s) => s.voice);
+  if (!offered) return null;
+  return (
+    <div className="ability-row">
+      <label className="ability-text">
+        <b>Read their updates aloud</b>
+        <span className="ability-sub">
+          {`Important ones are what needs you, what went wrong, what finished, and ${agent.name} stopping. They're said in words, never code or links.`}
+          {!voice && " Turn on Talk to agents by name in Settings → Voice to hear them."}
+        </span>
+        <select className="ability-select" value={level ?? ""} onChange={(e) => setSpokenUpdates(key, (e.target.value || null) as SpokenUpdates | null)}>
+          <option value="">Off</option>
+          <option value="important">Important ones</option>
+          <option value="all">Every update</option>
+        </select>
+      </label>
+    </div>
+  );
+}
 
 /** How they reply in their DM: always in a thread, on a hub that can start
  *  one on a new message; nothing where it can't. */
