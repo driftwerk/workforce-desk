@@ -348,6 +348,20 @@ pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<Settings> {
     Ok(settings)
 }
 
+/// `settings` with the talking head's faces as the file has them: what a
+/// window other than the main one saves, which never chooses them and may
+/// not have heard of a choice made since it read the file.
+pub fn with_faces_on_file(paths: &Paths, settings: Settings) -> Settings {
+    match load_settings(paths) {
+        Ok(held) => Settings {
+            talking_head_model: held.talking_head_model,
+            talking_head_models: held.talking_head_models,
+            ..settings
+        },
+        Err(_) => settings,
+    }
+}
+
 /// Sets which builds Desk updates to (`stable` or `nightly`), and nothing
 /// else in the file.
 pub fn save_update_channel(paths: &Paths, channel: &str) -> Result<()> {
@@ -869,6 +883,29 @@ mod tests {
                 .contains(r#""talkingHead": true"#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn a_window_that_never_chooses_faces_keeps_those_on_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let chosen = Settings {
+            talking_head_model: Some("Atlas.vrm".into()),
+            talking_head_models: std::collections::BTreeMap::from([(
+                "hub/kai".into(),
+                "Kai.vrm".into(),
+            )]),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        let stale = Settings {
+            emoticons: false,
+            ..Settings::default()
+        };
+        let kept = with_faces_on_file(&paths, stale);
+        assert!(!kept.emoticons);
+        assert_eq!(kept.talking_head_model, chosen.talking_head_model);
+        assert_eq!(kept.talking_head_models, chosen.talking_head_models);
     }
 
     #[test]

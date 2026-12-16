@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef } from "react";
+import { useChat } from "../chat/store";
+import { agentKey } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { invoke, subscribe } from "../platform";
 import { useSettings } from "../settings/store";
 import { resolveTheme, useThemeStore } from "../theme/store";
 import { useMic } from "../voice/mic";
+import { resolveAgent } from "../voice/route";
 import { useVoiceStore } from "../voice/store";
 import { inConversation } from "./senses";
 import { choiceId, faceShown, knownOf, retryFaces, useFaceStore } from "./store";
@@ -25,9 +28,15 @@ export const showFaceWindow = latest((on) =>
 const useFaceState = (): FaceState => {
   const speakingFor = useVoiceStore((s) => s.speakingFor);
   const talkingWith = useVoiceStore((s) => s.talkingWith);
+  const named = useVoiceStore((s) => (s.status.state === "live" || s.status.state === "heard-name" ? s.status.agent : null));
+  const roster = useChat((s) => s.roster);
+  const called = useMemo(() => {
+    const agent = named && resolveAgent(named, roster, null, null);
+    return agent ? agentKey(agent) : null;
+  }, [named, roster]);
   const talk = useMic((s) => s.talk);
   const hold = useMic((s) => s.hold);
-  const agent = facing({ speakingFor, talkingWith }, { talk, hold });
+  const agent = facing({ speakingFor, called, talkingWith }, { talk, hold });
   const own = useSettings((s) => s.talkingHeadModels);
   const usual = useSettings((s) => s.talkingHeadModel);
   const faces = useFaceStore((s) => s.faces);

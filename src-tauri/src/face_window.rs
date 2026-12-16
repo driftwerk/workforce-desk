@@ -1,9 +1,9 @@
 //! The talking head's own window (`face`): frameless, always on top, on
 //! every Space, and never taking focus from Desk's other windows; its page
 //! moves and sizes it (`src/face/FaceWindow.tsx`), and it goes with the main
-//! window. Its frame is kept per monitor arrangement
-//! under `window.face.<arrangement>` by the same `frame::Tracker` the main
-//! window uses, and is never put out of reach.
+//! window. Its frame is kept per monitor arrangement under
+//! `window.face.<arrangement>` by the same `frame::Tracker` the main window
+//! uses, and is never put out of reach.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

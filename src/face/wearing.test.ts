@@ -2,16 +2,17 @@ import { describe, expect, it } from "vitest";
 import { USUAL } from "./store";
 import { faceFor, facing } from "./wearing";
 
-const quiet = { speakingFor: null, talkingWith: null };
+const quiet = { speakingFor: null, called: null, talkingWith: null };
 const free = { talk: null, hold: null };
 
 describe("who the person is talking with", () => {
-  it("is whoever is speaking, else holds the microphone, else was last spoken to", () => {
+  it("is whoever is speaking, else holds the microphone, else was just called, else was last spoken to", () => {
     expect(facing(quiet, free)).toBeNull();
     expect(facing({ ...quiet, talkingWith: "hub/kai" }, free)).toBe("hub/kai");
+    expect(facing({ ...quiet, called: "hub/ada", talkingWith: "hub/kai" }, free)).toBe("hub/ada");
     expect(facing({ ...quiet, talkingWith: "hub/kai" }, { talk: "hub/ada", hold: null })).toBe("hub/ada");
     expect(facing({ ...quiet, talkingWith: "hub/kai" }, { talk: "hub/ada", hold: "hub/max" })).toBe("hub/max");
-    expect(facing({ speakingFor: "hub/sam", talkingWith: "hub/kai" }, { talk: "hub/ada", hold: "hub/max" })).toBe("hub/sam");
+    expect(facing({ speakingFor: "hub/sam", called: null, talkingWith: "hub/kai" }, { talk: "hub/ada", hold: "hub/max" })).toBe("hub/sam");
   });
 });
 

@@ -227,10 +227,17 @@ async fn settings_load(app: State<'_, App>) -> CommandResult<files::Settings> {
 async fn settings_save(
     app: State<'_, App>,
     app_handle: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     settings: files::Settings,
 ) -> CommandResult<()> {
     let paths = app.paths.clone();
+    let from_main = window.label() == "main";
     written(move || {
+        let settings = if from_main {
+            settings
+        } else {
+            files::with_faces_on_file(&paths, settings)
+        };
         let written = files::save_settings(&paths, &settings).map_err(text)?;
         app_handle.state::<voice::Voice>().follow_face(&written);
         // Running audio follows at once (what was written: an older window's
@@ -854,6 +861,10 @@ async fn face_window_open(
                 .lock()
                 .expect("frames")
                 .insert(face_window::LABEL.into(), tracker);
+            // The main window went while this one was made: it goes too.
+            if app.get_webview_window("main").is_none() {
+                close_face(&app);
+            }
         }
         Ok(())
     })

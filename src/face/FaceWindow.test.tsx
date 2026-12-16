@@ -96,6 +96,8 @@ it("shows nothing until told, says it's listening, shows itself once in the them
   tell(null);
   expect(container.querySelector(".face-window .talking-head .face-mouth")).not.toBeNull();
   expect(deskReady).toHaveBeenCalledWith(theme.colors.raised);
+  act(() => face.state!({ wearing: null, around: { ...around, thinking: true }, theme: structuredClone(theme) }));
+  expect(windowBackground).not.toHaveBeenCalled();
   const light = resolveTheme("system", [], false);
   act(() => face.state!({ wearing: null, around, theme: light }));
   expect(deskReady).toHaveBeenCalledTimes(1);
@@ -180,8 +182,10 @@ it("is dragged from anywhere on it, and sized by pulling its corner", () => {
   nextFrames(1);
   expect(sizeFaceWindow).toHaveBeenCalledTimes(1);
   expect(sizeFaceWindow).toHaveBeenLastCalledWith({ width: 1184, height: 1012 });
+  fireEvent.pointerMove(corner, { screenX: 1700, screenY: 1400 });
   fireEvent.pointerUp(corner);
+  expect(sizeFaceWindow).toHaveBeenLastCalledWith({ width: 1284, height: 1112 });
   fireEvent.pointerMove(corner, { screenX: 0, screenY: 0 });
   nextFrames(1);
-  expect(sizeFaceWindow).toHaveBeenCalledTimes(1);
+  expect(sizeFaceWindow).toHaveBeenCalledTimes(2);
 });

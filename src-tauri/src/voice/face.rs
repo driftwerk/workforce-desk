@@ -50,6 +50,7 @@ impl Kept {
     /// then, so none older can take away a model just chosen.
     pub(super) fn sweep(&self, usual: Option<&str>, agents: &BTreeMap<String, String>) {
         self.swept.call_once(|| {
+            forget(&self.usual.with_extension("part"));
             if usual.is_none() {
                 forget(&self.usual);
             }

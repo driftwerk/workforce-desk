@@ -1,5 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useChat } from "../chat/store";
 import { useSettings } from "../settings/store";
 import { QUIET, useMic } from "../voice/mic";
 import { useVoiceStore } from "../voice/store";
@@ -34,6 +35,7 @@ beforeEach(() => {
   useSettings.setState({ loaded: true, talkingHead: true, talkingHeadModel: "Usual.vrm", talkingHeadModels: { "local/kai": "Kai.vrm" } });
   useVoiceStore.setState({ status: { state: "live", agent: "Kai" }, thinking: false, mood: "neutral", speakingFor: null, talkingWith: null });
   useMic.setState(QUIET);
+  useChat.setState({ roster: [] });
   useFaceStore.setState({ faces: {} });
 });
 
@@ -66,6 +68,16 @@ it("wears the face of whoever the person is talking with, switching as they do",
   expect(worn()).toBe(USUAL);
   act(() => useSettings.setState({ talkingHeadModel: null }));
   expect(told().wearing).toBeNull();
+});
+
+it("wears the face of the agent a cloud session was opened for, or that was just called by name", () => {
+  useChat.setState({ roster: [{ hubId: "local", id: "kai", name: "Kai", model: null, provider: null, isDefault: false }] });
+  render(<TalkingHead />);
+  expect(worn()).toBe("local/kai");
+  act(() => useVoiceStore.setState({ status: { state: "listening", conversation: null } }));
+  expect(worn()).toBe(USUAL);
+  act(() => useVoiceStore.setState({ status: { state: "heard-name", agent: "kai" } }));
+  expect(worn()).toBe("local/kai");
 });
 
 it("wears a model chosen again as a new one", () => {

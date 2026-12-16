@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { deskReady, subscribe, windowBackground } from "../platform";
 import { applyTheme } from "../theme/store";
+import type { Theme } from "../theme/tokens";
 import { faceModel, onFace } from "./api";
 import type { Shown } from "./model";
 import { ModelFace } from "./ModelFace";
@@ -42,17 +43,18 @@ function Corner() {
     e.currentTarget.setPointerCapture(e.pointerId);
     from.current = { x: e.screenX, y: e.screenY, width: window.innerWidth, height: window.innerHeight };
   };
+  const send = () => {
+    if (from.current && to.current) void sizeFaceWindow(resized(from.current, to.current)).catch(() => undefined);
+    to.current = null;
+  };
   const pull = (e: PointerEvent<HTMLDivElement>) => {
     if (!from.current) return;
     const waiting = to.current !== null;
     to.current = { x: e.screenX, y: e.screenY };
-    if (waiting) return;
-    requestAnimationFrame(() => {
-      if (from.current && to.current) void sizeFaceWindow(resized(from.current, to.current)).catch(() => undefined);
-      to.current = null;
-    });
+    if (!waiting) requestAnimationFrame(send);
   };
   const stop = () => {
+    send();
     from.current = null;
   };
   return <div className="face-corner" aria-hidden="true" onPointerDown={start} onPointerMove={pull} onPointerUp={stop} onPointerCancel={stop} />;
@@ -79,13 +81,16 @@ function Face({ state }: { state: FaceState }) {
  *  pulling its corner. Shown once it has first been told. */
 export function FaceWindow() {
   const [state, setState] = useState<FaceState | null>(null);
+  const [theme, setTheme] = useState<Theme | null>(null);
   useEffect(() => {
-    const listening = onFaceState(setState);
+    const listening = onFaceState((next) => {
+      setState(next);
+      setTheme((was) => (was && JSON.stringify(was) === JSON.stringify(next.theme) ? was : next.theme));
+    });
     void listening.then(() => faceReady()).catch(() => undefined);
     return subscribe(listening);
   }, []);
 
-  const theme = state?.theme;
   const shown = useRef(false);
   useEffect(() => {
     if (!theme) return;
