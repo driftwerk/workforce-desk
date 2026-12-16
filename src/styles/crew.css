@@ -2184,3 +2184,45 @@ button.card-icon:hover:not(:disabled) {
 .pc-adopted {
   color: var(--faint);
 }
+/* ── Spoken updates: a test update, beside what the agent says ─────────── */
+.spoken-test {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.spoken-test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.spoken-test-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.spoken-test-raw,
+.spoken-test-said {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.spoken-test-raw {
+  background: var(--sunken);
+}
+.spoken-test-raw .mono {
+  white-space: pre-line;
+}
+.spoken-test-said {
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+}
+.spoken-test-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}

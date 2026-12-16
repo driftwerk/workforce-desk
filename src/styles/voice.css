@@ -587,6 +587,16 @@
   width: 14px;
   height: 14px;
 }
+/* On the agent's sidebar row: it says its updates out loud. */
+.gi-speaks {
+  display: inline-grid;
+  place-items: center;
+  color: var(--faint);
+}
+.gi-speaks svg {
+  width: 14px;
+  height: 14px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .talk-live .talk-dot-mark,

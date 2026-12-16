@@ -5,7 +5,7 @@ import { openUrl as openExternal } from "@tauri-apps/plugin-opener";
 import type { Attachment, HubAccount } from "./chat/types";
 import type { LearnLanguage } from "./voice/api";
 import type { AgentAlarm } from "./alarms/alarm";
-import type { SpokenUpdates } from "./voice/updates";
+import type { Spoken } from "./voice/updates";
 import type { BrainChoice } from "./crew/brain";
 import type { DeskGroup, Ungrouped } from "./groups/model";
 import type { HubConnection } from "./hub/client";
@@ -126,7 +126,7 @@ export interface Settings {
   voiceSpeeds?: Record<string, number>;
   /** Which of agents' updates, by agent key, are read aloud; the rest
    *  have none read. Older files have none. */
-  spokenUpdates?: Record<string, SpokenUpdates>;
+  spokenUpdates?: Record<string, Spoken>;
   /** "cascade" (on-device), "gpt-live" or "gemini-live". */
   voiceEngine: string;
   /** The microphone and speaker; older files have none (the system's). */

@@ -7,6 +7,7 @@ import { stopSpeaking } from "./api";
 import { toggleMute, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { endConversation, endHold, setReply, startHold, talkOrEnd } from "./useVoice";
+import { LEVELS, levelOf } from "./updates";
 import { dmVoiceView } from "./view";
 import "../styles/voice.css";
 
@@ -234,6 +235,23 @@ export function DmVoiceBar({ agent, name }: { agent: string; name: string }) {
         </>
       )}
     </div>
+  );
+}
+
+/** On the agent's (by key) sidebar row: it says its updates out loud, and
+ *  how much of them. */
+export function SpeaksBadge({ agent, className = "gi-speaks" }: { agent: string; className?: string }) {
+  const said = useSettings((s) => s.spokenUpdates[agent]?.said ?? null);
+  if (!said) return null;
+  const level = LEVELS.find((l) => l.level === levelOf(said))?.title ?? "Chosen kinds";
+  const says = `Says updates out loud: ${level}`;
+  return (
+    <span className={className} role="img" aria-label={says} title={says}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4 9v6h4l5 4V5L8 9z" />
+        <path d="M16.5 8.5a5 5 0 0 1 0 7" />
+      </svg>
+    </span>
   );
 }
 
