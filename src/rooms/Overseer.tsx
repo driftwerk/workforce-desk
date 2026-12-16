@@ -14,6 +14,7 @@ import type {
   SessionState,
   UpdateSession,
   NeedsYou,
+  Roundup,
   WaitingItem,
   WorkRef,
 } from "../hub/types";
@@ -24,7 +25,7 @@ import { Brief } from "./Brief";
 import { RoundupBody, SaidList } from "./Said";
 import { ClosedLines } from "./Closed";
 import { DirectivesCard, DirectivesOpenLine } from "../crew/Directives";
-import { useSettledBy } from "./settled";
+import { useSettled, useSettledBy } from "./settled";
 import { UNDO_LABEL, useUndo } from "./undo";
 import { Answers, settledHere } from "./Answers";
 
@@ -66,10 +67,21 @@ export const overseerPost = (extras: DeskExtras | undefined, delivery: DeliveryK
  *  extras; `content` stands in for anything they don't say. `message` is
  *  the post it is, where it has one (a directives card needs to know which
  *  is newest). */
-export function OverseerBody({ extras, content, message }: { extras: DeskExtras; content: string; message?: { id: string; at: string } }) {
+export function OverseerBody({
+  extras,
+  content,
+  message,
+  boss,
+}: {
+  extras: DeskExtras;
+  content: string;
+  message?: { id: string; at: string };
+  /** The boss's name, as its roundup says it. */
+  boss?: string;
+}) {
   if (extras.away) return <CatchUp away={extras.away} update={extras.update ?? {}} />;
   if (extras.directives) return <DirectivesCard boss={extras.directives.bossScope} message={message} />;
-  if (extras.update) return <Update update={extras.update} open={extras.directivesOpen} at={message?.at} />;
+  if (extras.update) return <Update update={extras.update} open={extras.directivesOpen} at={message?.at} boss={boss} />;
   if (extras.item?.forYou) return <ForYouPost item={extras.item} content={content} />;
   if (extras.item) return <NeedsYouPost item={extras.item} content={content} />;
   if (extras.decisions?.length)
@@ -402,18 +414,45 @@ function More({ n }: { n?: number }) {
   return <p className="faint small">{n === 1 ? "1 more" : `${n} more`}: ask “what else?”</p>;
 }
 
-function Update({ update, open, at }: { update: MentionedUpdate; open?: DirectivesOpen; at?: string }) {
-  // A roundup (shape C), or each piece of work said as a teammate says it
-  // (shape A), from a newer hub.
-  if (update.roundup)
-    return (
-      <div className="msg-text overseer is-said">
-        <RoundupBody roundup={update.roundup} headline={update.headline} at={at} />
+/** The items that wait on you in `update`, laid out or listed, by id. */
+const waitingIn = (update: MentionedUpdate): string[] => [
+  ...new Set([...(update.waiting ?? []).map((w) => w.itemId), ...(update.needsYou ?? []).map((n) => n.itemId)]),
+];
+
+/** How many of what waits on you in `update` are still open: as it said, or
+ *  as heard since. */
+function useStillWaiting(update: MentionedUpdate): number {
+  const ids = waitingIn(update);
+  const said = new Map((update.needsYou ?? []).map((n) => [n.itemId, n.settledBy]));
+  return useSettled((s) => ids.filter((id) => !(s.by[id] ?? said.get(id))).length);
+}
+
+/** A roundup, as its card: what waits on you laid out in it with its
+ *  answers. */
+function RoundupUpdate({ update, roundup, open, at, boss }: { update: MentionedUpdate; roundup: Roundup; open?: DirectivesOpen; at?: string; boss?: string }) {
+  const waiting = useStillWaiting(update);
+  return (
+    <div className="msg-text overseer is-said">
+      <RoundupBody
+        roundup={roundup}
+        headline={update.headline}
+        at={at}
+        boss={boss}
+        needs={waitingIn(update).length > 0 && <WaitingAll update={update} />}
+        waiting={waiting}
+      >
         <ClosedLines lines={update.closed} />
         {update.footer && <p className="faint small">{update.footer}</p>}
         {open && <DirectivesOpenLine open={open} />}
-      </div>
-    );
+      </RoundupBody>
+    </div>
+  );
+}
+
+function Update({ update, open, at, boss }: { update: MentionedUpdate; open?: DirectivesOpen; at?: string; boss?: string }) {
+  // A roundup (shape C), or each piece of work said as a teammate says it
+  // (shape A), from a newer hub.
+  if (update.roundup) return <RoundupUpdate update={update} roundup={update.roundup} open={open} at={at} boss={boss} />;
   if (update.said?.length)
     return (
       <div className="msg-text overseer is-said">

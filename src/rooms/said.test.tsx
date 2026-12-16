@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../chat/types";
@@ -7,7 +7,8 @@ import { useDesk } from "../hub/store";
 import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
 import { Message } from "./Message";
-import { shownOf } from "./Said";
+import { settleHere, useSettled } from "./settled";
+import { shownOf, tallyOf } from "./Said";
 
 vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,
@@ -207,18 +208,21 @@ describe("a roundup (shape C)", () => {
   it("leads with what matters most, then each section with its lines", () => {
     show(post(C));
     expect(screen.getByText("Two Mantis fixes are finished and merged; Cufflink is still paused.")).toBeTruthy();
-    for (const title of ["Up to you", "Decided without you", "Finished"]) expect(screen.getByRole("region", { name: title })).toBeTruthy();
+    for (const title of ["Needs you", "What happened", "Decided without you", "Finished"]) expect(screen.getByRole("region", { name: title })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Worth knowing" })).toBeNull();
     const finished = screen.getByRole("region", { name: "Finished" });
-    expect(within(finished).getByText("(MAN-636)")).toBeTruthy();
-    fireEvent.click(within(finished).getByRole("button", { name: "MAN-636 ›" }));
+    expect(within(finished).getAllByText("MAN-636")).toHaveLength(1);
+    expect(within(finished).getByText(/A bad key file can no longer print the secret key into the logs\. Its test change/)).toBeTruthy();
+    fireEvent.click(within(finished).getByRole("button", { name: "Open the session (MAN-636, closed)" }));
     expect(opened).toHaveBeenCalledWith("s2");
     expect(screen.getByText(/15 routine ones/)).toBeTruthy();
   });
 
-  it("gives each decision its because, its words on asking, and its Undo", () => {
+  it("gives each decision its because, its words on asking, and its Undo, once unfolded", () => {
     show(post(C));
     const decided = screen.getByRole("region", { name: "Decided without you" });
+    expect(within(decided).queryByRole("button", { name: /^Undo: / })).toBeNull();
+    fireEvent.click(within(decided).getByRole("button", { name: /^1 thing Desk decided for you · I told the Cufflink session/ }));
     expect(within(decided).getByText(/standing disk clean-up preference/)).toBeTruthy();
     expect(within(decided).queryByText(/delete target/)).toBeNull();
     fireEvent.click(within(decided).getByRole("button", { name: "Why?" }));
@@ -290,7 +294,7 @@ describe("a roundup (shape C)", () => {
     show(post(going));
     const still = screen.getByRole("region", { name: "Still going" });
     expect(within(still).getByText(/Nothing changed since 08:00/)).toBeTruthy();
-    expect(within(still).getByText("(MAN-650)")).toBeTruthy();
+    expect(within(still).getByText("MAN-650")).toBeTruthy();
     expect(within(still).queryByRole("button", { name: "Show all ›" })).toBeNull();
   });
 
@@ -332,6 +336,7 @@ describe("a roundup (shape C)", () => {
   it("says what it decided as one entry a session, the notable ones always shown", () => {
     show(post(grouped));
     const decided = screen.getByRole("region", { name: "Decided without you" });
+    fireEvent.click(within(decided).getByRole("button", { name: /^15 things Desk decided for you/ }));
     expect(within(decided).getByText(billing.headline)).toBeTruthy();
     expect(within(decided).getByText(lockdown.headline)).toBeTruthy();
     // Three newest messages and the notable one; ten more behind Show.
@@ -370,8 +375,215 @@ describe("a roundup (shape C)", () => {
     };
     show(post(every));
     const decided = screen.getByRole("region", { name: "Decided without you" });
+    fireEvent.click(within(decided).getByRole("button", { name: /^16 things Desk decided for you/ }));
     expect(within(decided).getByText(run.headline)).toBeTruthy();
     expect(within(decided).queryByRole("button", { name: "Why?" })).toBeNull();
     expect(within(decided).getByRole("button", { name: "Show all ›" })).toBeTruthy();
+  });
+});
+
+describe("the roundup's card", () => {
+  afterEach(() => useSettled.setState({ by: {} }));
+
+  const clockOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const at = "2026-12-16T14:00:00Z";
+  const card: DeskExtras = {
+    update: {
+      headline: "Billing export is merged. Staging only needs your yes.",
+      roundup: {
+        since: "2026-12-16T12:00:00Z",
+        next: "2026-12-16T16:00:00Z",
+        sections: [
+          {
+            key: "upToYou",
+            title: "Up to you",
+            lines: [{ kind: "needs_you", headline: "Deploy the billing export to staging?", session: { sessionId: "s1", name: "Billing export" } }],
+          },
+          {
+            key: "finished",
+            title: "Finished",
+            lines: [
+              { kind: "finished", headline: "Merged CSV and Parquet exports.", ids: ["PR #418"], session: { sessionId: "s1", name: "Billing export" }, at: "2026-12-16T13:12:00Z" },
+              { kind: "finished", headline: "Fixed the race on the session cookie.", session: { sessionId: "s2", name: "Flaky login test" } },
+            ],
+          },
+          { key: "worthKnowing", title: "Worth knowing", lines: [{ kind: "problem", headline: "Lint fails on the new docs.", session: { sessionId: "s3", name: "Docs sweep" } }] },
+          {
+            key: "stillGoing",
+            title: "Still going",
+            lines: [
+              { kind: "progress", headline: "7 of 10 shards done.", session: { sessionId: "s4", name: "Search reindex" } },
+              { kind: "progress", headline: "Templates written.", session: { sessionId: "s5", name: "Onboarding emails" } },
+              { kind: "progress", headline: "Search index finished a turn: rebuilt the shard map", session: { sessionId: "s6", name: "Search index" } },
+            ],
+          },
+        ],
+      },
+      needsYou: [
+        {
+          itemId: "n1",
+          question: "Deploy the billing export to staging?",
+          items: [],
+          recommendation: null,
+          options: [
+            { label: "Deploy", recommended: true },
+            { label: "Not yet", recommended: false },
+          ],
+          notBlocking: null,
+          age: "25 min",
+          sessionId: "s1",
+        },
+      ],
+    },
+  };
+  const showCard = (extras: DeskExtras = card) =>
+    render(<Message message={{ ...post(extras), at }} author="Sarah" onSubmitForm={() => true} />);
+
+  it("says when it covers, when the next comes, its headline and its counts", () => {
+    showCard();
+    const roundup = screen.getByRole("article", { name: `Roundup, ${clockOf(at)}` });
+    expect(within(roundup).getByText(`${clockOf("2026-12-16T12:00:00Z")} – ${clockOf(at)}`)).toBeTruthy();
+    expect(within(roundup).getByText(`next ${clockOf("2026-12-16T16:00:00Z")}`)).toBeTruthy();
+    expect(within(roundup).getByText("Billing export is merged. Staging only needs your yes.")).toBeTruthy();
+    const counts = within(screen.getByRole("list", { name: "In this roundup" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(counts).toEqual(["1 needs you", "2 finished", "1 worth knowing", "3 working"]);
+  });
+
+  it("lays out what needs you with its answers, once, and stops counting it once settled", () => {
+    const { container } = showCard();
+    expect(container.querySelectorAll(".rnd-needs .needs")).toHaveLength(1);
+    expect(screen.getAllByText("Deploy the billing export to staging?")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Deploy/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Not yet/ })).toBeTruthy();
+    act(() => settleHere("n1", "you"));
+    expect(screen.queryByText("1 needs you")).toBeNull();
+    expect(screen.getByText(/settled by you/)).toBeTruthy();
+  });
+
+  it("says what waits on the Floor in its own words when needs-you is off", () => {
+    const off: DeskExtras = {
+      update: {
+        headline: "Quiet hour.",
+        roundup: {
+          since: "2026-12-16T12:00:00Z",
+          sections: [{ key: "upToYou", title: "Up to you", lines: [{ kind: "needs_you", headline: "2 things wait on you · on the Floor" }] }],
+        },
+      },
+    };
+    showCard(off);
+    const needs = screen.getByRole("region", { name: "Needs you" });
+    expect(within(needs).getByText("2 things wait on you · on the Floor")).toBeTruthy();
+    expect(within(needs).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("list", { name: "In this roundup" })).toBeNull();
+  });
+
+  it("says what happened a line a session, by its name, with its time, ids and link", () => {
+    showCard();
+    const finished = screen.getByRole("region", { name: "Finished" });
+    const [billing] = within(finished).getAllByRole("listitem");
+    expect(within(billing!).getByText("Billing export")).toBeTruthy();
+    expect(within(billing!).getByText(clockOf("2026-12-16T13:12:00Z"))).toBeTruthy();
+    expect(within(billing!).getByText("Merged CSV and Parquet exports.")).toBeTruthy();
+    expect(within(billing!).getByText("PR #418")).toBeTruthy();
+    fireEvent.click(within(billing!).getByRole("button", { name: "Open the session (Billing export)" }));
+    expect(opened).toHaveBeenCalledWith("s1");
+    const still = screen.getByRole("region", { name: "Still going" });
+    expect(within(still).getByText("Search index")).toBeTruthy();
+    expect(within(still).getByText("Finished a turn: rebuilt the shard map")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Worth knowing" })).toBeTruthy();
+    const order = within(screen.getByRole("region", { name: "What happened" }))
+      .getAllByRole("region")
+      .map((r) => r.getAttribute("aria-label"));
+    expect(order).toEqual(["Finished", "Worth knowing", "Still going"]);
+  });
+
+  it("reads a roundup with only its sections, as a group's boss on another hub sends it", () => {
+    const plain: DeskExtras = {
+      update: {
+        headline: "1 finished.",
+        roundup: { since: "2026-12-16T12:00:00Z", sections: [{ key: "finished", title: "Finished", lines: [{ kind: "finished", headline: "Docs sweep finished a turn: lint is green" }] }] },
+      },
+    };
+    showCard(plain);
+    expect(screen.getByText("Docs sweep finished a turn: lint is green")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Decided without you" })).toBeNull();
+    expect(screen.queryByText(/^next /)).toBeNull();
+  });
+
+  it("says each line a session has in a section, its own and the hub's verbatim", () => {
+    const twice: DeskExtras = {
+      update: {
+        headline: "Billing export is merged.",
+        roundup: {
+          since: "2026-12-16T12:00:00Z",
+          sections: [
+            {
+              key: "finished",
+              title: "Finished",
+              lines: [
+                { kind: "finished", headline: "Merged CSV and Parquet exports.", session: { sessionId: "s1", name: "Billing export" } },
+                { kind: "finished", headline: "Moved the ticket to Done.", session: { sessionId: "s1", name: "Billing export" } },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    showCard(twice);
+    const finished = screen.getByRole("region", { name: "Finished" });
+    expect(within(finished).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(finished).getByText("Moved the ticket to Done.")).toBeTruthy();
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("folds what it decided to one line in the boss's name, its headlines run together", () => {
+    const decided: DeskExtras = {
+      update: {
+        roundup: {
+          since: "2026-12-16T12:00:00Z",
+          sections: [
+            {
+              key: "decided",
+              title: "Decided without you",
+              lines: [
+                { headline: "Retried a timed-out build.", did: [{ id: "a", kind: "done", action: "Retried it", why: null, detail: null }] },
+                { headline: "Picked Parquet over Avro.", did: [{ id: "b", kind: "done", action: "Picked it", why: null, detail: null }] },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    showCard(decided);
+    const fold = screen.getByRole("button", { name: "2 things Sarah decided for you · Retried a timed-out build; Picked Parquet over Avro" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Picked Parquet over Avro.")).toBeTruthy();
+  });
+
+  it("counts each decision a line stands for", () => {
+    const did = (id: string, folded?: number) => ({ id, kind: "done" as const, action: "Allowed it", why: null, detail: null, ...(folded ? { folded } : {}) });
+    const roundup = {
+      since: "2026-12-16T12:00:00Z",
+      sections: [
+        {
+          key: "decided" as const,
+          title: "Decided without you",
+          lines: [
+            { headline: "Retried a timed-out build", did: [did("a")] },
+            { headline: "Billing · 3 decisions", decisions: 3, did: [did("b"), did("c"), did("d")] },
+            { kind: "routine" as const, headline: "Allowed web 6 times", did: [did("e", 4), did("f", 2)] },
+          ],
+        },
+      ],
+    };
+    expect(tallyOf(roundup, 0)).toEqual([{ key: "decided", n: 10, said: "decided for you" }]);
+    expect(tallyOf(roundup, 2).map((t) => t.n)).toEqual([2, 10]);
   });
 });
