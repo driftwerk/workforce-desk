@@ -199,9 +199,8 @@ pub struct Settings {
     pub agent_alarms: std::collections::BTreeMap<String, AgentAlarm>,
 }
 
-/// How one agent's alarms ring: each setting left out is Desk's own. The
-/// position, sound and tone are kept as text so a newer Desk's choice
-/// survives; the UI checks them.
+/// How one agent's alarms ring: each setting left out is Desk's own. Its
+/// choices are kept as text so a newer Desk's survive; the UI checks them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAlarm {
@@ -211,12 +210,27 @@ pub struct AgentAlarm {
     /// Where on the screen it shows (`top_right`, `center`, …).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<String>,
+    /// `compact`, `regular` or `large`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    /// Which screen: `active`, `desk` or `every`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// Whether it shows over an app in full screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_full_screen: Option<bool>,
     /// `tone`, `voice`, `tone_then_voice` or `silent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<String>,
-    /// Which tone (`chime`, `bell`, …).
+    /// Which tone (`bell`, `chime`, …).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<String>,
+    /// Whether it starts soft and gets louder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub louder: Option<bool>,
+    /// What the voice says: `title_and_note`, `title` or `words`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
     /// How long it goes on sounding; 0 rings once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat_minutes: Option<u32>,
@@ -972,7 +986,10 @@ mod tests {
                 "hub/ada".to_string(),
                 AgentAlarm {
                     position: Some("bottom_left".into()),
+                    size: Some("large".into()),
+                    over_full_screen: Some(true),
                     sound: Some("tone_then_voice".into()),
+                    says: Some("title_and_note".into()),
                     snoozes: Some(0),
                     ..AgentAlarm::default()
                 },
@@ -985,7 +1002,14 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(paths.settings()).unwrap()).unwrap();
         assert_eq!(
             saved["agentAlarms"],
-            serde_json::json!({"hub/ada": {"position": "bottom_left", "sound": "tone_then_voice", "snoozes": 0}})
+            serde_json::json!({"hub/ada": {
+                "position": "bottom_left",
+                "size": "large",
+                "overFullScreen": true,
+                "sound": "tone_then_voice",
+                "says": "title_and_note",
+                "snoozes": 0
+            }})
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

@@ -899,36 +899,35 @@ async fn face_window_close(
     .await
 }
 
-/// Shows the alarm's own window at `position` (as `alarm_window::Position`
-/// names it), `height` tall, or moves and sizes it where it's open.
+/// The screens an alarm may show on, and which the main window and the
+/// pointer are on.
 #[tauri::command]
-async fn alarm_window_show(
-    app: tauri::AppHandle,
-    turn: State<'_, WindowTurn>,
-    position: String,
-    height: f64,
-) -> CommandResult<()> {
-    let _turn = turn.0.lock().await;
-    blocking(move || {
-        alarm_window::show(&app, alarm_window::Position::named(&position), height).map_err(text)?;
-        // The main window went while this one was made: it goes too.
-        if app.get_webview_window("main").is_none() {
-            alarm_window::close(&app);
-        }
-        Ok(())
-    })
-    .await
+async fn alarm_screens(app: tauri::AppHandle) -> CommandResult<alarm_window::Screens> {
+    blocking(move || Ok(alarm_window::screens(&app))).await
 }
 
-/// Closes the alarm's own window, if it's open, and waits until it's gone.
+/// Shows each alarm window `shown` says, as it says, and closes the rest:
+/// none closes them all.
 #[tauri::command]
-async fn alarm_window_close(
+async fn alarm_windows_show(
     app: tauri::AppHandle,
     turn: State<'_, WindowTurn>,
+    shown: Vec<alarm_window::Shown>,
 ) -> CommandResult<()> {
     let _turn = turn.0.lock().await;
     blocking(move || {
-        alarm_window::close(&app);
+        let labels: Vec<String> = shown.iter().map(|s| s.label.clone()).collect();
+        if labels.iter().any(|l| !alarm_window::is_alarm(l)) {
+            return Err("Only an alarm's own window shows here.".into());
+        }
+        alarm_window::close_others(&app, &labels);
+        for s in &shown {
+            alarm_window::show(&app, s).map_err(text)?;
+        }
+        // The main window went while these were made: they go too.
+        if app.get_webview_window("main").is_none() {
+            alarm_window::close_others(&app, &[]);
+        }
         Ok(())
     })
     .await
@@ -1604,7 +1603,7 @@ pub fn run() {
                 && window.label() == "main"
             {
                 close_face(window.app_handle());
-                alarm_window::close(window.app_handle());
+                alarm_window::close_others(window.app_handle(), &[]);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1727,8 +1726,8 @@ pub fn run() {
             grid_window_close,
             face_window_open,
             face_window_close,
-            alarm_window_show,
-            alarm_window_close,
+            alarm_screens,
+            alarm_windows_show,
             grid_windows_open,
             main_window_focus,
             grid_window_mode,
@@ -2011,7 +2010,7 @@ mod tests {
         }
         // The alarm's own window shows itself and tells the main window what
         // was pressed, and can do nothing else of Desk's.
-        let own = ask(alarm_window::LABEL, "desk_ready");
+        let own = ask("alarm-top_right-0", "desk_ready");
         assert!(
             !own.contains("not allowed"),
             "desk_ready in the alarm: {own}"
@@ -2021,10 +2020,10 @@ mod tests {
             "settings_save",
             "voice_alarm",
             "voice_alarm_stop",
-            "alarm_window_show",
-            "alarm_window_close",
+            "alarm_screens",
+            "alarm_windows_show",
         ] {
-            let refused = ask(alarm_window::LABEL, cmd);
+            let refused = ask("alarm-top_right-0", cmd);
             assert!(
                 refused.contains("not allowed"),
                 "{cmd} in the alarm: {refused}"

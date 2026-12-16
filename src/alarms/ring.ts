@@ -3,7 +3,7 @@ import { agentKey } from "../chat/types";
 import { invoke, type VoiceSpec } from "../platform";
 import { useSettings } from "../settings/store";
 import { voiceFor } from "../voice/route";
-import { soundsUntil, type Ringing } from "./alarm";
+import { gainAt, soundsUntil, type AlarmTone, type Ringing } from "./alarm";
 import { useAlarms } from "./store";
 
 // One alarm sounds at a time: the newest ringing that has yet to sound
@@ -14,11 +14,11 @@ import { useAlarms } from "./store";
 /** The pause between one ring and the next. */
 export const PAUSE_MS = 1_500;
 
-/** Plays one ring of an alarm as `ring`, answering its length (ms), or
- *  null when it can't yet (an agent is speaking), and stops `ring`, played
- *  or still being made. */
+/** Plays one ring of an alarm as `ring` at `gain` of full loudness,
+ *  answering its length (ms), or null when it can't yet (an agent is
+ *  speaking), and stops `ring`, played or still being made. */
 export interface Player {
-  play: (r: Ringing, ring: number) => Promise<number | null>;
+  play: (r: Ringing, ring: number, gain: number) => Promise<number | null>;
   stop: (ring: number) => Promise<void>;
 }
 
@@ -38,13 +38,17 @@ const voiceOf = (key: string): VoiceSpec => {
 
 /** Desk's own player: the voice engine, or the speakers while voice is off. */
 export const player: Player = {
-  play: (r, ring) => invoke<number | null>("voice_alarm", { ring, ...clipOf(r, voiceOf(r.agentKey)) }),
+  play: (r, ring, gain) => invoke<number | null>("voice_alarm", { ring, gain, ...clipOf(r, voiceOf(r.agentKey)) }),
   stop: (ring) => invoke<void>("voice_alarm_stop", { ring }),
 };
 
 let lastRing = 0;
 /** A ring's number: rising, past those of a page loaded before this one. */
 const nextRing = () => (lastRing = Math.max(Date.now(), lastRing + 1));
+
+/** Plays `tone` once, as Settings lets you hear it. */
+export const playTone = (tone: AlarmTone): Promise<unknown> =>
+  invoke<number | null>("voice_alarm", { ring: nextRing(), tone, say: null, voice: null, gain: 1 });
 
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((done) => {
@@ -58,7 +62,7 @@ export async function sound(r: Ringing, signal: AbortSignal, player: Player, rin
   const until = soundsUntil(r);
   let rang = false;
   do {
-    const ms = await player.play(r, ring);
+    const ms = await player.play(r, ring, gainAt(r, now() - r.at));
     if (signal.aborted) return;
     rang ||= ms !== null;
     await pause((ms ?? 0) + PAUSE_MS, signal);

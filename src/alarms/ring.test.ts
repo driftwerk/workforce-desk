@@ -57,6 +57,20 @@ describe("sounding an alarm", () => {
     expect(played).toHaveLength(rings);
   });
 
+  it("starts soft and gets louder over its minutes when it says so, else rings at full", async () => {
+    const gains: number[] = [];
+    const player = { play: vi.fn(async (_r: Ringing, _ring: number, gain: number) => (gains.push(gain), RING_MS)), stop: vi.fn(async () => undefined) };
+    const done = sound(alarm("a", { repeatMinutes: 1, louder: true }), new AbortController().signal, player, 1);
+    await pass(60_000 + RING_MS + PAUSE_MS);
+    await done;
+    expect(gains[0]).toBe(0.25);
+    expect(gains).toEqual([...gains].sort((a, b) => a - b));
+    expect(gains.at(-1)).toBeGreaterThan(0.9);
+    const loud = recorder();
+    await Promise.all([sound(alarm("b", { repeatMinutes: 0 }), new AbortController().signal, loud.player, 2), pass(RING_MS + PAUSE_MS)]);
+    expect(loud.player.play).toHaveBeenCalledWith(expect.anything(), 2, 1);
+  });
+
   it("rings once when it repeats for no minutes", async () => {
     const { played, player } = recorder();
     const done = sound(alarm("a", { repeatMinutes: 0 }), new AbortController().signal, player, 1);

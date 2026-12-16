@@ -812,7 +812,7 @@ impl AlarmRings {
 }
 
 /// Rings an alarm once as `ring`: `tone`, then `say` in `voice`, made as a
-/// sample is and kept for the next ring. Words that can't be made are
+/// sample is and kept for the next ring, at `gain` of full loudness. Words that can't be made are
 /// left out, and an alarm with nothing else rings the usual tone: it is
 /// never silent. With voice on it plays as the engine's own speech, so the
 /// conversation knows it for what it says and its echo is cancelled, but
@@ -827,6 +827,7 @@ pub async fn voice_alarm(
     tone: Option<Tone>,
     say: Option<String>,
     voice: Option<VoiceSpec>,
+    gain: f32,
 ) -> CommandResult<Option<u64>> {
     let speech = match (say, voice) {
         (Some(text), Some(spec)) => alarm_speech(&app, &desk, spec, text)
@@ -836,7 +837,7 @@ pub async fn voice_alarm(
         (Some(_), None) => return Err("An alarm's words need a voice to say them.".into()),
         (None, _) => None,
     };
-    let audio = tones::ring(tone, speech.as_ref());
+    let audio = tones::ring(tone, speech.as_ref(), gain);
     let millis = tones::millis(&audio);
     let mut rings = lock(&desk.alarm_rings);
     if !rings.start(ring) {

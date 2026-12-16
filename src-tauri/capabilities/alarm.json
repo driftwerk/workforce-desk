@@ -3,7 +3,7 @@
   "identifier": "alarm",
   "description": "The alarm's own window: showing itself in the theme's colour and telling the main window what was pressed, and nothing more",
   "windows": [
-    "alarm"
+    "alarm-*"
   ],
   "permissions": [
     "core:default",
