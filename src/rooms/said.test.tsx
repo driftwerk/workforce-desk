@@ -414,7 +414,7 @@ describe("the roundup's card", () => {
             lines: [
               { kind: "progress", headline: "7 of 10 shards done.", session: { sessionId: "s4", name: "Search reindex" } },
               { kind: "progress", headline: "Templates written.", session: { sessionId: "s5", name: "Onboarding emails" } },
-              { kind: "progress", headline: "Search index finished a turn: rebuilt the shard map" },
+              { kind: "progress", headline: "Search index finished a turn: rebuilt the shard map", session: { sessionId: "s6", name: "Search index" } },
             ],
           },
         ],
@@ -490,7 +490,8 @@ describe("the roundup's card", () => {
     fireEvent.click(within(billing!).getByRole("button", { name: "Open the session (Billing export)" }));
     expect(opened).toHaveBeenCalledWith("s1");
     const still = screen.getByRole("region", { name: "Still going" });
-    expect(within(still).getByText("Search index finished a turn: rebuilt the shard map")).toBeTruthy();
+    expect(within(still).getByText("Search index")).toBeTruthy();
+    expect(within(still).getByText("Finished a turn: rebuilt the shard map")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Worth knowing" })).toBeTruthy();
     const order = within(screen.getByRole("region", { name: "What happened" }))
       .getAllByRole("region")

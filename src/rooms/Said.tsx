@@ -330,11 +330,18 @@ export const tallyOf = (r: Roundup, waiting: number): { key: RoundupSectionKey; 
     { key: "decided" as const, n: decidedIn(r), said: "decided for you" },
   ].filter((t) => t.n > 0);
 
+/** `text` without `name` leading it, as it reads under that name: "Search
+ *  index finished a turn" under "Search index" says "Finished a turn". */
+const unnamed = (text: string, name: string): string => {
+  const rest = text.startsWith(`${name} `) ? text.slice(name.length + 1).trimStart() : text;
+  return rest && rest.charAt(0).toUpperCase() + rest.slice(1);
+};
+
 /** One thing that happened: its session's name (else its words) first, its
  *  time, what it says, its ids, and its session's link. */
 function Happened({ line, kind }: { line: Said; kind: Happening }) {
   const link = line.session;
-  const text = [link ? line.headline : "", line.body ?? ""].filter(Boolean).join(" ");
+  const text = [link ? unnamed(line.headline, link.name) : "", line.body ?? ""].filter(Boolean).join(" ");
   const when = clock(line.at);
   const ids = (line.ids ?? []).filter((id) => id !== link?.name);
   return (
