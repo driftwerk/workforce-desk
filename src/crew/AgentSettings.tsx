@@ -36,6 +36,7 @@ import { VoiceSpeed } from "./VoiceSpeed";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEARN_LANGUAGES, type LearnLanguage } from "../voice/api";
+import { AgentAlarms } from "../alarms/AgentAlarms";
 import { setHearsMore, setLearning } from "../voice/useVoice";
 import { atSpeed, NORMAL } from "../voice/speed";
 import { canStartThreads, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
@@ -69,6 +70,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
         <Sound agent={agent} local={local} />
         <Replying agent={agent} />
+        <AgentAlarms agent={agent} />
         {local && <HowTheyRemember agent={agent} ago={ago} />}
         {local && <HowTheyWork agent={agent} />}
         <WhatTheySee agent={agent} hub={hub} />
@@ -100,6 +102,7 @@ const SECTIONS: { id: string; name: string }[] = [
   { id: "about", name: "About" },
   { id: "think", name: "How they think" },
   { id: "sound", name: "How they sound" },
+  { id: "alarms", name: "Reminders" },
   { id: "remember", name: "How they remember" },
   { id: "work", name: "How they work" },
   { id: "sees", name: "What they see" },

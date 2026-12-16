@@ -1,5 +1,6 @@
 import { BUSY, Conversation, type ConversationState, type Turn } from "../chat/conversation";
 import { savingShared } from "./share";
+import { alarmsFrom } from "../alarms/store";
 import { readConversation } from "../chat/history";
 import { useChat } from "../chat/store";
 import { FEATURES, type Attachment, type DeskMember, type DeskSpeaker, type DeskTurn, type HubAccount, type PermissionChoice } from "../chat/types";
@@ -630,6 +631,7 @@ export const drainer = new Drainer({
   },
   close: closeConversation,
   dm: (hub, agentId) => void useChat.getState().refreshHistory(`${hub.id}/${agentId}`),
+  heard: (hub, agentId, messages) => alarmsFrom(hub.id, agentId, messages),
   replied: (room, hub, agentId, posted) => handOn(room, { hub: hub.id, agent: agentId }, posted),
   hopOf,
   rooms: () => useDesk.getState().rooms,

@@ -1,0 +1,110 @@
+import { useChat } from "../chat/store";
+import { agentKey } from "../chat/types";
+import { invoke, type VoiceSpec } from "../platform";
+import { useSettings } from "../settings/store";
+import { voiceFor } from "../voice/route";
+import { soundsUntil, type Ringing } from "./alarm";
+import { useAlarms } from "./store";
+
+// One alarm sounds at a time: the newest ringing that has yet to sound
+// out. Its tone, words or both ring again after a pause until its time is
+// up (always once); a newer alarm, a snooze or a dismissal stops it, and an
+// older one that still has time left sounds again once a newer is done.
+
+/** The pause between one ring and the next. */
+export const PAUSE_MS = 1_500;
+
+/** Plays one ring of an alarm, answering its length (ms), and stops
+ *  whatever of an alarm is playing. */
+export interface Player {
+  play: (r: Ringing) => Promise<number>;
+  stop: () => Promise<void>;
+}
+
+/** What one ring of `r` plays: its tone, its words in `voice`, or both. */
+export const clipOf = (r: Ringing, voice: VoiceSpec) => ({
+  tone: r.sound === "voice" ? null : r.tone,
+  say: r.sound === "tone" || !r.say ? null : r.say,
+  voice: r.sound === "tone" || !r.say ? null : voice,
+});
+
+/** The voice `key`'s agent speaks with. */
+const voiceOf = (key: string): VoiceSpec => {
+  const { agentVoices, defaultVoice, voiceSpeeds } = useSettings.getState();
+  const agent = useChat.getState().roster.find((a) => agentKey(a) === key);
+  return agent ? voiceFor(agent, agentVoices, defaultVoice, voiceSpeeds) : defaultVoice;
+};
+
+/** Desk's own player: the voice engine, or the speakers while voice is off. */
+export const player: Player = {
+  play: (r) => invoke<number>("voice_alarm", clipOf(r, voiceOf(r.agentKey))),
+  stop: () => invoke<void>("voice_alarm_stop"),
+};
+
+const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((done) => {
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
+  });
+
+/** Sounds `r` with `player` until its time is up, at least once, or until
+ *  `signal` aborts. */
+export async function sound(r: Ringing, signal: AbortSignal, player: Player, now = Date.now): Promise<void> {
+  const until = soundsUntil(r);
+  do {
+    const ms = await player.play(r);
+    if (signal.aborted) return;
+    await pause(ms + PAUSE_MS, signal);
+  } while (!signal.aborted && now() < until);
+}
+
+const keyOf = (r: Ringing) => `${r.id}@${r.at}`;
+
+/** Keeps the alarm that should be sounding sounding, with `player`, until
+ *  the answer is called. */
+export function conduct(play: Player = player, now = Date.now): () => void {
+  const started = new Set<string>();
+  const done = new Set<string>();
+  let current: { key: string; abort: AbortController } | null = null;
+
+  const next = (): Ringing | undefined =>
+    useAlarms
+      .getState()
+      .ringing.find((r) => r.sound !== "silent" && !done.has(keyOf(r)) && (!started.has(keyOf(r)) || now() < soundsUntil(r)));
+
+  const stopCurrent = () => {
+    if (!current) return;
+    current.abort.abort();
+    current = null;
+    void play.stop().catch(() => undefined);
+  };
+
+  const start = (r: Ringing) => {
+    const key = keyOf(r);
+    const abort = new AbortController();
+    started.add(key);
+    current = { key, abort };
+    void sound(r, abort.signal, play, now)
+      .catch((e: unknown) => console.warn(`couldn't sound ${r.name}:`, e))
+      .finally(() => {
+        if (abort.signal.aborted) return;
+        done.add(key);
+        current = null;
+        sync();
+      });
+  };
+
+  const sync = () => {
+    const r = next();
+    if (current?.key === (r && keyOf(r))) return;
+    stopCurrent();
+    if (r) start(r);
+  };
+
+  const unsubscribe = useAlarms.subscribe(sync);
+  sync();
+  return () => {
+    unsubscribe();
+    stopCurrent();
+  };
+}

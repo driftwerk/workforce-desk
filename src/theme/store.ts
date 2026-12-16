@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { create } from "zustand";
 import { BUILTIN } from "./builtin";
 import { cssVariables, derive, type Theme, type ThemeSpec } from "./tokens";
@@ -61,9 +62,12 @@ export const resolveTheme = (choice: ThemeChoice, custom: readonly ThemeSpec[], 
   return derive(spec);
 };
 
+/** The theme in force, the same one until it changes. */
 export const useTheme = (): Theme => {
-  const { choice, custom, systemDark } = useThemeStore();
-  return resolveTheme(choice, custom, systemDark);
+  const choice = useThemeStore((s) => s.choice);
+  const custom = useThemeStore((s) => s.custom);
+  const systemDark = useThemeStore((s) => s.systemDark);
+  return useMemo(() => resolveTheme(choice, custom, systemDark), [choice, custom, systemDark]);
 };
 
 export const applyTheme = (theme: Theme, root: HTMLElement = document.documentElement): void => {

@@ -82,6 +82,7 @@ const drainer = (all: HubMessage[], patch: Partial<DrainDeps> = {}) => {
       };
     },
     close: vi.fn(async () => undefined),
+    heard: vi.fn(),
     dm: vi.fn(),
     replied: (_room, _hub, _agent, posted) => void replied.push(posted.content),
     hopOf: () => 1,
@@ -233,6 +234,14 @@ describe("draining a conversation", () => {
     const { d, posted } = drainer([{ ...said("a1", { room: MINE }), attachments: [{ filename: "x.png", media_type: "image/png", artifact_id: "f1", size: 3, hub: "local", agent: "scout" }] }]);
     await d.drain(hub, "allan", channel);
     expect(posted[0]!.attachments).toEqual([expect.objectContaining({ artifact_id: "f1", hub: "dw", agent: "allan" })]);
+  });
+
+  it("tells of every message it reads, a catch-up's as a delivery's, and of none twice", async () => {
+    const { d, deps } = drainer([said("a1", { delivery: "reminder" }), said("a2", { room: MINE })]);
+    await d.drain(hub, "allan", "desk");
+    await d.drain(hub, "allan", "desk");
+    const heard = vi.mocked(deps.heard).mock.calls.flatMap(([at, agent, messages]) => messages.map((m) => `${at.id}/${agent}/${m.id}`));
+    expect(heard).toEqual(["dw/allan/a1", "dw/allan/a2"]);
   });
 
   it("tells a DM it has something new", async () => {
