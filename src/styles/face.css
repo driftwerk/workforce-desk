@@ -1,0 +1,75 @@
+/* The talking head. */
+
+.face {
+  --face-skin: color-mix(in srgb, var(--ansi-yellow) 18%, var(--ansi-bright-white));
+  --face-line: var(--ansi-black);
+  --face-hair: color-mix(in srgb, var(--ansi-black) 80%, var(--signal));
+  --face-mouth: color-mix(in srgb, var(--ansi-red) 45%, var(--ansi-black));
+  --face-eye: var(--ansi-bright-white);
+  --face-shirt: var(--signal);
+}
+.talking-head {
+  position: fixed;
+  right: 20px;
+  bottom: 104px;
+  z-index: 15;
+  width: 184px;
+  aspect-ratio: 200 / 230;
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px var(--shadow-soft);
+  overflow: hidden;
+  pointer-events: none;
+}
+.face-opening {
+  visibility: hidden;
+}
+.face svg,
+.face canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.face .face-skin {
+  fill: var(--face-skin);
+}
+.face .face-hair {
+  fill: var(--face-hair);
+}
+.face .face-shirt {
+  fill: var(--face-shirt);
+}
+.face .face-eye {
+  fill: var(--face-eye);
+  stroke: var(--face-line);
+  stroke-width: 1.5;
+}
+.face .face-pupil {
+  fill: var(--face-line);
+}
+.face .face-glint {
+  fill: var(--face-eye);
+}
+.face .face-line {
+  fill: none;
+  stroke: var(--face-line);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+.face .face-nose {
+  fill: none;
+  stroke: var(--face-line);
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+.face .face-mouth {
+  fill: var(--face-mouth);
+  stroke: var(--face-line);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.face .face-teeth {
+  fill: var(--face-eye);
+}

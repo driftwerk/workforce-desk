@@ -150,6 +150,12 @@ export interface Settings {
   /** Emoticons typed in a message (`<3`, `:)`) become emoji; older files
    *  have none (on). */
   emoticons?: boolean;
+  /** A face that talks and listens while voice is on; older files have
+   *  none (off). */
+  talkingHead?: boolean;
+  /** The talking head's model (a `.vrm` file); Desk's own drawing when
+   *  none. */
+  talkingHeadModel?: string | null;
   /** Sites (host names, lowercased) whose pictures in agent markdown show
    *  without a click; older files have none. */
   imageSites?: string[];

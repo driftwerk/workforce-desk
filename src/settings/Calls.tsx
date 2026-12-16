@@ -4,11 +4,12 @@ import { shortcutLabel } from "../shortcuts/keys";
 import { VOICE_ENGINES, voiceEngine } from "../voice/engines";
 import { SwitchRow } from "../ui/SwitchRow";
 import { AudioSettings } from "./Audio";
+import { FaceModel } from "./FaceModel";
 import { OnlyMyVoice } from "./OnlyMyVoice";
 import { useSettings } from "./store";
 
 export function Calls() {
-  const { tuple, voice, voiceEngine: engineId, keys, set } = useSettings();
+  const { tuple, voice, voiceEngine: engineId, keys, talkingHead, set } = useSettings();
   const engine = voiceEngine(engineId);
   const [status, setStatus] = useState<TupleStatus>({ state: "off" });
   const [hasTuple, setHasTuple] = useState(false);
@@ -41,6 +42,13 @@ export function Calls() {
           </div>
         </section>
       )}
+      <SwitchRow
+        label="Talking head"
+        sub="While voice is on, a face that lip-syncs agents’ spoken replies and listens while you speak. An early try-out, drawn on this computer: nothing more leaves it."
+        on={talkingHead}
+        onChange={(on) => set({ talkingHead: on })}
+      />
+      {talkingHead && <FaceModel />}
       <AudioSettings />
       <OnlyMyVoice />
       {hasTuple && (

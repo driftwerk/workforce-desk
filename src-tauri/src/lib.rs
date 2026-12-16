@@ -231,6 +231,7 @@ async fn settings_save(
     let paths = app.paths.clone();
     written(move || {
         let written = files::save_settings(&paths, &settings).map_err(text)?;
+        app_handle.state::<voice::Voice>().follow_face(&written);
         // Running audio follows at once (what was written: an older window's
         // audio isn't): a new device or echo cancelling rebuilds it, the rest
         // applies as it is.
@@ -1336,11 +1337,17 @@ pub fn run() {
                 });
             }
             let watcher = files::watch_themes(app.handle().clone(), &paths.themes())?;
+            let handle = app.handle().clone();
+            let face = desk_voice::face::Face::new(move |event| {
+                let _ = handle.emit("voice-face", event);
+            });
+            let voice = voice::Voice::new(&paths, backend.clone(), face);
             // Voice opens the microphone the person chose from the start.
             if let Ok(settings) = files::load_settings(&paths) {
+                voice.follow_face(&settings);
                 desk_voice::audio::prefs::set(settings.audio);
             }
-            app.manage(voice::Voice::new(&paths, backend.clone()));
+            app.manage(voice);
             app.manage(voice::Enrolling::new(&paths));
             // Every hub socket the page holds, the local hub's admin ones
             // and every paired hub's, and the hubs it reaches by id.
@@ -1649,6 +1656,8 @@ pub fn run() {
             voice::voice_push_to_talk,
             voice::voice_speak,
             voice::voice_stop_speaking,
+            voice::voice_face_choose,
+            voice::voice_face_model,
             voice::voice_tool_result,
             voice::voice_try,
             voice::voice_kokoro_voices,

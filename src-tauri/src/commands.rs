@@ -146,6 +146,8 @@ pub const COMMANDS: &[&str] = &[
     "voice_push_to_talk",
     "voice_speak",
     "voice_stop_speaking",
+    "voice_face_choose",
+    "voice_face_model",
     "voice_tool_result",
     "voice_try",
     "voice_kokoro_voices",

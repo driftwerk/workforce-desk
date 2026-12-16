@@ -37,6 +37,7 @@ import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, say
 import { ERROR_IN_CHAT, speakable } from "./speakable";
 import { NORMAL, withSpeed } from "./speed";
 import { useVoiceStore } from "./store";
+import { moodOf, type Mood } from "../face/mood";
 import { failureKey, whoseVoice } from "./cloudVoice";
 
 /** The cloud voice failures already told, each once while Desk runs. */
@@ -70,6 +71,11 @@ interface Reply {
 let saying = 0;
 /** The claim on the way to the engine, if any: what's said next waits for it. */
 let claiming: Promise<unknown> | null = null;
+
+/** How an answer left the talking head feeling, while it's on. */
+const feel = (mood: Mood): void => {
+  if (useSettings.getState().talkingHead) useVoiceStore.setState({ mood });
+};
 
 let replyWatch: ReturnType<typeof setTimeout> | null = null;
 
@@ -281,8 +287,9 @@ export class Turns {
     const agent = mic ? (chat.roster.find((a) => agentKey(a) === mic.agent) ?? null) : resolveAgent(u.agent, chat.roster, this.current, chat.activeAgent);
     const written = !!mic && !u.callId && replyOf(mic.agent) === "written";
     const reply = u.callId ? toModel(u.callId) : written ? inWriting : aloud(agent, !!mic);
-    useVoiceStore.setState({ transcript: u.text, heardBy: agent?.name ?? null, error: null, notice: null });
+    useVoiceStore.setState({ transcript: u.text, heardBy: agent?.name ?? null, mood: "neutral", error: null, notice: null });
     if (!agent) {
+      feel("sorry");
       reply.answer(missingAgent(u.agent, wakeNames(chat.roster, () => [])));
       return;
     }
@@ -302,6 +309,7 @@ export class Turns {
       if (n < SEND_TRIES) setTimeout(() => attempt(n + 1), SEND_RETRY_MS);
       else {
         done();
+        feel("sorry");
         if (written) useVoiceStore.setState({ error: `Couldn’t reach ${agent.name}.` });
         else reply.answer(`I couldn't reach ${agent.name}.`);
       }
@@ -323,12 +331,14 @@ export class Turns {
       const after = s.conversations[key];
       if (!before || !after || before === after) return;
       const answers = newAnswers(before, after, since);
+      if (answers.length) feel(moodOf(answers.map((a) => a.content).join(" ")));
       for (const answer of answers) {
         if (cloud) whole.push(forModel(answer.content));
         else if (!hushed.has(key)) reply.answer(speakable(answer.speech ?? answer.content));
       }
       const failure = failureIn(before, after);
       if (failure !== null) {
+        feel("sorry");
         done();
         if (cloud && whole.length) reply.answer(whole.join(" "));
         else if (!hushed.has(key)) reply.answer(`${name} couldn't answer. ${ERROR_IN_CHAT}`);

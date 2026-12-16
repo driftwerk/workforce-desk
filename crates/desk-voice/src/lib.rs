@@ -11,6 +11,7 @@ pub mod conversation;
 pub mod decode;
 pub mod directions;
 pub mod extract;
+pub mod face;
 pub mod hub;
 pub mod keywords;
 pub mod learner;
@@ -157,6 +158,8 @@ pub trait VoiceEvents: Send + Sync + 'static {
     /// Only my voice judged a stretch of speech to be the person's, or
     /// someone else's.
     fn heard(&self, _who: Who) {}
+    /// The person started (`true`) or stopped speaking.
+    fn hearing(&self, _speaking: bool) {}
     /// A cloud voice couldn't speak and Kokoro is reading instead. Said
     /// as an error unless the app tells the person better.
     fn cloud_voice_failed(&self, failed: &CloudVoiceFailed) {

@@ -325,6 +325,7 @@ struct Recorded {
     errors: Mutex<Vec<String>>,
     stopped: Mutex<Vec<StopReason>>,
     cloud_failed: Mutex<Vec<crate::CloudVoiceFailed>>,
+    hearing: Mutex<Vec<bool>>,
 }
 
 impl VoiceEvents for Recorded {
@@ -335,6 +336,10 @@ impl VoiceEvents for Recorded {
     }
 
     fn unheard(&self) {}
+
+    fn hearing(&self, speaking: bool) {
+        self.hearing.lock().unwrap().push(speaking);
+    }
 
     fn error(&self, message: &str) {
         self.errors.lock().unwrap().push(message.to_string());
@@ -566,6 +571,7 @@ fn someone_talking_over_it_stops_it() {
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].text, "hold on a second");
     assert!(sim.played() < 3, "the rest of the reply was dropped");
+    assert_eq!(sim.events.hearing.lock().unwrap()[..2], [true, false]);
 }
 
 /// The echo canceller has it all, and a word too short to be sustained still

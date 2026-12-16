@@ -172,6 +172,8 @@
     "allow-voice-push-to-talk",
     "allow-voice-speak",
     "allow-voice-stop-speaking",
+    "allow-voice-face-choose",
+    "allow-voice-face-model",
     "allow-voice-tool-result",
     "allow-voice-try",
     "allow-voice-kokoro-voices",

@@ -113,10 +113,7 @@ impl Enrolling {
 /// The embedding model, fetched and loaded if it isn't yet.
 pub(super) fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<Embedder>> {
     let voice = app.state::<Voice>();
-    let events = Events {
-        app: app.clone(),
-        state: voice.state.clone(),
-    };
+    let events = voice.events(app.clone());
     app.state::<Enrolling>()
         .embedder(&voice, &events, cancel)
         .map_err(|e| {
