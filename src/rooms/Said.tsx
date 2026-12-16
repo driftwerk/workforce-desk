@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import type { BriefItem, Roundup, RoundupSection, Said, SessionLink } from "../hub/types";
+import { useId, useState, type ReactNode } from "react";
+import type { BriefItem, Roundup, RoundupSection, RoundupSectionKey, Said, SessionLink } from "../hub/types";
 import { openSession } from "../overview/people";
 import { Row } from "./Brief";
 import { UNDO_LABEL, useUndo } from "./undo";
@@ -8,8 +8,9 @@ import { useDesk } from "../hub/store";
 // The boss's updates as a teammate writes them. Shape A: each piece of work
 // in a headline sentence, one or two more with its ids in brackets after,
 // what wasn't checked, its session's link, and what the boss did (folded).
-// Shape C, the roundup: what happened since the last, by what it means to
-// you, each section only when it says something.
+// Shape C, the roundup: a card that leads with its headline and its counts,
+// then what needs you with its answers, what happened by session, what it
+// decided for you (folded, each with its Undo) and the routine it left out.
 
 const clock = (iso?: string | null): string => {
   if (!iso) return "";
@@ -82,13 +83,16 @@ function Decisions({ did, id }: { did: readonly BriefItem[]; id?: string }) {
   );
 }
 
+/** How many decisions `did` stands for: a folded run's line counts every
+ *  one it folds. */
+const countOf = (did: readonly BriefItem[]): number => did.reduce((n, i) => n + (i.folded ?? 1), 0);
+
 /** "What I did · 3 ›": the boss's own steps on it, each with its Undo. */
 function WhatIDid({ did }: { did: readonly BriefItem[] }) {
   const [open, setOpen] = useState(false);
   const list = useId();
   if (!did.length) return null;
-  // A folded run's line counts every decision it stands for.
-  const count = did.reduce((n, i) => n + (i.folded ?? 1), 0);
+  const count = countOf(did);
   return (
     <>
       <button type="button" className="link said-did" aria-expanded={open} aria-controls={list} onClick={() => setOpen((o) => !o)}>
@@ -139,13 +143,7 @@ export function SaidList({ said }: { said: readonly Said[] }) {
   );
 }
 
-const MARK: Record<RoundupSection["key"], string> = {
-  upToYou: "",
-  decided: "→",
-  finished: "✓",
-  worthKnowing: "!",
-  stillGoing: "•",
-};
+const DECIDED = "→";
 
 /** A decision it made without you: what, why, when, its session, and its
  *  Undo. */
@@ -161,7 +159,7 @@ function Decided({ line }: { line: Said }) {
   return (
     <li className="rnd-line">
       <span className="rnd-mark decided" aria-hidden>
-        {MARK.decided}
+        {DECIDED}
       </span>
       <div className="rnd-text">
         <p>
@@ -222,7 +220,7 @@ function SessionDecided({ line }: { line: Said }) {
   return (
     <li className="rnd-line">
       <span className="rnd-mark decided" aria-hidden>
-        {MARK.decided}
+        {DECIDED}
       </span>
       <div className="rnd-text">
         <p>
@@ -250,7 +248,7 @@ function Run({ line, decided = false }: { line: Said; decided?: boolean }) {
   return (
     <li className="rnd-line">
       <span className={`rnd-mark${decided ? " decided" : ""}`} aria-hidden>
-        {decided ? MARK.decided : "·"}
+        {decided ? DECIDED : "·"}
       </span>
       <div className="rnd-text">
         <p>{line.headline}</p>
@@ -307,71 +305,216 @@ function Routine({ count, runs, decided }: { count: number; runs: readonly Said[
   );
 }
 
-function Line({ line, mark }: { line: Said; mark: RoundupSection["key"] }) {
-  const ids = idsOf(line.ids);
+type Happening = Exclude<RoundupSectionKey, "decided">;
+
+/** The parts of what happened, in the order the card says them. */
+const HAPPENED: readonly Happening[] = ["finished", "worthKnowing", "stillGoing"];
+
+const linesOf = (r: Roundup, key: RoundupSectionKey): readonly Said[] => r.sections.find((s) => s.key === key)?.lines ?? [];
+
+/** How many decisions a line of "Decided without you" stands for: a
+ *  session's, each of its own; a run, each it folds; any other, one. */
+const decisionsIn = (l: Said): number => l.decisions ?? Math.max(1, countOf(l.did ?? []));
+
+const decidedIn = (r: Roundup): number => linesOf(r, "decided").reduce((n, l) => n + decisionsIn(l), 0);
+
+/** The card's counts, each only when it has some: what waits on you
+ *  (`waiting`, still open), what finished, what is worth knowing, what is
+ *  still going, and what it decided for you. */
+export const tallyOf = (r: Roundup, waiting: number): { key: RoundupSectionKey; n: number; said: string }[] =>
+  [
+    { key: "upToYou" as const, n: waiting, said: "needs you" },
+    { key: "finished" as const, n: linesOf(r, "finished").length, said: "finished" },
+    { key: "worthKnowing" as const, n: linesOf(r, "worthKnowing").length, said: "worth knowing" },
+    { key: "stillGoing" as const, n: linesOf(r, "stillGoing").length, said: "working" },
+    { key: "decided" as const, n: decidedIn(r), said: "decided for you" },
+  ].filter((t) => t.n > 0);
+
+/** `text` without `name` leading it, as it reads under that name: "Search
+ *  index finished a turn" under "Search index" says "Finished a turn". */
+const unnamed = (text: string, name: string): string => {
+  const rest = text.startsWith(`${name} `) ? text.slice(name.length + 1).trimStart() : text;
+  return rest && rest.charAt(0).toUpperCase() + rest.slice(1);
+};
+
+/** One thing that happened: its session's name (else its words) first, its
+ *  time, what it says, its ids, and its session's link. */
+function Happened({ line, kind }: { line: Said; kind: Happening }) {
+  const link = line.session;
+  const text = [link ? unnamed(line.headline, link.name) : "", line.body ?? ""].filter(Boolean).join(" ");
+  const when = clock(line.at);
+  const ids = (line.ids ?? []).filter((id) => id !== link?.name);
   return (
-    <li className="rnd-line">
-      <span className={`rnd-mark ${mark}`} aria-hidden>
-        {MARK[mark]}
-      </span>
-      <div className="rnd-text">
-        <p>
-          <span className="rnd-what">{line.headline}</span>
-          {line.body && ` ${line.body}`}
-          {ids && <span className="said-ids"> {ids}</span>}
-        </p>
-        {line.notChecked && <p className="faint small">Not checked: {line.notChecked}</p>}
-        {line.session && (
-          <p className="rnd-meta small">
-            <OpenSession link={line.session} short />
-          </p>
-        )}
-      </div>
+    <li className={`rnd-item rnd-item-${kind}`}>
+      <span className="rnd-dot" aria-hidden />
+      <span className="rnd-item-title">{link?.name ?? line.headline}</span>
+      {when && <span className="rnd-item-at">{when}</span>}
+      {text && <p className="rnd-item-text">{text}</p>}
+      {line.notChecked && <p className="rnd-item-text">Not checked: {line.notChecked}</p>}
+      {(ids.length > 0 || link) && (
+        <span className="rnd-item-links">
+          {ids.map((id) => (
+            <span key={id} className="chip">
+              {id}
+            </span>
+          ))}
+          {link && (
+            <button
+              type="button"
+              className="chip rnd-open"
+              aria-label={`Open the session (${link.name}${link.closed ? ", closed" : ""})`}
+              onClick={() => openSession(link.sessionId)}
+            >
+              Open session ›
+            </button>
+          )}
+        </span>
+      )}
     </li>
   );
 }
 
-function Section({ section }: { section: RoundupSection }) {
-  const head = useId();
+function Items({ lines, kind }: { lines: readonly Said[]; kind: Happening }) {
   return (
-    <section className={`rnd-section rnd-${section.key}`} aria-labelledby={head}>
+    <ul className="rnd-items">
+      {lines.map((l, i) => (
+        <Happened key={`${l.session?.sessionId ?? ""}:${i}`} line={l} kind={kind} />
+      ))}
+    </ul>
+  );
+}
+
+/** What happened, by what it means: finished, worth knowing, still going. */
+function WhatHappened({ roundup }: { roundup: Roundup }) {
+  const head = useId();
+  const parts = HAPPENED.flatMap((key) => roundup.sections.filter((s) => s.key === key && s.lines.length > 0).map((s) => ({ ...s, key })));
+  if (!parts.length) return null;
+  return (
+    <section className="rnd-happened" aria-labelledby={head}>
       <span className="sec-label" id={head}>
-        {section.title}
+        What happened
       </span>
-      <ul className="rnd-lines">
-        {section.lines.map((l, i) =>
-          section.key === "decided" && l.decisions != null ? (
-            <SessionDecided key={`${l.session?.sessionId ?? "crew"}:${i}`} line={l} />
-          ) : section.key === "decided" && l.kind === "routine" ? (
-            <Run key={l.did?.[0]?.id ?? i} line={l} decided />
-          ) : section.key === "decided" ? (
-            <Decided key={l.did?.[0]?.id ?? i} line={l} />
-          ) : (
-            <Line key={l.session?.sessionId ?? i} line={l} mark={section.key} />
-          ),
-        )}
-      </ul>
+      {parts.map((s) => (
+        <section key={s.key} className="rnd-group" aria-label={s.title}>
+          <Items lines={s.lines} kind={s.key} />
+        </section>
+      ))}
     </section>
   );
 }
 
-/** Shape C: "09:00 roundup · since 07:00", the line that matters most, then
- *  its sections. */
-export function RoundupBody({ roundup, headline, at }: { roundup: Roundup; headline?: string | null; at?: string }) {
-  const routine = roundup.routine ?? 0;
-  const decided = roundup.sections.some((s) => s.key === "decided");
+/** What it decided for you, folded to one line that counts them and says
+ *  the first few; open, each with its Undo. */
+function DecidedFold({ section, n, boss }: { section: RoundupSection; n: number; boss?: string }) {
+  const [open, setOpen] = useState(false);
+  const list = useId();
+  const things = n === 1 ? "1 thing" : `${n} things`;
   return (
-    <div className="rnd">
-      <p className="rnd-when faint small">
-        {at ? `${clock(at)} roundup` : "Roundup"} · since {clock(roundup.since)}
-      </p>
-      {headline && <p className="upd-line">{headline}</p>}
-      {roundup.sections
-        .filter((s) => s.lines.length > 0)
-        .map((s) => (
-          <Section key={s.key} section={s} />
-        ))}
-      {routine > 0 && <Routine count={routine} runs={roundup.runs ?? []} decided={decided} />}
-    </div>
+    <section className="rnd-decided" aria-label={section.title}>
+      <button type="button" className="rnd-fold" aria-expanded={open} aria-controls={list} onClick={() => setOpen((o) => !o)}>
+        <svg className="rnd-fold-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+          <path d="M9 6l6 6-6 6" />
+        </svg>
+        <span className="rnd-fold-text">
+          <b>
+            {things} {boss ? `${boss} decided` : "decided"} for you
+          </b>
+          {" · "}
+          {section.lines.map((l) => l.headline.replace(/\.$/, "")).join("; ")}
+        </span>
+      </button>
+      {open && (
+        <ul className="rnd-lines" id={list}>
+          {section.lines.map((l, i) =>
+            l.decisions != null ? (
+              <SessionDecided key={`${l.session?.sessionId ?? "crew"}:${i}`} line={l} />
+            ) : l.kind === "routine" ? (
+              <Run key={l.did?.[0]?.id ?? i} line={l} decided />
+            ) : (
+              <Decided key={l.did?.[0]?.id ?? i} line={l} />
+            ),
+          )}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Shape C, as a card: "Roundup · 12:00 – 14:00 · next 16:00", the line
+ *  that matters most and its counts; what needs you (`needs`, laid out with
+ *  its answers, `waiting` of it still open; else the roundup's own lines);
+ *  what happened; what it decided for you; the routine; and `children`, what
+ *  the update says beside it. */
+export function RoundupBody({
+  roundup,
+  headline,
+  at,
+  boss,
+  needs,
+  waiting = 0,
+  children,
+}: {
+  roundup: Roundup;
+  headline?: string | null;
+  at?: string;
+  boss?: string;
+  needs?: ReactNode;
+  waiting?: number;
+  children?: ReactNode;
+}) {
+  const needsHead = useId();
+  const routine = roundup.routine ?? 0;
+  const decided = roundup.sections.find((s) => s.key === "decided" && s.lines.length > 0);
+  const upToYou = linesOf(roundup, "upToYou");
+  const tally = tallyOf(roundup, waiting);
+  const until = clock(at);
+  const next = clock(roundup.next);
+  return (
+    <article className="rnd-card" aria-label={until ? `Roundup, ${until}` : "Roundup"}>
+      <header className="rnd-head">
+        <div className="rnd-when">
+          <span className="rnd-badge">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            Roundup
+          </span>
+          <span className="rnd-span">{until ? `${clock(roundup.since)} – ${until}` : `since ${clock(roundup.since)}`}</span>
+          {next && <span className="rnd-next">next {next}</span>}
+        </div>
+        {headline && <p className="rnd-headline">{headline}</p>}
+        {tally.length > 0 && (
+          <ul className="rnd-tally" aria-label="In this roundup">
+            {tally.map((t) => (
+              <li key={t.key} className={`rnd-count rnd-count-${t.key}`}>
+                <span className="rnd-dot" aria-hidden />
+                {t.n} {t.said}
+              </li>
+            ))}
+          </ul>
+        )}
+      </header>
+      {needs ? (
+        <div className="rnd-needs">{needs}</div>
+      ) : (
+        upToYou.length > 0 && (
+          <section className="rnd-needs" aria-labelledby={needsHead}>
+            <span className="sec-label" id={needsHead}>
+              Needs you
+            </span>
+            <Items lines={upToYou} kind="upToYou" />
+          </section>
+        )
+      )}
+      <WhatHappened roundup={roundup} />
+      {decided && <DecidedFold section={decided} n={decidedIn(roundup)} boss={boss} />}
+      {routine > 0 && (
+        <div className="rnd-rest">
+          <Routine count={routine} runs={roundup.runs ?? []} decided={!!decided} />
+        </div>
+      )}
+      <div className="rnd-rest">{children}</div>
+    </article>
   );
 }

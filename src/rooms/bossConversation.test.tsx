@@ -572,6 +572,19 @@ describe("telling you of what it posts", () => {
       expect(dmNotice(HUB, delivered("update"), said, "Allan")).toMatchObject({ quiet: true, title: "Allan · Update" });
   });
 
+  it("notifies as your update settings weighed it, and as before when the hub doesn't say", () => {
+    const word = (mark: Record<string, unknown>) => ({ id: "p1", from: "agent" as const, text: "The export is merged.", mark: { delivery: "update" as const, ...mark } });
+    const inGroup: Delivered = { ...delivered("update"), channel: "desk:boss:9f2cab" };
+    for (const d of [delivered("update"), inGroup]) expect(deliveryNotice(HUB, d, word({ told: true, notify: false, said: "finished" }), "Allan")).toBeNull();
+    expect(deliveryNotice(HUB, delivered("notice"), word({ delivery: "notice", notify: false, said: "stopped" }), "Allan")).toBeNull();
+    expect(deliveryNotice(HUB, delivered("update"), word({ told: true, notify: true, said: "roundup" }), "Allan")).toMatchObject({ urgency: "forYou", quiet: false });
+    const stopped = word({ delivery: "notice", notify: true, said: "stopped" });
+    expect(deliveryNotice(HUB, delivered("notice"), stopped, "Allan")).toMatchObject({ urgency: "forYou", quiet: false, title: "Allan · Message" });
+    expect(deliveryNotice(HUB, inGroup, stopped, "Allan")).toMatchObject({ urgency: "forYou", quiet: false });
+    expect(deliveryNotice(HUB, delivered("update"), word({ told: true }), "Allan")).toEqual(dmNotice(HUB, delivered("update"), word({ told: true }), "Allan"));
+    expect(deliveryNotice(HUB, delivered("notice"), word({ delivery: "notice" }), "Allan")).toMatchObject({ urgency: "new" });
+  });
+
   it("tells you of a group's boss's own words to you in its conversation, as in its DM, and of nothing else there", () => {
     const inGroup = (kind: Delivered["kind"]): Delivered => ({ ...delivered(kind), channel: "desk:boss:9f2cab" });
     const told = { id: "p1", from: "agent" as const, text: "acme-web is merged.", mark: { delivery: "update" as const, told: true } };

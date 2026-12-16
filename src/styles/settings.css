@@ -2076,3 +2076,19 @@ legend.set-label {
   flex-direction: column;
   gap: 4px;
 }
+
+/* Settings › Plans › Top bar: one row an account. */
+.topbar-row {
+  flex-wrap: wrap;
+}
+.topbar-limits,
+.topbar-move {
+  display: flex;
+  gap: 6px;
+}
+.topbar-show {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}

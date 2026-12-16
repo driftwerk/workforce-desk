@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
+import { ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
 import { agentKey, DESK_DM, type Agent, type HubAccount } from "../chat/types";
@@ -8,8 +9,8 @@ import { deskState } from "../restore/boot";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
-import { bossTold, readAloud } from "../voice/useVoice";
-import { DRAIN_PREFIX } from "./drain";
+import { bossTold, readAloud, readUpdate, type Told } from "../voice/useVoice";
+import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { HubLink, type Delivered } from "./link";
 import { activeConversations } from "./surface";
@@ -66,13 +67,14 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
 
 /** What you're told of `d`, delivered into your DM with `name` on `hub`
  *  and kept there as `said`: a boss's own words to you are a message, as
- *  any is. */
+ *  any is, and what your update settings say notifies is for you. */
 export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice {
   const told = !!said?.mark?.told;
+  const notify = said?.mark?.notify;
   return {
     place: { kind: "dm", hub: hub.id, agent: d.agentId },
-    urgency: d.kind === "notice" ? "new" : "forYou",
-    quiet: !told && QUIET.has(d.kind),
+    urgency: d.kind === "notice" && !notify ? "new" : "forYou",
+    quiet: !(notify ?? told) && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
     title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
@@ -83,23 +85,35 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
  *  `name` on `hub` and kept there as `said`: in your DM, all of it as its
  *  kind deserves but a boss's reaction, which shows on your message; in a
  *  thread of it or a group's boss conversation, only the boss's own words
- *  to you and the cards it puts before you, as in its DM. A room's is told
- *  of once it's kept in the room. */
+ *  to you and the cards it puts before you, as in its DM. Nothing your
+ *  update settings say not to notify of. A room's is told of once it's
+ *  kept in the room. */
 export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
-  const forYou = !!said?.mark?.told || !!said?.desk?.suggestions?.length;
+  const notify = said?.mark?.notify;
+  if (notify === false) return null;
+  const forYou = notify ?? (!!said?.mark?.told || !!said?.desk?.suggestions?.length);
   const told =
     (d.channel === DESK_DM && !said?.mark?.reacts_to) || ((d.channel.startsWith(BOSS_CHANNEL) || !!threadParent(d.channel)) && forYou);
   return told ? dmNotice(hub, d, said, name) : null;
 }
 
-/** Reads `said`, delivered as `d` by `agent`, aloud: a boss's own words to
- *  you in its DM as its answer to what you said to it aloud, else what the
- *  hub says is to be heard. */
-export function readDelivered(agent: Agent, d: Delivered, said: HubMessage | undefined) {
+/** What a boss's own words to you, kept with `mark`, are: its turn's
+ *  closing words are no delivery of its own. */
+const toldAs = (mark: NonNullable<HubMessage["mark"]>): Told => ({
+  closing: !mark.delivery,
+  ...(mark.turn ? { turn: mark.turn } : {}),
+});
+
+/** Reads `said`, delivered as `d` by `agent` on `hub`, aloud: a boss's own
+ *  words to you in its DM as its answer to what you said to it aloud, else
+ *  what the hub says is to be heard, else as an update, when you hear
+ *  `agent`'s. */
+export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: HubMessage | undefined) {
   const text = said ? textOf(said) : "";
-  if (!text) return;
-  if (d.channel === DESK_DM && said?.mark?.told && bossTold(agentKey(agent), d.messageId, text)) return;
+  if (!said || !text) return;
+  if (d.channel === DESK_DM && said.mark?.told && bossTold(agentKey(agent), d.messageId, text, toldAs(said.mark))) return;
   if (d.spoken) readAloud(agent, text);
+  else readUpdate(hub, agent, d.kind, said, text);
 }
 
 /** A message was delivered into one of your conversations on `hub`. */
@@ -113,7 +127,8 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
   if (notice) notifyPlace(notice);
-  if (agent) readDelivered(agent, d, said);
+  if (ringsAloud(sourceKey(hub.id, d.agentId, d.messageId))) return;
+  if (agent) readDelivered(hub, agent, d, said);
 }
 
 /** A thread of DM `base` on `parent` was posted in with no turn of its own

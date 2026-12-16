@@ -17,7 +17,9 @@ export const laterSetup = (mine: SetupProgress, theirs: SetupProgress | undefine
 import { choose, defaultShortcuts, resolve, type ShortcutId } from "../shortcuts/keys";
 import { knownLanguages, type LearnLanguage } from "../voice/api";
 import { knownSpeeds } from "../voice/speed";
+import { knownSpoken, type Spoken } from "../voice/updates";
 import { DEFAULT_PICK, useThemeStore } from "../theme/store";
+import { knownAgentAlarms, type AgentAlarm } from "../alarms/alarm";
 
 interface SettingsStore extends Settings {
   formerNames: Record<string, string[]>;
@@ -26,6 +28,7 @@ interface SettingsStore extends Settings {
   talkingHead: boolean;
   talkingHeadModel: string | null;
   talkingHeadModels: Record<string, string>;
+  agentAlarms: Record<string, AgentAlarm>;
   setup: SetupProgress;
   /** Which builds Desk updates to ("stable" or "nightly"), as read; only
    *  `useUpdates().switchChannel` changes it. */
@@ -40,6 +43,8 @@ interface SettingsStore extends Settings {
   learning: Record<string, LearnLanguage>;
   /** How fast agents (by key) speak, where it isn't their voice's own pace. */
   voiceSpeeds: Record<string, number>;
+  /** Which of agents' (by key) updates are read aloud. */
+  spokenUpdates: Record<string, Spoken>;
   /** Each shortcut's keys: the chosen ones, else the default. */
   keys: Record<ShortcutId, string>;
   loaded: boolean;
@@ -78,6 +83,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     talkingHead: s.talkingHead ?? false,
     talkingHeadModel: s.talkingHeadModel ?? null,
     talkingHeadModels: s.talkingHeadModels ?? {},
+    agentAlarms: knownAgentAlarms(s.agentAlarms),
     setup: s.setup ?? NO_SETUP,
     updateChannel: s.updateChannel === "nightly" ? "nightly" : "stable",
     writtenReplies: s.writtenReplies ?? [],
@@ -87,6 +93,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     multilingual: s.multilingual ?? [],
     learning: knownLanguages(s.learning),
     voiceSpeeds: knownSpeeds(s.voiceSpeeds),
+    spokenUpdates: knownSpoken(s.spokenUpdates),
     loaded: true,
   });
 };
@@ -108,6 +115,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   multilingual: [],
   learning: {},
   voiceSpeeds: {},
+  spokenUpdates: {},
   voiceEngine: "cascade",
   audio: DEFAULT_AUDIO,
   shortcuts: {},
@@ -121,6 +129,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   talkingHead: false,
   talkingHeadModel: null,
   talkingHeadModels: {},
+  agentAlarms: {},
   setup: NO_SETUP,
   updateChannel: "stable",
   keys: defaultShortcuts(),
@@ -149,6 +158,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       multilingual: s.multilingual,
       learning: s.learning,
       voiceSpeeds: s.voiceSpeeds,
+      spokenUpdates: s.spokenUpdates,
       voiceEngine: s.voiceEngine,
       audio: s.audio,
       audioAt: s.audioAt,
@@ -163,6 +173,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       talkingHead: s.talkingHead,
       talkingHeadModel: s.talkingHeadModel,
       talkingHeadModels: s.talkingHeadModels,
+      agentAlarms: s.agentAlarms,
       setup: s.setup,
     });
   },
@@ -194,6 +205,16 @@ export const removeCustomVoice = (provider: string, id: string): void => {
   const left = (customVoices[provider] ?? []).filter((v) => v.id !== id);
   const { [provider]: _was, ...others } = customVoices;
   set({ customVoices: left.length ? { ...others, [provider]: left } : others });
+};
+
+/** Changes how `key`'s agent's reminders and jobs ring; a setting given as
+ *  undefined goes back to Desk's own, and an agent left with none is
+ *  forgotten. */
+export const setAgentAlarm = (key: string, patch: AgentAlarm): void => {
+  const { agentAlarms, set } = useSettings.getState();
+  const { [key]: was, ...others } = agentAlarms;
+  const next = Object.fromEntries(Object.entries({ ...was, ...patch }).filter(([, v]) => v !== undefined));
+  set({ agentAlarms: Object.keys(next).length ? { ...others, [key]: next } : others });
 };
 
 /** Pictures from `site` show in agent markdown without a click. */

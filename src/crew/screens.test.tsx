@@ -632,3 +632,25 @@ describe("Updates in a boss's Settings", () => {
     expect(screen.queryByRole("heading", { name: "Updates" })).toBeNull();
   });
 });
+
+describe("Spoken updates among an agent's Settings", () => {
+  const local = { id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" };
+  const ledger: Agent = { hubId: "local", id: "ledger", name: "Ledger", model: null, provider: null, isDefault: false };
+
+  beforeEach(() => {
+    useDesk.setState({ hub: fakeHub() });
+    useChat.setState({ hubs: [local], roster: [ledger], hubFeatures: {} });
+  });
+
+  it("has its own section, linked after How they sound, where the hub writes updates to be heard", async () => {
+    const { unmount } = render(<AgentSettings agent={ledger} hub={local} onOpenFiles={() => {}} />);
+    await screen.findByDisplayValue("Ledger");
+    expect(screen.queryByRole("heading", { name: "Spoken updates" })).toBeNull();
+    unmount();
+    useChat.setState({ hubFeatures: { local: new Set(["desk.speech"]) } });
+    render(<AgentSettings agent={ledger} hub={local} onOpenFiles={() => {}} />);
+    expect(await screen.findByRole("heading", { name: "Spoken updates" })).toBeTruthy();
+    const links = within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent);
+    expect(links.slice(links.indexOf("How they sound"), links.indexOf("How they sound") + 2)).toEqual(["How they sound", "Spoken updates"]);
+  });
+});

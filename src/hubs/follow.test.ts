@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubMessage } from "../chat/history";
 import { threadChannel } from "../chat/thread";
 import { DESK_DM, type Agent } from "../chat/types";
-import { bossTold, readAloud } from "../voice/useVoice";
+import { bossTold, readAloud, readUpdate } from "../voice/useVoice";
 import { readDelivered } from "./follow";
 import type { Delivered } from "./link";
 
-vi.mock("../voice/useVoice", () => ({ bossTold: vi.fn(() => false), readAloud: vi.fn() }));
+vi.mock("../voice/useVoice", () => ({ bossTold: vi.fn(() => false), readAloud: vi.fn(), readUpdate: vi.fn() }));
 
+const hub = { id: "hub-1", url: "http://hub" };
 const allan: Agent = { hubId: "hub-1", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
 
 const delivered = (over: Partial<Delivered> = {}): Delivered => ({
@@ -27,30 +28,46 @@ const update: HubMessage = { id: "m1", from: "agent", text: "The export is merge
 beforeEach(() => {
   vi.mocked(bossTold).mockReset().mockReturnValue(false);
   vi.mocked(readAloud).mockReset();
+  vi.mocked(readUpdate).mockReset();
 });
 
 describe("reading a delivery aloud", () => {
   it("gives a boss's own words to you in its DM to what you said to it aloud", () => {
     vi.mocked(bossTold).mockReturnValue(true);
-    readDelivered(allan, delivered({ spoken: true }), told);
-    expect(bossTold).toHaveBeenCalledWith("hub-1/allan", "m1", "The export is merged.");
+    readDelivered(hub, allan, delivered({ spoken: true }), told);
+    expect(bossTold).toHaveBeenCalledWith("hub-1/allan", "m1", "The export is merged.", { closing: false });
     expect(readAloud).not.toHaveBeenCalled();
   });
 
+  it("says which of a boss's words to you are the closing words its turn kept: no delivery of its own", () => {
+    readDelivered(hub, allan, delivered({ messageId: "kept-1" }), { id: "kept-1", from: "agent", text: "Both wait on review.", mark: { told: true, turn: "c:2" } });
+    expect(bossTold).toHaveBeenCalledWith("hub-1/allan", "kept-1", "Both wait on review.", { closing: true, turn: "c:2" });
+  });
+
   it("reads what the hub says is to be heard when nothing said aloud waits on it", () => {
-    readDelivered(allan, delivered({ spoken: true }), told);
+    readDelivered(hub, allan, delivered({ spoken: true }), told);
     expect(readAloud).toHaveBeenCalledWith(allan, "The export is merged.");
-    readDelivered(allan, delivered({ spoken: true }), update);
+    readDelivered(hub, allan, delivered({ spoken: true }), update);
     expect(bossTold).toHaveBeenCalledTimes(1);
     expect(readAloud).toHaveBeenCalledTimes(2);
   });
 
   it("leaves a boss's words in a thread, and anything not to be heard or with no words, unread", () => {
-    readDelivered(allan, delivered({ channel: threadChannel("p1") }), told);
-    readDelivered(allan, delivered(), told);
-    readDelivered(allan, delivered({ spoken: true }), undefined);
-    readDelivered(allan, delivered({ spoken: true }), { ...told, text: "" });
+    readDelivered(hub, allan, delivered({ channel: threadChannel("p1") }), told);
+    readDelivered(hub, allan, delivered(), told);
+    readDelivered(hub, allan, delivered({ spoken: true }), undefined);
+    readDelivered(hub, allan, delivered({ spoken: true }), { ...told, text: "" });
     expect(bossTold).toHaveBeenCalledTimes(1);
     expect(readAloud).not.toHaveBeenCalled();
+  });
+
+  it("offers what isn't to be heard, and isn't what was said aloud waits on, as an update", () => {
+    readDelivered(hub, allan, delivered({ kind: "question" }), update);
+    expect(readUpdate).toHaveBeenCalledWith(hub, allan, "question", update, "The export is merged.");
+    vi.mocked(bossTold).mockReturnValue(true);
+    readDelivered(hub, allan, delivered(), told);
+    readDelivered(hub, allan, delivered({ spoken: true }), update);
+    readDelivered(hub, allan, delivered(), { ...update, text: "" });
+    expect(readUpdate).toHaveBeenCalledTimes(1);
   });
 });

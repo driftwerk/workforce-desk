@@ -1,0 +1,281 @@
+import type { DeliveryKind } from "../chat/types";
+import { firstLine } from "../unread/notices";
+import { speakable } from "../voice/speakable";
+
+// A reminder's or a scheduled job's firing, as it rings on Desk: Desk's
+// own way, each agent's own over it (Settings, by agent), and whatever the
+// reminder or job sets over that (the hub's `workforce_core::alarm`).
+
+export const POSITIONS = ["center", "top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right"] as const;
+export type AlarmPosition = (typeof POSITIONS)[number];
+
+export const SIZES = ["compact", "regular", "large"] as const;
+export type AlarmSize = (typeof SIZES)[number];
+
+export const SCREENS = ["active", "desk", "every"] as const;
+export type AlarmScreen = (typeof SCREENS)[number];
+
+export const SOUNDS = ["tone", "tone_then_voice", "voice", "silent"] as const;
+export type AlarmSound = (typeof SOUNDS)[number];
+
+export const TONES = ["bell", "chime", "pulse", "marimba", "tide", "klaxon"] as const;
+export type AlarmTone = (typeof TONES)[number];
+
+export const SAYS = ["title_and_note", "title", "words"] as const;
+export type AlarmSays = (typeof SAYS)[number];
+
+/** Tones Desk no longer has, as the nearest it does. */
+const TONE_WAS: Readonly<Record<string, AlarmTone>> = { beacon: "klaxon", digital: "pulse" };
+
+export const POSITION_LABEL: Record<AlarmPosition, string> = {
+  center: "Middle",
+  top_left: "Top left",
+  top: "Top",
+  top_right: "Top right",
+  bottom_left: "Bottom left",
+  bottom: "Bottom",
+  bottom_right: "Bottom right",
+};
+
+export const SIZE_LABEL: Record<AlarmSize, string> = { compact: "Compact", regular: "Regular", large: "Large" };
+
+export const SCREEN_LABEL: Record<AlarmScreen, string> = {
+  active: "The screen I’m using",
+  desk: "The screen Desk is on",
+  every: "Every screen",
+};
+
+/** What you hear, said of the agent `name`. */
+export const soundLabel = (sound: AlarmSound, name: string): string =>
+  ({ tone: "Alarm only", tone_then_voice: `Alarm, then ${name} says it`, voice: `${name} says it`, silent: "Silent" })[sound];
+
+export const TONE_LABEL: Record<AlarmTone, { name: string; about: string }> = {
+  bell: { name: "Harbour bell", about: "Two soft strikes" },
+  chime: { name: "Chime", about: "Rising three notes" },
+  pulse: { name: "Pulse", about: "Gentle beeps" },
+  marimba: { name: "Marimba", about: "Warm and wooden" },
+  tide: { name: "Tide", about: "Slow swell" },
+  klaxon: { name: "Klaxon", about: "Hard to ignore" },
+};
+
+export const SAYS_LABEL: Record<AlarmSays, string> = {
+  title_and_note: "The reminder’s title and note",
+  title: "Just the title",
+  words: "Words written on each reminder",
+};
+
+/** The most each number may be, as the hub holds a job's own to. */
+export const MAX_REPEAT_MINUTES = 60;
+export const MAX_SNOOZE_MINUTES = 24 * 60;
+export const MAX_SNOOZES = 20;
+
+/** How an alarm rings. */
+export interface AlarmSettings {
+  ring: boolean;
+  position: AlarmPosition;
+  size: AlarmSize;
+  screen: AlarmScreen;
+  overFullScreen: boolean;
+  sound: AlarmSound;
+  tone: AlarmTone;
+  louder: boolean;
+  says: AlarmSays;
+  repeatMinutes: number;
+  snoozeMinutes: number;
+  snoozes: number;
+}
+
+/** How an alarm rings where neither its agent nor it says. */
+export const BUILT_IN: AlarmSettings = {
+  ring: true,
+  position: "top_right",
+  size: "regular",
+  screen: "desk",
+  overFullScreen: false,
+  sound: "tone",
+  tone: "chime",
+  louder: false,
+  says: "title",
+  repeatMinutes: 1,
+  snoozeMinutes: 5,
+  snoozes: 3,
+};
+
+/** An agent's own way, as settings keep it by agent key: whatever it
+ *  leaves out is Desk's own. */
+export type AgentAlarm = Partial<AlarmSettings>;
+
+/** A firing's alarm, as the hub marks it: the job's name and whatever it
+ *  sets in place of its agent's. */
+export interface DeskAlarm {
+  name: string;
+  ring?: boolean;
+  position?: string;
+  size?: string;
+  screen?: string;
+  over_full_screen?: boolean;
+  sound?: string;
+  tone?: string;
+  louder?: boolean;
+  says?: string;
+  say?: string;
+  repeat_minutes?: number;
+  snooze_minutes?: number;
+  snoozes?: number;
+}
+
+/** How a ringing alarm shows and sounds. */
+type Shown = Omit<AlarmSettings, "ring" | "says">;
+
+/** A reminder or job ringing: what it says, where and how, and how many
+ *  times it has been snoozed. */
+export interface Ringing extends Shown {
+  /** The firing's own key (`hub/agent/message`). */
+  id: string;
+  kind: "reminder" | "job";
+  /** Who it's from, by name. */
+  agent: string;
+  /** The agent's key, whose voice says it. */
+  agentKey: string;
+  name: string;
+  text: string;
+  /** What the voice says, worded to be heard. */
+  say: string;
+  snoozed: number;
+  /** When it began ringing this time (ms). */
+  at: number;
+  /** One rung to try the agent's settings: its snooze lasts seconds. */
+  trial?: boolean;
+}
+
+const oneOf = <T extends string>(all: readonly T[], v: unknown): T | undefined => all.find((x) => x === v);
+
+const toneOf = (v: unknown): AlarmTone | undefined => oneOf(TONES, v) ?? (typeof v === "string" ? TONE_WAS[v] : undefined);
+
+const flag = (v: unknown): boolean | undefined => (typeof v === "boolean" ? v : undefined);
+
+const within = (v: unknown, least: number, most: number): number | undefined =>
+  typeof v === "number" && Number.isInteger(v) && v >= least && v <= most ? v : undefined;
+
+/** What of `saved` (an agent's own, or a job's) this Desk can ring, the
+ *  rest left out. */
+export const knownAlarm = (saved: Readonly<Record<string, unknown>> | null | undefined): AgentAlarm => {
+  const known: AgentAlarm = {
+    ring: flag(saved?.ring),
+    position: oneOf(POSITIONS, saved?.position),
+    size: oneOf(SIZES, saved?.size),
+    screen: oneOf(SCREENS, saved?.screen),
+    overFullScreen: flag(saved?.overFullScreen),
+    sound: oneOf(SOUNDS, saved?.sound),
+    tone: toneOf(saved?.tone),
+    louder: flag(saved?.louder),
+    says: oneOf(SAYS, saved?.says),
+    repeatMinutes: within(saved?.repeatMinutes, 0, MAX_REPEAT_MINUTES),
+    snoozeMinutes: within(saved?.snoozeMinutes, 1, MAX_SNOOZE_MINUTES),
+    snoozes: within(saved?.snoozes, 0, MAX_SNOOZES),
+  };
+  return Object.fromEntries(Object.entries(known).filter(([, v]) => v !== undefined));
+};
+
+/** The agents' own ways as saved, each one's unknown settings left out
+ *  and an agent that keeps none forgotten. */
+export const knownAgentAlarms = (saved: Readonly<Record<string, Record<string, unknown>>> | undefined): Record<string, AgentAlarm> =>
+  Object.fromEntries(
+    Object.entries(saved ?? {})
+      .map(([key, alarm]) => [key, knownAlarm(alarm)] as const)
+      .filter(([, alarm]) => Object.keys(alarm).length > 0),
+  );
+
+/** A job's own way, as the hub marks its firing, in Desk's words: its own
+ *  words are what the voice says unless it says otherwise. */
+const ofJob = (alarm: DeskAlarm): AgentAlarm =>
+  knownAlarm({
+    ...alarm,
+    overFullScreen: alarm.over_full_screen,
+    says: alarm.says ?? (alarm.say?.trim() ? "words" : undefined),
+    repeatMinutes: alarm.repeat_minutes,
+    snoozeMinutes: alarm.snooze_minutes,
+  });
+
+/** How an alarm rings: Desk's own way, under each layer after it. */
+export const settle = (...layers: AgentAlarm[]): AlarmSettings => Object.assign({ ...BUILT_IN }, ...layers);
+
+const REMINDER_OPENING = /^\u{1f514}\s*Reminder:\s*/u;
+
+/** What an alarm is called: a reminder's first line, without the bell its
+ *  heading says already, or a job's name. */
+export const titleOf = (r: Pick<Ringing, "kind" | "name" | "text">): string =>
+  r.kind === "reminder" ? firstLine(r.text.replace(REMINDER_OPENING, "")) : r.name;
+
+/** What more it says: a reminder's lines after its first, or what a job
+ *  answered. */
+export const noteOf = (r: Pick<Ringing, "kind" | "text">): string =>
+  r.kind === "reminder" ? r.text.split("\n").slice(1).join("\n").trim() : r.text.trim();
+
+/** What the voice says, as `says` asks, by voice mode's rules (no code,
+ *  markup or links read out). */
+export const spoken = (says: AlarmSays, title: string, note: string, words?: string): string => {
+  const said = says === "words" && words?.trim() ? words.trim() : says === "title_and_note" && note ? `${title}. ${firstLine(note)}` : title;
+  return speakable(said);
+};
+
+/** A firing of `kind` that the hub marked `alarm`, delivered by the agent
+ *  `agentKey` (called `agent`) saying `text`: ringing as the agent's own
+ *  way (`agentAlarms`) and the job's set, from `now`. Null when it
+ *  doesn't ring. */
+export const ringing = (
+  agentAlarms: Readonly<Record<string, AgentAlarm>>,
+  firing: { id: string; kind: DeliveryKind | undefined; agent: string; agentKey: string; text: string; alarm: DeskAlarm },
+  now: number,
+): Ringing | null => {
+  const { kind, alarm } = firing;
+  if (kind !== "reminder" && kind !== "job") return null;
+  const { ring, says, ...shown } = settle(agentAlarms[firing.agentKey] ?? {}, ofJob(alarm));
+  if (!ring) return null;
+  const named = { kind, name: alarm.name, text: firing.text };
+  return {
+    ...shown,
+    id: firing.id,
+    kind,
+    agent: firing.agent,
+    agentKey: firing.agentKey,
+    name: alarm.name,
+    text: firing.text,
+    say: spoken(says, titleOf(named), noteOf(named), alarm.say),
+    snoozed: 0,
+    at: now,
+  };
+};
+
+/** A length of minutes, as a button says it. */
+export const minutesLabel = (minutes: number): string =>
+  minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;
+
+/** How many more times `r` can be snoozed. */
+export const snoozesLeft = (r: Ringing): number => Math.max(0, r.snoozes - r.snoozed);
+
+/** Until when `r` sounds: it always sounds once. */
+export const soundsUntil = (r: Ringing): number => r.at + r.repeatMinutes * 60_000;
+
+/** How long `r`'s snooze puts it off (ms): seconds when it is a trial. */
+export const snoozeMs = (r: Ringing): number => (r.trial ? 4_000 : r.snoozeMinutes * 60_000);
+
+/** How loud `r` rings `elapsed` ms into its sounding: from soft to full
+ *  over its time when it gets louder, else full. */
+export const gainAt = (r: Ringing, elapsed: number): number => {
+  const span = r.repeatMinutes * 60_000;
+  return r.louder && span > 0 ? Math.min(1, 0.25 + (0.75 * Math.max(0, elapsed)) / span) : 1;
+};
+
+/** `v` as kept, a ringing alarm, with what a Desk before sizes and screens
+ *  kept filled in as Desk's own; null when it is none. */
+export const keptRinging = (v: unknown): Ringing | null => {
+  if (typeof v !== "object" || v === null) return null;
+  const kept = v as Record<string, unknown>;
+  const named = ["id", "agent", "agentKey", "name", "text", "say"].every((k) => typeof kept[k] === "string");
+  const counted = [kept.snoozed, kept.at].every((n) => typeof n === "number" && Number.isFinite(n));
+  const sounded = oneOf(POSITIONS, kept.position) && oneOf(SOUNDS, kept.sound) && toneOf(kept.tone);
+  if (!(kept.kind === "reminder" || kept.kind === "job") || !named || !counted || !sounded) return null;
+  const { ring: _ring, says: _says, ...shown } = settle(knownAlarm(kept));
+  return { ...(kept as unknown as Ringing), ...shown };
+};

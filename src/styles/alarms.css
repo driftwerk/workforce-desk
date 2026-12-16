@@ -1,0 +1,322 @@
+/* Alarms: the popups' own windows, and an agent's Reminders settings. */
+
+.alarm-window {
+  position: fixed;
+  inset: 0;
+  padding: 12px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+.alarm-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pop {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.pop.large {
+  gap: 16px;
+  padding: 20px;
+  border-color: var(--signal);
+  box-shadow: 0 0 0 4px var(--signal-soft), var(--shadow);
+}
+.pop.compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: var(--radius);
+}
+.pop.last {
+  border-color: var(--blocked);
+}
+.pop.missed {
+  background: var(--surface);
+  box-shadow: none;
+}
+.pop-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.pop-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--signal-soft);
+  font-size: 18px;
+}
+.pop.missed .pop-icon {
+  background: var(--bg);
+  color: var(--faint);
+}
+.pop-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pop-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--signal-soft-text);
+}
+.pop.missed .pop-who {
+  color: var(--faint);
+}
+.pop-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 19px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.pop.large .pop-title {
+  font-size: 24px;
+}
+.pop-note {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.pop-line {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pop-sound {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pop-sound .pop-line {
+  flex: 1;
+}
+.pop-sound .time {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+.pop.last .pop-sound {
+  color: var(--blocked);
+}
+.pop .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--signal);
+}
+.pop-actions {
+  display: flex;
+  gap: 8px;
+}
+.pop-actions .btn {
+  flex: 1;
+  min-height: 44px;
+}
+.pop.compact .btn {
+  min-height: 32px;
+  padding: 0 12px;
+}
+.pop .chip.warn,
+.pill .chip.warn {
+  border-color: transparent;
+  background: var(--blocked-soft);
+  color: var(--blocked);
+}
+.ringing {
+  animation: alarm-ring 1.2s ease-in-out infinite;
+}
+@keyframes alarm-ring {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  10%,
+  30% {
+    transform: rotate(-12deg);
+  }
+  20%,
+  40% {
+    transform: rotate(12deg);
+  }
+  50% {
+    transform: rotate(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ringing {
+    animation: none;
+  }
+}
+
+.pill {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: var(--shadow-soft);
+  font-size: 13px;
+}
+.pill .pop-line {
+  flex: 1;
+}
+.pill .btn {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+/* An agent's Reminders settings. */
+.agent-alarm-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px 20px;
+  margin-top: 12px;
+}
+.agent-alarm-fields .alarm-wide,
+.agent-alarm-fields .set-group:has(.alarm-tones) {
+  grid-column: 1 / -1;
+}
+.agent-alarm-fields .field-row {
+  align-items: center;
+  gap: 12px;
+}
+.agent-alarm-fields select {
+  min-height: 36px;
+}
+.agent-alarm-fields .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.alarm-spots {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 6px;
+  width: 168px;
+  height: 104px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--sunken);
+}
+.alarm-spot {
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.alarm-spot[aria-checked="true"] {
+  border: 0;
+  background: var(--signal);
+}
+.alarm-tones {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+.alarm-tone {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.alarm-tone[data-on="true"] {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+.alarm-tone-play {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+}
+.alarm-tone-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.alarm-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.alarm-stepper .btn {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+.alarm-stepper output {
+  min-width: 2ch;
+  text-align: center;
+  font-family: var(--font-mono);
+}
+.alarm-timeline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.alarm-timeline li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 10px;
+  border-left: 2px solid var(--signal);
+  font-size: 13px;
+}
+.alarm-timeline li[data-last="true"] {
+  border-left-color: var(--blocked);
+}
