@@ -10,7 +10,6 @@
 //! cascade listens for that conversation alone; otherwise voice by name runs
 //! on the engine Settings name, if it's on.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -118,7 +117,7 @@ pub struct Voice {
     judging: Mutex<Option<String>>,
     /// The talking head's view of whichever engine has the audio.
     face: Arc<Face>,
-    face_model: PathBuf,
+    faces: face::Kept,
 }
 
 impl Voice {
@@ -146,7 +145,7 @@ impl Voice {
             enabling: AtomicBool::new(false),
             judging: Mutex::new(None),
             face,
-            face_model: paths.face_model(),
+            faces: face::Kept::new(paths),
         }
     }
 
@@ -191,12 +190,13 @@ impl Voice {
     }
 
     /// Puts the talking head as `settings` have it: shown or not, and
-    /// without Desk's copy of a model no longer chosen.
+    /// without Desk's copies of models no longer chosen.
     pub fn follow_face(&self, settings: &crate::files::Settings) {
         self.face.show(settings.talking_head);
-        if settings.talking_head_model.is_none() {
-            face::forget(&self.face_model);
-        }
+        self.faces.follow(
+            settings.talking_head_model.as_deref(),
+            &settings.talking_head_models,
+        );
     }
 
     fn events(&self, app: AppHandle) -> Events {
@@ -645,15 +645,17 @@ pub fn voice_speak(
     }
 }
 
-/// Has the person pick a VRM model for the talking head and keeps Desk's
-/// own copy of it; the model's file name, or none when they cancel.
+/// Has the person pick a VRM model for `agent`'s face (the usual face for
+/// none) and keeps Desk's own copy of it; the model's file name, or none
+/// when they cancel.
 #[tauri::command]
 pub async fn voice_face_choose(
     app: AppHandle,
     voice: State<'_, Voice>,
+    agent: Option<String>,
 ) -> CommandResult<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
-    let kept = voice.face_model.clone();
+    let kept = voice.faces.at(agent.as_deref());
     crate::blocking(move || {
         let Some(picked) = app
             .dialog()
@@ -674,10 +676,14 @@ pub async fn voice_face_choose(
     .await
 }
 
-/// The talking head's model, as Desk keeps it.
+/// `agent`'s own model for the talking head (the usual face's for none),
+/// as Desk keeps it.
 #[tauri::command]
-pub async fn voice_face_model(voice: State<'_, Voice>) -> CommandResult<tauri::ipc::Response> {
-    let kept = voice.face_model.clone();
+pub async fn voice_face_model(
+    voice: State<'_, Voice>,
+    agent: Option<String>,
+) -> CommandResult<tauri::ipc::Response> {
+    let kept = voice.faces.at(agent.as_deref());
     crate::blocking(move || face::read(&kept))
         .await
         .map(tauri::ipc::Response::new)

@@ -107,6 +107,19 @@ describe("spoken turns", () => {
     expect(useVoiceStore.getState().mood).toBe("neutral");
   });
 
+  it("remembers who was last spoken to, through someone missing, until voice goes off", () => {
+    useVoiceStore.setState({ talkingWith: null });
+    const turns = fresh();
+    turns.heard({ agent: "Atlas", text: "status?" });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+    turns.heard({ agent: "Nobody", text: "are you there?" });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+    turns.status({ state: "listening", conversation: null });
+    expect(useVoiceStore.getState().talkingWith).toBe(key);
+    turns.status({ state: "off" });
+    expect(useVoiceStore.getState().talkingWith).toBeNull();
+  });
+
   it("tells the model when it named someone who isn't there", () => {
     fresh().heard({ agent: "Scout", text: "run it", callId: "fc-2" });
     expect(calls("voice_tool_result")).toEqual([

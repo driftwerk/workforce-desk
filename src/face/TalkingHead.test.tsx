@@ -1,156 +1,99 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSettings } from "../settings/store";
+import { QUIET, useMic } from "../voice/mic";
 import { useVoiceStore } from "../voice/store";
-import type { FaceEvent } from "./api";
-import { RESTING_MOUTH } from "./draw";
-import type { Shown } from "./model";
-import { inConversation, NOTHING_HEARD, told } from "./senses";
-import { faceChosen, useFaceStore } from "./store";
+import { choiceId, faceChosen, USUAL, useFaceStore, type Report } from "./store";
 import { TalkingHead } from "./TalkingHead";
+import { latest, sendFaceState, type FaceState } from "./window";
 
-const shown = (): Shown => ({ terms: "Atlas · by Someone", show: () => undefined, dispose: () => undefined });
-const readable = (): Promise<ArrayBuffer> => Promise.resolve(new ArrayBuffer(8));
+const heard = vi.hoisted(() => ({ ready: null as (() => void) | null, report: null as ((r: Report) => void) | null }));
 
-const face = vi.hoisted(() => ({
-  listener: null as ((e: FaceEvent) => void) | null,
-  read: 0,
-  model: null as unknown as () => Promise<ArrayBuffer>,
-  open: null as unknown as () => Promise<Shown>,
-}));
-
-vi.mock("./api", () => ({
-  faceModel: () => {
-    face.read++;
-    return face.model();
+vi.mock("./window", () => ({
+  latest: vi.fn(() => vi.fn(() => Promise.resolve())),
+  sendFaceState: vi.fn(() => Promise.resolve()),
+  onFaceReady: (f: () => void) => {
+    heard.ready = f;
+    return Promise.resolve(() => (heard.ready = null));
   },
-  onFace: (f: (e: FaceEvent) => void) => {
-    face.listener = f;
-    return Promise.resolve(() => {
-      face.listener = null;
-    });
+  onFaceReport: (f: (r: Report) => void) => {
+    heard.report = f;
+    return Promise.resolve(() => (heard.report = null));
   },
 }));
 
-let frames: FrameRequestCallback[] = [];
-const nextFrames = (n: number, ms = 16) => {
-  for (let i = 0; i < n; i++) {
-    act(() => {
-      vi.advanceTimersByTime(ms);
-      const due = frames;
-      frames = [];
-      due.forEach((f) => f(Date.now()));
-    });
-  }
-};
-const settle = () => act(async () => vi.runAllTimersAsync());
-
-vi.mock("./vrm", () => ({ openVrm: () => face.open() }));
+const showFaceWindow = vi.mocked(latest).mock.results[0]!.value as ReturnType<typeof vi.fn>;
+const shown = () => showFaceWindow.mock.calls.at(-1)?.[0];
+const told = (): FaceState => vi.mocked(sendFaceState).mock.calls.at(-1)![0];
+const worn = () => told().wearing?.face ?? null;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-  vi.setSystemTime(1_000_000);
-  frames = [];
-  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
-  vi.stubGlobal("cancelAnimationFrame", () => undefined);
-  Object.assign(face, { listener: null, read: 0, model: readable, open: () => Promise.resolve(shown()) });
-  useSettings.setState({ loaded: true, talkingHead: true, talkingHeadModel: null });
-  useVoiceStore.setState({ status: { state: "live", agent: "Atlas" }, thinking: false, mood: "neutral" });
-  useFaceStore.setState({ chosen: 0, terms: null, failure: null });
+  showFaceWindow.mockClear();
+  vi.mocked(sendFaceState).mockClear();
+  Object.assign(heard, { ready: null, report: null });
+  useSettings.setState({ loaded: true, talkingHead: true, talkingHeadModel: "Usual.vrm", talkingHeadModels: { "local/kai": "Kai.vrm" } });
+  useVoiceStore.setState({ status: { state: "live", agent: "Kai" }, thinking: false, mood: "neutral", speakingFor: null, talkingWith: null });
+  useMic.setState(QUIET);
+  useFaceStore.setState({ faces: {} });
 });
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
+afterEach(cleanup);
+
+it("has the face's window open only while its setting and voice are both on and voice is ready", () => {
+  render(<TalkingHead />);
+  expect(shown()).toBe(true);
+  act(() => useVoiceStore.setState({ status: { state: "downloading", model: "kokoro", progress: 0.4 } }));
+  expect(shown()).toBe(false);
+  act(() => useVoiceStore.setState({ status: { state: "live", agent: "Kai" } }));
+  expect(shown()).toBe(true);
+  act(() => useVoiceStore.setState({ status: { state: "off" } }));
+  expect(shown()).toBe(false);
+  act(() => useVoiceStore.setState({ status: { state: "live", agent: "Kai" } }));
+  act(() => useSettings.setState({ talkingHead: false }));
+  expect(shown()).toBe(false);
 });
 
-describe("what the face is told", () => {
-  it("keeps speech to come, drops it all when hushed, and follows the person", () => {
-    const spoken = told(NOTHING_HEARD, { kind: "speak", at: 100, step: 20, mouths: [[1, 0, 0]] }, 50);
-    expect(spoken.runs).toHaveLength(1);
-    const hushed = told(spoken, { kind: "hush" }, 110);
-    expect(hushed).toMatchObject({ runs: [], hushedAt: 110 });
-    const loud = told(told(hushed, { kind: "hearing", speaking: true }, 120), { kind: "level", level: 0.2 }, 130);
-    expect(loud).toMatchObject({ hearing: true, level: 0.2 });
-    expect(told(loud, { kind: "hearing", speaking: false }, 140)).toMatchObject({ hearing: false, level: 0 });
-  });
-
-  it("counts a conversation from a session opening to its answer", () => {
-    expect(inConversation({ state: "listening", conversation: null }, false)).toBe(false);
-    expect(inConversation({ state: "listening", conversation: null }, true)).toBe(true);
-    expect(inConversation({ state: "live", agent: null }, false)).toBe(true);
-    expect(inConversation({ state: "speaking" }, false)).toBe(true);
-    expect(inConversation({ state: "listening", conversation: "hub/atlas" }, false)).toBe(true);
-    expect(inConversation({ state: "off" }, false)).toBe(false);
-  });
+it("wears the face of whoever the person is talking with, switching as they do", () => {
+  render(<TalkingHead />);
+  expect(worn()).toBe(USUAL);
+  act(() => useVoiceStore.setState({ talkingWith: "local/kai" }));
+  expect(worn()).toBe("local/kai");
+  act(() => useMic.setState({ talk: "local/ada" }));
+  expect(worn()).toBe(USUAL);
+  act(() => useVoiceStore.setState({ speakingFor: "local/kai" }));
+  expect(worn()).toBe("local/kai");
+  act(() => useSettings.setState({ talkingHeadModels: {} }));
+  expect(worn()).toBe(USUAL);
+  act(() => useSettings.setState({ talkingHeadModel: null }));
+  expect(told().wearing).toBeNull();
 });
 
-describe("the talking head", () => {
-  it("is shown only while its setting and voice are both on and voice is ready", () => {
-    const { container } = render(<TalkingHead />);
-    expect(container.querySelector(".talking-head")).not.toBeNull();
-    act(() => useVoiceStore.setState({ status: { state: "downloading", model: "kokoro", progress: 0.4 } }));
-    expect(container.querySelector(".talking-head")).toBeNull();
-    act(() => useVoiceStore.setState({ status: { state: "off" } }));
-    expect(container.querySelector(".talking-head")).toBeNull();
-    act(() => useVoiceStore.setState({ status: { state: "live", agent: "Atlas" } }));
-    act(() => useSettings.setState({ talkingHead: false }));
-    expect(container.querySelector(".talking-head")).toBeNull();
-  });
+it("wears a model chosen again as a new one", () => {
+  useVoiceStore.setState({ talkingWith: "local/kai" });
+  render(<TalkingHead />);
+  expect(told().wearing).toEqual({ face: "local/kai", id: choiceId(0) });
+  act(() => faceChosen("local/kai"));
+  expect(told().wearing).toEqual({ face: "local/kai", id: choiceId(1) });
+});
 
-  it("moves its mouth with the speech it's told of, and shuts it when hushed", () => {
-    const { container } = render(<TalkingHead />);
-    const mouth = () => container.querySelector(".face-mouth")!.getAttribute("d");
-    nextFrames(3);
-    const rest = mouth();
-    expect(rest).toBe(RESTING_MOUTH);
-    act(() => face.listener!({ kind: "speak", at: Date.now(), step: 20, mouths: Array.from({ length: 50 }, () => [0.9, 0.2, 0] as const) }));
-    nextFrames(5);
-    expect(mouth()).not.toBe(rest);
-    const open = mouth()!;
-    act(() => face.listener!({ kind: "hush" }));
-    nextFrames(10);
-    expect(mouth()).not.toBe(open);
-    expect(container.querySelector(".face-teeth")!.getAttribute("opacity")).toBe("0");
-  });
+it("tells the conversation around the face and the theme, and tells a window that's ready", () => {
+  render(<TalkingHead />);
+  act(() => useVoiceStore.setState({ thinking: true, mood: "pleased" }));
+  expect(told().around).toEqual({ engaged: true, thinking: true, reply: "pleased" });
+  expect(told().theme.colors.raised).toEqual(expect.any(String));
+  vi.mocked(sendFaceState).mockClear();
+  act(() => heard.ready!());
+  expect(told().around.reply).toBe("pleased");
+});
 
-  it("wears Desk's drawing while its model opens, then the model, and says who made it", async () => {
-    let opened = (_: Shown) => undefined as void;
-    face.open = () => new Promise((done) => (opened = done));
-    useSettings.setState({ talkingHeadModel: "Atlas.vrm" });
-    const { container } = render(<TalkingHead />);
-    await settle();
-    expect(container.querySelector(".face-mouth")).not.toBeNull();
-    expect(container.querySelector(".face-model.face-opening")).not.toBeNull();
-    await act(async () => opened(shown()));
-    expect(container.querySelector(".face-mouth")).toBeNull();
-    expect(container.querySelector(".face-model:not(.face-opening)")).not.toBeNull();
-    expect(useFaceStore.getState().terms).toBe("Atlas · by Someone");
-  });
-
-  it("wears Desk's drawing when its model can't be read, says why, and tries again when chosen again", async () => {
-    face.model = () => Promise.reject(new Error("No model is chosen for the talking head."));
-    useSettings.setState({ talkingHeadModel: "Atlas.vrm" });
-    const { container } = render(<TalkingHead />);
-    await settle();
-    expect(container.querySelector(".face-model")).toBeNull();
-    expect(container.querySelector(".face-mouth")).not.toBeNull();
-    expect(useFaceStore.getState().failure).toBe("No model is chosen for the talking head.");
-    face.model = readable;
-    act(() => faceChosen());
-    await settle();
-    expect(face.read).toBe(2);
-    expect(container.querySelector(".face-model:not(.face-opening)")).not.toBeNull();
-  });
-
-  it("tries a model that couldn't be shown again when voice comes back on", async () => {
-    useFaceStore.setState({ failure: "The talking head's model can't be read: busy" });
-    useSettings.setState({ talkingHeadModel: "Atlas.vrm" });
-    const { container } = render(<TalkingHead />);
-    await settle();
-    expect(face.read).toBe(1);
-    expect(useFaceStore.getState().failure).toBeNull();
-    expect(container.querySelector(".face-model:not(.face-opening)")).not.toBeNull();
-  });
+it("wears another face when a model can't be shown, and tries it again when voice comes back on", () => {
+  useVoiceStore.setState({ talkingWith: "local/kai" });
+  render(<TalkingHead />);
+  act(() => heard.report!({ face: "local/kai", id: choiceId(0), terms: "Kai · by Someone" }));
+  expect(useFaceStore.getState().faces["local/kai"]?.terms).toBe("Kai · by Someone");
+  act(() => heard.report!({ face: "local/kai", id: choiceId(0), failure: "That file isn't a VRM model." }));
+  expect(worn()).toBe(USUAL);
+  act(() => useVoiceStore.setState({ status: { state: "off" } }));
+  act(() => useVoiceStore.setState({ status: { state: "live", agent: "Kai" } }));
+  expect(worn()).toBe("local/kai");
 });

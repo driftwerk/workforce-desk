@@ -44,7 +44,7 @@ export function Calls() {
       )}
       <SwitchRow
         label="Talking head"
-        sub="While voice is on, a face that lip-syncs agents’ spoken replies and listens while you speak. An early try-out, drawn on this computer: nothing more leaves it."
+        sub="While voice is on, a face in a window of its own that lip-syncs agents’ spoken replies and listens while you speak: drag it anywhere, and pull its corner to make it any size. An early try-out, drawn on this computer: nothing more leaves it."
         on={talkingHead}
         onChange={(on) => set({ talkingHead: on })}
       />

@@ -8,6 +8,7 @@ mod commands;
 mod crew_relay;
 mod drops;
 mod edit_menu;
+mod face_window;
 mod files;
 mod fonts;
 mod frame;
@@ -754,9 +755,10 @@ fn theme_colour(hex: &str) -> Option<tauri::window::Color> {
 #[derive(Default)]
 struct Frames(Mutex<BTreeMap<String, Arc<frame::Tracker>>>);
 
-/// Grid windows are opened and closed one at a time.
+/// Desk's windows of their own (grids', the face's) are opened and closed
+/// one at a time.
 #[derive(Default)]
-struct GridTurn(tokio::sync::Mutex<()>);
+struct WindowTurn(tokio::sync::Mutex<()>);
 
 /// Opens grid `grid`'s own window on its monitor (or brings it forward if
 /// it's open); answers the monitor it's on, or none when that monitor isn't
@@ -764,7 +766,7 @@ struct GridTurn(tokio::sync::Mutex<()>);
 #[tauri::command]
 async fn grid_window_open(
     app: tauri::AppHandle,
-    turn: State<'_, GridTurn>,
+    turn: State<'_, WindowTurn>,
     store: State<'_, Arc<state::StateStore>>,
     grid: String,
     title: String,
@@ -798,7 +800,7 @@ async fn grid_window_open(
 #[tauri::command]
 async fn grid_window_close(
     app: tauri::AppHandle,
-    turn: State<'_, GridTurn>,
+    turn: State<'_, WindowTurn>,
     frames: State<'_, Frames>,
     grid: String,
 ) -> CommandResult<()> {
@@ -833,6 +835,48 @@ fn grid_windows_open(app: tauri::AppHandle) -> Vec<String> {
         .keys()
         .filter_map(|l| l.strip_prefix("grid-").map(str::to_string))
         .collect()
+}
+
+/// Opens the talking head's own window, unless it's open.
+#[tauri::command]
+async fn face_window_open(
+    app: tauri::AppHandle,
+    turn: State<'_, WindowTurn>,
+    store: State<'_, Arc<state::StateStore>>,
+) -> CommandResult<()> {
+    let _turn = turn.0.lock().await;
+    let store = store.inner().clone();
+    blocking(move || {
+        if app.get_webview_window(face_window::LABEL).is_none() {
+            let tracker = face_window::open(&app, store).map_err(text)?;
+            app.state::<Frames>()
+                .0
+                .lock()
+                .expect("frames")
+                .insert(face_window::LABEL.into(), tracker);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Closes the talking head's own window, if it's open, and waits until it's
+/// gone.
+#[tauri::command]
+async fn face_window_close(
+    app: tauri::AppHandle,
+    turn: State<'_, WindowTurn>,
+    frames: State<'_, Frames>,
+) -> CommandResult<()> {
+    let _turn = turn.0.lock().await;
+    frames.0.lock().expect("frames").remove(face_window::LABEL);
+    blocking(move || {
+        if let Some(w) = app.get_webview_window(face_window::LABEL) {
+            windows::unmake(&w);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Puts this grid window in a window mode.
@@ -1298,7 +1342,7 @@ pub fn run() {
         .manage(logins::Logins::default())
         .manage(logins::install::Installs::default())
         .manage(Frames::default())
-        .manage(GridTurn::default())
+        .manage(WindowTurn::default())
         .manage(drops::Drops::default())
         .manage(drops::Copies::default())
         .manage(drops::Pastes::default())
@@ -1618,6 +1662,8 @@ pub fn run() {
             repo_facts,
             grid_window_open,
             grid_window_close,
+            face_window_open,
+            face_window_close,
             grid_windows_open,
             main_window_focus,
             grid_window_mode,
@@ -1876,6 +1922,24 @@ mod tests {
             assert!(
                 refused.contains("not allowed"),
                 "{cmd} in the field: {refused}"
+            );
+        }
+        // The face's own window reads its model and shows itself, and can
+        // do nothing else of Desk's.
+        for cmd in ["voice_face_model", "desk_ready"] {
+            let own = ask(face_window::LABEL, cmd);
+            assert!(!own.contains("not allowed"), "{cmd} in the face: {own}");
+        }
+        for cmd in [
+            "hub_fetch",
+            "settings_save",
+            "voice_face_choose",
+            "face_window_close",
+        ] {
+            let refused = ask(face_window::LABEL, cmd);
+            assert!(
+                refused.contains("not allowed"),
+                "{cmd} in the face: {refused}"
             );
         }
     }

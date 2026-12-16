@@ -7,6 +7,7 @@ import type { VoiceSpec } from "../platform";
 import type { Provider } from "../hub/providers";
 import { BrainDialog } from "../providers/BrainDialog";
 import { useProviders } from "../providers/store";
+import { FaceModel } from "../settings/FaceModel";
 import { useSettings } from "../settings/store";
 import { plainError } from "../ui/plainError";
 import { useAgentBrain, useAgentConfigs, useSettingsHold } from "./agentBrain";
@@ -615,6 +616,7 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
   const speed = useSettings((s) => s.voiceSpeeds[key] ?? NORMAL);
   const hearsMore = useSettings((s) => s.multilingual.includes(key));
   const learning = useSettings((s) => s.learning[key] ?? null);
+  const talkingHead = useSettings((s) => s.talkingHead);
   const [choosing, setChoosing] = useState(false);
 
   const choose = async (spec: VoiceSpec | null) => {
@@ -641,6 +643,7 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
         onChange={(next) => setHearsMore(key, next)}
       />
       {hearsMore && <Learning agent={agent} learning={learning} onChange={(l) => setLearning(key, l)} />}
+      {talkingHead && <FaceModel agent={{ key, name: agent.name }} />}
       {choosing && (
         <VoiceDialog
           title={`How ${agent.name} sounds`}

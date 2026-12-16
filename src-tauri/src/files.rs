@@ -173,6 +173,10 @@ pub struct Settings {
     /// own copy of; Desk's own drawing when none is chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub talking_head_model: Option<String>,
+    /// Agents' own talking head models, by agent key: the name of each
+    /// `.vrm` file Desk keeps its own copy of.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub talking_head_models: std::collections::BTreeMap<String, String>,
     /// Older Desks' hold-to-talk and Ask anyone keys, read once into
     /// `shortcuts` and never written again.
     #[serde(default, skip_serializing)]
@@ -263,6 +267,7 @@ impl Default for Settings {
             image_sites: Vec::new(),
             talking_head: false,
             talking_head_model: None,
+            talking_head_models: Default::default(),
             push_to_talk_shortcut: None,
             ask_shortcut: None,
             setup: Setup::default(),
@@ -847,9 +852,14 @@ mod tests {
         let older = load_settings(&paths).unwrap();
         assert!(!older.talking_head);
         assert_eq!(older.talking_head_model, None);
+        assert!(older.talking_head_models.is_empty());
         let chosen = Settings {
             talking_head: true,
             talking_head_model: Some("Atlas.vrm".into()),
+            talking_head_models: std::collections::BTreeMap::from([(
+                "hub/kai".into(),
+                "Kai.vrm".into(),
+            )]),
             ..Settings::default()
         };
         save_settings(&paths, &chosen).unwrap();

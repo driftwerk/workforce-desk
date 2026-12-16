@@ -47,6 +47,8 @@
     "allow-host-info",
     "allow-pick-folder",
     "allow-settings-load",
+    "allow-voice-face-choose",
+    "allow-voice-face-model",
     "allow-settings-save",
     "allow-themes-list",
     "allow-themes-write",

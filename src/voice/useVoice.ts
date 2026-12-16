@@ -262,6 +262,7 @@ export class Turns {
 
   status(s: VoiceStatus) {
     if (s.state === "off" || (s.state === "listening" && s.conversation === null)) this.current = null;
+    if (s.state === "off" && useVoiceStore.getState().talkingWith) useVoiceStore.setState({ talkingWith: null });
     if (s.state !== "listening" && s.state !== "speaking" && useVoiceStore.getState().notice) useVoiceStore.setState({ notice: null });
     if (s.state !== "speaking" && useVoiceStore.getState().speakingFor) useVoiceStore.setState({ speakingFor: null });
     if (s.state === "speaking") this.speaking = true;
@@ -295,6 +296,7 @@ export class Turns {
     }
     const key = agentKey(agent);
     hushed.delete(key);
+    useVoiceStore.setState({ talkingWith: key });
     if (mic) chat.watchDm(key);
     else {
       this.current = agent;

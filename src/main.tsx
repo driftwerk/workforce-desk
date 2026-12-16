@@ -1,7 +1,7 @@
 import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource-variable/figtree";
 import "@fontsource-variable/geist-mono";
-import { StrictMode, useEffect, useRef } from "react";
+import { StrictMode, useEffect, useRef, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { deskReady } from "./platform";
 import { paintSavedTheme } from "./theme/boot";
@@ -21,6 +21,8 @@ import { boardOrder } from "./board/order";
 import { boardViews } from "./board/views";
 import { App } from "./shell/App";
 import { SECRET_WINDOW, SecretWindow } from "./machines/SecretWindow";
+import { FaceWindow } from "./face/FaceWindow";
+import { FACE_WINDOW } from "./face/window";
 import { thisWindow } from "./grids/windows";
 import { loadHost } from "./shell/host";
 import { followInput } from "./updates/away";
@@ -65,14 +67,15 @@ const follow = (followers: readonly (() => void)[]): void =>
     }
   });
 
-// Desk's own field for a machine's password is a window of its own: its
-// theme, and nothing else of the app.
-const secret = thisWindow() === SECRET_WINDOW;
+// Desk's own field for a machine's password, and the talking head, are
+// windows of their own: nothing else of the app runs in them.
+const OWN_WINDOWS: Readonly<Record<string, ComponentType | undefined>> = { [SECRET_WINDOW]: SecretWindow, [FACE_WINDOW]: FaceWindow };
+const Own = OWN_WINDOWS[thisWindow()];
 
 // Grids, the rooms' order (and the boards', under the sidebar's), how far each conversation has been drained and
 // the machines' sessions in the sidebar are kept with the rest of what Desk
 // restores.
-if (!secret) {
+if (!Own) {
   void deskState.register(GRID_PREFIX);
   void deskState.register(ROOMS_PREFIX);
   void deskState.register(DRAIN_PREFIX);
@@ -91,12 +94,13 @@ const grid = detachedGrid();
 // too, so every screen words itself for it from the start.
 // The theme too: the window first shows in the one chosen.
 // Desk's own password field paints a built-in theme of its own, never the
-// saved one: nothing the page can write changes how it looks.
-if (secret)
+// saved one: nothing the page can write changes how it looks. The talking
+// head wears the theme the main window tells it.
+if (Own)
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <ErrorBoundary name="window" whole>
-        <SecretWindow />
+        <Own />
       </ErrorBoundary>
     </StrictMode>,
   );

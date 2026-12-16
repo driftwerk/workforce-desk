@@ -323,6 +323,8 @@ pub struct Tracker {
     shown: AtomicBool,
     /// Full screen waits until the window is shown.
     fullscreen_on_show: AtomicBool,
+    /// Showing the window focuses it.
+    focus_on_show: AtomicBool,
     closed: AtomicBool,
     /// Off while a grid's window fills its monitor: that frame isn't the one
     /// to go back to.
@@ -398,6 +400,7 @@ impl Tracker {
             current: Mutex::new(key(label, screens)),
             shown: AtomicBool::new(false),
             fullscreen_on_show: AtomicBool::new(fullscreen_on_show),
+            focus_on_show: AtomicBool::new(true),
             closed: AtomicBool::new(false),
             keeping: AtomicBool::new(true),
         });
@@ -440,6 +443,11 @@ impl Tracker {
         self.keeping.store(keeping, Ordering::SeqCst);
     }
 
+    /// Whether showing the window focuses it.
+    pub fn set_focus_on_show(&self, focus: bool) {
+        self.focus_on_show.store(focus, Ordering::SeqCst);
+    }
+
     /// Shows the window (once), full screen if it was.
     pub fn show<R: Runtime>(&self, window: &WebviewWindow<R>, why: &str) {
         if self.shown.swap(true, Ordering::SeqCst) {
@@ -450,7 +458,9 @@ impl Tracker {
         if self.fullscreen_on_show.swap(false, Ordering::SeqCst) {
             let _ = window.set_fullscreen(true);
         }
-        let _ = window.set_focus();
+        if self.focus_on_show.load(Ordering::SeqCst) {
+            let _ = window.set_focus();
+        }
     }
 
     fn flush(&self) {

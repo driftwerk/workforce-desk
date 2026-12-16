@@ -120,6 +120,8 @@ pub const COMMANDS: &[&str] = &[
     "repo_facts",
     "grid_window_open",
     "grid_window_close",
+    "face_window_open",
+    "face_window_close",
     "grid_windows_open",
     "main_window_focus",
     "grid_window_mode",

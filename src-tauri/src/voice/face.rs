@@ -1,12 +1,83 @@
-//! The talking head's model: Desk's own copy of the VRM file the person
-//! chose, the only one the face reads.
+//! The talking head's models: Desk's own copies of the VRM files the person
+//! chose, the usual face's and each agent's own, the only ones the face
+//! reads.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read, Seek};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use desk_core::Paths;
+use sha2::{Digest, Sha256};
+
+use super::lock;
 
 /// The most a model may weigh.
 const MOST_BYTES: u64 = 256 << 20;
+
+/// Where Desk keeps its copies, and which agents had a face of their own as
+/// settings last said (none until they first have).
+pub(super) struct Kept {
+    usual: PathBuf,
+    agents: PathBuf,
+    named: Mutex<Option<BTreeSet<String>>>,
+}
+
+impl Kept {
+    pub(super) fn new(paths: &Paths) -> Self {
+        Self {
+            usual: paths.face_model(),
+            agents: paths.agent_faces(),
+            named: Mutex::new(None),
+        }
+    }
+
+    /// Where `agent`'s own model is kept, or the usual face's for none. An
+    /// agent key holds `/`, so its copy is named by the key's hash.
+    pub(super) fn at(&self, agent: Option<&str>) -> PathBuf {
+        agent.map_or_else(
+            || self.usual.clone(),
+            |agent| {
+                let hash: String = Sha256::digest(agent.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                self.agents.join(format!("{hash}.vrm"))
+            },
+        )
+    }
+
+    /// Lets go of the copies settings no longer name: the usual face's when
+    /// there's none, and the agents' whose face was taken away. The first
+    /// time, every agent's copy no agent names goes; after that only those
+    /// of agents named before and not now, so a copy just kept for a choice
+    /// the settings don't say yet stays.
+    pub(super) fn follow(&self, usual: Option<&str>, agents: &BTreeMap<String, String>) {
+        if usual.is_none() {
+            forget(&self.usual);
+        }
+        let named: BTreeSet<String> = agents.keys().cloned().collect();
+        match lock(&self.named).replace(named.clone()) {
+            Some(before) => before
+                .difference(&named)
+                .for_each(|agent| forget(&self.at(Some(agent.as_str())))),
+            None => self.sweep(&named),
+        }
+    }
+
+    fn sweep(&self, named: &BTreeSet<String>) {
+        let kept: BTreeSet<PathBuf> = named.iter().map(|a| self.at(Some(a.as_str()))).collect();
+        let Ok(entries) = std::fs::read_dir(&self.agents) else {
+            return;
+        };
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "vrm") && !kept.contains(p))
+            .for_each(|p| forget(&p));
+    }
+}
 
 /// Copies the model at `from` to `to`, whole or not at all, once it's shown
 /// to be a binary glTF (as every VRM is) of at most [`MOST_BYTES`].
@@ -27,6 +98,9 @@ pub(super) fn keep(from: &Path, to: &Path) -> Result<(), String> {
     }
     file.rewind().map_err(unreadable)?;
     let unkept = |e: std::io::Error| format!("Desk can't keep the model: {e}");
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir).map_err(unkept)?;
+    }
     let part = to.with_extension("part");
     std::io::copy(
         &mut file.take(MOST_BYTES + 1),
@@ -53,8 +127,8 @@ pub(super) fn read(at: &Path) -> Result<Vec<u8>, String> {
     })
 }
 
-/// Lets the kept model go, when there is one.
-pub(super) fn forget(at: &Path) {
+/// Lets a kept model go, when there is one.
+fn forget(at: &Path) {
     if let Err(e) = std::fs::remove_file(at)
         && e.kind() != std::io::ErrorKind::NotFound
     {
@@ -102,6 +176,65 @@ mod tests {
         }
         assert!(keep(&dir.path().join("gone.vrm"), &to).is_err());
         assert_eq!(read(&to).unwrap(), glb(64));
+    }
+
+    #[test]
+    fn a_vrm_is_kept_in_a_folder_made_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("Kai.vrm");
+        let to = dir.path().join("faces").join("kai.vrm");
+        std::fs::write(&from, glb(64)).unwrap();
+        keep(&from, &to).unwrap();
+        assert_eq!(read(&to).unwrap(), glb(64));
+    }
+
+    #[test]
+    fn each_agent_has_a_copy_of_its_own_in_desks_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::new(&Paths::at(dir.path()));
+        assert_eq!(kept.at(None), dir.path().join("face.vrm"));
+        let kai = kept.at(Some("hub/kai"));
+        assert_eq!(kai.parent().unwrap(), dir.path().join("faces"));
+        assert_eq!(kai.extension().unwrap(), "vrm");
+        assert_eq!(kai, kept.at(Some("hub/kai")));
+        assert_ne!(kai, kept.at(Some("hub/kai2")));
+        assert_ne!(kept.at(Some("../../etc")).parent().unwrap(), dir.path());
+    }
+
+    #[test]
+    fn copies_no_longer_named_are_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::new(&Paths::at(dir.path()));
+        let faces = |names: &[&str]| -> BTreeMap<String, String> {
+            names
+                .iter()
+                .map(|n| (n.to_string(), format!("{n}.vrm")))
+                .collect()
+        };
+        let put = |agent: Option<&str>| {
+            let at = kept.at(agent);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, glb(64)).unwrap();
+            at
+        };
+        let (usual, kai, ada, gone) = (
+            put(None),
+            put(Some("hub/kai")),
+            put(Some("hub/ada")),
+            put(Some("hub/gone")),
+        );
+
+        kept.follow(Some("Atlas.vrm"), &faces(&["hub/kai", "hub/ada"]));
+        assert!(usual.exists() && kai.exists() && ada.exists());
+        assert!(!gone.exists(), "at first, a copy nobody names goes");
+
+        let new = put(Some("hub/new"));
+        kept.follow(Some("Atlas.vrm"), &faces(&["hub/kai"]));
+        assert!(!ada.exists(), "a face taken away goes");
+        assert!(new.exists(), "a copy kept for a choice not saved yet stays");
+
+        kept.follow(None, &faces(&["hub/kai", "hub/new"]));
+        assert!(!usual.exists() && kai.exists() && new.exists());
     }
 
     #[test]

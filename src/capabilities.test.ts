@@ -8,6 +8,7 @@ import commandsRs from "../src-tauri/src/commands.rs?raw";
 import gridCap from "../src-tauri/capabilities/grid.json";
 import mainCap from "../src-tauri/capabilities/main.json";
 import secretCap from "../src-tauri/capabilities/machine-secret.json";
+import faceCap from "../src-tauri/capabilities/face.json";
 import tauriConf from "../src-tauri/tauri.conf.json";
 import pkg from "../package.json";
 
@@ -75,9 +76,9 @@ const runs = (reach: Set<string>, file: string, within: string | null): boolean 
   return !word || [...reach].some((other) => other !== file && word.test(read(other)));
 };
 
-/** The commands code reachable in a grid's window can invoke. */
-const gridCommands = (): Set<string> => {
-  const reach = reachable(gridRoots());
+/** The commands code reachable from `roots` can invoke. */
+const commandsFrom = (roots: string[]): Set<string> => {
+  const reach = reachable(roots);
   const used = new Set<string>();
   for (const file of reach) for (const { cmd, within } of invokesIn(file)) if (runs(reach, file, within)) used.add(cmd);
   return used;
@@ -129,7 +130,8 @@ const pluginPermissions = (reach: Set<string>): Set<string> => {
 const identifiers = (cap: Capability): Set<string> => new Set(cap.permissions.map((p) => (typeof p === "string" ? p : p.identifier)));
 
 type Capability = { windows: string[]; permissions: (string | { identifier: string })[] };
-const capability = (name: "main" | "grid" | "secret"): Capability => (name === "main" ? mainCap : name === "grid" ? gridCap : secretCap) as Capability;
+const CAPABILITIES = { main: mainCap, grid: gridCap, secret: secretCap, face: faceCap };
+const capability = (name: keyof typeof CAPABILITIES): Capability => CAPABILITIES[name] as Capability;
 
 /** Desk's own field for a password (the `machine-secret` window): what it
  *  is asked, and what is typed into it. No other window may call these. */
@@ -166,7 +168,7 @@ describe("each window's capabilities", () => {
   it("grant a grid's window every command its panes can reach", () => {
     const granted = commandsOf(capability("grid"));
     const all = declared();
-    const missing = [...gridCommands()].filter((c) => !granted.has(c) && (all.includes(c) || !MACHINE_COMMANDS.has(c)));
+    const missing = [...commandsFrom(gridRoots())].filter((c) => !granted.has(c) && (all.includes(c) || !MACHINE_COMMANDS.has(c)));
     expect(missing).toEqual([]);
   });
 
@@ -239,6 +241,19 @@ describe("each window's capabilities", () => {
     expect(secret.has("desk_ready")).toBe(true);
     // A built-in theme: nothing of the saved settings or themes is read.
     for (const c of ["settings_load", "themes_list", "settings_save"]) expect(secret.has(c), c).toBe(false);
+  });
+
+  it("let the talking head's own window show, move and size itself and read its faces, and nothing more", () => {
+    const face = capability("face");
+    expect(face.windows).toEqual(["face"]);
+    const granted = commandsOf(face);
+    // What the face's own code invokes there; showing itself is `deskReady`'s.
+    const own = new Set([...reachable(["./face/FaceWindow.tsx"])].filter((f) => f.startsWith("./face/")));
+    const used = [...own].flatMap((file) => invokesIn(file).filter((i) => runs(own, file, i.within)).map((i) => i.cmd));
+    expect(used).toEqual(["voice_face_model"]);
+    expect([...granted].sort()).toEqual(["desk_ready", "voice_face_model"]);
+    expect([...identifiers(face)].filter((p) => !p.startsWith("allow-")).sort()).toEqual(["core:default", "core:window:allow-set-size", "core:window:allow-start-dragging"]);
+    for (const name of ["main", "grid", "secret"] as const) expect(capability(name).windows).not.toContain("face");
   });
 
   it("let no window reach the updater itself: Desk's native side checks, downloads and installs, and refuses a development build", () => {
