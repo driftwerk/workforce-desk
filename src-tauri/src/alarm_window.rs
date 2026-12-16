@@ -1,19 +1,17 @@
-//! The alarm's own window (`alarm`): frameless, always on top, on every
-//! Space, and never taking focus as it shows; it stands where the alarm's
-//! position says on the main window's monitor, and its page
-//! (`src/alarms/AlarmWindow.tsx`) shows what rings. It goes with the main
-//! window.
+//! The alarms' own windows (`alarm-…`): frameless, always on top, on every
+//! Space, and never taking focus as they show. Each stands at one position
+//! on one screen, and its page (`src/alarms/AlarmWindow.tsx`) shows what
+//! rings there. They go with the main window.
 
-use serde::Deserialize;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow};
 
-use crate::frame::{self, Rect};
+use crate::frame::{self, Rect, Screen};
 
-/// The window's label: its capability names it.
-pub const LABEL: &str = "alarm";
+/// What each alarm window's label starts with: their capability names it.
+pub const PREFIX: &str = "alarm-";
 
-const WIDTH: f64 = 380.0;
-/// Room left between the window and its monitor's edges.
+/// Room left between a window and its monitor's edges.
 const MARGIN: f64 = 24.0;
 
 /// Where on its monitor the window stands.
@@ -69,60 +67,178 @@ pub fn place(work: Rect, width: f64, height: f64, position: Position) -> Rect {
     }
 }
 
-/// The work area of the main window's monitor, else the primary one's.
-fn work<R: Runtime>(app: &AppHandle<R>) -> Option<Rect> {
-    let main = app
-        .get_webview_window("main")
-        .and_then(|w| w.current_monitor().ok().flatten());
-    frame::screens(Ok(main.into_iter().collect()), Ok(None))
-        .first()
-        .or(frame::primary(&frame::screens(
-            app.available_monitors(),
-            app.primary_monitor(),
-        )))
+/// The screens an alarm may show on, by key, and which of them Desk's main
+/// window and the pointer are on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Screens {
+    pub screens: Vec<String>,
+    pub desk: Option<String>,
+    pub active: Option<String>,
+}
+
+/// One screen's key: its id and where it stands, as two of the same
+/// monitor share an id.
+pub fn key(screen: &Screen) -> String {
+    format!("{}+{}+{}", screen.id, screen.frame.x, screen.frame.y)
+}
+
+/// The screen among `all` holding the point (`x`, `y`), in points.
+pub fn holding(all: &[Screen], x: f64, y: f64) -> Option<&Screen> {
+    all.iter().find(|s| s.frame.contains(x, y))
+}
+
+/// `monitor`, as one of `all`.
+fn among(all: &[Screen], monitor: tauri::Monitor) -> Option<Screen> {
+    let one = frame::screens(Ok(vec![monitor]), Ok(None)).pop()?;
+    all.iter().find(|s| key(s) == key(&one)).cloned()
+}
+
+/// The screen the pointer is on. On macOS it comes in the primary
+/// screen's pixels, elsewhere in the pixels of the monitor it is on.
+fn pointed<R: Runtime>(app: &AppHandle<R>, all: &[Screen]) -> Option<Screen> {
+    let at = app.cursor_position().ok()?;
+    if cfg!(target_os = "macos") {
+        let scale = app.primary_monitor().ok()??.scale_factor();
+        return holding(all, at.x / scale, at.y / scale).cloned();
+    }
+    let monitor = app.available_monitors().ok()?.into_iter().find(|m| {
+        let (p, s) = (m.position(), m.size());
+        let (x, y) = (f64::from(p.x), f64::from(p.y));
+        (x..x + f64::from(s.width)).contains(&at.x) && (y..y + f64::from(s.height)).contains(&at.y)
+    })?;
+    among(all, monitor)
+}
+
+/// The screen the main window is on.
+fn desk<R: Runtime>(app: &AppHandle<R>, all: &[Screen]) -> Option<Screen> {
+    among(
+        all,
+        app.get_webview_window("main")?.current_monitor().ok()??,
+    )
+}
+
+/// The screens now: each one's key, the main window's and the pointer's.
+pub fn screens<R: Runtime>(app: &AppHandle<R>) -> Screens {
+    let all = frame::screens(app.available_monitors(), app.primary_monitor());
+    Screens {
+        screens: all.iter().map(key).collect(),
+        desk: desk(app, &all).as_ref().map(key),
+        active: pointed(app, &all).as_ref().map(key),
+    }
+}
+
+/// The work area of the screen `key`, else the main window's, else the
+/// primary one's.
+fn work<R: Runtime>(app: &AppHandle<R>, screen: &str) -> Option<Rect> {
+    let all = frame::screens(app.available_monitors(), app.primary_monitor());
+    all.iter()
+        .find(|s| key(s) == screen)
+        .cloned()
+        .or_else(|| desk(app, &all))
+        .or_else(|| frame::primary(&all).cloned())
         .map(|s| s.work)
 }
 
-/// Puts the window, `height` tall, at `position`: made hidden when it isn't
+/// Where and how one alarm window shows.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shown {
+    pub label: String,
+    pub position: String,
+    pub screen: String,
+    pub width: f64,
+    pub height: f64,
+    pub over_full_screen: bool,
+}
+
+/// Puts the window `shown` says where it says: made hidden when it isn't
 /// open (its page shows it, `desk_ready`), else moved and sized. Never on
 /// the main thread (see `windows`).
-pub fn show<R: Runtime>(app: &AppHandle<R>, position: Position, height: f64) -> tauri::Result<()> {
-    let at = work(app).map(|w| place(w, WIDTH, height, position));
-    if let Some(window) = app.get_webview_window(LABEL) {
-        if let Some(r) = at {
-            window.set_size(LogicalSize::new(r.width, r.height))?;
-            window.set_position(LogicalPosition::new(r.x, r.y))?;
+pub fn show<R: Runtime>(app: &AppHandle<R>, shown: &Shown) -> tauri::Result<()> {
+    let position = Position::named(&shown.position);
+    let at = work(app, &shown.screen).map(|w| place(w, shown.width, shown.height, position));
+    let window = match app.get_webview_window(&shown.label) {
+        Some(window) => {
+            if let Some(r) = at {
+                window.set_size(LogicalSize::new(r.width, r.height))?;
+                window.set_position(LogicalPosition::new(r.x, r.y))?;
+            }
+            window
         }
-        return Ok(());
-    }
-    crate::windows::make(app, LABEL, |builder| {
-        let builder = builder
-            .title("Alarm")
-            .visible(false)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .visible_on_all_workspaces(true)
-            .focused(false)
-            .accept_first_mouse(true)
-            .resizable(false)
-            .closable(false)
-            .minimizable(false)
-            .maximizable(false);
-        match at {
-            Some(r) => builder.position(r.x, r.y).inner_size(r.width, r.height),
-            None => builder.inner_size(WIDTH, height),
+        None => {
+            let window = crate::windows::make(app, &shown.label, |builder| {
+                let builder = builder
+                    .title("Alarm")
+                    .visible(false)
+                    .decorations(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .visible_on_all_workspaces(true)
+                    .focused(false)
+                    .accept_first_mouse(true)
+                    .resizable(false)
+                    .closable(false)
+                    .minimizable(false)
+                    .maximizable(false);
+                match at {
+                    Some(r) => builder.position(r.x, r.y).inner_size(r.width, r.height),
+                    None => builder.inner_size(shown.width, shown.height),
+                }
+            })?;
+            tracing::info!(label = shown.label, placed = ?at, "alarm window made");
+            window
         }
-    })?;
-    tracing::info!(placed = ?at, "alarm window made");
+    };
+    over_full_screen(&window, shown.over_full_screen)
+}
+
+/// Lets `window` show over an app in full screen, or not: on macOS it
+/// joins full-screen Spaces as their auxiliary, above the menu bar.
+#[cfg(target_os = "macos")]
+fn over_full_screen<R: Runtime>(window: &WebviewWindow<R>, over: bool) -> tauri::Result<()> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    /// `NSWindowCollectionBehaviorFullScreenAuxiliary`.
+    const AUXILIARY: usize = 1 << 8;
+    /// `NSStatusWindowLevel`.
+    const OVER: isize = 25;
+    /// `NSFloatingWindowLevel`, as always on top sets it.
+    const FLOATING: isize = 3;
+    let on = window.clone();
+    window.run_on_main_thread(move || {
+        let Ok(ns) = on.ns_window() else { return };
+        let ns = ns.cast::<AnyObject>();
+        // SAFETY: `ns` is this window's live NSWindow, used on the main thread.
+        unsafe {
+            let behaviour: usize = msg_send![ns, collectionBehavior];
+            let behaviour = if over {
+                behaviour | AUXILIARY
+            } else {
+                behaviour & !AUXILIARY
+            };
+            let () = msg_send![ns, setCollectionBehavior: behaviour];
+            let () = msg_send![ns, setLevel: if over { OVER } else { FLOATING }];
+        }
+    })
+}
+
+/// Elsewhere an always-on-top window shows over a full-screen app already.
+#[cfg(not(target_os = "macos"))]
+fn over_full_screen<R: Runtime>(_window: &WebviewWindow<R>, _over: bool) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Takes the window away, if it's open.
-pub fn close<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(w) = app.get_webview_window(LABEL) {
-        crate::windows::unmake(&w);
-    }
+/// Whether `label` is an alarm window's.
+pub fn is_alarm(label: &str) -> bool {
+    label.starts_with(PREFIX)
+}
+
+/// Takes away each alarm window not in `keep`.
+pub fn close_others<R: Runtime>(app: &AppHandle<R>, keep: &[String]) {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| is_alarm(label) && !keep.contains(label))
+        .for_each(|(_, w)| crate::windows::unmake(&w));
 }
 
 #[cfg(test)]
@@ -151,6 +267,33 @@ mod tests {
         assert_eq!(at(Position::BottomLeft), (24.0, 676.0));
         assert_eq!(at(Position::Bottom), (530.0, 676.0));
         assert_eq!(at(Position::BottomRight), (1036.0, 676.0));
+    }
+
+    fn screen(id: &str, x: f64) -> Screen {
+        let frame = Rect {
+            x,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        Screen {
+            id: id.into(),
+            frame,
+            work: frame,
+            primary: x == 0.0,
+        }
+    }
+
+    #[test]
+    fn two_of_the_same_monitor_are_two_screens() {
+        let all = [
+            screen("Dell:1920x1080@1", 0.0),
+            screen("Dell:1920x1080@1", 1920.0),
+        ];
+        assert_ne!(key(&all[0]), key(&all[1]));
+        assert_eq!(holding(&all, 2000.0, 500.0).map(key), Some(key(&all[1])));
+        assert_eq!(holding(&all, 100.0, 500.0).map(key), Some(key(&all[0])));
+        assert_eq!(holding(&all, 4000.0, 500.0), None);
     }
 
     #[test]

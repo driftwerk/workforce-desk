@@ -7,6 +7,7 @@ import { allThemes, resolveTheme, useThemeStore } from "../theme/store";
 import { serializeTheme } from "../theme/toml";
 import { ThemePreview } from "../theme/ThemePreview";
 import { contrastChecks, derive, isHex, takesAlpha, type ContrastCheck, type Corners, type Density, type ThemeSpec, type Token } from "../theme/tokens";
+import { Segmented } from "../ui/Segmented";
 import { applyEdit, BACKGROUNDS, copyOf, DERIVED, derivedGroups, isBuiltin, signalsFor, upsert, withOverride, type Swatch } from "./editing";
 import { exportThemeFile, pickThemeFile } from "./files";
 import { ThemeProposals } from "./ThemeProposals";
@@ -408,27 +409,3 @@ function Readability({
   );
 }
 
-function Segmented<T extends string>({
-  label,
-  options,
-  value,
-  onPick,
-}: {
-  label: string;
-  options: readonly [T, string][];
-  value: T;
-  onPick: (value: T) => void;
-}) {
-  return (
-    <div className="set-group">
-      <span className="set-label">{label}</span>
-      <div className="seg" role="radiogroup" aria-label={label}>
-        {options.map(([id, name]) => (
-          <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onPick(id)}>
-            {name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}

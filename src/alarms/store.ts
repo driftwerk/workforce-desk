@@ -6,7 +6,7 @@ import { sourceKey } from "../hubs/drain";
 import { useDesk } from "../hub/store";
 import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
-import { isRinging, ringing, snoozesLeft, type Ringing } from "./alarm";
+import { keptRinging, ringing, snoozeMs, snoozesLeft, type Ringing } from "./alarm";
 
 // What rings on Desk, newest first, and what is snoozed, kept on this
 // computer so both outlast Desk quitting. Only the main window rings.
@@ -37,18 +37,27 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const rung = new Map<string, number>();
 
 const store = (key: string, list: readonly unknown[]) => (list.length ? deskState.set(key, list) : deskState.remove(key));
-const keep = (snoozed: readonly Snoozed[]) => store(SNOOZED_KEY, snoozed);
+/** Keeps what is snoozed on this computer: a trial never outlasts Desk. */
+const keep = (snoozed: readonly Snoozed[]) => store(SNOOZED_KEY, snoozed.filter((s) => !s.alarm.trial));
 
 /** Rings `r`, unless it already is. */
 export function raise(r: Ringing): void {
   useAlarms.setState((s) => (s.ringing.some((x) => x.id === r.id) ? s : { ringing: [r, ...s.ringing] }));
 }
 
+/** Answers `id`: it stops ringing, or waiting out its snooze. */
 export function dismiss(id: string): void {
-  useAlarms.setState((s) => ({ ringing: s.ringing.filter((r) => r.id !== id) }));
+  clearTimeout(timers.get(id));
+  timers.delete(id);
+  const { ringing: all, snoozed } = useAlarms.getState();
+  const left = snoozed.filter((s) => s.alarm.id !== id);
+  useAlarms.setState({ ringing: all.filter((r) => r.id !== id), snoozed: left });
+  if (left.length !== snoozed.length) keep(left);
 }
 
-const wake = (id: string) => {
+/** Rings `id`, snoozed, now rather than when its snooze is up. */
+export const wake = (id: string): void => {
+  clearTimeout(timers.get(id));
   timers.delete(id);
   const due = useAlarms.getState().snoozed.find((s) => s.alarm.id === id);
   if (!due) return;
@@ -71,32 +80,35 @@ export function snooze(id: string, now = Date.now()): void {
   const { ringing: all, snoozed } = useAlarms.getState();
   const r = all.find((x) => x.id === id);
   if (!r || !snoozesLeft(r)) return;
-  const put: Snoozed = { alarm: { ...r, snoozed: r.snoozed + 1 }, due: now + r.snoozeMinutes * 60_000 };
+  const put: Snoozed = { alarm: { ...r, snoozed: r.snoozed + 1 }, due: now + snoozeMs(r) };
   const next = [...snoozed.filter((s) => s.alarm.id !== id), put];
   useAlarms.setState({ ringing: all.filter((x) => x !== r), snoozed: next });
   keep(next);
   arm(put);
 }
 
-const isSnoozed = (v: unknown): v is Snoozed =>
-  typeof v === "object" && v !== null && isRinging((v as Snoozed).alarm) && typeof (v as Snoozed).due === "number";
+const snoozedOf = (v: unknown): Snoozed | null => {
+  const s = v as Partial<Snoozed> | null;
+  const alarm = typeof s === "object" && s !== null && typeof s.due === "number" ? keptRinging(s.alarm) : null;
+  return alarm && { alarm, due: s!.due! };
+};
 
-const kept = <T,>(key: string, is: (v: unknown) => v is T): T[] => {
+const kept = <T,>(key: string, read: (v: unknown) => T | null): T[] => {
   const list = deskState.get(key);
-  return Array.isArray(list) ? list.filter(is) : [];
+  return Array.isArray(list) ? list.map(read).filter((x): x is T => x !== null) : [];
 };
 
 /** Takes up what rang and was snoozed when Desk last ran: what still rang
  *  rings again, what fell due meanwhile rings now, and the rest when due.
  *  Keeps what rings from then on. */
 export function restoreAlarms(): () => void {
-  const snoozed = kept(SNOOZED_KEY, isSnoozed);
+  const snoozed = kept(SNOOZED_KEY, snoozedOf);
   useAlarms.setState((s) => ({
-    ringing: [...s.ringing, ...kept(RINGING_KEY, isRinging).filter((r) => !s.ringing.some((x) => x.id === r.id))],
+    ringing: [...s.ringing, ...kept(RINGING_KEY, keptRinging).filter((r) => !s.ringing.some((x) => x.id === r.id))],
     snoozed,
   }));
   snoozed.forEach(arm);
-  const unsubscribe = useAlarms.subscribe((s, was) => s.ringing !== was.ringing && store(RINGING_KEY, s.ringing));
+  const unsubscribe = useAlarms.subscribe((s, was) => s.ringing !== was.ringing && store(RINGING_KEY, s.ringing.filter((r) => !r.trial)));
   return () => {
     unsubscribe();
     timers.forEach(clearTimeout);
