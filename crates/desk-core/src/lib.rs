@@ -174,6 +174,10 @@ impl Paths {
     pub fn settings(&self) -> PathBuf {
         self.root.join("settings.json")
     }
+    /// Desk's copy of the talking head's model.
+    pub fn face_model(&self) -> PathBuf {
+        self.root.join("face.vrm")
+    }
     pub fn hubs(&self) -> PathBuf {
         self.root.join("hubs.json")
     }

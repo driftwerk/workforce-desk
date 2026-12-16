@@ -31,6 +31,7 @@ vi.mock("./conversation", async (original) => ({
     restore() {}
     cancel() {}
     close() {}
+    endsOwnTurns() {}
   },
 }));
 vi.mock("../platform", async (original) => ({

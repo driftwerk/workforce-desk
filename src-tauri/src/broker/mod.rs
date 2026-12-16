@@ -281,6 +281,21 @@ impl Broker {
             .await;
     }
 
+    /// Where this computer's hub answers: as kept while it does, read again
+    /// only once it didn't ([`Broker::reread`]); none while Desk Helper
+    /// hasn't made it yet.
+    pub async fn address(&self) -> Result<Option<Url>, String> {
+        if self.machine.is_some() {
+            return Err("Desk asks that of its own helper alone.".into());
+        }
+        if self.reread.is_stale() {
+            self.reread().await;
+        }
+        Ok(kept_or_read(&self.source, &self.local)
+            .await?
+            .map(|l| l.base))
+    }
+
     /// One of `DeskHub`'s requests, sent as the hub's admin.
     pub async fn fetch(
         &self,
@@ -568,23 +583,34 @@ async fn through(machine: &Arc<dyn Reached>, forwarded: bool, idle: &str) -> Res
     })
 }
 
-/// The hub as kept, or read now (and kept) if it isn't.
+/// The hub as kept, or read now (and kept) if it isn't; `idle` while
+/// there is none yet.
 async fn read(source: &Source, kept: &Kept, idle: &str) -> Result<Local, String> {
+    kept_or_read(source, kept)
+        .await?
+        .ok_or_else(|| idle.to_string())
+}
+
+/// The hub as kept, or read now (and kept) if it isn't; none while there
+/// is none yet.
+async fn kept_or_read(source: &Source, kept: &Kept) -> Result<Option<Local>, String> {
     if let Some(l) = kept.lock().expect("local").clone() {
-        return Ok(l);
+        return Ok(Some(l));
     }
     let source = Arc::clone(source);
-    let conn = tauri::async_runtime::spawn_blocking(move || source())
+    let Some(conn) = tauri::async_runtime::spawn_blocking(move || source())
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| idle.to_string())?;
+        .map_err(|e| format!("{e:#}"))?
+    else {
+        return Ok(None);
+    };
     let local = Local {
         base: loopback(&conn.gateway_url)?,
         bearer: conn.admin_token.into(),
     };
     *kept.lock().expect("local") = Some(local.clone());
-    Ok(local)
+    Ok(Some(local))
 }
 
 /// The hub's address when it is on this computer: plain `http` to a
@@ -982,6 +1008,45 @@ mod tests {
         );
         broker.reread = Arc::new(crate::reread::Reread::every(gap));
         (broker, reads)
+    }
+
+    /// The page's address for the hub is the one kept, read once, and read
+    /// again only once something couldn't reach it there.
+    #[tokio::test]
+    async fn the_hubs_address_is_kept_until_it_doesnt_answer_there() {
+        let at = Arc::new(Mutex::new("http://127.0.0.1:41000".to_string()));
+        let (broker, reads) = broker_following(Arc::clone(&at), Duration::ZERO);
+        let first = broker.address().await.unwrap().unwrap();
+        assert_eq!(first.as_str(), "http://127.0.0.1:41000/");
+        *at.lock().unwrap() = "http://127.0.0.1:42000".into();
+        for _ in 0..3 {
+            assert_eq!(broker.address().await.unwrap().unwrap(), first);
+        }
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        broker.reread.mark_stale();
+        let moved = broker.address().await.unwrap().unwrap();
+        assert_eq!(moved.as_str(), "http://127.0.0.1:42000/");
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// Before Desk Helper has made its hub there is no address yet, and a
+    /// read that fails says why, whole.
+    #[tokio::test]
+    async fn no_hub_yet_is_none_and_a_failed_read_says_why() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let none = Broker::with_source(Arc::new(|| Ok(None)), Arc::default());
+        assert_eq!(none.address().await.unwrap(), None);
+        let failing = Broker::with_source(
+            Arc::new(|| {
+                Err(eyre::eyre!("it didn't answer within 30 s")
+                    .wrap_err("asking Desk Helper in Ubuntu for its hub"))
+            }),
+            Arc::default(),
+        );
+        assert_eq!(
+            failing.address().await.unwrap_err(),
+            "asking Desk Helper in Ubuntu for its hub: it didn't answer within 30 s"
+        );
     }
 
     /// Desk Helper moved the hub to a new port: a request its old address

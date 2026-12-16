@@ -4,11 +4,14 @@ import type { TerminalPalette } from "../theme/xterm";
 import type { Provider } from "./providers";
 import type { SearchFilters } from "../rooms/search";
 import type {
+  BossPauseWhy,
   BossPlan,
   BossPlanChanged,
   BossPlanDetail,
   BossPlanEdit,
   BossPlanState,
+  BossState,
+  BossWork,
   OnPlanDrop,
   RegroupedPlan,
   ActivityFilter,
@@ -28,6 +31,7 @@ import type {
   SpendView,
   Budget,
   BudgetsView,
+  PlanSetting,
   BreakerRules,
   BreakerView,
   LedgerPage,
@@ -297,6 +301,9 @@ const previewQuery = (ask: Pick<HandoffAsk, "engine" | "account" | "place" | "ba
   const q = params.toString();
   return q ? `?${q}` : "";
 };
+/** Why Desk's events aren't live when the socket opened but no snapshot came. */
+export const SILENT = "It answered, but hasn’t sent anything.";
+
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -431,6 +438,46 @@ export const sortRulesOf = (hub: HubRef) => ({
 
 export type SortRulesApi = ReturnType<typeof sortRulesOf>;
 
+/** What a hub answers about a boss when there is nothing for Desk to show:
+ *  no such boss there, an older hub, or one that won't say to this device. */
+const NO_BOSS: readonly number[] = [401, 403, 404, 405];
+
+/** Why a hub can't run a boss as one conversation: it is older than
+ *  them, or the store they are kept in didn't open. */
+export type CantConverse = "older" | "unopened";
+
+/** Your conversations with the boss `agent` on hub `hub`, which runs it:
+ *  only the one over the group the hub knows as `scope`, when given. */
+export const bossOf = (hub: HubRef, agent: string, scope?: string) => {
+  const path = `/api/desk/boss/${encodeURIComponent(agent)}`;
+  const of = scope ? `?scope=${encodeURIComponent(scope)}` : "";
+  const read = () => hubCall<BossState>(hub, "GET", `${path}/state${of}`);
+  const orNone = <T>(asked: Promise<T>): Promise<T | null> =>
+    asked.catch((e: unknown) => {
+      if (e instanceof HubError && NO_BOSS.includes(e.status)) return null;
+      throw e;
+    });
+  return {
+    /** How it runs, and where each of its conversations with you stands;
+     *  null where there's nothing to show. */
+    state: (): Promise<BossState | null> => orNone(read()),
+    /** Its work list and watches in each of its conversations with you;
+     *  null where there's nothing to show. */
+    work: (): Promise<BossWork | null> => orNone(hubCall<BossWork>(hub, "GET", `${path}/work${of}`)),
+    /** Why the hub can't run it as one conversation; null when it can, or
+     *  won't say just now. */
+    cantConverse: (): Promise<CantConverse | null> =>
+      read().then(
+        () => null,
+        (e: unknown) => (noRoute(e) ? "older" : e instanceof HubError && e.status === 404 && e.message === "no_conversations" ? "unopened" : null),
+      ),
+    /** Lifts your Stop, and a pause for failing turns, from each of them:
+     *  why each it lifted was paused. */
+    resume: async (): Promise<BossPauseWhy[]> =>
+      ((await hubCall<{ resumed?: { why: BossPauseWhy }[] }>(hub, "POST", `${path}/resume${of}`)).resumed ?? []).map((r) => r.why),
+  };
+};
+
 /** Whether hub `hub` has email for agent `agentId`: whether it gives the
  *  agent the email skill's inbox, which it does only once an account is
  *  set up, deferred or not. Asked by name alone, so no schema is sent. A
@@ -531,8 +578,9 @@ export class DeskHub {
     this.call("PATCH", `/api/desk/budgets/${encodeURIComponent(id)}`, patch);
   deleteBudget = (id: string): Promise<void> => this.call("DELETE", `/api/desk/budgets/${encodeURIComponent(id)}`);
   setBreakerRules = (rules: BreakerRules): Promise<BreakerRules> => this.call("PUT", "/api/desk/breaker/rules", rules);
-  /** Sets the percent of the weekly plan at which new background work pauses. */
-  setPlanPause = (percent: number): Promise<{ percent: number }> => this.call("PUT", "/api/desk/breaker/plan", { percent });
+  /** Sets the plan limit, whether bosses keep coordinating past it, or
+   *  both (an older hub takes only the limit). */
+  setPlan = (plan: PlanSetting): Promise<unknown> => this.call("PUT", "/api/desk/breaker/plan", plan);
   /** Lets what a breaker holds go on. */
   breakerContinue = (subject: string): Promise<BreakerView> => this.call("POST", "/api/desk/breakers/continue", { subject });
   /** Leaves what a breaker holds paused; its Floor need goes. */
@@ -1093,21 +1141,28 @@ export class DeskHub {
     }
   };
 
-  events(onEvent: (e: DeskEvent) => void, onState: (open: boolean) => void): () => void {
+  /** Live once its first snapshot has arrived; `why` it isn't, when known. */
+  events(onEvent: (e: DeskEvent) => void, onState: (live: boolean, why?: string) => void): () => void {
     let ws: DeskSocket | null = null;
     let closed = false;
     let retry = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const open = () => {
+      let live = false;
       ws = this.t.socket("/api/desk/events");
-      ws.onopen = () => {
+      ws.onopen = () => !closed && onState(false, SILENT);
+      ws.onmessage = (m) => {
+        if (closed) return;
+        const e = JSON.parse(m.data as string) as DeskEvent;
+        onEvent(e);
+        if (live || e.type !== "snapshot") return;
+        live = true;
         retry = 0;
         onState(true);
       };
-      ws.onmessage = (m) => onEvent(JSON.parse(m.data as string) as DeskEvent);
-      ws.onclose = () => {
-        onState(false);
+      ws.onclose = (ev?: CloseEvent) => {
         if (closed) return;
+        onState(false, ev?.reason || undefined);
         timer = setTimeout(open, Math.min(10_000, 500 * 2 ** retry++));
       };
     };

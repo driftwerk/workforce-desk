@@ -21,6 +21,7 @@ import { reloadDesk } from "../shortcuts/reload";
 import { useAppShortcut, useGlobalShortcut, useShortcuts } from "../shortcuts/manager";
 import { useTuple } from "../tuple/useTuple";
 import { CloudVoiceNote, TalkPill, useVoice } from "../voice";
+import { TalkingHead } from "../face/TalkingHead";
 import { useHubLinks } from "../hubs/follow";
 import { forgetHubs, startUnread } from "../unread/summary";
 import { useAppBadge } from "../unread/icon";
@@ -521,6 +522,7 @@ export function App() {
         <DeskReadyBanner readiness={readiness} onRetry={retryReady} />
         <Watchers />
         <AppBadge />
+        <TalkingHead />
         {error ? (
           <div className="toast toast-error toast-problem" role="alert">
             <ProblemNote problem={error} onDone={clearError} />

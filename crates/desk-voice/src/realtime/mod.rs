@@ -324,6 +324,7 @@ impl Worker {
             match sound {
                 Sound::Name(name) if self.session.is_none() => self.named(name, now),
                 Sound::SpeechStarted => {
+                    self.events.hearing(true);
                     if let Some(judge) = &mut self.judge {
                         judge.speaking(true);
                     }
@@ -332,6 +333,7 @@ impl Worker {
                     }
                 }
                 Sound::Segment(_) => {
+                    self.events.hearing(false);
                     let span = self.wake.take_span();
                     if let Some(judge) = &mut self.judge {
                         judge.speaking(false);

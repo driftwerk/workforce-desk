@@ -9,7 +9,9 @@ import { useProviders } from "../providers/store";
 import { useChat } from "../chat/store";
 import { AgentFiles } from "./AgentFiles";
 import { AgentSettings } from "./AgentSettings";
+import { useAgentConfigs } from "./agentBrain";
 import { useDrafts } from "./files";
+import { useBossStates } from "../rooms/bossState";
 import { useSettings } from "../settings/store";
 import { useFloor } from "../floor/store";
 
@@ -605,5 +607,28 @@ describe("Background work in Settings", () => {
     expect(decide).toHaveBeenCalledWith("local", expect.objectContaining({ id: "config:ledger:abc" }), "allow");
     await act(async () => fireEvent.click(within(banner).getByRole("button", { name: "Keep saved" })));
     expect(decide).toHaveBeenLastCalledWith("local", expect.objectContaining({ id: "config:ledger:abc" }), "deny");
+  });
+});
+
+describe("Updates in a boss's Settings", () => {
+  const boss: Agent = { hubId: "local", id: "desk", name: "Desk", model: null, provider: null, isDefault: true };
+  const local = { id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" };
+
+  beforeEach(() => {
+    useDesk.setState({ hub: fakeHub({ engines: vi.fn(() => Promise.reject(new HubError(404, "Not Found"))) } as Partial<DeskHub>) });
+    useChat.setState({ hubs: [local], roster: [boss], refreshRoster: vi.fn(() => Promise.resolve()) });
+    useAgentConfigs.setState({ configs: { "local/desk": '[oversight]\nenabled = true\nlevel = "act"\n' } });
+  });
+  afterEach(() => useBossStates.setState({}, true));
+
+  it("are kept for a classic boss, and left out for one that runs as one conversation", async () => {
+    useBossStates.setState({ "local/desk": { runtime: "classic", conversations: [] } });
+    const { unmount } = render(<AgentSettings agent={boss} hub={local} onOpenFiles={() => {}} />);
+    expect(await screen.findByRole("heading", { name: "Updates" })).toBeTruthy();
+    unmount();
+    useBossStates.setState({ "local/desk": { runtime: "conversation", conversations: [] } });
+    render(<AgentSettings agent={boss} hub={local} onOpenFiles={() => {}} />);
+    await screen.findByDisplayValue("Desk");
+    expect(screen.queryByRole("heading", { name: "Updates" })).toBeNull();
   });
 });

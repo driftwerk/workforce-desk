@@ -8,6 +8,7 @@ import { Mark } from "../ui/Mark";
 import { SessionTicketChip } from "../board/TicketChip";
 import { plain } from "../ui/plain";
 import { modelTitle } from "../engines/engines";
+import { Holding } from "./BossWork";
 
 export interface Group {
   title: string;
@@ -68,6 +69,7 @@ export const Tile = memo(function Tile({ session, now }: { session: Session; now
         <SessionTicketChip session={session.id} className="tile-ticket" />
         {task(session)}
       </span>
+      <Holding session={session.id} />
       {text && <pre className="tile-log">{text}</pre>}
       {session.pending && <Approval session={session} compact />}
     </article>

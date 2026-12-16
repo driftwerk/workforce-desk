@@ -67,6 +67,18 @@ export function recommended(options: readonly string[], recommendation?: string 
   return named.length === 1 ? named[0]! : null;
 }
 
+/** The hub's answers that say only that it was answered. */
+const ACKNOWLEDGED: ReadonlySet<string> = new Set(["Answered.", "Sent."]);
+
+/** What is said once you answer `label`, with what the hub says came of it
+ *  when that is more than that it was answered ("Going on. New work starts
+ *  past your limit until Fri 14:00."). */
+export const answeredText = (label: string, done: string): string => {
+  const said = done.trim();
+  if (!said || ACKNOWLEDGED.has(said)) return `You answered: ${label}`;
+  return `You answered: ${label}${/[.!?]$/.test(label) ? "" : "."} ${said}`;
+};
+
 // What you settled here, by decision and by item, for as long as Desk
 // runs: a row drawn again (scrolled away and back) says so at once, as the
 // hub would when asked again.
@@ -135,11 +147,11 @@ export function Answers({
         </button>
       </p>
     );
-  const act = async (what: string, run: () => Promise<unknown>, said: string, answer?: string) => {
+  const act = async (what: string, run: () => Promise<string>, answer?: string) => {
     setBusy(what);
     setProblem(null);
     try {
-      await run();
+      const said = await run();
       if (answer && generalizes?.trim()) {
         offerHere.set(id, answer);
         setOfferHere(answer);
@@ -162,7 +174,7 @@ export function Answers({
             type="button"
             className={`btn btn-sm${o.recommended ? " btn-blocked" : ""}`}
             disabled={busy !== null || !connected}
-            onClick={() => void act(o.label, () => hub()!.answerItem(id, o.label), `You answered: ${o.label}`, o.label)}
+            onClick={() => void act(o.label, () => hub()!.answerItem(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
           >
             {o.label}
           </button>
@@ -178,7 +190,7 @@ export function Answers({
             className="link small"
             aria-label={`Drop: ${label}`}
             disabled={busy !== null || !connected}
-            onClick={() => void act("drop", () => hub()!.dropItem(id), "Dropped.")}
+            onClick={() => void act("drop", () => hub()!.dropItem(id).then(() => "Dropped."))}
           >
             Drop
           </button>

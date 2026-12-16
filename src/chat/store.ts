@@ -18,9 +18,11 @@ import {
   type PersonalRouteShown,
 } from "./types";
 import { pairedHub } from "../hub/net";
+import type { BossState } from "../hub/types";
+import { conversing, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
-import { contextBefore, copyToChat, fetchThreads, splitKey, threadChannel, threadKey, type ThreadSummary } from "./thread";
+import { channelOf, contextBefore, copyToChat, fetchThreads, splitKey, threadKey, type ThreadSummary } from "./thread";
 import { readAround, type Around } from "./search";
 import { emptyQueue, heldRetryMs, keepQueue, keptItems, merged, readQueue, withKept, type Queue } from "./queue";
 import { deskState } from "../restore/boot";
@@ -286,10 +288,18 @@ export const dmTurn = (voice?: DeskVoice): DeskTurn => ({
 });
 
 const live = new Map<string, Conversation>();
+/** Each open DM's watch on whether its agent is a boss in one conversation. */
+const bossWatch = new Map<string, () => void>();
 
 /** How long after its answer stopped streaming a turn the hub never said
  *  ended is taken as ended, so a queue can't wait on it for ever. */
 export const STREAM_END_GRACE_MS = 10_000;
+/** How long a turn the hub says on a beat still runs is taken to, past its
+ *  last beat: three of its beats, missed. */
+export const ALIVE_GRACE_MS = 45_000;
+
+/** How long the turn nothing you sent started in `c` runs on unheard. */
+const graceOf = (c: ConversationState): number => (c.beats ? ALIVE_GRACE_MS : STREAM_END_GRACE_MS);
 
 /** Turns you stopped: the hub says nothing more of them. */
 const stopped = new Set<string>();
@@ -336,7 +346,8 @@ const checkAgain = (key: string, ms: number) => {
  *  same, so a queue that waits always has Stop beside it. */
 export const isRunning = (c: ConversationState | undefined, now = Date.now()): boolean =>
   !!c &&
-  (!!c.working ||
+  ((!!c.working && !(c.unprompted && c.beats)) ||
+    (c.unprompted && now - (c.heardAt ?? now) < graceOf(c)) ||
     (!!c.features?.has(FEATURES.stream) &&
       Object.values(c.turns).some(
         (t) => t.acked && t.state === "live" && !stopped.has(t.ref) && now - (t.heardAt ?? now) < STREAM_END_GRACE_MS,
@@ -357,8 +368,12 @@ const drain = (key: string) => {
   // and until then it's looked at again when the grace is up.
   const quiet = c.working ? [] : Object.values(c.turns).filter((t) => t.acked && t.state === "live" && !stopped.has(t.ref));
   for (const t of quiet) if (now - (t.heardAt ?? now) >= STREAM_END_GRACE_MS) convo.lapse(t.ref);
+  // So is a turn nothing you sent started, gone quiet between its answers.
+  const own = (!c.working || c.beats) && c.unprompted && c.heardAt !== undefined ? [c.heardAt] : [];
+  if (own.some((at) => now - at >= graceOf(c))) convo.lapseOwn();
   if (isRunning(useChat.getState().conversations[key], now)) {
-    if (quiet.length) checkAgain(key, STREAM_END_GRACE_MS - Math.min(...quiet.map((t) => now - (t.heardAt ?? now))) + 5);
+    const due = [...quiet.map((t) => (t.heardAt ?? now) + STREAM_END_GRACE_MS), ...own.map((at) => at + graceOf(c))];
+    if (due.length) checkAgain(key, Math.min(...due) - now + 5);
     return;
   }
   // A queued message being edited that's gone (sent or taken out from
@@ -498,8 +513,8 @@ const readShown = new Map<string, number>();
 const mySets = new Map<string, number>();
 
 /** The agent a conversation key is with, on its hub: a thread's key
- *  (`<agent>#<parent>`) is with the agent of the DM it is on, and `channel`
- *  is where on the hub it is kept. */
+ *  (`<agent>#<parent>`) and a boss conversation's are with the agent of the
+ *  DM they are beside, and `channel` is where on the hub each is kept. */
 const whereIs = (
   s: Pick<ChatStore, "roster" | "hubs">,
   key: string,
@@ -507,7 +522,8 @@ const whereIs = (
   const { agent: base, parent } = splitKey(key);
   const agent = s.roster.find((a) => agentKey(a) === base);
   const hub = agent && s.hubs.find((h) => h.id === agent.hubId);
-  return agent && hub ? { agent, hub, ...(parent ? { parent, channel: threadChannel(parent) } : {}) } : null;
+  const channel = channelOf(key);
+  return agent && hub ? { agent, hub, ...(parent ? { parent } : {}), ...(channel ? { channel } : {}) } : null;
 };
 
 /** Whether the thread on `parent` in DM `base` was started by its parent
@@ -536,7 +552,7 @@ export const turnOf = (key: string, voice?: DeskVoice): DeskTurn => {
 const ensure = (key: string): boolean => {
   if (live.has(key)) return true;
   const { roster, hubs } = useChat.getState();
-  const { agent: base, parent } = splitKey(key);
+  const { agent: base, parent, boss } = splitKey(key);
   const agent = roster.find((a) => agentKey(a) === base);
   const hub = agent && hubs.find((h) => h.id === agent.hubId);
   if (!agent || !hub) return false;
@@ -557,7 +573,8 @@ const ensure = (key: string): boolean => {
   const convo = new Conversation(hub, agent.id, (c) => {
     const was = useChat.getState().conversations[key];
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: c } }));
-    if (c.features && c.features !== was?.features) useChat.getState().learnFeatures(hub.id, c.features);
+    // A boss conversation is offered less than its hub's DMs are.
+    if (c.features && c.features !== was?.features && !boss) useChat.getState().learnFeatures(hub.id, c.features);
     if (!parent && c.features?.has(FEATURES.dmThreads) && !was?.features?.has(FEATURES.dmThreads)) void useChat.getState().loadThreads(key);
     // Back after the hub restarted, or told frames were missed: what was
     // said meanwhile is only in its copy.
@@ -601,9 +618,14 @@ const ensure = (key: string): boolean => {
           live.get(key)?.forget(t.ref);
         });
       });
-  }, parent ? threadChannel(parent) : undefined);
+  }, channelOf(key));
   convo.onQueued = (ticket, outcome) => settleQueued(key, ticket, outcome);
   live.set(key, convo);
+  if (!parent) {
+    const follow = (states: Record<string, BossState | null>) => convo.endsOwnTurns(conversing(states[key]));
+    follow(useBossStates.getState());
+    bossWatch.set(key, useBossStates.subscribe(follow));
+  }
   return true;
 };
 
@@ -750,7 +772,7 @@ export const useChat = create<ChatStore>((set, get) => ({
   },
   reopenDm: () => {
     const key = get().activeAgent;
-    if (key && !live.has(key) && get().roster.some((a) => agentKey(a) === key)) get().openDm(key);
+    if (key && !live.has(key) && get().roster.some((a) => agentKey(a) === splitKey(key).agent)) get().openDm(key);
   },
   setPanelAgent: (key) => {
     set((s) => (s.panelAgent === key ? s : { panelAgent: key }));
@@ -1101,6 +1123,8 @@ export const useChat = create<ChatStore>((set, get) => ({
     later.delete(key);
     unwatch.get(key)?.();
     unwatch.delete(key);
+    bossWatch.get(key)?.();
+    bossWatch.delete(key);
     live.delete(key);
     set((s) => {
       const { [key]: _gone, ...conversations } = s.conversations;

@@ -51,6 +51,8 @@ let settings = {
   sessionNames: {} as Record<string, string>,
   layoutOnHub: false,
   emoticons: true,
+  talkingHead: false,
+  talkingHeadModel: null,
 };
 
 // ── Desk's state file and the hub's state store, for the preview ──────────

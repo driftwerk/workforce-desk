@@ -4,7 +4,11 @@
 //! each side go through [`Host`], so nothing else needs to know which it is.
 
 use std::collections::BTreeMap;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +59,81 @@ impl Invocation {
         }
         command
     }
+
+    /// Its output, never waiting past `deadline` (see [`output_within`]).
+    pub fn output_within(&self, deadline: Duration) -> io::Result<Output> {
+        output_within(self.command(), deadline)
+    }
+}
+
+/// `command`'s output, as [`Command::output`] gives it, but never waited
+/// for past `deadline`: one still running then is killed and said to have
+/// timed out, and one that ended while a process it started still holds
+/// its output open is read no further than the deadline.
+pub fn output_within(mut command: Command, deadline: Duration) -> io::Result<Output> {
+    let started = Instant::now();
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (done, drained) = mpsc::channel();
+    let stdout = drain(child.stdout.take(), done.clone());
+    let stderr = drain(child.stderr.take(), done);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("it didn't answer within {} s", deadline.as_secs()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    for _ in 0..2 {
+        if drained
+            .recv_timeout(deadline.saturating_sub(started.elapsed()))
+            .is_err()
+        {
+            break;
+        }
+    }
+    Ok(Output {
+        status,
+        stdout: taken(&stdout),
+        stderr: taken(&stderr),
+    })
+}
+
+/// What `pipe` says, gathered as it comes on a thread of its own, which
+/// says on `done` when the pipe has closed.
+fn drain(pipe: Option<impl Read + Send + 'static>, done: mpsc::Sender<()>) -> Arc<Mutex<Vec<u8>>> {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&said);
+    std::thread::spawn(move || {
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0u8; 8192];
+            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+                into.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend_from_slice(&chunk[..n]);
+            }
+        }
+        let _ = done.send(());
+    });
+    said
+}
+
+fn taken(said: &Mutex<Vec<u8>>) -> Vec<u8> {
+    std::mem::take(
+        &mut *said
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 impl Wsl {
@@ -205,6 +284,54 @@ pub const COMPUTER_NAME_ENV: &str = "DESK_COMPUTER_NAME";
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod bounded {
+        use super::super::*;
+
+        fn sh(script: &str) -> Command {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            c
+        }
+
+        #[test]
+        fn a_quick_command_answers_as_output_would() {
+            let out = output_within(
+                sh("printf said; printf why >&2; exit 3"),
+                Duration::from_secs(10),
+            )
+            .unwrap();
+            assert_eq!(out.stdout, b"said");
+            assert_eq!(out.stderr, b"why");
+            assert_eq!(out.status.code(), Some(3));
+        }
+
+        #[test]
+        fn a_long_answer_is_read_whole() {
+            let out =
+                output_within(sh("head -c 300000 /dev/zero"), Duration::from_secs(10)).unwrap();
+            assert_eq!(out.stdout.len(), 300_000);
+        }
+
+        #[test]
+        fn a_command_that_never_answers_is_stopped_at_the_deadline() {
+            let started = Instant::now();
+            let e = output_within(sh("sleep 30"), Duration::from_millis(300)).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
+
+        #[test]
+        fn what_a_command_said_is_kept_when_what_it_started_holds_its_output() {
+            let started = Instant::now();
+            let out =
+                output_within(sh("printf done; sleep 30 &"), Duration::from_millis(500)).unwrap();
+            assert!(out.status.success());
+            assert_eq!(out.stdout, b"done");
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
+    }
+
     use super::*;
 
     fn ubuntu() -> Host {

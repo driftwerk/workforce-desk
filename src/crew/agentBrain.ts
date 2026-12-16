@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { agentKey, type Agent } from "../chat/types";
 import type { DeskHub } from "../hub/client";
+import type { Need } from "../hub/types";
+import { useFloor } from "../floor/store";
 import { useDesk } from "../hub/store";
 import { useProviderList } from "../providers/store";
 import { brainOf, type Brain } from "./brain";
@@ -27,6 +29,13 @@ export const useAgentConfigs = create<ConfigsState>((set) => ({
   },
   put: (key, toml) => set((s) => ({ configs: { ...s.configs, [key]: toml } })),
 }));
+
+/** The hold on `agent`'s settings file while a change made to it outside
+ *  Desk waits on the person: every save for them waits on it. */
+export const useSettingsHold = (agent: Agent): Need | undefined =>
+  useFloor((s) =>
+    s.hubs[agent.hubId]?.floor?.needs.find((n) => n.answer.kind === "decide" && n.answer.at.kind === "config" && n.answer.at.agentId === agent.id),
+  );
 
 /** How a local agent thinks, as its config says, with its provider; null
  *  for agents elsewhere (their hub decides) or until the config is read. */

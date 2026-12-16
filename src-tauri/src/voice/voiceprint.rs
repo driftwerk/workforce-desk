@@ -113,10 +113,7 @@ impl Enrolling {
 /// The embedding model, fetched and loaded if it isn't yet.
 pub(super) fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<Embedder>> {
     let voice = app.state::<Voice>();
-    let events = Events {
-        app: app.clone(),
-        state: voice.state.clone(),
-    };
+    let events = voice.events(app.clone());
     app.state::<Enrolling>()
         .embedder(&voice, &events, cancel)
         .map_err(|e| {
@@ -129,15 +126,17 @@ pub(super) fn loaded(app: &AppHandle, cancel: &AtomicBool) -> CommandResult<Arc<
 }
 
 /// What Desk knows of the person's voice, or `null` before they've taught it.
-/// Read under the session's lock, so it never meets a save half done.
+/// Read under the session's lock, so it never meets a save half done; off
+/// the main thread, since a save holds that lock while it works.
 #[tauri::command]
-pub fn voice_voiceprint(enrolling: State<'_, Enrolling>) -> CommandResult<Option<Summary>> {
-    let _session = lock(&enrolling.session);
-    enrolling
-        .store
-        .read()
-        .map(|print| print.map(|p| p.summary()))
-        .map_err(|e| format!("Desk couldn’t read what it knows of your voice: {e:#}"))
+pub async fn voice_voiceprint(app: AppHandle) -> CommandResult<Option<Summary>> {
+    crate::blocking(move || {
+        app.state::<Enrolling>()
+            .read_print()
+            .map(|print| print.map(|p| p.summary()))
+            .map_err(|e| format!("Desk couldn’t read what it knows of your voice: {e:#}"))
+    })
+    .await
 }
 
 /// Fetches and loads the voiceprint model, reporting progress as
@@ -202,10 +201,16 @@ pub fn voice_enrol_stop(enrolling: State<'_, Enrolling>) {
     enrolling.stop();
 }
 
-/// Stops the step being recorded and drops the steps taken.
+/// Stops the step being recorded at once, and drops the steps taken off
+/// the main thread, as [`voice_voiceprint`].
 #[tauri::command]
-pub fn voice_enrol_cancel(enrolling: State<'_, Enrolling>) {
-    enrolling.cancel();
+pub async fn voice_enrol_cancel(app: AppHandle) -> CommandResult<()> {
+    app.state::<Enrolling>().stop();
+    crate::blocking(move || {
+        *lock(&app.state::<Enrolling>().session) = None;
+        Ok(())
+    })
+    .await
 }
 
 /// Makes the voiceprint from the steps taken and keeps it, in place of any
@@ -239,17 +244,21 @@ pub async fn voice_enrol_finish(app: AppHandle) -> CommandResult<Summary> {
 }
 
 /// Forgets the person's voice: the voiceprint and the speech kept with it.
+/// Off the main thread, as [`voice_voiceprint`].
 #[tauri::command]
-pub fn voice_voiceprint_forget(app: AppHandle) -> CommandResult<()> {
-    let enrolling = app.state::<Enrolling>();
-    enrolling.cancel();
-    *lock(&enrolling.room) = Default::default();
-    enrolling
-        .store
-        .forget()
-        .map_err(|e| format!("Desk couldn’t forget your voice: {e:#}"))?;
-    super::only::changed(&app);
-    Ok(())
+pub async fn voice_voiceprint_forget(app: AppHandle) -> CommandResult<()> {
+    crate::blocking(move || {
+        let enrolling = app.state::<Enrolling>();
+        enrolling.cancel();
+        *lock(&enrolling.room) = Default::default();
+        enrolling
+            .store
+            .forget()
+            .map_err(|e| format!("Desk couldn’t forget your voice: {e:#}"))?;
+        super::only::changed(&app);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! the person's own terminal would.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
@@ -282,6 +282,23 @@ pub fn private_dir(backend: &Backend, name: &str) -> Result<(PathBuf, String)> {
                 eyre::bail!("couldn't make {there} in Linux");
             }
             Ok((here, there))
+        }
+    }
+}
+
+/// Takes a [`private_dir`] away again: inside WSL with `rm` there, never
+/// waiting past [`WSL_CHECK`], as a read or write through Windows' share
+/// of the distro can stall for good.
+pub fn remove_private_dir(backend: &Backend, here: &Path, there: &str) {
+    match &backend.host {
+        Host::Wsl(_) => {
+            deadline::succeeds(
+                backend.host.invocation("rm", &["-rf", there]).command(),
+                WSL_CHECK,
+            );
+        }
+        Host::Native | Host::Ssh(_) => {
+            let _ = std::fs::remove_dir_all(here);
         }
     }
 }

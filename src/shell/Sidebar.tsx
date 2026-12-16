@@ -37,6 +37,7 @@ import { useNeeds } from "../floor/store";
 import { useSavedScroll } from "../restore/scroll";
 import { NEW_CREW_LINE, NEW_SESSION_LINE } from "./newLines";
 import { JumpKey } from "./JumpKey";
+import { DeskVersion } from "./DeskVersion";
 
 /** The Unread page's row: everything new for you, each item once; with
  *  nothing to show it goes, but while the page is open. */
@@ -247,6 +248,7 @@ export function Sidebar({
         <div className="wordmark" data-keeps-selection="" onMouseDown={dragWindow}>
           <span>desk</span>
           <span className="wordmark-dot" />
+          <DeskVersion />
         </div>
         <button type="button" className="ask" onClick={onAsk}>
           Ask anyone <kbd>{shortcutLabel(keys.ask)}</kbd>

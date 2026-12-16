@@ -237,25 +237,29 @@ fn name_of(path: &Path) -> String {
 }
 
 /// What was dropped: each file's name and size, and whether it's a folder.
+/// Off the main thread: a file dropped from a share is read over it.
 #[tauri::command]
-pub fn dropped_files(
+pub async fn dropped_files(
     webview: tauri::Webview,
     drops: tauri::State<'_, Drops>,
     paths: Vec<String>,
 ) -> CommandResult<Vec<DroppedFile>> {
-    drops
-        .check(webview.label(), &paths)?
-        .into_iter()
-        .map(|path| {
-            let meta = std::fs::metadata(&path).map_err(|e| unreadable(&path, &e))?;
-            Ok(DroppedFile {
-                name: name_of(&path),
-                path: path.to_string_lossy().into_owned(),
-                size: meta.len(),
-                folder: meta.is_dir(),
+    let checked = drops.check(webview.label(), &paths)?;
+    crate::blocking(move || {
+        checked
+            .into_iter()
+            .map(|path| {
+                let meta = std::fs::metadata(&path).map_err(|e| unreadable(&path, &e))?;
+                Ok(DroppedFile {
+                    name: name_of(&path),
+                    path: path.to_string_lossy().into_owned(),
+                    size: meta.len(),
+                    folder: meta.is_dir(),
+                })
             })
-        })
-        .collect()
+            .collect()
+    })
+    .await
 }
 
 /// A dropped file's bytes, for a message it's attached to.

@@ -11,10 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Runtime, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Runtime, WebviewWindow};
 
 use crate::frame::{self, Rect, Screen, Tracker};
 use crate::state::{Entry, StateStore};
@@ -179,7 +176,8 @@ pub fn monitor_of<R: Runtime>(window: &WebviewWindow<R>) -> Option<MonitorInfo> 
 }
 
 /// Makes grid `grid`'s window, hidden, on its monitor; None when that
-/// monitor isn't connected. The page shows it (`desk_ready`).
+/// monitor isn't connected. The page shows it (`desk_ready`). Never on the
+/// main thread (see `windows`).
 pub fn open<R: Runtime>(
     app: &AppHandle<R>,
     store: Arc<StateStore>,
@@ -195,20 +193,14 @@ pub fn open<R: Runtime>(
     };
     let rect = rect_for(mode, &label, screen, &screens, &store.all());
     // The page tells a grid's window by its label.
-    let builder = crate::navigation::guard(
-        WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into())),
-        crate::navigation::dev_url(app),
-    )
-    .title(title)
-    .visible(false)
-    .position(rect.x, rect.y)
-    .inner_size(rect.width, rect.height)
-    .min_inner_size(MIN.0, MIN.1);
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
-    let window = builder.build()?;
+    let window = crate::windows::make(app, &label, |builder| {
+        builder
+            .title(title)
+            .visible(false)
+            .position(rect.x, rect.y)
+            .inner_size(rect.width, rect.height)
+            .min_inner_size(MIN.0, MIN.1)
+    })?;
     let tracker = Tracker::keep(&window, store, &screens, mode == Mode::Fullscreen);
     tracker.set_keeping(mode == Mode::Free);
     let w = window.clone();

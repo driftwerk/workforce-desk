@@ -219,9 +219,10 @@ fn reach_hub(app: &AppHandle, wsl: &WslExe, w: &Wsl) -> CommandResult<()> {
     let gateway = step(app, Step::Start, || {
         let deadline = Instant::now() + Duration::from_secs(240);
         loop {
-            if let Ok(Some(c)) =
-                backend.connection_with(|i| wsl.invoke(i).map_err(std::io::Error::other))
-            {
+            if let Ok(Some(c)) = backend.connection_with(|i| {
+                wsl.run_within(&i.args, desk_core::backend::ASK_WAIT)
+                    .map_err(std::io::Error::other)
+            }) {
                 return Ok(c.gateway_url);
             }
             if Instant::now() > deadline {

@@ -52,7 +52,7 @@ beforeEach(() => {
   platform.openLoginItems.mockReset();
   platform.moveToApplications.mockReset().mockResolvedValue(undefined);
   useHost.setState(DEFAULT_HOST);
-  useDesk.setState({ connected: false, answered: false });
+  useDesk.setState({ connected: false, answered: false, dropped: null, reconnect: () => {} });
   forgetAutoStarts();
 });
 afterEach(() => {
@@ -112,9 +112,76 @@ it("keeps getting ready while a slow first start is still moving", async () => {
     expect(screen.queryByText(/stopped and didn’t start again/)).toBeNull();
   }
   expect(screen.getByText("Getting Desk ready…")).toBeTruthy();
-  // Then nothing moves for a whole wait: now it says so.
+  // Then it stays at connecting for a whole wait: the helper runs, and
+  // Desk says the connection to it is what fails, with why.
+  act(() => useDesk.setState({ dropped: "Desk couldn’t reach Desk’s helper (Message too long)." }));
   await tick(START_WAIT_MS * 2);
+  expect(screen.getByText("Desk can’t connect to its helper")).toBeTruthy();
+  expect(screen.getByText("Desk couldn’t reach Desk’s helper (Message too long).")).toBeTruthy();
+  expect(screen.queryByText(/stopped and didn’t start again/)).toBeNull();
+});
+
+it("says the connection fails, and opens it again, when the helper got all the way but nothing connects", async () => {
+  const reconnect = vi.fn();
+  useDesk.setState({ reconnect, dropped: null });
+  platform.helperProgress.mockResolvedValue("connecting");
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + START_WAIT_MS + 200);
+  expect(screen.getByText("Desk can’t connect to its helper")).toBeTruthy();
+  // No socket ever closed with a reason: the helper's own last one is said.
+  expect(screen.getByText("Postgres failed: port 5433 is busy")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await tick(10);
+  expect(reconnect).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Getting Desk ready…")).toBeTruthy();
+  act(() => useDesk.setState({ connected: true, answered: true }));
+  await flush();
+  expect(banner()).toBeNull();
+});
+
+it("settles even when starting the helper never answers", async () => {
+  platform.startHelper.mockReturnValue(new Promise(() => {}));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + START_WAIT_MS + 200);
   expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
+});
+
+it("settles even when how far it got never answers", async () => {
+  platform.helperProgress.mockReturnValue(new Promise(() => {}));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + START_WAIT_MS + 200);
+  expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
+});
+
+it("says it's stuck at once, even when why never answers", async () => {
+  platform.helperLastReason.mockReturnValue(new Promise(() => {}));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + START_WAIT_MS + 200);
+  expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
+  expect(screen.queryByText("Details")).toBeNull();
+});
+
+it("says it's stuck when the helper keeps starting over", async () => {
+  let looks = 0;
+  platform.helperProgress.mockImplementation(async () => (looks++ % 2 ? "database" : "starting"));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + 2 * START_WAIT_MS + 200);
+  expect(screen.getByText("Desk’s helper stopped and didn’t start again")).toBeTruthy();
+});
+
+it("keeps how far it got when a look can't tell", async () => {
+  const steps = ["starting", "database", "services", "connecting"] as const;
+  let at = 0;
+  let looks = 0;
+  platform.helperProgress.mockImplementation(async () => (looks++ % 2 ? null : steps[Math.min(at, 3)]));
+  render(<Wired />);
+  await tick(FIRST_WAIT_MS + 100);
+  for (const _ of [1, 2, 3]) {
+    at += 1;
+    await tick(START_WAIT_MS);
+    expect(screen.queryByText(/stopped and didn’t start again/)).toBeNull();
+    expect(screen.queryByText("Starting Desk’s helper")).toBeNull();
+  }
 });
 
 describe("Desk's helper stops", () => {
@@ -258,6 +325,7 @@ describe("the words", () => {
     { kind: "getting-ready", stage: null, first: true },
     { kind: "getting-ready", stage: "services", first: false },
     { kind: "stuck", reason: null },
+    { kind: "cant-connect", reason: null },
     ...(
       [
         { state: "needs-approval" },

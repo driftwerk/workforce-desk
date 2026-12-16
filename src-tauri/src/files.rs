@@ -165,6 +165,14 @@ pub struct Settings {
     /// shown without a click; the rest wait for "Show image".
     #[serde(default)]
     pub image_sites: Vec<String>,
+    /// A face that talks and listens while voice is on. Off unless
+    /// turned on.
+    #[serde(default)]
+    pub talking_head: bool,
+    /// The name of the talking head's model, a `.vrm` file Desk keeps its
+    /// own copy of; Desk's own drawing when none is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talking_head_model: Option<String>,
     /// Older Desks' hold-to-talk and Ask anyone keys, read once into
     /// `shortcuts` and never written again.
     #[serde(default, skip_serializing)]
@@ -253,6 +261,8 @@ impl Default for Settings {
             layout_on_hub: false,
             emoticons: true,
             image_sites: Vec::new(),
+            talking_head: false,
+            talking_head_model: None,
             push_to_talk_shortcut: None,
             ask_shortcut: None,
             setup: Setup::default(),
@@ -825,6 +835,28 @@ mod tests {
             std::fs::read_to_string(paths.settings())
                 .unwrap()
                 .contains(r#""emoticons": false"#)
+        );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn the_talking_head_is_off_unless_turned_on_and_the_choice_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
+        let older = load_settings(&paths).unwrap();
+        assert!(!older.talking_head);
+        assert_eq!(older.talking_head_model, None);
+        let chosen = Settings {
+            talking_head: true,
+            talking_head_model: Some("Atlas.vrm".into()),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        assert!(
+            std::fs::read_to_string(paths.settings())
+                .unwrap()
+                .contains(r#""talkingHead": true"#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

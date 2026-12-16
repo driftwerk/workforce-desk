@@ -113,6 +113,24 @@ describe("spoken turns", () => {
     expect(said()).toEqual([ack("check my email"), ack("and the calendar?"), "Two meetings."]);
   });
 
+  it("gives the talking head the mood of each answer, or sorry when there's none, only while it's on", () => {
+    useSettings.setState({ talkingHead: true });
+    useVoiceStore.setState({ mood: "pleased" });
+    const turns = fresh();
+    turns.heard({ agent: "Atlas", text: "what failed overnight?", callId: "fc-1" });
+    expect(useVoiceStore.getState().mood).toBe("neutral");
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Two tests failed.") } }));
+    expect(useVoiceStore.getState().mood).toBe("sorry");
+    turns.heard({ agent: "Nobody", text: "are you there?" });
+    expect(useVoiceStore.getState().mood).toBe("sorry");
+
+    useSettings.setState({ talkingHead: false });
+    const off = fresh();
+    off.heard({ agent: "Atlas", text: "anything new?", callId: "fc-2" });
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("All done, it passed.") } }));
+    expect(useVoiceStore.getState().mood).toBe("neutral");
+  });
+
   it("tells the model when it named someone who isn't there", () => {
     fresh().heard({ agent: "Scout", text: "run it", callId: "fc-2" });
     expect(calls("voice_tool_result")).toEqual([

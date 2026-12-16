@@ -26,6 +26,38 @@ charts = true
 `;
 
 describe("[oversight] in an agent's config", () => {
+  it("reads the conversation runtime as the hub does, and writes the line only for it", () => {
+    expect(DEFAULT_OVERSIGHT.runtime).toBe("classic");
+    expect(oversightOf(`[oversight]\nruntime = " conversation "\n`).runtime).toBe("conversation");
+    expect(oversightOf(`[oversight]\nruntime = "pty"\n`).runtime).toBe("classic");
+    expect(oversightOf(`[oversight]\nruntime = 1\n`).runtime).toBe("classic");
+    const on = withOversight(`${CONFIG}\n[oversight]\nenabled = true\nlevel = "full"\n[oversight.full]\nbudget_usd_per_day = 25\n`, {
+      ...oversightOf(`[oversight]\nenabled = true\nlevel = "full"\n[oversight.full]\nbudget_usd_per_day = 25\n`),
+      runtime: "conversation",
+    });
+    const written = parse(on) as { oversight: Record<string, unknown> & { full: Record<string, unknown> } };
+    expect(written.oversight).toMatchObject({ enabled: true, level: "full", runtime: "conversation" });
+    expect(written.oversight.full.budget_usd_per_day).toBe(25);
+    expect(oversightOf(on).runtime).toBe("conversation");
+    for (const was of ["conversation", "classic", "pty"]) {
+      const off = parse(withOversight(`[oversight]\nenabled = true\nruntime = "${was}"\n`, { ...DEFAULT_OVERSIGHT, enabled: true })) as { oversight: object };
+      expect("runtime" in off.oversight).toBe(false);
+    }
+  });
+
+  it("switched on and off, changes only its own line: every other key, known or not, stays where it was", () => {
+    const source = `${CONFIG}\n[oversight]\nenabled = true\nfuture = "kept"\nlevel = "act"\nsoon = 3\n[oversight.wake]\nquiet_minutes = 10\nlater = true\n[oversight.full]\nbudget_usd_per_day = 25\n\n[tools]\nallow = ["git"]\n`;
+    const o = oversightOf(source);
+    const saved = withOversight(source, o);
+    const on = withOversight(saved, { ...o, runtime: "conversation" });
+    expect(on.replace('runtime = "conversation"\n', "")).toBe(saved);
+    expect(withOversight(on, { ...oversightOf(on), runtime: "classic" })).toBe(saved);
+    const keys = (toml: string) => Object.keys((parse(toml) as { oversight: object }).oversight);
+    expect(keys(on).filter((k) => k !== "runtime")).toEqual(keys(saved));
+    const byHand = `[oversight]\nruntime = "conversation"\nenabled = true\ngroup = "g-acme"\nlevel = "act"\n`;
+    expect(keys(withOversight(byHand, oversightOf(byHand))).slice(0, 4)).toEqual(["runtime", "enabled", "group", "level"]);
+  });
+
   it("reads and writes Act fully's repos, workflows and budget, and the hold, as the hub does", () => {
     const o = oversightOf(
       `${CONFIG}\n[oversight]\nenabled = true\nlevel = "full"\nwake = { hold_minutes = 5 }\n[oversight.full]\nrepos = ["acme/acme-web", " ~/dev/globex-api ", "acme/acme-web"]\nworkflows = ["deploy.yml", "123.yml", ".github/workflows/x.yml"]\nbudget_usd_per_day = 25\n`,
@@ -107,6 +139,7 @@ act = { nudge = false, resume_restart = true, read_only_approvals = true, hand_o
       enabled: true,
       group: null,
       level: "act",
+      runtime: "classic",
       track: { crew: true, deskSessions: false, externalSessions: true, workspaces: true },
       wake: { waitingMinutes: 10, quietMinutes: 0, onFinish: false, onFailure: true, onMessage: false, holdMinutes: 2 },
       summaries: { morning: "08:30", evening: "" },

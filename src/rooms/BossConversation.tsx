@@ -1,0 +1,171 @@
+import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
+import { memo, useState, type ReactNode } from "react";
+import { splitKey } from "../chat/thread";
+import type { Agent, ChatMessage } from "../chat/types";
+import { BossWorkLists } from "../floor/BossWork";
+import { useMinute } from "../floor/RightNow";
+import { clock } from "../floor/time";
+import { bossOf } from "../hub/client";
+import type { HubRef } from "../hub/net";
+import type { BossStanding } from "../hub/types";
+import { ImageBudget } from "../shell/RemoteImage";
+import { plainError } from "../ui/plainError";
+import { firstLine } from "../unread/notices";
+import { readBossState, resumable, useBossWork } from "./bossState";
+import { overseerShown } from "./Overseer";
+
+/** Under the DM's header: working or what it waits on, in a quiet line; or
+ *  paused, why and what ends it, with Resume where Resume lifts it. */
+export function BossBanner({ chatKey, hub, agent, name, standing }: { chatKey: string; hub: HubRef; agent: string; name: string; standing: BossStanding }) {
+  const [resuming, setResuming] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!standing.paused)
+    return (
+      <p className="boss-banner small" role="status" aria-label={`Where ${name} is`}>
+        <span className={standing.doing === "running" ? "dot dot-working" : "dot"} aria-hidden="true" />
+        <span className="muted">{standing.said}</span>
+      </p>
+    );
+  const resume = () => {
+    setResuming(true);
+    setProblem(null);
+    bossOf(hub, agent, splitKey(chatKey).boss?.scope)
+      .resume()
+      .then((lifted) => {
+        if (!lifted.length) setProblem(`${name} isn’t stopped any more.`);
+        return readBossState(chatKey, hub, agent);
+      })
+      .catch((e: unknown) => setProblem(plainError(e)))
+      .finally(() => setResuming(false));
+  };
+  return (
+    <div className="breaker-banner boss-banner" role="status" aria-label={`${name} is paused`}>
+      <span className="dot dot-blocked" aria-hidden="true" />
+      <span className="breaker-text">
+        {standing.said}
+        {problem && (
+          <span className="small state-blocked breaker-why" role="alert">
+            {problem}
+          </span>
+        )}
+      </span>
+      {resumable(standing) && (
+        <span className="breaker-buttons">
+          <button type="button" className="btn btn-blocked" disabled={resuming} onClick={resume}>
+            {resuming ? "Resuming…" : "Resume"}
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Above a group's boss conversation, folded: the boss's work list and
+ *  watches over that group, as the Floor shows a boss's, read while
+ *  `shown`. */
+export function BossConversationWork({ chatKey, hub, boss, shown }: { chatKey: string; hub: HubRef; boss: Agent; shown: boolean }) {
+  const { state, work } = useBossWork(chatKey, hub, boss.id, shown);
+  const now = useMinute();
+  const open = state?.conversations.reduce((n, c) => n + c.openWork, 0) ?? 0;
+  return (
+    <details className="boss-conversation-work">
+      <summary className="small">{`${boss.name}’s work here${open > 0 ? ` · ${open} open` : ""}`}</summary>
+      <BossWorkLists work={work} open={open} boss={boss} now={now} />
+    </details>
+  );
+}
+
+/** `summary` (in `head`), opening to `text` in markdown (in `body`),
+ *  which is rendered only once it is open. */
+function Fold({ className, head, body, summary, text }: { className: string; head?: string; body: string; summary: (open: boolean) => ReactNode; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className={className} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className={head}>{summary(open)}</summary>
+      {open && (
+        <div className={`${body} rich`}>
+          <ImageBudget>
+            <RichMarkdown text={text} />
+          </ImageBudget>
+        </div>
+      )}
+    </details>
+  );
+}
+
+/** The turns of a boss's conversation in `messages` that told you
+ *  something. */
+export const turnsTold = (messages: readonly ChatMessage[]): ReadonlySet<string> =>
+  new Set(messages.flatMap((m) => (m.told && m.turn ? [m.turn] : [])));
+
+/** Whether `m` is a working note of a turn that told you something
+ *  (`told`): folded away under what it told. */
+export const foldsAway = (m: ChatMessage, told: ReadonlySet<string>): boolean => !!m.note && !!m.turn && told.has(m.turn);
+
+/** A boss's working note beside what its turn told you: one muted line,
+ *  opening to all of it. */
+export function WorkingNote({ text, host }: { text: string; host: RichHost }) {
+  return (
+    <RichHostProvider host={host}>
+      <Fold className="msg-note-fold" head="msg-text" body="msg-text" summary={(open) => (open ? "Show less" : firstLine(text))} text={text} />
+    </RichHostProvider>
+  );
+}
+
+/** How each kind of notice a boss's conversation is given shows in its
+ *  DM: what it is, and its dot. A kind Desk doesn't know shows as a plain
+ *  notice. */
+const NOTICE_KINDS: Readonly<Record<string, { label: string; dot: string }>> = {
+  turn_end: { label: "Finished", dot: "ev-done" },
+  asked: { label: "Asks", dot: "ev-blocked" },
+  request: { label: "Request", dot: "ev-blocked" },
+  failed: { label: "Failed", dot: "ev-failed" },
+  delivery: { label: "Delivered", dot: "ev-manager" },
+  person_elsewhere: { label: "You wrote elsewhere", dot: "ev-you" },
+  watch_end: { label: "Watch ended", dot: "ev-done" },
+  limit: { label: "Plan limit", dot: "ev-blocked" },
+  handed: { label: "Handed over", dot: "ev-manager" },
+  preference: { label: "Preference", dot: "ev-manager" },
+  due: { label: "Due", dot: "ev-manager" },
+  quiet: { label: "Gone quiet", dot: "ev-quiet" },
+};
+
+/** Whether `m` shows as a notice row: a notice its conversation was given,
+ *  or, in a boss's conversation (`conversation`), any plain notice. */
+export const noticeRow = (m: ChatMessage, conversation: boolean): boolean =>
+  !!m.notice || (conversation && m.delivery === "notice" && !overseerShown(m.desk));
+
+/** A notice in the conversation: one compact row, its kind and first
+ *  line, opening to all it says, which is rendered only once it is open. */
+export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMessage }) {
+  const kind = message.notice ? NOTICE_KINDS[message.notice] : undefined;
+  const text = message.content.trim();
+  const head = firstLine(text);
+  const label = kind && <span className="dm-notice-kind">{kind.label} · </span>;
+  return (
+    <div className="ev dm-notice" data-message-id={message.id}>
+      <time className="ev-time" dateTime={message.at}>
+        {clock(message.at)}
+      </time>
+      <span className={`ev-dot ${kind?.dot ?? "ev-manager"}`} aria-hidden="true" />
+      {text === head ? (
+        <span className="ev-text">
+          {label}
+          {head}
+        </span>
+      ) : (
+        <Fold
+          className="ev-text"
+          body="dm-notice-more"
+          summary={(open) => (
+            <>
+              {label}
+              {open ? "Show less" : head}
+            </>
+          )}
+          text={text}
+        />
+      )}
+    </div>
+  );
+});

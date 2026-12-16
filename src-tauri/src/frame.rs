@@ -364,18 +364,16 @@ impl Tracker {
                 config.min_height.unwrap_or(0.0),
             ),
         );
-        let mut builder = crate::navigation::guard(
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?,
-            crate::navigation::dev_url(app.handle()),
-        )
-        .visible(false);
-        if let Some(p) = placement {
-            builder = builder
-                .position(p.rect.x, p.rect.y)
-                .inner_size(p.rect.width, p.rect.height)
-                .maximized(p.maximized);
-        }
-        let window = builder.build()?;
+        let window = crate::windows::at_startup(app, &config, |builder| {
+            let builder = builder.visible(false);
+            match placement {
+                Some(p) => builder
+                    .position(p.rect.x, p.rect.y)
+                    .inner_size(p.rect.width, p.rect.height)
+                    .maximized(p.maximized),
+                None => builder,
+            }
+        })?;
         tracing::info!(label, restored = saved.is_some(), "window placed");
         Ok(Self::keep(
             &window,

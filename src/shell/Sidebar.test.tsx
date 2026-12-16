@@ -23,6 +23,7 @@ import type { Session } from "../hub/types";
 import { clearSelection, useSelection } from "../groups/selection";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.93") }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
 
 afterEach(cleanup);
@@ -51,6 +52,14 @@ beforeEach(() => {
   useDesk.setState({ view: "floor", rooms: {}, sessions: {} });
   useGrids.setState({ ready: false, role: { kind: "main" }, order: [], grids: {}, active: MAIN_GRID, focus: {}, open: {}, undo: {}, flash: null });
   startGrids(memory(), { kind: "main" }, { deliver: vi.fn(), rename: vi.fn() });
+});
+
+describe("the wordmark", () => {
+  it("has the running Desk's version beside it", async () => {
+    const { container } = sidebar();
+    const version = await screen.findByRole("button", { name: "0.2.93" });
+    expect(container.querySelector(".wordmark")!.contains(version)).toBe(true);
+  });
 });
 
 describe("the sidebar's width", () => {

@@ -12,7 +12,8 @@ import {
   wsPath,
   type ConversationState,
 } from "./conversation";
-import type { DeskTurn, HubAccount, ServerMessage } from "./types";
+import { ALIVE_GRACE_MS, isRunning, STREAM_END_GRACE_MS } from "./store";
+import { FEATURES, type DeskTurn, type HubAccount, type ServerMessage } from "./types";
 
 const run = (
   msgs: ServerMessage[],
@@ -294,6 +295,88 @@ describe("conversation", () => {
       run([{ type: "message", content: "An answer the socket repeats" }])
         .unprompted,
     ).toBe(false);
+  });
+
+  describe("a turn nothing you sent started", () => {
+    const streams: ConversationState = { ...emptyConversation(), connected: true, features: new Set([FEATURES.stream]) };
+    const boss: ConversationState = { ...streams, endsOwn: true };
+    const answer = (text: string): ServerMessage[] => [{ type: "typing" }, { type: "stream_start" }, { type: "stream_delta", content: text }, { type: "stream_end" }];
+    const tool: ServerMessage[] = [{ type: "tool_start", content: "crew.watch" }, { type: "tool_end" }];
+    /** Each state the turn's frames leave, after `from`. */
+    const states = (msgs: ServerMessage[], from: ConversationState) =>
+      msgs.reduce<ConversationState[]>((all, m) => [...all, reduce(all.at(-1) ?? from, m)], []);
+
+    it("ends at each answer outside a boss's DM, as it always has", () => {
+      const ended = run([...tool, ...answer("Looking.")], streams);
+      expect(ended).toMatchObject({ unprompted: false, working: null });
+      expect(isRunning(ended)).toBe(false);
+    });
+
+    it("runs on between its answers in a boss's DM, from its first turn until it ends", () => {
+      const turn = states([...answer("Looking."), ...tool, ...answer("Merged.")], boss);
+      expect(turn.map((c) => [c.unprompted, isRunning(c)])).toEqual(turn.map(() => [true, true]));
+      const ended = reduce(turn.at(-1)!, { type: "turn_end" });
+      expect(ended).toMatchObject({ unprompted: false, working: null, turns: {} });
+      expect(isRunning(ended)).toBe(false);
+    });
+
+    it("stops running a grace after its last frame when its end never comes", () => {
+      const between = run(answer("Looking."), boss);
+      expect(isRunning(between, between.heardAt! + STREAM_END_GRACE_MS - 1)).toBe(true);
+      expect(isRunning(between, between.heardAt! + STREAM_END_GRACE_MS)).toBe(false);
+    });
+
+    it("works on between its answers while the hub says it still runs, until it ends", () => {
+      const alive: ServerMessage = { type: "turn_alive", since: "2026-12-14T07:31:00Z" };
+      const turn = states([alive, ...answer("Looking."), ...tool, alive, ...answer("Grouped.")], boss);
+      expect(turn.every((c) => c.unprompted && c.working !== null && isRunning(c))).toBe(true);
+      expect(turn[0]!.working).toMatchObject({ since: Date.parse("2026-12-14T07:31:00Z"), step: "Thinking" });
+      expect(turn.at(-1)!.working!.since).toBe(turn[0]!.working!.since);
+      const ended = reduce(turn.at(-1)!, { type: "turn_end" });
+      expect(ended).toMatchObject({ unprompted: false, working: null });
+      expect(isRunning(ended)).toBe(false);
+    });
+
+    it("stops running three beats after its last when its end never comes", () => {
+      const quiet = run([{ type: "turn_alive" }, ...answer("Looking.")], boss);
+      expect(isRunning(quiet, quiet.heardAt! + ALIVE_GRACE_MS - 1)).toBe(true);
+      expect(isRunning(quiet, quiet.heardAt! + ALIVE_GRACE_MS)).toBe(false);
+    });
+
+    it("takes its next turn as one that never beats until the hub says it does", () => {
+      const ended = run([{ type: "turn_alive" }, ...answer("Looking."), { type: "turn_end" }], boss);
+      expect(ended).toMatchObject({ beats: undefined, ownSince: undefined });
+      const next = run(answer("Merged."), ended);
+      expect(isRunning(next, next.heardAt! + STREAM_END_GRACE_MS)).toBe(false);
+    });
+
+    it("never takes an earlier turn's words for the closing words of this one", () => {
+      const earlier = run([...answer("Looked."), { type: "turn_end" }], boss);
+      const said = run([{ type: "turn_alive" }, { type: "message", content: "Done.", id: "told-1" }], {
+        ...earlier,
+        messages: earlier.messages.map((m) => ({ ...m, at: new Date(0).toISOString() })),
+      });
+      const ended = reduce(said, { type: "turn_end", id: "reply-1" });
+      expect(ended.messages.map((m) => m.content)).toEqual(["Looked.", "Done."]);
+      expect(ended.messages.some((m) => m.id === "reply-1")).toBe(false);
+    });
+
+    it("keeps its closing words last, as of its end, under the id they are kept by", () => {
+      const said = run([...answer("Here they are, by theme."), { type: "message", content: "Still grouping.", id: "told-1" }], boss);
+      const ended = reduce(said, { type: "turn_end", id: "reply-1" });
+      expect(ended.messages.map((m) => [m.id, m.content])).toEqual([
+        ["told-1", "Still grouping."],
+        ["reply-1", "Here they are, by theme."],
+      ]);
+      expect(Date.parse(ended.messages.at(-1)!.at)).toBeGreaterThanOrEqual(Date.parse(said.messages[0]!.at));
+      const kept = reduce({ ...said, messages: [...said.messages, { ...said.messages[0]!, id: "reply-1" }] }, { type: "turn_end", id: "reply-1" });
+      expect(kept.messages.map((m) => m.id)).toEqual([said.messages[0]!.id, "told-1", "reply-1"]);
+    });
+
+    it("ends on its error, and never holds a turn of yours", () => {
+      expect(run([...answer("Looking."), { type: "error", error: "It broke" }], boss)).toMatchObject({ unprompted: false });
+      expect(run([{ type: "typing", turn_ref: "r1" }, { type: "stream_start", turn_ref: "r1" }, { type: "stream_end", turn_ref: "r1" }], boss)).toMatchObject({ unprompted: false, working: null });
+    });
   });
 
   it("shows a message the overseer sent on as it arrives, before its answer, once", () => {

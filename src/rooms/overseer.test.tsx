@@ -8,7 +8,7 @@ import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
 import { Message } from "./Message";
 import { dmOnScreen } from "../unread/presence";
-import { answerOptions, closest, recommended } from "./Answers";
+import { answerOptions, answeredText, closest, recommended } from "./Answers";
 import { decisionParts, firstSentence, readNeed, readNeedsPost } from "./Overseer";
 
 vi.mock("@workforce/rich", () => ({
@@ -32,7 +32,7 @@ const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, 
 
 beforeEach(() => {
   asked = [];
-  answer = () => ok({ done: "ok" });
+  answer = () => ok({ done: "Answered." });
   useDesk.setState({ hub: new DeskHub(transport) });
 });
 afterEach(() => {
@@ -209,6 +209,24 @@ describe("what I did", () => {
     expect(did.querySelector(".dec-time")).toBeNull();
   });
 
+  it("says a decision Desk refused as not done, with why and no Undo", () => {
+    const { container } = show(
+      said("…", {
+        decisions: [
+          { id: "r1", text: "didn't do: start a session for the export ticket", action: "Didn't do it.", why: "Your weekly Claude plan is at 96%", message: null, kind: "refused", undo: null },
+          { id: "l1", text: "let it wait", action: "Let web wait.", why: "It was working.", message: null, kind: "left_alone" },
+        ],
+      }),
+    );
+    const rows = container.querySelectorAll(".dec-row");
+    const action = rows[0]!.querySelector(".dec-action")!;
+    expect(action.textContent).toBe("Didn't do: start a session for the export ticket.");
+    expect(action.className).toContain("state-blocked");
+    expect(rows[0]!.querySelector(".dec-text .muted")?.textContent?.trim()).toBe("Your weekly Claude plan is at 96%.");
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /I left it alone/ }).textContent).toBe("+ 1 time I left it alone, since it was working");
+  });
+
   it("folds the times it did nothing into one line that opens", () => {
     const { container } = show(said("…", UPDATE, "update"));
     const fold = screen.getByRole("button", { name: /I left it alone/ });
@@ -319,6 +337,20 @@ describe("what I did", () => {
 });
 
 describe("a needs-you message", () => {
+  it("offers a plan limit's go on in one click, and says what the hub says came of it", async () => {
+    answer = (path) => (path.endsWith("/answer") ? ok({ done: "It stays paused: your plan is spent until Fri 14:00." }) : ok({}));
+    show(
+      said(
+        "**Needs you.** Your weekly Claude plan is at 95% (your limit). I'm still coordinating what's running (3 sessions, 2 watches) but won't start new work. Raise the limit or say \"go on\" to continue; the plan resets Fri 14:00.",
+        { item: { itemId: "go1", options: ["Go on"] } },
+        "question",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go on" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("You answered: Go on. It stays paused: your plan is spent until Fri 14:00."));
+    expect(asked).toContainEqual({ method: "POST", path: "/api/desk/items/go1/answer", body: { answer: "Go on" } });
+  });
+
   it("is set apart as the update's is, its notes faint", () => {
     const { container } = show(
       said(
@@ -404,6 +436,18 @@ describe("cards in the boss's posts", () => {
   });
 });
 
+describe("what is said once answered", () => {
+  it("adds what the hub says came of it, never its plain acknowledgement", () => {
+    expect(answeredText("Go on", "Going on. New work starts past your limit until Fri 14:00.")).toBe(
+      "You answered: Go on. Going on. New work starts past your limit until Fri 14:00.",
+    );
+    expect(answeredText("Ship it?", "Kept at 95%.")).toBe("You answered: Ship it? Kept at 95%.");
+    expect(answeredText("Go on", "Answered.")).toBe("You answered: Go on");
+    expect(answeredText("Yes", " Sent. ")).toBe("You answered: Yes");
+    expect(answeredText("Yes", "")).toBe("You answered: Yes");
+  });
+});
+
 describe("reading the parts out of the words", () => {
   it("finds the recommended answer by the recommendation's words, or as the hub flags it", () => {
     const opts = ["Rewrite saved copies", "Only new ones"];
@@ -455,6 +499,18 @@ describe("reading the parts out of the words", () => {
     // Mentions waiting, but did something.
     expect(decisionParts({ id: "1", text: "Let it go ahead, then wait for review", why: "x" }).leftAlone).toBe(false);
     expect(decisionParts({ id: "1", text: "told it to wait for green CI", why: "x" }).leftAlone).toBe(false);
+  });
+
+  it("says what a refused decision didn't do, never as done or left alone", () => {
+    const refused = { id: "1", text: "didn't do: start a session for the export ticket", action: "Didn't do it.", why: "Your weekly Claude plan is at 96%", message: null, kind: "refused" as const };
+    expect(decisionParts(refused)).toEqual({
+      action: "Didn't do: start a session for the export ticket.",
+      why: "Your weekly Claude plan is at 96%.",
+      message: null,
+      leftAlone: false,
+      refused: true,
+    });
+    expect(decisionParts({ ...refused, kind: "acted" })).toMatchObject({ action: "Didn't do it.", refused: false });
   });
 });
 

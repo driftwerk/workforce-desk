@@ -10,9 +10,11 @@
 //! cascade listens for that conversation alone; otherwise voice by name runs
 //! on the engine Settings name, if it's on.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod face;
 pub mod only;
 pub mod room;
 pub mod voiceprint;
@@ -23,6 +25,7 @@ use desk_core::Paths;
 use desk_core::backend::Backend;
 use desk_voice::cascade::Voices;
 use desk_voice::conversation::Timing;
+use desk_voice::face::Face;
 use desk_voice::hub::{CloudSpeech, Grant, Hub, Sessions, SpeechError};
 use desk_voice::learner::{KeySource, OpenAiEars};
 use desk_voice::lookup::{self, Endpoints, Lookup};
@@ -113,10 +116,13 @@ pub struct Voice {
     /// What the running engine listens for (see [`only::Plan::key`]); `None`
     /// when it hears everyone.
     judging: Mutex<Option<String>>,
+    /// The talking head's view of whichever engine has the audio.
+    face: Arc<Face>,
+    face_model: PathBuf,
 }
 
 impl Voice {
-    pub fn new(paths: &Paths, backend: Option<Backend>) -> Self {
+    pub fn new(paths: &Paths, backend: Option<Backend>, face: Arc<Face>) -> Self {
         Self {
             models: Models::new(default_dir(paths)),
             engine: Mutex::new(None),
@@ -139,6 +145,8 @@ impl Voice {
             held: AtomicBool::new(false),
             enabling: AtomicBool::new(false),
             judging: Mutex::new(None),
+            face,
+            face_model: paths.face_model(),
         }
     }
 
@@ -182,10 +190,28 @@ impl Voice {
             || lock(&self.roster).iter().any(|m| !m.hears.is_english())
     }
 
+    /// Puts the talking head as `settings` have it: shown or not, and
+    /// without Desk's copy of a model no longer chosen.
+    pub fn follow_face(&self, settings: &crate::files::Settings) {
+        self.face.show(settings.talking_head);
+        if settings.talking_head_model.is_none() {
+            face::forget(&self.face_model);
+        }
+    }
+
+    fn events(&self, app: AppHandle) -> Events {
+        Events {
+            app,
+            state: self.state.clone(),
+            face: self.face.clone(),
+        }
+    }
+
     fn shared(&self) -> Shared {
         Shared {
             hub: self.hub.clone(),
             kokoro: self.kokoro.clone(),
+            face: self.face.clone(),
         }
     }
 }
@@ -215,6 +241,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Events {
     app: AppHandle,
     state: Arc<Mutex<VoiceState>>,
+    face: Arc<Face>,
 }
 
 impl VoiceEvents for Events {
@@ -245,6 +272,10 @@ impl VoiceEvents for Events {
 
     fn heard(&self, who: Who) {
         let _ = self.app.emit("voice-heard", who);
+    }
+
+    fn hearing(&self, speaking: bool) {
+        self.face.hearing(speaking);
     }
 
     fn cloud_voice_failed(&self, failed: &desk_voice::CloudVoiceFailed) {
@@ -319,6 +350,7 @@ fn kokoro(slot: &Mutex<Option<Arc<Speaker>>>, models: &Models) -> eyre::Result<A
 struct Shared {
     hub: Arc<LocalHub>,
     kokoro: Arc<Mutex<Option<Arc<Speaker>>>>,
+    face: Arc<Face>,
 }
 
 /// Fetches what `kind` runs on and starts it; `None` when voice was turned
@@ -341,7 +373,8 @@ fn start(
     if off.load(Ordering::SeqCst) {
         return Ok(None);
     }
-    let open = desk_voice::audio::open;
+    let face = shared.face.clone();
+    let open = move |input| face.tap(input, desk_voice::audio::open);
     // Only my voice paused is listening as it used to, and the page says so.
     let judge = plan.and_then(|plan| {
         only::judge(&events.app, models, &events, plan, off)
@@ -396,10 +429,7 @@ fn start(
 /// engine's models the first time (reporting progress as `voice-state`
 /// events). A change while an engine starts is picked up when it's up.
 async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
-    let events = Arc::new(Events {
-        app,
-        state: voice.state.clone(),
-    });
+    let events = Arc::new(voice.events(app));
     loop {
         let want = voice.desired();
         voice.idle.store(want.is_none(), Ordering::SeqCst);
@@ -545,12 +575,8 @@ fn fetch_hearing(app: &AppHandle, voice: &Voice) {
     {
         return;
     }
-    let (app, models, state) = (app.clone(), voice.models.clone(), voice.state.clone());
+    let (app, models, events) = (app.clone(), voice.models.clone(), voice.events(app.clone()));
     tauri::async_runtime::spawn(async move {
-        let events = Events {
-            app: app.clone(),
-            state,
-        };
         let before = lock(&events.state).clone();
         let fetched = tauri::async_runtime::spawn_blocking(move || {
             let fetched = fetch_multilingual(&models, &events);
@@ -619,6 +645,44 @@ pub fn voice_speak(
     }
 }
 
+/// Has the person pick a VRM model for the talking head and keeps Desk's
+/// own copy of it; the model's file name, or none when they cancel.
+#[tauri::command]
+pub async fn voice_face_choose(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let kept = voice.face_model.clone();
+    crate::blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_title("Choose the talking head’s model")
+            .add_filter("VRM model", &["vrm"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let picked = picked.into_path().map_err(|e| e.to_string())?;
+        face::keep(&picked, &kept)?;
+        Ok(Some(picked.file_name().map_or_else(
+            || "model.vrm".into(),
+            |name| name.to_string_lossy().into_owned(),
+        )))
+    })
+    .await
+}
+
+/// The talking head's model, as Desk keeps it.
+#[tauri::command]
+pub async fn voice_face_model(voice: State<'_, Voice>) -> CommandResult<tauri::ipc::Response> {
+    let kept = voice.face_model.clone();
+    crate::blocking(move || face::read(&kept))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
 #[tauri::command]
 pub fn voice_stop_speaking(voice: State<'_, Voice>) {
     voice.with_engine(|e| e.stop_speaking());
@@ -665,10 +729,7 @@ pub async fn voice_try(
     text: String,
 ) -> CommandResult<()> {
     let (models, shared) = (desk.models.clone(), desk.shared());
-    let events = Events {
-        app,
-        state: desk.state.clone(),
-    };
+    let events = desk.events(app);
     let audio = tauri::async_runtime::spawn_blocking(move || {
         sample(&voice, &text, &models, &shared, &events)
     })
@@ -840,10 +901,7 @@ pub async fn voice_listen_start(
     let hearing = hears.unwrap_or(Hearing::Multilingual);
     let started = async {
         if !hearing.is_english() && !voice.models.installed(&ASR_MULTI) {
-            let events = Events {
-                app: app.clone(),
-                state: voice.state.clone(),
-            };
+            let events = voice.events(app.clone());
             let models = voice.models.clone();
             tauri::async_runtime::spawn_blocking(move || fetch_multilingual(&models, &events))
                 .await
