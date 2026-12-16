@@ -387,6 +387,9 @@ export interface DeskMark {
    *  `stopped`, `needs_you`, `decision`, `roundup`): none on its answer to
    *  your words, and from a hub that doesn't weigh them. */
   said?: string;
+  /** Whether a boss's word to you notifies, as your update settings
+   *  weighed it: unsaid by a hub that doesn't weigh them. */
+  notify?: boolean;
   /** The kind of notice a boss's conversation was given (`turn_end`,
    *  `watch_end`, …), with `noticed`: one row of its DM, its whole text. */
   notice?: string;
