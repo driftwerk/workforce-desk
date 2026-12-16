@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from "vitest";
+import type { PlanReading } from "../hub/types";
+import type { DeskStateStore } from "../restore/store";
+import { barsOf, moveInTopBar, sanitize, setTopBarPercent, setTopBarSide, shortLabel, showInTopBar, showLimit, TOP_BAR_KEY, widgets, type Account, type TopBarUi } from "./topBar";
+
+vi.mock("@tauri-apps/plugin-notification", () => ({}));
+vi.mock("../platform", () => ({
+  onNativeState: vi.fn(() => Promise.resolve(() => {})),
+  subscribe: vi.fn(() => () => {}),
+  stateLoad: vi.fn(),
+  statePut: vi.fn(),
+  stateRemove: vi.fn(),
+  stateSynced: vi.fn(),
+  stateAdopt: vi.fn(),
+  stateFlush: vi.fn(),
+}));
+
+/** Only what the top bar's writers use of Desk's store. */
+const fakeStore = (initial?: unknown) => {
+  let value: unknown = initial;
+  const store = {
+    get: (key: string) => (key === TOP_BAR_KEY ? value : undefined),
+    set: (key: string, v: unknown) => {
+      if (key === TOP_BAR_KEY) value = v;
+    },
+    subscribe: () => () => {},
+  };
+  return { store: store as unknown as DeskStateStore, now: () => sanitize(value) };
+};
+
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+const HOUR = 3_600_000;
+
+const reading = (windows: [minutes: number, used: number][]): PlanReading => ({
+  kind: "claude",
+  where: "mac",
+  account: null,
+  plan: "max",
+  observedAt: new Date(NOW - 60_000).toISOString(),
+  windows: windows.map(([minutes, usedPercent]) => ({ minutes, usedPercent, resetsAt: new Date(NOW + 2 * HOUR).toISOString() })),
+});
+
+const account = (key: string, windows: [number, number][]): Account => ({ key, name: key, sub: "Claude · Max", reading: reading(windows) });
+
+describe("sanitize", () => {
+  it("keeps what can be read and drops the rest", () => {
+    expect(sanitize(null)).toEqual({ items: [], percent: true });
+    expect(
+      sanitize({
+        items: [{ key: "a", side: "right", hidden: [300, "x"] }, { key: "a" }, { side: "left" }, { key: "b", side: "middle" }],
+        percent: false,
+      }),
+    ).toEqual({
+      items: [
+        { key: "a", side: "right", hidden: [300] },
+        { key: "b", side: "left", hidden: [] },
+      ],
+      percent: false,
+    });
+  });
+});
+
+describe("the writers", () => {
+  it("adds an account on the left, last, once, and takes it away", () => {
+    const s = fakeStore();
+    showInTopBar("a", true, s.store);
+    showInTopBar("b", true, s.store);
+    showInTopBar("a", true, s.store);
+    expect(s.now().items.map((i) => [i.key, i.side])).toEqual([
+      ["a", "left"],
+      ["b", "left"],
+    ]);
+    showInTopBar("a", false, s.store);
+    expect(s.now().items.map((i) => i.key)).toEqual(["b"]);
+  });
+
+  it("moves an account one place, never past either end", () => {
+    const s = fakeStore({ items: [{ key: "a" }, { key: "b" }, { key: "c" }] });
+    moveInTopBar("c", -1, s.store);
+    expect(s.now().items.map((i) => i.key)).toEqual(["a", "c", "b"]);
+    moveInTopBar("a", -1, s.store);
+    moveInTopBar("b", 1, s.store);
+    expect(s.now().items.map((i) => i.key)).toEqual(["a", "c", "b"]);
+  });
+
+  it("sets the side, the limits shown and the percentages", () => {
+    const s = fakeStore({ items: [{ key: "a" }] });
+    setTopBarSide("a", "right", s.store);
+    showLimit("a", 300, false, s.store);
+    showLimit("a", 300, false, s.store);
+    setTopBarPercent(false, s.store);
+    expect(s.now()).toEqual({ items: [{ key: "a", side: "right", hidden: [300] }], percent: false });
+    showLimit("a", 300, true, s.store);
+    expect(s.now().items[0]?.hidden).toEqual([]);
+  });
+});
+
+describe("widgets", () => {
+  const ui = (items: TopBarUi["items"]): TopBarUi => ({ items, percent: true });
+
+  it("puts each account on its side, in order, with the limits its plan reports", () => {
+    const accounts = [account("apple", [[10_080, 71]]), account("star", [[10_080, 92]]), account("gmail", [[300, 12], [10_080, 48]])];
+    const out = widgets(
+      ui([
+        { key: "gmail", side: "right", hidden: [] },
+        { key: "star", side: "left", hidden: [] },
+        { key: "apple", side: "left", hidden: [] },
+      ]),
+      accounts,
+      NOW,
+    );
+    expect(out.left.map((w) => w.key)).toEqual(["star", "apple"]);
+    expect(out.right.map((w) => w.bars.map((b) => [b.minutes, b.used, b.level]))).toEqual([
+      [
+        [300, 12, "ok"],
+        [10_080, 48, "ok"],
+      ],
+    ]);
+    expect(out.left.map((w) => w.bars[0]?.level)).toEqual(["full", "high"]);
+  });
+
+  it("leaves out the limits the person hid, and an account with none left or no reading", () => {
+    const none: Account = { key: "none", name: "none", sub: "", reading: null };
+    const out = widgets(
+      ui([
+        { key: "a", side: "left", hidden: [300] },
+        { key: "b", side: "left", hidden: [10_080] },
+        { key: "none", side: "left", hidden: [] },
+        { key: "gone", side: "left", hidden: [] },
+      ]),
+      [account("a", [[300, 50], [10_080, 20]]), account("b", [[10_080, 20]]), none],
+      NOW,
+    );
+    expect(out.left.map((w) => [w.key, w.bars.map((b) => b.minutes)])).toEqual([["a", [10_080]]]);
+  });
+
+  it("counts a reading from before its limit reset as nothing used", () => {
+    const r = reading([[300, 80]]);
+    const before = { ...r, windows: [{ minutes: 300, usedPercent: 80, resetsAt: new Date(NOW - HOUR).toISOString() }] };
+    expect(barsOf(before, NOW)[0]).toMatchObject({ used: 0, reset: true, level: "ok" });
+  });
+});
+
+it("says a limit's length short", () => {
+  expect([300, 10_080, 2880, 90].map(shortLabel)).toEqual(["5h", "wk", "2d", "90m"]);
+});
