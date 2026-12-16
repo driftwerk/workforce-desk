@@ -66,13 +66,14 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
 
 /** What you're told of `d`, delivered into your DM with `name` on `hub`
  *  and kept there as `said`: a boss's own words to you are a message, as
- *  any is. */
+ *  any is, and what your update settings say notifies is for you. */
 export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice {
   const told = !!said?.mark?.told;
+  const notify = said?.mark?.notify;
   return {
     place: { kind: "dm", hub: hub.id, agent: d.agentId },
-    urgency: d.kind === "notice" ? "new" : "forYou",
-    quiet: !told && QUIET.has(d.kind),
+    urgency: d.kind === "notice" && !notify ? "new" : "forYou",
+    quiet: !(notify ?? told) && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
     title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
@@ -83,10 +84,13 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
  *  `name` on `hub` and kept there as `said`: in your DM, all of it as its
  *  kind deserves but a boss's reaction, which shows on your message; in a
  *  thread of it or a group's boss conversation, only the boss's own words
- *  to you and the cards it puts before you, as in its DM. A room's is told
- *  of once it's kept in the room. */
+ *  to you and the cards it puts before you, as in its DM. Nothing your
+ *  update settings say not to notify of. A room's is told of once it's
+ *  kept in the room. */
 export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
-  const forYou = !!said?.mark?.told || !!said?.desk?.suggestions?.length;
+  const notify = said?.mark?.notify;
+  if (notify === false) return null;
+  const forYou = notify ?? (!!said?.mark?.told || !!said?.desk?.suggestions?.length);
   const told =
     (d.channel === DESK_DM && !said?.mark?.reacts_to) || ((d.channel.startsWith(BOSS_CHANNEL) || !!threadParent(d.channel)) && forYou);
   return told ? dmNotice(hub, d, said, name) : null;
