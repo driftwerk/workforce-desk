@@ -255,6 +255,8 @@ export const sayInTalk = (key: string, text: string, shown: string): boolean => 
 export class Turns {
   private current: Agent | null = null;
   private waiting = new Map<string, () => void>();
+  /** Agents nothing has been said for yet but what was said at once. */
+  private acked = new Set<string>();
   private speaking = false;
 
   constructor() {
@@ -274,9 +276,10 @@ export class Turns {
 
   /** What was being read out was stopped: the rest of those answers aren't
    *  wanted, unless something more is said to the agent, and the engine needn't
-   *  stay up to say them. */
+   *  stay up to say them. Stopping only what was said at once leaves the
+   *  answer to come. */
   stopped() {
-    for (const key of this.waiting.keys()) hushed.add(key);
+    for (const key of this.waiting.keys()) if (!this.acked.delete(key)) hushed.add(key);
     unwatchReply();
     repliesOver();
   }
@@ -303,12 +306,13 @@ export class Turns {
       this.current = agent;
       chat.openDm(key);
     }
-    const ack = acknowledge && !u.callId && !written ? acknowledgement(u.text, chat.roster.map((a) => a.name)) : null;
+    const ack = acknowledge && !u.callId && !written ? acknowledgement(u.text) : null;
     if (ack) reply.answer(ack);
     const voice: DeskVoice = written
       ? { reply: "written" }
       : { reply: "spoken", speech: u.callId ? { provider: voiceEngine(useSettings.getState().voiceEngine).id } : speechOf(voiceOf(agent)) };
     const done = this.awaitAnswer(key, agent.name, reply, Boolean(u.callId));
+    if (ack) this.acked.add(key);
     const attempt = (n: number) => {
       if (useChat.getState().send(key, u.text, { voice })) return;
       if (n < SEND_TRIES) setTimeout(() => attempt(n + 1), SEND_RETRY_MS);
@@ -336,7 +340,10 @@ export class Turns {
       const after = s.conversations[key];
       if (!before || !after || before === after) return;
       const answers = newAnswers(before, after, since);
-      if (answers.length) feel(moodOf(answers.map((a) => a.content).join(" ")));
+      if (answers.length) {
+        this.acked.delete(key);
+        feel(moodOf(answers.map((a) => a.content).join(" ")));
+      }
       for (const answer of answers) {
         if (cloud) whole.push(forModel(answer.content));
         else if (!hushed.has(key)) reply.answer(speakable(answer.speech ?? answer.content));
@@ -357,7 +364,10 @@ export class Turns {
     const done = () => {
       clearTimeout(giveUp);
       unsubscribe();
-      if (this.waiting.get(key) === done) this.waiting.delete(key);
+      if (this.waiting.get(key) === done) {
+        this.waiting.delete(key);
+        this.acked.delete(key);
+      }
       // The turn is over, but its last part may only now be starting to be said.
       if (useMic.getState().replying > 0) watchReply();
       useVoiceStore.setState((s) => {
