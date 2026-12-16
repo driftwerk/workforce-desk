@@ -54,14 +54,14 @@ const AT_EASE: readonly [VRMHumanBoneName, Turn][] = [...bothSides("UpperArm", [
 export const standAtEase = (humanoid: VRMHumanoid, turned: (t: Turn) => Turn): void =>
   AT_EASE.forEach(([bone, t]) => humanoid.getNormalizedBoneNode(bone)?.rotation.set(...turned(t)));
 
-/** Where a camera with a view `fov` degrees tall stands, level and in
- *  front, to show a model's head and the tops of its shoulders, from the
- *  heights of its eyes and shoulders. */
-export const headAndShoulders = (eyes: number, shoulders: number, fov: number): { height: number; distance: number } => {
+/** How tall a view (degrees) shows a model's head and the tops of its
+ *  shoulders, and where it is centred, from the heights of its eyes and
+ *  shoulders, for a level camera `distance` in front. */
+export const headAndShoulders = (eyes: number, shoulders: number, distance: number): { height: number; fov: number } => {
   const span = Math.max(eyes - shoulders, 0.1);
-  const top = eyes + 0.8 * span;
+  const top = eyes + 0.9 * span;
   const bottom = shoulders - 0.25 * span;
-  return { height: (top + bottom) / 2, distance: (top - bottom) / 2 / Math.tan(radians(fov) / 2) };
+  return { height: (top + bottom) / 2, fov: (2 * Math.atan((top - bottom) / 2 / distance) * 180) / Math.PI };
 };
 
 /** Where a model looks, beside the camera, for a pose's gaze. */

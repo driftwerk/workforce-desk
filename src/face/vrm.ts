@@ -39,11 +39,11 @@ export const openVrm = async (box: HTMLElement, bytes: ArrayBuffer): Promise<Sho
   vrm.springBoneManager?.setInitState();
   const bone = (name: Parameters<typeof vrm.humanoid.getNormalizedBoneNode>[0]) => vrm.humanoid.getNormalizedBoneNode(name);
   const head = bone("head");
-  const eyes = (head?.getWorldPosition(new Vector3()).y ?? 1.4) + 0.06;
+  const eyes = vrm.lookAt?.getLookAtWorldPosition(new Vector3()).y ?? (head?.getWorldPosition(new Vector3()).y ?? 1.4) + 0.06;
   const shoulders = bone("leftUpperArm")?.getWorldPosition(new Vector3()).y ?? eyes - 0.22;
-  const camera = new PerspectiveCamera(20, 1, 0.1, 20);
-  const { height, distance } = headAndShoulders(eyes, shoulders, camera.fov);
-  camera.position.set(0, height, distance);
+  const { height, fov } = headAndShoulders(eyes, shoulders, 1.7);
+  const camera = new PerspectiveCamera(fov, 1, 0.1, 20);
+  camera.position.set(0, height, 1.7);
   const neck = bone("neck");
   const chest = bone("upperChest") ?? bone("chest");
 

@@ -109,10 +109,10 @@ describe("a model's framing", () => {
     ["a grown-up", 1.45, 1.23],
     ["a child", 1.05, 0.9],
   ])("shows %s's head and the tops of its shoulders, and little more", (_, eyes, shoulders) => {
-    const { height, distance } = headAndShoulders(eyes, shoulders, 20);
-    const half = distance * Math.tan(Math.PI / 18);
+    const { height, fov } = headAndShoulders(eyes, shoulders, 1.7);
+    const half = 1.7 * Math.tan((fov * Math.PI) / 360);
     const span = eyes - shoulders;
-    expect(height + half).toBeGreaterThan(eyes + 0.6 * span);
+    expect(height + half).toBeGreaterThan(eyes + 0.8 * span);
     expect(height - half).toBeLessThan(shoulders);
     expect(height - half).toBeGreaterThan(shoulders - 0.4 * span);
   });
