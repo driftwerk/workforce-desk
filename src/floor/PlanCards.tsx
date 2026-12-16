@@ -10,7 +10,7 @@ import { clock, dayClock, durationOf } from "./time";
 import { fullness, nextChange, pace, projection, windowNow, type PlanCard } from "./usage";
 import { useSubHeading } from "./FloorShell";
 
-const NAME: Record<PlanKind, string> = { claude: "Claude", chatgpt: "ChatGPT" };
+export const NAME: Record<PlanKind, string> = { claude: "Claude", chatgpt: "ChatGPT" };
 
 const MINUTE = 60_000;
 const DAY_MINUTES = 1440;
@@ -27,7 +27,7 @@ export const windowLabel = (minutes: number): string =>
           ? `${minutes / 60}-hour`
           : `${minutes}-minute`;
 
-const capitalised = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+export const capitalised = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** "15 minutes", "1h 05m". */
 const howLong = (ms: number): string => {
@@ -37,7 +37,7 @@ const howLong = (ms: number): string => {
 
 /** Re-renders now and then: at the next reset, and every minute for the
  *  pace tick and the countdown. */
-const useNow = (cards: readonly PlanCard[]): number => {
+export const useNow = (cards: readonly PlanCard[]): number => {
   const [now, setNow] = useState(Date.now);
   const next = nextChange(cards, now);
   useEffect(() => {
@@ -66,7 +66,7 @@ const sessionsOn = (n: number): string => (n === 0 ? "no sessions now" : n === 1
 const hubName = (label: string): string => (/\bhub$/i.test(label) ? label : `${label} hub`);
 
 /** A card's name, as its region and the pickers say it. */
-const useTitle = (): ((c: AccountCard) => string) => {
+export const useTitle = (): ((c: AccountCard) => string) => {
   // This computer's own sign-in, none of the accounts: by who Claude Code
   // says it is.
   const who = useAccounts((s) => (s.claudeSignIn?.state === "in" ? s.claudeSignIn.who : null));
