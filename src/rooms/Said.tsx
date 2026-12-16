@@ -371,7 +371,7 @@ function Items({ lines, kind }: { lines: readonly Said[]; kind: Happening }) {
   return (
     <ul className="rnd-items">
       {lines.map((l, i) => (
-        <Happened key={l.session?.sessionId ?? `l${i}`} line={l} kind={kind} />
+        <Happened key={`${l.session?.sessionId ?? ""}:${i}`} line={l} kind={kind} />
       ))}
     </ul>
   );
@@ -413,7 +413,7 @@ function DecidedFold({ section, n, boss }: { section: RoundupSection; n: number;
             {things} {boss ? `${boss} decided` : "decided"} for you
           </b>
           {" · "}
-          {section.lines.map((l) => l.headline).join("; ")}
+          {section.lines.map((l) => l.headline.replace(/\.$/, "")).join("; ")}
         </span>
       </button>
       {open && (

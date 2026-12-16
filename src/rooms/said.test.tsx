@@ -512,6 +512,60 @@ describe("the roundup's card", () => {
     expect(screen.queryByText(/^next /)).toBeNull();
   });
 
+  it("says each line a session has in a section, its own and the hub's verbatim", () => {
+    const twice: DeskExtras = {
+      update: {
+        headline: "Billing export is merged.",
+        roundup: {
+          since: "2026-12-16T12:00:00Z",
+          sections: [
+            {
+              key: "finished",
+              title: "Finished",
+              lines: [
+                { kind: "finished", headline: "Merged CSV and Parquet exports.", session: { sessionId: "s1", name: "Billing export" } },
+                { kind: "finished", headline: "Moved the ticket to Done.", session: { sessionId: "s1", name: "Billing export" } },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    showCard(twice);
+    const finished = screen.getByRole("region", { name: "Finished" });
+    expect(within(finished).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(finished).getByText("Moved the ticket to Done.")).toBeTruthy();
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("folds what it decided to one line in the boss's name, its headlines run together", () => {
+    const decided: DeskExtras = {
+      update: {
+        roundup: {
+          since: "2026-12-16T12:00:00Z",
+          sections: [
+            {
+              key: "decided",
+              title: "Decided without you",
+              lines: [
+                { headline: "Retried a timed-out build.", did: [{ id: "a", kind: "done", action: "Retried it", why: null, detail: null }] },
+                { headline: "Picked Parquet over Avro.", did: [{ id: "b", kind: "done", action: "Picked it", why: null, detail: null }] },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    showCard(decided);
+    const fold = screen.getByRole("button", { name: "2 things Sarah decided for you · Retried a timed-out build; Picked Parquet over Avro" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Picked Parquet over Avro.")).toBeTruthy();
+  });
+
   it("counts each decision a line stands for", () => {
     const did = (id: string, folded?: number) => ({ id, kind: "done" as const, action: "Allowed it", why: null, detail: null, ...(folded ? { folded } : {}) });
     const roundup = {
