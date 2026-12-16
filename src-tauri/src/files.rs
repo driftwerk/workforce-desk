@@ -122,10 +122,10 @@ pub struct Settings {
     /// their voice's own pace; the rest speak at it.
     #[serde(default)]
     pub voice_speeds: std::collections::BTreeMap<String, f32>,
-    /// Which of agents' updates, by agent key, are read aloud: "important"
-    /// or "all"; the rest are read to no one.
+    /// How each agent's updates, by agent key, are read aloud, as Desk's
+    /// window chooses and reads it; an agent with none has none read.
     #[serde(default)]
-    pub spoken_updates: std::collections::BTreeMap<String, String>,
+    pub spoken_updates: std::collections::BTreeMap<String, serde_json::Value>,
     /// Which voice engine: "cascade" (on-device), "gpt-live" or
     /// "gemini-live". Kept as text so a newer Desk's choice survives.
     #[serde(default = "default_voice_engine")]
@@ -939,7 +939,14 @@ mod tests {
         std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
         assert!(load_settings(&paths).unwrap().spoken_updates.is_empty());
         let chosen = Settings {
-            spoken_updates: [("local/sarah".to_string(), "important".to_string())].into(),
+            spoken_updates: [
+                ("local/sarah".to_string(), serde_json::json!("important")),
+                (
+                    "local/ledger".to_string(),
+                    serde_json::json!({ "said": ["needs_you"], "brief": true }),
+                ),
+            ]
+            .into(),
             ..Settings::default()
         };
         save_settings(&paths, &chosen).unwrap();
