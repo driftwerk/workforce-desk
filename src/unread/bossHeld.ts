@@ -49,5 +49,6 @@ export const bossHolds = (key: string, row: Row): Promise<boolean> | null => {
   if (charge?.wheel !== "boss") return null;
   return conversationOf(charge.boss, charge.group)
     .then((talk) => talk && readBossUpdates(talk.key, talk.hub, talk.agent))
-    .then((updates) => !!updates && !comesNow(updates, row));
+    .then((updates) => !!updates && !comesNow(updates, row))
+    .catch(() => false);
 };

@@ -147,8 +147,8 @@ export const notesAway = (
 };
 
 /** What a row is known by from being said to being kept: your own by the
- *  id Desk sent it under. */
-const idOf = (m: ChatMessage): string => m.clientId ?? m.id;
+ *  id Desk sent it under, the boss's by what it says. */
+const idOf = (m: ChatMessage): string => m.clientId ?? (m.role === "user" ? m.id : `${m.role}\u0000${m.content.trim()}`);
 
 /** The runs of hidden working notes a view opened, by what opens them, and
  *  the way to open one there: never a change to the setting. */

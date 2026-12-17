@@ -476,22 +476,25 @@ describe("the working notes your setting hides", () => {
     expect(shownIds(container)).toEqual(["p1"]);
   });
 
-  it("keeps an opened run open as its notes are kept under the hub's ids, more join it, and earlier rows load before it", () => {
+  it("keeps an opened run open as its rows are kept under the hub's ids, more join it, and earlier rows load before it", () => {
     const hidden = (m: ChatMessage) => !!m.note;
-    const yours = msg("c-1", { role: "user", clientId: "c-1" });
-    const before = notesAway([msg("n0", { note: true }), yours, msg("m-1", { note: true })], hidden, new Set());
-    expect([...before.runs]).toEqual([
-      ["n0", { count: 1, opens: ["", "n0"] }],
-      ["m-1", { count: 1, opens: ["c-1", "m-1"] }],
-    ]);
-    const opened = new Set([...before.runs.get("n0")!.opens, ...before.runs.get("m-1")!.opens]);
-    const kept = { ...yours, id: "h7" };
-    const after = notesAway([msg("p0"), msg("n0", { note: true }), kept, msg("w1", { note: true }), msg("w2", { note: true })], hidden, opened);
-    expect([...after.away]).toEqual([]);
-    expect(notesAway([msg("p0"), msg("n0", { note: true }), kept, msg("w1", { note: true })], hidden, new Set(["c-1"])).runs.get("n0")).toEqual({
-      count: 1,
-      opens: ["p0", "n0"],
-    });
+    const yours = msg("c-1", { role: "user", content: "Go on.", clientId: "c-1" });
+    const said = msg("m-2", { content: "On it.", told: true });
+    const live = [msg("n0", { content: "Read the log.", note: true }), yours, msg("m-1", { content: "Checked the queue.", note: true }), said, msg("m-3", { content: "Started ticket 4.", note: true })];
+    const before = notesAway(live, hidden, new Set());
+    expect([...before.runs.values()].map((r) => r.count)).toEqual([1, 1, 1]);
+    const opened = new Set([...before.runs.values()].flatMap((r) => r.opens));
+    const kept = [
+      msg("p0", { content: "Earlier." }),
+      msg("h0", { content: "Read the log.", note: true }),
+      { ...yours, id: "h1" },
+      msg("h2", { content: "Checked the queue.", note: true }),
+      msg("h3", { content: "Checked it again.", note: true }),
+      { ...said, id: "h4" },
+      msg("h5", { content: "Started ticket 4.", note: true }),
+    ];
+    expect([...notesAway(kept, hidden, opened).away]).toEqual([]);
+    expect([...notesAway(kept, hidden, new Set(before.runs.get("m-1")!.opens)).away]).toEqual(["h0", "h5"]);
   });
 
   it("never hides a note your thread is on", async () => {

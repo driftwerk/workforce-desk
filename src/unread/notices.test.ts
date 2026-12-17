@@ -208,6 +208,16 @@ describe("a session a boss runs", () => {
     await becomes("blocked", "4");
     await vi.waitFor(() => expect(sent).toHaveLength(4));
   });
+
+  it("tells you as ever where what its boss would hold can't be read", async () => {
+    charge("boss", "dw/allan", "g-acme");
+    conversationAt.current = { hub: "dw", agent: "allan", scope: "9f2cab" };
+    answer = () => {
+      throw new TypeError("offline");
+    };
+    await becomes("blocked", "1");
+    await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api needs you", body: "Waiting for an answer" }]));
+  });
 });
 
 describe("a machine's sessions", () => {
