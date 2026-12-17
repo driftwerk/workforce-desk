@@ -5,7 +5,7 @@
 // daily budget and Sees. Every change that gives a boss more is asked
 // natively by Desk's native side (src-tauri/src/bosses.rs), never here.
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { agentKey, type Agent } from "../chat/types";
 import { useChat } from "../chat/store";
 import { openInRooms } from "../rooms/AgentPanel";
@@ -41,8 +41,8 @@ import {
   type BossSees,
   type RemoteBoss,
 } from "./remoteBoss";
+import { readBoss, stopBoss } from "./bossStop";
 import { useLayout } from "./store";
-import { useGrantBosses } from "../crew/grantBoss";
 import { BossDirectives } from "../crew/Directives";
 
 /** Who runs the group, as picked. */
@@ -93,19 +93,11 @@ export function BossSheet({ group, preselect, onClose }: { group: string; presel
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const read = useCallback(async () => {
-    try {
-      const s = await remoteBosses.status(group);
-      setStatus(s);
-      // Its sessions' menus hand them to the boss as it now stands.
-      useGrantBosses.getState().heard(group, s);
-      if (s) setChoice(s.choice);
-      return s;
-    } catch {
-      setStatus(null);
-      return null;
-    }
-  }, [group]);
+  const show = (s: RemoteBoss | null) => {
+    setStatus(s);
+    if (s) setChoice(s.choice);
+  };
+  const read = async () => show(await readBoss(group));
 
   useEffect(() => {
     void read();
@@ -151,11 +143,15 @@ export function BossSheet({ group, preselect, onClose }: { group: string; presel
   );
   const why = remote ? notInForce(linkedHere ? (status ?? null) : null, choice, bossName, waits) : null;
 
-  const after = async (d: BossDone, said: string) => {
-    if (d.cancelled) return;
+  const told = (d: BossDone, said: string) => {
     const failed = doneSaid(d);
     setProblem(failed);
     if (!failed) setNotice(said);
+  };
+
+  const after = async (d: BossDone, said: string) => {
+    if (d.cancelled) return;
+    told(d, said);
     await read();
   };
 
@@ -211,8 +207,9 @@ export function BossSheet({ group, preselect, onClose }: { group: string; presel
     run(async () => after(await remoteBosses.unpauseEngine(group, engine), "The bosses there go on."));
   const stop = () =>
     run(async () => {
-      const d = await remoteBosses.unlink(group);
-      await after(d, `${bossName} no longer bosses ${name}.`);
+      const { done, status } = await stopBoss(group);
+      show(status);
+      if (!done.cancelled) told(done, `${bossName} no longer bosses ${name}.`);
       setWho(null);
     });
 

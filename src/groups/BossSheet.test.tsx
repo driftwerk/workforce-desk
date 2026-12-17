@@ -9,6 +9,8 @@ import { AgentSettings, MainWindowParts } from "../crew/AgentSettings";
 import { MAIN_WINDOW_PARTS } from "../crew/mainWindow";
 import { useGrantBosses } from "../crew/grantBoss";
 import { useSettings } from "../settings/store";
+import { HubError } from "../hub/client";
+import { plainError } from "../ui/plainError";
 import { useHubLayout } from "./hubLayout";
 import { fullLine, notInForce, type BossChoice, type BossEngine, type RemoteBoss } from "./remoteBoss";
 
@@ -277,6 +279,67 @@ describe("making an agent on a paired hub a group's boss from their settings", (
     expect(await screen.findByText("Allan runs Acme, from Driftwerk.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Make Allan a group’s boss…" }));
     expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Acme · runs it", "New group for Allan"]);
+  });
+
+  it("stops them bossing a group they run, as its Boss sheet's Stop does, and the group goes back to the main boss", async () => {
+    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null });
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "boss_unlink") status = null;
+      return answers(cmd, args);
+    });
+    render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop bossing Acme" }));
+    expect(screen.getByText("Stop ends Allan’s links and grants on every engine, and the group goes back to Desk.")).toBeTruthy();
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", "Allan no longer bosses Acme: Desk runs it.");
+    expect(calls.invoke).toHaveBeenCalledWith("boss_unlink", { group: "acme" });
+    expect(screen.queryByRole("button", { name: /^Stop bossing/ })).toBeNull();
+    expect(screen.getByText(/^Allan can run one of your groups’ sessions/)).toBeTruthy();
+    expect(useGrantBosses.getState().named.acme).toBeNull();
+  });
+
+  it("offers the stop while they are paused or being stopped, as the sidebar still tags them", async () => {
+    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null }, { paused: true });
+    render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+    expect(await screen.findByRole("button", { name: "Stop bossing Acme" })).toBeTruthy();
+    cleanup();
+    useGrantBosses.setState({ byGroup: {}, bossed: {}, named: {}, readAt: {} });
+    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null }, { stopping: true });
+    render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+    expect(await screen.findByRole("button", { name: "Stop bossing Acme" })).toBeTruthy();
+  });
+
+  it("says plainly where the stop failed, and keeps the group theirs to stop again", async () => {
+    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null });
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd !== "boss_unlink") return answers(cmd, args);
+      status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null }, { stopping: true });
+      return { cancelled: false, done: ["local"], failed: [{ engine: "devbox", why: "Desk couldn’t reach devbox." }] };
+    });
+    render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop bossing Acme" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("devbox: Desk couldn’t reach devbox.");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop bossing Acme" })).toHaveProperty("disabled", false);
+  });
+
+  it("says plainly when the stop couldn't be made at all", async () => {
+    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null });
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "boss_unlink") throw new Error("Desk couldn’t reach Driftwerk.");
+      return answers(cmd, args);
+    });
+    render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop bossing Acme" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(plainError(new HubError(502, "Desk couldn’t reach Driftwerk.")));
+    expect(screen.getByRole("button", { name: "Stop bossing Acme" })).toBeTruthy();
+  });
+
+  it("offers no stop for an agent that runs no group, nor for a group another agent runs", async () => {
+    status = { ...linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null }), hub: "atlas", agent: "ada", party: "atlas/ada" };
+    render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+    await waitFor(() => expect(useGrantBosses.getState().named.acme).toEqual({ hub: "atlas", agent: "ada" }));
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+    expect(screen.queryByText(/^Stop ends/)).toBeNull();
   });
 
   it("never picks an agent whose hub offers no bosses, and offers no Make for them", async () => {
