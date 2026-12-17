@@ -1,5 +1,5 @@
 import { emitTo } from "@tauri-apps/api/event";
-import { listen } from "../platform";
+import { invoke, listen } from "../platform";
 import type { Theme } from "../theme/tokens";
 import type { AlarmPosition, AlarmSize, Ringing } from "./alarm";
 
@@ -42,6 +42,31 @@ export const fitsOf = (alarms: readonly Ringing[]): string => alarms.map((r) => 
 
 export const tellFit = (fit: AlarmFit): Promise<void> => emitTo("main", "alarm-fit", fit);
 export const onAlarmFit = (f: (fit: AlarmFit) => void) => listen<AlarmFit>("alarm-fit", (e) => f(e.payload));
+
+/** One card on an alarm window's page, in CSS pixels from its top left. */
+export interface Card {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+
+const cardOf = (el: Element, radius: number): Card => {
+  const { x, y, width, height } = el.getBoundingClientRect();
+  return { x, y, width, height, radius };
+};
+
+/** Where the cards on `page` stand; the whole page while it overflows, as
+ *  its scroll bar stands beside them. */
+export const cardsOf = (page: HTMLElement): Card[] =>
+  page.scrollHeight > page.clientHeight
+    ? [cardOf(page, 0)]
+    : [...page.querySelectorAll(".pop")].map((card) => cardOf(card, parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0));
+
+/** Tells Desk where this window's cards stand: a clear window takes clicks
+ *  on them alone. */
+export const tellCards = (cards: Card[]): Promise<void> => invoke("alarm_cards", { cards });
 
 export const askAlarm = (action: AlarmAction): Promise<void> => emitTo("main", "alarm-action", action);
 export const onAlarmAction = (f: (action: AlarmAction) => void) => listen<AlarmAction>("alarm-action", (e) => f(e.payload));

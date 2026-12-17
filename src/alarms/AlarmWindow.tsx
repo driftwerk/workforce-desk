@@ -5,7 +5,7 @@ import "../styles/alarms.css";
 import { useToldTheme } from "../theme/told";
 import { Mark } from "../ui/Mark";
 import { minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing } from "./alarm";
-import { alarmReady, askAlarm, EDGE, fitsOf, onAlarmState, tellFit, type AlarmAction } from "./window";
+import { alarmReady, askAlarm, cardsOf, EDGE, fitsOf, onAlarmState, tellCards, tellFit, type AlarmAction } from "./window";
 
 /** How long after its sound's time is up an unanswered alarm shows as
  *  missed: its last ring, words and all, has played out. */
@@ -126,6 +126,14 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
   );
 }
 
+/** Calls `tell` now and each time any of `els` resizes, until the returned
+ *  stop. */
+const watch = (tell: () => void, ...els: Element[]): (() => void) => {
+  const watching = new ResizeObserver(tell);
+  els.forEach((el) => watching.observe(el));
+  return () => watching.disconnect();
+};
+
 /** Tells the main window how tall `alarms` stand in this window (`stack`)
  *  each time that changes, so the window fits them. */
 function useFit(stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[] | null) {
@@ -133,10 +141,17 @@ function useFit(stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[]
     const el = stack.current;
     if (!el || !alarms || typeof ResizeObserver === "undefined") return;
     const fits = fitsOf(alarms);
-    const tell = () => void tellFit({ label: thisWindow(), fits, height: Math.ceil(el.getBoundingClientRect().height) + 2 * EDGE }).catch(() => undefined);
-    const watching = new ResizeObserver(tell);
-    watching.observe(el);
-    return () => watching.disconnect();
+    return watch(() => void tellFit({ label: thisWindow(), fits, height: Math.ceil(el.getBoundingClientRect().height) + 2 * EDGE }).catch(() => undefined), el);
+  }, [alarms]);
+}
+
+/** Tells Desk where the cards on `page` stand each time they move, so a
+ *  click beside them goes through to what is behind the window. */
+function useCards(page: RefObject<HTMLElement | null>, stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[] | null) {
+  useEffect(() => {
+    const [el, inner] = [page.current, stack.current];
+    if (!el || !inner || !alarms || typeof ResizeObserver === "undefined") return;
+    return watch(() => void tellCards(cardsOf(el)).catch(() => undefined), el, inner);
   }, [alarms]);
 }
 
@@ -146,9 +161,11 @@ function useFit(stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[]
 export function AlarmWindow() {
   const [alarms, setAlarms] = useState<Ringing[] | null>(null);
   const [now, setNow] = useState(Date.now);
+  const page = useRef<HTMLElement>(null);
   const stack = useRef<HTMLDivElement>(null);
   const wear = useToldTheme("bg");
   useFit(stack, alarms);
+  useCards(page, stack, alarms);
   useEffect(() => {
     const listening = onAlarmState((next) => {
       setAlarms(next.alarms);
@@ -164,7 +181,7 @@ export function AlarmWindow() {
 
   return (
     alarms && (
-      <main className="alarm-window" aria-label="Reminders" aria-live="assertive">
+      <main className="alarm-window" ref={page} aria-label="Reminders" aria-live="assertive">
         <div className="alarm-stack" ref={stack}>
           {alarms.map((r) => (
             <RingingCard key={`${r.id}@${r.at}`} r={r} now={now} />

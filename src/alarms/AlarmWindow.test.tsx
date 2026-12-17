@@ -4,7 +4,7 @@ import { deskReady, windowBackground } from "../platform";
 import { resolveTheme } from "../theme/store";
 import { ringing, type Ringing } from "./alarm";
 import { AlarmWindow, hearing, left, MISSED_AFTER_MS, stateOf } from "./AlarmWindow";
-import { alarmReady, askAlarm, fitsOf, tellFit, type AlarmState } from "./window";
+import { alarmReady, askAlarm, fitsOf, tellCards, tellFit, type AlarmState } from "./window";
 
 const told = vi.hoisted(() => ({ state: null as ((s: AlarmState) => void) | null }));
 
@@ -17,6 +17,7 @@ vi.mock("./window", async (original) => ({
   alarmReady: vi.fn(() => Promise.resolve()),
   askAlarm: vi.fn(() => Promise.resolve()),
   tellFit: vi.fn(() => Promise.resolve()),
+  tellCards: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("../grids/windows", async (original) => ({
@@ -134,22 +135,44 @@ it("says what you hear, how long is left, and which state it rings in", () => {
   expect([stateOf(r, NOW), stateOf({ ...r, snoozed: 3 }, NOW), stateOf(r, NOW + 60_000 + MISSED_AFTER_MS)]).toEqual(["ringing", "last", "missed"]);
 });
 
-it("tells the main window how tall what it shows stands, each time that changes", async () => {
-  const watched: (() => void)[] = [];
+/** ResizeObserver stood in for: `el` resized calls each one watching it. */
+const watching = () => {
+  const watched: [Element, () => void][] = [];
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(f: () => void) {
-        watched.push(f);
+      constructor(readonly f: () => void) {}
+      observe(el: Element) {
+        watched.push([el, this.f]);
       }
-      observe() {}
       disconnect() {}
     },
   );
+  return (el: Element) => watched.filter(([w]) => w === el).forEach(([, f]) => f());
+};
+
+it("tells the main window how tall what it shows stands, each time that changes", async () => {
+  const resized = watching();
   const alarms = [alarm("a", "reminder")];
   await shown(alarms);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 230.4 } as DOMRect);
-  act(() => watched.at(-1)!());
+  act(() => resized(document.querySelector(".alarm-stack")!));
   expect(tellFit).toHaveBeenLastCalledWith({ label: "alarm-top_right-0", fits: fitsOf(alarms), height: 231 + 24 });
+  vi.unstubAllGlobals();
+});
+
+it("tells Desk where its cards stand each time the window or what it shows resizes", async () => {
+  const resized = watching();
+  await shown([alarm("a", "reminder"), alarm("b", "job")]);
+  const page = screen.getByRole("main");
+  vi.mocked(tellCards).mockClear();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 12, y: 12, width: 400, height: 240 } as DOMRect);
+  act(() => resized(page));
+  expect(tellCards).toHaveBeenLastCalledWith([
+    { x: 12, y: 12, width: 400, height: 240, radius: 0 },
+    { x: 12, y: 12, width: 400, height: 240, radius: 0 },
+  ]);
+  act(() => resized(document.querySelector(".alarm-stack")!));
+  expect(tellCards).toHaveBeenCalledTimes(2);
   vi.unstubAllGlobals();
 });

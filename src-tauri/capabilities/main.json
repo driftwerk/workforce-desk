@@ -150,6 +150,7 @@
     "allow-face-window-close",
     "allow-alarm-screens",
     "allow-alarm-windows-show",
+    "allow-alarm-cards",
     "allow-grid-windows-open",
     "allow-main-window-focus",
     "allow-grid-window-mode",
