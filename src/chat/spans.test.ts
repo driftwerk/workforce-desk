@@ -5,6 +5,7 @@ import { cardsAt, lonelySpan } from "./cards";
 import { disconnected, dropped, emptyConversation, ownOver, reduce, resynced, toShow, type ConversationState } from "./conversation";
 import { fromHub, type HubMessage } from "./history";
 import { keptOf, shownWith } from "./reconcile";
+import { workingRowOf } from "./store";
 import { FEATURES, type ChatMessage, type ServerMessage } from "./types";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -157,12 +158,24 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     }
   });
 
-  it("says a lapsed turn's note that said nothing, so its card is never held back as the working row, and lets one with words go on", () => {
+  it("holds a note that has said nothing back as the working row only while its turn runs, so a lost or lapsed turn's card shows", () => {
     vi.useFakeTimers();
-    const wordless = ownOver(heard(boss(), 1, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }]), Date.now());
-    expect(wordless.messages.map((m) => m.status)).toEqual(["complete"]);
-    const worded = ownOver(heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Half" }]), Date.now());
-    expect(worded.messages.map((m) => m.status)).toEqual(["streaming"]);
+    const s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }]);
+    expect(workingRowOf(s)?.id).toBe(ranIt(s, "theme.propose"));
+    expect(workingRowOf(disconnected(s))).toBeUndefined();
+    expect(workingRowOf(ownOver(s, Date.now()))).toBeUndefined();
+  });
+
+  it("streams a boss's next turn's words into a note of their own, never into the one a lost turn left", () => {
+    vi.useFakeTimers();
+    let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }]);
+    vi.setSystemTime(T0 + 30_000);
+    s = { ...disconnected(s), connected: true };
+    s = heard(s, 60, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Here is Fern." }]);
+    expect(toShow(s.messages).map((m) => [m.content, m.tools.map((t) => t.name)])).toEqual([
+      ["", ["theme.propose: Moss"]],
+      ["Here is Fern.", []],
+    ]);
   });
 
   it("puts a stopped turn's next one's call on a note of its own", () => {

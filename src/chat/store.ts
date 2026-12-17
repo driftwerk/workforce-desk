@@ -353,6 +353,14 @@ export const isRunning = (c: ConversationState | undefined, now = Date.now()): b
         (t) => t.acked && t.state === "live" && !stopped.has(t.ref) && now - (t.heardAt ?? now) < STREAM_END_GRACE_MS,
       )));
 
+/** The answer conversation `c` shows as its turn's working row (with the
+ *  tools it has run) while it has said nothing yet: only while the turn
+ *  runs, so one a dropped or lapsed turn left shows, with its cards. */
+export const workingRowOf = (c: ConversationState | undefined): ChatMessage | undefined => {
+  const last = c?.messages.at(-1);
+  return last?.role === "assistant" && last.status === "streaming" && !last.content && isRunning(c) ? last : undefined;
+};
+
 /** Sends what's queued for `key`'s agent, as one message, once nothing is
  *  running there, the queue isn't paused or being edited, and nothing of it
  *  is already on its way (from here or another window). What's sent stays

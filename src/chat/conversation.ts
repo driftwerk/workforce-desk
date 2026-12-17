@@ -303,11 +303,9 @@ const ownLost = (s: ConversationState, now: number): ConversationState =>
     : s;
 
 /** `s` once its turn is over at `now` with no end heard: one nothing you
- *  sent started went quiet between its answers, or you stopped a turn. A
- *  boss's note that has said nothing is said, so its cards are not held
- *  back as the turn's working row; one with words may yet go on. */
+ *  sent started went quiet between its answers, or you stopped a turn. */
 export const ownOver = (s: ConversationState, now: number): ConversationState => ({
-  ...ownLost(s.endsOwn ? { ...s, messages: s.messages.map((m) => (m.content.trim() ? m : closed(m))) } : s, now),
+  ...ownLost(s, now),
   unprompted: false,
   heardAt: undefined,
   working: null,
@@ -333,11 +331,17 @@ const endedBy = (s: ConversationState, msg: ServerMessage, now: number): ChatMes
  *  answer said last. -1: a new note. */
 const callsOn = (s: ConversationState): number => {
   if (!s.endsOwn) return s.messages.at(-1)?.role === "assistant" ? s.messages.length - 1 : -1;
-  const end = s.ownEnded;
-  return s.messages.findLastIndex(
-    (m) => m.role === "assistant" && !!m.note && m.id.startsWith(LOCAL_ID) && m.id !== end?.last && Date.parse(m.at) >= (end?.at ?? -Infinity),
-  );
+  return s.messages.findLastIndex((m) => ownNow(s, m));
 };
+
+/** Whether `m` is a boss's live working note of the turn it runs now: begun
+ *  since its last turn ended, or was lost. */
+const ownNow = (s: ConversationState, m: ChatMessage): boolean =>
+  m.role === "assistant" &&
+  !!m.note &&
+  m.id.startsWith(LOCAL_ID) &&
+  m.id !== s.ownEnded?.last &&
+  Date.parse(m.at) >= (s.ownEnded?.at ?? -Infinity);
 
 const updateLast = (msgs: ChatMessage[], f: (m: ChatMessage) => ChatMessage): ChatMessage[] => {
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -668,8 +672,10 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
       const last = s.messages.at(-1);
       if (msg.id && s.messages.some((m) => m.id === msg.id))
         return { ...s, sessionId, typing: false, streaming: true, working: step(s, msg, now) };
-      // Tools ran ahead of the answer: it streams into that same message.
-      const toolsOnly = last?.role === "assistant" && last.status === "streaming" && last.content === "";
+      // Tools ran ahead of the answer: it streams into that same message,
+      // in a boss's DM only where its own turn ran them.
+      const toolsOnly =
+        last?.role === "assistant" && last.status === "streaming" && last.content === "" && (!s.endsOwn || !!msg.turn_ref || ownNow(s, last));
       const answer = { ...message("assistant", "", "streaming"), ...(msg.id ? { id: msg.id } : {}) };
       return {
         ...s,

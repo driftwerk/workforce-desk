@@ -14,7 +14,7 @@ import { AgentAccess } from "../computer/AgentAccess";
 import { withHistory } from "../chat/legacy";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { useCommandMenu, useHubCommands } from "../chat/commands";
-import { isRunning, useChat } from "../chat/store";
+import { isRunning, useChat, workingRowOf } from "../chat/store";
 import { useDesk, localSessions } from "../hub/store";
 import { DM_TYPING_EVERY_MS, typingPinger } from "../line/typing";
 import { RoomView } from "./RoomView";
@@ -354,9 +354,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // Working, or a streamed turn not yet said to have ended (for a grace).
   const busy = isRunning(convo);
   const last = convo.messages.at(-1);
-  // Until any answer text arrives, the reply is the working row (with the
-  // tools it has run), not an empty message.
-  const pending = last?.role === "assistant" && last.status === "streaming" && !last.content ? last : undefined;
+  const pending = workingRowOf(convo);
   const answering = last?.role === "assistant" && last.status === "streaming" && !!last.content;
   const liveShown = toShow(pending ? convo.messages.slice(0, -1) : convo.messages);
   // A hub with client ids says which kept row each live message became;
