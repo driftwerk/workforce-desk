@@ -31,6 +31,8 @@ const speaks = (agent: Agent, over: Partial<Spoken> = {}) => setSpoken(`hub-1/${
 
 const spoke = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "voice_speak").map(([, a]) => a as { text: string; voice?: VoiceSpec });
 const said = () => spoke().map((s) => s.text);
+const played = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "voice_try").map(([, a]) => a as { text: string; voice: VoiceSpec });
+const LISTENING = ["voice_enable", "voice_claim", "voice_push_to_talk", "voice_listen_start", "voice_audio_meter"];
 const asked = () => vi.mocked(deskCall).mock.calls.map(([, , path, body]) => [path, body]);
 const settle = async () => {
   for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0);
@@ -66,13 +68,9 @@ describe("an agent's updates said aloud", () => {
     expect(said()).toEqual(["Bea here. Release four is merged.", "Allan here. Release four is merged."]);
   });
 
-  it("says none of an agent's updates it hasn't chosen to say, and none at all with voice off", async () => {
+  it("says none of an agent's updates it hasn't chosen to say", async () => {
     readUpdate(hub, allan, "update", update("finished"), "finished");
-    speaks(allan, { said: saidAt("all") });
-    useSettings.setState({ voice: false });
-    readUpdate(hub, allan, "update", update("finished"), "finished");
-    useSettings.setState({ voice: true });
-    useVoiceStore.setState({ status: { state: "off" } });
+    speaks(allan, { said: saidAt("needs") });
     readUpdate(hub, allan, "update", update("finished"), "finished");
     setSpoken("hub-1/allan", null);
     expect(useSettings.getState().spokenUpdates).toEqual({});
@@ -209,6 +207,65 @@ describe("an agent's updates said aloud", () => {
   });
 });
 
+describe("an agent's updates with Talk to agents by name off", () => {
+  beforeEach(() => {
+    useSettings.setState({ voice: false });
+    useVoiceStore.setState({ status: { state: "off" }, error: null });
+  });
+
+  it("says them through the speakers alone, never opening the microphone", async () => {
+    speaks(allan, { voice: heart });
+    readUpdate(hub, allan, "update", update("finished"), "finished");
+    await settle();
+    expect(played()).toEqual([{ text: "Allan here. Release four is merged.", voice: heart }]);
+    expect(spoke()).toEqual([]);
+    expect(vi.mocked(invoke).mock.calls.filter(([c]) => LISTENING.includes(c))).toEqual([]);
+  });
+
+  it("says them in the order they came, each once the one before is handed over", async () => {
+    speaks(allan, { said: saidAt("all"), name: false });
+    speaks(bea, { said: saidAt("all"), name: false });
+    let fetched!: () => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise<void>((resolve) => (fetched = resolve)) as Promise<never>);
+    vi.mocked(deskCall).mockResolvedValueOnce({ speech: "Allan's first." }).mockResolvedValueOnce({ speech: "Bea's second." });
+    readUpdate(hub, allan, "update", update("progress"), "first");
+    readUpdate(hub, bea, "update", update("progress"), "second");
+    await settle();
+    expect(played().map((p) => p.text)).toEqual(["Allan's first."]);
+    fetched();
+    await settle();
+    expect(played().map((p) => p.text)).toEqual(["Allan's first.", "Bea's second."]);
+  });
+
+  it("shows what kept one from being said, and goes on to the next", async () => {
+    speaks(allan, { said: saidAt("all"), name: false });
+    vi.mocked(invoke).mockRejectedValueOnce("The hub has no key for Fish Audio.");
+    readUpdate(hub, allan, "update", update("progress"), "first");
+    readUpdate(hub, allan, "update", update("progress"), "second");
+    await settle();
+    expect(useVoiceStore.getState().error).toBe("The hub has no key for Fish Audio.");
+    expect(played()).toHaveLength(2);
+  });
+
+  it("stays quiet at night and through a DM's talk, saying it through the engine that talk started once it's over", async () => {
+    at(23);
+    speaks(allan, { said: saidAt("all") });
+    readUpdate(hub, allan, "update", update("finished"), "night");
+    at(12);
+    useMic.setState({ talk: "hub-1/sarah" });
+    useVoiceStore.setState({ status: { state: "listening", conversation: "hub-1/sarah" } });
+    readUpdate(hub, allan, "update", update("finished"), "day");
+    await settle();
+    expect([...said(), ...played()]).toEqual([]);
+    useMic.setState({ talk: null });
+    useVoiceStore.setState({ status: { state: "listening", conversation: null } });
+    await settle();
+    expect(asked().map(([, body]) => (body as { text: string }).text)).toEqual(["day"]);
+    expect(said()).toEqual(["Allan here. Release four is merged."]);
+    expect(played()).toEqual([]);
+  });
+});
+
 describe("a test update", () => {
   const answer = (content: string): ChatMessage => ({ id: "a1", role: "assistant", content, status: "complete", at: "", tools: [] });
 
@@ -223,5 +280,20 @@ describe("a test update", () => {
 
   it("sounds as a new choice would for an agent that says none yet", async () => {
     expect(await testUpdate(hub, bea)).toEqual({ update: SAMPLE_UPDATE, said: "Bea here. Release four is merged." });
+  });
+
+  it("plays through the speakers alone with Talk to agents by name off, or says what kept it from playing", async () => {
+    useSettings.setState({ voice: false });
+    useVoiceStore.setState({ status: { state: "off" } });
+    speaks(allan, { voice: heart });
+    await testUpdate(hub, allan);
+    expect(played()).toEqual([{ text: "Allan here. Release four is merged.", voice: heart }]);
+    expect(spoke()).toEqual([]);
+    vi.mocked(invoke).mockRejectedValueOnce("Kokoro couldn't say that");
+    await expect(testUpdate(hub, allan)).rejects.toBe("Kokoro couldn't say that");
+  });
+
+  it("has a sample with no code names in it", () => {
+    expect(SAMPLE_UPDATE).not.toMatch(/\b[A-Z]{2,}-\d+\b|\b[a-z]+-\d+-/);
   });
 });

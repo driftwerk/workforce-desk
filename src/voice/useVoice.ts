@@ -22,6 +22,7 @@ import {
   onVoiceHeard,
   onlyMyVoiceStatus,
   onVoiceState,
+  playAside,
   pushToTalk,
   sayMeanwhile,
   setVoiceRoster,
@@ -297,9 +298,26 @@ const toHear = async (hub: HubRef, agent: Agent, text: string, { voice, brief, n
   }
 };
 
+/** The last update or test update handed over to be said: each waits for
+ *  the one before, so a voice is fetched once and none overtakes another. */
+let asides: Promise<unknown> = Promise.resolve();
+
+/** Says `text` in `voice` as one of `agent`'s updates, whether or not voice
+ *  is on: through the engine while it runs, else through the speakers alone,
+ *  the microphone left closed. Rejects with what kept it from being said. */
+const sayUpdate = (agent: Agent, text: string, voice: VoiceSpec): Promise<void> => {
+  const words = speakable(text);
+  if (!words.trim()) return Promise.resolve();
+  const turn = asides.then(() =>
+    useVoiceStore.getState().status.state === "off" ? playAside(words, voice) : aloud(agent, false, voice).answer(words),
+  );
+  asides = turn.catch(() => undefined);
+  return turn;
+};
+
 /** Says `words` in `voice` as `agent`'s, after the updates before it. */
 const sayInTurn = (agent: Agent, words: Promise<string>, voice: VoiceSpec): void => {
-  updatesSaid = updatesSaid.then(() => words).then((w) => readAloud(agent, w, voice));
+  updatesSaid = updatesSaid.then(() => words).then((w) => sayUpdate(agent, w, voice).catch(failed));
 };
 
 /** Updates that waited out a call too long, by agent key: said to be in the
@@ -312,8 +330,12 @@ const tellBehind = (): void =>
   void outOfCall().then(() => {
     updatesSaid = updatesSaid.then(() => {
       if (inCall()) return tellBehind();
-      for (const { agent, count, voice } of behind.values()) readAloud(agent, updateInChat(agent.name, count), voice);
+      const told = [...behind.values()];
       behind.clear();
+      return told.reduce<Promise<void>>(
+        (before, { agent, count, voice }) => before.then(() => sayUpdate(agent, updateInChat(agent.name, count), voice).catch(failed)),
+        Promise.resolve(),
+      );
     });
   });
 
@@ -327,14 +349,14 @@ const tellLater = (agent: Agent, voice: VoiceSpec): void => {
 };
 
 /** Reads `said` (its text `text`), delivered as `kind` by `agent` on `hub`,
- *  aloud as an update, once, while voice is on and `agent` says updates of
- *  its news, as it chooses: in the words the hub writes for hearing it, in
- *  turn after the ones before, or once you're out of a call. */
+ *  aloud as an update, once, while `agent` says updates of its news, as it
+ *  chooses: in the words the hub writes for hearing it, in turn after the
+ *  ones before, or once you're out of a call. */
 export const readUpdate = (hub: HubRef, agent: Agent, kind: DeliveryKind, said: HubMessage, text: string): void => {
   const key = `${agentKey(agent)}/${said.id}`;
   const spoken = spokenOf(agentKey(agent));
   const news = newsOf(kind, said);
-  if (!spoken || !voiceOn() || updatesRead.has(key) || !news || !heardBy(spoken, news)) return;
+  if (!spoken || updatesRead.has(key) || !news || !heardBy(spoken, news)) return;
   updatesRead.add(key);
   if (updatesRead.size > UPDATES_KEPT) updatesRead.delete(updatesRead.values().next().value!);
   if (spoken.quietAtNight && atNight(new Date()) && !news.includes("needs_you")) return;
@@ -355,7 +377,7 @@ export const testUpdate = async (hub: HubRef, agent: Agent): Promise<{ update: s
   const update = last?.content.trim() ?? SAMPLE_UPDATE;
   const voice = updateVoice(agent, spoken);
   const said = await toHear(hub, agent, update, { voice, brief: false, name: spoken.name });
-  readAloud(agent, said, voice);
+  await sayUpdate(agent, said, voice);
   return { update, said };
 };
 

@@ -77,10 +77,11 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(screen.getByText("“Allan here. Pull request five oh four is merged.”")).toBeTruthy();
   });
 
-  it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {
+  it("needs no Talk to agents by name to hear them, and is left out where the hub can't write them to be heard", () => {
     useSettings.setState({ voice: false, spokenUpdates: { "dw/allan": SPOKEN } });
     const { unmount } = render(<SpokenUpdates agent={allan} hub={hub} />);
-    expect(screen.getByText(/Turn on Talk to agents by name in Settings → Voice to hear them\./)).toBeTruthy();
+    expect(screen.getByText("On. Said in Allan’s voice through your speakers or headset.")).toBeTruthy();
+    expect(screen.queryByText(/Talk to agents/)).toBeNull();
     unmount();
     useChat.setState({ hubFeatures: {} });
     render(<SpokenUpdates agent={allan} hub={hub} />);
