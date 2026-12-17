@@ -126,9 +126,10 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
   );
 }
 
-/** Calls `tell` now and each time any of `els` resizes, until the returned
- *  stop. */
-const watch = (tell: () => void, ...els: Element[]): (() => void) => {
+/** Calls `tell` once `els` are first laid out and each time any of them
+ *  resizes, until the returned stop; never where nothing can watch. */
+const watch = (tell: () => void, ...els: Element[]): (() => void) | undefined => {
+  if (typeof ResizeObserver === "undefined") return;
   const watching = new ResizeObserver(tell);
   els.forEach((el) => watching.observe(el));
   return () => watching.disconnect();
@@ -139,7 +140,7 @@ const watch = (tell: () => void, ...els: Element[]): (() => void) => {
 function useFit(stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[] | null) {
   useEffect(() => {
     const el = stack.current;
-    if (!el || !alarms || typeof ResizeObserver === "undefined") return;
+    if (!el || !alarms) return;
     const fits = fitsOf(alarms);
     return watch(() => void tellFit({ label: thisWindow(), fits, height: Math.ceil(el.getBoundingClientRect().height) + 2 * EDGE }).catch(() => undefined), el);
   }, [alarms]);
@@ -150,8 +151,8 @@ function useFit(stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[]
 function useCards(page: RefObject<HTMLElement | null>, stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[] | null) {
   useEffect(() => {
     const [el, inner] = [page.current, stack.current];
-    if (!el || !inner || !alarms || typeof ResizeObserver === "undefined") return;
-    return watch(() => void tellCards(cardsOf(el)).catch(() => undefined), el, inner);
+    if (!el || !inner || !alarms) return;
+    return watch(() => void tellCards(cardsOf(el)).catch(() => undefined), el, inner, ...inner.children);
   }, [alarms]);
 }
 

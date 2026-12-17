@@ -75,15 +75,24 @@ describe("the alarm windows", () => {
     expect(cardsOf(page)).toEqual([{ x: 0, y: 0, width: 424, height: 336, radius: 0 }]);
   });
 
-  it("casts each card's shadow and ring whole, within the window's edge", () => {
-    const cast = shadows(css).filter((s) => s.selector.startsWith(".pop"));
+  it("casts each card's shadow and ring whole, fading out within the window's edge", () => {
+    const cast = shadows(css);
     expect(cast.map((s) => s.selector)).toEqual([".pop", ".pop.large", ".pop.missed"]);
     for (const { selector, layers } of cast)
       for (const layer of layers.filter((l) => l !== "none")) {
-        const [x = 0, y = 0, blur = 0, spread = 0] = [...layer.matchAll(/(-?[\d.]+)(?:px)?(?=\s|$)/g)].map((m) => Number(m[1]));
-        const reach = blur + spread + Math.max(Math.abs(x), Math.abs(y));
         expect(layer, selector).toMatch(/^(?:-?[\d.]+(?:px)?\s+){2,4}var\(--[a-z-]+\)$/);
-        expect(reach, `${selector}: ${layer}`).toBeLessThanOrEqual(EDGE);
+        const [x = 0, y = 0, blur = 0, spread = 0] = [...layer.matchAll(/(-?[\d.]+)(?:px)?(?=\s)/g)].map((m) => Number(m[1]));
+        // A blur paints its Gaussian (σ = blur / 2) out to about 3σ.
+        expect(spread + 1.5 * blur + Math.max(Math.abs(x), Math.abs(y)), `${selector}: ${layer}`).toBeLessThanOrEqual(EDGE);
       }
   });
+
+  it("reads each shadow a stylesheet casts, in a media query or after another", () => {
+    expect(shadows("@media (x) { .a { color: red; box-shadow: 0 1px 2px var(--s), 0 0 0 1px var(--t) } }\n.b{box-shadow:none;box-shadow:0 0 4px var(--s)}")).toEqual([
+      { selector: ".a", layers: ["0 1px 2px var(--s)", "0 0 0 1px var(--t)"] },
+      { selector: ".b", layers: ["none"] },
+      { selector: ".b", layers: ["0 0 4px var(--s)"] },
+    ]);
+  });
+
 });
