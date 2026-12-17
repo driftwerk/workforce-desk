@@ -330,10 +330,10 @@ const toHear = async (hub: HubRef, agent: Agent, text: string, how: SaidAs): Pro
 
 /** Has the speakers alone say `words` in `voice` as `agent`'s, the
  *  microphone left closed: how many milliseconds until they have, none when
- *  an engine came up to say it. */
-const sayAside = async (agent: Agent, words: string, voice: VoiceSpec): Promise<number> => {
+ *  an engine came up to say it, null when a stop came first. */
+const sayAside = async (agent: Agent, words: string, voice: VoiceSpec): Promise<number | null> => {
   const left = await playAside(voice, words);
-  if (left > 0 && !engineUp()) {
+  if (left !== null && left > 0 && !engineUp()) {
     clearTimeout(asideTimer);
     useVoiceStore.setState({ aside: agentKey(agent) });
     asideTimer = setTimeout(asideOver, left);
@@ -491,12 +491,14 @@ export const testUpdate = async (hub: HubRef, agent: Agent, onWritten: (heard: H
     if (!words.trim()) throw unwritten(new Error(`${agent.name} found nothing to say.`));
     const heard = { update, said };
     onWritten(heard);
+    const stopped = () => new Error("Stopped before it was said.");
     if (engineUp()) {
       useVoiceStore.setState({ speakingFor: key });
-      if (!(await toEngine(words, () => voice, false))) throw new Error("Stopped before it was said.");
+      if (!(await toEngine(words, () => voice, false))) throw stopped();
       await untilSaid(agent, voice);
     } else {
       const left = await sayAside(agent, words, voice);
+      if (left === null) throw stopped();
       if (left > 0) await asideQuiet(SAYING_MAX_MS);
       else await untilSaid(agent, voice);
     }

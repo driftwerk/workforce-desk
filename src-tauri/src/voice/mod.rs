@@ -258,13 +258,26 @@ impl Voice {
         }
     }
 
-    /// Plays `audio`, even with voice off: through the running engine, else
-    /// through `speakers` alone. How long until the speakers have played it:
-    /// none through the engine, which says when it's speaking.
-    fn play(&self, speakers: &Speakers, audio: Audio) -> CommandResult<Duration> {
-        if let Some(running) = lock(&self.engine).as_ref() {
-            running.engine().play(audio);
-            return Ok(Duration::ZERO);
+    /// Plays `audio`, even with voice off, if it's `still` wanted: through
+    /// the running engine, else through `speakers` alone. How long until the
+    /// speakers have played it: none through the engine, which says when
+    /// it's speaking. `still` is asked with the engine held, so a stop can't
+    /// come between it and the playing.
+    fn play(
+        &self,
+        speakers: &Speakers,
+        audio: Audio,
+        still: impl FnOnce() -> bool,
+    ) -> CommandResult<Option<Duration>> {
+        {
+            let engine = lock(&self.engine);
+            if !still() {
+                return Ok(None);
+            }
+            if let Some(running) = engine.as_ref() {
+                running.engine().play(audio);
+                return Ok(Some(Duration::ZERO));
+            }
         }
         let left = speakers.play(&audio).map_err(|e| format!("{e:#}"))?;
         // An engine stored while they opened has the audio now: what they
@@ -272,9 +285,9 @@ impl Voice {
         if lock(&self.engine).is_some() {
             let out = speakers.take();
             tauri::async_runtime::spawn_blocking(move || drop(out));
-            return Ok(Duration::ZERO);
+            return Ok(Some(Duration::ZERO));
         }
-        Ok(left)
+        Ok(Some(left))
     }
 
     fn shared(&self) -> Shared {
@@ -901,7 +914,7 @@ fn played(
 fn live_refusal(provider: Provider) -> String {
     let name = provider.name();
     format!(
-        "{name} voices are heard only while you talk with an agent on {name}, so Desk can’t say this in one."
+        "{name} voices are heard only in a conversation with {name} as your voice engine. Choose it in Settings → Voice to hear one."
     )
 }
 
@@ -995,15 +1008,16 @@ fn kokoro_speech(
 
 /// Plays `text` in `voice`, even with voice off; `voice_stop_speaking`
 /// stops it. How many milliseconds until the speakers alone have played it,
-/// none when the engine plays it. The error is worded for the person (a
-/// missing key, say).
+/// none when the engine plays it; nothing played when a stop came while it
+/// was made. The error is worded for the person (a missing key, say).
 #[tauri::command]
 pub async fn voice_try(
     app: AppHandle,
     desk: State<'_, Voice>,
     voice: VoiceSpec,
     text: String,
-) -> CommandResult<u64> {
+) -> CommandResult<Option<u64>> {
+    let at = desk.said.now();
     let (models, shared) = (desk.models.clone(), desk.shared());
     let events = desk.events(app);
     let audio = tauri::async_runtime::spawn_blocking(move || {
@@ -1011,8 +1025,8 @@ pub async fn voice_try(
     })
     .await
     .map_err(|e| e.to_string())??;
-    desk.play(&desk.trial, audio)
-        .map(|left| u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
+    let left = desk.play(&desk.trial, audio, || desk.said.still(at))?;
+    Ok(left.map(|left| u64::try_from(left.as_millis()).unwrap_or(u64::MAX)))
 }
 
 /// The alarm rings a page numbers, rising: which plays, and up to which
@@ -1079,7 +1093,7 @@ pub async fn voice_alarm(
     if speaking {
         return Ok(None);
     }
-    desk.play(&desk.alarm, audio)?;
+    desk.play(&desk.alarm, audio, || true)?;
     Ok(Some(millis))
 }
 
@@ -1518,21 +1532,6 @@ mod tests {
     }
 
     #[test]
-    fn a_live_voice_is_refused_by_name() {
-        for (provider, name) in [
-            (Provider::GptLive, "GPT-Live"),
-            (Provider::GeminiLive, "Gemini Live"),
-        ] {
-            assert_eq!(
-                live_refusal(provider),
-                format!(
-                    "{name} voices are heard only while you talk with an agent on {name}, so Desk can’t say this in one."
-                )
-            );
-        }
-    }
-
-    #[test]
     fn a_cloud_voice_that_cant_speak_says_why_plainly_and_never_that_another_did() {
         let said = |error: SpeechError| unsaid(Provider::Elevenlabs, &error);
         let gone = "ElevenLabs doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice.";
@@ -1563,6 +1562,10 @@ mod tests {
             "The ElevenLabs voice couldn’t say this: text too long"
         );
         let refusals = [Provider::GptLive, Provider::GeminiLive].map(live_refusal);
+        assert_eq!(
+            refusals[0],
+            "GPT-Live voices are heard only in a conversation with GPT-Live as your voice engine. Choose it in Settings → Voice to hear one."
+        );
         for why in [gone.into(), refused, busy].iter().chain(&refusals) {
             assert!(why.chars().count() <= 200, "fits a headline: {why}");
             assert!(

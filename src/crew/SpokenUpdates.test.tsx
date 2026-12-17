@@ -144,7 +144,7 @@ describe("Spoken updates in an agent's Settings", () => {
     for (const why of [
       "Fish Audio doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice.",
       "ElevenLabs won’t let Desk use this voice: it’s private to another account, or ElevenLabs no longer accepts Desk’s key.",
-      "Gemini Live voices are heard only while you talk with an agent on Gemini Live, so Desk can’t say this in one.",
+      "Gemini Live voices are heard only in a conversation with Gemini Live as your voice engine. Choose it in Settings → Voice to hear one.",
     ]) {
       vi.mocked(testUpdate).mockRejectedValueOnce(why);
       await play();

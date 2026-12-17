@@ -330,7 +330,10 @@ mod tests {
 
     #[test]
     fn each_provider_is_named_as_the_apps_catalog_names_it() {
-        let catalog = include_str!("../../../src/settings/voiceCatalog.ts").replace("\r\n", "\n");
+        let catalog = include_str!("../../../src/settings/voiceCatalog.ts")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         for provider in [
             Provider::Kokoro,
             Provider::FishAudio,
@@ -340,7 +343,7 @@ mod tests {
             Provider::GeminiLive,
         ] {
             let id = serde_json::to_value(provider).unwrap();
-            let entry = format!("id: {id},\n    name: \"{}\",", provider.name());
+            let entry = format!("id: {id}, name: \"{}\",", provider.name());
             assert!(catalog.contains(&entry), "{entry}");
         }
     }

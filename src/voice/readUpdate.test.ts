@@ -467,6 +467,12 @@ describe("a test update", () => {
     const stopped = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
     await settle();
     expect(await stopped).toBe("Stopped before it was said.");
+    useVoiceStore.setState({ status: { state: "off" } });
+    vi.mocked(invoke).mockResolvedValueOnce(null);
+    const aside = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
+    await settle();
+    expect(await aside).toBe("Stopped before it was said.");
+    expect(useVoiceStore.getState().aside).toBeNull();
   });
 
   it("plays one at a time for an agent, and waits for no engine that never stops", async () => {
