@@ -207,6 +207,9 @@ export interface ChatMessage {
   /** A notice the boss's conversation was given, by its kind: one compact
    *  row of its DM, never for you. */
   notice?: string;
+  /** How much a boss's working note or notice row matters, as its hub
+   *  weighed it: unsaid on everything else, and by an older hub. */
+  weight?: Weight;
   /** A boss's reaction (its content, an emoji) on your message of this id:
    *  shown on that message, never as one of its own. */
   reactsTo?: string;
@@ -352,6 +355,11 @@ export interface DeskVoice {
   speech?: { provider: string; model?: string };
 }
 
+/** How much a row of a boss's conversation beside its words to you
+ *  matters: something went wrong, waits on you, or it acted; or sessions
+ *  doing their work. */
+export type Weight = "important" | "routine";
+
 /** What a saved message is in a Desk conversation, beyond its text. */
 export interface DeskMark {
   room?: string;
@@ -393,6 +401,10 @@ export interface DeskMark {
   /** The kind of notice a boss's conversation was given (`turn_end`,
    *  `watch_end`, …), with `noticed`: one row of its DM, its whole text. */
   notice?: string;
+  /** How much a boss's working note or notice row matters: under your
+   *  `working_notes = important` a routine one is hidden. Never on its
+   *  words to you, its cards or yours; unsaid by an older hub. */
+  weight?: Weight;
   /** A boss's reaction, an emoji, on your message of this id
    *  (`crew.react`): shown on it, never as a message, and never notifies. */
   reacts_to?: string;

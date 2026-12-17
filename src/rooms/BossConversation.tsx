@@ -1,7 +1,8 @@
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useCallback, useId, useState, type ReactNode } from "react";
 import { splitKey } from "../chat/thread";
 import type { Agent, ChatMessage } from "../chat/types";
+import type { WorkingNotes } from "../crew/cadence";
 import { BossWorkLists } from "../floor/BossWork";
 import { useMinute } from "../floor/RightNow";
 import { clock } from "../floor/time";
@@ -101,6 +102,83 @@ export const turnsTold = (messages: readonly ChatMessage[]): ReadonlySet<string>
 /** Whether `m` is a working note of a turn that told you something
  *  (`told`): folded away under what it told. */
 export const foldsAway = (m: ChatMessage, told: ReadonlySet<string>): boolean => !!m.note && !!m.turn && told.has(m.turn);
+
+/** Whether `notes`, your working-notes setting (null: all), keeps `m`, a
+ *  row of a boss's conversation (`conversation`), from sight: a working
+ *  note or notice row its hub weighed below what you see, or a note still
+ *  being said (`live`) before its weight is known, while they're off.
+ *  Anything the hub didn't weigh shows, as does a note folded under what
+ *  its turn told you (`told`). */
+export const notesHidden =
+  (notes: WorkingNotes | null, conversation: boolean, told: ReadonlySet<string>, live: (m: ChatMessage) => boolean) =>
+  (m: ChatMessage): boolean => {
+    if (!notes || notes === "all" || (!m.note && !noticeRow(m, conversation)) || foldsAway(m, told)) return false;
+    if (m.weight) return notes === "off" || m.weight === "routine";
+    return notes === "off" && !!m.note && live(m);
+  };
+
+/** The rows of `messages` `hidden` keeps from sight, in runs of them side
+ *  by side, but for the runs `opened`: every such row's id, and the first
+ *  of each run with how many it holds and what opens it. A run is opened
+ *  by the row shown before it ("" at the start), or by any of its own, so
+ *  it stays open as its notes come, go and are kept under another id, and
+ *  as earlier rows load before it. */
+export const notesAway = (
+  messages: readonly ChatMessage[],
+  hidden: (m: ChatMessage) => boolean,
+  opened: ReadonlySet<string>,
+): { away: ReadonlySet<string>; runs: ReadonlyMap<string, { count: number; opens: readonly string[] }> } => {
+  const runs = messages
+    .reduce<{ opens: string[]; ids: string[] }[]>((acc, m, i) => {
+      const before = messages[i - 1];
+      if (!hidden(m)) return acc;
+      const last = acc.at(-1);
+      if (before && last?.ids.at(-1) === before.id) {
+        last.ids.push(m.id);
+        last.opens.push(idOf(m));
+      } else acc.push({ opens: [before ? idOf(before) : "", idOf(m)], ids: [m.id] });
+      return acc;
+    }, [])
+    .filter((r) => !r.opens.some((k) => opened.has(k)));
+  return {
+    away: new Set(runs.flatMap((r) => r.ids)),
+    runs: new Map(runs.map((r) => [r.ids[0]!, { count: r.ids.length, opens: r.opens }])),
+  };
+};
+
+/** What a row is known by from being said to being kept: your own by the
+ *  id Desk sent it under, the boss's by what it says. */
+const idOf = (m: ChatMessage): string => m.clientId ?? (m.role === "user" ? m.id : `${m.role}\u0000${m.content.trim()}`);
+
+/** The runs of hidden working notes a view opened, by what opens them, and
+ *  the way to open one there: never a change to the setting. */
+export const useOpenedNotes = (): [ReadonlySet<string>, (opens: readonly string[]) => void] => {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  return [opened, useCallback((opens: readonly string[]) => setOpened((o) => new Set([...o, ...opens])), [])];
+};
+
+/** In place of a run of working notes your setting hides, at its first
+ *  (`run`; nothing at the rest): how many, and the way to see them here. */
+export function HiddenNotes({ run, onShow }: { run: { count: number; opens: readonly string[] } | undefined; onShow: (opens: readonly string[]) => void }) {
+  const id = useId();
+  if (!run) return null;
+  return (
+    <div className="dm-notes-hidden small">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <path d="M4 6h16M4 12h10M4 18h6" />
+      </svg>
+      <span>
+        <span id={id}>
+          {run.count} working {run.count === 1 ? "note" : "notes"}
+        </span>{" "}
+        ·{" "}
+        <button type="button" className="link dm-notes-show" aria-describedby={id} onClick={() => onShow(run.opens)}>
+          {run.count === 1 ? "Show it" : "Show them"}
+        </button>
+      </span>
+    </div>
+  );
+}
 
 /** A boss's working note beside what its turn told you: one muted line,
  *  opening to all of it. */

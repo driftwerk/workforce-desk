@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { BALANCED, cadenceOf, changed, offeredBy, presetOf, problemOf, readCadence, readUpdates, reportsOf, summaryOf, withCadence, withPreset, wireOf } from "./cadence";
+import type { BossUpdates } from "../hub/types";
+import {
+  BALANCED,
+  cadenceOf,
+  changed,
+  comesNow,
+  offeredBy,
+  presetOf,
+  type PresetName,
+  problemOf,
+  readCadence,
+  readUpdates,
+  reportsOf,
+  summaryOf,
+  withCadence,
+  withPreset,
+  wireOf,
+  workingNotesOf,
+} from "./cadence";
 
 describe("the boss's cadence in its config", () => {
   it("is Balanced unsaid, and reads what is written", () => {
@@ -126,5 +144,52 @@ describe("a conversation boss's settings", () => {
     expect(reportsOf(withPreset(BALANCED, "very_quiet"), ALL)).toBe("Roundups every 2 h · working notes: off");
     expect(reportsOf(BALANCED, offeredBy([]))).toBe("Roundups every hour");
     expect(problemOf({ ...BALANCED, roundup: "never", finished: "ask", progress: "ask", stopped: "roundup" })).toMatch(/the boss stopping would never be told/);
+  });
+});
+
+describe("what a conversation boss's hub answers of its updates", () => {
+  const updates = (settings: Record<string, unknown>, over: Partial<BossUpdates> = {}): BossUpdates => ({
+    settings,
+    preset: null,
+    options: ["needs_you_off", "stopped", "working_notes", "very_quiet"],
+    nextRoundup: null,
+    held: { roundup: 0, kept: 0, needsYou: 0 },
+    quietNow: false,
+    store: "config",
+    ...over,
+  });
+
+  it("says which working notes show, and none hidden where the hub doesn't offer the choice or isn't known", () => {
+    expect(workingNotesOf(updates({ working_notes: "off" }))).toBe("off");
+    expect(workingNotesOf(updates({ working_notes: "all" }))).toBe("all");
+    expect(workingNotesOf(updates({}))).toBe("important");
+    expect(workingNotesOf(updates({ working_notes: "off" }, { options: [] }))).toBeNull();
+    expect(workingNotesOf(null)).toBeNull();
+    expect(workingNotesOf(undefined)).toBeNull();
+  });
+
+  it("lets what needs you through only as the hub's gate would: right away, to Desk, and in the quiet hours only when they let it", () => {
+    expect(comesNow(updates({ needs_you: "right_away" }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup" }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "ask" }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", quiet_needs_you: false }, { quietNow: true }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", quiet_needs_you: true }, { quietNow: true }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup", roundup: "never" }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup", roundup: "never", quiet_needs_you: true }, { quietNow: true }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup", roundup: "never", quiet_needs_you: false }, { quietNow: true }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "ask", roundup: "never" }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", also_to: ["slack"] }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", also_to: ["desk", "slack"] }), "needs_you")).toBe(true);
+  });
+
+  it("lets finished work through by its own row, never through the quiet hours, whatever lets what needs you through", () => {
+    const preset = (name: PresetName) => updates(wireOf({ set: withPreset(BALANCED, name) }));
+    expect(comesNow(preset("as_it_happens"), "finished")).toBe(true);
+    expect(comesNow(preset("balanced"), "finished")).toBe(false);
+    expect(comesNow(preset("roundups_only"), "finished")).toBe(false);
+    expect(comesNow(preset("very_quiet"), "finished")).toBe(false);
+    expect(comesNow(preset("very_quiet"), "needs_you")).toBe(false);
+    expect(comesNow(updates({ finished: "right_away", quiet_needs_you: true }, { quietNow: true }), "finished")).toBe(false);
+    expect(comesNow(updates({ finished: "roundup", roundup: "never" }), "finished")).toBe(true);
   });
 });

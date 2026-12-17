@@ -10,6 +10,7 @@ import { useOverview } from "../overview/store";
 import { useLocalAgent } from "../overview/people";
 import { invoke } from "../platform";
 import { bossOfGroup } from "../groups/bosses";
+import { readChargesBy } from "../unread/bossHeld";
 import { UNGROUPED } from "../groups/model";
 import { useLayout } from "../groups/store";
 import { takenBack, type Boss, type ChargeVerb } from "./charge";
@@ -242,6 +243,7 @@ const onEvent = (e: EngineEvent) => {
   }
 };
 engineListeners.add(onEvent);
+readChargesBy((key) => useCharges.getState().bySession[key]);
 
 // Another hub (or none): what the last one said is no longer so; a machine
 // let go takes its charges with it.
