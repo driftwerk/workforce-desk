@@ -11,7 +11,7 @@ import { AgentFiles } from "./AgentFiles";
 import { AgentSettings } from "./AgentSettings";
 import { useAgentConfigs } from "./agentBrain";
 import { useDrafts } from "./files";
-import { useBossStates } from "../rooms/bossState";
+import { useBossStates, useBossUpdatesOf } from "../rooms/bossState";
 import { useSettings } from "../settings/store";
 import { useFloor } from "../floor/store";
 
@@ -621,7 +621,7 @@ describe("Updates in a boss's Settings", () => {
   });
   afterEach(() => useBossStates.setState({}, true));
 
-  it("are kept for a classic boss, and left out for one that runs as one conversation", async () => {
+  it("are kept for a classic boss, and left out for one that runs as one conversation on a hub that doesn't answer for them", async () => {
     useBossStates.setState({ "local/desk": { runtime: "classic", conversations: [] } });
     const { unmount } = render(<AgentSettings agent={boss} hub={local} onOpenFiles={() => {}} />);
     expect(await screen.findByRole("heading", { name: "Updates" })).toBeTruthy();
@@ -630,6 +630,25 @@ describe("Updates in a boss's Settings", () => {
     render(<AgentSettings agent={boss} hub={local} onOpenFiles={() => {}} />);
     await screen.findByDisplayValue("Desk");
     expect(screen.queryByRole("heading", { name: "Updates" })).toBeNull();
+  });
+
+  it("are shown for one that runs as one conversation where its hub answers for them", async () => {
+    const settings = { needs_you: "right_away", problems: "right_away", finished: "roundup", progress: "roundup", routine: "ask", stopped: "right_away" };
+    const updates = { settings: { ...settings, roundup: "1h", quiet_hours: "", quiet_needs_you: true, decisions: "important", also_to: [], working_notes: "important" } };
+    const body = { ...updates, preset: "balanced", options: ["stopped"], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string) => {
+        const answer = { "/api/desk/boss/desk/updates": body, "/api/desk/boss/desk/state": { runtime: "conversation", conversations: [] } }[new URL(String(input)).pathname];
+        return new Response(JSON.stringify(answer ?? {}), { status: answer ? 200 : 404, headers: { "content-type": "application/json" } });
+      }),
+    );
+    useBossStates.setState({ "local/desk": { runtime: "conversation", conversations: [] } });
+    render(<AgentSettings agent={boss} hub={local} onOpenFiles={() => {}} />);
+    expect(await screen.findByRole("radio", { name: "Boss stopped: Right away" })).toBeTruthy();
+    expect(screen.getAllByRole("heading", { name: "Updates" })).toHaveLength(1);
+    vi.unstubAllGlobals();
+    useBossUpdatesOf.setState({}, true);
   });
 });
 

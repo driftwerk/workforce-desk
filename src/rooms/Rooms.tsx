@@ -2,7 +2,7 @@ import { CopyOnSelect } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
 import { BossBanner, BossConversationWork, NoticeRow, foldsAway, noticeRow, turnsTold } from "./BossConversation";
-import { conversing, shownStanding, useBossState } from "./bossState";
+import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
@@ -254,6 +254,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const bossState = useBossState(activeAgent, hub, agent?.id, tab === "chat" && !outOfSight, `${isRunning(convo)}:${history?.messages.length}`);
   const conversation = conversing(bossState);
   const standing = shownStanding(bossState);
+  const overseeing = local && agent && manager?.agentId === agent.id && manager.level ? manager.level : null;
+  // A boss that runs as one conversation has its updates only where its
+  // hub answers for them.
+  const bossUpdates = useBossUpdates(overseeing && conversation ? activeAgent : null, hub, agent?.id, tab === "chat" && !outOfSight);
+  const updatesHere = !conversation || !!bossUpdates;
   const known = !!inPane && roster.some((a) => agentKey(a) === splitKey(inPane).agent);
   useEffect(() => {
     if (inPane && known) watchDm(inPane);
@@ -334,7 +339,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     local && brain && provider && !fallback && !yourRoute(agent)
       ? [hub?.label ?? "This computer", brainLine(brain, provider)].join(" · ")
       : describeAgent(agent, hub?.label ?? agent.hubId);
-  const overseeing = local && manager?.agentId === agent.id && manager.level ? manager.level : null;
   // The overseer's line says its brain too, as every other agent's does.
   const brainShown = local && brain && provider && !fallback ? brainLine(brain, provider) : "";
   const subtitle = overGroup
@@ -536,7 +540,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
               ))}
             </div>
           )}
-          {overseeing && !conversation && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
+          {overseeing && updatesHere && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
         </header>
       )}
       {tab === "settings" ? (
@@ -643,6 +647,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         onRetry={retry}
                         onRemove={discard}
                         conversation={conversation}
+                        bossChat={conversation ? activeAgent : undefined}
                         orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                         answered={exerciseAnswered(m, i, lastYours)}
                         folded={foldsAway(m, told)}
@@ -722,9 +727,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             )}
           </div>
           {searching && <SearchResults s={search} name={agent.name} onPick={pick} />}
-          {/* How a classic boss tells you things, beside its chat: one that
-              runs as one conversation tells you in it. */}
-          {overseeing && !conversation && !searching && !inPane && <UpdatesBeside agent={agent} focus={updatesFocus} />}
+          {/* How the boss tells you things, beside its chat. */}
+          {overseeing && updatesHere && !searching && !inPane && (
+            <UpdatesBeside agent={agent} boss={conversation ? (activeAgent ?? undefined) : undefined} focus={updatesFocus} />
+          )}
           </div>
           {editNote && (
             <p className="composer-note small" role="status">

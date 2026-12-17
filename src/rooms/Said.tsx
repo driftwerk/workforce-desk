@@ -452,6 +452,7 @@ export function RoundupBody({
   boss,
   needs,
   waiting = 0,
+  footer,
   children,
 }: {
   roundup: Roundup;
@@ -460,6 +461,8 @@ export function RoundupBody({
   boss?: string;
   needs?: ReactNode;
   waiting?: number;
+  /** Under it all: how the boss reports, and the way to change it. */
+  footer?: ReactNode;
   children?: ReactNode;
 }) {
   const needsHead = useId();
@@ -515,6 +518,7 @@ export function RoundupBody({
         </div>
       )}
       <div className="rnd-rest">{children}</div>
+      {footer && <footer className="rnd-foot">{footer}</footer>}
     </article>
   );
 }

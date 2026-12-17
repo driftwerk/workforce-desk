@@ -1,11 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useChat } from "../chat/store";
 import type { ChatMessage } from "../chat/types";
 import { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
+import { useUi } from "../shell/ui";
+import { useBossUpdatesOf } from "./bossState";
 import { Message } from "./Message";
 import { settleHere, useSettled } from "./settled";
 import { shownOf, tallyOf } from "./Said";
@@ -585,5 +588,40 @@ describe("the roundup's card", () => {
     };
     expect(tallyOf(roundup, 0)).toEqual([{ key: "decided", n: 10, said: "decided for you" }]);
     expect(tallyOf(roundup, 2).map((t) => t.n)).toEqual([2, 10]);
+  });
+
+  it("ends, in a boss's one conversation, with how it reports and the way to change it", async () => {
+    const settings = { needs_you: "roundup", problems: "roundup", finished: "roundup", progress: "ask", routine: "ask", stopped: "roundup" };
+    const body = {
+      settings: { ...settings, roundup: "2h", quiet_hours: "", quiet_needs_you: false, decisions: "important", also_to: [], working_notes: "off" },
+      preset: "very_quiet",
+      options: ["needs_you_off", "stopped", "working_notes", "very_quiet"],
+      nextRoundup: null,
+      held: { roundup: 0, kept: 0, needsYou: 0 },
+      quietNow: false,
+      store: "config",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string) => {
+        const ours = new URL(String(input)).pathname === "/api/desk/boss/desk/updates";
+        return new Response(JSON.stringify(ours ? body : {}), { status: ours ? 200 : 404, headers: { "content-type": "application/json" } });
+      }),
+    );
+    useChat.setState({ hubs: [{ id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" }] });
+    try {
+      render(<Message message={{ ...post(card), at }} author="Desk" bossChat="local/desk" onSubmitForm={() => true} />);
+      expect(await screen.findByText("Roundups every 2 h · working notes: off")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Change how Desk reports" }));
+      expect(useUi.getState().agentTabs["local/desk"]).toBe("settings");
+    } finally {
+      vi.unstubAllGlobals();
+      useBossUpdatesOf.setState({}, true);
+    }
+  });
+
+  it("says nothing of how it reports outside a boss's one conversation", () => {
+    show({ ...post(card), at });
+    expect(screen.queryByRole("button", { name: /^Change how/ })).toBeNull();
   });
 });

@@ -122,11 +122,15 @@ export const Message = memo(function Message({
   turnSince,
   turnUntil,
   folded,
+  bossChat,
 }: {
   message: ChatMessage;
   author: string;
   /** The author's agent key, when an agent wrote it. */
   authorKey?: string;
+  /** The key of the boss's conversation it is in, for a boss that runs as
+   *  one. */
+  bossChat?: string;
   /** The hub whose places this is in (null or none: Desk's own), whose
    *  picture of you shows on what you said. */
   youOn?: string | null;
@@ -226,7 +230,7 @@ export const Message = memo(function Message({
             anything else the boss said with it (its closing summary) stays. */}
         {fromExtras && message.desk ? (
           <RichHostProvider host={host}>
-            <OverseerBody extras={message.desk} content={message.content} message={message} boss={name} />
+            <OverseerBody extras={message.desk} content={message.content} message={message} boss={name} bossChat={bossChat} />
           </RichHostProvider>
         ) : question && message.content.trim() ? (
           <RichHostProvider host={host}>

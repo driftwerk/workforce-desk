@@ -301,6 +301,45 @@ describe("making an agent on a paired hub a group's boss from their settings", (
     expect(importers).toEqual(["../shell/App.tsx"]);
   });
 
+  it("sets how they tell you what happened in a group they run as one conversation, just for you, on their hub", async () => {
+    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null });
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === "boss_conversation" ? { hub: "driftwerk", agent: "allan", scope: "acme-key" } : answers(cmd, args),
+    );
+    const settings = { needs_you: "right_away", problems: "right_away", finished: "roundup", progress: "roundup", routine: "ask", stopped: "right_away" };
+    const body = {
+      settings: { ...settings, roundup: "1h", quiet_hours: "", quiet_needs_you: true, decisions: "important", also_to: [], working_notes: "important" },
+      preset: "balanced",
+      options: [],
+      nextRoundup: null,
+      held: { roundup: 0, kept: 0, needsYou: 0 },
+      quietNow: false,
+      store: "person",
+    };
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string) => {
+        const url = new URL(String(input));
+        asked.push(`${url.pathname}${url.search}`);
+        const answer = url.pathname === "/api/desk/boss/allan/updates" && url.searchParams.get("scope") === "acme-key";
+        return new Response(JSON.stringify(answer ? body : {}), { status: answer ? 200 : 404, headers: { "content-type": "application/json" } });
+      }),
+    );
+    try {
+      render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+      expect(await screen.findByRole("heading", { name: "Updates in Acme" })).toBeTruthy();
+      expect(screen.getByText("Just for you; the boss’s defaults are its owner’s.")).toBeTruthy();
+      expect(asked).toContain("/api/desk/boss/allan/updates?scope=acme-key");
+      cleanup();
+      render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+      await screen.findByRole("heading", { name: "Updates in Acme" });
+      expect(calls.invoke.mock.calls.filter(([cmd]) => cmd === "boss_conversation")).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("makes a group for them when the person has none", async () => {
     useHubLayout.setState({ layout: null, kept: false });
     useSettings.setState({ groups: [], ungrouped: { collapsed: false, items: [] } } as never);

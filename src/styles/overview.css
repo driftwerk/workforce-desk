@@ -1785,6 +1785,25 @@ a.ref {
 .rnd-rest:empty {
   display: none;
 }
+/* How the boss reports, on the card's sunken floor, with the way to change it. */
+.rnd-card:has(> .rnd-foot) {
+  padding-bottom: 0;
+}
+.rnd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 14px;
+  padding: 14px 26px;
+  border-top: 1px solid var(--border);
+  background: var(--sunken);
+  font-size: 12.5px;
+  color: var(--faint);
+}
+.rnd-foot-change {
+  margin-left: auto;
+}
 @container chat (max-width: 520px) {
   .rnd-card {
     padding-bottom: 16px;
@@ -1807,6 +1826,9 @@ a.ref {
   }
   .rnd-rest {
     padding: 12px 16px 0;
+  }
+  .rnd-foot {
+    padding: 12px 16px;
   }
 }
 .rnd-lines {
@@ -1880,18 +1902,53 @@ a.ref {
   align-self: center;
   margin-right: -6px;
 }
-.upd-card .seg {
-  background: var(--sunken);
+/* The presets as tiles: each its name and what it means, the chosen one
+   on the signal's soft ground. Two a row beside the chat, four in full. */
+.upd-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
-.upd-card .seg button,
-.upd-settings .seg button {
-  font-size: 12px;
-  padding: 4px 6px;
-  min-height: 28px;
-  white-space: nowrap;
+.upd-presets-wide {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  max-width: 760px;
 }
-.upd-card .seg button {
-  padding: 4px 4px;
+.upd-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-height: 64px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.upd-preset:hover {
+  border-color: var(--muted);
+}
+.upd-preset[aria-checked="true"] {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+.upd-preset-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.upd-preset-about {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--faint);
+}
+.upd-presets-wide .upd-preset-name {
+  font-size: 14px;
+}
+.upd-presets-wide .upd-preset-about {
+  font-size: 12.5px;
 }
 .upd-summary {
   margin: 0;
@@ -1912,6 +1969,46 @@ a.ref {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
+}
+.upd-asked {
+  flex-basis: 100%;
+}
+/* What waits since the last roundup: three counts, what needs you amber. */
+.upd-held {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.upd-held-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.upd-held-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.upd-held-n {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+.upd-held-n.upd-held-needs {
+  color: var(--blocked);
 }
 @container chat (max-width: 900px) {
   /* Too narrow for the card: so no way to show it either. */
@@ -1924,9 +2021,6 @@ a.ref {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-.upd-settings .seg {
-  max-width: 420px;
 }
 .upd-table {
   width: 100%;
@@ -1964,6 +2058,12 @@ a.ref {
   margin: 0;
   vertical-align: middle;
   accent-color: var(--signal);
+  cursor: pointer;
+}
+.upd-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   cursor: pointer;
 }
 .upd-table tr:last-child > * {

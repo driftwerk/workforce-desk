@@ -1102,6 +1102,29 @@ export interface BossWorkOf {
   watches: BossWatch[];
 }
 
+/** A conversation boss's update settings for you, as its hub answers them
+ *  (`/api/desk/boss/{agent}/updates`). */
+export interface BossUpdates {
+  /** Its `[oversight.updates]` keys, as they stand for you. */
+  settings: Record<string, unknown>;
+  /** The preset they are; null for Custom. */
+  preset: string | null;
+  /** What the hub understands beyond the classic settings. */
+  options: string[];
+  nextRoundup: string | null;
+  /** What waits for the next roundup, what is kept for your asking, and
+   *  what needs you. */
+  held: { roundup: number; kept: number; needsYou: number };
+  quietNow: boolean;
+  /** Where they are kept: its config (your own boss), or your own row
+   *  over its owner's defaults. */
+  store: "config" | "person";
+}
+
+/** What came of asking for a roundup now: one is on its way, or there is
+ *  nothing new, in the hub's words. */
+export type RoundupAsked = { asked: true } | { nothing: string };
+
 /** A boss's work lists and watches in its conversations with you. */
 export interface BossWork {
   runtime: BossRuntime;
