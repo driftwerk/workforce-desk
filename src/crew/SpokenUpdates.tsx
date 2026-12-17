@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useChat } from "../chat/store";
 import { agentKey, type Agent } from "../chat/types";
 import type { HubRef } from "../hub/net";
 import type { VoiceSpec } from "../platform";
 import { useSettings } from "../settings/store";
+import type { MenuEntry } from "../ui/Menu";
 import { MenuPicker } from "../ui/MenuPicker";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
@@ -103,18 +104,23 @@ function UpdateVoice({ agent, spoken, onChange }: { agent: Agent; spoken: Spoken
   const otherName = useVoiceName(spoken.voice ?? theirs);
   const ownLabel = `Their own voice (${ownName})`;
   const [choosing, setChoosing] = useState(false);
+  const about = useId();
+  const chosen: MenuEntry[] = spoken.voice ? [{ kind: "item", label: otherName, radio: true, checked: true }] : [];
   return (
-    <div className="ability-row">
+    <div className="ability-row ability-row-center">
       <span className="ability-text">
         <b>Voice</b>
-        <span className="ability-sub">The voice {agent.name}’s updates are said in.</span>
+        <span id={about} className="ability-sub">
+          The voice {agent.name}’s updates are said in.
+        </span>
       </span>
       <MenuPicker
         label="Voice"
         chosen={spoken.voice ? otherName : ownLabel}
+        describedBy={about}
         entries={[
           { kind: "item", label: ownLabel, radio: true, checked: !spoken.voice, onSelect: () => onChange(null) },
-          ...(spoken.voice ? [{ kind: "item", label: otherName, radio: true, checked: true } as const] : []),
+          ...chosen,
           { kind: "item", label: "Another voice…", onSelect: () => setChoosing(true) },
         ]}
       />

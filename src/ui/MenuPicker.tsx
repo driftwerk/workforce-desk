@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { Menu, type MenuEntry } from "./Menu";
 
 /** A choice shown as a button, `chosen` on it, whose `entries` open in a
- *  menu under it. */
-export function MenuPicker({ label, chosen, entries }: { label: string; chosen: string; entries: MenuEntry[] }) {
+ *  menu under it; `describedBy` names what says more about it. */
+export function MenuPicker({ label, chosen, entries, describedBy }: { label: string; chosen: string; entries: MenuEntry[]; describedBy?: string }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   return (
@@ -14,6 +14,7 @@ export function MenuPicker({ label, chosen, entries }: { label: string; chosen: 
         className="btn menu-picker"
         aria-haspopup="menu"
         aria-label={`${label}: ${chosen}`}
+        aria-describedby={describedBy}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           setAt({ x: r.left, y: r.bottom + 4 });

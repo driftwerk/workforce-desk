@@ -67,7 +67,12 @@ describe("Spoken updates in an agent's Settings", () => {
     useSettings.setState({ agentVoices: { "dw/allan": { provider: "kokoro", voice: "am_adam" } }, spokenUpdates: { "dw/allan": { ...SPOKEN, voice: heart } } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     expect(screen.queryByRole("combobox")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Voice: af_heart" }));
+    const picker = screen.getByRole("button", { name: "Voice: af_heart", description: "The voice Allan’s updates are said in." });
+    fireEvent.click(picker);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(picker);
+    fireEvent.click(picker);
     expect(screen.getAllByRole("menuitemradio").map((o) => [o.textContent, o.getAttribute("aria-checked")])).toEqual([
       [expect.stringMatching(/^Their own voice \(am_adam\)/), "false"],
       [expect.stringMatching(/^af_heart/), "true"],
