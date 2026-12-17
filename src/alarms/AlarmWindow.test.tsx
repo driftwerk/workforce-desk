@@ -60,7 +60,7 @@ it("says it is listening, and shows once it is first told, in the theme it is to
   expect(alarmReady).toHaveBeenCalledWith("alarm-top_right-0");
   expect(screen.queryByRole("main")).toBeNull();
   act(() => told.state!({ items: [rings(alarm("a", "reminder"))], theme }));
-  expect(deskReady).toHaveBeenCalledWith(theme.colors.raised);
+  expect(deskReady).toHaveBeenCalledWith(theme.colors.bg);
   act(() => told.state!({ items: [rings(alarm("a", "reminder"))], theme: resolveTheme("system", [], false) }));
   expect(windowBackground).toHaveBeenCalled();
 });

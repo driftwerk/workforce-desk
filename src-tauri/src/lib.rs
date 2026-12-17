@@ -712,8 +712,8 @@ async fn desk_state_flush(store: State<'_, Arc<state::StateStore>>) -> CommandRe
 }
 
 /// The page has put back what was open and painted its theme: the window
-/// takes the theme's background (`#RRGGBB`), seen at its edges while it
-/// resizes, and can be seen.
+/// takes the theme's background (`#RRGGBB`, see `window_background`), seen
+/// at its edges while it resizes, and can be seen.
 #[tauri::command]
 fn desk_ready(window: tauri::WebviewWindow, frames: State<'_, Frames>, background: Option<String>) {
     tracing::info!(label = window.label(), "page ready");

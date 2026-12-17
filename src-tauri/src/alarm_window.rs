@@ -325,10 +325,10 @@ mod tests {
 
     #[test]
     fn only_alarm_windows_are_clear_and_only_where_a_window_can_be() {
-        assert_eq!(
-            is_clear("alarm-top_right-0"),
-            cfg!(any(target_os = "macos", target_os = "windows"))
-        );
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        assert!(is_clear("alarm-top_right-0"));
+        #[cfg(target_os = "linux")]
+        assert!(!is_clear("alarm-top_right-0"));
         for label in [crate::face_window::LABEL, "main", "alarms"] {
             assert!(!is_clear(label), "{label}");
         }
