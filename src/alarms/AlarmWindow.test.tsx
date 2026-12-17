@@ -61,8 +61,9 @@ it("says it is listening, and shows once it is first told, in the theme it is to
   expect(screen.queryByRole("main")).toBeNull();
   act(() => told.state!({ items: [rings(alarm("a", "reminder"))], theme }));
   expect(deskReady).toHaveBeenCalledWith(theme.colors.bg);
-  act(() => told.state!({ items: [rings(alarm("a", "reminder"))], theme: resolveTheme("system", [], false) }));
-  expect(windowBackground).toHaveBeenCalled();
+  const light = resolveTheme("system", [], false);
+  act(() => told.state!({ items: [rings(alarm("a", "reminder"))], theme: light }));
+  expect(windowBackground).toHaveBeenLastCalledWith(light.colors.bg);
 });
 
 it("shows who it's from, its title and note, what you hear with the time left, and Snooze with the snoozes left", async () => {
