@@ -26,6 +26,7 @@ import {
   type AlarmPosition,
   type AlarmSettings,
 } from "./alarm";
+import { AgentReminders } from "./AgentReminders";
 import { playTone } from "./ring";
 import { raise } from "./store";
 
@@ -252,6 +253,7 @@ export function AgentAlarms({ agent }: { agent: Agent }) {
           </div>
         </div>
       )}
+      <AgentReminders agent={agent} />
     </section>
   );
 }
