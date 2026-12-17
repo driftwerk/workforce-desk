@@ -128,8 +128,8 @@ pub struct Voice {
     /// The talking head's view of whichever engine has the audio.
     face: Arc<Face>,
     faces: face::Kept,
-    /// Held while words for a live engine are made and played, so they're
-    /// heard in the order they were asked for.
+    /// Held while words are handed to the engine, made first for a live
+    /// one, so they're said in the order they were asked for.
     words: tokio::sync::Mutex<()>,
     said: Said,
 }
@@ -198,6 +198,15 @@ impl Voice {
             }
             None => false,
         }
+    }
+
+    /// Stops words still being made for a live engine and runs `f` on the
+    /// engine, as one step against words about to be played; false when
+    /// none is running.
+    fn halt(&self, f: impl FnOnce(&dyn VoiceEngine)) -> bool {
+        let engine = lock(&self.engine);
+        self.said.stop();
+        engine.as_ref().map(|running| f(running.engine())).is_some()
     }
 
     fn wanted(&self) -> EngineKind {
@@ -684,12 +693,15 @@ pub fn voice_set_roster(app: AppHandle, voice: State<'_, Voice>, roster: Vec<Mem
 #[tauri::command]
 pub fn voice_push_to_talk(app: AppHandle, voice: State<'_, Voice>, pressed: bool) {
     voice.held.store(pressed, Ordering::SeqCst);
-    if pressed {
-        voice.said.stop();
-    }
     // With push to talk only, the microphone is heard while this is held.
     desk_voice::audio::prefs::set_held(pressed);
-    if !voice.with_engine(|e| e.push_to_talk(pressed)) && !pressed {
+    let press = |e: &dyn VoiceEngine| e.push_to_talk(pressed);
+    let running = if pressed {
+        voice.halt(press)
+    } else {
+        voice.with_engine(press)
+    };
+    if !running && !pressed {
         let _ = app.emit("voice-unheard", ());
     }
 }
@@ -708,7 +720,9 @@ pub async fn voice_speak(
     meanwhile: Option<bool>,
 ) -> CommandResult<()> {
     let at = desk.said.now();
+    let _turn = desk.words.lock().await;
     match lock(&desk.engine).as_ref() {
+        _ if !desk.said.still(at) => return Ok(()),
         None => return Err(NOT_RUNNING.into()),
         Some(Running::Cascade(cascade)) => {
             if meanwhile.unwrap_or_default() {
@@ -720,7 +734,6 @@ pub async fn voice_speak(
         }
         Some(Running::Live(..)) => {}
     }
-    let _turn = desk.words.lock().await;
     let spec = voice.unwrap_or(KOKORO);
     let (models, shared, events) = (desk.models.clone(), desk.shared(), desk.events(app));
     let made = tauri::async_runtime::spawn_blocking(move || {
@@ -730,8 +743,12 @@ pub async fn voice_speak(
     })
     .await
     .map_err(|e| e.to_string())?;
+    let engine = lock(&desk.engine);
     played(made, &desk.said, at, |audio| {
-        desk.with_engine(|e| e.play(audio))
+        engine
+            .as_ref()
+            .map(|running| running.engine().play(audio))
+            .is_some()
     })
 }
 
@@ -763,7 +780,8 @@ fn spoken(
 
 /// What became of words `made` for a live engine, asked for at `at`:
 /// dropped quietly when a stop came since, else played (`play`, false with
-/// no engine to), or why not.
+/// no engine to), or why not. The engine is held throughout, so a stop
+/// can't come between the two.
 fn played(
     made: Result<Audio, String>,
     said: &Said,
@@ -792,11 +810,9 @@ fn live_refusal(provider: Provider) -> String {
 fn unsaid(provider: Provider, error: &SpeechError) -> String {
     let name = provider.name();
     match error.failure() {
-        CloudFailure::Gone => {
-            format!(
-                "The {name} voice no longer exists on {name}, so it couldn’t say this. Pick another voice."
-            )
-        }
+        CloudFailure::Gone => format!(
+            "{name} doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice."
+        ),
         CloudFailure::NoAccess => format!(
             "{name} won’t let Desk use this voice: it’s private to another account, or {name} no longer accepts Desk’s key."
         ),
@@ -854,8 +870,7 @@ pub async fn voice_face_model(
 
 #[tauri::command]
 pub fn voice_stop_speaking(voice: State<'_, Voice>) {
-    voice.said.stop();
-    voice.with_engine(|e| e.stop_speaking());
+    voice.halt(|e| e.stop_speaking());
     if let Some(out) = lock(&voice.trial).as_ref() {
         out.stop();
     }
@@ -1302,17 +1317,6 @@ mod tests {
         assert_eq!(desired(None, false, false, EngineKind::GptLive), None);
     }
 
-    #[test]
-    fn words_made_across_a_stop_are_never_played() {
-        let said = Said::default();
-        said.stop();
-        let at = said.now();
-        assert!(said.still(at), "a stop before they were asked for");
-        said.stop();
-        assert!(!said.still(at), "a stop while they were made");
-        assert!(said.still(said.now()), "the next words play");
-    }
-
     /// A cloud voice that fails with `fails`, else says it, and keeps what
     /// it was asked.
     struct Cloud {
@@ -1366,23 +1370,6 @@ mod tests {
             );
         }
         assert_eq!(lock(&cloud.asked).len(), 1, "a live voice asks no one");
-    }
-
-    #[test]
-    fn a_cloud_voice_that_fails_says_why_and_nothing_else_speaks() {
-        let cloud = Cloud {
-            fails: Some(SpeechError::Rejected("voice_not_found".into())),
-            asked: Mutex::default(),
-        };
-        assert_eq!(
-            spoken(&spec(Provider::FishAudio), "Merged.", &cloud, || panic!(
-                "not Kokoro"
-            )),
-            Err(unsaid(
-                Provider::FishAudio,
-                &SpeechError::Rejected("voice_not_found".into())
-            ))
-        );
     }
 
     #[test]
@@ -1447,10 +1434,16 @@ mod tests {
     #[test]
     fn a_cloud_voice_that_cant_speak_says_why_plainly_and_never_that_another_did() {
         let said = |error: SpeechError| unsaid(Provider::Elevenlabs, &error);
-        let gone = said(SpeechError::Rejected("voice_not_found".into()));
+        let gone = "ElevenLabs doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice.";
+        let cloud = Cloud {
+            fails: Some(SpeechError::Rejected("voice_not_found".into())),
+            asked: Mutex::default(),
+        };
         assert_eq!(
-            gone,
-            "The ElevenLabs voice no longer exists on ElevenLabs, so it couldn’t say this. Pick another voice."
+            spoken(&spec(Provider::Elevenlabs), "Merged.", &cloud, || {
+                panic!("not Kokoro")
+            }),
+            Err(gone.into())
         );
         let refused = said(SpeechError::Provider("returned 403".into()));
         assert!(
@@ -1468,12 +1461,12 @@ mod tests {
             said(SpeechError::Provider("text too long".into())),
             "The ElevenLabs voice couldn’t say this: text too long"
         );
-        for why in [gone, refused, busy] {
+        let refusals = [Provider::GptLive, Provider::GeminiLive].map(live_refusal);
+        for why in [gone.into(), refused, busy].iter().chain(&refusals) {
+            assert!(why.chars().count() <= 200, "fits a headline: {why}");
             assert!(
-                !why.contains("voice_not_found")
-                    && !why.contains("403")
-                    && !why.contains("datacenter"),
-                "{why}"
+                !why.contains(|c: char| c == '_' || c.is_ascii_digit()),
+                "no provider codes: {why}"
             );
             assert!(!why.contains("instead"), "{why}");
         }

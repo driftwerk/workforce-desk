@@ -142,7 +142,7 @@ describe("Spoken updates in an agent's Settings", () => {
     await play();
     expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
     for (const why of [
-      "The Fish Audio voice no longer exists on Fish Audio, so it couldn’t say this. Pick another voice.",
+      "Fish Audio doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice.",
       "ElevenLabs won’t let Desk use this voice: it’s private to another account, or ElevenLabs no longer accepts Desk’s key.",
       "Gemini Live voices speak only in a conversation with Gemini Live, so Desk can’t read this out in one. Pick another voice.",
     ]) {

@@ -9,7 +9,8 @@ import { MenuPicker } from "../ui/MenuPicker";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEVELS, levelOf, saidAt, SPEECH_FEATURE, SPOKEN, TOLD, type Spoken } from "../voice/updates";
-import { speaks, voiceFor } from "../voice/route";
+import { speaks } from "../settings/voiceCatalog";
+import { voiceFor } from "../voice/route";
 import { setSpoken, testUpdate, type Heard } from "../voice/useVoice";
 import { useVoices, VoiceDialog } from "./VoiceDialog";
 

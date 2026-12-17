@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyConversation, type ConversationState, type Turn } from "../chat/conversation";
 import { agentKey, type Agent, type ChatMessage } from "../chat/types";
-import { asked, failureIn, forModel, hearingIn, missingAgent, newAnswers, resolveAgent, speaks, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
+import { asked, failureIn, forModel, hearingIn, missingAgent, newAnswers, resolveAgent, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 
 const roster: Agent[] = [
   { hubId: "acme", id: "atlas", name: "Atlas", model: null, provider: null, isDefault: false },
@@ -139,11 +139,6 @@ describe("voice routing", () => {
     expect(voiceFor(roster[0]!, { "acme/atlas": heart }, fish)).toEqual(heart);
     expect(voiceFor(roster[2]!, { "acme/atlas": heart }, fish)).toEqual(fish);
     expect(voiceFor(roster[0]!, { "acme/atlas": cedar }, fish)).toEqual(fish);
-  });
-
-  it("says words in Kokoro's and the cloud voices, never a live engine's", () => {
-    expect(["kokoro", "fish_audio", "elevenlabs", "openai"].every(speaks)).toBe(true);
-    expect(["gpt-live", "gemini-live", "unknown"].some(speaks)).toBe(false);
   });
 
   it("reads answers at the agent's own speed, whichever voice reads them", () => {

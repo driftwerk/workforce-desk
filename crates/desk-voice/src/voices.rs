@@ -329,6 +329,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn each_provider_is_named_as_the_apps_catalog_names_it() {
+        let catalog = include_str!("../../../src/settings/voiceCatalog.ts").replace("\r\n", "\n");
+        for provider in [
+            Provider::Kokoro,
+            Provider::FishAudio,
+            Provider::Elevenlabs,
+            Provider::Openai,
+            Provider::GptLive,
+            Provider::GeminiLive,
+        ] {
+            let id = serde_json::to_value(provider).unwrap();
+            let entry = format!("id: {id},\n    name: \"{}\",", provider.name());
+            assert!(catalog.contains(&entry), "{entry}");
+        }
+    }
+
+    #[test]
     fn hearing_reads_as_the_app_writes_it() {
         let read = |v| serde_json::from_value::<Hearing>(v).unwrap();
         assert_eq!(read(json!("english")), Hearing::English);

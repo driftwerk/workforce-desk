@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { providerById } from "./voiceCatalog";
+import { isLiveProvider, providerById, speaks, VOICE_PROVIDERS } from "./voiceCatalog";
 
 describe("Fish Audio in the voice catalogue", () => {
   const fish = providerById("fish_audio")!;
@@ -23,5 +23,13 @@ describe("Fish Audio in the voice catalogue", () => {
     expect(voices.every((v) => /^[0-9a-f]{32}$/.test(v.id))).toBe(true);
     // The voice that Fish Audio no longer serves (404 on 2026-11-11) is gone.
     expect(voices.some((v) => v.id === "8ef4a238714b45718ce04243307c57a7")).toBe(false);
+  });
+});
+
+describe("What each provider's voices can do", () => {
+  it("says words in Kokoro's and the cloud voices; a live engine's are only heard in its own sessions", () => {
+    expect(VOICE_PROVIDERS.filter((p) => speaks(p.id)).map((p) => p.id)).toEqual(["fish_audio", "elevenlabs", "openai", "kokoro"]);
+    expect(VOICE_PROVIDERS.filter((p) => isLiveProvider(p.id)).map((p) => p.id)).toEqual(["gpt-live", "gemini-live"]);
+    expect(speaks("unknown") || isLiveProvider("unknown")).toBe(false);
   });
 });
