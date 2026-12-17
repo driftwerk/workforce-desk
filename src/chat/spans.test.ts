@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Proposal } from "../theme/proposal";
 import { proposalsFrom } from "../theme/proposals";
 import { cardsAt, lonelySpan } from "./cards";
-import { disconnected, dropped, emptyConversation, reduce, resynced, toShow, type ConversationState } from "./conversation";
+import { disconnected, dropped, emptyConversation, ownOver, reduce, resynced, toShow, type ConversationState } from "./conversation";
 import { fromHub, type HubMessage } from "./history";
 import { keptOf, shownWith } from "./reconcile";
 import { FEATURES, type ChatMessage, type ServerMessage } from "./types";
@@ -112,7 +112,8 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
   });
 
   it("shows a turn's proposal once, on its own row, after one whose end was lost with the socket", () => {
-    for (const lost of [resynced, (s: ConversationState) => ({ ...disconnected(s), connected: true })]) {
+    const lapsed = (s: ConversationState) => ownOver(s, Date.now());
+    for (const lost of [resynced, (s: ConversationState) => ({ ...disconnected(s), connected: true }), lapsed]) {
       vi.useFakeTimers();
       let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Making one." }]);
       s = heard(s, 10, [{ type: "tool_start", content: "theme.propose: Moss" }]);
@@ -123,11 +124,46 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
       const stale = ranIt(s, "theme.propose: Moss")!;
       const fresh = ranIt(s, "theme.propose: Fern")!;
       expect(fresh).not.toBe(stale);
+      const [cut] = s.messages.find((m) => m.id === stale)!.tools;
+      expect(cut).toMatchObject({ done: true, endedAt: cut!.startedAt });
       expect(cardsOn(shownWith([asked, again], toShow(s.messages)), 300)).toEqual([fresh]);
       s = heard(s, 320, [{ type: "turn_end", id: "R2" }]);
       const page = [asked, again, { ...closing(321, ""), id: "R2" }];
       expect(cardsOn(shownWith(page, toShow(dropped(s, keptOf(page, s.messages)).messages)), 300)).toEqual(["R2"]);
     }
+  });
+
+  it("keeps a turn's call with its own words when it answers what you sent, however the hub hands your message over", () => {
+    const words: ServerMessage[] = [{ type: "stream_delta", content: "Sure, making one." }, { type: "stream_end" }];
+    const handed: ServerMessage[] = [{ type: "turn_end", turn_ref: "t1" }];
+    for (const order of ["first", "after its first words", "after its call", "never"] as const) {
+      vi.useFakeTimers();
+      vi.setSystemTime(T0 + 1000);
+      const sending = { since: T0 + 1000, at: T0 + 1000, phase: "sending" as const, step: "Sending" };
+      const yours = { ...row({ id: "m-you", from: "user", text: "make me a desk theme", at: iso(1) }), clientId: "c1" };
+      const turn = { ref: "t1", replyId: null, text: "", working: sending, tools: [], attachments: [], state: "live", acked: false, heardAt: T0 + 1000, since: T0 + 1000, clientId: "c1" };
+      let s: ConversationState = { ...boss(), messages: [yours], working: sending, turns: { t1: turn as ConversationState["turns"][string] } };
+      if (order === "first") s = heard(s, 2, handed);
+      if (order === "never") s = heard(s, 2, [{ type: "turn_alive" }]);
+      s = heard(s, 3, [{ type: "stream_start" }]);
+      if (order === "after its first words") s = heard(s, 3, handed);
+      s = heard(s, 4, words);
+      s = heard(s, 5, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }, { type: "tool_end" }]);
+      if (order === "after its call") s = heard(s, 6, handed);
+      s = heard(s, 8, [{ type: "turn_end", id: "R" }]);
+      const page = [{ ...row({ id: "Y", from: "user", text: "make me a desk theme", at: iso(1), seq: 1 }), clientId: "c1" }, closing(9, "Sure, making one.")];
+      const kept = shownWith(page, toShow(dropped(s, keptOf(page, s.messages)).messages));
+      expect([order, kept.map((m) => m.id), cardsOn(kept, 5)]).toEqual([order, ["Y", "R"], ["R"]]);
+    }
+  });
+
+  it("puts a stopped turn's next one's call on a note of its own", () => {
+    vi.useFakeTimers();
+    let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Working." }, ...proposing]);
+    vi.setSystemTime(T0 + 20_000);
+    s = ownOver(s, Date.now());
+    s = heard(s, 60, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Fern" }, { type: "tool_end" }]);
+    expect(ranIt(s, "theme.propose: Fern")).not.toBe(ranIt(s, "theme.propose: Moss"));
   });
 
   it("puts a boss's next own turn's call on a note of its own, never on the row its last turn ended on", () => {

@@ -267,8 +267,9 @@ const withFiles = (have: Attachment[] | undefined, files: Attachment[]): Attachm
   ...files.filter((f) => !have?.some((h) => h.artifact_id === f.artifact_id)),
 ];
 
-const closeStreaming = (msgs: ChatMessage[]): ChatMessage[] =>
-  msgs.map((m) => (m.status === "streaming" ? { ...m, status: "complete" } : m));
+const closed = (m: ChatMessage): ChatMessage => (m.status === "streaming" ? { ...m, status: "complete" } : m);
+
+const closeStreaming = (msgs: ChatMessage[]): ChatMessage[] => msgs.map(closed);
 
 /** `m` with no call of it still running, each ended at `end` of it: its
  *  turn is over, the end frame lost to a stop or a fault. */
@@ -301,15 +302,27 @@ const ownLost = (s: ConversationState, now: number): ConversationState =>
     ? { ...s, messages: s.messages.map((m) => callsOver(m, (t) => t.startedAt ?? now)), ownEnded: { at: now, last: s.messages.at(-1)?.id } }
     : s;
 
-/** `msgs` once a turn ends with `msg` at `now`: none still being said,
- *  and no call still running of the turn that ended (one naming no turn
- *  ends the agent's own; one naming a send of yours that was refused, or
- *  handed to a boss whose own turn runs on, ends no call). */
+/** `s` once the turn nothing you sent started is over at `now` with no end
+ *  heard: it went quiet between its answers, or you stopped it. */
+export const ownOver = (s: ConversationState, now: number): ConversationState => ({
+  ...ownLost(s, now),
+  unprompted: false,
+  heardAt: undefined,
+  working: null,
+  beats: undefined,
+  ownSince: undefined,
+});
+
+/** `msgs` once a turn ends with `msg` at `now`: none of the turn that
+ *  ended still being said, nor a call of it still running. One naming no
+ *  turn ends the agent's own. One naming a send of yours that was refused,
+ *  or handed to a boss whose own turn runs on, ends nothing of a boss's
+ *  own; elsewhere it ends whatever is still being said, as it always has. */
 const endedBy = (s: ConversationState, msg: ServerMessage, now: number): ChatMessage[] => {
   if (!msg.turn_ref) return turnOver(s.messages, now);
   const asked = s.turns[msg.turn_ref]?.clientId;
   const theirs = (m: ChatMessage) => m.turnRef === msg.turn_ref || (!!asked && m.replyTo === asked);
-  return closeStreaming(s.messages).map((m) => (theirs(m) ? callsOver(m, () => now) : m));
+  return s.messages.map((m) => (theirs(m) ? callsOver(closed(m), () => now) : s.endsOwn ? m : closed(m)));
 };
 
 /** Where a call that starts in `s` goes: in a boss's DM, the live working
@@ -318,9 +331,9 @@ const endedBy = (s: ConversationState, msg: ServerMessage, now: number): ChatMes
  *  answer said last. -1: a new note. */
 const callsOn = (s: ConversationState): number => {
   if (!s.endsOwn) return s.messages.at(-1)?.role === "assistant" ? s.messages.length - 1 : -1;
-  const from = Math.max(s.ownEnded?.at ?? -Infinity, s.ownSince ?? -Infinity);
+  const end = s.ownEnded;
   return s.messages.findLastIndex(
-    (m) => m.role === "assistant" && !!m.note && m.id.startsWith(LOCAL_ID) && m.id !== s.ownEnded?.last && Date.parse(m.at) >= from,
+    (m) => m.role === "assistant" && !!m.note && m.id.startsWith(LOCAL_ID) && m.id !== end?.last && Date.parse(m.at) >= (end?.at ?? -Infinity),
   );
 };
 
@@ -384,7 +397,7 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   const beats = ended ? undefined : next.beats;
   const closedWith = s.endsOwn && ended ? (msg.type === "turn_end" ? msg.id : undefined) : next.closedWith;
   const messages =
-    s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, s.ownSince, now) : next.messages;
+    s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, s.ownSince === undefined ? undefined : Math.max(s.ownSince, s.ownEnded?.at ?? -Infinity), now) : next.messages;
   const ownEnded = s.endsOwn && ended ? { at: now, last: messages.at(-1)?.id } : next.ownEnded;
   const same =
     next.unprompted === unprompted &&
@@ -636,7 +649,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     case "connected":
       return { ...s, sessionId, features: new Set(msg.features ?? []) };
     case "resync":
-      return resynced(s);
+      return resynced(s, now);
     case "injected":
       return { ...s, absorbed: s.absorbed + 1 };
     case "typing":
@@ -842,8 +855,8 @@ export const disconnected = (s: ConversationState, now = Date.now()): Conversati
 /** The conversation once the hub says its socket missed frames and kept it:
  *  as after a reconnect, its turns wait to hear whether they still run, and
  *  what was said meanwhile is read again from the hub's copy. */
-export const resynced = (s: ConversationState): ConversationState => ({
-  ...disconnected(s),
+export const resynced = (s: ConversationState, now = Date.now()): ConversationState => ({
+  ...disconnected(s, now),
   connected: s.connected,
   resyncs: (s.resyncs ?? 0) + 1,
 });
@@ -1176,7 +1189,7 @@ export class Conversation {
    *  between its answers and the hub never said it ended. */
   lapseOwn() {
     if (!this.state.unprompted || (this.state.working && !this.state.beats)) return;
-    this.set({ ...ownLost(this.state, Date.now()), unprompted: false, heardAt: undefined, working: null, beats: undefined, ownSince: undefined });
+    this.set(ownOver(this.state, Date.now()));
   }
 
   /** Answers a permission prompt. */
@@ -1190,15 +1203,8 @@ export class Conversation {
   cancel() {
     if (this.ws?.readyState === OPEN && this.state.sessionId)
       this.ws.send(JSON.stringify({ type: "cancel", session_id: this.state.sessionId }));
-    this.set({
-      ...this.state,
-      typing: false,
-      streaming: false,
-      working: null,
-      unprompted: false,
-      heardAt: undefined,
-      messages: turnOver(this.state.messages, Date.now()),
-    });
+    const now = Date.now();
+    this.set({ ...ownOver({ ...this.state, messages: turnOver(this.state.messages, now) }, now), typing: false, streaming: false });
   }
 
   /** Forgets live messages the hub's kept copy now shows. */
