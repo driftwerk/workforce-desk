@@ -302,10 +302,12 @@ const ownLost = (s: ConversationState, now: number): ConversationState =>
     ? { ...s, messages: s.messages.map((m) => callsOver(m, (t) => t.startedAt ?? now)), ownEnded: { at: now, last: s.messages.at(-1)?.id } }
     : s;
 
-/** `s` once the turn nothing you sent started is over at `now` with no end
- *  heard: it went quiet between its answers, or you stopped it. */
+/** `s` once its turn is over at `now` with no end heard: one nothing you
+ *  sent started went quiet between its answers, or you stopped a turn. A
+ *  boss's note that has said nothing is said, so its cards are not held
+ *  back as the turn's working row; one with words may yet go on. */
 export const ownOver = (s: ConversationState, now: number): ConversationState => ({
-  ...ownLost({ ...s, messages: closeStreaming(s.messages) }, now),
+  ...ownLost(s.endsOwn ? { ...s, messages: s.messages.map((m) => (m.content.trim() ? m : closed(m))) } : s, now),
   unprompted: false,
   heardAt: undefined,
   working: null,

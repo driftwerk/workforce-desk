@@ -155,6 +155,16 @@ describe("conversation", () => {
     ]);
   });
 
+  it("leaves a boss's own note being said when another turn ends, never a row it can't place", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const unplaced = { id: "x", role: "assistant" as const, content: "Elsewhere", status: "streaming" as const, tools: [], at: new Date().toISOString() };
+    const s = run([{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Mine" }], boss);
+    expect(run([{ type: "turn_end", turn_ref: "t9" }], { ...s, messages: [...s.messages, unplaced] }).messages.map((m) => [m.content, m.status])).toEqual([
+      ["Mine", "streaming"],
+      ["Elsewhere", "complete"],
+    ]);
+  });
+
   it("never puts a boss's own call on an answer to something you sent", () => {
     const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
     const s = run(

@@ -157,13 +157,19 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     }
   });
 
+  it("says a lapsed turn's note that said nothing, so its card is never held back as the working row, and lets one with words go on", () => {
+    vi.useFakeTimers();
+    const wordless = ownOver(heard(boss(), 1, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }]), Date.now());
+    expect(wordless.messages.map((m) => m.status)).toEqual(["complete"]);
+    const worded = ownOver(heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Half" }]), Date.now());
+    expect(worded.messages.map((m) => m.status)).toEqual(["streaming"]);
+  });
+
   it("puts a stopped turn's next one's call on a note of its own", () => {
     vi.useFakeTimers();
     let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Working." }, ...proposing]);
     vi.setSystemTime(T0 + 20_000);
     s = ownOver(s, Date.now());
-    // Over, it is said: never left waiting as the turn's working row, its card unseen.
-    expect(s.messages.find((m) => m.id === ranIt(s, "theme.propose: Moss"))!.status).toBe("complete");
     s = heard(s, 60, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Fern" }, { type: "tool_end" }]);
     expect(ranIt(s, "theme.propose: Fern")).not.toBe(ranIt(s, "theme.propose: Moss"));
   });
