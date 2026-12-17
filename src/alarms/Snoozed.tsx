@@ -31,11 +31,12 @@ const useToday = (): number => {
 interface KeptFocus {
   rows: RefObject<HTMLUListElement | null>;
   onFocus: (e: FocusEvent<HTMLUListElement>) => void;
+  onBlur: (e: FocusEvent<HTMLUListElement>) => void;
 }
 
 /** Keeps focus in rows of `list` as they go, answered or not: on the same
  *  button of the row that took the gone one's place, or the last row, or
- *  else `onEmptied`. */
+ *  else `onEmptied`. Focus that left the rows first is left alone. */
 const useKeptFocus = (list: readonly Snoozed[], onEmptied: () => void): KeptFocus => {
   const rows = useRef<HTMLUListElement>(null);
   const last = useRef<{ on: Element; row: number; button: number } | null>(null);
@@ -45,6 +46,12 @@ const useKeptFocus = (list: readonly Snoozed[], onEmptied: () => void): KeptFocu
     const on: Element = e.target;
     const row = on.closest("li");
     if (row) last.current = { on, row: [...e.currentTarget.children].indexOf(row), button: [...row.querySelectorAll("button")].findIndex((b) => b === on) };
+  };
+  const onBlur = (e: FocusEvent<HTMLUListElement>) => {
+    const on: Element = e.target;
+    queueMicrotask(() => {
+      if (on.isConnected && last.current?.on === on) last.current = null;
+    });
   };
   useLayoutEffect(() => {
     const was = last.current;
@@ -56,7 +63,7 @@ const useKeptFocus = (list: readonly Snoozed[], onEmptied: () => void): KeptFocu
     if (next) next.focus();
     else emptied.current();
   }, [list]);
-  return { rows, onFocus };
+  return { rows, onFocus, onBlur };
 };
 
 /** Each of `list` and when it is back, to ring now or dismiss; whose it is
@@ -64,7 +71,7 @@ const useKeptFocus = (list: readonly Snoozed[], onEmptied: () => void): KeptFocu
 function SnoozedRows({ list, withAgent = false, kept }: { list: readonly Snoozed[]; withAgent?: boolean; kept: KeptFocus }) {
   const now = useToday();
   return (
-    <ul ref={kept.rows} className="reminder-rows snoozed-rows" onFocus={kept.onFocus}>
+    <ul ref={kept.rows} className="reminder-rows snoozed-rows" onFocus={kept.onFocus} onBlur={kept.onBlur}>
       {list.map(({ alarm, due }) => {
         const title = titleOf(alarm);
         return (
@@ -107,7 +114,7 @@ export function SnoozedPill() {
         aria-expanded={!!from}
         title="See what is snoozed, to ring it now or dismiss it"
         onFocus={() => setHeld(true)}
-        onBlur={() => setHeld(false)}
+        onBlur={() => document.hasFocus() && setHeld(false)}
         onClick={(e) => {
           const el = e.currentTarget;
           setFrom((open) => (open ? null : el));

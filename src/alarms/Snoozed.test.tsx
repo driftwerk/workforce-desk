@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("what is listed", () => {
@@ -111,6 +112,7 @@ describe("the snoozed pill", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(pill());
     expect(pill()?.textContent).toBe("Snoozed");
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     act(() => pill()!.blur());
     expect(pill()).toBeNull();
   });
@@ -128,6 +130,16 @@ describe("the snoozed pill", () => {
     act(() => dismiss("b"));
     expect(document.activeElement).toBe(pill());
     expect(pop.getByText("Nothing is snoozed now.")).toBeTruthy();
+  });
+
+  it("stays, focused, while the window is away once nothing is snoozed", () => {
+    act(() => snoozed(alarm("a", "Stand up")));
+    render(<SnoozedPill />);
+    fireEvent.click(open().getByRole("button", { name: "Dismiss “Stand up”" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    act(() => pill()!.blur());
+    expect(pill()?.textContent).toBe("Snoozed");
   });
 
   it("leaves focus be when it went elsewhere before a row went", () => {
@@ -177,5 +189,18 @@ describe("an agent's snoozed reminders", () => {
     expect(screen.queryByText("Snoozed")).toBeNull();
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);
     expect(useAlarms.getState().snoozed.map((s) => s.alarm.id)).toEqual(["b"]);
+  });
+
+  it("leaves focus be when it left the rows before one went", async () => {
+    act(() => snoozed(alarm("a", "Stand up")));
+    const emptied = vi.fn();
+    render(<AgentSnoozed agentKey="dw/ada" onEmptied={emptied} />);
+    const ring = screen.getByRole("button", { name: "Ring “Stand up” now" });
+    act(() => ring.focus());
+    await act(async () => ring.blur());
+    act(() => vi.advanceTimersByTime(5 * MIN));
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);
+    expect(document.activeElement).toBe(document.body);
+    expect(emptied).not.toHaveBeenCalled();
   });
 });

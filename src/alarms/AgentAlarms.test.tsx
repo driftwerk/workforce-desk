@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent } from "../chat/types";
 import { invoke, loadSettings, saveSettings, type Settings } from "../platform";
@@ -117,7 +117,7 @@ describe("an agent's Reminders settings", () => {
     snooze("dw/ada/m1");
     render(<AgentAlarms agent={ada} />);
     const dismissIt = screen.getByRole("button", { name: "Dismiss “Stretch”" });
-    dismissIt.focus();
+    act(() => dismissIt.focus());
     fireEvent.click(dismissIt);
     expect(useAlarms.getState().snoozed).toEqual([]);
     expect(screen.queryByText("Snoozed")).toBeNull();
