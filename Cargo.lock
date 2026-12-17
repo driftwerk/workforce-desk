@@ -1044,6 +1044,7 @@ dependencies = [
  "eyre",
  "fontdb",
  "futures-util",
+ "gtk",
  "hyper-util",
  "libc",
  "notify",

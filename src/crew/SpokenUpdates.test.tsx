@@ -135,16 +135,16 @@ describe("Spoken updates in an agent's Settings", () => {
     useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     const play = () => act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
-    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Turn on Talk to agents by name in Settings → Voice to hear it."));
+    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Voice didn’t say it. Try again, or check Settings → Voice."));
     await play();
-    expect(screen.getByText("Turn on Talk to agents by name in Settings → Voice to hear it.")).toBeTruthy();
+    expect(screen.getByText("Voice didn’t say it. Try again, or check Settings → Voice.")).toBeTruthy();
     vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Allan couldn’t write it to be heard.", { cause: new HubError(401, "unauthorized") }));
     await play();
     expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
     for (const why of [
       "Fish Audio doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice.",
       "ElevenLabs won’t let Desk use this voice: it’s private to another account, or ElevenLabs no longer accepts Desk’s key.",
-      "Gemini Live voices speak only in a conversation with Gemini Live, so Desk can’t read this out in one. Pick another voice.",
+      "Gemini Live voices are heard only while you talk with an agent on Gemini Live, so Desk can’t say this in one.",
     ]) {
       vi.mocked(testUpdate).mockRejectedValueOnce(why);
       await play();
@@ -152,10 +152,11 @@ describe("Spoken updates in an agent's Settings", () => {
     }
   });
 
-  it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {
+  it("needs no Talk to agents by name to hear them, and is left out where the hub can't write them to be heard", () => {
     useSettings.setState({ voice: false, spokenUpdates: { "dw/allan": SPOKEN } });
     const { unmount } = render(<SpokenUpdates agent={allan} hub={hub} />);
-    expect(screen.getByText(/Turn on Talk to agents by name in Settings → Voice to hear them\./)).toBeTruthy();
+    expect(screen.getByText("On. Said in Allan’s voice through your speakers or headset.")).toBeTruthy();
+    expect(screen.queryByText(/Talk to agents/)).toBeNull();
     unmount();
     useChat.setState({ hubFeatures: {} });
     render(<SpokenUpdates agent={allan} hub={hub} />);

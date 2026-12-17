@@ -1,25 +1,26 @@
 // An agent on a paired hub's way to boss one of the person's groups, from
 // the agent's own settings: pick the group, and that group's Boss sheet
-// opens with the agent picked (the sheet's own flow from there).
+// opens with the agent picked (the sheet's own flow from there); and to
+// stop bossing each group it runs, as that sheet's Stop does.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { agentKey, type Agent, type HubAccount } from "../chat/types";
 import { useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
+import { useOverview } from "../overview/store";
 import { BossSheet } from "../groups/BossSheet";
-import { talkKey } from "../groups/remoteBoss";
+import { bossNameOf, bossOfGroup, grantGroupsOf } from "../groups/bosses";
+import { stopBoss } from "../groups/bossStop";
+import { doneSaid, talkKey } from "../groups/remoteBoss";
 import { below } from "../groups/rows";
 import { newGroup, useLayout } from "../groups/store";
 import { Menu, type MenuEntry } from "../ui/Menu";
+import { plainError } from "../ui/plainError";
 import { useGrantBosses } from "./grantBoss";
 import { UpdatesSettings } from "./Updates";
 
 const newId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `g-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-
-/** The groups `party` (`<hub>/<agent>`) is the boss of, as last read. */
-export const groupsRunBy = (byGroup: Readonly<Record<string, { id: string } | null>>, groups: readonly { id: string; name: string }[], party: string) =>
-  groups.filter((g) => byGroup[g.id]?.id === party);
 
 /** The key of group `group`'s conversation with `party`, its boss: asked of
  *  its hub (asking opens it there) until found, then kept while Desk runs;
@@ -64,9 +65,15 @@ export function BossOfAGroup({ agent, hub }: { agent: Agent; hub: HubAccount }) 
   const head = useId();
   const { groups } = useLayout();
   const byGroup = useGrantBosses((s) => s.byGroup);
+  const named = useGrantBosses((s) => s.named);
+  const roster = useChat((s) => s.roster);
+  const local = useChat((s) => s.hubs.find((h) => h.local)?.id);
+  const manager = useOverview((s) => s.manager);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [sheet, setSheet] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   // Which groups they run already, read as the settings open.
   const ids = groups.map((g) => g.id).join(",");
@@ -74,15 +81,35 @@ export function BossOfAGroup({ agent, hub }: { agent: Agent; hub: HubAccount }) 
     for (const g of groups) useGrantBosses.getState().ensure(g.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);
-  const party = `${agent.hubId}/${agent.id}`;
-  const runs = groupsRunBy(byGroup, groups, party);
+  const party = agentKey(agent);
+  const runs = groups.filter((g) => byGroup[g.id]?.id === party);
+  // Paused or being stopped too, as the sidebar tags them.
+  const grantNamed = grantGroupsOf(agent, named);
+  const stoppable = groups.filter((g) => grantNamed.includes(g.id));
   /** A group of its own for them to run, when the person has none (or
    *  wants one): named for them, renamed in the sidebar. */
   const fresh = async () => {
     setProblem(null);
+    setNotice(null);
     const id = newId();
     if (await newGroup(id, `${agent.name}’s group`)) setSheet(id);
     else setProblem("Desk couldn’t make the group. Try again in a moment.");
+  };
+  const stop = async (group: { id: string; name: string }) => {
+    setBusy(true);
+    setProblem(null);
+    setNotice(null);
+    try {
+      const { done } = await stopBoss(group.id);
+      if (done.cancelled) return;
+      const failed = doneSaid(done);
+      setProblem(failed);
+      if (!failed) setNotice(`${agent.name} no longer bosses ${group.name}: ${bossNameOf(roster, local, manager, bossOfGroup(manager, group.id)?.agentId)} runs it.`);
+    } catch (e) {
+      setProblem(plainError(e));
+    } finally {
+      setBusy(false);
+    }
   };
   const entries: MenuEntry[] = [
     ...groups.map((g): MenuEntry => ({ kind: "item", label: g.name, hint: runs.some((r) => r.id === g.id) ? "runs it" : undefined, onSelect: () => setSheet(g.id) })),
@@ -104,14 +131,30 @@ export function BossOfAGroup({ agent, hub }: { agent: Agent; hub: HubAccount }) 
           className="btn btn-sm"
           aria-haspopup="menu"
           aria-expanded={!!menu}
+          disabled={busy}
           onClick={(e) => setMenu(below(e.currentTarget))}
         >
           Make {agent.name} a group’s boss…
         </button>
+        {stoppable.map((g) => (
+          <button key={g.id} type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => void stop(g)}>
+            Stop bossing {g.name}
+          </button>
+        ))}
       </div>
+      {stoppable.length > 0 && (
+        <p className="small muted">
+          Stop ends {agent.name}’s links and grants on every engine.
+        </p>
+      )}
       {problem && (
         <p className="small state-blocked" role="alert">
           {problem}
+        </p>
+      )}
+      {notice && !problem && (
+        <p className="small state-done" role="status">
+          {notice}
         </p>
       )}
       {menu && (

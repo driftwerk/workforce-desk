@@ -4,6 +4,7 @@ import { explain, type Problem } from "../ui/problem";
 import { ProblemNote } from "../ui/ProblemNote";
 import { AddVoiceById } from "./AddVoiceById";
 import { Calls } from "./Calls";
+import { tryVoice } from "../voice/api";
 import { addCustomVoice, removeCustomVoice, useSettings } from "./store";
 import {
   describeVoice,
@@ -11,7 +12,6 @@ import {
   keyName,
   providerById,
   sampleLine,
-  tryVoice,
   voicesOf,
   VOICE_PROVIDERS,
   type VoiceChoice,

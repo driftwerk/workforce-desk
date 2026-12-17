@@ -124,6 +124,7 @@ pub const COMMANDS: &[&str] = &[
     "face_window_close",
     "alarm_screens",
     "alarm_windows_show",
+    "alarm_cards",
     "grid_windows_open",
     "main_window_focus",
     "grid_window_mode",

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { useSettings } from "../settings/store";
 import { useShortcuts } from "../shortcuts/manager";
 import { useChat } from "../chat/store";
@@ -40,6 +41,14 @@ describe("VoicePill", () => {
     const mic = screen.getByLabelText("Turn voice on");
     fireEvent.click(mic);
     expect(useSettings.getState().voice).toBe(true);
+  });
+
+  it("offers to stop an update the speakers alone are playing, with voice off", () => {
+    act(() => useVoiceStore.setState({ status: { state: "off" }, aside: "hub-1/allan", thinking: false, heardBy: null, transcript: "" }));
+    render(<VoicePill />);
+    fireEvent.click(screen.getByLabelText("Stop speaking"));
+    expect(useVoiceStore.getState().aside).toBeNull();
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("voice_stop_speaking", undefined);
   });
 
   it("shows an error in place of the hint", () => {

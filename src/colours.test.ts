@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { shadows } from "./testing/shadows";
 import { BUILTIN } from "./theme/builtin";
 import { cssVariables, derive } from "./theme/tokens";
 import { dimVariables } from "./theme/xterm";
@@ -96,6 +97,9 @@ const code = (source: string, css: boolean): string => {
 
 const colourIn = (line: string): boolean => COLOURS.some((r) => r.test(line));
 
+/** The variables a theme sets. */
+const THEME = new Set(BUILTIN.flatMap((t) => Object.keys({ ...cssVariables(derive(t)), ...dimVariables(derive(t)) })));
+
 describe("colours", () => {
   it("come from the theme's tokens, outside the theme's colour files", () => {
     const found: string[] = [];
@@ -144,15 +148,23 @@ describe("colours", () => {
       expect(colourIn(code(fine, false)), fine).toBe(false);
   });
 
+  it("cast as a shadow come with the shadow's offsets: a theme's colour alone is no shadow, and draws nothing", () => {
+    const bare = Object.entries(SOURCES)
+      .filter(([file]) => file.endsWith(".css"))
+      .flatMap(([file, css]) =>
+        shadows(css).flatMap(({ selector, layers }) => layers.filter((l) => THEME.has(/^var\((--[a-z0-9-]+)\)$/.exec(l)?.[1] ?? "")).map((l) => `${file}: ${selector}: ${l}`)),
+      );
+    expect(bare).toEqual([]);
+  });
+
   it("named by a variable are a variable something sets", () => {
     // The theme's, the ones Desk's styles and components set themselves, and
     // the rich renderers' own (--rich-*).
-    const theme = new Set(BUILTIN.flatMap((t) => Object.keys({ ...cssVariables(derive(t)), ...dimVariables(derive(t)) })));
     const sources = Object.entries(SOURCES);
     const set = new Set(sources.map(([, s]) => s).flatMap((s) => [...s.matchAll(/["'\s{;(](--[a-z0-9-]+)["']?\s*[:,]/g)].map((m) => m[1]!)));
     const unknown = new Set<string>();
     for (const [file, s] of sources)
-      for (const m of s.matchAll(/var\((--[a-z0-9-]+)\s*(,?)/g)) if (!m[2] && !theme.has(m[1]!) && !set.has(m[1]!) && !m[1]!.startsWith("--rich-")) unknown.add(`${file}: ${m[1]}`);
+      for (const m of s.matchAll(/var\((--[a-z0-9-]+)\s*(,?)/g)) if (!m[2] && !THEME.has(m[1]!) && !set.has(m[1]!) && !m[1]!.startsWith("--rich-")) unknown.add(`${file}: ${m[1]}`);
     expect([...unknown]).toEqual([]);
   });
 });

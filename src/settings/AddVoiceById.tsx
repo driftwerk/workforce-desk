@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { CustomVoice } from "../platform";
-import { lookupProblem, lookupVoice, sampleLine, tryVoice, type VoiceLookup, type VoiceProvider } from "./voiceCatalog";
+import { tryVoice } from "../voice/api";
+import { lookupProblem, lookupVoice, sampleLine, type VoiceLookup, type VoiceProvider } from "./voiceCatalog";
 
 /** How each provider writes a voice's ID. */
 const ID_SHAPE: Record<string, RegExp> = {

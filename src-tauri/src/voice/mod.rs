@@ -13,6 +13,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 mod face;
 pub mod only;
@@ -29,7 +30,7 @@ use desk_voice::face::Face;
 use desk_voice::hub::{CloudFailure, CloudSpeech, Grant, Hub, Sessions, SpeechError};
 use desk_voice::learner::{KeySource, OpenAiEars};
 use desk_voice::lookup::{self, Endpoints, Lookup};
-use desk_voice::models::{ASR_MULTI, Progress, TTS, default_dir};
+use desk_voice::models::{ASR_MULTI, Model, Progress, TTS, default_dir};
 use desk_voice::realtime::gemini_live::GeminiLive;
 use desk_voice::realtime::gpt_live::GptLive;
 use desk_voice::speech::{Listener, Speaker};
@@ -92,11 +93,12 @@ pub struct Voice {
     state: Arc<Mutex<VoiceState>>,
     hub: Arc<LocalHub>,
     kokoro: Arc<Mutex<Option<Arc<Speaker>>>>,
-    /// The speaker-only output samples play through while voice is off.
-    trial: Mutex<Option<SharedAudioOut>>,
-    /// The speaker-only output alarms ring through while voice is off,
-    /// stopped apart from a sample's.
-    alarm: Mutex<Option<SharedAudioOut>>,
+    /// The speakers samples and spoken updates play through while no engine
+    /// runs.
+    trial: Speakers,
+    /// The speakers alarms ring through while no engine runs, stopped apart
+    /// from a sample's.
+    alarm: Speakers,
     /// The words an alarm said last, as spoken, so a ring repeated says
     /// them again without making them again.
     alarm_said: Mutex<Option<(VoiceSpec, String, Audio)>>,
@@ -168,8 +170,8 @@ impl Voice {
                 hub: Mutex::new(None),
             }),
             kokoro: Arc::new(Mutex::new(None)),
-            trial: Mutex::new(None),
-            alarm: Mutex::new(None),
+            trial: Speakers::default(),
+            alarm: Speakers::default(),
             alarm_said: Mutex::new(None),
             alarm_rings: Mutex::new(AlarmRings::default()),
             off: AtomicBool::new(true),
@@ -257,23 +259,22 @@ impl Voice {
     }
 
     /// Plays `audio`, even with voice off: through the running engine, else
-    /// through `out`, a speaker-only output made when first needed.
-    fn play(&self, out: &Mutex<Option<SharedAudioOut>>, audio: Audio) -> CommandResult<()> {
+    /// through `speakers` alone. How long until the speakers have played it:
+    /// none through the engine, which says when it's speaking.
+    fn play(&self, speakers: &Speakers, audio: Audio) -> CommandResult<Duration> {
         if let Some(running) = lock(&self.engine).as_ref() {
             running.engine().play(audio);
-            return Ok(());
+            return Ok(Duration::ZERO);
         }
-        let out = {
-            let mut held = lock(out);
-            match held.as_ref() {
-                Some(out) => out.clone(),
-                None => held
-                    .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
-                    .clone(),
-            }
-        };
-        out.play(&audio.samples, audio.rate, Box::new(|| {}));
-        Ok(())
+        let left = speakers.play(&audio).map_err(|e| format!("{e:#}"))?;
+        // An engine stored while they opened has the audio now: what they
+        // play would go past its echo canceller.
+        if lock(&self.engine).is_some() {
+            let out = speakers.take();
+            tauri::async_runtime::spawn_blocking(move || drop(out));
+            return Ok(Duration::ZERO);
+        }
+        Ok(left)
     }
 
     fn shared(&self) -> Shared {
@@ -283,6 +284,76 @@ impl Voice {
             face: self.face.clone(),
         }
     }
+}
+
+/// A speaker-only output, opened when first needed and closed a while after
+/// what was queued on it has played, so voice off keeps no audio device open.
+#[derive(Clone, Default)]
+struct Speakers(Arc<Mutex<Option<Open>>>);
+
+struct Open {
+    out: SharedAudioOut,
+    /// When what's queued on it has played.
+    until: Instant,
+}
+
+/// How long the speakers stay open once what was queued on them has played.
+const SPEAKERS_LINGER: Duration = Duration::from_secs(5);
+
+impl Speakers {
+    /// Queues `audio` after what's playing: how long until it has played.
+    fn play(&self, audio: &Audio) -> eyre::Result<Duration> {
+        let now = Instant::now();
+        let until = {
+            let mut open = lock(&self.0);
+            let (out, before) = match open.take() {
+                Some(Open { out, until }) => (out, Some(until)),
+                None => (desk_voice::audio::output()?, None),
+            };
+            out.play(&audio.samples, audio.rate, Box::new(|| {}));
+            let until = played_by(before, now, Duration::from_millis(tones::millis(audio)));
+            *open = Some(Open { out, until });
+            until
+        };
+        self.close_after(until);
+        Ok(until - now)
+    }
+
+    /// Stops what's playing: they're quiet now, and close a while after.
+    fn stop(&self) {
+        let quiet = lock(&self.0).as_mut().map(|open| {
+            open.out.stop();
+            open.until = Instant::now();
+            open.until
+        });
+        if let Some(until) = quiet {
+            self.close_after(until);
+        }
+    }
+
+    /// Closes the speakers a while after `until`, unless more was queued or
+    /// stopped since.
+    fn close_after(&self, until: Instant) {
+        let speakers = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep_until((until + SPEAKERS_LINGER).into()).await;
+            let quiet = lock(&speakers.0).take_if(|open| open.until == until);
+            if let Some(quiet) = quiet {
+                let _ = tauri::async_runtime::spawn_blocking(move || drop(quiet)).await;
+            }
+        });
+    }
+
+    /// Closes the speakers, for an engine that takes the audio over.
+    fn take(&self) -> Option<SharedAudioOut> {
+        lock(&self.0).take().map(|open| open.out)
+    }
+}
+
+/// When audio `length` long, queued at `now` behind what plays until
+/// `before`, has played.
+fn played_by(before: Option<Instant>, now: Instant, length: Duration) -> Instant {
+    before.map_or(now, |b| b.max(now)) + length
 }
 
 /// What has the microphone, from who claims it: a conversation's claim beats
@@ -311,6 +382,18 @@ struct Events {
     app: AppHandle,
     state: Arc<Mutex<VoiceState>>,
     face: Arc<Face>,
+}
+
+impl Events {
+    /// Puts back `before` once `model` is fetched, unless what voice is doing
+    /// was said since by something else (an engine that started meanwhile).
+    fn fetched(&self, model: &Model, before: &VoiceState) {
+        let mut now = lock(&self.state);
+        if matches!(&*now, VoiceState::Downloading { model: m, .. } if m == model.id) {
+            *now = before.clone();
+            let _ = self.app.emit("voice-state", before);
+        }
+    }
 }
 
 impl VoiceEvents for Events {
@@ -529,8 +612,8 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 "voice: engine stopping"
             );
         }
-        let trial = lock(&voice.trial).take();
-        let alarm = lock(&voice.alarm).take();
+        let trial = voice.trial.take();
+        let alarm = voice.alarm.take();
         tauri::async_runtime::spawn_blocking(move || drop((replaced, trial, alarm)))
             .await
             .map_err(|e| e.to_string())?;
@@ -578,6 +661,10 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 }
                 *lock(&voice.judging) = plan.as_ref().map(only::Plan::key);
                 *lock(&voice.engine) = Some(running);
+                // What the speakers alone began while it started goes, so
+                // nothing plays past the echo canceller into the microphone.
+                let outs = (voice.trial.take(), voice.alarm.take());
+                tauri::async_runtime::spawn_blocking(move || drop(outs));
             }
             Ok(None) => events.state(&VoiceState::Off),
             Err(e) => {
@@ -709,8 +796,9 @@ pub fn voice_push_to_talk(app: AppHandle, voice: State<'_, Voice>, pressed: bool
 /// Speaks `text` in `voice` (the agent's; Kokoro's default when absent),
 /// `meanwhile` while the reply to what was asked is still to come. A live
 /// engine plays it once Desk has made it, after what was asked before it,
-/// unless a stop came meanwhile. With no engine to say it, or no way to say
-/// it in `voice`, says why in plain words, rather than saying nothing.
+/// unless a stop came meanwhile. Whether it was given to the engine to say:
+/// not when a stop came first. With no engine to say it, or no way to say it
+/// in `voice`, says why in plain words, rather than saying nothing.
 #[tauri::command]
 pub async fn voice_speak(
     app: AppHandle,
@@ -718,11 +806,11 @@ pub async fn voice_speak(
     text: String,
     voice: Option<VoiceSpec>,
     meanwhile: Option<bool>,
-) -> CommandResult<()> {
+) -> CommandResult<bool> {
     let at = desk.said.now();
     let _turn = desk.words.lock().await;
     match lock(&desk.engine).as_ref() {
-        _ if !desk.said.still(at) => return Ok(()),
+        _ if !desk.said.still(at) => return Ok(false),
         None => return Err(NOT_RUNNING.into()),
         Some(Running::Cascade(cascade)) => {
             if meanwhile.unwrap_or_default() {
@@ -730,16 +818,14 @@ pub async fn voice_speak(
             } else {
                 cascade.speak(text, voice);
             }
-            return Ok(());
+            return Ok(true);
         }
         Some(Running::Live(..)) => {}
     }
     let spec = voice.unwrap_or(KOKORO);
     let (models, shared, events) = (desk.models.clone(), desk.shared(), desk.events(app));
     let made = tauri::async_runtime::spawn_blocking(move || {
-        spoken(&spec, &text, shared.hub.as_ref(), || {
-            sample(&spec, &text, &models, &shared, &events)
-        })
+        speech(&spec, &text, &models, &shared, &events)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -762,9 +848,22 @@ const KOKORO: VoiceSpec = VoiceSpec {
     speed: None,
 };
 
-/// `text` in `spec`, made here for a live engine to play, which says only
-/// its own model's words: by `cloud` for a cloud voice, by `kokoro` for
-/// Kokoro's; why it can't be, in plain words.
+/// `text` in `spec`, made here: Kokoro's on this computer, a cloud voice's
+/// by the hub; why it can't be, in plain words.
+fn speech(
+    spec: &VoiceSpec,
+    text: &str,
+    models: &Models,
+    shared: &Shared,
+    events: &Events,
+) -> Result<Audio, String> {
+    spoken(spec, text, shared.hub.as_ref(), || {
+        kokoro_speech(spec, text, models, shared, events)
+    })
+}
+
+/// `text` in `spec`: by `cloud` for a cloud voice, by `kokoro` for
+/// Kokoro's; a live engine's voice is heard only in its own sessions.
 fn spoken(
     spec: &VoiceSpec,
     text: &str,
@@ -778,21 +877,21 @@ fn spoken(
     }
 }
 
-/// What became of words `made` for a live engine, asked for at `at`:
-/// dropped quietly when a stop came since, else played (`play`, false with
-/// no engine to), or why not. The engine is held throughout, so a stop
-/// can't come between the two.
+/// Whether words `made` for a live engine, asked for at `at`, were played:
+/// not when a stop came since, else through `play` (false with no engine
+/// to), or why not. The engine is held throughout, so a stop can't come
+/// between the two.
 fn played(
     made: Result<Audio, String>,
     said: &Said,
     at: u64,
     play: impl FnOnce(Audio) -> bool,
-) -> CommandResult<()> {
+) -> CommandResult<bool> {
     if !said.still(at) {
-        return Ok(());
+        return Ok(false);
     }
     if play(made?) {
-        Ok(())
+        Ok(true)
     } else {
         Err(NOT_RUNNING.into())
     }
@@ -802,7 +901,7 @@ fn played(
 fn live_refusal(provider: Provider) -> String {
     let name = provider.name();
     format!(
-        "{name} voices speak only in a conversation with {name}, so Desk can’t read this out in one. Pick another voice."
+        "{name} voices are heard only while you talk with an agent on {name}, so Desk can’t say this in one."
     )
 }
 
@@ -871,56 +970,49 @@ pub async fn voice_face_model(
 #[tauri::command]
 pub fn voice_stop_speaking(voice: State<'_, Voice>) {
     voice.halt(|e| e.stop_speaking());
-    if let Some(out) = lock(&voice.trial).as_ref() {
-        out.stop();
-    }
+    voice.trial.stop();
 }
 
-/// `text` in `voice`, made here (Kokoro) or by the hub (cloud voices).
-fn sample(
+/// `text` in `spec`, Kokoro's voice, fetching Kokoro the first time.
+fn kokoro_speech(
     spec: &VoiceSpec,
     text: &str,
     models: &Models,
     shared: &Shared,
     events: &Events,
 ) -> Result<Audio, String> {
-    match spec.provider {
-        Provider::Kokoro => {
-            let before = lock(&events.state).clone();
-            let fetched = models.ensure(&[&TTS], &AtomicBool::new(false), &mut downloading(events));
-            events.state(&before);
-            fetched.map_err(|e| format!("couldn't fetch Kokoro: {e:#}"))?;
-            kokoro(&shared.kokoro, models)
-                .map_err(|e| format!("{e:#}"))?
-                .synthesize(text, spec.voice.as_deref(), spec.speed)
-                .ok_or_else(|| "Kokoro couldn't say that".to_string())
-        }
-        p if p.is_cloud_speech() => shared.hub.speak(spec, text).map_err(|e| e.to_string()),
-        _ => Err(
-            "GPT-Live and Gemini Live voices are heard in a live conversation: turn \
-                  voice on with that engine to hear one."
-                .into(),
-        ),
+    if !models.installed(&TTS) {
+        let before = lock(&events.state).clone();
+        let fetched = models.ensure(&[&TTS], &AtomicBool::new(false), &mut downloading(events));
+        events.fetched(&TTS, &before);
+        fetched.map_err(|e| format!("couldn't fetch Kokoro: {e:#}"))?;
     }
+    kokoro(&shared.kokoro, models)
+        .map_err(|e| format!("{e:#}"))?
+        .synthesize(text, spec.voice.as_deref(), spec.speed)
+        .ok_or_else(|| "Kokoro couldn't say that".to_string())
 }
 
 /// Plays `text` in `voice`, even with voice off; `voice_stop_speaking`
-/// stops it. The error is worded for the person (a missing key, say).
+/// stops it. How many milliseconds until the speakers alone have played it,
+/// none when the engine plays it. The error is worded for the person (a
+/// missing key, say).
 #[tauri::command]
 pub async fn voice_try(
     app: AppHandle,
     desk: State<'_, Voice>,
     voice: VoiceSpec,
     text: String,
-) -> CommandResult<()> {
+) -> CommandResult<u64> {
     let (models, shared) = (desk.models.clone(), desk.shared());
     let events = desk.events(app);
     let audio = tauri::async_runtime::spawn_blocking(move || {
-        sample(&voice, &text, &models, &shared, &events)
+        speech(&voice, &text, &models, &shared, &events)
     })
     .await
     .map_err(|e| e.to_string())??;
     desk.play(&desk.trial, audio)
+        .map(|left| u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The alarm rings a page numbers, rising: which plays, and up to which
@@ -1008,7 +1100,7 @@ async fn alarm_speech(
     let events = desk.events(app.clone());
     let (said_in, said) = (spec.clone(), text.clone());
     let audio = tauri::async_runtime::spawn_blocking(move || {
-        sample(&said_in, &said, &models, &shared, &events)
+        speech(&said_in, &said, &models, &shared, &events)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1021,10 +1113,8 @@ async fn alarm_speech(
 /// speech with it.
 #[tauri::command]
 pub fn voice_alarm_stop(desk: State<'_, Voice>, ring: u64) {
-    if lock(&desk.alarm_rings).stop(ring)
-        && let Some(out) = lock(&desk.alarm).as_ref()
-    {
-        out.stop();
+    if lock(&desk.alarm_rings).stop(ring) {
+        desk.alarm.stop();
     }
 }
 
@@ -1277,6 +1367,19 @@ mod tests {
     }
 
     #[test]
+    fn the_speakers_play_what_is_queued_one_after_another() {
+        let now = Instant::now();
+        let second = Duration::from_secs(1);
+        assert_eq!(played_by(None, now, second), now + second);
+        assert_eq!(played_by(Some(now + second), now, second), now + 2 * second);
+        assert_eq!(
+            played_by(Some(now), now + second, second),
+            now + 2 * second,
+            "what played before has finished"
+        );
+    }
+
+    #[test]
     fn a_conversation_holding_the_microphone_runs_the_cascade() {
         for engine in [
             EngineKind::Cascade,
@@ -1385,7 +1488,7 @@ mod tests {
         };
         assert_eq!(
             played(Ok(audio(16_000)), &said, said.now(), play(true)),
-            Ok(())
+            Ok(true)
         );
         assert_eq!(plays.get(), 1);
         assert_eq!(
@@ -1405,10 +1508,10 @@ mod tests {
         assert_eq!(plays.get(), 2);
         let at = said.now();
         said.stop();
-        assert_eq!(played(Ok(audio(16_000)), &said, at, play(true)), Ok(()));
+        assert_eq!(played(Ok(audio(16_000)), &said, at, play(true)), Ok(false));
         assert_eq!(
             played(Err("Desk has no key.".into()), &said, at, play(true)),
-            Ok(()),
+            Ok(false),
             "stopped: nothing to say, not even why"
         );
         assert_eq!(plays.get(), 2, "a stop while they were made: never played");
@@ -1420,14 +1523,12 @@ mod tests {
             (Provider::GptLive, "GPT-Live"),
             (Provider::GeminiLive, "Gemini Live"),
         ] {
-            let why = live_refusal(provider);
-            assert!(
-                why.starts_with(&format!(
-                    "{name} voices speak only in a conversation with {name}"
-                )),
-                "{why}"
+            assert_eq!(
+                live_refusal(provider),
+                format!(
+                    "{name} voices are heard only while you talk with an agent on {name}, so Desk can’t say this in one."
+                )
             );
-            assert!(why.ends_with("Pick another voice."), "{why}");
         }
     }
 
