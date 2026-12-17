@@ -7,7 +7,7 @@ import { openChromeExtensions, openUrl } from "../platform";
 import { useUi } from "../shell/ui";
 import { useLive } from "../ui/useLive";
 import { useChat } from "./store";
-import { toolNameOf } from "./toolLine";
+import { isSetupCall, setupsStarted } from "./cards";
 import type { ToolCall } from "./types";
 import "../styles/connections.css";
 
@@ -617,13 +617,6 @@ export function SetupCard({
 
 /** What Desk tells the agent once the person says they're signed in. */
 export const SIGNED_IN = "I’m signed in.";
-
-/** The tool that sets a connection up. */
-const SETUP_TOOL = "connections.setup";
-const isSetupCall = (t: { name?: string; tool?: string }): boolean => toolNameOf(t.name ?? t.tool ?? "") === SETUP_TOOL;
-
-/** How many setups a turn's tools started. */
-export const setupsStarted = (tools: readonly { name?: string; tool?: string }[] | undefined): number => (tools ?? []).filter(isSetupCall).length;
 
 /** When a message's setups started, at the latest: its first setup call,
  *  timed live; else when the message before it came (a kept message's own

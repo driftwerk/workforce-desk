@@ -1,5 +1,4 @@
 import { CopyOnSelect } from "../ui/CopiedHint";
-import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
 import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, foldsAway, noticeRow, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
@@ -31,7 +30,8 @@ import { useProviders } from "../providers/store";
 import { CloseButton, Dialog } from "../ui/Dialog";
 import { AgentMark } from "../ui/Mark";
 import { AgentChip, AgentTurn, askedBy, TurnOutcome } from "../chat/TurnCard";
-import { PendingSetups, setupsStarted } from "../chat/SetupCard";
+import { PendingSetups } from "../chat/SetupCard";
+import { leavesCards } from "../chat/cards";
 import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
@@ -825,12 +825,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   );
 }
 
-/** Whether `m` started setups or made theme proposals: the cards a turn's
- *  tools leave, shown on the message that made them. */
-const startsSetups = (m: ChatMessage): boolean =>
-  m.role === "assistant" &&
-  (setupsStarted(m.steps) > 0 || setupsStarted(m.tools) > 0 || proposalsMade(m.steps) > 0 || proposalsMade(m.tools) > 0);
-
 /** Where a message's setups lie among `shown`, for one that set
  *  connections up: from your message it answers (else your last before it:
  *  a delivery between them came mid-turn), or from an answer of the same
@@ -838,14 +832,14 @@ const startsSetups = (m: ChatMessage): boolean =>
  *  next of either. Others get none, so a message coming after them
  *  doesn't render them again. */
 export const turnOf = (shown: readonly ChatMessage[], m: ChatMessage, i: number): { turnSince?: string; turnUntil?: string } => {
-  if (!startsSetups(m)) return {};
+  if (!leavesCards(m)) return {};
   const said = m.replyTo ? shown.findIndex((x) => x.role === "user" && x.clientId === m.replyTo) : -1;
   const asked = said >= 0 && said < i ? said : shown.slice(0, i).findLastIndex((x) => x.role === "user");
-  const earlier = shown.slice(asked + 1, i).findLastIndex(startsSetups);
+  const earlier = shown.slice(asked + 1, i).findLastIndex(leavesCards);
   const from = earlier >= 0 ? shown[asked + 1 + earlier] : asked >= 0 ? shown[asked] : undefined;
   // Up to your next message, or the next answer that set some up: a
   // delivery between came mid-turn.
-  const until = shown.slice(i + 1).find((x) => x.role === "user" || startsSetups(x));
+  const until = shown.slice(i + 1).find((x) => x.role === "user" || leavesCards(x));
   return { turnSince: from?.at, turnUntil: until?.at };
 };
 

@@ -237,6 +237,26 @@ describe("reading a DM's history", () => {
     ]);
   });
 
+  it("keeps a boss's closing row that said nothing but left a card, never one that only read", async () => {
+    const ran = (tool: string) => [{ tool, ok: true, ms: 3 }];
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "agent", text: "", mark: { note: true, turn: "c:3", weight: "important", steps: ran("theme.propose") } },
+          { id: "h2", from: "agent", text: "", mark: { note: true, turn: "c:4", weight: "important", steps: ran("connections.setup") } },
+          { id: "h3", from: "agent", text: "", mark: { note: true, turn: "c:5", weight: "routine", steps: ran("crew.read") } },
+          { id: "h4", from: "user", text: "", mark: { steps: ran("theme.propose") } },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "scout");
+    expect(page!.messages.map((m) => [m.id, m.steps?.map((s) => s.tool)])).toEqual([
+      ["h1", ["theme.propose"]],
+      ["h2", ["connections.setup"]],
+    ]);
+  });
+
   it("asks for the page before a message", async () => {
     answer(() => json({ messages: [], more: false }));
     await fetchHistory(hub, "scout", "h1");

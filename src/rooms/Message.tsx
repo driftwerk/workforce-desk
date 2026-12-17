@@ -1,4 +1,4 @@
-import { ProposalCards, proposalsMade } from "../settings/ThemeProposals";
+import { ProposalCards } from "../settings/ThemeProposals";
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
 import { memo, useMemo, type ReactNode } from "react";
 import { Attachments, type FileHome } from "../attachments/Attachments";
@@ -23,7 +23,8 @@ import { PlanSignIn } from "../floor/PlanCards";
 import { TicketKeys } from "../board/TicketChip";
 import { commandMarkdown, shownText } from "../chat/commands";
 import { formAnswerParts } from "../chat/forms";
-import { SetupCards, setupsSince, setupsStarted } from "../chat/SetupCard";
+import { SetupCards, setupsSince } from "../chat/SetupCard";
+import { proposalsMade, setupsStarted } from "../chat/cards";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 import { WorkingNote } from "./BossConversation";
 

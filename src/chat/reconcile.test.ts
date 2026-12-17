@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { dropped, emptyConversation, reduce, toShow, type ConversationState, type Turn } from "./conversation";
 import { fromHub, type HubMessage } from "./history";
 import { withHistory } from "./legacy";
+import { leavesCards } from "./cards";
 import { keptOf, onceEach, shownWith } from "./reconcile";
 import { FEATURES, type ChatMessage, type ServerMessage } from "./types";
 
@@ -187,6 +188,37 @@ describe("a DM on a hub with client ids", () => {
     s = refreshed(s, kept);
     const shown = shownWith(kept, toShow(s.messages));
     expect(shown.map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", false, true]]);
+  });
+
+  describe("a card a boss's turn left", () => {
+    const boss = (): ConversationState => ({ ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) });
+    const proposed: ServerMessage[] = [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }, { type: "tool_end" }];
+    const kept = (id: string, text: string, tools: string[]) =>
+      row({ id, from: "agent", text, at: new Date().toISOString(), seq: 7, mark: { note: true, turn: "c:3", weight: "important", steps: tools.map((tool) => ({ tool, ok: true, ms: 3 })) } });
+
+    it("stays on its closing words once the hub keeps them, by the steps they carry", () => {
+      let s = fold(boss(), [...proposed, { type: "stream_start" }, { type: "stream_delta", content: "Here is Moss." }, { type: "stream_end" }, { type: "turn_end", id: "R" }]);
+      expect(shownWith([], toShow(s.messages)).filter(leavesCards).map((m) => m.id)).toEqual(["R"]);
+      const page = [kept("R", "Here is Moss.", ["theme.current", "theme.propose"])];
+      s = refreshed(s, page);
+      expect(shownWith(page, toShow(s.messages)).filter(leavesCards).map((m) => m.id)).toEqual(["R"]);
+    });
+
+    it("is the kept row once where the turn said nothing, known by the tools it ran", () => {
+      const s = fold(boss(), [...proposed, { type: "turn_end" }]);
+      const live = toShow(s.messages);
+      expect(live.map((m) => [m.content, m.tools.map((t) => t.name)])).toEqual([["", ["theme.propose: Moss"]]]);
+      const page = [kept("R", "", ["theme.current", "theme.propose", "crew.read"])];
+      expect(shownWith(page, live).map((m) => m.id)).toEqual(["R"]);
+      expect(dropped(s, keptOf(page, s.messages)).messages).toEqual([]);
+    });
+
+    it("stays live where no kept row that said nothing ran what it ran", () => {
+      const s = fold(boss(), [...proposed, { type: "turn_end" }]);
+      const live = toShow(s.messages);
+      expect(shownWith([kept("R", "", ["crew.read"])], live).map((m) => m.id)).toEqual(["R", live[0]!.id]);
+      expect(shownWith([kept("R", "Here is Moss.", ["theme.propose"])], live).map((m) => m.id)).toEqual(["R", live[0]!.id]);
+    });
   });
 });
 

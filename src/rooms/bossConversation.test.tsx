@@ -28,6 +28,9 @@ import { DmThreadPanel } from "./DmThread";
 import { DirectMessage, Rooms } from "./Rooms";
 import { bossKey, threadKey } from "../chat/thread";
 import { useSettings } from "../settings/store";
+import { NIGHT } from "../theme/builtin";
+import { parsePropose, propose } from "../theme/proposal";
+import { useProposals } from "../theme/proposals";
 import { useUi } from "../shell/ui";
 
 vi.mock("@workforce/rich", () => ({
@@ -532,6 +535,37 @@ describe("the working notes your setting hides", () => {
     await screen.findByRole("status", { name: "Where Allan is" });
     expect(important.container.querySelector('article[data-message-id="m-live"]')?.className).toContain("msg-working-note");
     expect(runs(important.container)).toEqual([]);
+  });
+
+  it("never hides a note that carries a card, kept or still being said, and its card stays", async () => {
+    const { spec, changes, nudged } = propose(parsePropose({ name: "Moss", dark: true, background: "#1E2A22", signal: "#5FA36B" }), NIGHT, []);
+    useProposals.setState({ list: [{ spec, changes, nudged, hub: "dw", agent: "allan", at: "2026-12-11T14:01:00Z" }], loaded: true });
+    const asked = msg("u1", { role: "user", content: "Make me a Desk theme in moss greens." });
+    const proposed = { content: "", note: true, at: "2026-12-11T14:02:00Z" };
+    const card = () => screen.findByRole("region", { name: "Theme proposal: Moss" });
+
+    serveNotes("off");
+    const kept = show([asked, msg("w9", { ...proposed, content: "Here is Moss.", weight: "important", steps: [{ tool: "theme.propose", ok: true, ms: 3 }] })]);
+    await updatesRead();
+    await card();
+    expect(shownIds(kept.container)).toEqual(["u1", "w9"]);
+    expect(runs(kept.container)).toEqual([]);
+    cleanup();
+
+    useBossUpdatesOf.setState({}, true);
+    serveNotes("off");
+    const live = show([asked], [msg("m-live", { ...proposed, tools: [{ name: "theme.propose: Moss", done: true }] })]);
+    await updatesRead();
+    await card();
+    expect(shownIds(live.container)).toEqual(["u1", "m-live"]);
+    cleanup();
+
+    useBossUpdatesOf.setState({}, true);
+    serveNotes("important");
+    const form = show([asked, msg("f1", { ...proposed, content: "Which greens?\n\n```wf-form\n{}\n```", weight: "routine" })]);
+    await updatesRead();
+    await screen.findByRole("status", { name: "Where Allan is" });
+    expect(shownIds(form.container)).toEqual(["u1", "f1"]);
   });
 
   it("applies in the narrow sidebar as in the DM", async () => {

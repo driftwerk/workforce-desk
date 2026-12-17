@@ -1,5 +1,6 @@
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
 import { memo, useCallback, useId, useState, type ReactNode } from "react";
+import { carriesCard } from "../chat/cards";
 import { splitKey } from "../chat/thread";
 import type { Agent, ChatMessage } from "../chat/types";
 import type { WorkingNotes } from "../crew/cadence";
@@ -108,11 +109,11 @@ export const foldsAway = (m: ChatMessage, told: ReadonlySet<string>): boolean =>
  *  note or notice row its hub weighed below what you see, or a note still
  *  being said (`live`) before its weight is known, while they're off.
  *  Anything the hub didn't weigh shows, as does a note folded under what
- *  its turn told you (`told`). */
+ *  its turn told you (`told`) and one that carries a card. */
 export const notesHidden =
   (notes: WorkingNotes | null, conversation: boolean, told: ReadonlySet<string>, live: (m: ChatMessage) => boolean) =>
   (m: ChatMessage): boolean => {
-    if (!notes || notes === "all" || (!m.note && !noticeRow(m, conversation)) || foldsAway(m, told)) return false;
+    if (!notes || notes === "all" || (!m.note && !noticeRow(m, conversation)) || foldsAway(m, told) || carriesCard(m)) return false;
     if (m.weight) return notes === "off" || m.weight === "routine";
     return notes === "off" && !!m.note && live(m);
   };

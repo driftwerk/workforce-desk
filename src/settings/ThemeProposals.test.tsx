@@ -6,7 +6,7 @@ import { NIGHT } from "../theme/builtin";
 import { parsePropose, propose, type Proposal } from "../theme/proposal";
 import { useProposals } from "../theme/proposals";
 import { useThemeStore } from "../theme/store";
-import { askText, changeText, ProposalCards, proposalsMade, ThemeProposals } from "./ThemeProposals";
+import { askText, changeText, ProposalCards, ThemeProposals } from "./ThemeProposals";
 
 vi.mock("../platform", async (original) => ({
   ...(await original<typeof import("../platform")>()),
@@ -92,5 +92,4 @@ it("a chat's card is the proposal its agent made in that turn", () => {
   cleanup();
   render(<ProposalCards hub="local" agent="allan" />);
   expect(screen.queryByRole("region")).toBeNull();
-  expect(proposalsMade([{ name: "theme.propose: Moss" }, { name: "theme.current" }, { tool: "theme.revise" }])).toBe(2);
 });
