@@ -105,7 +105,7 @@ function UpdateVoice({ agent, spoken, onChange }: { agent: Agent; spoken: Spoken
   const ownLabel = `Their own voice (${ownName})`;
   const [choosing, setChoosing] = useState(false);
   const about = useId();
-  const chosen: MenuEntry[] = spoken.voice ? [{ kind: "item", label: otherName, radio: true, checked: true }] : [];
+  const inUse: MenuEntry[] = spoken.voice ? [{ kind: "item", label: otherName, radio: true, checked: true }] : [];
   return (
     <div className="ability-row ability-row-center">
       <span className="ability-text">
@@ -120,7 +120,7 @@ function UpdateVoice({ agent, spoken, onChange }: { agent: Agent; spoken: Spoken
         describedBy={about}
         entries={[
           { kind: "item", label: ownLabel, radio: true, checked: !spoken.voice, onSelect: () => onChange(null) },
-          ...chosen,
+          ...inUse,
           { kind: "item", label: "Another voice…", onSelect: () => setChoosing(true) },
         ]}
       />

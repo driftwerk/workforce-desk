@@ -77,6 +77,10 @@ describe("Spoken updates in an agent's Settings", () => {
       [expect.stringMatching(/^Their own voice \(am_adam\)/), "false"],
       [expect.stringMatching(/^af_heart/), "true"],
     ]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^af_heart/ }));
+    expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toEqual(heart);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(picker);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Their own voice/ }));
     expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
 
