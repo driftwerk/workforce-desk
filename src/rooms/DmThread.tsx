@@ -22,7 +22,7 @@ import { AgentMark, YouMark } from "../ui/Mark";
 import { useDesk } from "../hub/store";
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { Reactions, withReactions } from "./Reactions";
-import { HiddenNotes, notesAway, notesHidden, turnsTold } from "./BossConversation";
+import { HiddenNotes, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
 import { conversing, useBossStates, useBossUpdates } from "./bossState";
 import { workingNotesOf } from "../crew/cadence";
 
@@ -279,7 +279,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
   // A boss's working notes here follow your setting, as in its DM.
   const conversation = conversing(useBossStates((s) => s[base]));
   const updates = useBossUpdates(conversation ? base : null, hub, agent.id, true);
-  const [notesOpened, setNotesOpened] = useState<ReadonlySet<string>>(new Set());
+  const [notesOpened, openNotes] = useOpenedNotes();
   const kept = new Set((history?.messages ?? []).map((m) => m.id));
   const notes = notesAway(
     replies,
@@ -342,7 +342,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
               )}
               {replies.map((m) =>
                 notes.away.has(m.id) ? (
-                  notes.runs.has(m.id) && <HiddenNotes key={m.id} count={notes.runs.get(m.id)!} onShow={() => setNotesOpened((o) => new Set(o).add(m.id))} />
+                  <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={openNotes} />
                 ) : (
                   <div key={m.id} className="room-msg">
                     <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} />

@@ -23,6 +23,7 @@ import {
   useBossWork,
   useBossWorks,
 } from "./bossState";
+import { notesAway } from "./BossConversation";
 import { DmThreadPanel } from "./DmThread";
 import { DirectMessage, Rooms } from "./Rooms";
 import { bossKey, threadKey } from "../chat/thread";
@@ -474,6 +475,19 @@ describe("the working notes your setting hides", () => {
     await updatesRead();
     await waitFor(() => expect(runs(container)).toEqual(["1 working note · Show it", "2 working notes · Show them"]));
     expect(shownIds(container)).toEqual(["p1"]);
+  });
+
+  it("keeps an opened run open as its notes are kept under the hub's ids and more join it", () => {
+    const hidden = (m: ChatMessage) => !!m.note;
+    const said = msg("p1", { told: true });
+    const before = notesAway([msg("n0", { note: true }), said, msg("m-1", { note: true })], hidden, new Set());
+    expect([...before.runs]).toEqual([
+      ["n0", { count: 1, key: "" }],
+      ["m-1", { count: 1, key: "p1" }],
+    ]);
+    const after = notesAway([msg("n0", { note: true }), said, msg("w1", { note: true }), msg("w2", { note: true })], hidden, new Set(["p1"]));
+    expect([...after.away]).toEqual(["n0"]);
+    expect([...after.runs.keys()]).toEqual(["n0"]);
   });
 
   it("still folds a note under what its turn told you, whatever the setting", async () => {

@@ -1,5 +1,5 @@
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useCallback, useState, type ReactNode } from "react";
 import { splitKey } from "../chat/thread";
 import type { Agent, ChatMessage } from "../chat/types";
 import type { WorkingNotes } from "../crew/cadence";
@@ -118,37 +118,48 @@ export const notesHidden =
   };
 
 /** The rows of `messages` `hidden` keeps from sight, in runs of them side
- *  by side, but for the runs `opened` (by their first row's id): every
- *  such row's id, and the first of each run with how many it holds. */
+ *  by side, but for the runs `opened`: every such row's id, and the first
+ *  of each run with how many it holds and the key it is opened by (the row
+ *  shown before it; "" at the start), which stays as its notes come, go
+ *  and are kept under another id. */
 export const notesAway = (
   messages: readonly ChatMessage[],
   hidden: (m: ChatMessage) => boolean,
   opened: ReadonlySet<string>,
-): { away: ReadonlySet<string>; runs: ReadonlyMap<string, number> } => {
-  const runs = messages
-    .reduce<{ on: boolean; runs: string[][] }>(
-      (r, m) =>
-        !hidden(m)
-          ? { on: false, runs: r.runs }
-          : { on: true, runs: r.on ? [...r.runs.slice(0, -1), [...(r.runs.at(-1) ?? []), m.id]] : [...r.runs, [m.id]] },
-      { on: false, runs: [] },
-    )
-    .runs.filter(([first]) => !opened.has(first!));
-  return { away: new Set(runs.flat()), runs: new Map(runs.map((ids) => [ids[0]!, ids.length])) };
+): { away: ReadonlySet<string>; runs: ReadonlyMap<string, { count: number; key: string }> } => {
+  const runs = messages.reduce<{ key: string; ids: string[] }[]>((acc, m, i) => {
+    const before = messages[i - 1];
+    if (!hidden(m)) return acc;
+    if (before && acc.at(-1)?.ids.at(-1) === before.id) acc.at(-1)!.ids.push(m.id);
+    else acc.push({ key: before?.id ?? "", ids: [m.id] });
+    return acc;
+  }, []).filter((r) => !opened.has(r.key));
+  return {
+    away: new Set(runs.flatMap((r) => r.ids)),
+    runs: new Map(runs.map((r) => [r.ids[0]!, { count: r.ids.length, key: r.key }])),
+  };
 };
 
-/** In place of a run of working notes your setting hides: how many, and
- *  the way to see them here. */
-export function HiddenNotes({ count, onShow }: { count: number; onShow: () => void }) {
+/** The runs of hidden working notes a view opened, by their keys, and the
+ *  way to open one there: never a change to the setting. */
+export const useOpenedNotes = (): [ReadonlySet<string>, (key: string) => void] => {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  return [opened, useCallback((key: string) => setOpened((o) => new Set(o).add(key)), [])];
+};
+
+/** In place of a run of working notes your setting hides, at its first
+ *  (`run`; nothing at the rest): how many, and the way to see them here. */
+export function HiddenNotes({ run, onShow }: { run: { count: number; key: string } | undefined; onShow: (key: string) => void }) {
+  if (!run) return null;
   return (
     <div className="dm-notes-hidden small">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
         <path d="M4 6h16M4 12h10M4 18h6" />
       </svg>
       <span>
-        {count} working {count === 1 ? "note" : "notes"} ·{" "}
-        <button type="button" className="link dm-notes-show" onClick={onShow}>
-          {count === 1 ? "Show it" : "Show them"}
+        {run.count} working {run.count === 1 ? "note" : "notes"} ·{" "}
+        <button type="button" className="link dm-notes-show" onClick={() => onShow(run.key)}>
+          {run.count === 1 ? "Show it" : "Show them"}
         </button>
       </span>
     </div>

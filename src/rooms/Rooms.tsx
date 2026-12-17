@@ -1,7 +1,7 @@
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, foldsAway, noticeRow, notesAway, notesHidden, turnsTold } from "./BossConversation";
+import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, foldsAway, noticeRow, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
@@ -205,9 +205,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const [searching, setSearching] = useState(false);
   // Which Updates control takes focus once the other is pressed.
   const updatesFocus = useRef<UpdatesFocus>(null);
-  // The runs of working notes your setting hides that you opened here, by
-  // their first row's id: only in this view, never the setting.
-  const [notesOpened, setNotesOpened] = useState<ReadonlySet<string>>(new Set());
+  // The runs of working notes your setting hides that you opened here.
+  const [notesOpened, openNotes] = useOpenedNotes();
   // The threads on this DM's messages, and the one open beside it.
   const threads = useDmThreads(activeAgent ?? null);
   const openThread = useUi((u) => u.setDmThread);
@@ -623,9 +622,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                 )}
                 {shown.map((m, i) =>
                   notes.away.has(m.id) ? (
-                    notes.runs.has(m.id) && (
-                      <HiddenNotes key={m.id} count={notes.runs.get(m.id)!} onShow={() => setNotesOpened((o) => new Set(o).add(m.id))} />
-                    )
+                    <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={openNotes} />
                   ) : (
                     <Fragment key={m.id}>
                       {m.id === newLine.current && (

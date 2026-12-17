@@ -6,6 +6,8 @@ vi.mock("../restore/boot", () => ({
   deskState: { get: (k: string) => state.get(k), set: (k: string, v: unknown) => void state.set(k, v), remove: (k: string) => void state.delete(k) },
 }));
 const sent = vi.hoisted(() => [] as unknown[]);
+const conversationAt = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (cmd: string) => (cmd === "boss_conversation" ? conversationAt.current : null)) }));
 vi.mock("../shell/notify", async (real) => ({ ...(await real<object>()), notify: async (n: unknown) => void sent.push(n) }));
 
 const { useDesk } = await import("../hub/store");
@@ -92,7 +94,8 @@ describe("sessions", () => {
 
 describe("a session a boss runs", () => {
   let wheel: "boss" | "person";
-  const charges = () => [{ session: "s2", group: null, boss: "desk", bossName: "Desk", how: "handed", wheel, wheelSince: null, since: "1", releasedAt: null }];
+  let boss: { boss: string; group: string | null };
+  const charges = () => [{ session: "s2", ...boss, bossName: "Desk", how: "handed", wheel, wheelSince: null, since: "1", releasedAt: null }];
   const s = (state: string, updatedAt: string) =>
     ({ id: "s2", name: "acme-api", state, live: true, updatedAt, pending: null, waitsOnYou: "Desk left this to you." }) as never;
   let answer: () => Response;
@@ -101,6 +104,8 @@ describe("a session a boss runs", () => {
   beforeEach(() => {
     asked.mockClear();
     wheel = "boss";
+    boss = { boss: "desk", group: null };
+    conversationAt.current = null;
     useDesk.setState({
       hub: new DeskHub({
         fetch: async (_method, path) => (path.startsWith("/api/desk/charges") ? Response.json(charges()) : new Response("{}", { status: 404 })),
@@ -108,13 +113,17 @@ describe("a session a boss runs", () => {
       }),
     });
     useChat.setState({
-      hubs: [{ id: "local", label: "This Mac", url: "https://local.test", local: true, revision: "t" }],
+      hubs: [
+        { id: "local", label: "This Mac", url: "https://local.test", local: true, revision: "t" },
+        { id: "dw", label: "Driftwerk", url: "https://dw.test", local: false, revision: "t" },
+      ],
       roster: [{ hubId: "local", id: "desk", name: "Desk", model: null, provider: null, isDefault: false }],
     });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: URL | string) => {
-        asked(new URL(String(input)).pathname);
+        const url = new URL(String(input));
+        asked(`${url.host}${url.pathname}${url.search}`);
         return answer();
       }),
     );
@@ -136,6 +145,26 @@ describe("a session a boss runs", () => {
       await vi.waitFor(() => expect(useBossUpdatesOf.getState()["local/desk"]?.settings.needs_you).toBe(route));
       await new Promise((go) => setTimeout(go, 0));
     }
+    // From a machine's engine, this computer's boss is its home's.
+    boss = { boss: "home/desk", group: null };
+    answer = needsYou("ask");
+    await blocked("home");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledWith("local.test/api/desk/boss/desk/updates"));
+    await new Promise((go) => setTimeout(go, 0));
+    expect(sent).toEqual([]);
+    answer = needsYou("right_away");
+    await blocked("now");
+    await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api needs you", body: "Waiting for an answer" }]));
+  });
+
+  it("follows a boss served from another hub by your settings in its group's conversation there", async () => {
+    boss = { boss: "dw/allan", group: "g-acme" };
+    conversationAt.current = { hub: "dw", agent: "allan", scope: "9f2cab" };
+    answer = needsYou("ask");
+    await blocked("served");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledWith("dw.test/api/desk/boss/allan/updates?scope=9f2cab"));
+    await vi.waitFor(() => expect(useBossUpdatesOf.getState()["dw/allan#boss:g-acme:9f2cab"]?.settings.needs_you).toBe("ask"));
+    await new Promise((go) => setTimeout(go, 0));
     expect(sent).toEqual([]);
     answer = needsYou("right_away");
     await blocked("now");
