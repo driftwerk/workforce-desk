@@ -167,7 +167,7 @@ export function AlarmWindow() {
   const [items, setItems] = useState<AlarmItem[] | null>(null);
   const [now, setNow] = useState(Date.now);
   const stack = useRef<HTMLDivElement>(null);
-  const wear = useToldTheme();
+  const wear = useToldTheme("bg");
   useFit(stack, items);
   useEffect(() => {
     const listening = onAlarmState((next) => {
