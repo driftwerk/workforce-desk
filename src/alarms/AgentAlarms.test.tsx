@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent } from "../chat/types";
 import { invoke, loadSettings, saveSettings, type Settings } from "../platform";
@@ -14,7 +14,8 @@ vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () =
 const { useSettings } = await import("../settings/store");
 const { useDesk } = await import("../hub/store");
 const { AgentAlarms, playsOut } = await import("./AgentAlarms");
-const { resetAlarms, snooze, useAlarms } = await import("./store");
+const { raise, resetAlarms, snooze, useAlarms } = await import("./store");
+const { ringing } = await import("./alarm");
 
 const ada = { hubId: "dw", id: "ada", name: "Ada" } as Agent;
 const older = { theme: "system", voice: false, voiceEngine: "cascade" } as Partial<Settings> as Settings;
@@ -109,6 +110,18 @@ describe("an agent's Reminders settings", () => {
     expect(r).toMatchObject({ agent: "Ada", position: "center", trial: true, say: "A test reminder" });
     snooze(r!.id);
     expect(useAlarms.getState().snoozed[0]!.due - Date.now()).toBeLessThanOrEqual(4_000);
+  });
+
+  it("lists the agent's snoozed reminders, focus going to its Reminders heading once the last is dismissed", () => {
+    raise(ringing({}, { id: "dw/ada/m1", kind: "reminder", agent: "Ada", agentKey: "dw/ada", text: "\u{1f514} Reminder: Stretch", alarm: { name: "Stretch" } }, Date.now())!);
+    snooze("dw/ada/m1");
+    render(<AgentAlarms agent={ada} />);
+    const dismissIt = screen.getByRole("button", { name: "Dismiss “Stretch”" });
+    act(() => dismissIt.focus());
+    fireEvent.click(dismissIt);
+    expect(useAlarms.getState().snoozed).toEqual([]);
+    expect(screen.queryByText("Snoozed")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reminders" }));
   });
 
   it("goes back to ringing as Desk does, forgetting the agent's own", () => {

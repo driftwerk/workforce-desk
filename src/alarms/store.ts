@@ -55,8 +55,9 @@ export function dismiss(id: string): void {
   if (left.length !== snoozed.length) keep(left);
 }
 
-/** Rings `id` again, its snooze up. */
-const wake = (id: string): void => {
+/** Rings `id` again: its snooze is up, or cut short. */
+export function ringNow(id: string): void {
+  clearTimeout(timers.get(id));
   timers.delete(id);
   const due = useAlarms.getState().snoozed.find((s) => s.alarm.id === id);
   if (!due) return;
@@ -64,13 +65,13 @@ const wake = (id: string): void => {
   useAlarms.setState({ snoozed });
   keep(snoozed);
   raise({ ...due.alarm, at: Date.now() });
-};
+}
 
 const arm = ({ alarm, due }: Snoozed) => {
   clearTimeout(timers.get(alarm.id));
   timers.set(
     alarm.id,
-    setTimeout(() => wake(alarm.id), Math.max(0, due - Date.now())),
+    setTimeout(() => ringNow(alarm.id), Math.max(0, due - Date.now())),
   );
 };
 

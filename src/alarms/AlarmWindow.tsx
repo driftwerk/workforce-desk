@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { clock } from "../floor/time";
 import { thisWindow } from "../grids/windows";
 import { subscribe } from "../platform";
 import "../styles/alarms.css";
@@ -10,9 +11,6 @@ import { alarmReady, askAlarm, cardsOf, EDGE, fitsOf, onAlarmState, tellCards, t
 /** How long after its sound's time is up an unanswered alarm shows as
  *  missed: its last ring, words and all, has played out. */
 export const MISSED_AFTER_MS = 30_000;
-
-/** A time of day, as a popup says it. */
-export const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** How long is left, `m:ss`. */
 export const left = (ms: number): string => {

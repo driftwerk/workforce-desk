@@ -25,6 +25,7 @@ import { useTuple } from "../tuple/useTuple";
 import { CloudVoiceNote, TalkPill, useVoice } from "../voice";
 import { TalkingHead } from "../face/TalkingHead";
 import { Alarms } from "../alarms/Alarms";
+import { SnoozedPill } from "../alarms/Snoozed";
 import { useHubLinks } from "../hubs/follow";
 import { forgetHubs, startUnread } from "../unread/summary";
 import { useAppBadge } from "../unread/icon";
@@ -465,6 +466,7 @@ export function App() {
         {platform === "macos" && <div className="titlebar" onMouseDown={dragWindow} />}
         <TitleRow left={settings ? SETTINGS_NAV_WIDTH : sideWidth}>
           <TalkPill />
+          <SnoozedPill />
           {platform === "macos" && <BrowserPill place="titlebar" />}
         </TitleRow>
         {platform !== "macos" && <BrowserPill place="band" />}
