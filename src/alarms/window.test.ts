@@ -94,5 +94,4 @@ describe("the alarm windows", () => {
       { selector: ".b", layers: ["0 0 4px var(--s)"] },
     ]);
   });
-
 });

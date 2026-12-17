@@ -452,27 +452,26 @@ pub fn take_clicks_on<R: Runtime>(window: &WebviewWindow<R>, cards: &[Card]) {
                 },
             );
             let moved = window.clone();
-            window.on_window_event(move |event| {
-                let frame = match event {
-                    tauri::WindowEvent::Destroyed => None,
-                    tauri::WindowEvent::Moved(_)
-                    | tauri::WindowEvent::ScaleFactorChanged { .. } => Some(frame_of(&moved)),
-                    _ => return,
-                };
-                let mut watched = WATCHED.lock().expect("watched");
-                if !watched.windows.get(&label).is_some_and(|s| s.id == id) {
-                    return;
-                }
-                match frame {
-                    None => {
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::Destroyed => {
+                    let mut watched = WATCHED.lock().expect("watched");
+                    if watched.windows.get(&label).is_some_and(|s| s.id == id) {
                         watched.windows.remove(&label);
                     }
-                    Some(frame) => {
-                        if let Some(seen) = watched.windows.get_mut(&label) {
-                            seen.frame = frame;
-                        }
+                }
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                    let frame = frame_of(&moved);
+                    if let Some(seen) = WATCHED
+                        .lock()
+                        .expect("watched")
+                        .windows
+                        .get_mut(&label)
+                        .filter(|s| s.id == id)
+                    {
+                        seen.frame = frame;
                     }
                 }
+                _ => {}
             });
         }
     }
