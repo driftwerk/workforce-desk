@@ -1,4 +1,7 @@
 import { useId, useState } from "react";
+import { useChat } from "../chat/store";
+import { splitKey } from "../chat/thread";
+import { offeredBy, readUpdates, reportsOf } from "../crew/cadence";
 import { useDesk } from "../hub/store";
 import { HubError } from "../hub/client";
 import type {
@@ -25,6 +28,8 @@ import { Brief } from "./Brief";
 import { RoundupBody, SaidList } from "./Said";
 import { ClosedLines } from "./Closed";
 import { DirectivesCard, DirectivesOpenLine } from "../crew/Directives";
+import { openAgentSettings } from "./AgentPanel";
+import { useBossUpdates } from "./bossState";
 import { useSettled, useSettledBy } from "./settled";
 import { UNDO_LABEL, useUndo } from "./undo";
 import { Answers, settledHere } from "./Answers";
@@ -72,16 +77,20 @@ export function OverseerBody({
   content,
   message,
   boss,
+  bossChat,
 }: {
   extras: DeskExtras;
   content: string;
   message?: { id: string; at: string };
   /** The boss's name, as its roundup says it. */
   boss?: string;
+  /** The key of the boss's conversation it is in, for one that runs as
+   *  one: its roundups say how it reports. */
+  bossChat?: string;
 }) {
   if (extras.away) return <CatchUp away={extras.away} update={extras.update ?? {}} />;
   if (extras.directives) return <DirectivesCard boss={extras.directives.bossScope} message={message} />;
-  if (extras.update) return <Update update={extras.update} open={extras.directivesOpen} at={message?.at} boss={boss} />;
+  if (extras.update) return <Update update={extras.update} open={extras.directivesOpen} at={message?.at} boss={boss} bossChat={bossChat} />;
   if (extras.item?.forYou) return <ForYouPost item={extras.item} content={content} />;
   if (extras.item) return <NeedsYouPost item={extras.item} content={content} />;
   if (extras.decisions?.length)
@@ -429,7 +438,39 @@ function useStillWaiting(update: MentionedUpdate): number {
 
 /** A roundup, as its card: what waits on you laid out in it with its
  *  answers. */
-function RoundupUpdate({ update, roundup, open, at, boss }: { update: MentionedUpdate; roundup: Roundup; open?: DirectivesOpen; at?: string; boss?: string }) {
+/** How the boss of conversation `chat` reports, as its hub says, and the
+ *  way to its settings; none until its hub answers. */
+function HowItReports({ chat, boss }: { chat: string; boss?: string }) {
+  const agent = splitKey(chat).agent;
+  const at = agent.indexOf("/");
+  const hub = useChat((s) => s.hubs.find((h) => h.id === agent.slice(0, at)));
+  const updates = useBossUpdates(chat, hub, agent.slice(at + 1), true);
+  if (!updates) return null;
+  return (
+    <>
+      <span>{reportsOf(readUpdates(updates.settings).cadence, offeredBy(updates.options))}</span>
+      <button type="button" className="btn btn-sm btn-ghost rnd-foot-change" onClick={() => openAgentSettings(agent)}>
+        Change how {boss ?? "it"} reports
+      </button>
+    </>
+  );
+}
+
+function RoundupUpdate({
+  update,
+  roundup,
+  open,
+  at,
+  boss,
+  bossChat,
+}: {
+  update: MentionedUpdate;
+  roundup: Roundup;
+  open?: DirectivesOpen;
+  at?: string;
+  boss?: string;
+  bossChat?: string;
+}) {
   const waiting = useStillWaiting(update);
   return (
     <div className="msg-text overseer is-said">
@@ -440,6 +481,7 @@ function RoundupUpdate({ update, roundup, open, at, boss }: { update: MentionedU
         boss={boss}
         needs={waitingIn(update).length > 0 && <WaitingAll update={update} />}
         waiting={waiting}
+        footer={bossChat && <HowItReports chat={bossChat} boss={boss} />}
       >
         <ClosedLines lines={update.closed} />
         {update.footer && <p className="faint small">{update.footer}</p>}
@@ -449,10 +491,10 @@ function RoundupUpdate({ update, roundup, open, at, boss }: { update: MentionedU
   );
 }
 
-function Update({ update, open, at, boss }: { update: MentionedUpdate; open?: DirectivesOpen; at?: string; boss?: string }) {
+function Update({ update, open, at, boss, bossChat }: { update: MentionedUpdate; open?: DirectivesOpen; at?: string; boss?: string; bossChat?: string }) {
   // A roundup (shape C), or each piece of work said as a teammate says it
   // (shape A), from a newer hub.
-  if (update.roundup) return <RoundupUpdate update={update} roundup={update.roundup} open={open} at={at} boss={boss} />;
+  if (update.roundup) return <RoundupUpdate update={update} roundup={update.roundup} open={open} at={at} boss={boss} bossChat={bossChat} />;
   if (update.said?.length)
     return (
       <div className="msg-text overseer is-said">

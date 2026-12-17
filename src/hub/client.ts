@@ -350,8 +350,8 @@ export const refusal = async (res: Response): Promise<HubError> => {
   try {
     const body: unknown = JSON.parse(text);
     if (body && typeof body === "object") {
-      const { error, code: c, hubs: h, holder: held } = body as { error?: unknown; code?: unknown; hubs?: unknown; holder?: unknown };
-      message = typeof error === "string" && error.trim() ? error : "";
+      const { error, said, code: c, hubs: h, holder: held } = body as { error?: unknown; said?: unknown; code?: unknown; hubs?: unknown; holder?: unknown };
+      message = typeof said === "string" && said.trim() ? said : typeof error === "string" && error.trim() ? error : "";
       if (typeof c === "string" && c) code = c;
       if (Array.isArray(h) && h.length && h.every((x) => typeof x === "string")) hubs = h as string[];
       if (typeof held === "string" && held) holder = held;
@@ -413,6 +413,22 @@ export const hubRequest = async <T>(hub: HubRef, method: string, path: string, b
   answer<T>(await pairedHub(hub).fetch(method, path, json(body)));
 
 /** One call to paired hub `hub`'s API: its JSON answer, nothing for a 204. */
+/** `call`, asked once more a moment after the hub says it couldn't just
+ *  now (a 503): a second such answer said in words. */
+const onceMore = async <T>(call: () => Promise<T>): Promise<T> => {
+  const busy = (e: unknown) => e instanceof HubError && e.status === 503;
+  try {
+    return await call();
+  } catch (e) {
+    if (!busy(e)) throw e;
+  }
+  await new Promise((r) => setTimeout(r, ONCE_MORE_MS));
+  return call().catch((e: unknown) => {
+    throw busy(e) ? new Error("The hub couldn’t do that just now. Try again in a moment.") : e;
+  });
+};
+export const ONCE_MORE_MS = 1_000;
+
 export const hubCall = async <T>(hub: HubRef, method: string, path: string, body?: unknown): Promise<T> =>
   (await hubRequest<T>(hub, method, path, body)).body;
 
@@ -482,9 +498,14 @@ export const bossOf = (hub: HubRef, agent: string, scope?: string) => {
     updates: (): Promise<BossUpdates | null> => orNone(hubCall<BossUpdates>(hub, "GET", `${path}/updates${of}`)),
     /** Changes them by `change` (a preset, or `[oversight.updates]` keys):
      *  how they stand after. */
-    setUpdates: (change: Record<string, unknown>): Promise<BossUpdates> => hubCall<BossUpdates>(hub, "PUT", `${path}/updates${of}`, change),
-    /** Asks for a roundup now. */
-    roundupNow: (): Promise<RoundupAsked> => hubCall<RoundupAsked>(hub, "POST", `${path}/updates/roundup${of}`),
+    setUpdates: (change: Record<string, unknown>): Promise<BossUpdates> => onceMore(() => hubCall<BossUpdates>(hub, "PUT", `${path}/updates${of}`, change)),
+    /** Asks for a roundup now: nothing to round up where it has no
+     *  conversation yet. */
+    roundupNow: (): Promise<RoundupAsked> =>
+      onceMore(() => hubCall<RoundupAsked>(hub, "POST", `${path}/updates/roundup${of}`)).catch((e: unknown) => {
+        if (e instanceof HubError && e.status === 404 && e.message === "no_conversations") return { nothing: "Nothing has happened yet to round up." };
+        throw e;
+      }),
   };
 };
 

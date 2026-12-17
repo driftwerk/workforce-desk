@@ -647,6 +647,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         onRetry={retry}
                         onRemove={discard}
                         conversation={conversation}
+                        bossChat={conversation ? activeAgent : undefined}
                         orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                         answered={exerciseAnswered(m, i, lastYours)}
                         folded={foldsAway(m, told)}

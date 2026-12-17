@@ -142,6 +142,7 @@ describe("a boss that runs as one conversation", () => {
   let roundup: RoundupAsked;
   let route: boolean;
   let also: Record<string, unknown>;
+  let busy: number;
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 
   beforeEach(() => {
@@ -159,6 +160,7 @@ describe("a boss that runs as one conversation", () => {
     roundup = { asked: true };
     route = true;
     also = {};
+    busy = 0;
     useBossUpdatesOf.setState({}, true);
     useChat.setState({ hubs: [HUB] });
     vi.stubGlobal(
@@ -171,7 +173,8 @@ describe("a boss that runs as one conversation", () => {
         if (url.pathname === PATH && method === "PUT") {
           const change = JSON.parse(String(init!.body)) as Record<string, unknown>;
           changes.push(change);
-          if (refusal) return json({ error: refusal }, 400);
+          if (busy-- > 0) return json({ error: "unavailable" }, 503);
+          if (refusal) return json({ error: "refused", said: refusal }, 400);
           const { preset, ...set } = change;
           const base = preset ? wireOf({ set: withPreset(readUpdates(body.settings).cadence, preset as PresetName) }) : {};
           body = { ...body, settings: { ...body.settings, ...base, ...set, ...also } };
@@ -230,7 +233,7 @@ describe("a boss that runs as one conversation", () => {
   });
 
   it("says what the hub refuses, and shows again what stands", async () => {
-    refusal = "The settings can’t be changed just now.";
+    refusal = "Not changed: with no roundups, finished work would never be told.";
     settings();
     const first = await screen.findByRole("radio", { name: "Finished: Right away" });
     await act(async () => fireEvent.click(first));
@@ -246,6 +249,19 @@ describe("a boss that runs as one conversation", () => {
     await vi.waitFor(() => expect((screen.getByRole("radio", { name: "Every 2 hours" }) as HTMLInputElement).checked).toBe(true));
     expect((screen.getByRole("radio", { name: "Finished: Right away" }) as HTMLInputElement).checked).toBe(true);
     expect(changes).toEqual([{ finished: "right_away" }]);
+  });
+
+  it("asks once more when the hub can't just then, and says so if it still can't", async () => {
+    busy = 1;
+    settings();
+    const finished = await screen.findByRole("radio", { name: "Finished: Right away" });
+    await act(async () => fireEvent.click(finished));
+    await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe("Saved."), { timeout: 3000 });
+    expect(changes).toEqual([{ finished: "right_away" }, { finished: "right_away" }]);
+    busy = 2;
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Finished: In the roundup" })));
+    await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/couldn’t do that just now/), { timeout: 3000 });
+    expect((screen.getByRole("radio", { name: "Finished: Right away" }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("offers only what its hub understands", async () => {

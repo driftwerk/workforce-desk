@@ -1102,12 +1102,12 @@ export interface BossWorkOf {
   watches: BossWatch[];
 }
 
-/** A boss's work lists and watches in its conversations with you. */
 /** A conversation boss's update settings for you, as its hub answers them
  *  (`/api/desk/boss/{agent}/updates`). */
 export interface BossUpdates {
   /** Its `[oversight.updates]` keys, as they stand for you. */
   settings: Record<string, unknown>;
+  /** The preset they are; null for Custom. */
   preset: string | null;
   /** What the hub understands beyond the classic settings. */
   options: string[];
@@ -1125,6 +1125,7 @@ export interface BossUpdates {
  *  nothing new, in the hub's words. */
 export type RoundupAsked = { asked: true } | { nothing: string };
 
+/** A boss's work lists and watches in its conversations with you. */
 export interface BossWork {
   runtime: BossRuntime;
   conversations: BossWorkOf[];

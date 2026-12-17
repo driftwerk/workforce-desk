@@ -1785,6 +1785,25 @@ a.ref {
 .rnd-rest:empty {
   display: none;
 }
+/* How the boss reports, on the card's sunken floor, with the way to change it. */
+.rnd-card:has(> .rnd-foot) {
+  padding-bottom: 0;
+}
+.rnd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 14px;
+  padding: 14px 26px;
+  border-top: 1px solid var(--border);
+  background: var(--sunken);
+  font-size: 12.5px;
+  color: var(--faint);
+}
+.rnd-foot-change {
+  margin-left: auto;
+}
 @container chat (max-width: 520px) {
   .rnd-card {
     padding-bottom: 16px;
@@ -1807,6 +1826,9 @@ a.ref {
   }
   .rnd-rest {
     padding: 12px 16px 0;
+  }
+  .rnd-foot {
+    padding: 12px 16px;
   }
 }
 .rnd-lines {
