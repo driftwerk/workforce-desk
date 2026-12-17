@@ -57,7 +57,6 @@ export function dismiss(id: string): void {
 
 /** Rings `id` again, its snooze up. */
 const wake = (id: string): void => {
-  clearTimeout(timers.get(id));
   timers.delete(id);
   const due = useAlarms.getState().snoozed.find((s) => s.alarm.id === id);
   if (!due) return;
