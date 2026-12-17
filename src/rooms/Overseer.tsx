@@ -449,7 +449,7 @@ function HowItReports({ chat, boss }: { chat: string; boss?: string }) {
   return (
     <>
       <span>{reportsOf(readUpdates(updates.settings).cadence, offeredBy(updates.options))}</span>
-      <button type="button" className="btn btn-sm btn-ghost rnd-foot-change" onClick={() => openAgentSettings(agent)}>
+      <button type="button" className="btn btn-sm rnd-foot-change" onClick={() => openAgentSettings(agent)}>
         Change how {boss ?? "it"} reports
       </button>
     </>
