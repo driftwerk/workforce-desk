@@ -240,6 +240,7 @@ const callIn = (status: VoiceStatus): boolean =>
 let callWhileSpeaking = false;
 useVoiceStore.subscribe(({ status }, { status: before }) => {
   if (status?.state === "speaking" && before?.state !== "speaking") callWhileSpeaking = !!before && callIn(before);
+  if (status && upIn(status) && before && !upIn(before)) asideOver();
 });
 
 /** Whether you're in a call or talking with an agent: as the engine says,
@@ -250,14 +251,11 @@ const inCall = (): boolean => {
   return (status.state === "speaking" ? callWhileSpeaking : callIn(status)) || talk !== null || hold !== null || replying > 0;
 };
 
-/** Whose update the speakers alone play last, and until when (ms since the epoch). */
-let aside: { agent: string; until: number } | null = null;
-
 /** Whether an agent other than `agent` (by key) is speaking now. */
 const anotherSpeaking = (agent: string): boolean => {
-  const { status, speakingFor } = useVoiceStore.getState();
+  const { status, speakingFor, aside } = useVoiceStore.getState();
   const engine = (saying > 0 || status.state === "speaking") && speakingFor !== null && speakingFor !== agent;
-  return engine || (aside !== null && aside.agent !== agent && aside.until > Date.now());
+  return engine || (aside !== null && aside !== agent);
 };
 
 /** How long an update waits for a call to end before it's only said to be
@@ -315,36 +313,54 @@ const toHear = async (hub: HubRef, agent: Agent, text: string, how: SaidAs): Pro
     ? written(hub, agent, text, how).catch(() => updateInChat(agent.name))
     : updateInChat(agent.name);
 
-/** Whether the engine is up to say what it's given. */
-const engineUp = (): boolean => {
-  const { state } = useVoiceStore.getState().status;
-  return state !== "off" && state !== "downloading";
+/** Whether an engine with `status` is up to say what it's given. */
+const upIn = (status: VoiceStatus): boolean => status.state !== "off" && status.state !== "downloading";
+
+const engineUp = (): boolean => upIn(useVoiceStore.getState().status);
+
+let asideTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** The speakers alone are quiet: stopped, played out, or taken over by an
+ *  engine. */
+const asideOver = (): void => {
+  clearTimeout(asideTimer);
+  if (useVoiceStore.getState().aside) useVoiceStore.setState({ aside: null });
 };
 
 /** Has the speakers alone say `words` in `voice` as `agent`'s, the
- *  microphone left closed: how many milliseconds until they have. */
+ *  microphone left closed: how many milliseconds until they have, none when
+ *  an engine came up to say it. */
 const sayAside = async (agent: Agent, words: string, voice: VoiceSpec): Promise<number> => {
   const left = await playAside(voice, words);
-  if (left > 0) aside = { agent: agentKey(agent), until: Date.now() + left };
+  if (left > 0) {
+    clearTimeout(asideTimer);
+    useVoiceStore.setState({ aside: agentKey(agent) });
+    asideTimer = setTimeout(asideOver, left);
+  }
   return left;
 };
 
-/** The last update handed over to be said: each waits for the one before,
- *  so none overtakes another. */
-let asides: Promise<unknown> = Promise.resolve();
+/** Resolves once the speakers alone are quiet, or at `most` ms. */
+const asideQuiet = (most: number): Promise<void> =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(longest);
+      stop();
+      resolve();
+    };
+    const longest = setTimeout(done, most);
+    const stop = useVoiceStore.subscribe((s) => !s.aside && done());
+    if (!useVoiceStore.getState().aside) done();
+  });
 
 /** Says `text` in `voice` as one of `agent`'s updates, whether or not voice
  *  is on: through the engine while it's up, else through the speakers alone.
  *  Rejects with what kept it from being said. */
-const sayUpdate = (agent: Agent, text: string, voice: VoiceSpec): Promise<void> => {
+const sayUpdate = async (agent: Agent, text: string, voice: VoiceSpec): Promise<void> => {
   const words = speakable(text);
-  if (!words.trim()) return Promise.resolve();
-  const turn = asides.then(async () => {
-    if (engineUp()) aloud(agent, false, voice).answer(words);
-    else await sayAside(agent, words, voice);
-  });
-  asides = turn.catch(() => undefined);
-  return turn;
+  if (!words.trim()) return;
+  if (engineUp()) aloud(agent, false, voice).answer(words);
+  else await sayAside(agent, words, voice);
 };
 
 /** Says `words` in `voice` as `agent`'s, after the updates before it. */
@@ -364,7 +380,10 @@ const tellBehind = (): void =>
       if (inCall()) return tellBehind();
       const told = [...behind.values()];
       behind.clear();
-      return Promise.all(told.map(({ agent, count, voice }) => sayUpdate(agent, updateInChat(agent.name, count), voice).catch(failed))).then(() => undefined);
+      return told.reduce(
+        (before, { agent, count, voice }) => before.then(() => sayUpdate(agent, updateInChat(agent.name, count), voice).catch(failed)),
+        Promise.resolve(),
+      );
     });
   });
 
@@ -477,7 +496,8 @@ export const testUpdate = async (hub: HubRef, agent: Agent, onWritten: (heard: H
       await untilSaid(agent, voice);
     } else {
       const left = await sayAside(agent, words, voice);
-      await new Promise((resolve) => setTimeout(resolve, left));
+      if (left > 0) await asideQuiet(SAYING_MAX_MS);
+      else await untilSaid(agent, voice);
     }
     return heard;
   } finally {
@@ -487,7 +507,7 @@ export const testUpdate = async (hub: HubRef, agent: Agent, onWritten: (heard: H
 
 /** Stops whatever is being said, by the engine or the speakers alone. */
 export const stopSaying = (): void => {
-  aside = null;
+  asideOver();
   void stopSpeaking().catch(failed);
 };
 

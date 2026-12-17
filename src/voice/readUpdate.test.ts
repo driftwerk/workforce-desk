@@ -11,7 +11,7 @@ import type { VoiceSpec } from "../platform";
 import { useSettings } from "../settings/store";
 import { QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { CALL_WAIT_MS, readUpdate, REPLY_SILENCE_MS, SAYING_MAX_MS, setSpoken, spokenOf, testUpdate, useVoice, type Heard } from "./useVoice";
+import { CALL_WAIT_MS, readUpdate, REPLY_SILENCE_MS, SAYING_MAX_MS, setSpoken, spokenOf, stopSaying, testUpdate, useVoice, type Heard } from "./useVoice";
 import { SAMPLE_UPDATE, saidAt, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -36,6 +36,7 @@ const spoke = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "voice_sp
 const said = () => spoke().map((s) => s.text);
 const asides = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "voice_try").map(([, a]) => a as { text: string; voice: VoiceSpec });
 const LISTENING = ["voice_enable", "voice_claim", "voice_push_to_talk", "voice_listen_start", "voice_audio_meter"];
+const listened = () => vi.mocked(invoke).mock.calls.filter(([c]) => LISTENING.includes(c));
 const asked = () => vi.mocked(deskCall).mock.calls.map(([, , path, body]) => [path, body]);
 const settle = async () => {
   for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0);
@@ -48,7 +49,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockClear();
   vi.mocked(deskCall).mockReset().mockResolvedValue({ speech: "Release four is merged." });
   useSettings.setState({ voice: true, spokenUpdates: {}, agentVoices: {}, defaultVoice: fish, voiceSpeeds: {} });
-  useVoiceStore.setState({ status: { state: "listening", conversation: null } });
+  useVoiceStore.setState({ status: { state: "listening", conversation: null }, aside: null });
   useMic.setState(QUIET);
   useChat.setState({ hubFeatures: { [hub.id]: new Set([SPEECH_FEATURE]) }, conversations: {} });
 });
@@ -222,7 +223,7 @@ describe("an agent's updates with Talk to agents by name off", () => {
     await settle();
     expect(asides()).toEqual([{ text: "Allan here. Release four is merged.", voice: heart }]);
     expect(spoke()).toEqual([]);
-    expect(vi.mocked(invoke).mock.calls.filter(([c]) => LISTENING.includes(c))).toEqual([]);
+    expect(listened()).toEqual([]);
   });
 
   it("says them in the order they came, each once the one before is handed over", async () => {
@@ -302,16 +303,44 @@ describe("an agent's updates with Talk to agents by name off", () => {
     expect(asked().map(([, body]) => (body as { text: string }).text)).toEqual(["allan", "bea"]);
   });
 
-  it("past ten minutes in a DM's talk, says through the speakers how many are in the chat", async () => {
+  it("past ten minutes in a DM's talk, says through the speakers how many are in the chat, one agent after another", async () => {
     speaks(allan, { said: saidAt("all") });
+    speaks(bea, { said: saidAt("all") });
     useMic.setState({ talk: "hub-1/sarah" });
     readUpdate(hub, allan, "update", update("finished"), "first");
     readUpdate(hub, allan, "update", update("finished"), "second");
+    readUpdate(hub, bea, "update", update("finished"), "bea");
     await vi.advanceTimersByTimeAsync(CALL_WAIT_MS);
+    let handed!: () => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise<number>((resolve) => (handed = () => resolve(0))) as Promise<never>);
     useMic.setState({ talk: null });
     await settle();
     expect(asides().map((a) => a.text)).toEqual([updateInChat("Allan", 2)]);
+    handed();
+    await settle();
+    expect(asides().map((a) => a.text)).toEqual([updateInChat("Allan", 2), updateInChat("Bea")]);
     expect(asked()).toEqual([]);
+  });
+
+  it("shows whose update the speakers are playing until it's over, stopped, or an engine takes over", async () => {
+    speaks(allan);
+    vi.mocked(invoke).mockResolvedValueOnce(5_000);
+    readUpdate(hub, allan, "update", update("finished"), "one");
+    await settle();
+    expect(useVoiceStore.getState().aside).toBe("hub-1/allan");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(useVoiceStore.getState().aside).toBeNull();
+    vi.mocked(invoke).mockResolvedValueOnce(5_000);
+    readUpdate(hub, allan, "update", update("finished"), "two");
+    await settle();
+    stopSaying();
+    expect(useVoiceStore.getState().aside).toBeNull();
+    expect(vi.mocked(invoke).mock.calls.at(-1)?.[0]).toBe("voice_stop_speaking");
+    vi.mocked(invoke).mockResolvedValueOnce(5_000);
+    readUpdate(hub, allan, "update", update("finished"), "three");
+    await settle();
+    useVoiceStore.setState({ status: { state: "listening", conversation: null } });
+    expect(useVoiceStore.getState().aside).toBeNull();
   });
 });
 
@@ -384,9 +413,16 @@ describe("a test update", () => {
     await settle();
     expect(asides()).toEqual([{ text: "Allan here. Release four is merged.", voice: heart }]);
     expect(spoke()).toEqual([]);
-    expect(vi.mocked(invoke).mock.calls.filter(([c]) => LISTENING.includes(c))).toEqual([]);
+    expect(listened()).toEqual([]);
     expect(over).toBe(false);
     await vi.advanceTimersByTimeAsync(3_000);
+    expect(over).toBe(true);
+    vi.mocked(invoke).mockResolvedValueOnce(60_000);
+    over = false;
+    void testUpdate(hub, allan, () => undefined).then(() => (over = true));
+    await settle();
+    stopSaying();
+    await settle();
     expect(over).toBe(true);
   });
 

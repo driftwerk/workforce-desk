@@ -21,7 +21,7 @@ import "../styles/voice.css";
  *  switch (Desk's `voice` setting; mount `useVoice` with that setting). A
  *  spoken conversation shows in the title bar's pill (`TalkPill`) instead. */
 export function VoicePill() {
-  const { status, thinking, heardBy, transcript, error, notice, onlyMyVoice } = useVoiceStore();
+  const { status, thinking, heardBy, transcript, error, notice, onlyMyVoice, aside } = useVoiceStore();
   const on = useSettings((s) => s.voice);
   const setSettings = useSettings((s) => s.set);
   // The system keeping the microphone from Desk: said with the setting that
@@ -63,7 +63,7 @@ export function VoicePill() {
           <span className={error && !micProblem ? "voice-detail voice-error" : "voice-detail"}>{micProblem ? view.detail : (error ?? hint ?? view.detail)}</span>
         </span>
         <HeardChip />
-        {status.state === "speaking" && !mic?.talk && (
+        {(status.state === "speaking" || aside !== null) && !mic?.talk && (
           <button type="button" className="voice-btn" onClick={stopSaying} aria-label="Stop speaking">
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
               <rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor" />

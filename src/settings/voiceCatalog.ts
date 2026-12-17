@@ -182,5 +182,4 @@ export const describeVoice = (spec: VoiceSpec, voices: VoiceChoice[] = []): stri
   return [p?.name ?? spec.provider, v?.name ?? spec.voice].filter(Boolean).join(" · ");
 };
 
-
 export const sampleLine = (agentName: string): string => `Hi, I’m ${agentName}. This is how I sound.`;

@@ -7,7 +7,8 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 
 use eyre::{Context, Result, bail, eyre};
 use sha2::{Digest, Sha256};
@@ -226,7 +227,7 @@ impl Models {
         let mut done = 0;
         for model in missing {
             let lock = installing(model);
-            let _only = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let _only = wait_for(&lock, cancel)?;
             if !self.installed(model) {
                 self.install(model, cancel, &mut |n| {
                     progress(Progress {
@@ -300,6 +301,18 @@ fn installing(model: &'static Model) -> Arc<Mutex<()>> {
         .entry(model.id)
         .or_default()
         .clone()
+}
+
+/// `lock`, once nobody else holds it; an error once `cancel` is set first.
+fn wait_for<'a>(lock: &'a Mutex<()>, cancel: &AtomicBool) -> Result<MutexGuard<'a, ()>> {
+    loop {
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) if cancel.load(Ordering::Relaxed) => bail!("cancelled"),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
 }
 
 fn marker(model: &Model) -> String {
@@ -490,6 +503,15 @@ mod tests {
     fn each_model_has_one_install_at_a_time() {
         assert!(Arc::ptr_eq(&installing(&TTS), &installing(&TTS)));
         assert!(!Arc::ptr_eq(&installing(&TTS), &installing(&ASR)));
+    }
+
+    #[test]
+    fn waiting_for_another_install_stops_once_cancelled() {
+        let lock = Mutex::new(());
+        let held = lock.lock().unwrap();
+        assert!(wait_for(&lock, &AtomicBool::new(true)).is_err());
+        drop(held);
+        assert!(wait_for(&lock, &AtomicBool::new(true)).is_ok());
     }
 
     #[test]

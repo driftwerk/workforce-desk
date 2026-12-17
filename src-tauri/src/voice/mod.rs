@@ -225,7 +225,10 @@ impl Voice {
     /// through `speakers` alone. How long until the speakers have played it:
     /// none through the engine, which says when it's speaking.
     fn play(&self, speakers: &Speakers, audio: Audio) -> CommandResult<Duration> {
-        if let Some(running) = lock(&self.engine).as_ref() {
+        // Held while the speakers open, so an engine stored meanwhile finds
+        // them open and closes them.
+        let engine = lock(&self.engine);
+        if let Some(running) = engine.as_ref() {
             running.engine().play(audio);
             return Ok(Duration::ZERO);
         }
