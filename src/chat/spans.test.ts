@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Proposal } from "../theme/proposal";
 import { proposalsFrom } from "../theme/proposals";
 import { cardsAt, lonelySpan } from "./cards";
-import { dropped, emptyConversation, reduce, toShow, type ConversationState } from "./conversation";
+import { disconnected, dropped, emptyConversation, reduce, resynced, toShow, type ConversationState } from "./conversation";
 import { fromHub, type HubMessage } from "./history";
 import { keptOf, shownWith } from "./reconcile";
 import { FEATURES, type ChatMessage, type ServerMessage } from "./types";
@@ -109,6 +109,25 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     const kept = shownWith(page, toShow(dropped(s, keptOf(page, s.messages)).messages));
     expect(kept.map((m) => m.id)).toEqual(["U1", "B", "R"]);
     expect(cardsOn(kept, 20)).toEqual(["R"]);
+  });
+
+  it("shows a turn's proposal once, on its own row, after one whose end was lost with the socket", () => {
+    for (const lost of [resynced, (s: ConversationState) => ({ ...disconnected(s), connected: true })]) {
+      vi.useFakeTimers();
+      let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Making one." }]);
+      s = heard(s, 10, [{ type: "tool_start", content: "theme.propose: Moss" }]);
+      vi.setSystemTime(T0 + 30_000);
+      s = lost(s);
+      const again = row({ id: "U2", from: "user", text: "try again", at: iso(60), seq: 2 });
+      s = heard(s, 300, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Fern" }, { type: "tool_end" }]);
+      const stale = ranIt(s, "theme.propose: Moss")!;
+      const fresh = ranIt(s, "theme.propose: Fern")!;
+      expect(fresh).not.toBe(stale);
+      expect(cardsOn(shownWith([asked, again], toShow(s.messages)), 300)).toEqual([fresh]);
+      s = heard(s, 320, [{ type: "turn_end", id: "R2" }]);
+      const page = [asked, again, { ...closing(321, ""), id: "R2" }];
+      expect(cardsOn(shownWith(page, toShow(dropped(s, keptOf(page, s.messages)).messages)), 300)).toEqual(["R2"]);
+    }
   });
 
   it("puts a boss's next own turn's call on a note of its own, never on the row its last turn ended on", () => {

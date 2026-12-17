@@ -145,6 +145,25 @@ describe("conversation", () => {
     }
   });
 
+  it("never puts a boss's own call on an answer to something you sent", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const s = run(
+      [
+        { type: "stream_start", turn_ref: "t1" },
+        { type: "stream_delta", turn_ref: "t1", content: "Hi." },
+        { type: "stream_end", turn_ref: "t1" },
+        { type: "turn_end", turn_ref: "t1" },
+        { type: "turn_alive" },
+        { type: "tool_start", content: "theme.propose: Moss" },
+      ],
+      boss,
+    );
+    expect(s.messages.map((m) => [m.content, m.tools.map((t) => t.name)])).toEqual([
+      ["Hi.", []],
+      ["", ["theme.propose: Moss"]],
+    ]);
+  });
+
   it("starts a boss's next own turn on a note of its own, never on the one its last turn closed", () => {
     const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
     const s = run(
