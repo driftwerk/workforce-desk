@@ -334,14 +334,13 @@ const callsOn = (s: ConversationState): number => {
   return s.messages.findLastIndex((m) => ownNow(s, m));
 };
 
-/** Whether `m` is a boss's live working note of the turn it runs now: begun
- *  since its last turn ended, or was lost. */
-export const ownNow = (s: ConversationState, m: ChatMessage): boolean =>
-  m.role === "assistant" &&
-  !!m.note &&
-  m.id.startsWith(LOCAL_ID) &&
-  m.id !== s.ownEnded?.last &&
-  Date.parse(m.at) >= (s.ownEnded?.at ?? -Infinity);
+/** Whether `m` was begun since a boss's own turn last ended, or was lost. */
+export const sinceOwnEnd = (s: ConversationState, m: ChatMessage): boolean =>
+  m.id !== s.ownEnded?.last && Date.parse(m.at) >= (s.ownEnded?.at ?? -Infinity);
+
+/** Whether `m` is a boss's live working note of the turn it runs now. */
+const ownNow = (s: ConversationState, m: ChatMessage): boolean =>
+  m.role === "assistant" && !!m.note && m.id.startsWith(LOCAL_ID) && sinceOwnEnd(s, m);
 
 const updateLast = (msgs: ChatMessage[], f: (m: ChatMessage) => ChatMessage): ChatMessage[] => {
   for (let i = msgs.length - 1; i >= 0; i--) {
