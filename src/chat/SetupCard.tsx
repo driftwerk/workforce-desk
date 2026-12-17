@@ -619,9 +619,9 @@ export function SetupCard({
 export const SIGNED_IN = "I’m signed in.";
 
 /** When a message's setups started, at the latest: its first setup call,
- *  timed live; else when the message before it came (a kept message's own
- *  time is when its turn ended); else an hour before it, as long as the
- *  hub keeps a setup. */
+ *  timed live; else `before`, where its cards' span begins (a kept
+ *  message's own time is when its turn ended); else an hour before it, as
+ *  long as the hub keeps a setup. */
 export const setupsSince = (m: { at: string; tools?: readonly { name: string; startedAt?: number }[] }, before?: string): string => {
   const calls = (m.tools ?? []).filter((t) => isSetupCall(t) && t.startedAt !== undefined).map((t) => t.startedAt!);
   if (calls.length > 0) return new Date(Math.min(...calls)).toISOString();

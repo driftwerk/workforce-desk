@@ -237,7 +237,7 @@ describe("reading a DM's history", () => {
     ]);
   });
 
-  it("keeps a boss's closing row that said nothing but left a card, never one that only read", async () => {
+  it("keeps a row that said nothing but carries a card, never one that only read", async () => {
     const ran = (tool: string) => [{ tool, ok: true, ms: 3 }];
     answer(() =>
       json({
@@ -246,6 +246,7 @@ describe("reading a DM's history", () => {
           { id: "h2", from: "agent", text: "", mark: { note: true, turn: "c:4", weight: "important", steps: ran("connections.setup") } },
           { id: "h3", from: "agent", text: "", mark: { note: true, turn: "c:5", weight: "routine", steps: ran("crew.read") } },
           { id: "h4", from: "user", text: "", mark: { steps: ran("theme.propose") } },
+          { id: "h5", from: "agent", text: "", desk: { plan: { id: "p1", revision: 2 } } },
         ],
         more: false,
       }),
@@ -254,6 +255,7 @@ describe("reading a DM's history", () => {
     expect(page!.messages.map((m) => [m.id, m.steps?.map((s) => s.tool)])).toEqual([
       ["h1", ["theme.propose"]],
       ["h2", ["connections.setup"]],
+      ["h5", undefined],
     ]);
   });
 

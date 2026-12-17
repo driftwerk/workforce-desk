@@ -31,7 +31,7 @@ import { CloseButton, Dialog } from "../ui/Dialog";
 import { AgentMark } from "../ui/Mark";
 import { AgentChip, AgentTurn, askedBy, TurnOutcome } from "../chat/TurnCard";
 import { PendingSetups } from "../chat/SetupCard";
-import { leavesCards } from "../chat/cards";
+import { cardSpans } from "../chat/cards";
 import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
@@ -383,6 +383,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
   );
   const told = turnsTold(shown);
+  const spans = cardSpans(shown);
   const keptIds = new Set((history?.messages ?? []).map((k) => k.id));
   const threadsOf = new Map(threads.map((t) => [t.parent, t]));
   // What your setting hides, in runs; never what search or a link shows,
@@ -666,7 +667,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                           orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                           answered={exerciseAnswered(m, i, lastYours)}
                           folded={foldsAway(m, told)}
-                          {...turnOf(shown, m, i)}
+                          {...spans.get(m.id)}
                         />
                         <Reactions emoji={reactionsOn.get(m.id)} />
                         {m.role === "assistant" && (
@@ -824,24 +825,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     </Root>
   );
 }
-
-/** Where a message's setups lie among `shown`, for one that set
- *  connections up: from your message it answers (else your last before it:
- *  a delivery between them came mid-turn), or from an answer of the same
- *  turn that set some up before it (kept once its own had started), to the
- *  next of either. Others get none, so a message coming after them
- *  doesn't render them again. */
-export const turnOf = (shown: readonly ChatMessage[], m: ChatMessage, i: number): { turnSince?: string; turnUntil?: string } => {
-  if (!leavesCards(m)) return {};
-  const said = m.replyTo ? shown.findIndex((x) => x.role === "user" && x.clientId === m.replyTo) : -1;
-  const asked = said >= 0 && said < i ? said : shown.slice(0, i).findLastIndex((x) => x.role === "user");
-  const earlier = shown.slice(asked + 1, i).findLastIndex(leavesCards);
-  const from = earlier >= 0 ? shown[asked + 1 + earlier] : asked >= 0 ? shown[asked] : undefined;
-  // Up to your next message, or the next answer that set some up: a
-  // delivery between came mid-turn.
-  const until = shown.slice(i + 1).find((x) => x.role === "user" || leavesCards(x));
-  return { turnSince: from?.at, turnUntil: until?.at };
-};
 
 /** A message in a DM, rendered again only when it, or how it's shown,
  *  changes: not while you type, nor as another message streams in. */

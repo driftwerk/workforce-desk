@@ -120,8 +120,8 @@ export const Message = memo(function Message({
   onSubmitForm,
   onRetry,
   onRemove,
-  turnSince,
-  turnUntil,
+  cardsSince,
+  cardsUntil,
   folded,
   bossChat,
 }: {
@@ -155,10 +155,9 @@ export const Message = memo(function Message({
   onRetry?: (id: string) => void;
   /** Takes a message that wasn't delivered away. */
   onRemove?: (id: string) => void;
-  /** When the message before it came: its turn had started by then. */
-  turnSince?: string;
-  /** When the message after it came. */
-  turnUntil?: string;
+  /** Where the cards its turn's tools left were made ([`cardSpans`]). */
+  cardsSince?: string;
+  cardsUntil?: string;
   /** A working note of a turn that told you something: folded away under
    *  what it told, one muted line. */
   folded?: boolean;
@@ -274,10 +273,10 @@ export const Message = memo(function Message({
           </details>
         )}
         {message.role === "assistant" && origin && setups > 0 && (
-          <SetupCards origin={origin} since={setupsSince(message, turnSince)} until={turnUntil} count={setups} />
+          <SetupCards origin={origin} since={setupsSince(message, cardsSince)} until={cardsUntil ?? message.at} count={setups} />
         )}
         {message.role === "assistant" && origin && proposals > 0 && (
-          <ProposalCards hub={origin.hub} agent={origin.agent} since={turnSince ?? message.at} until={turnUntil} />
+          <ProposalCards hub={origin.hub} agent={origin.agent} since={cardsSince} until={cardsUntil ?? message.at} />
         )}
         {message.attachments && <Attachments files={message.attachments} home={origin} />}
         {message.undelivered && you && (

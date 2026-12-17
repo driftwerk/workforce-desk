@@ -1,6 +1,6 @@
 import type { DeskExtras } from "../hub/types";
 import { preview } from "../preview";
-import { leavesCards } from "./cards";
+import { carriesCard } from "./cards";
 import type { Attachment, Author, ChatMessage, DeskMark, HubAccount } from "./types";
 import { refusal } from "../hub/client";
 import { pairedHub } from "../hub/net";
@@ -78,12 +78,7 @@ export const fromHub = (m: HubMessage): ChatMessage => {
   };
 };
 
-const shown = (m: ChatMessage): boolean =>
-  m.content.trim() !== "" ||
-  !!(m.desk?.approvals?.length || m.desk?.suggestions?.length) ||
-  !!m.attachments?.length ||
-  !!m.requestId ||
-  leavesCards(m);
+const shown = (m: ChatMessage): boolean => m.content.trim() !== "" || !!m.attachments?.length || carriesCard(m);
 
 /** Where a page of a conversation is read from: a Desk channel (the DM
  *  unless said), and the messages before or after one. */

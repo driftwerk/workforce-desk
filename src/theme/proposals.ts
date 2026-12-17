@@ -154,16 +154,15 @@ const answer = async (hub: string, job: ThemeJob): Promise<DeskAnswer> => {
   }
 };
 
-/** How long after its start a turn's proposals may come, on the newest
- *  message. */
-const TURN_MOST_MS = 15 * 60_000;
+/** How far the hub's clock, which times a proposal, may run ahead of when
+ *  Desk heard the call that made it. */
+const SLACK_MS = 5000;
 
-/** The proposals hub `hub`'s agent `agent` made between `since` and
- *  `until` (ISO; a few seconds either side), for the card in its chat. */
+/** The proposals hub `hub`'s agent `agent` made after `since` and by
+ *  `until` (ISO, each as the hub's clock may say it), for the card in its
+ *  chat: spans that meet never share one. */
 export const proposalsFrom = (list: readonly Proposal[], hub: string, agent: string, since?: string, until?: string): Proposal[] => {
-  const slack = 5000;
-  const from = since ? Date.parse(since) - slack : -Infinity;
-  // The newest message has no next one: its turn's, not every later one.
-  const to = until ? Date.parse(until) + slack : since ? Date.parse(since) + TURN_MOST_MS : Infinity;
-  return list.filter((p) => p.hub === hub && p.agent === agent && Date.parse(p.at) >= from && Date.parse(p.at) <= to);
+  const from = since ? Date.parse(since) + SLACK_MS : -Infinity;
+  const to = until ? Date.parse(until) + SLACK_MS : Infinity;
+  return list.filter((p) => p.hub === hub && p.agent === agent && Date.parse(p.at) > from && Date.parse(p.at) <= to);
 };

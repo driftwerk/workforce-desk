@@ -219,6 +219,13 @@ describe("a DM on a hub with client ids", () => {
       expect(shownWith([kept("R", "", ["crew.read"])], live).map((m) => m.id)).toEqual(["R", live[0]!.id]);
       expect(shownWith([kept("R", "Here is Moss.", ["theme.propose"])], live).map((m) => m.id)).toEqual(["R", live[0]!.id]);
     });
+
+    it("is never an earlier turn's kept row that ran the same tools", () => {
+      const s = fold(boss(), [...proposed, { type: "turn_end" }]);
+      const live = toShow(s.messages);
+      const earlier = { ...kept("R0", "", ["theme.propose"]), at: new Date(Date.parse(live[0]!.at) - 30_000).toISOString() };
+      expect(keptOf([earlier], s.messages)).toEqual(new Set());
+    });
   });
 });
 
