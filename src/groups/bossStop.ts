@@ -7,12 +7,14 @@ import { remoteBosses, type BossDone, type RemoteBoss } from "./remoteBoss";
 
 /** `group`'s boss on another hub, read now and told to its sessions'
  *  menus; null when it has none or it couldn't be read. */
+const heard = (group: string, s: RemoteBoss | null): RemoteBoss | null => {
+  useGrantBosses.getState().heard(group, s);
+  return s;
+};
+
 export const readBoss = (group: string): Promise<RemoteBoss | null> =>
   remoteBosses.status(group).then(
-    (s) => {
-      useGrantBosses.getState().heard(group, s);
-      return s;
-    },
+    (s) => heard(group, s),
     () => null,
   );
 
@@ -21,5 +23,9 @@ export const readBoss = (group: string): Promise<RemoteBoss | null> =>
  *  boss as read after it. */
 export const stopBoss = async (group: string): Promise<{ done: BossDone; status: RemoteBoss | null }> => {
   const done = await remoteBosses.unlink(group);
-  return { done, status: await readBoss(group) };
+  const status = await remoteBosses.status(group).then(
+    (s) => heard(group, s),
+    () => (done.cancelled || done.failed.length ? null : heard(group, null)),
+  );
+  return { done, status };
 };

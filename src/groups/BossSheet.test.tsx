@@ -297,15 +297,30 @@ describe("making an agent on a paired hub a group's boss from their settings", (
     expect(useGrantBosses.getState().named.acme).toBeNull();
   });
 
-  it("offers the stop while they are paused or being stopped, as the sidebar still tags them", async () => {
-    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null }, { paused: true });
+  it("offers the stop while they are paused or being stopped, as the sidebar still tags them, without saying they run it", async () => {
+    for (const over of [{ paused: true }, { stopping: true }]) {
+      useGrantBosses.setState({ byGroup: {}, bossed: {}, named: {}, readAt: {} });
+      status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null }, over);
+      render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
+      expect(await screen.findByRole("button", { name: "Stop bossing Acme" })).toBeTruthy();
+      expect(screen.getByText(/^Allan can run one of your groups’ sessions/)).toBeTruthy();
+      expect(calls.invoke).not.toHaveBeenCalledWith("boss_conversation", expect.anything());
+      cleanup();
+    }
+  });
+
+  it("drops the group at once after a clean stop even when its boss can't be read again", async () => {
+    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null });
+    let stopped = false;
+    calls.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "boss_unlink") stopped = true;
+      if (cmd === "boss_status" && stopped) throw new Error("unreadable");
+      return answers(cmd, args);
+    });
     render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
-    expect(await screen.findByRole("button", { name: "Stop bossing Acme" })).toBeTruthy();
-    cleanup();
-    useGrantBosses.setState({ byGroup: {}, bossed: {}, named: {}, readAt: {} });
-    status = linked({ level: "suggest", sees: "replies", budgetUsdPerDay: null }, { stopping: true });
-    render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
-    expect(await screen.findByRole("button", { name: "Stop bossing Acme" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop bossing Acme" }));
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", "Allan no longer bosses Acme: Desk runs it.");
+    expect(screen.queryByRole("button", { name: "Stop bossing Acme" })).toBeNull();
   });
 
   it("says plainly where the stop failed, and keeps the group theirs to stop again", async () => {
