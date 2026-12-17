@@ -3,7 +3,6 @@ import { useChat } from "../chat/store";
 import { agentKey, type Agent } from "../chat/types";
 import { ReminderForm } from "./ReminderForm";
 import { listJobs, listReminders, whenLabel, type JobChoice, type ReminderWire } from "./reminders";
-import { SnoozedRows, useSnoozed } from "./Snoozed";
 
 /** Your reminders with `agent`, soonest first: a new one made, and each
  *  opened to edit or delete, in the reminder form. */
@@ -14,7 +13,6 @@ export function AgentReminders({ agent }: { agent: Agent }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState<{ editing?: ReminderWire } | null>(null);
   const asked = useRef(0);
-  const snoozed = useSnoozed(agentKey(agent));
 
   const read = useCallback(() => {
     if (!hub) return;
@@ -56,12 +54,6 @@ export function AgentReminders({ agent }: { agent: Agent }) {
           New reminder
         </button>
       </div>
-      {snoozed.length > 0 && (
-        <>
-          <span className="small muted">Snoozed</span>
-          <SnoozedRows list={snoozed} />
-        </>
-      )}
       {list === null ? (
         <span className="small faint">Reading them…</span>
       ) : list.length === 0 ? (

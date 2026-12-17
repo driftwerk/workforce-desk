@@ -1,18 +1,20 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clock, dayClock } from "../floor/time";
 import type { Ringing } from "./alarm";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
 
-const { backAt, snoozedOf, SnoozedPill } = await import("./Snoozed");
+const { AgentSnoozed, backAt, snoozedOf, SnoozedPill } = await import("./Snoozed");
 const { raise, resetAlarms, snooze, useAlarms } = await import("./store");
-const { clock, ringing } = await import("./alarm");
+const { ringing } = await import("./alarm");
 
 const NOW = new Date(2026, 11, 17, 9, 0).getTime();
 const MIN = 60_000;
 
 const alarm = (id: string, title: string, over: Partial<Ringing> = {}): Ringing => ({
   ...ringing({}, { id, kind: "reminder", agent: "Ada", agentKey: "dw/ada", text: `\u{1f514} Reminder: ${title}\nA note`, alarm: { name: title } }, NOW)!,
+  snoozeMinutes: 5,
   ...over,
 });
 
@@ -20,6 +22,8 @@ const snoozed = (r: Ringing) => {
   raise(r);
   snooze(r.id);
 };
+
+const pill = () => screen.queryByRole("button", { name: /snoozed/i });
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -39,29 +43,26 @@ describe("what is listed", () => {
     expect(snoozedOf(all, "dw/ada").map((s) => s.alarm.id)).toEqual(["soon", "late"]);
   });
 
-  it("says when each is back: its time today, tomorrow's, or its date further off", () => {
-    const later = NOW + 30 * MIN;
+  it("says when each is back, against today", () => {
     const tomorrow = new Date(2026, 11, 18, 8, 30).getTime();
-    const friday = new Date(2026, 11, 19, 8, 30).getTime();
-    expect(backAt(later, NOW)).toBe(`Back at ${clock(later)}`);
-    expect(backAt(tomorrow, NOW)).toBe(`Back tomorrow at ${clock(tomorrow)}`);
-    expect(backAt(friday, NOW)).toBe(`Back ${new Date(friday).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} at ${clock(friday)}`);
+    expect(backAt(NOW + 30 * MIN, NOW)).toBe(`Back ${clock(NOW + 30 * MIN)}`);
+    expect(backAt(tomorrow, NOW)).toBe(`Back tomorrow ${clock(tomorrow)}`);
   });
 });
 
 describe("the snoozed pill", () => {
   const open = () => {
-    fireEvent.click(screen.getByRole("button", { name: /snoozed/ }));
-    return within(screen.getByRole("dialog", { name: "Snoozed reminders" }));
+    fireEvent.click(pill()!);
+    return within(screen.getByRole("dialog", { name: "Snoozed" }));
   };
 
   it("shows only while something other than a trial is snoozed", () => {
     render(<SnoozedPill />);
-    expect(screen.queryByRole("button", { name: /snoozed/ })).toBeNull();
+    expect(pill()).toBeNull();
     act(() => snoozed(alarm("t", "Try", { trial: true })));
-    expect(screen.queryByRole("button", { name: /snoozed/ })).toBeNull();
+    expect(pill()).toBeNull();
     act(() => snoozed(alarm("a", "Stretch")));
-    expect(screen.getByRole("button", { name: "1 snoozed" })).toBeTruthy();
+    expect(pill()?.textContent).toBe("1 snoozed");
   });
 
   it("lists every snoozed reminder, soonest back first, with whose it is and when it is back", () => {
@@ -70,14 +71,26 @@ describe("the snoozed pill", () => {
       snoozed(alarm("b", "Stretch", { agent: "Bo", agentKey: "dw/bo" }));
     });
     render(<SnoozedPill />);
-    const rows = open().getAllByRole("listitem");
-    expect(rows.map((r) => r.textContent)).toEqual([
-      `StretchBo · Back at ${clock(NOW + 5 * MIN)}Ring nowDismiss`,
-      `Stand upAda · Back at ${clock(NOW + 10 * MIN)}Ring nowDismiss`,
+    expect(open().getAllByRole("listitem").map((r) => r.textContent)).toEqual([
+      `StretchBo · Back ${clock(NOW + 5 * MIN)}Ring nowDismiss`,
+      `Stand upAda · Back ${clock(NOW + 10 * MIN)}Ring nowDismiss`,
     ]);
   });
 
-  it("rings one now, and dismisses another so it never rings again", () => {
+  it("says a day it is back as that day starts", () => {
+    const late = new Date(2026, 11, 17, 23, 50).getTime();
+    vi.setSystemTime(late);
+    act(() => snoozed(alarm("a", "Stand up", { snoozeMinutes: 30 })));
+    render(<SnoozedPill />);
+    const pop = open();
+    const due = late + 30 * MIN;
+    expect(pop.getByRole("listitem").textContent).toContain(`Back tomorrow ${clock(due)}`);
+    act(() => vi.advanceTimersByTime(10 * MIN));
+    expect(pop.getByRole("listitem").textContent).toContain(`Back ${dayClock(due, Date.now())}Ring`);
+    expect(pop.getByRole("listitem").textContent).not.toContain("tomorrow");
+  });
+
+  it("rings one now and dismisses another, which never rings again, focus staying in the list and then on the pill", () => {
     act(() => {
       snoozed(alarm("a", "Stand up"));
       snoozed(alarm("b", "Stretch"));
@@ -86,21 +99,48 @@ describe("the snoozed pill", () => {
     const pop = open();
     fireEvent.click(pop.getByRole("button", { name: "Ring “Stand up” now" }));
     expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "a", snoozed: 1, at: NOW })]);
-    expect(screen.getByRole("button", { name: "1 snoozed" })).toBeTruthy();
+    expect(pill()?.textContent).toBe("1 snoozed");
+    expect(document.activeElement).toBe(pop.getByRole("button", { name: "Ring “Stretch” now" }));
     fireEvent.click(pop.getByRole("button", { name: "Dismiss “Stretch”" }));
     expect(useAlarms.getState().snoozed).toEqual([]);
-    expect(screen.queryByRole("button", { name: /snoozed/ })).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pop.getByText("Nothing is snoozed now.")).toBeTruthy();
+    expect(document.activeElement).toBe(pill());
     act(() => vi.advanceTimersByTime(30 * MIN));
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(pill()).toBeNull();
   });
 
-  it("opens closed again once something is snoozed after all was answered", () => {
+  it("opens closed when something is snoozed again after all was answered", () => {
     act(() => snoozed(alarm("a", "Stand up")));
     render(<SnoozedPill />);
     fireEvent.click(open().getByRole("button", { name: "Dismiss “Stand up”" }));
+    fireEvent.keyDown(document, { key: "Escape" });
     act(() => snoozed(alarm("b", "Stretch")));
-    expect(screen.getByRole("button", { name: "1 snoozed" }).getAttribute("aria-expanded")).toBe("false");
+    expect(pill()?.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("an agent's snoozed reminders", () => {
+  it("lists only that agent's, to ring now or dismiss, focus going on once the last is answered", () => {
+    act(() => {
+      snoozed(alarm("a", "Stand up"));
+      snoozed(alarm("b", "Stretch", { agent: "Bo", agentKey: "dw/bo" }));
+      snoozed(alarm("c", "Drink water", { snoozeMinutes: 10 }));
+    });
+    const emptied = vi.fn();
+    render(<AgentSnoozed agentKey="dw/ada" onEmptied={emptied} />);
+    expect(screen.getAllByRole("listitem").map((r) => r.textContent)).toEqual([
+      `Stand upBack ${clock(NOW + 5 * MIN)}Ring nowDismiss`,
+      `Drink waterBack ${clock(NOW + 10 * MIN)}Ring nowDismiss`,
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss “Drink water”" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Dismiss “Stand up”" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ring “Stand up” now" }));
+    expect(emptied).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Snoozed")).toBeNull();
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);
+    expect(useAlarms.getState().snoozed.map((s) => s.alarm.id)).toEqual(["b"]);
   });
 });

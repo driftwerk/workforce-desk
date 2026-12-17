@@ -247,9 +247,6 @@ export const ringing = (
   };
 };
 
-/** A time of day, as a popup says it. */
-export const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
 /** A length of minutes, as a button says it. */
 export const minutesLabel = (minutes: number): string =>
   minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;

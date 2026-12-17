@@ -437,3 +437,10 @@ body:has(.alarm-window) {
 .snoozed-pop .snoozed-rows {
   border: 0;
 }
+.snoozed-none {
+  margin: 0;
+  padding: 12px 14px;
+}
+#alarms-head:focus {
+  outline: none;
+}

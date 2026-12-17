@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { agentKey, type Agent } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { setAgentAlarm, useSettings } from "../settings/store";
@@ -28,6 +29,7 @@ import {
 } from "./alarm";
 import { AgentReminders } from "./AgentReminders";
 import { playTone } from "./ring";
+import { AgentSnoozed } from "./Snoozed";
 import { raise } from "./store";
 
 /** The most snoozes the stepper offers. */
@@ -158,6 +160,7 @@ export function AgentAlarms({ agent }: { agent: Agent }) {
   const key = agentKey(agent);
   const own = useSettings((s) => s.agentAlarms[key]) ?? {};
   const detached = useDesk((s) => s.detached);
+  const head = useRef<HTMLHeadingElement>(null);
   if (detached) return null;
   const now = settle(own);
   const change = (patch: AgentAlarm) => setAgentAlarm(key, patch);
@@ -166,7 +169,9 @@ export function AgentAlarms({ agent }: { agent: Agent }) {
   const hearsVoice = now.sound === "voice" || now.sound === "tone_then_voice";
   return (
     <section id="alarms" className="agent-section" aria-labelledby="alarms-head">
-      <h2 id="alarms-head">Reminders</h2>
+      <h2 id="alarms-head" ref={head} tabIndex={-1}>
+        Reminders
+      </h2>
       <p className="small faint">How {name}’s reminders and scheduled jobs get your attention. A single reminder can still change any of this for itself.</p>
       <SwitchRow
         label={`Pop up ${name}’s reminders`}
@@ -253,6 +258,7 @@ export function AgentAlarms({ agent }: { agent: Agent }) {
           </div>
         </div>
       )}
+      <AgentSnoozed agentKey={key} onEmptied={() => head.current?.focus()} />
       <AgentReminders agent={agent} />
     </section>
   );

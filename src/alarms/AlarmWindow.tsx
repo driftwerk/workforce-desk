@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { clock } from "../floor/time";
 import { thisWindow } from "../grids/windows";
 import { subscribe } from "../platform";
 import "../styles/alarms.css";
 import { useToldTheme } from "../theme/told";
 import { Mark } from "../ui/Mark";
-import { clock, minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing } from "./alarm";
+import { minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing } from "./alarm";
 import { alarmReady, askAlarm, cardsOf, EDGE, fitsOf, onAlarmState, tellCards, tellFit, type AlarmAction } from "./window";
 
 /** How long after its sound's time is up an unanswered alarm shows as
