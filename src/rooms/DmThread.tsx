@@ -2,8 +2,9 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from
 import { toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
+import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
-import { isRunning, useChat } from "../chat/store";
+import { answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
 import { splitKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
@@ -263,9 +264,8 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
     },
     [stay.pane],
   );
-  const last = convo?.messages.at(-1);
-  const pending = last?.role === "assistant" && last.status === "streaming" && !last.content ? last : undefined;
-  const answering = last?.role === "assistant" && last.status === "streaming" && !!last.content;
+  const pending = workingRowOf(convo);
+  const answering = answeringOf(convo);
   // The message that started the thread is shown once, above: here only
   // while it didn't get there, to send again.
   const liveShown = toShow(pending ? (convo?.messages ?? []).slice(0, -1) : (convo?.messages ?? [])).filter(
@@ -286,6 +286,8 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
     notesHidden(workingNotesOf(updates), conversation, turnsTold(replies), (m) => !kept.has(m.id)),
     notesOpened,
   );
+  // The opening row keeps the window it had; its replies may answer it.
+  const cards = cardsAt(first ? [first, ...replies] : replies);
   useLayoutEffect(() => {
     stay.keep();
   });
@@ -345,7 +347,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
                   <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={openNotes} />
                 ) : (
                   <div key={m.id} className="room-msg">
-                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} />
+                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...cards.get(m.id)} />
                     <Reactions emoji={reactionsOn.get(m.id)} />
                   </div>
                 ),

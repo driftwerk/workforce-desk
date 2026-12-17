@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { HubError } from "../hub/client";
 import type { ConnectionsApi, Setup, SetupNow } from "../hub/connections";
 import { useUi } from "../shell/ui";
-import { SETUP_LIFE_MS, SIGN_IN_ESCAPE_MS, SetupCards, setupsSince, setupsStarted } from "./SetupCard";
+import { SETUP_LIFE_MS, SIGN_IN_ESCAPE_MS, SetupCards, setupsSince } from "./SetupCard";
 import { useChat } from "./store";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -289,11 +289,6 @@ it("shows only the setups the message started", async () => {
   await show(api([setup({ id: "old", name: "Old", startedAt: "2026-11-11T10:00:00Z", askedAt: "2026-11-11T10:00:00Z" }), setup()]));
   expect(screen.queryByRole("region", { name: "Setting up GitHub · Old" })).toBeNull();
   expect(screen.getByRole("region", { name: "Setting up GitHub · GitHub" })).toBeTruthy();
-});
-
-it("counts the setups a turn started", () => {
-  expect(setupsStarted([{ tool: "connections.setup" }, { tool: "browser.navigate" }, { name: "connections.setup" }])).toBe(2);
-  expect(setupsStarted(undefined)).toBe(0);
 });
 
 it("finds a kept message's setups from the message before it, not its own time, which is its turn's end", () => {

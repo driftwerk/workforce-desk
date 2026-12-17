@@ -1,4 +1,4 @@
-import { ProposalCards, proposalsMade } from "../settings/ThemeProposals";
+import { ProposalCards } from "../settings/ThemeProposals";
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
 import { memo, useMemo, type ReactNode } from "react";
 import { Attachments, type FileHome } from "../attachments/Attachments";
@@ -23,7 +23,8 @@ import { PlanSignIn } from "../floor/PlanCards";
 import { TicketKeys } from "../board/TicketChip";
 import { commandMarkdown, shownText } from "../chat/commands";
 import { formAnswerParts } from "../chat/forms";
-import { SetupCards, setupsSince, setupsStarted } from "../chat/SetupCard";
+import { SetupCards, setupsSince } from "../chat/SetupCard";
+import { lonelySpan, proposalsMade, setupsStarted, type CardsAt } from "../chat/cards";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 import { WorkingNote } from "./BossConversation";
 
@@ -119,8 +120,10 @@ export const Message = memo(function Message({
   onSubmitForm,
   onRetry,
   onRemove,
-  turnSince,
-  turnUntil,
+  setupsAfter,
+  setupsBy,
+  proposalsAfter,
+  proposalsBy,
   folded,
   bossChat,
 }: {
@@ -154,14 +157,10 @@ export const Message = memo(function Message({
   onRetry?: (id: string) => void;
   /** Takes a message that wasn't delivered away. */
   onRemove?: (id: string) => void;
-  /** When the message before it came: its turn had started by then. */
-  turnSince?: string;
-  /** When the message after it came. */
-  turnUntil?: string;
   /** A working note of a turn that told you something: folded away under
    *  what it told, one muted line. */
   folded?: boolean;
-}) {
+} & CardsAt) {
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
   const host = useMemo<RichHost>(
@@ -273,10 +272,10 @@ export const Message = memo(function Message({
           </details>
         )}
         {message.role === "assistant" && origin && setups > 0 && (
-          <SetupCards origin={origin} since={setupsSince(message, turnSince)} until={turnUntil} count={setups} />
+          <SetupCards origin={origin} since={setupsSince(message, setupsAfter)} until={setupsBy} count={setups} />
         )}
         {message.role === "assistant" && origin && proposals > 0 && (
-          <ProposalCards hub={origin.hub} agent={origin.agent} since={turnSince ?? message.at} until={turnUntil} />
+          <ProposalCards hub={origin.hub} agent={origin.agent} {...(proposalsAfter === undefined ? lonelySpan(message) : { since: proposalsAfter, until: proposalsBy })} />
         )}
         {message.attachments && <Attachments files={message.attachments} home={origin} />}
         {message.undelivered && you && (

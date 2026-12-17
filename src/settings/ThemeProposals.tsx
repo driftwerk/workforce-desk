@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { uploadAll } from "../attachments/upload";
 import { useChat } from "../chat/store";
-import { toolNameOf } from "../chat/toolLine";
 import { agentKey, DESK_DM, workspaces, type Agent } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { openTarget } from "../shell/navigate";
@@ -136,13 +135,6 @@ export function ProposalCard({ proposal: p, inChat = false }: { proposal: Propos
     </section>
   );
 }
-
-/** The tools that make a proposal. */
-const PROPOSES = new Set(["theme.propose", "theme.revise"]);
-
-/** How many proposals a turn's tools made. */
-export const proposalsMade = (tools: readonly { name?: string; tool?: string }[] | undefined): number =>
-  (tools ?? []).filter((t) => PROPOSES.has(toolNameOf(t.name ?? t.tool ?? ""))).length;
 
 /** The proposals an agent's message made, as Desk keeps them: one card a
  *  proposal, on the newest message that made or changed it. */

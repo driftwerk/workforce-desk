@@ -154,16 +154,11 @@ const answer = async (hub: string, job: ThemeJob): Promise<DeskAnswer> => {
   }
 };
 
-/** How long after its start a turn's proposals may come, on the newest
- *  message. */
-const TURN_MOST_MS = 15 * 60_000;
-
-/** The proposals hub `hub`'s agent `agent` made between `since` and
- *  `until` (ISO; a few seconds either side), for the card in its chat. */
+/** The proposals hub `hub`'s agent `agent` made after `since` and by
+ *  `until` (ISO), for the card in its chat: spans that meet never share
+ *  one. */
 export const proposalsFrom = (list: readonly Proposal[], hub: string, agent: string, since?: string, until?: string): Proposal[] => {
-  const slack = 5000;
-  const from = since ? Date.parse(since) - slack : -Infinity;
-  // The newest message has no next one: its turn's, not every later one.
-  const to = until ? Date.parse(until) + slack : since ? Date.parse(since) + TURN_MOST_MS : Infinity;
-  return list.filter((p) => p.hub === hub && p.agent === agent && Date.parse(p.at) >= from && Date.parse(p.at) <= to);
+  const from = since ? Date.parse(since) : -Infinity;
+  const to = until ? Date.parse(until) : Infinity;
+  return list.filter((p) => p.hub === hub && p.agent === agent && Date.parse(p.at) > from && Date.parse(p.at) <= to);
 };

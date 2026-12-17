@@ -127,7 +127,80 @@ describe("conversation", () => {
     ]);
     expect(s.messages.map((m) => m.content)).toEqual(["Right."]);
     expect(s.messages[0]!.tools).toEqual([
-      { name: "memory.recall", done: true, startedAt: expect.any(Number) },
+      { name: "memory.recall", done: true, startedAt: expect.any(Number), endedAt: expect.any(Number) },
+    ]);
+  });
+
+  it("ends a call whose end never came once its turn is over, stopped or failed", () => {
+    for (const over of [{ type: "turn_end" }, { type: "error", error: "Stopped." }] as const) {
+      const s = run([{ type: "tool_start", content: "theme.propose: Moss" }, over]);
+      expect(s.messages[0]!.tools).toEqual([{ name: "theme.propose: Moss", done: true, startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+    }
+  });
+
+  it("leaves a call running when another turn ends: a send of yours refused, or handed to a boss whose own turn runs on", () => {
+    for (const other of [{ type: "turn_end", turn_ref: "r9" }, { type: "error", turn_ref: "r9", content: "busy" }] as const) {
+      const s = run([{ type: "tool_start", content: "connections.setup: GitHub" }, other]);
+      expect(s.messages[0]!.tools[0]).toMatchObject({ done: false });
+    }
+  });
+
+  it("looks for a boss turn's closing words only since the last one, whose end was lost, was taken as over", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const lost = resynced(run([{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Making one." }], boss), Date.now() + 1);
+    const s = run([{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Fern" }, { type: "tool_end" }, { type: "turn_end", id: "R2" }], lost);
+    expect(s.messages.map((m) => [m.id === "R2", m.content])).toEqual([
+      [false, "Making one."],
+      [false, ""],
+    ]);
+  });
+
+  it("leaves a boss's own note being said when another turn ends, never a row it can't place", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const unplaced = { id: "x", role: "assistant" as const, content: "Elsewhere", status: "streaming" as const, tools: [], at: new Date().toISOString() };
+    const s = run([{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Mine" }], boss);
+    expect(run([{ type: "turn_end", turn_ref: "t9" }], { ...s, messages: [...s.messages, unplaced] }).messages.map((m) => [m.content, m.status])).toEqual([
+      ["Mine", "streaming"],
+      ["Elsewhere", "complete"],
+    ]);
+  });
+
+  it("never puts a boss's own call on an answer to something you sent", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const s = run(
+      [
+        { type: "stream_start", turn_ref: "t1" },
+        { type: "stream_delta", turn_ref: "t1", content: "Hi." },
+        { type: "stream_end", turn_ref: "t1" },
+        { type: "turn_end", turn_ref: "t1" },
+        { type: "turn_alive" },
+        { type: "tool_start", content: "theme.propose: Moss" },
+      ],
+      boss,
+    );
+    expect(s.messages.map((m) => [m.content, m.tools.map((t) => t.name)])).toEqual([
+      ["Hi.", []],
+      ["", ["theme.propose: Moss"]],
+    ]);
+  });
+
+  it("starts a boss's next own turn on a note of its own, never on the one its last turn closed", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const s = run(
+      [
+        { type: "turn_alive" },
+        { type: "stream_start" },
+        { type: "stream_delta", content: "Done." },
+        { type: "stream_end" },
+        { type: "turn_end", id: "R1" },
+        { type: "turn_alive" },
+        { type: "tool_start", content: "theme.propose: Moss" },
+      ],
+      boss,
+    );
+    expect(s.messages.map((m) => [m.id === "R1", m.tools.map((t) => t.name)])).toEqual([
+      [true, []],
+      [false, ["theme.propose: Moss"]],
     ]);
   });
 
@@ -499,6 +572,13 @@ const stamp = (
 ): ServerMessage => ({ type, turn_ref: "t1", id: "r1", ...more });
 
 describe("a Desk connection's turns", () => {
+  it("ends the running calls of the turn that failed, never another's", () => {
+    const running = [declared, stamp("stream_start"), stamp("tool_start", { content: "theme.propose: Moss" })];
+    const callOf = (s: ConversationState) => s.messages.find((m) => m.tools.length > 0)!.tools[0]!;
+    expect(callOf(run([...running, stamp("error", { content: "boom" })]))).toMatchObject({ done: true });
+    expect(callOf(run([...running, stamp("error", { turn_ref: "t2", id: "r2", content: "busy" })]))).toMatchObject({ done: false });
+  });
+
   it("folds a streamed answer into the draft of its turn, by ref", () => {
     const s = run([
       declared,
@@ -811,6 +891,34 @@ describe("sending on a Desk connection", () => {
     socket.receive(connected);
     return { c, socket };
   };
+
+  it("ends the calls of a turn you stop", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    let state = emptyConversation();
+    const c = new Conversation(hub, "scout", (next) => (state = next));
+    const socket = FakeSocket.find("/ws", "scout")!;
+    await new Promise((r) => setTimeout(r, 0));
+    socket.receive(declared);
+    socket.receive({ type: "tool_start", content: "theme.propose: Moss" });
+    c.cancel();
+    expect(state.messages.at(-1)!.tools).toEqual([{ name: "theme.propose: Moss", done: true, startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+  });
+
+  it("takes a boss's own turn you stop as over: its next call starts a note of its own", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    let state = emptyConversation();
+    const c = new Conversation(hub, "scout", (next) => (state = next));
+    const socket = FakeSocket.find("/ws", "scout")!;
+    await new Promise((r) => setTimeout(r, 0));
+    socket.receive(declared);
+    c.endsOwnTurns(true);
+    socket.receive({ type: "turn_alive" });
+    socket.receive({ type: "tool_start", content: "theme.propose: Moss" });
+    c.cancel();
+    socket.receive({ type: "turn_alive" });
+    socket.receive({ type: "tool_start", content: "theme.propose: Fern" });
+    expect(state.messages.map((m) => m.tools.map((t) => t.name))).toEqual([["theme.propose: Moss"], ["theme.propose: Fern"]]);
+  });
 
   it("sends the turn, a ref and that it answers approvals to a hub that takes them", async () => {
     const { c, socket } = await open(declared);

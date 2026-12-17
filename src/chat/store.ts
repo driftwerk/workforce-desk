@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { Conversation, emptyConversation, type ConversationState, type QueuedOutcome } from "./conversation";
+import { Conversation, emptyConversation, sinceOwnEnd, type ConversationState, type QueuedOutcome } from "./conversation";
 import { currentTurn, type PausedTurn } from "./turnStatus";
 import { cursorIn, fetchHistory, prepend } from "./history";
 import { settle, type Reading } from "./legacy";
@@ -352,6 +352,22 @@ export const isRunning = (c: ConversationState | undefined, now = Date.now()): b
       Object.values(c.turns).some(
         (t) => t.acked && t.state === "live" && !stopped.has(t.ref) && now - (t.heardAt ?? now) < STREAM_END_GRACE_MS,
       )));
+
+/** The answer conversation `c` shows as its turn's working row (with the
+ *  tools it has run) while it has said nothing yet. In a boss's DM, only
+ *  while a turn runs, and a note only if begun since its last turn ended,
+ *  so one a dropped or lapsed turn left shows, with its cards. */
+export const workingRowOf = (c: ConversationState | undefined): ChatMessage | undefined => {
+  const last = c?.messages.at(-1);
+  if (!c || last?.role !== "assistant" || last.status !== "streaming" || last.content) return undefined;
+  return !c.endsOwn || (isRunning(c) && (!last.note || sinceOwnEnd(c, last))) ? last : undefined;
+};
+
+/** Whether conversation `c`'s answer is being said. */
+export const answeringOf = (c: ConversationState | undefined): boolean => {
+  const last = c?.messages.at(-1);
+  return last?.role === "assistant" && last.status === "streaming" && !!last.content;
+};
 
 /** Sends what's queued for `key`'s agent, as one message, once nothing is
  *  running there, the queue isn't paused or being edited, and nothing of it

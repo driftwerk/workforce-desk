@@ -12,6 +12,7 @@
 // what was said after it: nor below a message sent from here after it, which
 // it goes before once that one is kept.
 import { LOCAL_ID } from "./history";
+import { toolNameOf } from "./toolLine";
 import type { ChatMessage } from "./types";
 
 /** How much earlier than a live message the hub's copy of it may say it
@@ -26,16 +27,36 @@ const unnamed = (m: ChatMessage): boolean =>
  *  and the steps a kept one does are not its words. */
 const wordsOf = (m: ChatMessage): string => m.content.replace(/\s+/g, " ").trim();
 
+/** The tools `m` ran, by name: live, or as kept steps. */
+const ranBy = (m: ChatMessage): string[] => [...(m.steps ?? []).map((s) => s.tool), ...m.tools.map((t) => t.name)].map(toolNameOf);
+
+/** Whether `live`'s tools are among `kept`'s, in the order they ran. */
+const ranWithin = ([tool, ...rest]: readonly string[], kept: readonly string[]): boolean => {
+  if (tool === undefined) return true;
+  const at = kept.indexOf(tool);
+  return at >= 0 && ranWithin(rest, kept.slice(at + 1));
+};
+
+/** Whether kept `k` says what live `m` does: its words, or, saying
+ *  nothing, every tool it ran. */
+const saysWhat = (k: ChatMessage, m: ChatMessage): boolean => {
+  const words = wordsOf(m);
+  return wordsOf(k) === words && (words !== "" || ranWithin(ranBy(m), ranBy(k)));
+};
+
 /** How much later than a live answer began its kept copy may say it was:
  *  a long turn is kept as it ends, and the clocks may differ. */
 export const LATE_MS = 60 * 60_000;
 
 /** How far kept `k` is in time from live `m`, if it could be its copy: not
- *  from well before it, nor from far after it. Null where it couldn't be,
- *  or where either has no time. */
+ *  from well before it (from before it at all, where `m` said nothing and
+ *  is known only by its tools, which an earlier turn may have run too), nor
+ *  from far after it. Null where it couldn't be, or where either has no
+ *  time. */
 const apart = (k: ChatMessage, m: ChatMessage): number | null => {
   const d = Date.parse(k.at) - Date.parse(m.at);
-  return Number.isNaN(d) || d < -SKEW_MS || d > LATE_MS ? null : Math.abs(d);
+  const earliest = wordsOf(m) === "" ? 0 : -SKEW_MS;
+  return Number.isNaN(d) || d < earliest || d > LATE_MS ? null : Math.abs(d);
 };
 
 /** Whether `k` and `m` answer the same question, where both say which: the
@@ -51,7 +72,8 @@ const sameAuthor = (k: ChatMessage, m: ChatMessage): boolean =>
  *  answer, its tools, its failure) once its turn is over and the hub kept
  *  the turn's own word on the message it was asked with. An answer with no
  *  id of the hub's is the kept answer nearest it in time (not from well
- *  before it, nor far after) that says the same, by the same one and to the
+ *  before it, nor far after) that says the same (or, saying nothing, ran
+ *  the tools it ran, and not from before it), by the same one and to the
  *  same question where both say, and is no other live message's. */
 export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[]): Set<string> => {
   const ids = new Set(kept.map((m) => m.id));
@@ -62,18 +84,17 @@ export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[
   for (const m of live) {
     if (ids.has(m.id) || (m.clientId && clientIds.has(m.clientId))) drop.add(m.id);
     else if (m.role !== "user" && m.replyTo && m.status !== "streaming" && answered.has(m.replyTo)) drop.add(m.id);
-    else if (unnamed(m) && wordsOf(m) !== "") byWords.push(m);
+    else if (unnamed(m) && (wordsOf(m) !== "" || m.tools.length > 0)) byWords.push(m);
   }
   if (byWords.length === 0) return drop;
   // A kept row a live message is by its id is that one's, never another's.
   const taken = new Set(live.map((m) => m.id));
   const answers = inOrder(kept).filter((k) => k.role === "assistant" && !taken.has(k.id));
   for (const m of byWords) {
-    const words = wordsOf(m);
     let k: ChatMessage | undefined;
     let nearest = Infinity;
     for (const c of answers) {
-      const d = taken.has(c.id) || !sameAuthor(c, m) || !sameQuestion(c, m) || wordsOf(c) !== words ? null : apart(c, m);
+      const d = taken.has(c.id) || !sameAuthor(c, m) || !sameQuestion(c, m) || !saysWhat(c, m) ? null : apart(c, m);
       if (d !== null && d < nearest) [k, nearest] = [c, d];
     }
     if (!k) continue;
