@@ -731,7 +731,7 @@ fn desk_ready(window: tauri::WebviewWindow, frames: State<'_, Frames>, backgroun
 /// one's (an alarm's) clear; a colour that isn't one is left out.
 #[tauri::command]
 fn window_background(window: tauri::WebviewWindow, background: String) {
-    if alarm_window::is_clear(window.label()) {
+    if alarm_window::is_clear(&window) {
         return;
     }
     match theme_colour(&background) {
@@ -907,6 +907,13 @@ async fn face_window_close(
 #[tauri::command]
 async fn alarm_screens(app: tauri::AppHandle) -> CommandResult<alarm_window::Screens> {
     blocking(move || Ok(alarm_window::screens(&app))).await
+}
+
+/// Where the cards stand on this alarm window's page: a clear one takes
+/// clicks on them alone.
+#[tauri::command]
+fn alarm_cards(window: tauri::WebviewWindow, cards: Vec<alarm_window::Card>) {
+    alarm_window::take_clicks_on(&window, &cards);
 }
 
 /// Shows each alarm window `shown` says, as it says, and closes the rest:
@@ -1731,6 +1738,7 @@ pub fn run() {
             face_window_close,
             alarm_screens,
             alarm_windows_show,
+            alarm_cards,
             grid_windows_open,
             main_window_focus,
             grid_window_mode,
@@ -2011,13 +2019,13 @@ mod tests {
                 "{cmd} in the face: {refused}"
             );
         }
-        // The alarm's own window shows itself and tells the main window what
-        // was pressed, and can do nothing else of Desk's.
-        let own = ask("alarm-top_right-0", "desk_ready");
-        assert!(
-            !own.contains("not allowed"),
-            "desk_ready in the alarm: {own}"
-        );
+        // The alarm's own window shows itself, says where its cards are and
+        // tells the main window what was pressed, and can do nothing else of
+        // Desk's.
+        for cmd in ["desk_ready", "alarm_cards"] {
+            let own = ask("alarm-top_right-0", cmd);
+            assert!(!own.contains("not allowed"), "{cmd} in the alarm: {own}");
+        }
         for cmd in [
             "hub_fetch",
             "settings_save",

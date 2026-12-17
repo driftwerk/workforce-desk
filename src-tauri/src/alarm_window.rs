@@ -1,8 +1,20 @@
 //! The alarms' own windows (`alarm-…`): frameless and clear but for what
-//! they show (opaque on Linux), always on top, on every Space, and never
-//! taking focus as they show. Each stands at one position on one screen,
-//! and its page (`src/alarms/AlarmWindow.tsx`) shows what rings there. They
-//! go with the main window.
+//! they show (opaque on Linux without a compositor), taking clicks on their
+//! cards alone, always on top, on every Space, and never taking focus as
+//! they show. Each stands at one position on one screen, and its page
+//! (`src/alarms/AlarmWindow.tsx`) shows what rings there. They go with the
+//! main window.
+
+#[cfg(not(target_os = "linux"))]
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow};
@@ -167,7 +179,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, shown: &Shown) -> tauri::Result<()> 
             window
         }
         None => {
-            let clear = is_clear(&shown.label);
+            let clear = can_clear(app);
             let window = crate::windows::make(app, &shown.label, |builder| {
                 let builder = builder
                     .title("Alarm")
@@ -237,21 +249,300 @@ pub fn is_alarm(label: &str) -> bool {
     label.starts_with(PREFIX)
 }
 
-/// Whether alarm windows can be clear: Linux's webview can't count on a
-/// compositor to draw through one, so there they stay opaque.
-const CLEAR: bool = cfg!(any(target_os = "macos", target_os = "windows"));
-
-/// Whether window `label` is clear but for what its page paints.
-pub fn is_clear(label: &str) -> bool {
-    CLEAR && is_alarm(label)
-}
-
 /// Takes away each alarm window not in `keep`.
 pub fn close_others<R: Runtime>(app: &AppHandle<R>, keep: &[String]) {
     app.webview_windows()
         .into_iter()
         .filter(|(label, _)| is_alarm(label) && !keep.contains(label))
         .for_each(|(_, w)| crate::windows::unmake(&w));
+}
+
+/// Whether `window` is an alarm's, drawn clear but for what its page
+/// paints. On Linux, on the main thread.
+pub fn is_clear<R: Runtime>(window: &WebviewWindow<R>) -> bool {
+    is_alarm(window.label()) && drawn_clear(window)
+}
+
+/// Whether a window made now can be clear: macOS and Windows draw one so.
+#[cfg(not(target_os = "linux"))]
+fn can_clear<R: Runtime>(_app: &AppHandle<R>) -> bool {
+    true
+}
+
+#[cfg(not(target_os = "linux"))]
+fn drawn_clear<R: Runtime>(_window: &WebviewWindow<R>) -> bool {
+    true
+}
+
+/// Whether a window made now can be clear: on Linux only where a
+/// compositor draws through one, else it shows black. GDK answers on the
+/// main thread, which this waits for.
+#[cfg(target_os = "linux")]
+fn can_clear<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(
+            gtk::gdk::Screen::default()
+                .is_some_and(|s| s.is_composited() && s.rgba_visual().is_some()),
+        );
+    })
+    .is_ok()
+        && rx.recv().unwrap_or(false)
+}
+
+/// Whether `window` was made clear and a compositor still draws through it.
+#[cfg(target_os = "linux")]
+fn drawn_clear<R: Runtime>(window: &WebviewWindow<R>) -> bool {
+    use gtk::prelude::WidgetExt;
+    window.gtk_window().is_ok_and(|w| {
+        w.visual().is_some_and(|v| v.depth() == 32) && w.screen().is_some_and(|s| s.is_composited())
+    })
+}
+
+/// One card on an alarm window's page, in CSS pixels from its top left.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Card {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub radius: f64,
+}
+
+impl Card {
+    /// From where to where across the card is at height `y`, its rounded
+    /// corners left out; none above or below it.
+    fn span(&self, y: f64) -> Option<(f64, f64)> {
+        let (top, bottom) = (self.y, self.y + self.height);
+        if !(top..=bottom).contains(&y) {
+            return None;
+        }
+        let r = self.radius.min(self.width.min(self.height) / 2.0).max(0.0);
+        let dy = (top + r - y).max(y - (bottom - r)).max(0.0);
+        let inset = r - (r * r - dy * dy).sqrt();
+        Some((self.x + inset, self.x + self.width - inset))
+    }
+
+    /// Whether the point (`x`, `y`) is on the card.
+    #[cfg(any(not(target_os = "linux"), test))]
+    fn holds(&self, x: f64, y: f64) -> bool {
+        self.span(y).is_some_and(|(l, r)| (l..=r).contains(&x))
+    }
+
+    /// The card as whole pixels, a row of them at a time, on a page
+    /// `height` tall: `[x, y, width, height]`.
+    #[cfg(any(target_os = "linux", test))]
+    fn rows(&self, height: i32) -> impl Iterator<Item = [i32; 4]> + '_ {
+        let top = (self.y.floor() as i32).max(0);
+        let bottom = ((self.y + self.height).ceil() as i32).min(height);
+        (top..bottom).filter_map(move |y| {
+            let (l, r) = self.span(f64::from(y) + 0.5)?;
+            let (l, r) = (l.round() as i32, r.round() as i32);
+            (r > l).then_some([l, y, r - l, 1])
+        })
+    }
+}
+
+/// No page is taller than this, in CSS pixels.
+#[cfg(target_os = "linux")]
+const TALLEST: i32 = 1 << 14;
+
+/// Lets a clear alarm `window` take clicks on its `cards` alone, the rest
+/// going through to what is behind it; an opaque one takes them all. On
+/// Linux its input shape, on the main thread.
+#[cfg(target_os = "linux")]
+pub fn take_clicks_on<R: Runtime>(window: &WebviewWindow<R>, cards: &[Card]) {
+    use gtk::cairo::{RectangleInt, Region};
+    use gtk::prelude::WidgetExt;
+    let Ok(toplevel) = window.gtk_window() else {
+        return;
+    };
+    let shape = is_clear(window).then(|| {
+        let rows: Vec<_> = cards
+            .iter()
+            .flat_map(|c| c.rows(TALLEST))
+            .map(|[x, y, w, h]| RectangleInt::new(x, y, w, h))
+            .collect();
+        Region::create_rectangles(&rows)
+    });
+    toplevel.input_shape_combine_region(shape.as_ref());
+}
+
+/// How often a clear alarm window looks where the pointer is.
+#[cfg(not(target_os = "linux"))]
+const TICK: Duration = Duration::from_millis(50);
+
+/// Where a window's page stands: its top left in pixels at `scale`, and
+/// the scale the pointer's position comes in (on macOS the primary
+/// screen's, elsewhere the window's own).
+#[cfg(any(not(target_os = "linux"), test))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Frame {
+    origin: tauri::PhysicalPosition<i32>,
+    scale: f64,
+    pointer_scale: f64,
+}
+
+#[cfg(not(target_os = "linux"))]
+fn frame_of<R: Runtime>(window: &WebviewWindow<R>) -> Option<Frame> {
+    let scale = window.scale_factor().ok()?;
+    Some(Frame {
+        origin: window.inner_position().ok()?,
+        scale,
+        pointer_scale: if cfg!(target_os = "macos") {
+            window.primary_monitor().ok()??.scale_factor()
+        } else {
+            scale
+        },
+    })
+}
+
+/// One clear alarm window watched: a number of its own, its cards and
+/// where its page stands.
+#[cfg(any(not(target_os = "linux"), test))]
+#[derive(Debug, Clone)]
+struct Seen {
+    id: u64,
+    cards: Vec<Card>,
+    frame: Option<Frame>,
+}
+
+/// The clear alarm windows watched, by label, and whether one looks where
+/// the pointer is.
+#[cfg(not(target_os = "linux"))]
+struct Watched {
+    windows: BTreeMap<String, Seen>,
+    looking: bool,
+}
+
+#[cfg(not(target_os = "linux"))]
+static WATCHED: Mutex<Watched> = Mutex::new(Watched {
+    windows: BTreeMap::new(),
+    looking: false,
+});
+
+#[cfg(not(target_os = "linux"))]
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Lets a clear alarm `window` take clicks on its `cards` alone, the rest
+/// going through to what is behind it. Elsewhere than Linux a window takes
+/// clicks everywhere or nowhere, so while the pointer is off its cards it
+/// takes none.
+#[cfg(not(target_os = "linux"))]
+pub fn take_clicks_on<R: Runtime>(window: &WebviewWindow<R>, cards: &[Card]) {
+    if !is_clear(window) {
+        return;
+    }
+    let label = window.label().to_string();
+    let frame = frame_of(window);
+    let mut watched = WATCHED.lock().expect("watched");
+    match watched.windows.get_mut(&label) {
+        Some(seen) => {
+            seen.cards = cards.to_vec();
+            seen.frame = frame;
+        }
+        None => {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            watched.windows.insert(
+                label.clone(),
+                Seen {
+                    id,
+                    cards: cards.to_vec(),
+                    frame,
+                },
+            );
+            let moved = window.clone();
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::Destroyed => {
+                    let mut watched = WATCHED.lock().expect("watched");
+                    if watched.windows.get(&label).is_some_and(|s| s.id == id) {
+                        watched.windows.remove(&label);
+                    }
+                }
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                    let frame = frame_of(&moved);
+                    if let Some(seen) = WATCHED
+                        .lock()
+                        .expect("watched")
+                        .windows
+                        .get_mut(&label)
+                        .filter(|s| s.id == id)
+                    {
+                        seen.frame = frame;
+                    }
+                }
+                _ => {}
+            });
+        }
+    }
+    if !watched.looking {
+        watched.looking = true;
+        let app = window.app_handle().clone();
+        thread::spawn(move || look(&app));
+    }
+}
+
+/// Lets each watched window take clicks while the pointer is on one of its
+/// cards and none while it isn't, until no window is watched.
+#[cfg(not(target_os = "linux"))]
+fn look<R: Runtime>(app: &AppHandle<R>) {
+    let mut through: HashMap<u64, bool> = HashMap::new();
+    loop {
+        thread::sleep(TICK);
+        let windows: Vec<_> = {
+            let mut watched = WATCHED.lock().expect("watched");
+            if watched.windows.is_empty() {
+                watched.looking = false;
+                return;
+            }
+            watched.windows.clone().into_iter().collect()
+        };
+        through.retain(|id, _| windows.iter().any(|(_, s)| s.id == *id));
+        let Ok(at) = app.cursor_position() else {
+            continue;
+        };
+        for (label, id, pass) in flips(at, &windows, &through) {
+            if app
+                .get_webview_window(label)
+                .is_some_and(|w| w.set_ignore_cursor_events(pass).is_ok())
+            {
+                through.insert(id, pass);
+            }
+        }
+    }
+}
+
+/// The windows among `windows` whose clicks flip with the pointer at `at`,
+/// each with its number and whether it now lets clicks through; `through`
+/// says which let them through already.
+#[cfg(any(not(target_os = "linux"), test))]
+fn flips<'a>(
+    at: tauri::PhysicalPosition<f64>,
+    windows: &'a [(String, Seen)],
+    through: &std::collections::HashMap<u64, bool>,
+) -> Vec<(&'a str, u64, bool)> {
+    windows
+        .iter()
+        .filter_map(|(label, seen)| {
+            let (x, y) = on_page(at, seen.frame?);
+            let pass = !seen.cards.iter().any(|c| c.holds(x, y));
+            (through.get(&seen.id).copied().unwrap_or(false) != pass).then_some((
+                label.as_str(),
+                seen.id,
+                pass,
+            ))
+        })
+        .collect()
+}
+
+/// The pointer at `at` on the page `frame` places, in CSS pixels from its
+/// top left.
+#[cfg(any(not(target_os = "linux"), test))]
+fn on_page(at: tauri::PhysicalPosition<f64>, frame: Frame) -> (f64, f64) {
+    (
+        at.x / frame.pointer_scale - f64::from(frame.origin.x) / frame.scale,
+        at.y / frame.pointer_scale - f64::from(frame.origin.y) / frame.scale,
+    )
 }
 
 #[cfg(test)]
@@ -323,15 +614,143 @@ mod tests {
         );
     }
 
+    /// Not on Windows, where a test binary can't make an app (see lib.rs).
+    #[cfg(not(windows))]
     #[test]
-    fn only_alarm_windows_are_clear_and_only_where_a_window_can_be() {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        assert!(is_clear("alarm-top_right-0"));
-        #[cfg(target_os = "linux")]
-        assert!(!is_clear("alarm-top_right-0"));
+    fn only_alarm_windows_are_clear() {
+        let app = tauri::test::mock_app();
         for label in [crate::face_window::LABEL, "main", "alarms"] {
-            assert!(!is_clear(label), "{label}");
+            let window = crate::windows::make(app.handle(), label, |b| b).unwrap();
+            assert!(!is_clear(&window), "{label}");
         }
+        #[cfg(target_os = "macos")]
+        assert!(is_clear(
+            &crate::windows::make(app.handle(), "alarm-top_right-0", |b| b).unwrap()
+        ));
+    }
+
+    const CARD: Card = Card {
+        x: 12.0,
+        y: 12.0,
+        width: 400.0,
+        height: 240.0,
+        radius: 16.0,
+    };
+
+    #[test]
+    fn a_card_holds_what_is_within_its_rounded_corners() {
+        assert!(CARD.holds(200.0, 100.0));
+        assert!(CARD.holds(12.0, 100.0) && CARD.holds(412.0, 100.0));
+        assert!(CARD.holds(28.0, 12.0) && CARD.holds(396.0, 252.0));
+        assert!(CARD.holds(17.0, 17.0));
+        assert!(!CARD.holds(13.0, 13.0) && !CARD.holds(411.0, 251.0));
+        assert!(!CARD.holds(11.0, 100.0) && !CARD.holds(413.0, 100.0));
+        assert!(!CARD.holds(200.0, 11.0) && !CARD.holds(200.0, 253.0));
+    }
+
+    #[test]
+    fn the_gaps_between_and_around_cards_hold_nothing() {
+        let below = Card { y: 260.0, ..CARD };
+        let cards = [CARD, below];
+        let on = |x, y| cards.iter().any(|c| c.holds(x, y));
+        assert!(on(200.0, 251.0) && on(200.0, 261.0));
+        assert!(!on(200.0, 256.0) && !on(6.0, 200.0) && !on(200.0, 6.0));
+    }
+
+    #[test]
+    fn a_card_too_small_for_its_radius_rounds_to_a_circle_and_a_bad_one_holds_nothing() {
+        let dot = Card {
+            width: 10.0,
+            height: 10.0,
+            ..CARD
+        };
+        assert!(dot.holds(17.0, 17.0) && !dot.holds(12.5, 12.5));
+        let backwards = Card {
+            width: -10.0,
+            height: -10.0,
+            ..CARD
+        };
+        assert!(!backwards.holds(12.0, 12.0));
+        assert_eq!(backwards.rows(1000).count(), 0);
+    }
+
+    #[test]
+    fn a_card_as_pixels_is_its_rows_corners_cut() {
+        let rows: Vec<_> = CARD.rows(1000).collect();
+        assert_eq!(rows.len(), 240);
+        assert_eq!(rows[120], [12, 132, 400, 1]);
+        let [x, y, w, _] = rows[0];
+        assert_eq!((y, x + w / 2), (12, 212));
+        assert!(x > 12 + 8 && x < 12 + 16, "{x}");
+        assert_eq!(rows[239][0], x);
+        assert!(rows.iter().all(|&[x, y, w, _]| {
+            CARD.holds(f64::from(x) + 0.5, f64::from(y) + 0.5)
+                && CARD.holds(f64::from(x + w) - 0.5, f64::from(y) + 0.5)
+        }));
+    }
+
+    #[test]
+    fn a_card_is_cut_to_its_page() {
+        let huge = Card {
+            y: -1e12,
+            height: 1e15,
+            ..CARD
+        };
+        let rows: Vec<_> = huge.rows(300).collect();
+        assert_eq!((rows.len(), rows[0][1], rows[299][1]), (300, 0, 299));
+    }
+
+    #[test]
+    fn a_window_flips_only_as_the_pointer_crosses_its_cards_and_one_unplaced_never() {
+        use tauri::PhysicalPosition as At;
+        let frame = Frame {
+            origin: At::new(1000, 100),
+            scale: 1.0,
+            pointer_scale: 1.0,
+        };
+        let seen = |id, frame| Seen {
+            id,
+            cards: vec![CARD],
+            frame,
+        };
+        let windows = [
+            ("alarm-top_right-0".to_string(), seen(1, Some(frame))),
+            ("alarm-top_left-0".to_string(), seen(2, None)),
+        ];
+        let on_card = At::new(1200.0, 200.0);
+        let beside = At::new(1006.0, 200.0);
+        let none = std::collections::HashMap::new();
+        let passing = std::collections::HashMap::from([(1, true)]);
+        assert_eq!(flips(on_card, &windows, &none), []);
+        assert_eq!(
+            flips(beside, &windows, &none),
+            [("alarm-top_right-0", 1, true)]
+        );
+        assert_eq!(flips(beside, &windows, &passing), []);
+        assert_eq!(
+            flips(on_card, &windows, &passing),
+            [("alarm-top_right-0", 1, false)]
+        );
+    }
+
+    #[test]
+    fn the_pointer_is_found_on_the_page_whatever_its_screen_scale() {
+        use tauri::PhysicalPosition as At;
+        // macOS: the pointer in the primary (Retina) screen's pixels, the
+        // window on a plain screen beside it.
+        let beside = Frame {
+            origin: At::new(2000, 100),
+            scale: 1.0,
+            pointer_scale: 2.0,
+        };
+        assert_eq!(on_page(At::new(4100.0, 260.0), beside), (50.0, 30.0));
+        // Windows: both in the window's own screen's pixels, at 150%.
+        let scaled = Frame {
+            origin: At::new(3000, 225),
+            scale: 1.5,
+            pointer_scale: 1.5,
+        };
+        assert_eq!(on_page(At::new(3150.0, 270.0), scaled), (100.0, 30.0));
     }
 
     #[test]

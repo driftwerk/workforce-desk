@@ -114,6 +114,7 @@
     "allow-voice-tool-result",
     "allow-voice-try",
     "allow-voice-alarm",
+    "allow-alarm-cards",
     "allow-voice-kokoro-voices",
     "allow-voice-engine-voices",
     "allow-voice-lookup",

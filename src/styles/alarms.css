@@ -24,13 +24,15 @@ body:has(.alarm-window) {
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--raised);
-  box-shadow: var(--shadow);
+  box-shadow: 0 2px 6px var(--shadow);
 }
 .pop.large {
   gap: 16px;
   padding: 20px;
   border-color: var(--signal);
-  box-shadow: 0 0 0 4px var(--signal-soft), var(--shadow);
+  box-shadow:
+    0 0 0 4px var(--signal-soft),
+    0 2px 6px var(--shadow);
 }
 .pop.compact {
   flex-direction: row;

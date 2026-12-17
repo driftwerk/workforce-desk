@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import css from "../styles/alarms.css?raw";
+import { shadows } from "../testing/shadows";
 import { ringing, type AgentAlarm, type Ringing } from "./alarm";
-import { chooseScreens, fitsOf, isAlarmWindow, plan, type Screens } from "./window";
+import { cardsOf, chooseScreens, EDGE, fitsOf, isAlarmWindow, plan, type Screens } from "./window";
 
 const screens: Screens = { screens: ["s0", "s1", "s2"], desk: "s1", active: "s2" };
 const alarm = (id: string, own: AgentAlarm, agentKey = "dw/ada"): Ringing =>
@@ -51,5 +53,45 @@ describe("the alarm windows", () => {
 
   it("knows an alarm window by its label", () => {
     expect([isAlarmWindow("alarm-top-0"), isAlarmWindow("main"), isAlarmWindow("grid-x")]).toEqual([true, false, false]);
+  });
+
+  it("finds its cards where they stand, corners and all, and the whole page while it scrolls", () => {
+    const page = document.createElement("main");
+    const at = (el: Element, x: number, y: number, width: number, height: number) => (el.getBoundingClientRect = () => ({ x, y, width, height }) as DOMRect);
+    const card = (cls: string, radius: string, y: number, height: number) => {
+      const el = page.appendChild(document.createElement("article"));
+      el.className = `pop ${cls}`;
+      el.style.borderTopLeftRadius = radius;
+      at(el, 12, y, 400, height);
+    };
+    card("regular", "16px", 12, 240);
+    card("compact", "", 260, 64);
+    at(page, 0, 0, 424, 336);
+    expect(cardsOf(page)).toEqual([
+      { x: 12, y: 12, width: 400, height: 240, radius: 16 },
+      { x: 12, y: 260, width: 400, height: 64, radius: 0 },
+    ]);
+    Object.defineProperties(page, { scrollHeight: { value: 600 }, clientHeight: { value: 336 } });
+    expect(cardsOf(page)).toEqual([{ x: 0, y: 0, width: 424, height: 336, radius: 0 }]);
+  });
+
+  it("casts each card's shadow and ring whole, fading out within the window's edge", () => {
+    const cast = shadows(css);
+    expect(cast.map((s) => s.selector)).toEqual([".pop", ".pop.large", ".pop.missed"]);
+    for (const { selector, layers } of cast)
+      for (const layer of layers.filter((l) => l !== "none")) {
+        expect(layer, selector).toMatch(/^(?:-?[\d.]+(?:px)?\s+){2,4}var\(--[a-z-]+\)$/);
+        const [x = 0, y = 0, blur = 0, spread = 0] = [...layer.matchAll(/(-?[\d.]+)(?:px)?(?=\s)/g)].map((m) => Number(m[1]));
+        // A blur paints its Gaussian (σ = blur / 2) out to about 3σ.
+        expect(spread + 1.5 * blur + Math.max(Math.abs(x), Math.abs(y)), `${selector}: ${layer}`).toBeLessThanOrEqual(EDGE);
+      }
+  });
+
+  it("reads each shadow a stylesheet casts, in a media query or after another", () => {
+    expect(shadows("@media (x) { .a { color: red; box-shadow: 0 1px 2px var(--s), 0 0 0 1px var(--t) } }\n.b{box-shadow:none;box-shadow:0 0 4px var(--s)}")).toEqual([
+      { selector: ".a", layers: ["0 1px 2px var(--s)", "0 0 0 1px var(--t)"] },
+      { selector: ".b", layers: ["none"] },
+      { selector: ".b", layers: ["0 0 4px var(--s)"] },
+    ]);
   });
 });
