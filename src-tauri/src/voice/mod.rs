@@ -225,14 +225,19 @@ impl Voice {
     /// through `speakers` alone. How long until the speakers have played it:
     /// none through the engine, which says when it's speaking.
     fn play(&self, speakers: &Speakers, audio: Audio) -> CommandResult<Duration> {
-        // Held while the speakers open, so an engine stored meanwhile finds
-        // them open and closes them.
-        let engine = lock(&self.engine);
-        if let Some(running) = engine.as_ref() {
+        if let Some(running) = lock(&self.engine).as_ref() {
             running.engine().play(audio);
             return Ok(Duration::ZERO);
         }
-        speakers.play(&audio).map_err(|e| format!("{e:#}"))
+        let left = speakers.play(&audio).map_err(|e| format!("{e:#}"))?;
+        // An engine stored while they opened has the audio now: what they
+        // play would go past its echo canceller.
+        if lock(&self.engine).is_some() {
+            let out = speakers.take();
+            tauri::async_runtime::spawn_blocking(move || drop(out));
+            return Ok(Duration::ZERO);
+        }
+        Ok(left)
     }
 
     fn shared(&self) -> Shared {

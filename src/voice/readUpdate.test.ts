@@ -426,6 +426,20 @@ describe("a test update", () => {
     expect(over).toBe(true);
   });
 
+  it("is over at once when an engine came up as the speakers alone were given it, which then stopped them", async () => {
+    useVoiceStore.setState({ status: { state: "off" } });
+    let handed!: () => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise<number>((resolve) => (handed = () => resolve(5_000))) as Promise<never>);
+    let over = false;
+    void testUpdate(hub, allan, () => undefined).then(() => (over = true));
+    await settle();
+    useVoiceStore.setState({ status: { state: "listening", conversation: null } });
+    handed();
+    await settle();
+    expect(useVoiceStore.getState().aside).toBeNull();
+    expect(over).toBe(true);
+  });
+
   it("says why the speakers alone couldn't play it", async () => {
     useVoiceStore.setState({ status: { state: "off" } });
     vi.mocked(invoke).mockRejectedValueOnce("Kokoro couldn't say that");

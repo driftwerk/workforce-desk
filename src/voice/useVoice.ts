@@ -235,6 +235,20 @@ const callIn = (status: VoiceStatus): boolean =>
   status.state === "transcribing" ||
   (status.state === "listening" && status.conversation !== null);
 
+/** Whether an engine with `status` is up to say what it's given. */
+const upIn = (status: VoiceStatus): boolean => status.state !== "off" && status.state !== "downloading";
+
+const engineUp = (): boolean => upIn(useVoiceStore.getState().status);
+
+let asideTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** The speakers alone are quiet: stopped, played out, or taken over by an
+ *  engine. */
+const asideOver = (): void => {
+  clearTimeout(asideTimer);
+  if (useVoiceStore.getState().aside) useVoiceStore.setState({ aside: null });
+};
+
 /** Whether a call was going on as an agent began speaking: its answer in a
  *  conversation is part of the call. */
 let callWhileSpeaking = false;
@@ -313,26 +327,12 @@ const toHear = async (hub: HubRef, agent: Agent, text: string, how: SaidAs): Pro
     ? written(hub, agent, text, how).catch(() => updateInChat(agent.name))
     : updateInChat(agent.name);
 
-/** Whether an engine with `status` is up to say what it's given. */
-const upIn = (status: VoiceStatus): boolean => status.state !== "off" && status.state !== "downloading";
-
-const engineUp = (): boolean => upIn(useVoiceStore.getState().status);
-
-let asideTimer: ReturnType<typeof setTimeout> | undefined;
-
-/** The speakers alone are quiet: stopped, played out, or taken over by an
- *  engine. */
-const asideOver = (): void => {
-  clearTimeout(asideTimer);
-  if (useVoiceStore.getState().aside) useVoiceStore.setState({ aside: null });
-};
-
 /** Has the speakers alone say `words` in `voice` as `agent`'s, the
  *  microphone left closed: how many milliseconds until they have, none when
  *  an engine came up to say it. */
 const sayAside = async (agent: Agent, words: string, voice: VoiceSpec): Promise<number> => {
   const left = await playAside(voice, words);
-  if (left > 0) {
+  if (left > 0 && !engineUp()) {
     clearTimeout(asideTimer);
     useVoiceStore.setState({ aside: agentKey(agent) });
     asideTimer = setTimeout(asideOver, left);
