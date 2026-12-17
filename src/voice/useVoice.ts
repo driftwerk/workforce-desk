@@ -359,27 +359,43 @@ export const readUpdate = (hub: HubRef, agent: Agent, kind: DeliveryKind, said: 
   void outOfCall(until).then((free) => (free ? sayInTurn(agent, words(), voice) : tellLater(agent, voice)));
 };
 
-/** Resolves once agent `key` has finished speaking; rejects if it hasn't
- *  started within `REPLY_SILENCE_MS`. */
-const untilSaid = (key: string): Promise<void> =>
+/** Told of each cloud voice that couldn't speak and was read by Kokoro
+ *  instead: whose reply it was, by key, when known. */
+const fellBack = new Set<(agent: string | null) => void>();
+
+/** The longest a test update is waited for once it's being said. */
+export const SAYING_MAX_MS = 2 * 60_000;
+
+/** Resolves once the engine has said what it was given for `agent`, all
+ *  of it, in its chosen voice; rejects if it hasn't started within
+ *  `REPLY_SILENCE_MS`, or another voice said it. */
+const untilSaid = (agent: Agent): Promise<void> =>
   new Promise((resolve, reject) => {
-    const speakingNow = () => {
-      const { status, speakingFor } = useVoiceStore.getState();
-      return status.state === "speaking" && speakingFor === key;
+    const key = agentKey(agent);
+    const speaking = () => useVoiceStore.getState().status.state === "speaking";
+    let started = speaking();
+    let otherVoice = false;
+    const fell = (whose: string | null) => {
+      if (whose === key || whose === null) otherVoice = true;
     };
-    let started = speakingNow();
     const done = (end: () => void) => {
-      clearTimeout(timer);
+      clearTimeout(silence);
+      clearTimeout(longest);
       stop();
+      fellBack.delete(fell);
       end();
     };
+    const over = () =>
+      done(otherVoice ? () => reject(new Error(`${agent.name}’s chosen voice couldn’t say it, so Desk’s own voice did. Try again, or pick another voice.`)) : resolve);
+    fellBack.add(fell);
     const stop = useVoiceStore.subscribe(() => {
-      if (speakingNow()) started = true;
-      else if (started) done(resolve);
+      if (speaking()) started = true;
+      else if (started) over();
     });
-    const timer = setTimeout(() => {
-      if (!started) done(() => reject(new Error("Voice didn’t start saying it. Check your speakers or headset, then try again.")));
+    const silence = setTimeout(() => {
+      if (!started) done(() => reject(new Error("Voice didn’t say it. Try again, or check Settings → Voice.")));
     }, REPLY_SILENCE_MS);
+    const longest = setTimeout(over, SAYING_MAX_MS);
   });
 
 /** An update and what its agent says of it. */
@@ -388,28 +404,42 @@ export interface Heard {
   said: string;
 }
 
+/** Agents, by key, whose test update is being written or said. */
+const testing = new Set<string>();
+
 /** What `agent`'s last words to you in its DM, or a sample, sound like as
  *  one of its updates, said now as it chooses (or as one starts) whatever
  *  else is going on. `onWritten` has the words and what it says once the
  *  hub has written them; resolves with them once they've been said, and
  *  rejects, in words for the person, when they can't be. */
 export const testUpdate = async (hub: HubRef, agent: Agent, onWritten: (heard: Heard) => void): Promise<Heard> => {
+  const key = agentKey(agent);
   if (!useSettings.getState().voice) throw new Error("Turn on Talk to agents by name in Settings → Voice to hear it.");
   if (!voiceOn()) throw new Error("Voice isn’t running, so it can’t be said. Check Settings → Voice.");
-  const key = agentKey(agent);
-  const spoken = spokenOf(key) ?? SPOKEN;
-  const last = useChat.getState().conversations[key]?.messages.findLast((m) => m.role === "assistant" && m.content.trim());
-  const update = last?.content.trim() ?? SAMPLE_UPDATE;
-  const voice = updateVoice(agent, spoken);
-  const said = await written(hub, agent, update, { voice, brief: false, name: spoken.name }).catch((e: unknown) => {
-    throw new Error(`${agent.name} couldn’t write it to be heard.`, { cause: e });
-  });
-  const heard = { update, said };
-  onWritten(heard);
-  useVoiceStore.setState({ speakingFor: key });
-  await toEngine(speakable(said), () => voice, false);
-  await untilSaid(key);
-  return heard;
+  if (testing.has(key)) throw new Error(`${agent.name}’s test update is already playing.`);
+  testing.add(key);
+  try {
+    const spoken = spokenOf(key) ?? SPOKEN;
+    const last = useChat.getState().conversations[key]?.messages.findLast((m) => m.role === "assistant" && m.content.trim());
+    const update = last?.content.trim() ?? SAMPLE_UPDATE;
+    const voice = updateVoice(agent, spoken);
+    const said = await written(hub, agent, update, { voice, brief: false, name: spoken.name })
+      .then((words) => {
+        if (!speakable(words).trim()) throw new Error(`${agent.name} found nothing to say.`);
+        return words;
+      })
+      .catch((e: unknown) => {
+        throw new Error(`${agent.name} couldn’t write it to be heard.`, { cause: e });
+      });
+    const heard = { update, said };
+    onWritten(heard);
+    useVoiceStore.setState({ speakingFor: key });
+    await toEngine(speakable(said), () => voice, false);
+    await untilSaid(agent);
+    return heard;
+  } finally {
+    testing.delete(key);
+  }
 };
 
 /** Agents whose answers aren't wanted aloud any more: stopped, or the
@@ -770,6 +800,7 @@ export function useVoice(enabled: boolean) {
       onVoiceError((message) => useVoiceStore.setState({ error: message })),
       onCloudVoiceFailed((failed) => {
         const problem = { ...failed, agent: whoseVoice(failed, useVoiceStore.getState().speakingFor, useSettings.getState().agentVoices) };
+        fellBack.forEach((f) => f(problem.agent));
         if (told.has(failureKey(problem))) return;
         told.add(failureKey(problem));
         useVoiceStore.setState({ cloudVoice: problem });

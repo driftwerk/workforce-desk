@@ -138,8 +138,7 @@ function useVoiceName(spec: VoiceSpec): string {
 
 type Tried = { state: "idle" } | { state: "writing" } | ({ state: "playing" | "done" } & Heard) | { state: "failed"; problem: string };
 
-/** What went wrong, in plain words, then why. */
-const told = (e: unknown): string => [e, ...(e instanceof Error && e.cause !== undefined ? [e.cause] : [])].map(plainError).join(" ");
+const whyNot = (e: unknown): string => [e, ...(e instanceof Error && e.cause !== undefined ? [e.cause] : [])].map(plainError).join(" ");
 
 /** Plays one of `agent`'s updates as it would be said, and shows it
  *  beside what it says. */
@@ -151,7 +150,7 @@ function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
     setTried({ state: "writing" });
     testUpdate(hub, agent, (heard) => setTried({ state: "playing", ...heard })).then(
       (heard) => setTried({ state: "done", ...heard }),
-      (e: unknown) => setTried({ state: "failed", problem: told(e) }),
+      (e: unknown) => setTried({ state: "failed", problem: whyNot(e) }),
     );
   };
   return (

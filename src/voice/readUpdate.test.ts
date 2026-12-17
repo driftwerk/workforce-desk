@@ -1,5 +1,7 @@
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { emptyConversation } from "../chat/conversation";
 import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
@@ -9,10 +11,11 @@ import type { VoiceSpec } from "../platform";
 import { useSettings } from "../settings/store";
 import { QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { CALL_WAIT_MS, readUpdate, REPLY_SILENCE_MS, setSpoken, spokenOf, testUpdate, type Heard } from "./useVoice";
+import { CALL_WAIT_MS, readUpdate, REPLY_SILENCE_MS, SAYING_MAX_MS, setSpoken, spokenOf, testUpdate, useVoice, type Heard } from "./useVoice";
 import { SAMPLE_UPDATE, saidAt, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("@tauri-apps/plugin-global-shortcut", () => ({ register: vi.fn(), unregister: vi.fn() }));
 vi.mock("../hub/client", async (actual) => ({ ...(await actual<typeof import("../hub/client")>()), deskCall: vi.fn() }));
 
@@ -213,7 +216,6 @@ describe("a test update", () => {
   const answer = (content: string): ChatMessage => ({ id: "a1", role: "assistant", content, status: "complete", at: "", tools: [] });
   const SAID = { state: "listening", conversation: null } as const;
 
-  /** `agent`'s test update, played through: the engine says it, then stops. */
   const played = async (agent: Agent, onWritten: (heard: Heard) => void = () => undefined): Promise<Heard> => {
     const heard = testUpdate(hub, agent, onWritten);
     await settle();
@@ -222,7 +224,6 @@ describe("a test update", () => {
     return heard;
   };
 
-  /** Why `agent`'s test update couldn't be played: its words, then their cause's. */
   const refused = async (agent: Agent): Promise<string[]> => {
     const heard = testUpdate(hub, agent, () => undefined).then(
       () => [],
@@ -264,6 +265,9 @@ describe("a test update", () => {
     expect(await refused(allan)).toEqual(["Allan couldn’t write it to be heard.", "unavailable"]);
     vi.mocked(deskCall).mockResolvedValueOnce({ speech: "  " });
     expect(await refused(allan)).toEqual(["Allan couldn’t write it to be heard.", "Allan found nothing to say."]);
+    speaks(allan, { name: false });
+    vi.mocked(deskCall).mockResolvedValueOnce({ speech: "***" });
+    expect(await refused(allan)).toEqual(["Allan couldn’t write it to be heard.", "Allan found nothing to say."]);
     expect(said()).toEqual([]);
   });
 
@@ -284,6 +288,47 @@ describe("a test update", () => {
     expect(await wont).toBe("Voice isn't running, so that wasn't read out.");
     const silent = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
     await vi.advanceTimersByTimeAsync(REPLY_SILENCE_MS);
-    expect(await silent).toBe("Voice didn’t start saying it. Check your speakers or headset, then try again.");
+    expect(await silent).toBe("Voice didn’t say it. Try again, or check Settings → Voice.");
+  });
+
+  it("plays one at a time for an agent, and waits for no engine that never stops", async () => {
+    const first = testUpdate(hub, allan, () => undefined);
+    expect(await refused(allan)).toEqual(["Allan’s test update is already playing."]);
+    useVoiceStore.setState({ status: { state: "speaking" } });
+    await vi.advanceTimersByTimeAsync(SAYING_MAX_MS);
+    expect((await first).said).toBe("Allan here. Release four is merged.");
+    useVoiceStore.setState({ status: SAID });
+    expect((await played(allan)).said).toBe("Allan here. Release four is merged.");
+  });
+
+  it("is said, behind another agent already speaking, once all of it has been", async () => {
+    useVoiceStore.setState({ status: { state: "speaking" }, speakingFor: "hub-1/sarah" });
+    let over = false;
+    void testUpdate(hub, allan, () => undefined).then(() => (over = true));
+    await settle();
+    useVoiceStore.setState({ speakingFor: null });
+    await vi.advanceTimersByTimeAsync(REPLY_SILENCE_MS);
+    expect(over).toBe(false);
+    useVoiceStore.setState({ status: SAID });
+    await settle();
+    expect(over).toBe(true);
+  });
+
+  it("says so when another voice said it in place of the one chosen", async () => {
+    const handlers = new Map<string, (e: { payload: unknown }) => void>();
+    vi.mocked(listen).mockImplementation((event, handler) => {
+      handlers.set(event, handler as (e: { payload: unknown }) => void);
+      return Promise.resolve(() => {});
+    });
+    const { unmount } = renderHook(() => useVoice(false));
+    await settle();
+    useVoiceStore.setState({ status: SAID });
+    const heard = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
+    await settle();
+    useVoiceStore.setState({ status: { state: "speaking" } });
+    handlers.get("voice-cloud-failed")?.({ payload: { provider: "fish_audio", voice: fish.voice, reason: "unavailable", detail: "503" } });
+    useVoiceStore.setState({ status: SAID });
+    expect(await heard).toBe("Allan’s chosen voice couldn’t say it, so Desk’s own voice did. Try again, or pick another voice.");
+    unmount();
   });
 });
