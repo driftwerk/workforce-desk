@@ -32,6 +32,11 @@ const older = { theme: "system", voice: false, voiceEngine: "cascade" } as Parti
 const onSaved = vi.fn();
 const onClose = vi.fn();
 
+/** Picks `choice` from the menu labelled `label`. */
+const pick = (label: string, choice: string, within_: HTMLElement = document.body) => {
+  fireEvent.click(within(within_).getByRole("button", { name: new RegExp(`^${label}:`) }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${choice}`) }));
+};
 const row = (label: string) => screen.getByRole("group", { name: label });
 const sent = (call: typeof createReminder | typeof editReminder) => vi.mocked(call).mock.lastCall!.at(-1) as Record<string, unknown>;
 
@@ -58,12 +63,12 @@ afterEach(cleanup);
 describe("the reminder form", () => {
   it("makes a reminder for the chosen agent, on its terms, ringing as that agent does", async () => {
     render(<ReminderForm agent={ada} onClose={onClose} onSaved={onSaved} />);
-    fireEvent.change(screen.getByLabelText("Whose reminder"), { target: { value: "dw/bo" } });
+    pick("Whose reminder", "Bo");
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Stand-up" } });
     fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Bring the numbers." } });
     fireEvent.change(screen.getByLabelText("Starts"), { target: { value: "2099-01-05" } });
     fireEvent.change(screen.getByLabelText("At"), { target: { value: "09:30" } });
-    fireEvent.change(screen.getByLabelText("Go off"), { target: { value: "15" } });
+    pick("Go off", "15 minutes before");
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Repeats" })).getByRole("radio", { name: "Weekdays" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith([bo]));
@@ -87,12 +92,12 @@ describe("the reminder form", () => {
     expect(screen.getByText("Follows Ada’s reminder settings.")).toBeTruthy();
 
     fireEvent.click(within(popsUp).getByRole("button", { name: "Change" }));
-    fireEvent.change(within(popsUp).getByRole("combobox", { name: "Pops up, for this reminder" }), { target: { value: "center" } });
+    pick("Pops up, for this reminder", "Middle", popsUp);
     expect(popsUp.textContent).toContain("Just this one");
     expect(screen.getByText("1 setting changed for this reminder. The rest follow Ada’s settings.")).toBeTruthy();
 
     fireEvent.click(within(row("Keeps ringing")).getByRole("button", { name: "Change" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Keeps ringing, for this reminder" }), { target: { value: "0" } });
+    pick("Keeps ringing, for this reminder", "Once");
     fireEvent.click(within(row("Snoozes allowed")).getByRole("button", { name: "Change" }));
     fireEvent.click(within(row("Snoozes allowed")).getByRole("button", { name: "Use Ada’s" }));
     expect(row("Snoozes allowed").textContent).toContain("Ada’s");
@@ -109,7 +114,7 @@ describe("the reminder form", () => {
     render(<ReminderForm agent={ada} onClose={onClose} onSaved={onSaved} />);
     expect(screen.queryByLabelText(/What Ada says/)).toBeNull();
     fireEvent.click(within(row("You hear")).getByRole("button", { name: "Change" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "You hear, for this reminder" }), { target: { value: "voice" } });
+    pick("You hear, for this reminder", "Ada says it");
     fireEvent.change(screen.getByLabelText(/What Ada says/), { target: { value: "Time to render." } });
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Render" } });
     fireEvent.click(screen.getByRole("button", { name: /Try it/ }));
@@ -121,11 +126,11 @@ describe("the reminder form", () => {
     render(<ReminderForm agent={ada} onClose={onClose} onSaved={onSaved} />);
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Check the backup" } });
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Repeats" })).getByRole("radio", { name: "When a job finishes" }));
-    expect(screen.queryByLabelText("Go off")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Go off:/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/scheduled job/);
-    await screen.findByRole("option", { name: "Nightly backup" });
-    fireEvent.change(screen.getByLabelText("When this scheduled job finishes"), { target: { value: "nightly" } });
+    await screen.findByRole("button", { name: "When this scheduled job finishes: Pick a job" });
+    pick("When this scheduled job finishes", "Nightly backup");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(sent(createReminder).repeat).toEqual({ kind: "after_job", job: "nightly" });
@@ -134,7 +139,7 @@ describe("the reminder form", () => {
   it("edits a reminder in place, and deletes it", async () => {
     render(<ReminderForm agent={ada} editing={saved} onClose={onClose} onSaved={onSaved} />);
     expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Render the video");
-    expect((screen.getByLabelText("Go off") as HTMLSelectElement).value).toBe("5");
+    expect(screen.getByRole("button", { name: "Go off: 5 minutes before" })).toBeTruthy();
     expect(row("Snoozes allowed").textContent).toContain("Just this one");
     fireEvent.change(screen.getByLabelText("At"), { target: { value: "18:00" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -149,7 +154,7 @@ describe("the reminder form", () => {
 
   it("moves a reminder to another agent: made with them, gone from the first", async () => {
     render(<ReminderForm agent={ada} editing={saved} onClose={onClose} onSaved={onSaved} />);
-    fireEvent.change(screen.getByLabelText("Whose reminder"), { target: { value: "dw/bo" } });
+    pick("Whose reminder", "Bo");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith([ada, bo]));
     expect(vi.mocked(createReminder).mock.lastCall![1]).toBe("bo");

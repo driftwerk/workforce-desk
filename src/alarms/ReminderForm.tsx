@@ -5,6 +5,7 @@ import { useSettings } from "../settings/store";
 import "../styles/alarms.css";
 import { Confirm } from "../ui/Confirm";
 import { CloseButton, Dialog } from "../ui/Dialog";
+import { MenuPicker } from "../ui/MenuPicker";
 import { plainError } from "../ui/plainError";
 import { Segmented } from "../ui/Segmented";
 import { ringing, settle, type AgentAlarm, type AlarmSettings } from "./alarm";
@@ -30,6 +31,17 @@ import {
   type Row,
 } from "./reminders";
 import { raise } from "./store";
+
+/** One of `options`, picked from Desk's own menu. */
+function Pick<T>({ label, value, options, onPick, empty }: { label: string; value: T; options: readonly (readonly [T, string])[]; onPick: (v: T) => void; empty?: string }) {
+  return (
+    <MenuPicker
+      label={label}
+      chosen={options.find(([v]) => v === value)?.[1] ?? empty ?? ""}
+      entries={options.map(([v, name]) => ({ kind: "item" as const, label: name, radio: true, checked: v === value, onSelect: () => onPick(v) }))}
+    />
+  );
+}
 
 /** One setting: the agent's value, or this reminder's own in its place. */
 function Override({
@@ -59,17 +71,7 @@ function Override({
         {row.label}
       </span>
       {mine ? (
-        <select
-          aria-label={`${row.label}, for this reminder`}
-          value={String(own[row.key])}
-          onChange={(e) => set(options.find(([v]) => String(v) === e.target.value)?.[0])}
-        >
-          {options.map(([v, label]) => (
-            <option key={String(v)} value={String(v)}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <Pick label={`${row.label}, for this reminder`} value={own[row.key]} options={options} onPick={set} />
       ) : (
         <span className="reminder-ov-val">{valueLabel(row, agent[row.key], name)}</span>
       )}
@@ -224,19 +226,16 @@ export function ReminderForm({
     >
       <div className="dialog-body dialog-scroll reminder-form">
         <div className="set-group">
-          <label className="set-label" htmlFor={`${ids}-agent`}>
-            Whose reminder
-          </label>
-          <select id={`${ids}-agent`} value={key} onChange={(e) => setPickedKey(e.target.value)}>
-            {agents.map((a) => {
+          <span className="set-label">Whose reminder</span>
+          <Pick
+            label="Whose reminder"
+            value={key}
+            options={agents.map((a) => {
               const h = hubs.find((x) => x.id === a.hubId);
-              return (
-                <option key={agentKey(a)} value={agentKey(a)}>
-                  {h && !h.local ? `${a.name} · ${h.label}` : a.name}
-                </option>
-              );
+              return [agentKey(a), h && !h.local ? `${a.name} · ${h.label}` : a.name] as const;
             })}
-          </select>
+            onPick={setPickedKey}
+          />
           <span className="small faint">It starts from {name}’s reminder settings. Anything below can be changed for this one reminder only.</span>
         </div>
         <div className="set-group">
@@ -266,33 +265,28 @@ export function ReminderForm({
               <input id={`${ids}-time`} type="time" value={draft.time} onChange={(e) => change({ time: e.target.value })} />
             </div>
             <div className="set-group">
-              <label className="set-label" htmlFor={`${ids}-early`}>
-                Go off
-              </label>
-              <select id={`${ids}-early`} value={draft.early} onChange={(e) => change({ early: Number(e.target.value) })}>
-                {EARLY.map(([m, label]) => (
-                  <option key={m} value={m}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              <span className="set-label">Go off</span>
+              <Pick label="Go off" value={draft.early} options={EARLY} onPick={(early) => change({ early })} />
             </div>
           </div>
         )}
         <Segmented label="Repeats" options={REPEATS} value={draft.repeat} onPick={(repeat) => change({ repeat })} />
         {following && (
           <div className="set-group">
-            <label className="set-label" htmlFor={`${ids}-job`}>
-              When this scheduled job finishes
-            </label>
-            <select id={`${ids}-job`} value={draft.job} disabled={jobs === null} onChange={(e) => change({ job: e.target.value })}>
-              <option value="">{jobs === null ? "Finding your scheduled jobs…" : jobs.length ? "Pick a job" : "No scheduled jobs yet"}</option>
-              {(jobs ?? []).map((j) => (
-                <option key={j.id} value={j.id}>
-                  {j.name}
-                </option>
-              ))}
-            </select>
+            <span className="set-label">When this scheduled job finishes</span>
+            {jobs === null ? (
+              <span className="small faint">Finding your scheduled jobs…</span>
+            ) : jobs.length ? (
+              <Pick
+                label="When this scheduled job finishes"
+                value={draft.job}
+                options={jobs.map((j) => [j.id, j.name] as const)}
+                onPick={(job) => change({ job })}
+                empty="Pick a job"
+              />
+            ) : (
+              <span className="small faint">No scheduled jobs yet.</span>
+            )}
             <span className="small faint">It goes off each time the job’s run ends.</span>
           </div>
         )}
