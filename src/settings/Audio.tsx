@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { create } from "zustand";
 import type { AudioPrefs, DeviceChoice } from "../platform";
 import { perPlatform, useHost } from "../shell/host";
-import { Menu, type MenuEntry } from "../ui/Menu";
+import type { MenuEntry } from "../ui/Menu";
+import { MenuPicker } from "../ui/MenuPicker";
 import { SwitchRow } from "../ui/SwitchRow";
 import { audioDevices, audioLevel, audioMeter, audioNow, audioTest, type AudioDevice, type AudioDevices, type AudioNow } from "../voice/api";
 import { ShortcutField } from "./ShortcutField";
@@ -70,52 +71,6 @@ export const useAudioDevices = (how: "watch" | "once" | "off" = "watch"): AudioD
   }, [how]);
   return useDeviceList((s) => s.devices);
 };
-
-function Picker({
-  label,
-  devices,
-  chosen,
-  onChoose,
-}: {
-  label: string;
-  devices: AudioDevice[];
-  chosen: DeviceChoice | null;
-  onChoose: (c: DeviceChoice | null) => void;
-}) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className="btn audio-picker"
-        aria-haspopup="menu"
-        aria-label={`${label}: ${chosenLabel(devices, chosen)}`}
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setAt({ x: r.left, y: r.bottom + 4 });
-        }}
-      >
-        <span className="audio-picker-name">{chosenLabel(devices, chosen)}</span>
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
-          <path d="M1 3.5 5 7.5 9 3.5Z" />
-        </svg>
-      </button>
-      {at && (
-        <Menu
-          label={label}
-          at={at}
-          entries={deviceEntries(devices, chosen, onChoose)}
-          onClose={(refocus) => {
-            setAt(null);
-            if (refocus) button.current?.focus();
-          }}
-        />
-      )}
-    </>
-  );
-}
 
 /** How loud the microphone is, as a meter's fill (0 to 1) handed to
  *  `onFill`: read ten times a second while the window is in view,
@@ -226,14 +181,14 @@ export function AudioSettings() {
             <span>{now?.input ? `Hearing ${now.input.name}` : "The one Desk listens to"}</span>
             {voiceOn ? <LevelMeter /> : <span className="small faint">Turn on Talk to agents to see the level.</span>}
           </span>
-          <Picker label="Microphone" devices={devices.inputs} chosen={audio.input} onChoose={(input) => set({ input })} />
+          <MenuPicker label="Microphone" chosen={chosenLabel(devices.inputs, audio.input)} entries={deviceEntries(devices.inputs, audio.input, (input) => set({ input }))} />
         </div>
         <div className="setting-card">
           <span className="card-text">
             <b>Speaker</b>
             <span>{now?.output ? `Playing on ${now.output.name}` : "Where Desk’s voice plays"}</span>
           </span>
-          <Picker label="Speaker" devices={devices.outputs} chosen={audio.output} onChoose={(output) => set({ output })} />
+          <MenuPicker label="Speaker" chosen={chosenLabel(devices.outputs, audio.output)} entries={deviceEntries(devices.outputs, audio.output, (output) => set({ output }))} />
         </div>
         <div className="setting-card">
           <span className="card-text">

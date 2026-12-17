@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useChat } from "../chat/store";
 import { agentKey, type Agent } from "../chat/types";
 import type { HubRef } from "../hub/net";
 import type { VoiceSpec } from "../platform";
 import { useSettings } from "../settings/store";
+import type { MenuEntry } from "../ui/Menu";
+import { MenuPicker } from "../ui/MenuPicker";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEVELS, levelOf, saidAt, SPEECH_FEATURE, SPOKEN, TOLD, type Spoken } from "../voice/updates";
@@ -100,22 +102,28 @@ function UpdateVoice({ agent, spoken, onChange }: { agent: Agent; spoken: Spoken
   const theirs = own ?? defaultVoice;
   const ownName = useVoiceName(theirs);
   const otherName = useVoiceName(spoken.voice ?? theirs);
+  const ownLabel = `Their own voice (${ownName})`;
   const [choosing, setChoosing] = useState(false);
+  const about = useId();
+  const inUse: MenuEntry[] = spoken.voice ? [{ kind: "item", label: otherName, radio: true, checked: true }] : [];
   return (
-    <div className="ability-row">
-      <label className="ability-text">
+    <div className="ability-row ability-row-center">
+      <span className="ability-text">
         <b>Voice</b>
-        <span className="ability-sub">The voice {agent.name}’s updates are said in.</span>
-        <select
-          className="ability-select"
-          value={spoken.voice ? "other" : "own"}
-          onChange={(e) => (e.target.value === "own" ? onChange(null) : setChoosing(true))}
-        >
-          <option value="own">Their own voice ({ownName})</option>
-          {spoken.voice && <option value="other">{otherName}</option>}
-          <option value="choose">Another voice…</option>
-        </select>
-      </label>
+        <span id={about} className="ability-sub">
+          The voice {agent.name}’s updates are said in.
+        </span>
+      </span>
+      <MenuPicker
+        label="Voice"
+        chosen={spoken.voice ? otherName : ownLabel}
+        describedBy={about}
+        entries={[
+          { kind: "item", label: ownLabel, radio: true, checked: !spoken.voice, onSelect: () => onChange(null) },
+          ...inUse,
+          { kind: "item", label: "Another voice…", onSelect: () => setChoosing(true) },
+        ]}
+      />
       {choosing && (
         <VoiceDialog
           title={`How ${agent.name}’s updates sound`}

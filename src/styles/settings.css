@@ -1969,19 +1969,6 @@ legend.set-label {
   padding: 12px 14px;
 }
 
-/* Settings › Voice: the microphone and speaker. */
-.audio-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 260px;
-  flex: none;
-}
-.audio-picker-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .audio-meter {
   display: block;
   height: 6px;
