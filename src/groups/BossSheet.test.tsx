@@ -289,7 +289,7 @@ describe("making an agent on a paired hub a group's boss from their settings", (
     });
     render(<BossOfAGroup agent={ROSTER[2]!} hub={HUBS[1]!} />);
     fireEvent.click(await screen.findByRole("button", { name: "Stop bossing Acme" }));
-    expect(screen.getByText("Stop ends Allan’s links and grants on every engine, and the group goes back to Desk.")).toBeTruthy();
+    expect(screen.getByText("Stop ends Allan’s links and grants on every engine.")).toBeTruthy();
     expect(await screen.findByRole("status")).toHaveProperty("textContent", "Allan no longer bosses Acme: Desk runs it.");
     expect(calls.invoke).toHaveBeenCalledWith("boss_unlink", { group: "acme" });
     expect(screen.queryByRole("button", { name: /^Stop bossing/ })).toBeNull();

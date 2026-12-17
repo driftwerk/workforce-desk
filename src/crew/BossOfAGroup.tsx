@@ -86,7 +86,6 @@ export function BossOfAGroup({ agent, hub }: { agent: Agent; hub: HubAccount }) 
   // Paused or being stopped too, as the sidebar tags them.
   const grantNamed = grantGroupsOf(agent, named);
   const stoppable = groups.filter((g) => grantNamed.includes(g.id));
-  const mainName = bossNameOf(roster, local, manager);
   /** A group of its own for them to run, when the person has none (or
    *  wants one): named for them, renamed in the sidebar. */
   const fresh = async () => {
@@ -145,7 +144,7 @@ export function BossOfAGroup({ agent, hub }: { agent: Agent; hub: HubAccount }) 
       </div>
       {stoppable.length > 0 && (
         <p className="small muted">
-          Stop ends {agent.name}’s links and grants on every engine, and the group goes back to {mainName}.
+          Stop ends {agent.name}’s links and grants on every engine.
         </p>
       )}
       {problem && (
