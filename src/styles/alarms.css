@@ -402,3 +402,38 @@ body:has(.alarm-window) {
 .reminder-problem {
   color: var(--blocked);
 }
+
+/* What is snoozed: in an agent's Reminders and in the title row's popover. */
+.snoozed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+}
+.snoozed-what {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.snoozed-what b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.snoozed-pill-open {
+  min-height: 24px;
+  background: var(--raised);
+  color: var(--text);
+  cursor: pointer;
+}
+.snoozed-pill-open:hover {
+  border-color: var(--signal);
+}
+.snoozed-pop {
+  width: min(360px, calc(100vw - 16px));
+  padding: 0;
+}
+.snoozed-pop .snoozed-rows {
+  border: 0;
+}

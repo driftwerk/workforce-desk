@@ -66,6 +66,12 @@ const wake = (id: string): void => {
   raise({ ...due.alarm, at: Date.now() });
 };
 
+/** Rings `id` now, its snooze cut short. */
+export function ringNow(id: string): void {
+  clearTimeout(timers.get(id));
+  wake(id);
+}
+
 const arm = ({ alarm, due }: Snoozed) => {
   clearTimeout(timers.get(alarm.id));
   timers.set(
