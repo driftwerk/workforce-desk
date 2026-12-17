@@ -1,11 +1,14 @@
 /* Alarms: the popups' own windows, and an agent's Reminders settings. */
 
+html:has(.alarm-window),
+html:has(.alarm-window) body {
+  background: transparent;
+}
 .alarm-window {
   position: fixed;
   inset: 0;
   padding: 12px;
   overflow-y: auto;
-  background: var(--bg);
 }
 .alarm-stack {
   display: flex;

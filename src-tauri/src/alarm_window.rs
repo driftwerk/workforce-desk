@@ -1,7 +1,8 @@
-//! The alarms' own windows (`alarm-…`): frameless, always on top, on every
-//! Space, and never taking focus as they show. Each stands at one position
-//! on one screen, and its page (`src/alarms/AlarmWindow.tsx`) shows what
-//! rings there. They go with the main window.
+//! The alarms' own windows (`alarm-…`): frameless and clear but for what
+//! they show (opaque on Linux), always on top, on every Space, and never
+//! taking focus as they show. Each stands at one position on one screen,
+//! and its page (`src/alarms/AlarmWindow.tsx`) shows what rings there. They
+//! go with the main window.
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow};
@@ -166,11 +167,14 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, shown: &Shown) -> tauri::Result<()> 
             window
         }
         None => {
+            let clear = is_clear(&shown.label);
             let window = crate::windows::make(app, &shown.label, |builder| {
                 let builder = builder
                     .title("Alarm")
                     .visible(false)
                     .decorations(false)
+                    .transparent(clear)
+                    .shadow(!clear)
                     .always_on_top(true)
                     .skip_taskbar(true)
                     .visible_on_all_workspaces(true)
@@ -231,6 +235,15 @@ fn over_full_screen<R: Runtime>(_window: &WebviewWindow<R>, _over: bool) -> taur
 /// Whether `label` is an alarm window's.
 pub fn is_alarm(label: &str) -> bool {
     label.starts_with(PREFIX)
+}
+
+/// Whether alarm windows can be clear: Linux's webview can't count on a
+/// compositor to draw through one, so there they stay opaque.
+const CLEAR: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// Whether window `label` is clear but for what its page paints.
+pub fn is_clear(label: &str) -> bool {
+    CLEAR && is_alarm(label)
 }
 
 /// Takes away each alarm window not in `keep`.
@@ -308,6 +321,17 @@ mod tests {
                 height: 827.0
             }
         );
+    }
+
+    #[test]
+    fn only_alarm_windows_are_clear_and_only_where_a_window_can_be() {
+        assert_eq!(
+            is_clear("alarm-top_right-0"),
+            cfg!(any(target_os = "macos", target_os = "windows"))
+        );
+        for label in [crate::face_window::LABEL, "main", "alarms"] {
+            assert!(!is_clear(label), "{label}");
+        }
     }
 
     #[test]

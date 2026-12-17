@@ -727,10 +727,13 @@ fn desk_ready(window: tauri::WebviewWindow, frames: State<'_, Frames>, backgroun
     }
 }
 
-/// Keeps a window's own background on its theme's (`#RRGGBB`); a colour that
-/// isn't one is left out.
+/// Keeps a window's own background on its theme's (`#RRGGBB`), and a clear
+/// one's (an alarm's) clear; a colour that isn't one is left out.
 #[tauri::command]
 fn window_background(window: tauri::WebviewWindow, background: String) {
+    if alarm_window::is_clear(window.label()) {
+        return;
+    }
     match theme_colour(&background) {
         Some(c) => {
             if let Err(e) = window.set_background_color(Some(c)) {
