@@ -29,6 +29,18 @@ impl Provider {
     pub fn is_live(self) -> bool {
         matches!(self, Provider::GptLive | Provider::GeminiLive)
     }
+
+    /// What the person knows it as.
+    pub fn name(self) -> &'static str {
+        match self {
+            Provider::Kokoro => "Kokoro",
+            Provider::FishAudio => "Fish Audio",
+            Provider::Elevenlabs => "ElevenLabs",
+            Provider::Openai => "OpenAI",
+            Provider::GptLive => "GPT-Live",
+            Provider::GeminiLive => "Gemini Live",
+        }
+    }
 }
 
 /// A voice: `{provider, model?, voice?, speed?}`. `speed` is how fast it

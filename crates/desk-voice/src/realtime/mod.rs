@@ -29,7 +29,7 @@ use crate::hub::Sessions;
 use crate::personal::{Judge, Judged};
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Sound, Wake};
-use crate::voices::{Member, VoiceSpec, live_voice};
+use crate::voices::{Member, live_voice};
 use crate::{
     AudioIn, Models, SharedAudioOut, Utterance, VoiceEngine, VoiceEvents, VoiceState, Who,
 };
@@ -43,6 +43,12 @@ const TICK: Duration = Duration::from_millis(50);
 /// How much more speech is waited for, at most, after a name heard, to have
 /// enough of it to tell whose it is: 1.5 s.
 const AWAIT: u64 = SPEECH_RATE as u64 * 3 / 2;
+
+/// Whether a name heard may open a session: not while one is open, nor
+/// while Desk's own words play, which may carry an agent's name.
+fn opens_on_name(session_open: bool, playing: usize) -> bool {
+    !session_open && playing == 0
+}
 
 /// What a realtime model asked an agent, as the app's utterance.
 pub fn utterance(call: &Call) -> Utterance {
@@ -58,7 +64,6 @@ enum Input {
     Roster(Vec<Member>),
     Play(Audio),
     PushToTalk(bool),
-    Say(String),
     ToolResult { id: String, text: String },
     StopSpeaking,
     Played,
@@ -142,11 +147,6 @@ impl VoiceEngine for Realtime {
 
     fn push_to_talk(&self, pressed: bool) {
         self.send(Input::PushToTalk(pressed));
-    }
-
-    /// The model says it, in its own words and the session's voice.
-    fn speak(&self, text: String, _voice: Option<VoiceSpec>) {
-        self.send(Input::Say(text));
     }
 
     fn play(&self, audio: Audio) {
@@ -263,10 +263,6 @@ impl Worker {
             }
             Input::Play(audio) => self.play(&audio.samples, audio.rate, now),
             Input::PushToTalk(pressed) => self.push_to_talk(pressed, now),
-            Input::Say(text) => match &self.session {
-                Some(s) if s.ready => s.send(self.protocol.say(&text)),
-                _ => tracing::debug!("nothing to say it in: no voice session is open"),
-            },
             Input::ToolResult { id, text } => {
                 if let Some(s) = &mut self.session
                     && s.calls.remove(&id)
@@ -322,7 +318,9 @@ impl Worker {
         self.wake.feed(&samples, &mut |s| sounds.push(s));
         for sound in sounds {
             match sound {
-                Sound::Name(name) if self.session.is_none() => self.named(name, now),
+                Sound::Name(name) if opens_on_name(self.session.is_some(), self.playing) => {
+                    self.named(name, now);
+                }
                 Sound::SpeechStarted => {
                     self.events.hearing(true);
                     if let Some(judge) = &mut self.judge {
@@ -602,5 +600,13 @@ mod tests {
         assert_eq!(json["callId"], "fc-1");
         let spoken = serde_json::to_value(Utterance::new(None, "hi")).unwrap();
         assert!(spoken.get("callId").is_none());
+    }
+
+    #[test]
+    fn a_name_opens_a_session_only_with_none_open_and_nothing_playing() {
+        assert!(opens_on_name(false, 0));
+        assert!(!opens_on_name(true, 0));
+        assert!(!opens_on_name(false, 1));
+        assert!(!opens_on_name(true, 2));
     }
 }

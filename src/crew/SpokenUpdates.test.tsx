@@ -95,6 +95,21 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
   });
 
+  it("offers only voices Desk can say updates in, and names the one that says them when their own is a live voice", () => {
+    useSettings.setState({
+      agentVoices: { "dw/allan": { provider: "gpt-live", voice: "marin" } },
+      defaultVoice: { provider: "kokoro", voice: "af_heart" },
+      spokenUpdates: { "dw/allan": { ...SPOKEN, voice: { provider: "gemini-live", voice: "Puck" } } },
+    });
+    render(<SpokenUpdates agent={allan} hub={hub} />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice: Puck" }));
+    expect(screen.getByRole("menuitemradio", { name: /^Their own voice \(af_heart\)/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Another voice…/ }));
+    const providers = within(screen.getByRole("navigation", { name: "Voice providers" })).getAllByRole("button");
+    expect(providers.map((b) => b.querySelector("b")?.textContent)).toEqual(["Fish Audio", "ElevenLabs", "OpenAI", "Kokoro"]);
+    expect(providers.find((b) => b.getAttribute("aria-current") === "true")?.querySelector("b")?.textContent).toBe("Kokoro");
+  });
+
   it("plays a test update, shows it beside what the agent says, and plays one at a time", async () => {
     const heard = { update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged." };
     let finish: () => void = () => undefined;

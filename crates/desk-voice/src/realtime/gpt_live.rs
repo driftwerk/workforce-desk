@@ -16,8 +16,6 @@ pub const BACKEND_MODEL: &str = "gpt-6-luna";
 const VOICE: &str = "marin";
 /// 800 ms at 16 kHz.
 const END_SILENCE: usize = SPEECH_RATE as usize * 4 / 5;
-/// `session.commentary.append` takes at most 500 tokens.
-const SAY_CHARS: usize = 1_500;
 
 pub struct GptLive;
 
@@ -97,15 +95,6 @@ impl Protocol for GptLive {
     /// silence, so release sends some.
     fn audio_end(&self) -> Option<String> {
         Some(self.audio(&[0.0; END_SILENCE]))
-    }
-
-    fn say(&self, text: &str) -> String {
-        json!({
-            "type": "session.commentary.append",
-            "delegation_id": null,
-            "content": text.chars().take(SAY_CHARS).collect::<String>(),
-        })
-        .to_string()
     }
 
     fn tool_result(&self, call_id: &str, text: &str) -> Vec<String> {
@@ -296,10 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn says_through_commentary_and_closes_gracefully() {
-        let say = json(&GptLive.say("Atlas can't be reached."));
-        assert_eq!(say["type"], "session.commentary.append");
-        assert_eq!(say["delegation_id"], Value::Null);
+    fn closes_gracefully_and_ends_audio_with_silence() {
         assert_eq!(json(&GptLive.close().unwrap())["type"], "session.close");
         let end = json(&GptLive.audio_end().unwrap());
         assert_eq!(

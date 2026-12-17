@@ -93,10 +93,12 @@ export const missingAgent = (named: string | null, roster: string[]): string =>
     ? `There's no agent called ${named}.${roster.length ? ` The agents are ${roster.join(", ")}.` : ""}`
     : "I'm not sure who that's for.";
 
-/** Providers the cascade speaks answers with; the live engines' voices are
- *  only heard in their own sessions. */
 const SPOKEN = new Set(["kokoro", "fish_audio", "elevenlabs", "openai"]);
 const LIVE = new Set(["gpt-live", "gemini-live"]);
+
+/** Whether Desk can say words in `provider`'s voices: the live engines'
+ *  voices are only heard in their own sessions. */
+export const speaks = (provider: string): boolean => SPOKEN.has(provider);
 
 /** The voice an agent's answer is read in: its own, else Desk's default, at
  *  the agent's speed in `voiceSpeeds`. */
@@ -108,7 +110,7 @@ export const voiceFor = (
 ): VoiceSpec => {
   const key = agentKey(agent);
   const own = agentVoices[key];
-  return atSpeed(own && SPOKEN.has(own.provider) ? own : defaultVoice, voiceSpeeds[key] ?? NORMAL);
+  return atSpeed(own && speaks(own.provider) ? own : defaultVoice, voiceSpeeds[key] ?? NORMAL);
 };
 
 /** What an agent (by key) hears in: English, unless they're in
