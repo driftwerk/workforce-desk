@@ -3,10 +3,9 @@ import { deviceEntries, refreshDevices, useAudioDevices } from "../settings/Audi
 import { setAudio, useSettings } from "../settings/store";
 import { shortcutLabel } from "../shortcuts/keys";
 import { Menu, type MenuEntry } from "../ui/Menu";
-import { stopSpeaking } from "./api";
 import { toggleMute, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { endConversation, endHold, setReply, startHold, talkOrEnd } from "./useVoice";
+import { endConversation, endHold, setReply, startHold, stopSaying, talkOrEnd } from "./useVoice";
 import { LEVELS, levelOf } from "./updates";
 import { dmVoiceView } from "./view";
 import "../styles/voice.css";
@@ -220,7 +219,7 @@ export function DmVoiceBar({ agent, name }: { agent: string; name: string }) {
       {view.detail && <span className="dm-voice-detail">{view.detail}</span>}
       <span className="dm-voice-fill" />
       {view.speaking && (
-        <button type="button" className="link small" onClick={() => void stopSpeaking()}>
+        <button type="button" className="link small" onClick={stopSaying}>
           Stop
         </button>
       )}

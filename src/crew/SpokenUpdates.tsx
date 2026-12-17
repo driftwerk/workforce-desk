@@ -145,7 +145,7 @@ function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
     if (!hub) return;
     setTried({ state: "trying" });
     testUpdate(hub, agent).then(
-      (heard) => setTried({ state: "done", ...heard }),
+      (heard) => setTried({ state: "done", ...heard, problem: heard.problem === null ? null : plainError(heard.problem) }),
       (e: unknown) => setTried({ state: "failed", problem: plainError(e) }),
     );
   };
@@ -158,7 +158,7 @@ function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
           <span className="small faint">Written for listening, by the same rules as their voice replies: no code, paths, links or punctuation read out.</span>
         </span>
         <button type="button" className="btn btn-signal" disabled={!hub || tried.state === "trying"} onClick={play}>
-          {tried.state === "trying" ? "Writing it…" : "▶︎ Play a test update"}
+          {tried.state === "trying" ? "Getting it ready…" : "▶︎ Play a test update"}
         </button>
       </div>
       {tried.state === "done" && (

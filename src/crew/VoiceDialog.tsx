@@ -3,7 +3,8 @@ import { useDesk } from "../hub/store";
 import type { VoiceSpec } from "../platform";
 import { AddVoiceById } from "../settings/AddVoiceById";
 import { addCustomVoice, removeCustomVoice, useSettings } from "../settings/store";
-import { providerById, sampleLine, tryVoice, voicesOf, withCustom, VOICE_PROVIDERS, type VoiceChoice } from "../settings/voiceCatalog";
+import { providerById, sampleLine, voicesOf, withCustom, VOICE_PROVIDERS, type VoiceChoice } from "../settings/voiceCatalog";
+import { tryVoice } from "../voice/api";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
 
 const PlayIcon = () => (

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { Agent } from "../chat/types";
 import { useSettings } from "../settings/store";
+import { plainError } from "../ui/plainError";
 import { SpeaksBadge } from "../voice/DmVoice";
 import { saidAt, SPEECH_FEATURE, SPOKEN } from "../voice/updates";
 import { testUpdate } from "../voice/useVoice";
@@ -83,7 +84,7 @@ describe("Spoken updates in an agent's Settings", () => {
     render(<SpokenUpdates agent={allan} hub={hub} />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
     expect(screen.getByText("“Allan here. It's merged.”")).toBeTruthy();
-    expect(screen.getByText("The hub has no key for Fish Audio.")).toBeTruthy();
+    expect(screen.getByText(plainError("The hub has no key for Fish Audio."))).toBeTruthy();
   });
 
   it("needs no Talk to agents by name to hear them, and is left out where the hub can't write them to be heard", () => {

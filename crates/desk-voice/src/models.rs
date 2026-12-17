@@ -292,8 +292,8 @@ impl Models {
 /// Held while `model` is installed, so two installs never share its staging
 /// folder.
 fn installing(model: &'static Model) -> Arc<Mutex<()>> {
-    static INSTALLING: LazyLock<Mutex<HashMap<&'static str, Arc<Mutex<()>>>>> =
-        LazyLock::new(Mutex::default);
+    type Installs = Mutex<HashMap<&'static str, Arc<Mutex<()>>>>;
+    static INSTALLING: LazyLock<Installs> = LazyLock::new(Mutex::default);
     INSTALLING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

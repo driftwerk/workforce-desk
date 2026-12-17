@@ -226,7 +226,7 @@ describe("an agent's updates with Talk to agents by name off", () => {
     speaks(allan, { said: saidAt("all"), name: false });
     speaks(bea, { said: saidAt("all"), name: false });
     let fetched!: () => void;
-    vi.mocked(invoke).mockImplementationOnce(() => new Promise<void>((resolve) => (fetched = resolve)) as Promise<never>);
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise<number>((resolve) => (fetched = () => resolve(0))) as Promise<never>);
     vi.mocked(deskCall).mockResolvedValueOnce({ speech: "Allan's first." }).mockResolvedValueOnce({ speech: "Bea's second." });
     readUpdate(hub, allan, "update", update("progress"), "first");
     readUpdate(hub, bea, "update", update("progress"), "second");

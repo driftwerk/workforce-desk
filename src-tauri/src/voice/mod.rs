@@ -270,6 +270,25 @@ impl Speakers {
             *open = Some(Open { out, until });
             until
         };
+        self.close_after(until);
+        Ok(until - now)
+    }
+
+    /// Stops what's playing: they're quiet now, and close a while after.
+    fn stop(&self) {
+        let quiet = lock(&self.0).as_mut().map(|open| {
+            open.out.stop();
+            open.until = Instant::now();
+            open.until
+        });
+        if let Some(until) = quiet {
+            self.close_after(until);
+        }
+    }
+
+    /// Closes the speakers a while after `until`, unless more was queued or
+    /// stopped since.
+    fn close_after(&self, until: Instant) {
         let speakers = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep_until((until + SPEAKERS_LINGER).into()).await;
@@ -278,13 +297,6 @@ impl Speakers {
                 let _ = tauri::async_runtime::spawn_blocking(move || drop(quiet)).await;
             }
         });
-        Ok(until - now)
-    }
-
-    fn stop(&self) {
-        if let Some(open) = lock(&self.0).as_ref() {
-            open.out.stop();
-        }
     }
 
     /// Closes the speakers, for an engine that takes the audio over.
@@ -604,6 +616,10 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 }
                 *lock(&voice.judging) = plan.as_ref().map(only::Plan::key);
                 *lock(&voice.engine) = Some(running);
+                // What the speakers alone began while it started goes, so
+                // nothing plays past the echo canceller into the microphone.
+                let outs = (voice.trial.take(), voice.alarm.take());
+                tauri::async_runtime::spawn_blocking(move || drop(outs));
             }
             Ok(None) => events.state(&VoiceState::Off),
             Err(e) => {

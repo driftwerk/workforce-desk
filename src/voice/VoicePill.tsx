@@ -3,13 +3,13 @@ import { useSettings } from "../settings/store";
 import { shortcutLabel } from "../shortcuts/keys";
 import { useShortcuts } from "../shortcuts/manager";
 import { Mark } from "../ui/Mark";
-import { pausedLine, stopSpeaking } from "./api";
+import { pausedLine } from "./api";
 import { HeardChip } from "./HeardChip";
 import { suggest } from "./suggest";
 import { useAudioDevices } from "../settings/Audio";
 import { owner, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { retryVoice } from "./useVoice";
+import { retryVoice, stopSaying } from "./useVoice";
 import { ProblemNote } from "../ui/ProblemNote";
 import { permissionProblem, useRecheckOnFocus } from "../ui/privacy";
 import { pillView, STEPS } from "./view";
@@ -64,7 +64,7 @@ export function VoicePill() {
         </span>
         <HeardChip />
         {status.state === "speaking" && !mic?.talk && (
-          <button type="button" className="voice-btn" onClick={() => void stopSpeaking()} aria-label="Stop speaking">
+          <button type="button" className="voice-btn" onClick={stopSaying} aria-label="Stop speaking">
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
               <rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor" />
             </svg>

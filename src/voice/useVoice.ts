@@ -395,6 +395,12 @@ export const testUpdate = async (hub: HubRef, agent: Agent): Promise<{ update: s
   return { update, said, problem };
 };
 
+/** Stops whatever is being said, by the engine or the speakers alone. */
+export const stopSaying = (): void => {
+  aside = null;
+  void stopSpeaking().catch(failed);
+};
+
 /** Agents whose answers aren't wanted aloud any more: stopped, or the
  *  conversation ended. Saying something to them again wants them back. */
 const hushed = new Set<string>();
@@ -404,7 +410,7 @@ const hushed = new Set<string>();
 export const endConversation = (agent: string): void => {
   hushed.add(agent);
   if (useMic.getState().talk === agent) toggleTalk(agent);
-  void stopSpeaking().catch(failed);
+  stopSaying();
 };
 
 /** Moves the spoken conversation to `agent`: what the one before it was
@@ -414,7 +420,7 @@ export const switchConversation = (agent: string): void => {
   if (!was || was === agent) return;
   hushed.add(was);
   switchTalk(agent);
-  void stopSpeaking().catch(failed);
+  stopSaying();
 };
 
 /** Starts `agent`'s spoken conversation, moves the one going on to it, or
