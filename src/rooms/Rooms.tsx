@@ -384,9 +384,15 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   );
   const told = turnsTold(shown);
   const keptIds = new Set((history?.messages ?? []).map((k) => k.id));
-  // What your setting hides, in runs; never what search or a link shows.
+  const threadsOf = new Map(threads.map((t) => [t.parent, t]));
+  // What your setting hides, in runs; never what search or a link shows,
+  // nor a note your thread is on.
   const hides = notesHidden(workingNotesOf(bossUpdates), conversation, told, (m) => !around && !keptIds.has(m.id));
-  const notes = notesAway(shown, (m) => m.id !== chosen && m.id !== toShowAt.current && hides(m), notesOpened);
+  const notes = notesAway(
+    shown,
+    (m) => m.id !== chosen && m.id !== toShowAt.current && !m.startsThread && !threadsOf.has(m.id) && m.id !== openedThread && hides(m),
+    notesOpened,
+  );
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
@@ -418,7 +424,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;
-  const threadsOf = new Map(threads.map((t) => [t.parent, t]));
   const yours = (m: ChatMessage) =>
     m.role === "user" && (!m.author || m.author.kind === "you") && !m.undelivered && !m.command && !relayedOf(m, sentOn);
   const startDelete = (m: ChatMessage) => {

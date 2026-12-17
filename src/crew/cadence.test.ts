@@ -4,9 +4,10 @@ import {
   BALANCED,
   cadenceOf,
   changed,
-  needsYouHeld,
+  comesNow,
   offeredBy,
   presetOf,
+  type PresetName,
   problemOf,
   readCadence,
   readUpdates,
@@ -167,12 +168,28 @@ describe("what a conversation boss's hub answers of its updates", () => {
     expect(workingNotesOf(undefined)).toBeNull();
   });
 
-  it("holds what needs you unless it comes right away, and in the quiet hours unless that still gets through", () => {
-    expect(needsYouHeld(updates({ needs_you: "right_away" }))).toBe(false);
-    expect(needsYouHeld(updates({ needs_you: "roundup" }))).toBe(true);
-    expect(needsYouHeld(updates({ needs_you: "ask" }))).toBe(true);
-    expect(needsYouHeld(updates({ needs_you: "right_away", quiet_needs_you: false }, { quietNow: true }))).toBe(true);
-    expect(needsYouHeld(updates({ needs_you: "right_away", quiet_needs_you: true }, { quietNow: true }))).toBe(false);
-    expect(needsYouHeld(updates({ needs_you: "right_away", quiet_needs_you: false }))).toBe(false);
+  it("lets what needs you through only as the hub's gate would: right away, to Desk, and in the quiet hours only when they let it", () => {
+    expect(comesNow(updates({ needs_you: "right_away" }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup" }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "ask" }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", quiet_needs_you: false }, { quietNow: true }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", quiet_needs_you: true }, { quietNow: true }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup", roundup: "never" }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup", roundup: "never", quiet_needs_you: true }, { quietNow: true }), "needs_you")).toBe(true);
+    expect(comesNow(updates({ needs_you: "roundup", roundup: "never", quiet_needs_you: false }, { quietNow: true }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "ask", roundup: "never" }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", also_to: ["slack"] }), "needs_you")).toBe(false);
+    expect(comesNow(updates({ needs_you: "right_away", also_to: ["desk", "slack"] }), "needs_you")).toBe(true);
+  });
+
+  it("lets finished work through by its own row, never through the quiet hours, whatever lets what needs you through", () => {
+    const preset = (name: PresetName) => updates(wireOf({ set: withPreset(BALANCED, name) }));
+    expect(comesNow(preset("as_it_happens"), "finished")).toBe(true);
+    expect(comesNow(preset("balanced"), "finished")).toBe(false);
+    expect(comesNow(preset("roundups_only"), "finished")).toBe(false);
+    expect(comesNow(preset("very_quiet"), "finished")).toBe(false);
+    expect(comesNow(preset("very_quiet"), "needs_you")).toBe(false);
+    expect(comesNow(updates({ finished: "right_away", quiet_needs_you: true }, { quietNow: true }), "finished")).toBe(false);
+    expect(comesNow(updates({ finished: "roundup", roundup: "never" }), "finished")).toBe(true);
   });
 });

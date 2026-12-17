@@ -234,7 +234,7 @@ describe("a boss that runs as one conversation", () => {
 
   it("offers the working notes as tiles and the roundup as pills, one stop each in the tab order, moved with the arrow keys", async () => {
     settings();
-    const notes = await screen.findByRole("radiogroup", { name: "Working notes" });
+    const notes = await screen.findByRole("radiogroup", { name: "Which working notes show" });
     const tiles = within(notes).getAllByRole("radio");
     expect(tiles.map((t) => t.querySelector(".upd-preset-name")?.textContent)).toEqual(["All", "Important only", "Off"]);
     expect(tiles.map((t) => t.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);

@@ -15,7 +15,7 @@ const { useReads } = await import("./reads");
 const { interrupts, notifyPlace, resetSent } = await import("./notices");
 const { setLevel } = await import("./prefs");
 const { useChat } = await import("../chat/store");
-const { DeskHub } = await import("../hub/client");
+const { useCharges } = await import("../crew/chargeStore");
 const { useBossUpdatesOf } = await import("../rooms/bossState");
 
 const room = { kind: "room", room: "r1" } as const;
@@ -93,25 +93,27 @@ describe("sessions", () => {
 });
 
 describe("a session a boss runs", () => {
-  let wheel: "boss" | "person";
-  let boss: { boss: string; group: string | null };
-  const charges = () => [{ session: "s2", ...boss, bossName: "Desk", how: "handed", wheel, wheelSince: null, since: "1", releasedAt: null }];
+  const charge = (wheel: "boss" | "person", boss = "desk", group: string | null = null) =>
+    useCharges.setState({ bySession: { s2: { session: "s2", boss, group, bossName: "Desk", how: "handed", wheel, wheelSince: null, since: "1", releasedAt: null } as never } });
   const s = (state: string, updatedAt: string) =>
-    ({ id: "s2", name: "acme-api", state, live: true, updatedAt, pending: null, waitsOnYou: "Desk left this to you." }) as never;
+    ({
+      id: "s2",
+      name: "acme-api",
+      state,
+      live: true,
+      updatedAt,
+      pending: null,
+      lastReply: "Merged.",
+      waitsOnYou: state === "done" ? undefined : "Desk left this to you.",
+    }) as never;
   let answer: () => Response;
   const asked = vi.fn();
 
   beforeEach(() => {
     asked.mockClear();
-    wheel = "boss";
-    boss = { boss: "desk", group: null };
     conversationAt.current = null;
-    useDesk.setState({
-      hub: new DeskHub({
-        fetch: async (_method, path) => (path.startsWith("/api/desk/charges") ? Response.json(charges()) : new Response("{}", { status: 404 })),
-        socket: () => ({}) as never,
-      }),
-    });
+    useBossUpdatesOf.setState({}, true);
+    charge("boss");
     useChat.setState({
       hubs: [
         { id: "local", label: "This Mac", url: "https://local.test", local: true, revision: "t" },
@@ -129,59 +131,82 @@ describe("a session a boss runs", () => {
     );
   });
 
-  const needsYou = (needs_you: string) => () =>
-    Response.json({ settings: { needs_you }, preset: null, options: ["needs_you_off"], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" });
+  const settings = (settings: Record<string, unknown>) => () =>
+    Response.json({ settings, preset: null, options: ["needs_you_off"], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" });
 
-  const blocked = async (updatedAt: string) => {
+  /** Session s2 going from working to `state`, as news of its own. */
+  const becomes = async (state: string, updatedAt: string) => {
     const { noticesFrom } = await import("./notices");
     noticesFrom({ type: "snapshot", sessions: [s("working", updatedAt)], restore: [], rooms: [] });
-    noticesFrom({ type: "session", session: s("blocked", `${updatedAt}b`) });
+    noticesFrom({ type: "session", session: s(state, `${updatedAt}b`) });
+  };
+  /** Settled: every read asked for is answered and acted on. */
+  const settled = async () => {
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    await new Promise((go) => setTimeout(go, 0));
   };
 
   it("tells you it needs you only as that boss's settings say: never when they're Off or in the roundup", async () => {
     for (const route of ["ask", "roundup"]) {
-      answer = needsYou(route);
-      await blocked(route);
-      await vi.waitFor(() => expect(useBossUpdatesOf.getState()["local/desk"]?.settings.needs_you).toBe(route));
-      await new Promise((go) => setTimeout(go, 0));
+      answer = settings({ needs_you: route });
+      await becomes("blocked", route);
+      await settled();
+      asked.mockClear();
     }
     // From a machine's engine, this computer's boss is its home's.
-    boss = { boss: "home/desk", group: null };
-    answer = needsYou("ask");
-    await blocked("home");
+    charge("boss", "home/desk");
+    answer = settings({ needs_you: "ask" });
+    await becomes("blocked", "home");
     await vi.waitFor(() => expect(asked).toHaveBeenCalledWith("local.test/api/desk/boss/desk/updates"));
-    await new Promise((go) => setTimeout(go, 0));
+    await settled();
     expect(sent).toEqual([]);
-    answer = needsYou("right_away");
-    await blocked("now");
+    answer = settings({ needs_you: "right_away" });
+    await becomes("blocked", "now");
     await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api needs you", body: "Waiting for an answer" }]));
   });
 
+  it("tells you it is done only when that boss's finished work comes right away", async () => {
+    for (const finished of ["roundup", "ask"]) {
+      answer = settings({ finished });
+      await becomes("done", finished);
+      await settled();
+      asked.mockClear();
+    }
+    answer = settings({ finished: "roundup", roundup: "never" });
+    await becomes("done", "never");
+    await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api is done", body: "Merged." }]));
+    answer = settings({ finished: "right_away" });
+    await becomes("done", "now");
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+  });
+
   it("follows a boss served from another hub by your settings in its group's conversation there", async () => {
-    boss = { boss: "dw/allan", group: "g-acme" };
+    charge("boss", "dw/allan", "g-acme");
     conversationAt.current = { hub: "dw", agent: "allan", scope: "9f2cab" };
-    answer = needsYou("ask");
-    await blocked("served");
+    answer = settings({ needs_you: "ask" });
+    await becomes("blocked", "served");
     await vi.waitFor(() => expect(asked).toHaveBeenCalledWith("dw.test/api/desk/boss/allan/updates?scope=9f2cab"));
     await vi.waitFor(() => expect(useBossUpdatesOf.getState()["dw/allan#boss:g-acme:9f2cab"]?.settings.needs_you).toBe("ask"));
     await new Promise((go) => setTimeout(go, 0));
     expect(sent).toEqual([]);
-    answer = needsYou("right_away");
-    await blocked("now");
+    answer = settings({ needs_you: "right_away" });
+    await becomes("blocked", "now");
     await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api needs you", body: "Waiting for an answer" }]));
   });
 
-  it("tells you as ever while you drive it, and where its boss has no such settings", async () => {
-    answer = needsYou("ask");
-    wheel = "person";
-    await blocked("1");
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+  it("tells you as ever, at once, while you drive it or no boss runs it, and where its boss has no such settings", async () => {
+    answer = settings({ needs_you: "ask", finished: "roundup" });
+    charge("person");
+    await becomes("blocked", "1");
+    await becomes("done", "2");
+    useCharges.setState({ bySession: {} });
+    await becomes("done", "3");
+    expect(sent).toHaveLength(3);
     expect(asked).not.toHaveBeenCalled();
-    useBossUpdatesOf.setState({}, true);
     answer = () => Response.json({ error: "not found" }, { status: 404 });
-    wheel = "boss";
-    await blocked("2");
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    charge("boss");
+    await becomes("blocked", "4");
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
   });
 });
 

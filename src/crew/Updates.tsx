@@ -502,7 +502,7 @@ function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; p
           <legend>Working notes</legend>
           <span className="oversee-sub">The short notes {agent.name} writes while sessions work: what it looked at, what it started, what it’s waiting on.</span>
           <Choices
-            label="Working notes"
+            label="Which working notes show"
             choices={WORKING_NOTES}
             chosen={cadence.workingNotes}
             onPick={(workingNotes) => save({ set: { workingNotes } })}

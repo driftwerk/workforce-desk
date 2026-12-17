@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation } from "../chat/conversation";
@@ -457,8 +457,7 @@ describe("the working notes your setting hides", () => {
     const fetch = serveNotes("off");
     const { container } = show(ROWS);
     await updatesRead();
-    const row = await screen.findByText(/4 working notes/);
-    fireEvent.click(within(row).getByRole("button", { name: "Show them" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show them", description: "4 working notes" }));
     expect(shownIds(container)).toEqual(ROWS.map((m) => m.id));
     expect(runs(container)).toEqual([]);
     expect(fetch.mock.calls.some((call: unknown[]) => (call[1] as RequestInit | undefined)?.method === "PUT")).toBe(false);
@@ -477,17 +476,30 @@ describe("the working notes your setting hides", () => {
     expect(shownIds(container)).toEqual(["p1"]);
   });
 
-  it("keeps an opened run open as its notes are kept under the hub's ids and more join it", () => {
+  it("keeps an opened run open as its notes are kept under the hub's ids, more join it, and earlier rows load before it", () => {
     const hidden = (m: ChatMessage) => !!m.note;
-    const said = msg("p1", { told: true });
-    const before = notesAway([msg("n0", { note: true }), said, msg("m-1", { note: true })], hidden, new Set());
+    const yours = msg("c-1", { role: "user", clientId: "c-1" });
+    const before = notesAway([msg("n0", { note: true }), yours, msg("m-1", { note: true })], hidden, new Set());
     expect([...before.runs]).toEqual([
-      ["n0", { count: 1, key: "" }],
-      ["m-1", { count: 1, key: "p1" }],
+      ["n0", { count: 1, opens: ["", "n0"] }],
+      ["m-1", { count: 1, opens: ["c-1", "m-1"] }],
     ]);
-    const after = notesAway([msg("n0", { note: true }), said, msg("w1", { note: true }), msg("w2", { note: true })], hidden, new Set(["p1"]));
-    expect([...after.away]).toEqual(["n0"]);
-    expect([...after.runs.keys()]).toEqual(["n0"]);
+    const opened = new Set([...before.runs.get("n0")!.opens, ...before.runs.get("m-1")!.opens]);
+    const kept = { ...yours, id: "h7" };
+    const after = notesAway([msg("p0"), msg("n0", { note: true }), kept, msg("w1", { note: true }), msg("w2", { note: true })], hidden, opened);
+    expect([...after.away]).toEqual([]);
+    expect(notesAway([msg("p0"), msg("n0", { note: true }), kept, msg("w1", { note: true })], hidden, new Set(["c-1"])).runs.get("n0")).toEqual({
+      count: 1,
+      opens: ["p0", "n0"],
+    });
+  });
+
+  it("never hides a note your thread is on", async () => {
+    serveNotes("off");
+    const { container } = show([msg("w1", { content: "Checked the queue.", note: true, weight: "routine", startsThread: true }), msg("w2", { content: "Looked again.", note: true, weight: "routine" })]);
+    await updatesRead();
+    await waitFor(() => expect(runs(container)).toEqual(["1 working note · Show it"]));
+    expect(shownIds(container)).toEqual(["w1"]);
   });
 
   it("still folds a note under what its turn told you, whatever the setting", async () => {

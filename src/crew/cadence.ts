@@ -280,12 +280,18 @@ export const readUpdates = (u: Readonly<Record<string, unknown>>): { cadence: Ca
 export const workingNotesOf = (updates: BossUpdates | null | undefined): WorkingNotes | null =>
   Array.isArray(updates?.options) && offeredBy(updates.options).workingNotes ? readUpdates(updates.settings ?? {}).cadence.workingNotes : null;
 
-/** Whether a conversation boss's `updates` keep what needs you from
- *  interrupting you now: it comes in the roundup, only if you ask, or
- *  waits out the quiet hours. */
-export const needsYouHeld = (updates: BossUpdates): boolean => {
-  const { cadence } = readUpdates(updates.settings ?? {});
-  return cadence.needs_you !== "right_away" || (updates.quietNow && !cadence.quietNeedsYou);
+/** Whether news of `row` interrupts you now by a conversation boss's
+ *  `updates`, as its hub's gate puts it: it comes right away, and to Desk.
+ *  In the quiet hours what would come right away waits, but for what needs
+ *  you when they let it through; with no roundups, what would wait for one
+ *  comes right away out of them. */
+export const comesNow = (updates: BossUpdates, row: Row): boolean => {
+  const settings = updates.settings ?? {};
+  const { cadence } = readUpdates(settings);
+  const quiet = updates.quietNow && !(row === "needs_you" && cadence.quietNeedsYou);
+  const route = cadence[row];
+  const toDesk = !Array.isArray(settings.also_to) || settings.also_to.includes("desk");
+  return !quiet && toDesk && (route === "right_away" || (route === "roundup" && cadence.roundup === "never"));
 };
 
 /** The cadence the config says, or Balanced (the base to write from) where
