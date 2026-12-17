@@ -41,3 +41,6 @@ LibriSpeech's dev-clean and dev-other speakers (CC BY 4.0, as above), under
 clean, noisy and reverberant conditions: the other voices Only my voice
 compares a person's against. They are numbers, not recordings, and cannot be
 turned back into speech.
+
+Desk's alarm tones are synthesised in code (crates/desk-voice/src/tones.rs):
+Desk ships no recorded or third-party audio for them.

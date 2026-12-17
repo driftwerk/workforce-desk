@@ -41,8 +41,8 @@ import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, 
 import type { VoiceSpec } from "../platform";
 import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 import { ERROR_IN_CHAT, speakable } from "./speakable";
-import { NORMAL, withSpeed } from "./speed";
-import { heardAt, newsOf, SPEECH_FEATURE, updateInChat, type SpokenUpdates } from "./updates";
+import { atSpeed, NORMAL, withSpeed } from "./speed";
+import { atNight, heardBy, newsOf, SAMPLE_UPDATE, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 import { useVoiceStore } from "./store";
 import { moodOf, type Mood } from "../face/mood";
 import { failureKey, whoseVoice } from "./cloudVoice";
@@ -112,14 +112,14 @@ const watchReply = (): void => {
  *  speed the agent changes mid-answer is heard at once. An answer to a DM
  *  (`held`) keeps the engine up to say it, starting it again if nobody has
  *  the microphone now. */
-const aloud = (agent: Agent | null, held = false): Reply => ({
+const aloud = (agent: Agent | null, held = false, voice?: VoiceSpec): Reply => ({
   answer: (text, meanwhile = false) => {
     if (!text.trim()) return;
     useVoiceStore.setState({ speakingFor: agent && agentKey(agent) });
     if (held) replyStarted();
     const say = () => {
       saying++;
-      void (meanwhile ? sayMeanwhile : speak)(text, agent ? voiceOf(agent) : undefined)
+      void (meanwhile ? sayMeanwhile : speak)(text, voice ?? (agent ? voiceOf(agent) : undefined))
         .then(() => {
           if (held) watchReply();
         })
@@ -193,25 +193,81 @@ export const setSpeed = (agent: string, speed: number): void => {
   set({ voiceSpeeds: withSpeed(voiceSpeeds, agent, speed) });
 };
 
-/** Which of `agent`'s (by key) updates are read aloud, if any. */
-export const spokenUpdatesOf = (agent: string): SpokenUpdates | null => useSettings.getState().spokenUpdates[agent] ?? null;
+/** How `agent`'s (by key) updates are read aloud, if they are. */
+export const spokenOf = (agent: string): Spoken | null => useSettings.getState().spokenUpdates[agent] ?? null;
 
-/** Has `agent`'s (by key) updates read aloud at `level`, or none, from now on. */
-export const setSpokenUpdates = (agent: string, level: SpokenUpdates | null): void => {
+/** Has `agent`'s (by key) updates read aloud as `spoken` says, or none,
+ *  from now on. */
+export const setSpoken = (agent: string, spoken: Spoken | null): void => {
   const { spokenUpdates, set } = useSettings.getState();
   const { [agent]: _was, ...others } = spokenUpdates;
-  set({ spokenUpdates: level ? { ...others, [agent]: level } : others });
+  set({ spokenUpdates: spoken ? { ...others, [agent]: spoken } : others });
 };
 
 /** Whether voice is on and its engine running, to say anything with. */
 const voiceOn = (): boolean => useSettings.getState().voice && useVoiceStore.getState().status.state !== "off";
 
-/** Reads `text`, something delivered to be spoken, aloud in `agent`'s voice
- *  while voice is on. */
-export const readAloud = (agent: Agent, text: string): void => {
+/** Reads `text`, something delivered to be spoken, aloud in `agent`'s voice,
+ *  or `voice`, while voice is on. */
+export const readAloud = (agent: Agent, text: string, voice?: VoiceSpec): void => {
   if (!voiceOn()) return;
-  aloud(agent).answer(speakable(text));
+  aloud(agent, false, voice).answer(speakable(text));
 };
+
+/** The voice `agent`'s updates are said in, as `spoken` chooses: another,
+ *  at the agent's own speed, or its own. */
+const updateVoice = (agent: Agent, spoken: Spoken): VoiceSpec => {
+  const own = voiceOf(agent);
+  return spoken.voice ? atSpeed(spoken.voice, own.speed ?? NORMAL) : own;
+};
+
+/** Whether `status` is a call, or talking with an agent: a cloud session,
+ *  a conversation open, or something said to one being heard. */
+const callIn = (status: VoiceStatus): boolean =>
+  status.state === "live" ||
+  status.state === "heard-name" ||
+  status.state === "transcribing" ||
+  (status.state === "listening" && status.conversation !== null);
+
+/** Whether a call was going on as an agent began speaking: its answer in a
+ *  conversation is part of the call. */
+let callWhileSpeaking = false;
+useVoiceStore.subscribe(({ status }, { status: before }) => {
+  if (status?.state === "speaking" && before?.state !== "speaking") callWhileSpeaking = !!before && callIn(before);
+});
+
+/** Whether you're in a call or talking with an agent: as the engine says,
+ *  the microphone held, or an answer to you still to come. */
+const inCall = (): boolean => {
+  const { status } = useVoiceStore.getState();
+  const { talk, hold, replying } = useMic.getState();
+  return (status.state === "speaking" ? callWhileSpeaking : callIn(status)) || talk !== null || hold !== null || replying > 0;
+};
+
+/** Whether an agent other than `agent` (by key) is speaking now. */
+const anotherSpeaking = (agent: string): boolean => {
+  const { status, speakingFor } = useVoiceStore.getState();
+  return (saying > 0 || status.state === "speaking") && speakingFor !== null && speakingFor !== agent;
+};
+
+/** How long an update waits for a call to end before it's only said to be
+ *  in the chat. */
+export const CALL_WAIT_MS = 10 * 60_000;
+
+/** Resolves true once you're out of any call, or false at `until` (ms since
+ *  the epoch), if given, if you're still in one. */
+const outOfCall = (until?: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    if (!inCall()) return resolve(true);
+    const done = (free: boolean) => {
+      clearTimeout(timer);
+      stops.forEach((stop) => stop());
+      resolve(free);
+    };
+    const check = () => !inCall() && done(true);
+    const stops = [useVoiceStore.subscribe(check), useMic.subscribe(check)];
+    const timer = until === undefined ? undefined : setTimeout(() => done(false), Math.max(0, until - Date.now()));
+  });
 
 /** Updates read aloud lately, by hub, agent and message: each of a hub's
  *  replicas signals a delivery. */
@@ -223,30 +279,84 @@ const UPDATES_KEPT = 500;
 let updatesSaid: Promise<void> = Promise.resolve();
 
 /** `text`, `agent`'s words on `hub`, as the hub writes them to be heard in
- *  `agent`'s voice; that it's in the chat where the hub can't. */
-const toHear = async (hub: HubRef, agent: Agent, text: string): Promise<string> => {
+ *  `voice`, in brief when `brief`, opening with `agent`'s name when `name`;
+ *  that it's in the chat where the hub can't. */
+const toHear = async (hub: HubRef, agent: Agent, text: string, { voice, brief, name }: { voice: VoiceSpec; brief: boolean; name: boolean }): Promise<string> => {
   if (!useChat.getState().hubFeatures[hub.id]?.has(SPEECH_FEATURE)) return updateInChat(agent.name);
   try {
     const { speech } = await deskCall<{ speech: string }>(hub, "POST", `/api/desk/agents/${encodeURIComponent(agent.id)}/speech`, {
       text,
-      voice: speechOf(voiceOf(agent)),
+      voice: speechOf(voice),
+      brief,
     });
-    return speech.trim() || updateInChat(agent.name);
+    const words = speech.trim();
+    if (!words) return updateInChat(agent.name);
+    return name ? `${agent.name} here. ${words}` : words;
   } catch {
     return updateInChat(agent.name);
   }
 };
 
+/** Says `words` in `voice` as `agent`'s, after the updates before it. */
+const sayInTurn = (agent: Agent, words: Promise<string>, voice: VoiceSpec): void => {
+  updatesSaid = updatesSaid.then(() => words).then((w) => readAloud(agent, w, voice));
+};
+
+/** Updates that waited out a call too long, by agent key: said to be in the
+ *  chat once you're out of it. */
+const behind = new Map<string, { agent: Agent; count: number; voice: VoiceSpec }>();
+
+/** Says the updates that waited out a call too long are in the chat, once
+ *  you're out of any call when their turn comes. */
+const tellBehind = (): void =>
+  void outOfCall().then(() => {
+    updatesSaid = updatesSaid.then(() => {
+      if (inCall()) return tellBehind();
+      for (const { agent, count, voice } of behind.values()) readAloud(agent, updateInChat(agent.name, count), voice);
+      behind.clear();
+    });
+  });
+
+/** Has `agent`'s update, which waited out a call too long, said to be in
+ *  the chat once you're out of it, with any others that did. */
+const tellLater = (agent: Agent, voice: VoiceSpec): void => {
+  const key = agentKey(agent);
+  const first = behind.size === 0;
+  behind.set(key, { agent, voice, count: (behind.get(key)?.count ?? 0) + 1 });
+  if (first) tellBehind();
+};
+
 /** Reads `said` (its text `text`), delivered as `kind` by `agent` on `hub`,
- *  aloud as an update, once, while voice is on and `agent`'s updates of its
- *  news are to be heard: in the words the hub writes for hearing it. */
+ *  aloud as an update, once, while voice is on and `agent` says updates of
+ *  its news, as it chooses: in the words the hub writes for hearing it, in
+ *  turn after the ones before, or once you're out of a call. */
 export const readUpdate = (hub: HubRef, agent: Agent, kind: DeliveryKind, said: HubMessage, text: string): void => {
   const key = `${agentKey(agent)}/${said.id}`;
-  if (!voiceOn() || updatesRead.has(key) || !heardAt(spokenUpdatesOf(agentKey(agent)), newsOf(kind, said))) return;
+  const spoken = spokenOf(agentKey(agent));
+  const news = newsOf(kind, said);
+  if (!spoken || !voiceOn() || updatesRead.has(key) || !news || !heardBy(spoken, news)) return;
   updatesRead.add(key);
   if (updatesRead.size > UPDATES_KEPT) updatesRead.delete(updatesRead.values().next().value!);
-  const words = toHear(hub, agent, text);
-  updatesSaid = updatesSaid.then(() => words).then((w) => readAloud(agent, w));
+  if (spoken.quietAtNight && atNight(new Date()) && !news.includes("needs_you")) return;
+  if (!spoken.waitTurn && anotherSpeaking(agentKey(agent))) return;
+  const voice = updateVoice(agent, spoken);
+  const until = Date.now() + CALL_WAIT_MS;
+  const words = () => toHear(hub, agent, text, { voice, brief: spoken.brief && news.includes("roundup"), name: spoken.name });
+  if (!spoken.quietInCall || !inCall()) return sayInTurn(agent, words(), voice);
+  void outOfCall(until).then((free) => (free ? sayInTurn(agent, words(), voice) : tellLater(agent, voice)));
+};
+
+/** What `agent`'s last words to you in its DM, or a sample, sound like as
+ *  one of its updates, said now as it chooses (or as one starts) whatever
+ *  else is going on: the words, and what it says. */
+export const testUpdate = async (hub: HubRef, agent: Agent): Promise<{ update: string; said: string }> => {
+  const spoken = spokenOf(agentKey(agent)) ?? SPOKEN;
+  const last = useChat.getState().conversations[agentKey(agent)]?.messages.findLast((m) => m.role === "assistant" && m.content.trim());
+  const update = last?.content.trim() ?? SAMPLE_UPDATE;
+  const voice = updateVoice(agent, spoken);
+  const said = await toHear(hub, agent, update, { voice, brief: false, name: spoken.name });
+  readAloud(agent, said, voice);
+  return { update, said };
 };
 
 /** Agents whose answers aren't wanted aloud any more: stopped, or the
@@ -309,8 +419,9 @@ export const sayInTalk = (key: string, text: string, shown: string): boolean => 
 };
 
 /** Takes `text`, a boss's own words to you in its DM (message `id`), as its
- *  answer to what was said to it aloud. False when nothing said to it
- *  waits for one. */
+ *  answer to what was said to it aloud. Closing words reach here only when
+ *  the hub told them you, never as a second copy of what it already told.
+ *  False when nothing said to it waits for one. */
 export const bossTold = (key: string, id: string, text: string): boolean => running?.told(key, id, text) ?? false;
 
 /** An answer waited for: `told` takes a boss's own words to you as part of it. */

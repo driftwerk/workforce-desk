@@ -1,3 +1,4 @@
+import type { DeskAlarm } from "../alarms/alarm";
 import type { DeskExtras, Step } from "../hub/types";
 import type { Picture } from "../pictures/pictures";
 import type { OnItsOwnKind } from "../hub/client";
@@ -386,6 +387,9 @@ export interface DeskMark {
    *  `stopped`, `needs_you`, `decision`, `roundup`): none on its answer to
    *  your words, and from a hub that doesn't weigh them. */
   said?: string;
+  /** Whether a boss's word to you notifies, as your update settings
+   *  weighed it: unsaid by a hub that doesn't weigh them. */
+  notify?: boolean;
   /** The kind of notice a boss's conversation was given (`turn_end`,
    *  `watch_end`, …), with `noticed`: one row of its DM, its whole text. */
   notice?: string;
@@ -395,6 +399,8 @@ export interface DeskMark {
   /** The turn of a boss's conversation that said it: its words to you
    *  (`told`) and its working note (`note`) share it. */
   turn?: string;
+  /** The reminder or job whose firing it is, and how it rings. */
+  alarm?: DeskAlarm;
 }
 
 /** What a live turn is doing, as a snapshot says. */

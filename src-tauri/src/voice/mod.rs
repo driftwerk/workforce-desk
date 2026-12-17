@@ -32,6 +32,7 @@ use desk_voice::models::{ASR_MULTI, Progress, TTS, default_dir};
 use desk_voice::realtime::gemini_live::GeminiLive;
 use desk_voice::realtime::gpt_live::GptLive;
 use desk_voice::speech::{Listener, Speaker};
+use desk_voice::tones::{self, Tone};
 use desk_voice::voices::{Hearing, Provider, VoiceInfo, engine_voices, kokoro_voices};
 use desk_voice::{
     Audio, Cascade, EngineKind, ListenMode, Member, Models, Realtime, SharedAudioOut, StopReason,
@@ -92,6 +93,14 @@ pub struct Voice {
     kokoro: Arc<Mutex<Option<Arc<Speaker>>>>,
     /// The speaker-only output samples play through while voice is off.
     trial: Mutex<Option<SharedAudioOut>>,
+    /// The speaker-only output alarms ring through while voice is off,
+    /// stopped apart from a sample's.
+    alarm: Mutex<Option<SharedAudioOut>>,
+    /// The words an alarm said last, as spoken, so a ring repeated says
+    /// them again without making them again.
+    alarm_said: Mutex<Option<(VoiceSpec, String, Audio)>>,
+    /// Which alarm rings play and which were stopped.
+    alarm_rings: Mutex<AlarmRings>,
     /// Whether voice by name is wanted off.
     off: AtomicBool,
     /// How the conversation holding the microphone listens; `None` while
@@ -134,6 +143,9 @@ impl Voice {
             }),
             kokoro: Arc::new(Mutex::new(None)),
             trial: Mutex::new(None),
+            alarm: Mutex::new(None),
+            alarm_said: Mutex::new(None),
+            alarm_rings: Mutex::new(AlarmRings::default()),
             off: AtomicBool::new(true),
             claim: Mutex::new(None),
             claim_hearing: Mutex::new(Hearing::English),
@@ -205,6 +217,26 @@ impl Voice {
             state: self.state.clone(),
             face: self.face.clone(),
         }
+    }
+
+    /// Plays `audio`, even with voice off: through the running engine, else
+    /// through `out`, a speaker-only output made when first needed.
+    fn play(&self, out: &Mutex<Option<SharedAudioOut>>, audio: Audio) -> CommandResult<()> {
+        if let Some(running) = lock(&self.engine).as_ref() {
+            running.engine().play(audio);
+            return Ok(());
+        }
+        let out = {
+            let mut held = lock(out);
+            match held.as_ref() {
+                Some(out) => out.clone(),
+                None => held
+                    .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
+                    .clone(),
+            }
+        };
+        out.play(&audio.samples, audio.rate, Box::new(|| {}));
+        Ok(())
     }
 
     fn shared(&self) -> Shared {
@@ -461,7 +493,8 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
             );
         }
         let trial = lock(&voice.trial).take();
-        tauri::async_runtime::spawn_blocking(move || drop((replaced, trial)))
+        let alarm = lock(&voice.alarm).take();
+        tauri::async_runtime::spawn_blocking(move || drop((replaced, trial, alarm)))
             .await
             .map_err(|e| e.to_string())?;
         if want.is_none() {
@@ -750,19 +783,112 @@ pub async fn voice_try(
     })
     .await
     .map_err(|e| e.to_string())??;
-    if let Some(running) = lock(&desk.engine).as_ref() {
-        running.engine().play(audio);
-        return Ok(());
+    desk.play(&desk.trial, audio)
+}
+
+/// The alarm rings a page numbers, rising: which plays, and up to which
+/// were stopped, so a stop reaches only its own ring however the two cross.
+#[derive(Debug, Default)]
+struct AlarmRings {
+    playing: u64,
+    stopped: u64,
+}
+
+impl AlarmRings {
+    /// Whether `ring` may play now, as it does if so.
+    fn start(&mut self, ring: u64) -> bool {
+        let may = ring > self.stopped;
+        if may {
+            self.playing = ring;
+        }
+        may
     }
-    let mut trial = lock(&desk.trial);
-    let out = match trial.as_ref() {
-        Some(out) => out.clone(),
-        None => trial
-            .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
-            .clone(),
+
+    /// Stops `ring` and any before it: whether it is the one playing.
+    fn stop(&mut self, ring: u64) -> bool {
+        self.stopped = self.stopped.max(ring);
+        self.playing == ring
+    }
+}
+
+/// Rings an alarm once as `ring`, at `gain` of full loudness: `tone`, then
+/// `say` in `voice`, made as a sample is and kept for the next ring. Words
+/// that can't be made are left out, and an alarm with nothing else rings
+/// the usual tone: it is never silent. With voice on it plays as the
+/// engine's own speech, so the conversation knows it for what it says and
+/// its echo is cancelled, but never behind an agent speaking: `None`, to
+/// ring again once it is done. With voice off it plays through the
+/// speakers. How long it rings, in milliseconds: none for a ring stopped
+/// while its words were being made.
+#[tauri::command]
+pub async fn voice_alarm(
+    app: AppHandle,
+    desk: State<'_, Voice>,
+    ring: u64,
+    tone: Option<Tone>,
+    say: Option<String>,
+    voice: Option<VoiceSpec>,
+    gain: f32,
+) -> CommandResult<Option<u64>> {
+    let speech = match (say, voice) {
+        (Some(text), Some(spec)) => alarm_speech(&app, &desk, spec, text)
+            .await
+            .inspect_err(|e| tracing::warn!(error = %e, "an alarm's words couldn't be made"))
+            .ok(),
+        (Some(_), None) => return Err("An alarm's words need a voice to say them.".into()),
+        (None, _) => None,
     };
-    out.play(&audio.samples, audio.rate, Box::new(|| {}));
-    Ok(())
+    let audio = tones::ring(tone, speech.as_ref(), gain);
+    let millis = tones::millis(&audio);
+    let mut rings = lock(&desk.alarm_rings);
+    if !rings.start(ring) {
+        return Ok(Some(0));
+    }
+    let speaking = lock(&desk.engine)
+        .as_ref()
+        .is_some_and(|running| running.engine().state() == VoiceState::Speaking);
+    if speaking {
+        return Ok(None);
+    }
+    desk.play(&desk.alarm, audio)?;
+    Ok(Some(millis))
+}
+
+/// `text` in `spec`, as the alarm said it last or made now.
+async fn alarm_speech(
+    app: &AppHandle,
+    desk: &Voice,
+    spec: VoiceSpec,
+    text: String,
+) -> CommandResult<Audio> {
+    if let Some((_, _, audio)) = lock(&desk.alarm_said)
+        .as_ref()
+        .filter(|(s, t, _)| *s == spec && *t == text)
+    {
+        return Ok(audio.clone());
+    }
+    let (models, shared) = (desk.models.clone(), desk.shared());
+    let events = desk.events(app.clone());
+    let (said_in, said) = (spec.clone(), text.clone());
+    let audio = tauri::async_runtime::spawn_blocking(move || {
+        sample(&said_in, &said, &models, &shared, &events)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *lock(&desk.alarm_said) = Some((spec, text, audio.clone()));
+    Ok(audio)
+}
+
+/// Stops the alarm's `ring`, played or still being made. A ring the voice
+/// engine plays finishes as said: stopping it would stop the agent's
+/// speech with it.
+#[tauri::command]
+pub fn voice_alarm_stop(desk: State<'_, Voice>, ring: u64) {
+    if lock(&desk.alarm_rings).stop(ring)
+        && let Some(out) = lock(&desk.alarm).as_ref()
+    {
+        out.stop();
+    }
 }
 
 /// Looks up a voice someone entered by id (Fish Audio, ElevenLabs) with the
@@ -994,6 +1120,24 @@ const TEST_SECONDS: f32 = 3.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_reaches_only_its_own_ring_however_the_two_cross() {
+        let mut rings = AlarmRings::default();
+        assert!(rings.start(1));
+        assert!(rings.stop(1), "the one playing stops");
+        assert!(
+            !rings.start(1),
+            "stopped while its words were made: never plays"
+        );
+        assert!(rings.start(3));
+        assert!(
+            !rings.stop(2),
+            "a stop late for an older ring leaves the newer playing"
+        );
+        assert!(!rings.start(2));
+        assert!(rings.start(4), "a stop for none after it");
+    }
 
     #[test]
     fn a_conversation_holding_the_microphone_runs_the_cascade() {

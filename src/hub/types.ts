@@ -1456,6 +1456,8 @@ export interface Roundup {
   sections: RoundupSection[];
   routine?: number;
   runs?: Said[];
+  /** When the next one comes, where the hub knows. */
+  next?: string | null;
 }
 
 /** One line of an update about finished sessions: "Closed 3 finished

@@ -7,7 +7,7 @@
   flex-direction: column;
 }
 /* Room for the title strip: macOS's title bar, which overlays the content,
-   and on every system what shows in it (app.css `.title-slot`). */
+   and on every system what shows in it (app.css `.title-row`). */
 .grids {
   padding-top: var(--title-h);
 }

@@ -652,37 +652,24 @@ describe("Updates in a boss's Settings", () => {
   });
 });
 
-describe("Updates read aloud in an agent's Settings", () => {
-  const remote = { id: "dw", label: "Driftwerk", url: "https://dw.example", local: false, revision: "t" };
-  const allan: Agent = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
-  const bea: Agent = { ...allan, id: "bea", name: "Bea" };
-  const choice = () => screen.getByRole("combobox", { name: /Read their updates aloud/ }) as HTMLSelectElement;
+describe("Spoken updates among an agent's Settings", () => {
+  const local = { id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" };
+  const ledger: Agent = { hubId: "local", id: "ledger", name: "Ledger", model: null, provider: null, isDefault: false };
 
   beforeEach(() => {
-    useChat.setState({ hubs: [remote], roster: [allan, bea], hubFeatures: { dw: new Set(["desk.speech"]) } });
-    useSettings.setState({ voice: true, spokenUpdates: {} });
+    useDesk.setState({ hub: fakeHub() });
+    useChat.setState({ hubs: [local], roster: [ledger], hubFeatures: {} });
   });
 
-  it("is chosen for each agent on its own, Off until chosen", () => {
-    const { unmount } = render(<AgentSettings agent={allan} hub={remote} onOpenFiles={() => {}} />);
-    expect(choice().value).toBe("");
-    fireEvent.change(choice(), { target: { value: "important" } });
+  it("has its own section, linked after How they sound, where the hub writes updates to be heard", async () => {
+    const { unmount } = render(<AgentSettings agent={ledger} hub={local} onOpenFiles={() => {}} />);
+    await screen.findByDisplayValue("Ledger");
+    expect(screen.queryByRole("heading", { name: "Spoken updates" })).toBeNull();
     unmount();
-    render(<AgentSettings agent={bea} hub={remote} onOpenFiles={() => {}} />);
-    expect(choice().value).toBe("");
-    fireEvent.change(choice(), { target: { value: "all" } });
-    expect(useSettings.getState().spokenUpdates).toEqual({ "dw/allan": "important", "dw/bea": "all" });
-    fireEvent.change(choice(), { target: { value: "" } });
-    expect(useSettings.getState().spokenUpdates).toEqual({ "dw/allan": "important" });
-  });
-
-  it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {
-    useSettings.setState({ voice: false });
-    const { unmount } = render(<AgentSettings agent={allan} hub={remote} onOpenFiles={() => {}} />);
-    expect(screen.getByText(/Turn on Talk to agents by name in Settings → Voice to hear them\./)).toBeTruthy();
-    unmount();
-    useChat.setState({ hubFeatures: {} });
-    render(<AgentSettings agent={allan} hub={remote} onOpenFiles={() => {}} />);
-    expect(screen.queryByRole("combobox", { name: /Read their updates aloud/ })).toBeNull();
+    useChat.setState({ hubFeatures: { local: new Set(["desk.speech"]) } });
+    render(<AgentSettings agent={ledger} hub={local} onOpenFiles={() => {}} />);
+    expect(await screen.findByRole("heading", { name: "Spoken updates" })).toBeTruthy();
+    const links = within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent);
+    expect(links.slice(links.indexOf("How they sound"), links.indexOf("How they sound") + 2)).toEqual(["How they sound", "Spoken updates"]);
   });
 });

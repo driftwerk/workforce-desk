@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HubMessage } from "../chat/history";
+
+const state = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("../restore/boot", () => ({
+  deskState: { get: (k: string) => state.get(k), set: (k: string, v: unknown) => void state.set(k, v), remove: (k: string) => void state.delete(k) },
+}));
+
+const { useDesk } = await import("../hub/store");
+const { useChat } = await import("../chat/store");
+const { useSettings } = await import("../settings/store");
+const { alarmsFrom, dismiss, LATE_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringsAloud, snooze, SNOOZED_KEY, useAlarms, wake } = await import("./store");
+const { ringing } = await import("./alarm");
+
+const NOW = Date.parse("2026-12-16T14:00:00Z");
+
+const fired = (id: string, over: Partial<HubMessage> = {}): HubMessage => ({
+  id,
+  from: "assistant",
+  text: "\u{1f514} Reminder: stretch",
+  at: new Date(NOW - 60_000).toISOString(),
+  mark: { delivery: "reminder", alarm: { name: "stretch" } },
+  ...over,
+});
+
+const alarm = (id: string, over = {}) => ({ ...ringing({}, { id, kind: "reminder", agent: "Ada", agentKey: "dw/ada", text: "stretch", alarm: { name: "stretch" } }, NOW)!, ...over });
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW });
+  state.clear();
+  resetAlarms();
+  useDesk.setState({ detached: false });
+  useChat.setState({ roster: [{ hubId: "dw", id: "ada", name: "Ada" } as never] });
+  useSettings.setState({ agentAlarms: { "dw/ada": { sound: "tone_then_voice" } } });
+});
+
+afterEach(() => vi.useRealTimers());
+
+describe("what rings", () => {
+  it("rings a firing as its agent's way, once, by its agent's name", () => {
+    alarmsFrom("dw", "ada", [fired("m1"), fired("m2", { mark: { delivery: "reminder" } })], NOW);
+    alarmsFrom("dw", "ada", [fired("m1")], NOW);
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "dw/ada/m1", agent: "Ada", sound: "tone_then_voice", text: "\u{1f514} Reminder: stretch" })]);
+  });
+
+  it("rings a firing Desk only now hears of while it is recent, never an old one", () => {
+    alarmsFrom("dw", "ada", [fired("late", { at: new Date(NOW - LATE_MS - 1).toISOString() }), fired("undated", { at: undefined })], NOW);
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("rings nothing in a window other than the main one", () => {
+    useDesk.setState({ detached: true });
+    alarmsFrom("dw", "ada", [fired("m1")], NOW);
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("keeps the newest first, and a firing ringing already rings once", () => {
+    raise(alarm("a"));
+    raise(alarm("b"));
+    raise(alarm("a"));
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["b", "a"]);
+  });
+
+  it("says a firing rings aloud only while it rings with a sound", () => {
+    raise(alarm("a"));
+    raise(alarm("quiet", { sound: "silent" }));
+    expect([ringsAloud("a"), ringsAloud("quiet"), ringsAloud("other")]).toEqual([true, false, false]);
+    dismiss("a");
+    expect(ringsAloud("a")).toBe(false);
+  });
+});
+
+describe("snoozing", () => {
+  it("puts it off for its snooze, rings it again then, and stops offering it once its snoozes are spent", () => {
+    raise(alarm("a", { snoozes: 2, snoozeMinutes: 5 }));
+    snooze("a");
+    expect(useAlarms.getState().ringing).toEqual([]);
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "a", snoozed: 1, at: NOW + 5 * 60_000 })]);
+    snooze("a");
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(useAlarms.getState().ringing[0]).toMatchObject({ snoozed: 2 });
+    snooze("a");
+    expect(useAlarms.getState().ringing).toHaveLength(1);
+    expect(useAlarms.getState().snoozed).toEqual([]);
+  });
+
+  it("rings a snoozed alarm now when asked, and forgets one dismissed while snoozed", () => {
+    raise(alarm("a"));
+    raise(alarm("b"));
+    snooze("a");
+    snooze("b");
+    vi.advanceTimersByTime(60_000);
+    wake("a");
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "a", snoozed: 1, at: NOW + 60_000 })]);
+    dismiss("b");
+    expect(useAlarms.getState().snoozed).toEqual([]);
+    expect(state.has(SNOOZED_KEY)).toBe(false);
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);
+  });
+
+  it("snoozes a trial for seconds, and never keeps one past Desk quitting", () => {
+    const stop = restoreAlarms();
+    raise(alarm("t", { trial: true }));
+    expect(state.has(RINGING_KEY)).toBe(false);
+    snooze("t");
+    expect(state.has(SNOOZED_KEY)).toBe(false);
+    vi.advanceTimersByTime(4_000);
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "t", snoozed: 1 })]);
+    stop();
+  });
+
+  it("keeps what is snoozed on this computer, and forgets it once it rings", () => {
+    raise(alarm("a"));
+    snooze("a");
+    expect(state.get(SNOOZED_KEY)).toEqual([expect.objectContaining({ due: NOW + 5 * 60_000 })]);
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(state.has(SNOOZED_KEY)).toBe(false);
+  });
+
+  it("takes up what was snoozed when Desk last ran: what fell due rings now, the rest when due, anything unreadable never", () => {
+    state.set(SNOOZED_KEY, [
+      { alarm: alarm("due", { snoozed: 1 }), due: NOW - 1_000 },
+      { alarm: alarm("later"), due: NOW + 60_000 },
+      { alarm: { id: "broken" }, due: NOW },
+    ]);
+    const stop = restoreAlarms();
+    vi.advanceTimersByTime(0);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["due"]);
+    vi.advanceTimersByTime(60_000);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["later", "due"]);
+    stop();
+  });
+
+  it("keeps what rings on this computer, and takes it up again beside what rang meanwhile", () => {
+    state.set(RINGING_KEY, [alarm("unanswered"), { id: "broken" }]);
+    raise(alarm("new"));
+    const stop = restoreAlarms();
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["new", "unanswered"]);
+    dismiss("new");
+    expect(state.get(RINGING_KEY)).toEqual([expect.objectContaining({ id: "unanswered" })]);
+    dismiss("unanswered");
+    expect(state.has(RINGING_KEY)).toBe(false);
+    stop();
+    raise(alarm("after"));
+    expect(state.has(RINGING_KEY)).toBe(false);
+  });
+});

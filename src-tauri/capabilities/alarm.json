@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "alarm",
+  "description": "The alarm's own window: showing itself in the theme's colour and telling the main window what was pressed, and nothing more",
+  "windows": [
+    "alarm-*"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-desk-ready",
+    "allow-window-background"
+  ]
+}
