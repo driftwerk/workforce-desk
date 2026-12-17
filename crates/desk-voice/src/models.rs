@@ -2,10 +2,12 @@
 //! use, checked against a pinned size and SHA-256, and unpacked to only the
 //! files Desk reads.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use eyre::{Context, Result, bail, eyre};
 use sha2::{Digest, Sha256};
@@ -209,7 +211,8 @@ impl Models {
     }
 
     /// Downloads whichever of `wanted` is missing, then removes anything in
-    /// the folder that no model uses.
+    /// the folder that no model uses. A model another caller is installing is
+    /// waited for, not fetched again beside it.
     pub fn ensure(
         &self,
         wanted: &[&'static Model],
@@ -222,13 +225,17 @@ impl Models {
         let total = missing.iter().flat_map(|m| m.sources).map(|s| s.size).sum();
         let mut done = 0;
         for model in missing {
-            self.install(model, cancel, &mut |n| {
-                progress(Progress {
-                    model: model.id,
-                    done: done + n,
-                    total,
-                });
-            })?;
+            let lock = installing(model);
+            let _only = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            if !self.installed(model) {
+                self.install(model, cancel, &mut |n| {
+                    progress(Progress {
+                        model: model.id,
+                        done: done + n,
+                        total,
+                    });
+                })?;
+            }
             done += model.sources.iter().map(|s| s.size).sum::<u64>();
         }
         self.prune()
@@ -280,6 +287,19 @@ impl Models {
         }
         Ok(())
     }
+}
+
+/// Held while `model` is installed, so two installs never share its staging
+/// folder.
+fn installing(model: &'static Model) -> Arc<Mutex<()>> {
+    static INSTALLING: LazyLock<Mutex<HashMap<&'static str, Arc<Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    INSTALLING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(model.id)
+        .or_default()
+        .clone()
 }
 
 fn marker(model: &Model) -> String {
@@ -464,6 +484,12 @@ mod tests {
         assert!(ALL.iter().any(|m| m.id == VOXLOCK.id));
         assert!(!CASCADE.iter().any(|m| m.id == VOXLOCK.id));
         assert_eq!(VOXLOCK.sources.len(), 2);
+    }
+
+    #[test]
+    fn each_model_has_one_install_at_a_time() {
+        assert!(Arc::ptr_eq(&installing(&TTS), &installing(&TTS)));
+        assert!(!Arc::ptr_eq(&installing(&TTS), &installing(&ASR)));
     }
 
     #[test]

@@ -135,7 +135,7 @@ function useVoiceName(spec: VoiceSpec): string {
   return voices.find((v) => v.id === spec.voice)?.name ?? spec.voice ?? spec.provider;
 }
 
-type Tried = { state: "idle" } | { state: "trying" } | { state: "done"; update: string; said: string } | { state: "failed"; problem: string };
+type Tried = { state: "idle" } | { state: "trying" } | { state: "done"; update: string; said: string; problem: string | null } | { state: "failed"; problem: string };
 
 /** Plays one of `agent`'s updates as it would be said, and shows it
  *  beside what it says. */
@@ -173,7 +173,7 @@ function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
           </div>
         </div>
       )}
-      {tried.state === "failed" && <p className="small state-blocked">{tried.problem}</p>}
+      {(tried.state === "failed" || tried.state === "done") && tried.problem && <p className="small state-blocked">{tried.problem}</p>}
     </div>
   );
 }

@@ -68,13 +68,22 @@ describe("Spoken updates in an agent's Settings", () => {
   });
 
   it("plays a test update and shows it beside what the agent says", async () => {
-    vi.mocked(testUpdate).mockResolvedValue({ update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged." });
+    vi.mocked(testUpdate).mockResolvedValue({ update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged.", problem: null });
     useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
     expect(testUpdate).toHaveBeenCalledWith(hub, allan);
     expect(screen.getByText("PR #504 merged → main")).toBeTruthy();
     expect(screen.getByText("“Allan here. Pull request five oh four is merged.”")).toBeTruthy();
+  });
+
+  it("shows what kept a test update from being heard beside what it says", async () => {
+    vi.mocked(testUpdate).mockResolvedValue({ update: "Merged → main", said: "Allan here. It's merged.", problem: "The hub has no key for Fish Audio." });
+    useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
+    render(<SpokenUpdates agent={allan} hub={hub} />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
+    expect(screen.getByText("“Allan here. It's merged.”")).toBeTruthy();
+    expect(screen.getByText("The hub has no key for Fish Audio.")).toBeTruthy();
   });
 
   it("needs no Talk to agents by name to hear them, and is left out where the hub can't write them to be heard", () => {

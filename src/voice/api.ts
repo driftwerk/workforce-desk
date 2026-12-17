@@ -161,9 +161,10 @@ export interface VoiceOption {
 }
 
 /** Plays `text` in `voice`, through the running engine or, with none, the
- *  speakers alone, the microphone left closed; rejects with what went wrong
- *  (e.g. the hub has no key for that provider). */
-export const playAside = (text: string, voice: VoiceSpec): Promise<void> =>
+ *  speakers alone, the microphone left closed: how many milliseconds until
+ *  the speakers alone have played it (none through the engine). Rejects with
+ *  what went wrong (e.g. the hub has no key for that provider). */
+export const playAside = (voice: VoiceSpec, text: string): Promise<number> =>
   invoke("voice_try", { voice, text });
 
 /** Plays `text` in `voice`, even with voice off; resolves with what went
@@ -172,7 +173,7 @@ export const tryVoice = (
   voice: VoiceSpec,
   text: string,
 ): Promise<string | null> =>
-  playAside(text, voice).then(
+  playAside(voice, text).then(
     () => null,
     (e: unknown) => String(e),
   );
