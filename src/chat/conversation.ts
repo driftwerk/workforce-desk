@@ -112,6 +112,9 @@ export interface ConversationState {
   ownSince?: number;
   /** The id a boss's own turn that ended last kept its closing words under. */
   closedWith?: string;
+  /** When a boss's own turn last ended, as Desk heard it, and the row it
+   *  ended on: what it ran is done with, and a later call is another's. */
+  ownEnded?: { at: number; last?: string };
   /** The turns Desk asked for, by ref, on a hub that streams them. */
   turns: Record<string, Turn>;
   prompts: Prompt[];
@@ -267,18 +270,47 @@ const withFiles = (have: Attachment[] | undefined, files: Attachment[]): Attachm
 const closeStreaming = (msgs: ChatMessage[]): ChatMessage[] =>
   msgs.map((m) => (m.status === "streaming" ? { ...m, status: "complete" } : m));
 
-/** `msgs` once their turn is over at `now`: none still being said, and no
- *  call of theirs still running, its end frame lost to a stop or a fault. */
-const turnOver = (msgs: ChatMessage[], now: number): ChatMessage[] =>
-  closeStreaming(msgs).map((m) =>
-    m.tools.some((t) => !t.done) ? { ...m, tools: m.tools.map((t) => (t.done ? t : { ...t, done: true, endedAt: now })) } : m,
-  );
+/** `m` with no call of it still running at `now`: its turn is over, the
+ *  end frame lost to a stop or a fault. */
+const callsOver = (m: ChatMessage, now: number): ChatMessage =>
+  m.tools.some((t) => !t.done) ? { ...m, tools: m.tools.map((t) => (t.done ? t : { ...t, done: true, endedAt: now })) } : m;
 
-/** `msgs` once a turn ends with `msg` at `now`: theirs, where it names
- *  none; another's (a send of yours refused, or handed to a boss whose own
- *  turn runs on) leaves their calls running. */
-const endedBy = (msgs: ChatMessage[], msg: ServerMessage, now: number): ChatMessage[] =>
-  msg.turn_ref ? closeStreaming(msgs) : turnOver(msgs, now);
+/** `msgs` once their turn is over at `now`: none still being said, and no
+ *  call of theirs still running. */
+const turnOver = (msgs: ChatMessage[], now: number): ChatMessage[] => closeStreaming(msgs).map((m) => callsOver(m, now));
+
+/** `msgs` once the call that runs on the answer that ran one last ends at
+ *  `now`. */
+const callEnded = (msgs: ChatMessage[], now: number): ChatMessage[] => {
+  const on = msgs.findLastIndex((m) => m.role === "assistant" && m.tools.some((t) => !t.done));
+  return msgs.map((m, n) => {
+    const i = n === on ? m.tools.findIndex((t) => !t.done) : -1;
+    return i < 0 ? m : { ...m, tools: m.tools.map((t, j) => (j === i ? { ...t, done: true, endedAt: now } : t)) };
+  });
+};
+
+/** `msgs` once a turn ends with `msg` at `now`: none still being said,
+ *  and no call still running of the turn that ended (one naming no turn
+ *  ends the agent's own; one naming a send of yours that was refused, or
+ *  handed to a boss whose own turn runs on, ends no call). */
+const endedBy = (s: ConversationState, msg: ServerMessage, now: number): ChatMessage[] => {
+  if (!msg.turn_ref) return turnOver(s.messages, now);
+  const asked = s.turns[msg.turn_ref]?.clientId;
+  const theirs = (m: ChatMessage) => m.turnRef === msg.turn_ref || (!!asked && m.replyTo === asked);
+  return closeStreaming(s.messages).map((m) => (theirs(m) ? callsOver(m, now) : m));
+};
+
+/** Where a call that starts in `s` goes: in a boss's DM, the live note its
+ *  own turn last began since the last ended (never a row the hub keeps, nor
+ *  one a page it reads would take its place); elsewhere, the answer said
+ *  last. -1: a new note. */
+const callsOn = (s: ConversationState): number => {
+  if (!s.endsOwn) return s.messages.at(-1)?.role === "assistant" ? s.messages.length - 1 : -1;
+  const end = s.ownEnded;
+  return s.messages.findLastIndex(
+    (m) => m.role === "assistant" && m.id.startsWith(LOCAL_ID) && m.id !== end?.last && (!end || Date.parse(m.at) >= end.at),
+  );
+};
 
 const updateLast = (msgs: ChatMessage[], f: (m: ChatMessage) => ChatMessage): ChatMessage[] => {
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -341,15 +373,17 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   const closedWith = s.endsOwn && ended ? (msg.type === "turn_end" ? msg.id : undefined) : next.closedWith;
   const messages =
     s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, s.ownSince, now) : next.messages;
+  const ownEnded = s.endsOwn && ended ? { at: now, last: messages.at(-1)?.id } : next.ownEnded;
   const same =
     next.unprompted === unprompted &&
     next.heardAt === heardAt &&
     next.working === working &&
     next.messages === messages &&
     next.ownSince === ownSince &&
+    next.ownEnded === ownEnded &&
     next.beats === beats &&
     next.closedWith === closedWith;
-  return same ? next : { ...next, working, unprompted, heardAt, ownSince, beats, closedWith, messages };
+  return same ? next : { ...next, working, unprompted, heardAt, ownSince, ownEnded, beats, closedWith, messages };
 };
 
 /** The frames of a boss's own turn that start what it says live: a working
@@ -652,7 +686,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
       };
     }
     case "turn_end":
-      return { ...s, typing: false, streaming: false, working: null, messages: endedBy(s.messages, msg, now) };
+      return { ...s, typing: false, streaming: false, working: null, messages: endedBy(s, msg, now) };
     case "turn_alive":
       return { ...s, beats: true, working: stillWorking(s.working, msg, now) };
     case "image": {
@@ -716,22 +750,18 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     }
     case "tool_start": {
       const name = msg.content ?? "tool";
-      const last = s.messages.at(-1);
-      // A boss's own turn that closed is done with: the next starts a note.
-      const hasAnswer = last?.role === "assistant" && !(s.endsOwn && last.id === s.closedWith);
-      const messages = hasAnswer
-        ? updateLast(s.messages, (m) => ({ ...m, tools: started(m.tools, name, now) }))
-        : [...s.messages, { ...message("assistant", "", "streaming"), tools: started([], name, now) }];
+      const on = callsOn(s);
+      const messages =
+        on >= 0
+          ? s.messages.map((m, i) => (i === on ? { ...m, tools: started(m.tools, name, now) } : m))
+          : [...s.messages, { ...message("assistant", "", "streaming"), tools: started([], name, now) }];
       return { ...s, messages, working: step(s, msg, now) };
     }
     case "tool_end":
       return {
         ...s,
         working: s.working && step(s, msg, now),
-        messages: updateLast(s.messages, (m) => {
-          const i = m.tools.findIndex((t) => !t.done);
-          return i < 0 ? m : { ...m, tools: m.tools.map((t, j) => (j === i ? { ...t, done: true, endedAt: now } : t)) };
-        }),
+        messages: callEnded(s.messages, now),
       };
     case "error": {
       const said = msg.error ?? msg.content ?? "Something went wrong";
@@ -741,7 +771,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
         typing: false,
         streaming: false,
         working: null,
-        messages: [...endedBy(s.messages, msg, now), message("system", text, "error")],
+        messages: [...endedBy(s, msg, now), message("system", text, "error")],
       };
     }
     default:

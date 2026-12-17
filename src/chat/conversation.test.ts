@@ -533,6 +533,13 @@ const stamp = (
 ): ServerMessage => ({ type, turn_ref: "t1", id: "r1", ...more });
 
 describe("a Desk connection's turns", () => {
+  it("ends the running calls of the turn that failed, never another's", () => {
+    const running = [declared, stamp("stream_start"), stamp("tool_start", { content: "theme.propose: Moss" })];
+    const callOf = (s: ConversationState) => s.messages.find((m) => m.tools.length > 0)!.tools[0]!;
+    expect(callOf(run([...running, stamp("error", { content: "boom" })]))).toMatchObject({ done: true });
+    expect(callOf(run([...running, stamp("error", { turn_ref: "t2", id: "r2", content: "busy" })]))).toMatchObject({ done: false });
+  });
+
   it("folds a streamed answer into the draft of its turn, by ref", () => {
     const s = run([
       declared,

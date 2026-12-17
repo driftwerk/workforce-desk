@@ -93,15 +93,30 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     expect(kept).toEqual(["R"]);
   });
 
-  it("moves from what the turn told you to its closing row", () => {
+  it("stays on the turn's own note past what it told you, read mid-turn, then on its closing row", () => {
     vi.useFakeTimers();
     let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "tool_start", content: "crew.tell_person" }, { type: "tool_end" }, { type: "message", id: "B", content: "On it." }]);
     s = heard(s, 20, proposing);
-    s = heard(s, 40, [{ type: "turn_end", id: "R" }]);
+    const note = ranIt(s, "crew.tell_person")!;
+    expect(ranIt(s, "theme.propose")).toBe(note);
     const told = row({ id: "B", from: "agent", text: "On it.", at: iso(2), seq: 2, mark: { told: true, turn: "c:1" } });
-    const { live, kept } = liveThenKept(s, [asked], [asked, told, closing(41, "", ["crew.tell_person", "theme.propose"])]);
-    expect(live).toEqual(["B"]);
-    expect(kept).toEqual(["R"]);
+    // A page read while the turn runs takes the place of what it told you.
+    const midway = [asked, told];
+    s = dropped(s, keptOf(midway, s.messages));
+    expect(cardsOn(shownWith(midway, toShow(s.messages)), 20)).toEqual([note]);
+    s = heard(s, 40, [{ type: "turn_end", id: "R" }]);
+    const page = [asked, told, closing(41, "", ["crew.tell_person", "theme.propose"])];
+    const kept = shownWith(page, toShow(dropped(s, keptOf(page, s.messages)).messages));
+    expect(kept.map((m) => m.id)).toEqual(["U1", "B", "R"]);
+    expect(cardsOn(kept, 20)).toEqual(["R"]);
+  });
+
+  it("puts a boss's next own turn's call on a note of its own, never on the row its last turn ended on", () => {
+    vi.useFakeTimers();
+    let s = heard(boss(), 1, [{ type: "turn_alive" }, ...proposing]);
+    s = heard(s, 10, [{ type: "turn_end", id: "R" }]);
+    s = heard(s, 60, [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Fern" }, { type: "tool_end" }]);
+    expect(toShow(s.messages).map((m) => m.tools.map((t) => t.name))).toEqual([["theme.propose: Moss"], ["theme.propose: Fern"]]);
   });
 
   it("shows each of two turns' proposals on its own turn's row", () => {

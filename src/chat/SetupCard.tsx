@@ -15,7 +15,6 @@ import "../styles/connections.css";
 const POLL_MS = 2000;
 /** How long between asks at most, while the hub keeps failing. */
 const MOST_MS = 60_000;
-/** How far the clocks of Desk and its hub may differ. */
 /** How long the hub keeps a setup: its `SETUP_TTL`. */
 export const SETUP_LIFE_MS = 60 * 60_000;
 /** How long a turn's setups are waited for before the hub lists any:
