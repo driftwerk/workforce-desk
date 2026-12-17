@@ -252,16 +252,39 @@ describe("a boss that runs as one conversation", () => {
   });
 
   it("asks once more when the hub can't just then, and says so if it still can't", async () => {
-    busy = 1;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      busy = 1;
+      settings();
+      const finished = await screen.findByRole("radio", { name: "Finished: Right away" });
+      await act(async () => fireEvent.click(finished));
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe("Saved."));
+      expect(changes).toEqual([{ finished: "right_away" }, { finished: "right_away" }]);
+      busy = 2;
+      await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Finished: In the roundup" })));
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/couldn’t do that just now/));
+      expect((screen.getByRole("radio", { name: "Finished: Right away" }) as HTMLInputElement).checked).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves between the presets with the arrow keys, one stop in the tab order", async () => {
+    card();
+    const balanced = await screen.findByRole("radio", { name: "Balanced" });
+    expect(screen.getAllByRole("radio").filter((r) => r.tabIndex === 0)).toEqual([balanced]);
+    await act(async () => fireEvent.keyDown(balanced, { key: "ArrowRight" }));
+    expect(changes).toEqual([{ preset: "roundups_only" }]);
+  });
+
+  it("shows a conversation boss's settings as its hub answers them, never that it oversees nothing over a value only its hub knows", async () => {
+    body = { ...body, settings: { ...SETTINGS, finished: "right_away", roundup: "4h" } };
     settings();
-    const finished = await screen.findByRole("radio", { name: "Finished: Right away" });
-    await act(async () => fireEvent.click(finished));
-    await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe("Saved."), { timeout: 3000 });
-    expect(changes).toEqual([{ finished: "right_away" }, { finished: "right_away" }]);
-    busy = 2;
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Finished: In the roundup" })));
-    await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/couldn’t do that just now/), { timeout: 3000 });
+    await screen.findByRole("radio", { name: "Finished: Right away" });
     expect((screen.getByRole("radio", { name: "Finished: Right away" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByText(/isn’t overseeing anything/)).toBeNull();
   });
 
   it("offers only what its hub understands", async () => {

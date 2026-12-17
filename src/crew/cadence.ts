@@ -100,26 +100,26 @@ export const WORKING_NOTES: readonly { key: WorkingNotes; title: string; about: 
   { key: "all", title: "All", about: "Every note, as it works." },
 ];
 
-/** What each preset sets: the six rows (in `ROWS`' order), the roundup
- *  and the working notes. */
-const ROW_SETS: Record<PresetName, { rows: readonly Route[]; roundup: RoundupEvery; workingNotes: WorkingNotes }> = {
+/** What each preset sets: the six rows, the roundup and the working
+ *  notes. */
+const ROW_SETS: Record<PresetName, { rows: Record<Row, Route>; roundup: RoundupEvery; workingNotes: WorkingNotes }> = {
   as_it_happens: {
-    rows: ["right_away", "right_away", "right_away", "right_away", "ask", "right_away"],
+    rows: { needs_you: "right_away", problems: "right_away", finished: "right_away", progress: "right_away", routine: "ask", stopped: "right_away" },
     roundup: "never",
     workingNotes: "important",
   },
   balanced: {
-    rows: ["right_away", "right_away", "roundup", "roundup", "ask", "right_away"],
+    rows: { needs_you: "right_away", problems: "right_away", finished: "roundup", progress: "roundup", routine: "ask", stopped: "right_away" },
     roundup: "1h",
     workingNotes: "important",
   },
   roundups_only: {
-    rows: ["right_away", "roundup", "roundup", "roundup", "ask", "right_away"],
+    rows: { needs_you: "right_away", problems: "roundup", finished: "roundup", progress: "roundup", routine: "ask", stopped: "right_away" },
     roundup: "1h",
     workingNotes: "important",
   },
   very_quiet: {
-    rows: ["roundup", "roundup", "roundup", "ask", "ask", "roundup"],
+    rows: { needs_you: "roundup", problems: "roundup", finished: "roundup", progress: "ask", routine: "ask", stopped: "roundup" },
     roundup: "2h",
     workingNotes: "off",
   },
@@ -157,14 +157,14 @@ export const BALANCED: Cadence = {
  *  it was. */
 export const withPreset = (c: Cadence, p: PresetName): Cadence => {
   const { rows, roundup, workingNotes } = ROW_SETS[p];
-  return { ...c, ...Object.fromEntries(ROWS.map((r, i) => [r.key, rows[i]])), roundup, workingNotes };
+  return { ...c, ...rows, roundup, workingNotes };
 };
 
 /** The preset `c`'s rows, roundup and working notes are; null: Custom. */
 export const presetOf = (c: Cadence): PresetName | null =>
   PRESETS.find(({ key }) => {
     const { rows, roundup, workingNotes } = ROW_SETS[key];
-    return ROWS.every((r, i) => c[r.key] === rows[i]) && c.roundup === roundup && c.workingNotes === workingNotes;
+    return ROWS.every((r) => c[r.key] === rows[r.key]) && c.roundup === roundup && c.workingNotes === workingNotes;
   })?.key ?? null;
 
 /** A change to a boss's update settings: a preset, or some of them. */
@@ -200,16 +200,19 @@ const ROW_NAME: Record<Row, string> = {
 export const readCadence = (source: string): { cadence: Cadence; problem: string | null } => {
   try {
     const doc = (source.trim() ? parse(source) : {}) as Doc;
-    return readUpdates(table(table(doc.oversight).updates));
+    const read = readUpdates(table(table(doc.oversight).updates));
+    // Refused: the base Desk writes afresh from.
+    return read.problem ? { ...read, cadence: BALANCED } : read;
   } catch {
     return { cadence: BALANCED, problem: "Their settings file has a mistake in it." };
   }
 };
 
-/** The cadence `[oversight.updates]` keys `u` say (Balanced where they say
- *  nothing), as a config has them or the hub's updates API answers them,
- *  and what the hub would refuse in them, in its words: then Balanced. Read
- *  as the hub reads them: values trimmed, an hour of one digit or two. */
+/** The cadence `[oversight.updates]` keys `u` say (Balanced's where they
+ *  say nothing, or what it can't read), as a config has them or the hub's
+ *  updates API answers them, and what the hub would refuse in them, in its
+ *  words. Read as the hub reads them: values trimmed, an hour of one digit
+ *  or two. */
 export const readUpdates = (u: Readonly<Record<string, unknown>>): { cadence: Cadence; problem: string | null } => {
   const d = BALANCED;
   const text = (v: unknown): string | null => (typeof v === "string" ? v.trim() : null);
@@ -267,9 +270,7 @@ export const readUpdates = (u: Readonly<Record<string, unknown>>): { cadence: Ca
     ),
     workingNotes: one("working_notes", WORKING_NOTES, d.workingNotes, "Which of its working notes you see must be none, the important ones, or all."),
   };
-  const problem = problems[0] ?? problemOf(cadence);
-  // Refused: the base Desk writes afresh from.
-  return problem ? { cadence: BALANCED, problem } : { cadence, problem: null };
+  return { cadence, problem: problems[0] ?? problemOf(cadence) };
 };
 
 /** The cadence the config says, or Balanced (the base to write from) where
@@ -310,25 +311,26 @@ export const wireOf = (change: CadenceChange): Record<string, unknown> =>
         (Object.entries(change.set) as [keyof Cadence, unknown][]).map(([k, v]) => [KEY_OF[k], k === "quiet" ? quietSaid(v as Cadence["quiet"]) : v]),
       );
 
+/** The keys every hub reads: the rest (the boss stopping, its working
+ *  notes) would make an older one refuse the file. */
+const CLASSIC_KEYS = [
+  "needs_you",
+  "problems",
+  "finished",
+  "progress",
+  "routine",
+  "roundup",
+  "quiet",
+  "quietNeedsYou",
+  "decisions",
+] as const satisfies readonly (keyof Cadence)[];
+
 /** The config with `c` as its cadence keys; everything else as it was. */
 export const withCadence = (source: string, c: Cadence): string => {
   const doc = (source.trim() ? parse(source) : {}) as Doc;
   const oversight = table(doc.oversight);
-  doc.oversight = {
-    ...oversight,
-    updates: {
-      ...table(oversight.updates),
-      needs_you: c.needs_you,
-      problems: c.problems,
-      finished: c.finished,
-      progress: c.progress,
-      routine: c.routine,
-      roundup: c.roundup,
-      quiet_hours: quietSaid(c.quiet),
-      quiet_needs_you: c.quietNeedsYou,
-      decisions: c.decisions,
-    },
-  };
+  const set: Partial<Cadence> = Object.fromEntries(CLASSIC_KEYS.map((k) => [k, c[k]]));
+  doc.oversight = { ...oversight, updates: { ...table(oversight.updates), ...wireOf({ set }) } };
   return stringify(doc) + "\n";
 };
 

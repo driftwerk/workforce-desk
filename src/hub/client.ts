@@ -413,6 +413,12 @@ export const hubRequest = async <T>(hub: HubRef, method: string, path: string, b
   answer<T>(await pairedHub(hub).fetch(method, path, json(body)));
 
 /** One call to paired hub `hub`'s API: its JSON answer, nothing for a 204. */
+export const hubCall = async <T>(hub: HubRef, method: string, path: string, body?: unknown): Promise<T> =>
+  (await hubRequest<T>(hub, method, path, body)).body;
+
+/** How long `onceMore` waits before asking again. */
+const ONCE_MORE_MS = 1_000;
+
 /** `call`, asked once more a moment after the hub says it couldn't just
  *  now (a 503): a second such answer said in words. */
 const onceMore = async <T>(call: () => Promise<T>): Promise<T> => {
@@ -427,10 +433,6 @@ const onceMore = async <T>(call: () => Promise<T>): Promise<T> => {
     throw busy(e) ? new Error("The hub couldn’t do that just now. Try again in a moment.") : e;
   });
 };
-export const ONCE_MORE_MS = 1_000;
-
-export const hubCall = async <T>(hub: HubRef, method: string, path: string, body?: unknown): Promise<T> =>
-  (await hubRequest<T>(hub, method, path, body)).body;
 
 /** One of the person's standing rules for sorting new mail, as its hub
  *  keeps it: a monitor that moves, archives, marks read or flags what

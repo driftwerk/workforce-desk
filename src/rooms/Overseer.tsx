@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useChat } from "../chat/store";
+import { hubOf, useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
 import { offeredBy, readUpdates, reportsOf } from "../crew/cadence";
 import { useDesk } from "../hub/store";
@@ -436,15 +436,13 @@ function useStillWaiting(update: MentionedUpdate): number {
   return useSettled((s) => ids.filter((id) => !(s.by[id] ?? said.get(id))).length);
 }
 
-/** A roundup, as its card: what waits on you laid out in it with its
- *  answers. */
 /** How the boss of conversation `chat` reports, as its hub says, and the
  *  way to its settings; none until its hub answers. */
 function HowItReports({ chat, boss }: { chat: string; boss?: string }) {
   const agent = splitKey(chat).agent;
-  const at = agent.indexOf("/");
-  const hub = useChat((s) => s.hubs.find((h) => h.id === agent.slice(0, at)));
-  const updates = useBossUpdates(chat, hub, agent.slice(at + 1), true);
+  const hubId = hubOf(agent);
+  const hub = useChat((s) => s.hubs.find((h) => h.id === hubId));
+  const updates = useBossUpdates(chat, hub, agent.slice(hubId.length + 1), true);
   if (!updates) return null;
   return (
     <>
@@ -456,6 +454,8 @@ function HowItReports({ chat, boss }: { chat: string; boss?: string }) {
   );
 }
 
+/** A roundup, as its card: what waits on you laid out in it with its
+ *  answers. */
 function RoundupUpdate({
   update,
   roundup,

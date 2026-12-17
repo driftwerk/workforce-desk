@@ -7,6 +7,7 @@ import type { BossUpdates } from "../hub/types";
 import { useDesk } from "../hub/store";
 import { readBossUpdates, useBossUpdates } from "../rooms/bossState";
 import { useUi } from "../shell/ui";
+import { radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
 import { useAgentConfigs } from "./agentBrain";
 import { oversightOf } from "./oversight";
@@ -46,7 +47,8 @@ interface Updates {
   offered: Offered;
   save: (change: CadenceChange) => void;
   status: Status;
-  /** What the hub refuses in them, said, not hidden. */
+  /** What the hub refuses in a classic boss's config, said, not hidden: a
+   *  conversation boss's were taken by its hub. */
   refused: string | null;
   /** When the next roundup comes: null with none to come, undefined while
    *  unknown. */
@@ -174,23 +176,23 @@ function useConfigUpdates(agent: Agent): Updates | null {
 function useConversationUpdates(agent: Agent, boss: string): Updates | null {
   const hub = useChat((s) => s.hubs.find((h) => h.id === agent.hubId));
   const updates = useBossUpdates(boss, hub, agent.id, true);
-  const server = useMemo(() => (updates ? readUpdates(updates.settings) : null), [updates]);
+  const server = useMemo(() => (updates ? readUpdates(updates.settings).cadence : null), [updates]);
   const of = () => {
     if (!hub) throw new Error("Desk isn’t connected to its hub.");
     return bossOf(hub, agent.id, splitKey(boss).boss?.scope);
   };
-  const { shown, save, status } = useWrites(server?.cadence ?? null, async (change) => {
+  const { shown, save, status } = useWrites(server, async (change) => {
     const stands = await of().setUpdates(wireOf(change));
     readBossUpdates.known(boss, stands);
     return readUpdates(stands.settings).cadence;
   });
-  if (!updates || !server || !shown) return null;
+  if (!updates || !shown) return null;
   return {
     cadence: shown,
     offered: offeredBy(updates.options),
     save,
     status,
-    refused: server.problem,
+    refused: null,
     next: updates.nextRoundup,
     held: updates.held,
     person: updates.store === "person",
@@ -216,15 +218,19 @@ function Refused({ problem }: { problem: string }) {
 function Presets({ updates, wide = false }: { updates: Updates; wide?: boolean }) {
   const ids = useId();
   const preset = presetOf(updates.cadence);
+  const { presets } = updates.offered;
+  const current = presets.findIndex((p) => p.key === preset);
   return (
     <div className={`upd-presets${wide ? " upd-presets-wide" : ""}`} role="radiogroup" aria-label="How you hear from it">
-      {updates.offered.presets.map((p) => (
+      {presets.map((p, i) => (
         <button
           key={p.key}
           type="button"
           role="radio"
           className="upd-preset"
           aria-checked={preset === p.key}
+          tabIndex={i === Math.max(current, 0) ? 0 : -1}
+          onKeyDown={(k) => radioKeys(k, presets, current, (next) => updates.save({ preset: next.key }))}
           aria-labelledby={`${ids}-${p.key}`}
           aria-describedby={`${ids}-${p.key}-about`}
           onClick={() => updates.save({ preset: p.key })}
@@ -431,8 +437,9 @@ function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; p
                   return (
                     <td key={r.key}>
                       {off && !offered.needsYouOff ? (
-                        <span className="faint" aria-label="Not offered">
-                          —
+                        <span className="faint">
+                          <span aria-hidden="true">—</span>
+                          <span className="sr-only">Not offered</span>
                         </span>
                       ) : (
                         <label className="upd-cell">
