@@ -1,8 +1,18 @@
 //! The alarms' own windows (`alarm-…`): frameless and clear but for what
-//! they show (opaque on Linux), always on top, on every Space, and never
-//! taking focus as they show. Each stands at one position on one screen,
-//! and its page (`src/alarms/AlarmWindow.tsx`) shows what rings there. They
-//! go with the main window.
+//! they show (opaque on Linux without a compositor), taking clicks on their
+//! cards alone, always on top, on every Space, and never taking focus as
+//! they show. Each stands at one position on one screen, and its page
+//! (`src/alarms/AlarmWindow.tsx`) shows what rings there. They go with the
+//! main window.
+
+#[cfg(not(target_os = "linux"))]
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Mutex,
+    sync::atomic::{AtomicU64, Ordering},
+    thread,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, WebviewWindow};
@@ -235,6 +245,14 @@ fn over_full_screen<R: Runtime>(_window: &WebviewWindow<R>, _over: bool) -> taur
 /// Whether `label` is an alarm window's.
 pub fn is_alarm(label: &str) -> bool {
     label.starts_with(PREFIX)
+}
+
+/// Takes away each alarm window not in `keep`.
+pub fn close_others<R: Runtime>(app: &AppHandle<R>, keep: &[String]) {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| is_alarm(label) && !keep.contains(label))
+        .for_each(|(_, w)| crate::windows::unmake(&w));
 }
 
 /// Whether `window` is an alarm's, drawn clear but for what its page
