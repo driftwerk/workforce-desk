@@ -721,40 +721,62 @@ pub async fn voice_speak(
         Some(Running::Live(..)) => {}
     }
     let _turn = desk.words.lock().await;
-    let spec = voice.unwrap_or(VoiceSpec {
-        provider: Provider::Kokoro,
-        model: None,
-        voice: None,
-        speed: None,
-    });
+    let spec = voice.unwrap_or(KOKORO);
     let (models, shared, events) = (desk.models.clone(), desk.shared(), desk.events(app));
-    let audio = tauri::async_runtime::spawn_blocking(move || {
-        spoken(&spec, &text, &models, &shared, &events)
+    let made = tauri::async_runtime::spawn_blocking(move || {
+        spoken(&spec, &text, shared.hub.as_ref(), || {
+            sample(&spec, &text, &models, &shared, &events)
+        })
     })
     .await
-    .map_err(|e| e.to_string())??;
-    if !desk.said.still(at) || desk.with_engine(|e| e.play(audio)) {
-        Ok(())
-    } else {
-        Err(NOT_RUNNING.into())
-    }
+    .map_err(|e| e.to_string())?;
+    played(made, &desk.said, at, |audio| {
+        desk.with_engine(|e| e.play(audio))
+    })
 }
 
 const NOT_RUNNING: &str = "Voice isn't running, so that wasn't read out.";
 
+/// Kokoro's own voice, for words given none.
+const KOKORO: VoiceSpec = VoiceSpec {
+    provider: Provider::Kokoro,
+    model: None,
+    voice: None,
+    speed: None,
+};
+
 /// `text` in `spec`, made here for a live engine to play, which says only
-/// its own model's words; why it can't be, in plain words.
+/// its own model's words: by `cloud` for a cloud voice, by `kokoro` for
+/// Kokoro's; why it can't be, in plain words.
 fn spoken(
     spec: &VoiceSpec,
     text: &str,
-    models: &Models,
-    shared: &Shared,
-    events: &Events,
+    cloud: &dyn CloudSpeech,
+    kokoro: impl FnOnce() -> Result<Audio, String>,
 ) -> Result<Audio, String> {
     match spec.provider {
         p if p.is_live() => Err(live_refusal(p)),
-        p if p.is_cloud_speech() => shared.hub.speak(spec, text).map_err(|e| unsaid(p, &e)),
-        _ => sample(spec, text, models, shared, events),
+        p if p.is_cloud_speech() => cloud.speak(spec, text).map_err(|e| unsaid(p, &e)),
+        _ => kokoro(),
+    }
+}
+
+/// What became of words `made` for a live engine, asked for at `at`:
+/// dropped quietly when a stop came since, else played (`play`, false with
+/// no engine to), or why not.
+fn played(
+    made: Result<Audio, String>,
+    said: &Said,
+    at: u64,
+    play: impl FnOnce(Audio) -> bool,
+) -> CommandResult<()> {
+    if !said.still(at) {
+        return Ok(());
+    }
+    if play(made?) {
+        Ok(())
+    } else {
+        Err(NOT_RUNNING.into())
     }
 }
 
@@ -1289,6 +1311,120 @@ mod tests {
         said.stop();
         assert!(!said.still(at), "a stop while they were made");
         assert!(said.still(said.now()), "the next words play");
+    }
+
+    /// A cloud voice that fails with `fails`, else says it, and keeps what
+    /// it was asked.
+    struct Cloud {
+        fails: Option<SpeechError>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl CloudSpeech for Cloud {
+        fn speak(&self, _voice: &VoiceSpec, text: &str) -> Result<Audio, SpeechError> {
+            lock(&self.asked).push(text.into());
+            self.fails.clone().map_or_else(|| Ok(audio(24_000)), Err)
+        }
+    }
+
+    fn audio(rate: u32) -> Audio {
+        Audio {
+            samples: vec![0.0; rate as usize],
+            rate,
+        }
+    }
+
+    fn spec(provider: Provider) -> VoiceSpec {
+        VoiceSpec { provider, ..KOKORO }
+    }
+
+    #[test]
+    fn words_for_a_live_engine_are_made_in_the_voice_chosen_for_them() {
+        let cloud = Cloud {
+            fails: None,
+            asked: Mutex::default(),
+        };
+        let kokoro = || Ok(audio(16_000));
+        assert_eq!(
+            spoken(
+                &spec(Provider::Elevenlabs),
+                "Two tests failed.",
+                &cloud,
+                || { panic!("not Kokoro") }
+            ),
+            Ok(audio(24_000))
+        );
+        assert_eq!(*lock(&cloud.asked), ["Two tests failed."]);
+        assert_eq!(
+            spoken(&KOKORO, "Merged.", &cloud, kokoro),
+            Ok(audio(16_000))
+        );
+        for live in [Provider::GptLive, Provider::GeminiLive] {
+            assert_eq!(
+                spoken(&spec(live), "Merged.", &cloud, kokoro),
+                Err(live_refusal(live))
+            );
+        }
+        assert_eq!(lock(&cloud.asked).len(), 1, "a live voice asks no one");
+    }
+
+    #[test]
+    fn a_cloud_voice_that_fails_says_why_and_nothing_else_speaks() {
+        let cloud = Cloud {
+            fails: Some(SpeechError::Rejected("voice_not_found".into())),
+            asked: Mutex::default(),
+        };
+        assert_eq!(
+            spoken(&spec(Provider::FishAudio), "Merged.", &cloud, || panic!(
+                "not Kokoro"
+            )),
+            Err(unsaid(
+                Provider::FishAudio,
+                &SpeechError::Rejected("voice_not_found".into())
+            ))
+        );
+    }
+
+    #[test]
+    fn words_made_are_played_once_or_say_why_not() {
+        let said = Said::default();
+        let plays = std::cell::Cell::new(0);
+        let play = |engine: bool| {
+            let plays = &plays;
+            move |_: Audio| {
+                plays.set(plays.get() + 1);
+                engine
+            }
+        };
+        assert_eq!(
+            played(Ok(audio(16_000)), &said, said.now(), play(true)),
+            Ok(())
+        );
+        assert_eq!(plays.get(), 1);
+        assert_eq!(
+            played(Ok(audio(16_000)), &said, said.now(), play(false)),
+            Err(NOT_RUNNING.into()),
+            "the engine went while they were made"
+        );
+        assert_eq!(
+            played(
+                Err("Desk has no key.".into()),
+                &said,
+                said.now(),
+                play(true)
+            ),
+            Err("Desk has no key.".into())
+        );
+        assert_eq!(plays.get(), 2);
+        let at = said.now();
+        said.stop();
+        assert_eq!(played(Ok(audio(16_000)), &said, at, play(true)), Ok(()));
+        assert_eq!(
+            played(Err("Desk has no key.".into()), &said, at, play(true)),
+            Ok(()),
+            "stopped: nothing to say, not even why"
+        );
+        assert_eq!(plays.get(), 2, "a stop while they were made: never played");
     }
 
     #[test]

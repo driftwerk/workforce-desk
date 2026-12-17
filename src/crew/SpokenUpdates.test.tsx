@@ -99,11 +99,10 @@ describe("Spoken updates in an agent's Settings", () => {
     useSettings.setState({
       agentVoices: { "dw/allan": { provider: "gpt-live", voice: "marin" } },
       defaultVoice: { provider: "kokoro", voice: "af_heart" },
-      spokenUpdates: { "dw/allan": { ...SPOKEN, voice: { provider: "gemini-live", voice: "Puck" } } },
+      spokenUpdates: { "dw/allan": SPOKEN },
     });
     render(<SpokenUpdates agent={allan} hub={hub} />);
-    fireEvent.click(screen.getByRole("button", { name: "Voice: Puck" }));
-    expect(screen.getByRole("menuitemradio", { name: /^Their own voice \(af_heart\)/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Voice: Their own voice (af_heart)" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Another voice…/ }));
     const providers = within(screen.getByRole("navigation", { name: "Voice providers" })).getAllByRole("button");
     expect(providers.map((b) => b.querySelector("b")?.textContent)).toEqual(["Fish Audio", "ElevenLabs", "OpenAI", "Kokoro"]);
@@ -142,6 +141,15 @@ describe("Spoken updates in an agent's Settings", () => {
     vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Allan couldn’t write it to be heard.", { cause: new HubError(401, "unauthorized") }));
     await play();
     expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
+    for (const why of [
+      "The Fish Audio voice no longer exists on Fish Audio, so it couldn’t say this. Pick another voice.",
+      "ElevenLabs won’t let Desk use this voice: it’s private to another account, or ElevenLabs no longer accepts Desk’s key.",
+      "Gemini Live voices speak only in a conversation with Gemini Live, so Desk can’t read this out in one. Pick another voice.",
+    ]) {
+      vi.mocked(testUpdate).mockRejectedValueOnce(why);
+      await play();
+      expect(screen.getByText(why)).toBeTruthy();
+    }
   });
 
   it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {

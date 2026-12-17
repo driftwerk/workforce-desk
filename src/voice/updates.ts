@@ -2,6 +2,7 @@ import type { HubMessage } from "../chat/history";
 import type { DeliveryKind } from "../chat/types";
 import type { EventKind, MentionedUpdate } from "../hub/types";
 import type { VoiceSpec } from "../platform";
+import { speaks } from "./route";
 
 /** The kinds of update an agent may say aloud, as its Settings name them. */
 export type Told = "needs_you" | "problems" | "finished" | "progress" | "routine";
@@ -51,7 +52,9 @@ export const levelOf = (kinds: readonly Told[]): Level | null =>
 /** What an agent's updates start as when you have them said. */
 export const SPOKEN: Spoken = { said: saidAt("important"), brief: true, voice: null, quietInCall: true, quietAtNight: true, waitTurn: true, name: true };
 
-const isVoice = (v: unknown): v is VoiceSpec => typeof v === "object" && v !== null && typeof (v as VoiceSpec).provider === "string";
+/** A voice Desk can say updates in: a live engine's, which it can't, is
+ *  the agent's own instead. */
+const isVoice = (v: unknown): v is VoiceSpec => typeof v === "object" && v !== null && typeof (v as VoiceSpec).provider === "string" && speaks((v as VoiceSpec).provider);
 
 type Flag = "brief" | "quietInCall" | "quietAtNight" | "waitTurn" | "name";
 
