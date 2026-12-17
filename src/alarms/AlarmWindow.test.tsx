@@ -101,7 +101,7 @@ it("shows as missed once its sound has run out, silent until dismissed, still to
   expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "open" });
 });
 
-it("shows nothing of an alarm once it is snoozed, and keeps the others where they were", async () => {
+it("shows only the alarms it is told: one no longer told goes, the others stay, and none leaves it empty", async () => {
   const a = alarm("a", "reminder", { text: "\u{1f514} Reminder: Stand-up" });
   const b = alarm("b", "reminder", { text: "\u{1f514} Reminder: Stretch" });
   await shown([a, b]);

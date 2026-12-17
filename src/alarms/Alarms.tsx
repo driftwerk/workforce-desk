@@ -23,8 +23,7 @@ const answer = ({ id, act }: AlarmAction): void => {
 
 /** Alarms, from the main window: what rang and was snoozed taken up again,
  *  the one that should be sounding sounding, and each popup shown where
- *  its alarms say, told what it shows and answered. A snoozed alarm shows
- *  nowhere until it rings again. */
+ *  its alarms say, told what it shows and answered. */
 export function Alarms() {
   const ringing = useAlarms((s) => s.ringing);
   const theme = useTheme();

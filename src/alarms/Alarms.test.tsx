@@ -7,7 +7,7 @@ vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () =
 vi.mock("./ring", () => ({ conduct: () => () => undefined }));
 vi.mock("../rooms/AgentPanel", () => ({ openAgent: vi.fn() }));
 
-const SCREENS: Screens = { screens: ["s0"], desk: "s0", active: "s0" };
+const SCREENS: Screens = { screens: ["s0", "s1"], desk: "s0", active: "s0" };
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("../platform", async (original) => ({ ...(await original<typeof import("../platform")>()), invoke }));
 vi.mock("./window", async (original) => ({
@@ -24,8 +24,10 @@ const { ringing } = await import("./alarm");
 const { sendAlarmState } = await import("./window");
 
 const NOW = Date.parse("2026-12-17T09:00:00Z");
-const alarm = (id: string, title: string): Ringing =>
-  ringing({}, { id, kind: "reminder", agent: "Ada", agentKey: "dw/ada", text: `\u{1f514} Reminder: ${title}`, alarm: { name: title } }, NOW)!;
+const alarm = (id: string, title: string, over: Partial<Ringing> = {}): Ringing => ({
+  ...ringing({}, { id, kind: "reminder", agent: "Ada", agentKey: "dw/ada", text: `\u{1f514} Reminder: ${title}`, alarm: { name: title } }, NOW)!,
+  ...over,
+});
 
 const lastShown = (): Shown[] => invoke.mock.calls.filter(([cmd]) => cmd === "alarm_windows_show").at(-1)![1].shown;
 const lastTold = (label: string): Ringing[] => vi.mocked(sendAlarmState).mock.calls.filter(([l]) => l === label).at(-1)![1].alarms;
@@ -64,6 +66,16 @@ describe("a snoozed alarm", () => {
     await settled();
     expect(lastShown()).toEqual(first);
     expect(lastTold("alarm-top_right-0")).toEqual([expect.objectContaining({ id: "a", snoozed: 1, at: NOW + 5 * 60_000 })]);
+  });
+
+  it("leaves every screen it showed on", async () => {
+    act(() => raise(alarm("a", "Stand-up", { screen: "every" })));
+    await settled();
+    expect(lastShown().map((s) => s.label)).toEqual(["alarm-top_right-0", "alarm-top_right-1"]);
+
+    act(() => snooze("a"));
+    await settled();
+    expect(lastShown()).toEqual([]);
   });
 
   it("leaves the others ringing beside it where they were", async () => {
