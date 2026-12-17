@@ -5,7 +5,7 @@ import "../styles/alarms.css";
 import { useToldTheme } from "../theme/told";
 import { Mark } from "../ui/Mark";
 import { minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing } from "./alarm";
-import { alarmReady, askAlarm, EDGE, fitsOf, onAlarmState, tellFit, type AlarmAction, type AlarmItem } from "./window";
+import { alarmReady, askAlarm, EDGE, fitsOf, onAlarmState, tellFit, type AlarmAction } from "./window";
 
 /** How long after its sound's time is up an unanswered alarm shows as
  *  missed: its last ring, words and all, has played out. */
@@ -126,52 +126,32 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
   );
 }
 
-function SnoozedPill({ r, due }: { r: Ringing; due: number }) {
-  const snoozes = snoozesLeft(r);
-  return (
-    <article className="pill" aria-label={`${r.agent}: ${titleOf(r)}, snoozed`}>
-      <Mark name={r.agent} size="xs" />
-      <span className="pop-line">
-        <b>{titleOf(r)}</b>
-        <span className="muted"> · back at {clock(due)}</span>
-      </span>
-      {r.snoozes > 0 && <span className="chip warn">{snoozes ? `${snoozes} left` : "last"}</span>}
-      <button type="button" className="btn" onClick={act(r.id, "wake")}>
-        Show now
-      </button>
-      <button type="button" className="btn" onClick={act(r.id, "dismiss")} aria-label="Dismiss">
-        ✕
-      </button>
-    </article>
-  );
-}
-
-/** Tells the main window how tall `items` stand in this window (`stack`)
+/** Tells the main window how tall `alarms` stand in this window (`stack`)
  *  each time that changes, so the window fits them. */
-function useFit(stack: RefObject<HTMLElement | null>, items: readonly AlarmItem[] | null) {
+function useFit(stack: RefObject<HTMLElement | null>, alarms: readonly Ringing[] | null) {
   useEffect(() => {
     const el = stack.current;
-    if (!el || !items || typeof ResizeObserver === "undefined") return;
-    const fits = fitsOf(items);
+    if (!el || !alarms || typeof ResizeObserver === "undefined") return;
+    const fits = fitsOf(alarms);
     const tell = () => void tellFit({ label: thisWindow(), fits, height: Math.ceil(el.getBoundingClientRect().height) + 2 * EDGE }).catch(() => undefined);
     const watching = new ResizeObserver(tell);
     watching.observe(el);
     return () => watching.disconnect();
-  }, [items]);
+  }, [alarms]);
 }
 
-/** The whole of one alarm window: what rings, was missed or is snoozed at
- *  its spot, newest first, in the theme the main window says. Shown once
- *  it has first been told. */
+/** The whole of one alarm window: what rings or was missed at its spot,
+ *  newest first, in the theme the main window says. Shown once it has
+ *  first been told. */
 export function AlarmWindow() {
-  const [items, setItems] = useState<AlarmItem[] | null>(null);
+  const [alarms, setAlarms] = useState<Ringing[] | null>(null);
   const [now, setNow] = useState(Date.now);
   const stack = useRef<HTMLDivElement>(null);
   const wear = useToldTheme("bg");
-  useFit(stack, items);
+  useFit(stack, alarms);
   useEffect(() => {
     const listening = onAlarmState((next) => {
-      setItems(next.items);
+      setAlarms(next.alarms);
       wear(next.theme);
     });
     void listening.then(() => alarmReady(thisWindow())).catch(() => undefined);
@@ -183,12 +163,12 @@ export function AlarmWindow() {
   }, []);
 
   return (
-    items && (
+    alarms && (
       <main className="alarm-window" aria-label="Reminders" aria-live="assertive">
         <div className="alarm-stack" ref={stack}>
-          {items.map((item) =>
-            item.kind === "ringing" ? <RingingCard key={`${item.alarm.id}@${item.alarm.at}`} r={item.alarm} now={now} /> : <SnoozedPill key={item.alarm.id} r={item.alarm} due={item.due} />,
-          )}
+          {alarms.map((r) => (
+            <RingingCard key={`${r.id}@${r.at}`} r={r} now={now} />
+          ))}
         </div>
       </main>
     )
