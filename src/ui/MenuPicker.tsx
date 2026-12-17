@@ -13,6 +13,7 @@ export function MenuPicker({ label, chosen, entries, describedBy }: { label: str
         type="button"
         className="btn menu-picker"
         aria-haspopup="menu"
+        aria-expanded={at !== null}
         aria-label={`${label}: ${chosen}`}
         aria-describedby={describedBy}
         onClick={(e) => {

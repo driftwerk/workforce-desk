@@ -68,9 +68,12 @@ describe("Spoken updates in an agent's Settings", () => {
     render(<SpokenUpdates agent={allan} hub={hub} />);
     expect(screen.queryByRole("combobox")).toBeNull();
     const picker = screen.getByRole("button", { name: "Voice: af_heart", description: "The voice Allan’s updates are said in." });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(picker);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(picker);
     fireEvent.click(picker);
     expect(screen.getAllByRole("menuitemradio").map((o) => [o.textContent, o.getAttribute("aria-checked")])).toEqual([
