@@ -9,7 +9,7 @@ vi.mock("../restore/boot", () => ({
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
 const { useSettings } = await import("../settings/store");
-const { alarmsFrom, dismiss, LATE_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringsAloud, snooze, SNOOZED_KEY, useAlarms, wake } = await import("./store");
+const { alarmsFrom, dismiss, LATE_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringsAloud, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
 const { ringing } = await import("./alarm");
 
 const NOW = Date.parse("2026-12-16T14:00:00Z");
@@ -85,19 +85,16 @@ describe("snoozing", () => {
     expect(useAlarms.getState().snoozed).toEqual([]);
   });
 
-  it("rings a snoozed alarm now when asked, and forgets one dismissed while snoozed", () => {
+  it("forgets one dismissed while snoozed: it never rings again", () => {
     raise(alarm("a"));
     raise(alarm("b"));
     snooze("a");
     snooze("b");
-    vi.advanceTimersByTime(60_000);
-    wake("a");
-    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "a", snoozed: 1, at: NOW + 60_000 })]);
     dismiss("b");
-    expect(useAlarms.getState().snoozed).toEqual([]);
-    expect(state.has(SNOOZED_KEY)).toBe(false);
+    expect(useAlarms.getState().snoozed.map((s) => s.alarm.id)).toEqual(["a"]);
     vi.advanceTimersByTime(10 * 60_000);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);
+    expect(state.has(SNOOZED_KEY)).toBe(false);
   });
 
   it("snoozes a trial for seconds, and never keeps one past Desk quitting", () => {

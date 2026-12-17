@@ -5,7 +5,7 @@ vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () =
 
 const { ringing } = await import("./alarm");
 const { clipOf, conduct, PAUSE_MS, sound } = await import("./ring");
-const { dismiss, raise, resetAlarms } = await import("./store");
+const { dismiss, raise, resetAlarms, snooze } = await import("./store");
 
 const NOW = 1_000_000;
 const RING_MS = 2_000;
@@ -119,6 +119,21 @@ describe("which alarm sounds", () => {
     expect(player.stop).toHaveBeenCalledTimes(2);
     stop();
     expect(player.stop).toHaveBeenCalledTimes(3);
+  });
+
+  it("goes quiet while snoozed, and sounds again when its snooze is up", async () => {
+    const { played, player } = recorder();
+    const stop = conduct(player);
+    raise(alarm("a", { repeatMinutes: 5, snoozeMinutes: 5 }));
+    await pass(0);
+    snooze("a");
+    await pass(0);
+    expect(player.stop).toHaveBeenCalledTimes(1);
+    await pass(5 * 60_000 - 1);
+    expect(played).toEqual(["a"]);
+    await pass(1);
+    expect(played).toEqual(["a", "a"]);
+    stop();
   });
 
   it("moves on to an older alarm once the newest has sounded out, and not to one whose time is up", async () => {
