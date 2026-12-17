@@ -145,6 +145,16 @@ describe("conversation", () => {
     }
   });
 
+  it("looks for a boss turn's closing words only since the last one, whose end was lost, was taken as over", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const lost = resynced(run([{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Making one." }], boss), Date.now() + 1);
+    const s = run([{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Fern" }, { type: "tool_end" }, { type: "turn_end", id: "R2" }], lost);
+    expect(s.messages.map((m) => [m.id === "R2", m.content])).toEqual([
+      [false, "Making one."],
+      [false, ""],
+    ]);
+  });
+
   it("never puts a boss's own call on an answer to something you sent", () => {
     const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
     const s = run(
@@ -882,6 +892,22 @@ describe("sending on a Desk connection", () => {
     socket.receive({ type: "tool_start", content: "theme.propose: Moss" });
     c.cancel();
     expect(state.messages.at(-1)!.tools).toEqual([{ name: "theme.propose: Moss", done: true, startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+  });
+
+  it("takes a boss's own turn you stop as over: its next call starts a note of its own", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    let state = emptyConversation();
+    const c = new Conversation(hub, "scout", (next) => (state = next));
+    const socket = FakeSocket.find("/ws", "scout")!;
+    await new Promise((r) => setTimeout(r, 0));
+    socket.receive(declared);
+    c.endsOwnTurns(true);
+    socket.receive({ type: "turn_alive" });
+    socket.receive({ type: "tool_start", content: "theme.propose: Moss" });
+    c.cancel();
+    socket.receive({ type: "turn_alive" });
+    socket.receive({ type: "tool_start", content: "theme.propose: Fern" });
+    expect(state.messages.map((m) => m.tools.map((t) => t.name))).toEqual([["theme.propose: Moss"], ["theme.propose: Fern"]]);
   });
 
   it("sends the turn, a ref and that it answers approvals to a hub that takes them", async () => {

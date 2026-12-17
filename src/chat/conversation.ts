@@ -305,7 +305,7 @@ const ownLost = (s: ConversationState, now: number): ConversationState =>
 /** `s` once the turn nothing you sent started is over at `now` with no end
  *  heard: it went quiet between its answers, or you stopped it. */
 export const ownOver = (s: ConversationState, now: number): ConversationState => ({
-  ...ownLost(s, now),
+  ...ownLost({ ...s, messages: closeStreaming(s.messages) }, now),
   unprompted: false,
   heardAt: undefined,
   working: null,
@@ -322,7 +322,7 @@ const endedBy = (s: ConversationState, msg: ServerMessage, now: number): ChatMes
   if (!msg.turn_ref) return turnOver(s.messages, now);
   const asked = s.turns[msg.turn_ref]?.clientId;
   const theirs = (m: ChatMessage) => m.turnRef === msg.turn_ref || (!!asked && m.replyTo === asked);
-  return s.messages.map((m) => (theirs(m) ? callsOver(closed(m), () => now) : s.endsOwn ? m : closed(m)));
+  return s.messages.map((m) => (theirs(m) ? callsOver(closed(m), () => now) : s.endsOwn && m.note ? m : closed(m)));
 };
 
 /** Where a call that starts in `s` goes: in a boss's DM, the live working
@@ -396,8 +396,10 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   const ownSince = ended ? undefined : (s.ownSince ?? (unprompted ? now : undefined));
   const beats = ended ? undefined : next.beats;
   const closedWith = s.endsOwn && ended ? (msg.type === "turn_end" ? msg.id : undefined) : next.closedWith;
+  // Its closing words were said since it began, and since the last ended.
+  const since = s.ownSince === undefined ? undefined : Math.max(s.ownSince, s.ownEnded?.at ?? -Infinity);
   const messages =
-    s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, s.ownSince === undefined ? undefined : Math.max(s.ownSince, s.ownEnded?.at ?? -Infinity), now) : next.messages;
+    s.endsOwn && ended && msg.type === "turn_end" && msg.id ? closedOwn(next.messages, msg.id, since, now) : next.messages;
   const ownEnded = s.endsOwn && ended ? { at: now, last: messages.at(-1)?.id } : next.ownEnded;
   const same =
     next.unprompted === unprompted &&
