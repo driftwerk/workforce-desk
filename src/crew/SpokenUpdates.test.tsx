@@ -56,6 +56,12 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(useSettings.getState().spokenUpdates).toEqual({});
   });
 
+  it("sets each tickbox in a group, as its neighbours are", () => {
+    useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
+    render(<SpokenUpdates agent={allan} hub={hub} />);
+    expect(screen.getAllByRole("checkbox").filter((c) => !c.closest(".upd-field"))).toEqual([]);
+  });
+
   it("says updates in their own voice, named, or the one chosen for them", () => {
     const heart = { provider: "kokoro", voice: "af_heart" };
     useSettings.setState({ agentVoices: { "dw/allan": { provider: "kokoro", voice: "am_adam" } }, spokenUpdates: { "dw/allan": { ...SPOKEN, voice: heart } } });

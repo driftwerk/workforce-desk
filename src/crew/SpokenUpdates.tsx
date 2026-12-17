@@ -76,7 +76,7 @@ function Choices({ agent, hub, spoken }: { agent: Agent; hub: HubRef | undefined
           </label>
         ))}
       </fieldset>
-      {check(spoken.brief, "Say each roundup as a short summary: a few sentences, not a list", (brief) => ({ brief }))}
+      <div className="oversee-card upd-field">{check(spoken.brief, "Say each roundup as a short summary: a few sentences, not a list", (brief) => ({ brief }))}</div>
       <UpdateVoice agent={agent} spoken={spoken} onChange={(voice) => change({ voice })} />
       <fieldset className="oversee-card upd-field">
         <legend>Stay quiet</legend>
