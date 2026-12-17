@@ -624,7 +624,7 @@ impl Worker {
 
     fn publish(&self) {
         let state = match &self.session {
-            _ if self.playing > 0 => VoiceState::Speaking,
+            _ if self.playing > 0 || !self.aside.is_empty() => VoiceState::Speaking,
             Some(s) if s.ready => VoiceState::Live {
                 agent: s.opened_by.clone(),
             },
@@ -803,7 +803,13 @@ mod tests {
         worker.handle(desk(200), at(100));
         worker.handle(Input::Played, at(150));
         worker.tick(at(550));
+        worker.publish();
         assert_eq!(queued(), [10, 20]);
+        assert_eq!(
+            *worker.state.lock().unwrap(),
+            VoiceState::Speaking,
+            "words waiting are still to be said"
+        );
         worker.tick(at(650));
         assert_eq!(queued(), [10, 20, 100], "once the reply is over");
         worker.handle(Input::StopSpeaking, at(700));
@@ -811,6 +817,8 @@ mod tests {
         worker.tick(at(1_500));
         assert_eq!(queued(), [10, 20, 100], "what waited goes with a stop");
         assert_eq!(worker.playing, 0);
+        worker.publish();
+        assert_ne!(*worker.state.lock().unwrap(), VoiceState::Speaking);
     }
 
     #[test]

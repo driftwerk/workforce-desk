@@ -262,12 +262,13 @@ impl Voice {
     /// the running engine, else through `speakers` alone. How long until the
     /// speakers have played it: none through the engine, which says when
     /// it's speaking. `still` is asked with the engine held, so a stop can't
-    /// come between it and the playing.
+    /// come between it and the engine playing, and again once the speakers
+    /// alone have started, to quiet them if one came meanwhile.
     fn play(
         &self,
         speakers: &Speakers,
         audio: Audio,
-        still: impl FnOnce() -> bool,
+        still: impl Fn() -> bool,
     ) -> CommandResult<Option<Duration>> {
         {
             let engine = lock(&self.engine);
@@ -280,6 +281,10 @@ impl Voice {
             }
         }
         let left = speakers.play(&audio).map_err(|e| format!("{e:#}"))?;
+        if !still() {
+            speakers.stop();
+            return Ok(None);
+        }
         // An engine stored while they opened has the audio now: what they
         // play would go past its echo canceller.
         if lock(&self.engine).is_some() {
