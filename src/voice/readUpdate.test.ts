@@ -292,11 +292,11 @@ describe("a test update", () => {
   });
 
   it("plays one at a time for an agent, and waits for no engine that never stops", async () => {
-    const first = testUpdate(hub, allan, () => undefined);
+    const first = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
     expect(await refused(allan)).toEqual(["Allan’s test update is already playing."]);
     useVoiceStore.setState({ status: { state: "speaking" } });
     await vi.advanceTimersByTimeAsync(SAYING_MAX_MS);
-    expect((await first).said).toBe("Allan here. Release four is merged.");
+    expect(await first).toBe("Voice was still speaking after two minutes, so Desk stopped waiting. Try again.");
     useVoiceStore.setState({ status: SAID });
     expect((await played(allan)).said).toBe("Allan here. Release four is merged.");
   });
@@ -323,12 +323,20 @@ describe("a test update", () => {
     const { unmount } = renderHook(() => useVoice(false));
     await settle();
     useVoiceStore.setState({ status: SAID });
-    const heard = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
-    await settle();
-    useVoiceStore.setState({ status: { state: "speaking" } });
-    handlers.get("voice-cloud-failed")?.({ payload: { provider: "fish_audio", voice: fish.voice, reason: "unavailable", detail: "503" } });
-    useVoiceStore.setState({ status: SAID });
-    expect(await heard).toBe("Allan’s chosen voice couldn’t say it, so Desk’s own voice did. Try again, or pick another voice.");
+    const failed = (voice: string) => handlers.get("voice-cloud-failed")?.({ payload: { provider: "fish_audio", voice, reason: "unavailable", detail: "503" } });
+    const playedThrough = async (voice: string) => {
+      const heard = testUpdate(hub, allan, () => undefined).then(
+        (h) => h.said,
+        (e: Error) => e.message,
+      );
+      await settle();
+      useVoiceStore.setState({ status: { state: "speaking" } });
+      failed(voice);
+      useVoiceStore.setState({ status: SAID });
+      return heard;
+    };
+    expect(await playedThrough("another-agents-voice")).toBe("Allan here. Release four is merged.");
+    expect(await playedThrough(fish.voice)).toBe("Allan’s chosen voice couldn’t say it, so Desk’s own voice did. Try again, or pick another voice.");
     unmount();
   });
 });

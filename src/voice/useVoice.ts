@@ -45,7 +45,7 @@ import { atSpeed, NORMAL, withSpeed } from "./speed";
 import { atNight, heardBy, newsOf, SAMPLE_UPDATE, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 import { useVoiceStore } from "./store";
 import { moodOf, type Mood } from "../face/mood";
-import { failureKey, whoseVoice } from "./cloudVoice";
+import { failureKey, whoseVoice, type CloudVoiceFailed } from "./cloudVoice";
 
 /** The cloud voice failures already told, each once while Desk runs. */
 const told = new Set<string>();
@@ -360,23 +360,23 @@ export const readUpdate = (hub: HubRef, agent: Agent, kind: DeliveryKind, said: 
 };
 
 /** Told of each cloud voice that couldn't speak and was read by Kokoro
- *  instead: whose reply it was, by key, when known. */
-const fellBack = new Set<(agent: string | null) => void>();
+ *  instead. */
+const fellBack = new Set<(failed: CloudVoiceFailed) => void>();
 
 /** The longest a test update is waited for once it's being said. */
 export const SAYING_MAX_MS = 2 * 60_000;
 
 /** Resolves once the engine has said what it was given for `agent`, all
- *  of it, in its chosen voice; rejects if it hasn't started within
- *  `REPLY_SILENCE_MS`, or another voice said it. */
-const untilSaid = (agent: Agent): Promise<void> =>
+ *  of it, in `voice`; rejects if it hasn't started within
+ *  `REPLY_SILENCE_MS`, is still going at `SAYING_MAX_MS`, or another voice
+ *  said it. */
+const untilSaid = (agent: Agent, voice: VoiceSpec): Promise<void> =>
   new Promise((resolve, reject) => {
-    const key = agentKey(agent);
     const speaking = () => useVoiceStore.getState().status.state === "speaking";
     let started = speaking();
     let otherVoice = false;
-    const fell = (whose: string | null) => {
-      if (whose === key || whose === null) otherVoice = true;
+    const fell = (failed: CloudVoiceFailed) => {
+      if (failed.provider === voice.provider && failed.voice === (voice.voice ?? null)) otherVoice = true;
     };
     const done = (end: () => void) => {
       clearTimeout(silence);
@@ -395,7 +395,10 @@ const untilSaid = (agent: Agent): Promise<void> =>
     const silence = setTimeout(() => {
       if (!started) done(() => reject(new Error("Voice didn’t say it. Try again, or check Settings → Voice.")));
     }, REPLY_SILENCE_MS);
-    const longest = setTimeout(over, SAYING_MAX_MS);
+    const longest = setTimeout(
+      () => done(() => reject(new Error("Voice was still speaking after two minutes, so Desk stopped waiting. Try again."))),
+      SAYING_MAX_MS,
+    );
   });
 
 /** An update and what its agent says of it. */
@@ -423,19 +426,17 @@ export const testUpdate = async (hub: HubRef, agent: Agent, onWritten: (heard: H
     const last = useChat.getState().conversations[key]?.messages.findLast((m) => m.role === "assistant" && m.content.trim());
     const update = last?.content.trim() ?? SAMPLE_UPDATE;
     const voice = updateVoice(agent, spoken);
-    const said = await written(hub, agent, update, { voice, brief: false, name: spoken.name })
-      .then((words) => {
-        if (!speakable(words).trim()) throw new Error(`${agent.name} found nothing to say.`);
-        return words;
-      })
-      .catch((e: unknown) => {
-        throw new Error(`${agent.name} couldn’t write it to be heard.`, { cause: e });
-      });
+    const unwritten = (cause: unknown) => new Error(`${agent.name} couldn’t write it to be heard.`, { cause });
+    const said = await written(hub, agent, update, { voice, brief: false, name: spoken.name }).catch((e: unknown) => {
+      throw unwritten(e);
+    });
+    const words = speakable(said);
+    if (!words.trim()) throw unwritten(new Error(`${agent.name} found nothing to say.`));
     const heard = { update, said };
     onWritten(heard);
     useVoiceStore.setState({ speakingFor: key });
-    await toEngine(speakable(said), () => voice, false);
-    await untilSaid(agent);
+    await toEngine(words, () => voice, false);
+    await untilSaid(agent, voice);
     return heard;
   } finally {
     testing.delete(key);
@@ -800,7 +801,7 @@ export function useVoice(enabled: boolean) {
       onVoiceError((message) => useVoiceStore.setState({ error: message })),
       onCloudVoiceFailed((failed) => {
         const problem = { ...failed, agent: whoseVoice(failed, useVoiceStore.getState().speakingFor, useSettings.getState().agentVoices) };
-        fellBack.forEach((f) => f(problem.agent));
+        fellBack.forEach((f) => f(failed));
         if (told.has(failureKey(problem))) return;
         told.add(failureKey(problem));
         useVoiceStore.setState({ cloudVoice: problem });
