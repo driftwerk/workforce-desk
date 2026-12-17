@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { shadows } from "./testing/shadows";
 import { BUILTIN } from "./theme/builtin";
 import { cssVariables, derive } from "./theme/tokens";
 import { dimVariables } from "./theme/xterm";
@@ -142,6 +143,13 @@ describe("colours", () => {
       expect(colourIn(code(fine, true)), fine).toBe(false);
     for (const fine of ['const url = "https://example.com/#top";', "// a black shadow", 'g.fillStyle = fill;', 'label: "Night"'])
       expect(colourIn(code(fine, false)), fine).toBe(false);
+  });
+
+  it("cast as a shadow come with the shadow's offsets: a colour token alone is no shadow, and draws nothing", () => {
+    const bare = Object.entries(SOURCES)
+      .filter(([file]) => file.endsWith(".css"))
+      .flatMap(([file, css]) => shadows(css).flatMap(({ selector, layers }) => layers.filter((l) => /^var\(--[a-z0-9-]+\)$/.test(l)).map((l) => `${file}: ${selector}: ${l}`)));
+    expect(bare).toEqual([]);
   });
 
   it("named by a variable are a variable something sets", () => {
