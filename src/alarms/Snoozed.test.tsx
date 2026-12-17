@@ -169,6 +169,20 @@ describe("the snoozed pill", () => {
     expect(document.activeElement).toBe(pop.getByRole("button", { name: "Ring “Stretch” now" }));
   });
 
+  it("forgets the rows once focus moved elsewhere in Desk, even while the window is away", async () => {
+    act(() => snoozed(alarm("a", "Stand up")));
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    render(<SnoozedPill />);
+    const pop = open();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await act(async () => elsewhere.focus());
+    act(() => elsewhere.blur());
+    act(() => ringNow("a"));
+    expect(document.activeElement).toBe(document.body);
+    expect(pop.getByText("Nothing is snoozed now.")).toBeTruthy();
+    elsewhere.remove();
+  });
+
   it("leaves focus be when it is elsewhere as a row goes", () => {
     act(() => {
       snoozed(alarm("a", "Stand up"));

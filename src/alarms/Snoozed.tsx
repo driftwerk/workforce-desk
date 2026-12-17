@@ -51,8 +51,9 @@ const useKeptFocus = (list: readonly Snoozed[], onEmptied: () => void): KeptFocu
   };
   const onBlur = (e: FocusEvent<HTMLUListElement>) => {
     const on: Element = e.target;
+    const moved = e.relatedTarget !== null;
     queueMicrotask(() => {
-      if (on.isConnected && document.hasFocus() && last.current?.on === on) last.current = null;
+      if (last.current?.on === on && (moved || (on.isConnected && document.hasFocus()))) last.current = null;
     });
   };
   useLayoutEffect(() => {
