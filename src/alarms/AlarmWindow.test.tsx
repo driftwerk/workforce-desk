@@ -4,7 +4,7 @@ import { deskReady, windowBackground } from "../platform";
 import { resolveTheme } from "../theme/store";
 import { ringing, type Ringing } from "./alarm";
 import { AlarmWindow, hearing, left, MISSED_AFTER_MS, stateOf } from "./AlarmWindow";
-import { alarmReady, askAlarm, fitsOf, tellFit, type AlarmItem, type AlarmState } from "./window";
+import { alarmReady, askAlarm, fitsOf, tellFit, type AlarmState } from "./window";
 
 const told = vi.hoisted(() => ({ state: null as ((s: AlarmState) => void) | null }));
 
@@ -46,12 +46,10 @@ const alarm = (id: string, kind: "reminder" | "job", over: Partial<Ringing> = {}
   ...ringing({}, { id, kind, agent: "Ada", agentKey: "dw/ada", text: "\u{1f514} Reminder: Stand-up\nBring the numbers", alarm: { name: "nightly build" } }, NOW)!,
   ...over,
 });
-const rings = (alarm: Ringing): AlarmItem => ({ kind: "ringing", alarm });
-
-const shown = async (items: AlarmItem[]) => {
+const shown = async (alarms: Ringing[]) => {
   render(<AlarmWindow />);
   await act(async () => undefined);
-  act(() => told.state!({ items, theme }));
+  act(() => told.state!({ alarms, theme }));
 };
 
 it("says it is listening, and shows once it is first told, in the theme it is told", async () => {
@@ -59,14 +57,15 @@ it("says it is listening, and shows once it is first told, in the theme it is to
   await act(async () => undefined);
   expect(alarmReady).toHaveBeenCalledWith("alarm-top_right-0");
   expect(screen.queryByRole("main")).toBeNull();
-  act(() => told.state!({ items: [rings(alarm("a", "reminder"))], theme }));
-  expect(deskReady).toHaveBeenCalledWith(theme.colors.raised);
-  act(() => told.state!({ items: [rings(alarm("a", "reminder"))], theme: resolveTheme("system", [], false) }));
-  expect(windowBackground).toHaveBeenCalled();
+  act(() => told.state!({ alarms: [alarm("a", "reminder")], theme }));
+  expect(deskReady).toHaveBeenCalledWith(theme.colors.bg);
+  const light = resolveTheme("system", [], false);
+  act(() => told.state!({ alarms: [alarm("a", "reminder")], theme: light }));
+  expect(windowBackground).toHaveBeenLastCalledWith(light.colors.bg);
 });
 
 it("shows who it's from, its title and note, what you hear with the time left, and Snooze with the snoozes left", async () => {
-  await shown([rings(alarm("a", "reminder", { sound: "tone_then_voice", tone: "bell", repeatMinutes: 5, snoozeMinutes: 10, snoozed: 1, snoozes: 3 }))]);
+  await shown([alarm("a", "reminder", { sound: "tone_then_voice", tone: "bell", repeatMinutes: 5, snoozeMinutes: 10, snoozed: 1, snoozes: 3 })]);
   const card = screen.getByRole("article", { name: "Ada: Stand-up" });
   expect(card.textContent).toContain("Ada · reminder · snoozed once");
   expect(card.textContent).toContain("Bring the numbers");
@@ -81,7 +80,7 @@ it("shows who it's from, its title and note, what you hear with the time left, a
 });
 
 it("rings the last time with no Snooze once its snoozes are spent, and none ever when it has none", async () => {
-  await shown([rings(alarm("spent", "job", { snoozed: 3, snoozes: 3 })), rings(alarm("none", "reminder", { snoozes: 0 }))]);
+  await shown([alarm("spent", "job", { snoozed: 3, snoozes: 3 }), alarm("none", "reminder", { snoozes: 0 })]);
   const spent = screen.getByRole("article", { name: "Ada: nightly build" });
   expect(spent.textContent).toContain("No snoozes left: the last time it rings");
   expect((within(spent).getByRole("button", { name: "No snoozes left" }) as HTMLButtonElement).disabled).toBe(true);
@@ -91,7 +90,7 @@ it("rings the last time with no Snooze once its snoozes are spent, and none ever
 });
 
 it("shows as missed once its sound has run out, silent until dismissed, still to snooze while it may, and opens its agent", async () => {
-  await shown([rings(alarm("a", "reminder", { repeatMinutes: 1 }))]);
+  await shown([alarm("a", "reminder", { repeatMinutes: 1 })]);
   const card = screen.getByRole("article", { name: "Ada: Stand-up" });
   act(() => vi.advanceTimersByTime(60_000 + MISSED_AFTER_MS));
   expect(card.textContent).toContain("missed");
@@ -102,19 +101,20 @@ it("shows as missed once its sound has run out, silent until dismissed, still to
   expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "open" });
 });
 
-it("shows a snoozed alarm as a pill: when it's back, the snoozes left, Show now and dismiss", async () => {
-  await shown([{ kind: "snoozed", alarm: alarm("a", "reminder", { snoozed: 1, snoozes: 3 }), due: NOW + 600_000 }]);
-  const pill = screen.getByRole("article", { name: "Ada: Stand-up, snoozed" });
-  expect(pill.textContent).toContain("back at");
-  expect(pill.textContent).toContain("2 left");
-  fireEvent.click(within(pill).getByRole("button", { name: "Show now" }));
-  expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "wake" });
-  fireEvent.click(within(pill).getByRole("button", { name: "Dismiss" }));
-  expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "dismiss" });
+it("shows only the alarms it is told: one no longer told goes, the others stay, and none leaves it empty", async () => {
+  const a = alarm("a", "reminder", { text: "\u{1f514} Reminder: Stand-up" });
+  const b = alarm("b", "reminder", { text: "\u{1f514} Reminder: Stretch" });
+  await shown([a, b]);
+  const stretch = screen.getByRole("article", { name: "Ada: Stretch" });
+  act(() => told.state!({ alarms: [b], theme }));
+  expect(screen.getAllByRole("article")).toEqual([stretch]);
+  act(() => told.state!({ alarms: [], theme }));
+  expect(screen.queryAllByRole("article")).toEqual([]);
+  expect(screen.getByRole("main", { name: "Reminders" }).textContent).toBe("");
 });
 
 it("shows a compact alarm in one row: its title, the snoozes left, Snooze and dismiss", async () => {
-  await shown([rings(alarm("a", "reminder", { size: "compact", snoozes: 2 }))]);
+  await shown([alarm("a", "reminder", { size: "compact", snoozes: 2 })]);
   const card = screen.getByRole("article", { name: "Ada: Stand-up" });
   expect(card.className).toContain("compact");
   expect(card.textContent).toContain("Ada · 2 snoozes left");
@@ -146,10 +146,10 @@ it("tells the main window how tall what it shows stands, each time that changes"
       disconnect() {}
     },
   );
-  const items = [rings(alarm("a", "reminder"))];
-  await shown(items);
+  const alarms = [alarm("a", "reminder")];
+  await shown(alarms);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 230.4 } as DOMRect);
   act(() => watched.at(-1)!());
-  expect(tellFit).toHaveBeenLastCalledWith({ label: "alarm-top_right-0", fits: fitsOf(items), height: 231 + 24 });
+  expect(tellFit).toHaveBeenLastCalledWith({ label: "alarm-top_right-0", fits: fitsOf(alarms), height: 231 + 24 });
   vi.unstubAllGlobals();
 });

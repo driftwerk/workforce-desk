@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useChat } from "../chat/store";
 import { agentKey, type Agent } from "../chat/types";
 import type { HubRef } from "../hub/net";
 import type { VoiceSpec } from "../platform";
 import { useSettings } from "../settings/store";
+import type { MenuEntry } from "../ui/Menu";
+import { MenuPicker } from "../ui/MenuPicker";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEVELS, levelOf, saidAt, SPEECH_FEATURE, SPOKEN, TOLD, type Spoken } from "../voice/updates";
-import { setSpoken, testUpdate } from "../voice/useVoice";
+import { setSpoken, testUpdate, type Heard } from "../voice/useVoice";
 import { useVoices, VoiceDialog } from "./VoiceDialog";
 
 /** Whether `agent` tells you its updates out loud, which kinds, in which
@@ -75,7 +77,7 @@ function Choices({ agent, hub, spoken }: { agent: Agent; hub: HubRef | undefined
           </label>
         ))}
       </fieldset>
-      {check(spoken.brief, "Say each roundup as a short summary: a few sentences, not a list", (brief) => ({ brief }))}
+      <div className="oversee-card upd-field">{check(spoken.brief, "Say each roundup as a short summary: a few sentences, not a list", (brief) => ({ brief }))}</div>
       <UpdateVoice agent={agent} spoken={spoken} onChange={(voice) => change({ voice })} />
       <fieldset className="oversee-card upd-field">
         <legend>Stay quiet</legend>
@@ -99,22 +101,28 @@ function UpdateVoice({ agent, spoken, onChange }: { agent: Agent; spoken: Spoken
   const theirs = own ?? defaultVoice;
   const ownName = useVoiceName(theirs);
   const otherName = useVoiceName(spoken.voice ?? theirs);
+  const ownLabel = `Their own voice (${ownName})`;
   const [choosing, setChoosing] = useState(false);
+  const about = useId();
+  const inUse: MenuEntry[] = spoken.voice ? [{ kind: "item", label: otherName, radio: true, checked: true }] : [];
   return (
-    <div className="ability-row">
-      <label className="ability-text">
+    <div className="ability-row ability-row-center">
+      <span className="ability-text">
         <b>Voice</b>
-        <span className="ability-sub">The voice {agent.name}’s updates are said in.</span>
-        <select
-          className="ability-select"
-          value={spoken.voice ? "other" : "own"}
-          onChange={(e) => (e.target.value === "own" ? onChange(null) : setChoosing(true))}
-        >
-          <option value="own">Their own voice ({ownName})</option>
-          {spoken.voice && <option value="other">{otherName}</option>}
-          <option value="choose">Another voice…</option>
-        </select>
-      </label>
+        <span id={about} className="ability-sub">
+          The voice {agent.name}’s updates are said in.
+        </span>
+      </span>
+      <MenuPicker
+        label="Voice"
+        chosen={spoken.voice ? otherName : ownLabel}
+        describedBy={about}
+        entries={[
+          { kind: "item", label: ownLabel, radio: true, checked: !spoken.voice, onSelect: () => onChange(null) },
+          ...inUse,
+          { kind: "item", label: "Another voice…", onSelect: () => setChoosing(true) },
+        ]}
+      />
       {choosing && (
         <VoiceDialog
           title={`How ${agent.name}’s updates sound`}
@@ -135,18 +143,21 @@ function useVoiceName(spec: VoiceSpec): string {
   return voices.find((v) => v.id === spec.voice)?.name ?? spec.voice ?? spec.provider;
 }
 
-type Tried = { state: "idle" } | { state: "trying" } | { state: "done"; update: string; said: string; problem: string | null } | { state: "failed"; problem: string };
+type Tried = { state: "idle" } | { state: "writing" } | ({ state: "playing" | "done" } & Heard) | { state: "failed"; problem: string };
+
+const whyNot = (e: unknown): string => [e, ...(e instanceof Error && e.cause !== undefined ? [e.cause] : [])].map(plainError).join(" ");
 
 /** Plays one of `agent`'s updates as it would be said, and shows it
  *  beside what it says. */
 function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
   const [tried, setTried] = useState<Tried>({ state: "idle" });
+  const busy = tried.state === "writing" || tried.state === "playing";
   const play = () => {
-    if (!hub) return;
-    setTried({ state: "trying" });
-    testUpdate(hub, agent).then(
-      (heard) => setTried({ state: "done", ...heard, problem: heard.problem === null ? null : plainError(heard.problem) }),
-      (e: unknown) => setTried({ state: "failed", problem: plainError(e) }),
+    if (!hub || busy) return;
+    setTried({ state: "writing" });
+    testUpdate(hub, agent, (heard) => setTried({ state: "playing", ...heard })).then(
+      (heard) => setTried({ state: "done", ...heard }),
+      (e: unknown) => setTried({ state: "failed", problem: whyNot(e) }),
     );
   };
   return (
@@ -157,11 +168,11 @@ function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
           <br />
           <span className="small faint">Written for listening, by the same rules as their voice replies: no code, paths, links or punctuation read out.</span>
         </span>
-        <button type="button" className="btn btn-signal" disabled={!hub || tried.state === "trying"} onClick={play}>
-          {tried.state === "trying" ? "Getting it ready…" : "▶︎ Play a test update"}
+        <button type="button" className="btn btn-signal" disabled={!hub || busy} aria-busy={busy} onClick={play}>
+          {tried.state === "writing" ? "Writing it…" : tried.state === "playing" ? "Playing…" : "▶︎ Play a test update"}
         </button>
       </div>
-      {tried.state === "done" && (
+      {(tried.state === "playing" || tried.state === "done") && (
         <div className="spoken-test-pair">
           <div className="spoken-test-raw">
             <span className="spoken-test-label">The update</span>
@@ -173,7 +184,7 @@ function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
           </div>
         </div>
       )}
-      {(tried.state === "failed" || tried.state === "done") && tried.problem && <p className="small state-blocked">{tried.problem}</p>}
+      {tried.state === "failed" && <p className="small state-blocked">{tried.problem}</p>}
     </div>
   );
 }

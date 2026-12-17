@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
+import { HubError } from "../hub/client";
 import type { Agent } from "../chat/types";
 import { useSettings } from "../settings/store";
-import { plainError } from "../ui/plainError";
 import { SpeaksBadge } from "../voice/DmVoice";
 import { saidAt, SPEECH_FEATURE, SPOKEN } from "../voice/updates";
 import { testUpdate } from "../voice/useVoice";
@@ -57,34 +57,76 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(useSettings.getState().spokenUpdates).toEqual({});
   });
 
-  it("says updates in their own voice, named, or the one chosen for them", () => {
+  it("sets each tickbox in a group, as its neighbours are", () => {
+    useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
+    render(<SpokenUpdates agent={allan} hub={hub} />);
+    expect(screen.getAllByRole("checkbox").filter((c) => !c.closest(".upd-field"))).toEqual([]);
+  });
+
+  it("says updates in their own voice, named, or the one chosen for them, picked from Desk's menu", () => {
     const heart = { provider: "kokoro", voice: "af_heart" };
     useSettings.setState({ agentVoices: { "dw/allan": { provider: "kokoro", voice: "am_adam" } }, spokenUpdates: { "dw/allan": { ...SPOKEN, voice: heart } } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
-    const voice = screen.getByRole("combobox", { name: /Voice/ }) as HTMLSelectElement;
-    expect(voice.value).toBe("other");
-    expect(within(voice).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringMatching(/^Their own voice \(.+\)$/), expect.any(String), "Another voice…"]);
-    fireEvent.change(voice, { target: { value: "own" } });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const picker = screen.getByRole("button", { name: "Voice: af_heart", description: "The voice Allan’s updates are said in." });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(picker);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(picker);
+    fireEvent.click(picker);
+    expect(screen.getAllByRole("menuitemradio").map((o) => [o.textContent, o.getAttribute("aria-checked")])).toEqual([
+      [expect.stringMatching(/^Their own voice \(am_adam\)/), "false"],
+      [expect.stringMatching(/^af_heart/), "true"],
+    ]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^af_heart/ }));
+    expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toEqual(heart);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Their own voice/ }));
+    expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice: Their own voice (am_adam)" }));
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Another voice…/ }));
+    expect(screen.getByRole("heading", { name: "How Allan’s updates sound" })).toBeTruthy();
     expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
   });
 
-  it("plays a test update and shows it beside what the agent says", async () => {
-    vi.mocked(testUpdate).mockResolvedValue({ update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged.", problem: null });
+  it("plays a test update, shows it beside what the agent says, and plays one at a time", async () => {
+    const heard = { update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged." };
+    let finish: () => void = () => undefined;
+    vi.mocked(testUpdate).mockImplementation((_hub, _agent, onWritten) => {
+      onWritten(heard);
+      return new Promise((resolve) => (finish = () => resolve(heard)));
+    });
     useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
-    expect(testUpdate).toHaveBeenCalledWith(hub, allan);
+    const playing = screen.getByRole("button", { name: "Playing…" }) as HTMLButtonElement;
+    expect(playing.disabled).toBe(true);
+    fireEvent.click(playing);
+    expect(testUpdate).toHaveBeenCalledTimes(1);
+    expect(testUpdate).toHaveBeenCalledWith(hub, allan, expect.any(Function));
     expect(screen.getByText("PR #504 merged → main")).toBeTruthy();
     expect(screen.getByText("“Allan here. Pull request five oh four is merged.”")).toBeTruthy();
+    await act(async () => finish());
+    expect((screen.getByRole("button", { name: /Play a test update/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("PR #504 merged → main")).toBeTruthy();
   });
 
-  it("shows what kept a test update from being heard beside what it says", async () => {
-    vi.mocked(testUpdate).mockResolvedValue({ update: "Merged → main", said: "Allan here. It's merged.", problem: "The hub has no key for Fish Audio." });
+  it("says in plain words why a test update couldn't be played, and why it couldn't be written", async () => {
     useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
-    expect(screen.getByText("“Allan here. It's merged.”")).toBeTruthy();
-    expect(screen.getByText(plainError("The hub has no key for Fish Audio."))).toBeTruthy();
+    const play = () => act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
+    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Voice didn’t say it. Try again, or check Settings → Voice."));
+    await play();
+    expect(screen.getByText("Voice didn’t say it. Try again, or check Settings → Voice.")).toBeTruthy();
+    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Allan couldn’t write it to be heard.", { cause: new HubError(401, "unauthorized") }));
+    await play();
+    expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
   });
 
   it("needs no Talk to agents by name to hear them, and is left out where the hub can't write them to be heard", () => {
