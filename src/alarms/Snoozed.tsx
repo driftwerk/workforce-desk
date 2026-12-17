@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { dayClock, nextLocalMidnight } from "../floor/time";
 import "../styles/alarms.css";
 import { Popover } from "../ui/Popover";
@@ -7,16 +7,15 @@ import { dismiss, ringNow, useAlarms, type Snoozed } from "./store";
 
 /** What is snoozed, soonest back first: `agentKey`'s alone when given,
  *  never a trial. */
-export const snoozedOf = (all: readonly Snoozed[], agentKey?: string): Snoozed[] =>
+export const snoozedList = (all: readonly Snoozed[], agentKey?: string): Snoozed[] =>
   all.filter(({ alarm }) => !alarm.trial && (!agentKey || alarm.agentKey === agentKey)).sort((a, b) => a.due - b.due);
 
 /** When a snoozed alarm due at `due` rings again, said at `now`. */
 export const backAt = (due: number, now: number): string => `Back ${dayClock(due, now)}`;
 
-/** What is snoozed in this Desk, as `snoozedOf` lists it. */
-export const useSnoozed = (agentKey?: string): Snoozed[] => {
+const useSnoozed = (agentKey?: string): Snoozed[] => {
   const all = useAlarms((s) => s.snoozed);
-  return useMemo(() => snoozedOf(all, agentKey), [all, agentKey]);
+  return useMemo(() => snoozedList(all, agentKey), [all, agentKey]);
 };
 
 /** Now, read again as each day starts. */
@@ -29,24 +28,43 @@ const useToday = (): number => {
   return now;
 };
 
-/** Answers a row's alarm with `act`, focus going to the same button on the
- *  row after it, or before it, or else to `onEmptied`. */
-const answer = (act: typeof ringNow, id: string, onEmptied: () => void) => (e: MouseEvent<HTMLButtonElement>) => {
-  const button = e.currentTarget;
-  const row = button.closest("li");
-  const index = row ? [...row.querySelectorAll("button")].indexOf(button) : -1;
-  const next = row && (row.nextElementSibling ?? row.previousElementSibling)?.querySelectorAll("button")[index];
-  act(id);
-  if (next) next.focus();
-  else onEmptied();
+interface KeptFocus {
+  rows: RefObject<HTMLUListElement | null>;
+  onFocus: (e: FocusEvent<HTMLUListElement>) => void;
+}
+
+/** Keeps focus in rows of `list` as they go, answered or not: on the same
+ *  button of the row that took the gone one's place, or the last row, or
+ *  else `onEmptied`. */
+const useKeptFocus = (list: readonly Snoozed[], onEmptied: () => void): KeptFocus => {
+  const rows = useRef<HTMLUListElement>(null);
+  const last = useRef<{ on: Element; row: number; button: number } | null>(null);
+  const emptied = useRef(onEmptied);
+  emptied.current = onEmptied;
+  const onFocus = (e: FocusEvent<HTMLUListElement>) => {
+    const on: Element = e.target;
+    const row = on.closest("li");
+    if (row) last.current = { on, row: [...e.currentTarget.children].indexOf(row), button: [...row.querySelectorAll("button")].findIndex((b) => b === on) };
+  };
+  useLayoutEffect(() => {
+    const was = last.current;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (!was || was.on.isConnected) return;
+    last.current = null;
+    if (!lost) return;
+    const next = rows.current?.children[Math.min(was.row, list.length - 1)]?.querySelectorAll("button")[was.button];
+    if (next) next.focus();
+    else emptied.current();
+  }, [list]);
+  return { rows, onFocus };
 };
 
 /** Each of `list` and when it is back, to ring now or dismiss; whose it is
  *  too, `withAgent`. */
-export function SnoozedRows({ list, withAgent = false, onEmptied }: { list: readonly Snoozed[]; withAgent?: boolean; onEmptied: () => void }) {
+function SnoozedRows({ list, withAgent = false, kept }: { list: readonly Snoozed[]; withAgent?: boolean; kept: KeptFocus }) {
   const now = useToday();
   return (
-    <ul className="reminder-rows snoozed-rows">
+    <ul ref={kept.rows} className="reminder-rows snoozed-rows" onFocus={kept.onFocus}>
       {list.map(({ alarm, due }) => {
         const title = titleOf(alarm);
         return (
@@ -58,10 +76,10 @@ export function SnoozedRows({ list, withAgent = false, onEmptied }: { list: read
                 {backAt(due, now)}
               </span>
             </span>
-            <button type="button" className="btn btn-sm" aria-label={`Ring “${title}” now`} onClick={answer(ringNow, alarm.id, onEmptied)}>
+            <button type="button" className="btn btn-sm" aria-label={`Ring “${title}” now`} onClick={() => ringNow(alarm.id)}>
               Ring now
             </button>
-            <button type="button" className="btn btn-sm btn-ghost" aria-label={`Dismiss “${title}”`} onClick={answer(dismiss, alarm.id, onEmptied)}>
+            <button type="button" className="btn btn-sm btn-ghost" aria-label={`Dismiss “${title}”`} onClick={() => dismiss(alarm.id)}>
               Dismiss
             </button>
           </li>
@@ -71,12 +89,15 @@ export function SnoozedRows({ list, withAgent = false, onEmptied }: { list: read
   );
 }
 
-/** "N snoozed" in the main window's title row while anything is, or while
- *  it is open: it opens every snoozed reminder and job. */
+/** "N snoozed" in the main window's title row while anything is: it opens
+ *  every snoozed reminder and job. Once nothing is, it stays while open or
+ *  focused, so focus is never dropped. */
 export function SnoozedPill() {
   const list = useSnoozed();
   const [from, setFrom] = useState<HTMLElement | null>(null);
-  if (!list.length && !from) return null;
+  const [held, setHeld] = useState(false);
+  const kept = useKeptFocus(list, () => from?.focus());
+  if (!list.length && !from && !held) return null;
   return (
     <>
       <button
@@ -85,6 +106,8 @@ export function SnoozedPill() {
         aria-haspopup="dialog"
         aria-expanded={!!from}
         title="See what is snoozed, to ring it now or dismiss it"
+        onFocus={() => setHeld(true)}
+        onBlur={() => setHeld(false)}
         onClick={(e) => {
           const el = e.currentTarget;
           setFrom((open) => (open ? null : el));
@@ -94,7 +117,7 @@ export function SnoozedPill() {
       </button>
       {from && (
         <Popover label="Snoozed" from={from} className="snoozed-pop" onClose={() => setFrom(null)}>
-          {list.length ? <SnoozedRows list={list} withAgent onEmptied={() => from.focus()} /> : <p className="small faint snoozed-none">Nothing is snoozed now.</p>}
+          {list.length ? <SnoozedRows list={list} withAgent kept={kept} /> : <p className="small faint snoozed-none">Nothing is snoozed now.</p>}
         </Popover>
       )}
     </>
@@ -102,14 +125,15 @@ export function SnoozedPill() {
 }
 
 /** Agent `agentKey`'s snoozed reminders and jobs, while it has any; focus
- *  goes to `onEmptied` once the last is answered. */
+ *  goes to `onEmptied` once the last one it held goes. */
 export function AgentSnoozed({ agentKey, onEmptied }: { agentKey: string; onEmptied: () => void }) {
   const list = useSnoozed(agentKey);
+  const kept = useKeptFocus(list, onEmptied);
   if (!list.length) return null;
   return (
     <div className="set-group alarm-wide reminder-list">
       <span className="set-label">Snoozed</span>
-      <SnoozedRows list={list} onEmptied={onEmptied} />
+      <SnoozedRows list={list} kept={kept} />
     </div>
   );
 }

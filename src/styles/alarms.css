@@ -422,7 +422,9 @@ body:has(.alarm-window) {
   white-space: nowrap;
 }
 .snoozed-pill-open {
-  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
   background: var(--raised);
   color: var(--text);
   cursor: pointer;
