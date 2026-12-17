@@ -19,7 +19,6 @@ export function SpokenUpdates({ agent, hub }: { agent: Agent; hub: HubRef | unde
   const key = agentKey(agent);
   const offered = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
   const spoken = useSettings((s) => s.spokenUpdates[key] ?? null);
-  const voiceOn = useSettings((s) => s.voice);
   if (!offered) return null;
   return (
     <section id="spoken" className="agent-section" aria-labelledby="spoken-head">
@@ -29,7 +28,7 @@ export function SpokenUpdates({ agent, hub }: { agent: Agent; hub: HubRef | unde
         label={`Say ${agent.name}’s updates out loud`}
         sub={
           spoken
-            ? `On. Said in ${spoken.voice ? "the voice chosen below" : `${agent.name}’s voice`} through your speakers or headset.${voiceOn ? "" : " Turn on Talk to agents by name in Settings → Voice to hear them."}`
+            ? `On. Said in ${spoken.voice ? "the voice chosen below" : `${agent.name}’s voice`} through your speakers or headset.`
             : `Off. ${agent.name}’s updates are shown, never said.`
         }
         on={!!spoken}

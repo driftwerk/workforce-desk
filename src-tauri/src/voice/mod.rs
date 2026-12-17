@@ -12,6 +12,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 mod face;
 pub mod only;
@@ -28,7 +29,7 @@ use desk_voice::face::Face;
 use desk_voice::hub::{CloudSpeech, Grant, Hub, Sessions, SpeechError};
 use desk_voice::learner::{KeySource, OpenAiEars};
 use desk_voice::lookup::{self, Endpoints, Lookup};
-use desk_voice::models::{ASR_MULTI, Progress, TTS, default_dir};
+use desk_voice::models::{ASR_MULTI, Model, Progress, TTS, default_dir};
 use desk_voice::realtime::gemini_live::GeminiLive;
 use desk_voice::realtime::gpt_live::GptLive;
 use desk_voice::speech::{Listener, Speaker};
@@ -91,11 +92,12 @@ pub struct Voice {
     state: Arc<Mutex<VoiceState>>,
     hub: Arc<LocalHub>,
     kokoro: Arc<Mutex<Option<Arc<Speaker>>>>,
-    /// The speaker-only output samples play through while voice is off.
-    trial: Mutex<Option<SharedAudioOut>>,
-    /// The speaker-only output alarms ring through while voice is off,
-    /// stopped apart from a sample's.
-    alarm: Mutex<Option<SharedAudioOut>>,
+    /// The speakers samples and spoken updates play through while no engine
+    /// runs.
+    trial: Speakers,
+    /// The speakers alarms ring through while no engine runs, stopped apart
+    /// from a sample's.
+    alarm: Speakers,
     /// The words an alarm said last, as spoken, so a ring repeated says
     /// them again without making them again.
     alarm_said: Mutex<Option<(VoiceSpec, String, Audio)>>,
@@ -142,8 +144,8 @@ impl Voice {
                 hub: Mutex::new(None),
             }),
             kokoro: Arc::new(Mutex::new(None)),
-            trial: Mutex::new(None),
-            alarm: Mutex::new(None),
+            trial: Speakers::default(),
+            alarm: Speakers::default(),
             alarm_said: Mutex::new(None),
             alarm_rings: Mutex::new(AlarmRings::default()),
             off: AtomicBool::new(true),
@@ -220,23 +222,22 @@ impl Voice {
     }
 
     /// Plays `audio`, even with voice off: through the running engine, else
-    /// through `out`, a speaker-only output made when first needed.
-    fn play(&self, out: &Mutex<Option<SharedAudioOut>>, audio: Audio) -> CommandResult<()> {
+    /// through `speakers` alone. How long until the speakers have played it:
+    /// none through the engine, which says when it's speaking.
+    fn play(&self, speakers: &Speakers, audio: Audio) -> CommandResult<Duration> {
         if let Some(running) = lock(&self.engine).as_ref() {
             running.engine().play(audio);
-            return Ok(());
+            return Ok(Duration::ZERO);
         }
-        let out = {
-            let mut held = lock(out);
-            match held.as_ref() {
-                Some(out) => out.clone(),
-                None => held
-                    .insert(desk_voice::audio::output().map_err(|e| format!("{e:#}"))?)
-                    .clone(),
-            }
-        };
-        out.play(&audio.samples, audio.rate, Box::new(|| {}));
-        Ok(())
+        let left = speakers.play(&audio).map_err(|e| format!("{e:#}"))?;
+        // An engine stored while they opened has the audio now: what they
+        // play would go past its echo canceller.
+        if lock(&self.engine).is_some() {
+            let out = speakers.take();
+            tauri::async_runtime::spawn_blocking(move || drop(out));
+            return Ok(Duration::ZERO);
+        }
+        Ok(left)
     }
 
     fn shared(&self) -> Shared {
@@ -246,6 +247,76 @@ impl Voice {
             face: self.face.clone(),
         }
     }
+}
+
+/// A speaker-only output, opened when first needed and closed a while after
+/// what was queued on it has played, so voice off keeps no audio device open.
+#[derive(Clone, Default)]
+struct Speakers(Arc<Mutex<Option<Open>>>);
+
+struct Open {
+    out: SharedAudioOut,
+    /// When what's queued on it has played.
+    until: Instant,
+}
+
+/// How long the speakers stay open once what was queued on them has played.
+const SPEAKERS_LINGER: Duration = Duration::from_secs(5);
+
+impl Speakers {
+    /// Queues `audio` after what's playing: how long until it has played.
+    fn play(&self, audio: &Audio) -> eyre::Result<Duration> {
+        let now = Instant::now();
+        let until = {
+            let mut open = lock(&self.0);
+            let (out, before) = match open.take() {
+                Some(Open { out, until }) => (out, Some(until)),
+                None => (desk_voice::audio::output()?, None),
+            };
+            out.play(&audio.samples, audio.rate, Box::new(|| {}));
+            let until = played_by(before, now, Duration::from_millis(tones::millis(audio)));
+            *open = Some(Open { out, until });
+            until
+        };
+        self.close_after(until);
+        Ok(until - now)
+    }
+
+    /// Stops what's playing: they're quiet now, and close a while after.
+    fn stop(&self) {
+        let quiet = lock(&self.0).as_mut().map(|open| {
+            open.out.stop();
+            open.until = Instant::now();
+            open.until
+        });
+        if let Some(until) = quiet {
+            self.close_after(until);
+        }
+    }
+
+    /// Closes the speakers a while after `until`, unless more was queued or
+    /// stopped since.
+    fn close_after(&self, until: Instant) {
+        let speakers = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep_until((until + SPEAKERS_LINGER).into()).await;
+            let quiet = lock(&speakers.0).take_if(|open| open.until == until);
+            if let Some(quiet) = quiet {
+                let _ = tauri::async_runtime::spawn_blocking(move || drop(quiet)).await;
+            }
+        });
+    }
+
+    /// Closes the speakers, for an engine that takes the audio over.
+    fn take(&self) -> Option<SharedAudioOut> {
+        lock(&self.0).take().map(|open| open.out)
+    }
+}
+
+/// When audio `length` long, queued at `now` behind what plays until
+/// `before`, has played.
+fn played_by(before: Option<Instant>, now: Instant, length: Duration) -> Instant {
+    before.map_or(now, |b| b.max(now)) + length
 }
 
 /// What has the microphone, from who claims it: a conversation's claim beats
@@ -274,6 +345,18 @@ struct Events {
     app: AppHandle,
     state: Arc<Mutex<VoiceState>>,
     face: Arc<Face>,
+}
+
+impl Events {
+    /// Puts back `before` once `model` is fetched, unless what voice is doing
+    /// was said since by something else (an engine that started meanwhile).
+    fn fetched(&self, model: &Model, before: &VoiceState) {
+        let mut now = lock(&self.state);
+        if matches!(&*now, VoiceState::Downloading { model: m, .. } if m == model.id) {
+            *now = before.clone();
+            let _ = self.app.emit("voice-state", before);
+        }
+    }
 }
 
 impl VoiceEvents for Events {
@@ -492,8 +575,8 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 "voice: engine stopping"
             );
         }
-        let trial = lock(&voice.trial).take();
-        let alarm = lock(&voice.alarm).take();
+        let trial = voice.trial.take();
+        let alarm = voice.alarm.take();
         tauri::async_runtime::spawn_blocking(move || drop((replaced, trial, alarm)))
             .await
             .map_err(|e| e.to_string())?;
@@ -541,6 +624,10 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 }
                 *lock(&voice.judging) = plan.as_ref().map(only::Plan::key);
                 *lock(&voice.engine) = Some(running);
+                // What the speakers alone began while it started goes, so
+                // nothing plays past the echo canceller into the microphone.
+                let outs = (voice.trial.take(), voice.alarm.take());
+                tauri::async_runtime::spawn_blocking(move || drop(outs));
             }
             Ok(None) => events.state(&VoiceState::Off),
             Err(e) => {
@@ -734,9 +821,7 @@ pub async fn voice_face_model(
 #[tauri::command]
 pub fn voice_stop_speaking(voice: State<'_, Voice>) {
     voice.with_engine(|e| e.stop_speaking());
-    if let Some(out) = lock(&voice.trial).as_ref() {
-        out.stop();
-    }
+    voice.trial.stop();
 }
 
 /// `text` in `voice`, made here (Kokoro) or by the hub (cloud voices).
@@ -749,10 +834,13 @@ fn sample(
 ) -> Result<Audio, String> {
     match spec.provider {
         Provider::Kokoro => {
-            let before = lock(&events.state).clone();
-            let fetched = models.ensure(&[&TTS], &AtomicBool::new(false), &mut downloading(events));
-            events.state(&before);
-            fetched.map_err(|e| format!("couldn't fetch Kokoro: {e:#}"))?;
+            if !models.installed(&TTS) {
+                let before = lock(&events.state).clone();
+                let fetched =
+                    models.ensure(&[&TTS], &AtomicBool::new(false), &mut downloading(events));
+                events.fetched(&TTS, &before);
+                fetched.map_err(|e| format!("couldn't fetch Kokoro: {e:#}"))?;
+            }
             kokoro(&shared.kokoro, models)
                 .map_err(|e| format!("{e:#}"))?
                 .synthesize(text, spec.voice.as_deref(), spec.speed)
@@ -768,14 +856,16 @@ fn sample(
 }
 
 /// Plays `text` in `voice`, even with voice off; `voice_stop_speaking`
-/// stops it. The error is worded for the person (a missing key, say).
+/// stops it. How many milliseconds until the speakers alone have played it,
+/// none when the engine plays it. The error is worded for the person (a
+/// missing key, say).
 #[tauri::command]
 pub async fn voice_try(
     app: AppHandle,
     desk: State<'_, Voice>,
     voice: VoiceSpec,
     text: String,
-) -> CommandResult<()> {
+) -> CommandResult<u64> {
     let (models, shared) = (desk.models.clone(), desk.shared());
     let events = desk.events(app);
     let audio = tauri::async_runtime::spawn_blocking(move || {
@@ -784,6 +874,7 @@ pub async fn voice_try(
     .await
     .map_err(|e| e.to_string())??;
     desk.play(&desk.trial, audio)
+        .map(|left| u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The alarm rings a page numbers, rising: which plays, and up to which
@@ -884,10 +975,8 @@ async fn alarm_speech(
 /// speech with it.
 #[tauri::command]
 pub fn voice_alarm_stop(desk: State<'_, Voice>, ring: u64) {
-    if lock(&desk.alarm_rings).stop(ring)
-        && let Some(out) = lock(&desk.alarm).as_ref()
-    {
-        out.stop();
+    if lock(&desk.alarm_rings).stop(ring) {
+        desk.alarm.stop();
     }
 }
 
@@ -1137,6 +1226,19 @@ mod tests {
         );
         assert!(!rings.start(2));
         assert!(rings.start(4), "a stop for none after it");
+    }
+
+    #[test]
+    fn the_speakers_play_what_is_queued_one_after_another() {
+        let now = Instant::now();
+        let second = Duration::from_secs(1);
+        assert_eq!(played_by(None, now, second), now + second);
+        assert_eq!(played_by(Some(now + second), now, second), now + 2 * second);
+        assert_eq!(
+            played_by(Some(now), now + second, second),
+            now + 2 * second,
+            "what played before has finished"
+        );
     }
 
     #[test]

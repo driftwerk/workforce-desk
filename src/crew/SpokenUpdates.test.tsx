@@ -121,18 +121,19 @@ describe("Spoken updates in an agent's Settings", () => {
     useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     const play = () => act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
-    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Turn on Talk to agents by name in Settings → Voice to hear it."));
+    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Voice didn’t say it. Try again, or check Settings → Voice."));
     await play();
-    expect(screen.getByText("Turn on Talk to agents by name in Settings → Voice to hear it.")).toBeTruthy();
+    expect(screen.getByText("Voice didn’t say it. Try again, or check Settings → Voice.")).toBeTruthy();
     vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Allan couldn’t write it to be heard.", { cause: new HubError(401, "unauthorized") }));
     await play();
     expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
   });
 
-  it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {
+  it("needs no Talk to agents by name to hear them, and is left out where the hub can't write them to be heard", () => {
     useSettings.setState({ voice: false, spokenUpdates: { "dw/allan": SPOKEN } });
     const { unmount } = render(<SpokenUpdates agent={allan} hub={hub} />);
-    expect(screen.getByText(/Turn on Talk to agents by name in Settings → Voice to hear them\./)).toBeTruthy();
+    expect(screen.getByText("On. Said in Allan’s voice through your speakers or headset.")).toBeTruthy();
+    expect(screen.queryByText(/Talk to agents/)).toBeNull();
     unmount();
     useChat.setState({ hubFeatures: {} });
     render(<SpokenUpdates agent={allan} hub={hub} />);
