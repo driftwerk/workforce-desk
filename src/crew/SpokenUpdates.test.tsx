@@ -62,14 +62,23 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(screen.getAllByRole("checkbox").filter((c) => !c.closest(".upd-field"))).toEqual([]);
   });
 
-  it("says updates in their own voice, named, or the one chosen for them", () => {
+  it("says updates in their own voice, named, or the one chosen for them, picked from Desk's menu", () => {
     const heart = { provider: "kokoro", voice: "af_heart" };
     useSettings.setState({ agentVoices: { "dw/allan": { provider: "kokoro", voice: "am_adam" } }, spokenUpdates: { "dw/allan": { ...SPOKEN, voice: heart } } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
-    const voice = screen.getByRole("combobox", { name: /Voice/ }) as HTMLSelectElement;
-    expect(voice.value).toBe("other");
-    expect(within(voice).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringMatching(/^Their own voice \(.+\)$/), expect.any(String), "Another voice…"]);
-    fireEvent.change(voice, { target: { value: "own" } });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Voice: af_heart" }));
+    expect(screen.getAllByRole("menuitemradio").map((o) => [o.textContent, o.getAttribute("aria-checked")])).toEqual([
+      [expect.stringMatching(/^Their own voice \(am_adam\)/), "false"],
+      [expect.stringMatching(/^af_heart/), "true"],
+    ]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Their own voice/ }));
+    expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice: Their own voice (am_adam)" }));
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Another voice…/ }));
+    expect(screen.getByRole("heading", { name: "How Allan’s updates sound" })).toBeTruthy();
     expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
   });
 

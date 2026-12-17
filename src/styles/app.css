@@ -3412,6 +3412,19 @@ button.thread-bar:hover {
 
 /* ── Menus ──────────────────────────────────────────────────────────────── */
 
+.menu-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 260px;
+  flex: none;
+}
+.menu-picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .menu {
   position: fixed;
   z-index: 50;
