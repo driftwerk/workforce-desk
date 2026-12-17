@@ -267,6 +267,13 @@ const withFiles = (have: Attachment[] | undefined, files: Attachment[]): Attachm
 const closeStreaming = (msgs: ChatMessage[]): ChatMessage[] =>
   msgs.map((m) => (m.status === "streaming" ? { ...m, status: "complete" } : m));
 
+/** `msgs` once their turn is over at `now`: none still being said, and no
+ *  call of theirs still running, its end frame lost to a stop or a fault. */
+const turnOver = (msgs: ChatMessage[], now: number): ChatMessage[] =>
+  closeStreaming(msgs).map((m) =>
+    m.tools.some((t) => !t.done) ? { ...m, tools: m.tools.map((t) => (t.done ? t : { ...t, done: true, endedAt: now })) } : m,
+  );
+
 const updateLast = (msgs: ChatMessage[], f: (m: ChatMessage) => ChatMessage): ChatMessage[] => {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i]!;
@@ -639,7 +646,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
       };
     }
     case "turn_end":
-      return { ...s, typing: false, streaming: false, working: null, messages: closeStreaming(s.messages) };
+      return { ...s, typing: false, streaming: false, working: null, messages: turnOver(s.messages, now) };
     case "turn_alive":
       return { ...s, beats: true, working: stillWorking(s.working, msg, now) };
     case "image": {
@@ -726,7 +733,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
         typing: false,
         streaming: false,
         working: null,
-        messages: [...closeStreaming(s.messages), message("system", text, "error")],
+        messages: [...turnOver(s.messages, now), message("system", text, "error")],
       };
     }
     default:
@@ -1142,7 +1149,7 @@ export class Conversation {
       working: null,
       unprompted: false,
       heardAt: undefined,
-      messages: closeStreaming(this.state.messages),
+      messages: turnOver(this.state.messages, Date.now()),
     });
   }
 

@@ -53,8 +53,9 @@ const SLACK_MS = 5000;
 
 /** A row that left cards of one kind: when it made them, by its last call
  *  that left one (live, when that call ended, this computer's clock; kept,
- *  its own time, its turn's end), and whether it may still make them (a
- *  call of its is still running, the hub yet to show what it made). */
+ *  its own time, its turn's end), whether a call of its still runs (the
+ *  hub yet to make what it shows), whether it was heard live, and how far
+ *  back its turn may have begun. */
 interface Maker {
   id: string;
   made: number;
@@ -63,20 +64,20 @@ interface Maker {
   begun: number;
 }
 
-const makerOf = (shown: readonly ChatMessage[], m: ChatMessage, i: number, leaves: (t: Called) => boolean): Maker[] => {
+const makerOf = (shown: readonly ChatMessage[], m: ChatMessage, i: number, leaves: (t: Called) => boolean): Maker | undefined => {
   const calls = m.tools.filter(leaves);
   const live = calls.length > 0;
-  if (m.role !== "assistant" || (!live && !(m.steps ?? []).some(leaves))) return [];
+  if (m.role !== "assistant" || (!live && !(m.steps ?? []).some(leaves))) return undefined;
   const times = calls.flatMap((t) => (t.endedAt ?? t.startedAt) ?? []);
   const made = times.length ? Math.max(...times) : Date.parse(m.at);
-  return Number.isNaN(made) ? [] : [{ id: m.id, made, running: calls.some((t) => !t.done), live, begun: begunBy(shown, m, i, made) }];
+  return Number.isNaN(made) ? undefined : { id: m.id, made, running: calls.some((t) => !t.done), live, begun: begunBy(shown, m, i, made) };
 };
 
-/** When the turn of `m`, at `i` in `shown`, began at the latest: your
- *  message it names as the one it answers; else the earlier of your last
- *  message before it and `TURN_MOST_MS` before it made its cards (`made`):
- *  a boss answers no message of yours by name, and you may write while its
- *  turn runs. */
+/** How far back the turn of `m`, at `i` in `shown`, may have begun: at
+ *  your message it names as the one it answers; else at the earlier of
+ *  your last message before it and `TURN_MOST_MS` before it made its cards
+ *  (`made`), since a boss answers no message of yours by name, and you may
+ *  write while its turn runs. */
 const begunBy = (shown: readonly ChatMessage[], m: ChatMessage, i: number, made: number): number => {
   const named = m.replyTo ? shown.find((x) => x.role === "user" && x.clientId === m.replyTo) : undefined;
   if (named) return Date.parse(named.at);
@@ -94,21 +95,22 @@ export interface CardSpan {
 /** The span of each row of `shown` that left cards by calls `leaves` takes:
  *  from when its turn began, or where the span of the row that made its
  *  own before it ends, whichever is later, to when it made its own. It has
- *  no end while a call of its runs, nor where it is the newest still being
- *  said: what it makes is still to come. The spans never overlap, so each
+ *  no end while a call of its runs, and the newest heard live runs on for
+ *  as long as a turn may, the hub's clock being no match for this
+ *  computer's. Once their calls are over the spans never overlap, so each
  *  card shows once, on the row that made it, however the rows are ordered
  *  and wherever your messages fall among them. */
 const spansOf =
   (leaves: (t: Called) => boolean) =>
   (shown: readonly ChatMessage[]): ReadonlyMap<string, CardSpan> => {
-    const makers = shown.flatMap((m, i) => makerOf(shown, m, i, leaves)).sort((a, b) => a.made - b.made);
+    const makers = shown.flatMap((m, i) => makerOf(shown, m, i, leaves) ?? []).sort((a, b) => a.made - b.made);
     const iso = (t: number) => new Date(t).toISOString();
-    const ends = (r: Maker, newest: boolean) => !r.running && !(r.live && newest);
     return new Map(
       makers.map((r, i) => {
         const before = makers[i - 1];
         const since = Math.max(r.begun - SLACK_MS, before ? before.made + SLACK_MS : -Infinity);
-        return [r.id, { since: iso(since), ...(ends(r, i === makers.length - 1) ? { until: iso(r.made + SLACK_MS) } : {}) }];
+        const after = r.live && i === makers.length - 1 ? TURN_MOST_MS : SLACK_MS;
+        return [r.id, { since: iso(since), ...(r.running ? {} : { until: iso(r.made + after) }) }];
       }),
     );
   };

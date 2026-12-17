@@ -131,6 +131,13 @@ describe("conversation", () => {
     ]);
   });
 
+  it("ends a call whose end never came once its turn is over, stopped or failed", () => {
+    for (const over of [{ type: "turn_end" }, { type: "error", error: "Stopped." }] as const) {
+      const s = run([{ type: "tool_start", content: "theme.propose: Moss" }, over]);
+      expect(s.messages[0]!.tools).toEqual([{ name: "theme.propose: Moss", done: true, startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+    }
+  });
+
   it("says what the agent is doing until the answer is in", () => {
     const steps = [
       { type: "typing" },

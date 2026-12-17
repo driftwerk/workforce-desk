@@ -118,16 +118,26 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     expect(cardsOn([asked, setUp, closing(60, "")], 28)).toEqual(["R"]);
   });
 
-  it("leaves a live row's setups open while its call waits on you, and while it is the newest", () => {
+  it("leaves a live row's setups open while its call waits on you, then a turn's length while it is the newest", () => {
     vi.useFakeTimers();
     let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Let's connect it." }]);
     s = heard(s, 10, [{ type: "tool_start", content: "connections.setup: GitHub" }]);
     const note = ranIt(s, "connections.setup")!;
     expect(setupSpans(toShow(s.messages)).get(note)?.until).toBeUndefined();
     s = heard(s, 45, [{ type: "tool_end" }]);
-    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBeUndefined();
+    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBe(iso(45 + 15 * 60));
     s = heard(s, 60, [{ type: "stream_start" }, { type: "stream_delta", content: "And Linear." }, { type: "tool_start", content: "connections.setup: Linear" }, { type: "tool_end" }]);
     expect(setupSpans(toShow(s.messages)).get(note)?.until).toBe(iso(50));
+  });
+
+  it("closes the span of a call its turn never finished, stopped or failed, so a later proposal shows once", () => {
+    vi.useFakeTimers();
+    let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Making one." }]);
+    s = heard(s, 10, [{ type: "tool_start", content: "theme.propose: Moss" }]);
+    s = heard(s, 12, [{ type: "error", error: "The model stopped." }]);
+    s = heard(s, 300, [{ type: "turn_alive" }, ...proposing]);
+    const shown = toShow(s.messages);
+    expect(cardsOn(shown, 300)).toEqual([shown.findLast((m) => m.tools.length > 0)!.id]);
   });
 });
 

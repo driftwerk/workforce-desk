@@ -73,8 +73,8 @@ const sameAuthor = (k: ChatMessage, m: ChatMessage): boolean =>
  *  the turn's own word on the message it was asked with. An answer with no
  *  id of the hub's is the kept answer nearest it in time (not from well
  *  before it, nor far after) that says the same (or, saying nothing, ran
- *  the tools it ran, and not from before it), by the same one and to the same question where both
- *  say, and is no other live message's. */
+ *  the tools it ran, and not from before it), by the same one and to the
+ *  same question where both say, and is no other live message's. */
 export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[]): Set<string> => {
   const ids = new Set(kept.map((m) => m.id));
   const clientIds = new Set(kept.flatMap((m) => (m.clientId ? [m.clientId] : [])));

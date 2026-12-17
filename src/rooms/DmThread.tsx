@@ -287,9 +287,8 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
     notesHidden(workingNotesOf(updates), conversation, turnsTold(replies), (m) => !kept.has(m.id)),
     notesOpened,
   );
-  const thread = first ? [first, ...replies] : replies;
-  const setupsAt = setupSpans(thread);
-  const proposalsAt = proposalSpans(thread);
+  const setupsAt = setupSpans(replies);
+  const proposalsAt = proposalSpans(replies);
   useLayoutEffect(() => {
     stay.keep();
   });
@@ -322,7 +321,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
             <div ref={stay.list} className="dm-list">
               {first && (
                 <div className="room-msg thread-first">
-                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} setupSpan={setupsAt.get(first.id)} proposalSpan={proposalsAt.get(first.id)} />
+                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} />
                 </div>
               )}
               <div className="thread-count-rule small">
