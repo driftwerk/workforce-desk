@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
+import { HubError } from "../hub/client";
 import type { Agent } from "../chat/types";
 import { useSettings } from "../settings/store";
 import { SpeaksBadge } from "../voice/DmVoice";
@@ -67,14 +68,38 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
   });
 
-  it("plays a test update and shows it beside what the agent says", async () => {
-    vi.mocked(testUpdate).mockResolvedValue({ update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged." });
+  it("plays a test update, shows it beside what the agent says, and plays one at a time", async () => {
+    const heard = { update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged." };
+    let finish: () => void = () => undefined;
+    vi.mocked(testUpdate).mockImplementation((_hub, _agent, onWritten) => {
+      onWritten(heard);
+      return new Promise((resolve) => (finish = () => resolve(heard)));
+    });
     useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
-    expect(testUpdate).toHaveBeenCalledWith(hub, allan);
+    const playing = screen.getByRole("button", { name: "Playing…" }) as HTMLButtonElement;
+    expect(playing.disabled).toBe(true);
+    fireEvent.click(playing);
+    expect(testUpdate).toHaveBeenCalledTimes(1);
+    expect(testUpdate).toHaveBeenCalledWith(hub, allan, expect.any(Function));
     expect(screen.getByText("PR #504 merged → main")).toBeTruthy();
     expect(screen.getByText("“Allan here. Pull request five oh four is merged.”")).toBeTruthy();
+    await act(async () => finish());
+    expect((screen.getByRole("button", { name: /Play a test update/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("PR #504 merged → main")).toBeTruthy();
+  });
+
+  it("says in plain words why a test update couldn't be played, and why it couldn't be written", async () => {
+    useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
+    render(<SpokenUpdates agent={allan} hub={hub} />);
+    const play = () => act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
+    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Turn on Talk to agents by name in Settings → Voice to hear it."));
+    await play();
+    expect(screen.getByText("Turn on Talk to agents by name in Settings → Voice to hear it.")).toBeTruthy();
+    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Allan couldn’t write it to be heard.", { cause: new HubError(401, "unauthorized") }));
+    await play();
+    expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
   });
 
   it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {

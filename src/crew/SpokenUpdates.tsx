@@ -7,7 +7,7 @@ import { useSettings } from "../settings/store";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEVELS, levelOf, saidAt, SPEECH_FEATURE, SPOKEN, TOLD, type Spoken } from "../voice/updates";
-import { setSpoken, testUpdate } from "../voice/useVoice";
+import { setSpoken, testUpdate, type Heard } from "../voice/useVoice";
 import { useVoices, VoiceDialog } from "./VoiceDialog";
 
 /** Whether `agent` tells you its updates out loud, which kinds, in which
@@ -136,18 +136,22 @@ function useVoiceName(spec: VoiceSpec): string {
   return voices.find((v) => v.id === spec.voice)?.name ?? spec.voice ?? spec.provider;
 }
 
-type Tried = { state: "idle" } | { state: "trying" } | { state: "done"; update: string; said: string } | { state: "failed"; problem: string };
+type Tried = { state: "idle" } | { state: "writing" } | ({ state: "playing" | "done" } & Heard) | { state: "failed"; problem: string };
+
+/** What went wrong, in plain words, then why. */
+const told = (e: unknown): string => [e, ...(e instanceof Error && e.cause !== undefined ? [e.cause] : [])].map(plainError).join(" ");
 
 /** Plays one of `agent`'s updates as it would be said, and shows it
  *  beside what it says. */
 function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
   const [tried, setTried] = useState<Tried>({ state: "idle" });
+  const busy = tried.state === "writing" || tried.state === "playing";
   const play = () => {
-    if (!hub) return;
-    setTried({ state: "trying" });
-    testUpdate(hub, agent).then(
+    if (!hub || busy) return;
+    setTried({ state: "writing" });
+    testUpdate(hub, agent, (heard) => setTried({ state: "playing", ...heard })).then(
       (heard) => setTried({ state: "done", ...heard }),
-      (e: unknown) => setTried({ state: "failed", problem: plainError(e) }),
+      (e: unknown) => setTried({ state: "failed", problem: told(e) }),
     );
   };
   return (
@@ -158,11 +162,11 @@ function TestUpdate({ agent, hub }: { agent: Agent; hub: HubRef | undefined }) {
           <br />
           <span className="small faint">Written for listening, by the same rules as their voice replies: no code, paths, links or punctuation read out.</span>
         </span>
-        <button type="button" className="btn btn-signal" disabled={!hub || tried.state === "trying"} onClick={play}>
-          {tried.state === "trying" ? "Writing it…" : "▶︎ Play a test update"}
+        <button type="button" className="btn btn-signal" disabled={!hub || busy} aria-busy={busy} onClick={play}>
+          {tried.state === "writing" ? "Writing it…" : tried.state === "playing" ? "Playing…" : "▶︎ Play a test update"}
         </button>
       </div>
-      {tried.state === "done" && (
+      {(tried.state === "playing" || tried.state === "done") && (
         <div className="spoken-test-pair">
           <div className="spoken-test-raw">
             <span className="spoken-test-label">The update</span>
