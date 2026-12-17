@@ -301,3 +301,104 @@ body:has(.alarm-window) {
 .alarm-timeline li[data-last="true"] {
   border-left-color: var(--blocked);
 }
+
+/* An agent's reminders, and the form that makes and edits one. */
+.reminder-list {
+  margin-top: 16px;
+}
+.reminder-list .field-row {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reminder-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.reminder-rows li + li {
+  border-top: 1px solid var(--border);
+}
+.reminder-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.reminder-row:hover {
+  background: var(--surface);
+}
+.reminder-row[data-done] {
+  opacity: 0.6;
+}
+.reminder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.reminder-form input[type="text"],
+.reminder-form textarea,
+.reminder-form select {
+  min-height: 38px;
+}
+.reminder-when {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  .reminder-when {
+    grid-template-columns: 1fr;
+  }
+}
+.reminder-attention {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--sunken);
+}
+.reminder-ov {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) 110px 110px;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+}
+.reminder-ov + .reminder-ov {
+  border-top: 1px solid var(--border);
+}
+.reminder-ov select {
+  min-height: 34px;
+}
+.reminder-ov .link {
+  justify-self: end;
+}
+.reminder-ov-val {
+  color: var(--muted);
+}
+.reminder-chip-own {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+}
+.reminder-chip-agent {
+  color: var(--faint);
+}
+.reminder-delete {
+  color: var(--blocked);
+}
+.reminder-problem {
+  color: var(--blocked);
+}
