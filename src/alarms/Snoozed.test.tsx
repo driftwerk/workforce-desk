@@ -142,7 +142,34 @@ describe("the snoozed pill", () => {
     expect(pill()?.textContent).toBe("Snoozed");
   });
 
-  it("leaves focus be when it went elsewhere before a row went", () => {
+  it("keeps focus on the row after the gone one, even with one snoozed above it since", () => {
+    act(() => {
+      snoozed(alarm("a", "Stand up", { snoozeMinutes: 10 }));
+      snoozed(alarm("b", "Stretch", { snoozeMinutes: 15 }));
+      snoozed(alarm("d", "Drink water", { snoozeMinutes: 20 }));
+    });
+    render(<SnoozedPill />);
+    const pop = open();
+    act(() => pop.getByRole("button", { name: "Dismiss “Stretch”" }).focus());
+    act(() => snoozed(alarm("c", "Call back", { snoozeMinutes: 5 })));
+    act(() => dismiss("b"));
+    expect(document.activeElement).toBe(pop.getByRole("button", { name: "Dismiss “Drink water”" }));
+  });
+
+  it("keeps focus in the rows while the window is away as one goes", async () => {
+    act(() => {
+      snoozed(alarm("a", "Stand up"));
+      snoozed(alarm("b", "Stretch", { snoozeMinutes: 10 }));
+    });
+    render(<SnoozedPill />);
+    const pop = open();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await act(async () => pop.getByRole("button", { name: "Ring “Stand up” now" }).blur());
+    act(() => vi.advanceTimersByTime(5 * MIN));
+    expect(document.activeElement).toBe(pop.getByRole("button", { name: "Ring “Stretch” now" }));
+  });
+
+  it("leaves focus be when it is elsewhere as a row goes", () => {
     act(() => {
       snoozed(alarm("a", "Stand up"));
       snoozed(alarm("b", "Stretch"));
@@ -197,6 +224,7 @@ describe("an agent's snoozed reminders", () => {
     render(<AgentSnoozed agentKey="dw/ada" onEmptied={emptied} />);
     const ring = screen.getByRole("button", { name: "Ring “Stand up” now" });
     act(() => ring.focus());
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     await act(async () => ring.blur());
     act(() => vi.advanceTimersByTime(5 * MIN));
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["a"]);

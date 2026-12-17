@@ -35,31 +35,38 @@ interface KeptFocus {
 }
 
 /** Keeps focus in rows of `list` as they go, answered or not: on the same
- *  button of the row that took the gone one's place, or the last row, or
- *  else `onEmptied`. Focus that left the rows first is left alone. */
+ *  button of the row after the gone one, or else before it, or else
+ *  `onEmptied`. Focus that left the rows first is left alone. */
 const useKeptFocus = (list: readonly Snoozed[], onEmptied: () => void): KeptFocus => {
   const rows = useRef<HTMLUListElement>(null);
-  const last = useRef<{ on: Element; row: number; button: number } | null>(null);
+  const last = useRef<{ on: Element; id: string; button: number } | null>(null);
+  const shown = useRef(list);
   const emptied = useRef(onEmptied);
   emptied.current = onEmptied;
   const onFocus = (e: FocusEvent<HTMLUListElement>) => {
     const on: Element = e.target;
     const row = on.closest("li");
-    if (row) last.current = { on, row: [...e.currentTarget.children].indexOf(row), button: [...row.querySelectorAll("button")].findIndex((b) => b === on) };
+    const id = row && shown.current[[...e.currentTarget.children].indexOf(row)]?.alarm.id;
+    if (row && id) last.current = { on, id, button: [...row.querySelectorAll("button")].findIndex((b) => b === on) };
   };
   const onBlur = (e: FocusEvent<HTMLUListElement>) => {
     const on: Element = e.target;
     queueMicrotask(() => {
-      if (on.isConnected && last.current?.on === on) last.current = null;
+      if (on.isConnected && document.hasFocus() && last.current?.on === on) last.current = null;
     });
   };
   useLayoutEffect(() => {
     const was = last.current;
-    const lost = !document.activeElement || document.activeElement === document.body;
+    const before = shown.current;
+    shown.current = list;
     if (!was || was.on.isConnected) return;
     last.current = null;
-    if (!lost) return;
-    const next = rows.current?.children[Math.min(was.row, list.length - 1)]?.querySelectorAll("button")[was.button];
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const at = before.findIndex((s) => s.alarm.id === was.id);
+    const place = [...before.slice(at + 1), ...before.slice(0, Math.max(at, 0)).reverse()]
+      .map((s) => list.findIndex((x) => x.alarm.id === s.alarm.id))
+      .find((i) => i >= 0);
+    const next = place === undefined ? undefined : rows.current?.children[place]?.querySelectorAll("button")[was.button];
     if (next) next.focus();
     else emptied.current();
   }, [list]);
