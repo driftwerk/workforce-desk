@@ -4,7 +4,7 @@ import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
-import { isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
 import { splitKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
@@ -264,9 +264,8 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
     },
     [stay.pane],
   );
-  const last = convo?.messages.at(-1);
   const pending = workingRowOf(convo);
-  const answering = last?.role === "assistant" && last.status === "streaming" && !!last.content;
+  const answering = answeringOf(convo);
   // The message that started the thread is shown once, above: here only
   // while it didn't get there, to send again.
   const liveShown = toShow(pending ? (convo?.messages ?? []).slice(0, -1) : (convo?.messages ?? [])).filter(

@@ -164,6 +164,12 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     expect(workingRowOf(s)?.id).toBe(ranIt(s, "theme.propose"));
     expect(workingRowOf(disconnected(s))).toBeUndefined();
     expect(workingRowOf(ownOver(s, Date.now()))).toBeUndefined();
+    // Nor once the next turn, or the same one back, beats again.
+    for (const lost of [ownOver(s, Date.now()), { ...disconnected(s), connected: true }])
+      expect(workingRowOf(heard(lost, 60, [{ type: "turn_alive" }, { type: "typing" }]))).toBeUndefined();
+    // Elsewhere, as it always was.
+    const classic = heard({ ...boss(), endsOwn: false }, 1, [{ type: "tool_start", content: "theme.propose: Moss" }]);
+    expect(workingRowOf(disconnected(classic))?.id).toBe(ranIt(classic, "theme.propose"));
   });
 
   it("streams a boss's next turn's words into a note of their own, never into the one a lost turn left", () => {

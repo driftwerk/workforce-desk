@@ -336,7 +336,7 @@ const callsOn = (s: ConversationState): number => {
 
 /** Whether `m` is a boss's live working note of the turn it runs now: begun
  *  since its last turn ended, or was lost. */
-const ownNow = (s: ConversationState, m: ChatMessage): boolean =>
+export const ownNow = (s: ConversationState, m: ChatMessage): boolean =>
   m.role === "assistant" &&
   !!m.note &&
   m.id.startsWith(LOCAL_ID) &&

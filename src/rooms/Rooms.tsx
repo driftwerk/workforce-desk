@@ -14,7 +14,7 @@ import { AgentAccess } from "../computer/AgentAccess";
 import { withHistory } from "../chat/legacy";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { useCommandMenu, useHubCommands } from "../chat/commands";
-import { isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
 import { useDesk, localSessions } from "../hub/store";
 import { DM_TYPING_EVERY_MS, typingPinger } from "../line/typing";
 import { RoomView } from "./RoomView";
@@ -353,9 +353,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const Root = inPane ? "div" : "main";
   // Working, or a streamed turn not yet said to have ended (for a grace).
   const busy = isRunning(convo);
-  const last = convo.messages.at(-1);
   const pending = workingRowOf(convo);
-  const answering = last?.role === "assistant" && last.status === "streaming" && !!last.content;
+  const answering = answeringOf(convo);
   const liveShown = toShow(pending ? convo.messages.slice(0, -1) : convo.messages);
   // A hub with client ids says which kept row each live message became;
   // an older hub's are matched by words and times.
