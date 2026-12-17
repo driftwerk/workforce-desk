@@ -2,10 +2,13 @@
 //! use, checked against a pinned size and SHA-256, and unpacked to only the
 //! files Desk reads.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 
 use eyre::{Context, Result, bail, eyre};
 use sha2::{Digest, Sha256};
@@ -209,7 +212,8 @@ impl Models {
     }
 
     /// Downloads whichever of `wanted` is missing, then removes anything in
-    /// the folder that no model uses.
+    /// the folder that no model uses. A model another caller is installing is
+    /// waited for, not fetched again beside it.
     pub fn ensure(
         &self,
         wanted: &[&'static Model],
@@ -222,13 +226,17 @@ impl Models {
         let total = missing.iter().flat_map(|m| m.sources).map(|s| s.size).sum();
         let mut done = 0;
         for model in missing {
-            self.install(model, cancel, &mut |n| {
-                progress(Progress {
-                    model: model.id,
-                    done: done + n,
-                    total,
-                });
-            })?;
+            let lock = installing(model);
+            let _only = wait_for(&lock, cancel)?;
+            if !self.installed(model) {
+                self.install(model, cancel, &mut |n| {
+                    progress(Progress {
+                        model: model.id,
+                        done: done + n,
+                        total,
+                    });
+                })?;
+            }
             done += model.sources.iter().map(|s| s.size).sum::<u64>();
         }
         self.prune()
@@ -279,6 +287,31 @@ impl Models {
             }
         }
         Ok(())
+    }
+}
+
+/// Held while `model` is installed, so two installs never share its staging
+/// folder.
+fn installing(model: &'static Model) -> Arc<Mutex<()>> {
+    type Installs = Mutex<HashMap<&'static str, Arc<Mutex<()>>>>;
+    static INSTALLING: LazyLock<Installs> = LazyLock::new(Mutex::default);
+    INSTALLING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(model.id)
+        .or_default()
+        .clone()
+}
+
+/// `lock`, once nobody else holds it; an error once `cancel` is set first.
+fn wait_for<'a>(lock: &'a Mutex<()>, cancel: &AtomicBool) -> Result<MutexGuard<'a, ()>> {
+    loop {
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) if cancel.load(Ordering::Relaxed) => bail!("cancelled"),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+        }
     }
 }
 
@@ -464,6 +497,21 @@ mod tests {
         assert!(ALL.iter().any(|m| m.id == VOXLOCK.id));
         assert!(!CASCADE.iter().any(|m| m.id == VOXLOCK.id));
         assert_eq!(VOXLOCK.sources.len(), 2);
+    }
+
+    #[test]
+    fn each_model_has_one_install_at_a_time() {
+        assert!(Arc::ptr_eq(&installing(&TTS), &installing(&TTS)));
+        assert!(!Arc::ptr_eq(&installing(&TTS), &installing(&ASR)));
+    }
+
+    #[test]
+    fn waiting_for_another_install_stops_once_cancelled() {
+        let lock = Mutex::new(());
+        let held = lock.lock().unwrap();
+        assert!(wait_for(&lock, &AtomicBool::new(true)).is_err());
+        drop(held);
+        assert!(wait_for(&lock, &AtomicBool::new(true)).is_ok());
     }
 
     #[test]

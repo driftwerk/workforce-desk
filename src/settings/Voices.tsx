@@ -4,21 +4,20 @@ import { explain, type Problem } from "../ui/problem";
 import { ProblemNote } from "../ui/ProblemNote";
 import { AddVoiceById } from "./AddVoiceById";
 import { Calls } from "./Calls";
+import { tryVoice } from "../voice/api";
 import { addCustomVoice, removeCustomVoice, useSettings } from "./store";
 import {
   describeVoice,
+  isLiveProvider,
   keyName,
   providerById,
   sampleLine,
-  tryVoice,
   voicesOf,
   VOICE_PROVIDERS,
   type VoiceChoice,
   type VoiceProvider,
   withCustom,
 } from "./voiceCatalog";
-
-const LIVE = new Set(["gpt-live", "gemini-live"]);
 
 /** The first page of Voice: talking to agents (by name, push to talk,
  *  Tuple); the providers after it are how they sound. */
@@ -75,7 +74,7 @@ export function Voices() {
           provider={provider}
           keyFrom={keyOf(provider)}
           onKeySaved={() => hub?.vaultPaths().then(setHave).catch(fail)}
-          isLive={LIVE.has(provider.id)}
+          isLive={isLiveProvider(provider.id)}
           defaultVoiceLabel={describeVoice(defaultVoice, withCustom([], customVoices[defaultVoice.provider]))}
           onUse={(voice, model) => set({ defaultVoice: { provider: provider.id, model, voice } })}
           currentDefault={defaultVoice.provider === provider.id ? defaultVoice.voice : undefined}

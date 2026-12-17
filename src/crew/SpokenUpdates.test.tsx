@@ -95,6 +95,20 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(useSettings.getState().spokenUpdates["dw/allan"]?.voice).toBeNull();
   });
 
+  it("offers only voices Desk can say updates in, and names the one that says them when their own is a live voice", () => {
+    useSettings.setState({
+      agentVoices: { "dw/allan": { provider: "gpt-live", voice: "marin" } },
+      defaultVoice: { provider: "kokoro", voice: "af_heart" },
+      spokenUpdates: { "dw/allan": SPOKEN },
+    });
+    render(<SpokenUpdates agent={allan} hub={hub} />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice: Their own voice (af_heart)" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Another voice…/ }));
+    const providers = within(screen.getByRole("navigation", { name: "Voice providers" })).getAllByRole("button");
+    expect(providers.map((b) => b.querySelector("b")?.textContent)).toEqual(["Fish Audio", "ElevenLabs", "OpenAI", "Kokoro"]);
+    expect(providers.find((b) => b.getAttribute("aria-current") === "true")?.querySelector("b")?.textContent).toBe("Kokoro");
+  });
+
   it("plays a test update, shows it beside what the agent says, and plays one at a time", async () => {
     const heard = { update: "PR #504 merged → main", said: "Allan here. Pull request five oh four is merged." };
     let finish: () => void = () => undefined;
@@ -121,18 +135,28 @@ describe("Spoken updates in an agent's Settings", () => {
     useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     const play = () => act(async () => fireEvent.click(screen.getByRole("button", { name: /Play a test update/ })));
-    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Turn on Talk to agents by name in Settings → Voice to hear it."));
+    vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Voice didn’t say it. Try again, or check Settings → Voice."));
     await play();
-    expect(screen.getByText("Turn on Talk to agents by name in Settings → Voice to hear it.")).toBeTruthy();
+    expect(screen.getByText("Voice didn’t say it. Try again, or check Settings → Voice.")).toBeTruthy();
     vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Allan couldn’t write it to be heard.", { cause: new HubError(401, "unauthorized") }));
     await play();
     expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
+    for (const why of [
+      "Fish Audio doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice.",
+      "ElevenLabs won’t let Desk use this voice: it’s private to another account, or ElevenLabs no longer accepts Desk’s key.",
+      "Gemini Live voices are heard only in a conversation with Gemini Live as your voice engine. Choose it in Settings → Voice to hear one.",
+    ]) {
+      vi.mocked(testUpdate).mockRejectedValueOnce(why);
+      await play();
+      expect(screen.getByText(why)).toBeTruthy();
+    }
   });
 
-  it("says voice must be on to hear them, and is left out where the hub can't write them to be heard", () => {
+  it("needs no Talk to agents by name to hear them, and is left out where the hub can't write them to be heard", () => {
     useSettings.setState({ voice: false, spokenUpdates: { "dw/allan": SPOKEN } });
     const { unmount } = render(<SpokenUpdates agent={allan} hub={hub} />);
-    expect(screen.getByText(/Turn on Talk to agents by name in Settings → Voice to hear them\./)).toBeTruthy();
+    expect(screen.getByText("On. Said in Allan’s voice through your speakers or headset.")).toBeTruthy();
+    expect(screen.queryByText(/Talk to agents/)).toBeNull();
     unmount();
     useChat.setState({ hubFeatures: {} });
     render(<SpokenUpdates agent={allan} hub={hub} />);

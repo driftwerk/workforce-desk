@@ -14,12 +14,11 @@ import { Popover } from "../ui/Popover";
 import type { Problem } from "../ui/problem";
 import { ProblemNote } from "../ui/ProblemNote";
 import { permissionProblem, useRecheckOnFocus } from "../ui/privacy";
-import { stopSpeaking } from "./api";
 import { answerEntries, MicIcon, useAudioEntries, useHoldButton, useVoiceHere } from "./DmVoice";
 import { useDmShown } from "./dms";
 import { dismissProblem, toggleMute, toggleTalk, useMic } from "./mic";
 import { useVoiceStore } from "./store";
-import { endConversation, switchConversation } from "./useVoice";
+import { endConversation, stopSaying, switchConversation } from "./useVoice";
 import { clock, lastExchange, talkView, type TalkView } from "./view";
 import "../styles/voice.css";
 
@@ -271,7 +270,7 @@ export function TalkPill() {
       </span>
       <HeardChip announce={false} />
       {view.speaking && (
-        <button type="button" className="btn btn-sm talk-stop" onClick={() => void stopSpeaking()}>
+        <button type="button" className="btn btn-sm talk-stop" onClick={stopSaying}>
           Stop reply
         </button>
       )}

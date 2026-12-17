@@ -2,6 +2,7 @@ import type { HubMessage } from "../chat/history";
 import type { DeliveryKind } from "../chat/types";
 import type { EventKind, MentionedUpdate } from "../hub/types";
 import type { VoiceSpec } from "../platform";
+import { speaks } from "../settings/voiceCatalog";
 
 /** The kinds of update an agent may say aloud, as its Settings name them. */
 export type Told = "needs_you" | "problems" | "finished" | "progress" | "routine";
@@ -66,7 +67,7 @@ const spokenOf = (saved: unknown): Spoken | null => {
   return {
     said: kinds ? TOLD.map((t) => t.kind).filter((k) => kinds.includes(k)) : SPOKEN.said,
     brief: flag("brief"),
-    voice: isVoice(s.voice) ? s.voice : null,
+    voice: isVoice(s.voice) && speaks(s.voice.provider) ? s.voice : null,
     quietInCall: flag("quietInCall"),
     quietAtNight: flag("quietAtNight"),
     waitTurn: flag("waitTurn"),
@@ -142,4 +143,4 @@ export const updateInChat = (name: string, count = 1): string =>
   count === 1 ? `${name} has an update for you. It's in the chat.` : `${name} has ${count} updates for you. They're in the chat.`;
 
 /** What a test update says, for an agent with no words of its own yet. */
-export const SAMPLE_UPDATE = "DW-872 merged → main\nbranch dw-872-talking-head-per-agent · `release/4`\nchecks ✓ 3/3";
+export const SAMPLE_UPDATE = "Pull request #42 merged → main\nCSV export keeps quoted commas · `src/export.ts`\nchecks ✓ 3/3";

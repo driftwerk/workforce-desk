@@ -12,7 +12,7 @@ pub mod pcm;
 pub mod protocol;
 mod socket;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -29,7 +29,7 @@ use crate::hub::Sessions;
 use crate::personal::{Judge, Judged};
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Sound, Wake};
-use crate::voices::{Member, VoiceSpec, live_voice};
+use crate::voices::{Member, live_voice};
 use crate::{
     AudioIn, Models, SharedAudioOut, Utterance, VoiceEngine, VoiceEvents, VoiceState, Who,
 };
@@ -43,6 +43,46 @@ const TICK: Duration = Duration::from_millis(50);
 /// How much more speech is waited for, at most, after a name heard, to have
 /// enough of it to tell whose it is: 1.5 s.
 const AWAIT: u64 = SPEECH_RATE as u64 * 3 / 2;
+/// How long after the model's audio last came its reply may still be
+/// streaming: Desk's own words wait that long.
+const STREAMING: Duration = Duration::from_millis(500);
+
+/// What hears the names that open a session: [`Wake`], or a stand-in.
+trait Names: Send {
+    fn set_names(&mut self, names: &[String]) -> Result<()>;
+    fn feed(&mut self, samples: &[f32], out: &mut dyn FnMut(Sound));
+    fn take_span(&mut self) -> Option<(u64, u64)>;
+    fn since_onset(&self, max: usize) -> Vec<f32>;
+    fn reset_spotter(&self);
+}
+
+impl Names for Wake {
+    fn set_names(&mut self, names: &[String]) -> Result<()> {
+        Wake::set_names(self, names)
+    }
+
+    fn feed(&mut self, samples: &[f32], out: &mut dyn FnMut(Sound)) {
+        Wake::feed(self, samples, out);
+    }
+
+    fn take_span(&mut self) -> Option<(u64, u64)> {
+        Wake::take_span(self)
+    }
+
+    fn since_onset(&self, max: usize) -> Vec<f32> {
+        Wake::since_onset(self, max)
+    }
+
+    fn reset_spotter(&self) {
+        Wake::reset_spotter(self);
+    }
+}
+
+/// Whether a name heard may open a session: not while one is open, nor
+/// while Desk's own words play, which may carry an agent's name.
+fn opens_on_name(session_open: bool, playing: usize) -> bool {
+    !session_open && playing == 0
+}
 
 /// What a realtime model asked an agent, as the app's utterance.
 pub fn utterance(call: &Call) -> Utterance {
@@ -58,7 +98,6 @@ enum Input {
     Roster(Vec<Member>),
     Play(Audio),
     PushToTalk(bool),
-    Say(String),
     ToolResult { id: String, text: String },
     StopSpeaking,
     Played,
@@ -103,7 +142,7 @@ impl Realtime {
         let state = Arc::new(Mutex::new(VoiceState::Listening { conversation: None }));
         events.state(&VoiceState::Listening { conversation: None });
         let worker = Worker {
-            wake,
+            wake: Box::new(wake),
             protocol,
             sessions,
             out,
@@ -119,6 +158,8 @@ impl Realtime {
             judge,
             clock: 0,
             pending: None,
+            aside: VecDeque::new(),
+            streamed: None,
         };
         let thread = std::thread::Builder::new()
             .name("voice-realtime".into())
@@ -142,11 +183,6 @@ impl VoiceEngine for Realtime {
 
     fn push_to_talk(&self, pressed: bool) {
         self.send(Input::PushToTalk(pressed));
-    }
-
-    /// The model says it, in its own words and the session's voice.
-    fn speak(&self, text: String, _voice: Option<VoiceSpec>) {
-        self.send(Input::Say(text));
     }
 
     fn play(&self, audio: Audio) {
@@ -217,7 +253,7 @@ struct Name {
 }
 
 struct Worker {
-    wake: Wake,
+    wake: Box<dyn Names>,
     protocol: Arc<dyn Protocol>,
     sessions: Arc<dyn Sessions>,
     out: SharedAudioOut,
@@ -235,6 +271,11 @@ struct Worker {
     /// Samples of microphone audio so far.
     clock: u64,
     pending: Option<Name>,
+    /// Desk's own audio, waiting for what plays to finish, so it never
+    /// comes in the middle of the model's reply.
+    aside: VecDeque<Audio>,
+    /// When the model's audio last came.
+    streamed: Option<Instant>,
 }
 
 impl Worker {
@@ -261,12 +302,11 @@ impl Worker {
                 }
                 self.roster = roster;
             }
-            Input::Play(audio) => self.play(&audio.samples, audio.rate, now),
+            Input::Play(audio) => {
+                self.aside.push_back(audio);
+                self.release(now);
+            }
             Input::PushToTalk(pressed) => self.push_to_talk(pressed, now),
-            Input::Say(text) => match &self.session {
-                Some(s) if s.ready => s.send(self.protocol.say(&text)),
-                _ => tracing::debug!("nothing to say it in: no voice session is open"),
-            },
             Input::ToolResult { id, text } => {
                 if let Some(s) = &mut self.session
                     && s.calls.remove(&id)
@@ -280,12 +320,14 @@ impl Worker {
             Input::StopSpeaking => self.stop_playing("asked"),
             Input::Played => {
                 self.playing = self.playing.saturating_sub(1);
-                if self.playing == 0 {
-                    if let Some(s) = &mut self.session {
-                        s.lifetime.playing(false, now);
-                    }
-                    self.wake.reset_spotter();
+                self.release(now);
+                if self.playing > 0 {
+                    return;
                 }
+                if let Some(s) = &mut self.session {
+                    s.lifetime.playing(false, now);
+                }
+                self.wake.reset_spotter();
             }
             Input::Live { session, event } => {
                 if self.session.as_ref().is_some_and(|s| s.id == session) {
@@ -322,7 +364,9 @@ impl Worker {
         self.wake.feed(&samples, &mut |s| sounds.push(s));
         for sound in sounds {
             match sound {
-                Sound::Name(name) if self.session.is_none() => self.named(name, now),
+                Sound::Name(name) if opens_on_name(self.session.is_some(), self.playing) => {
+                    self.named(name, now);
+                }
                 Sound::SpeechStarted => {
                     self.events.hearing(true);
                     if let Some(judge) = &mut self.judge {
@@ -476,21 +520,17 @@ impl Worker {
                 }
             }
             Live::Audio(bytes) => {
+                self.streamed = Some(now);
                 let samples = self.decoder.decode(&bytes);
                 self.play(&samples, self.protocol.output_rate(), now);
             }
-            Live::Interrupted => {
-                if self.playing > 0 {
-                    tracing::info!(reason = "the model heard speech", "voice: speech stopped");
-                    self.out.stop();
-                }
-            }
+            Live::Interrupted => self.stop_playing("the model heard speech"),
             Live::Heard(text) => {
-                if self.playing > 0 && s.lifetime.in_speech() {
-                    tracing::info!(reason = "barge-in", "voice: speech stopped");
-                    self.out.stop();
-                }
+                let barged = self.playing > 0 && s.lifetime.in_speech();
                 s.lifetime.heard(&text, now);
+                if barged {
+                    self.stop_playing("barge-in");
+                }
             }
             Live::Call(call) => {
                 s.calls.insert(call.id.clone());
@@ -530,6 +570,7 @@ impl Worker {
     }
 
     fn tick(&mut self, now: Instant) {
+        self.release(now);
         let Some(s) = &mut self.session else { return };
         if let Some(end) = s.lifetime.tick(now) {
             tracing::debug!(?end, "voice session over");
@@ -544,8 +585,29 @@ impl Worker {
         self.ended();
     }
 
-    /// Stops what's playing, saying why, if anything is.
-    fn stop_playing(&self, reason: &str) {
+    /// Plays the next of Desk's own words, once nothing plays and the
+    /// model's reply has stopped streaming.
+    fn release(&mut self, now: Instant) {
+        let streaming = self
+            .streamed
+            .is_some_and(|at| now.duration_since(at) < STREAMING);
+        if self.playing > 0 || streaming {
+            return;
+        }
+        if let Some(next) = self.aside.pop_front() {
+            self.play(&next.samples, next.rate, now);
+        }
+    }
+
+    /// Stops what's playing and what waits to, saying why, if anything is.
+    fn stop_playing(&mut self, reason: &str) {
+        self.aside.clear();
+        self.silence(reason);
+    }
+
+    /// Stops what's playing, saying why, if anything is: Desk's own words
+    /// waiting are said once it has.
+    fn silence(&self, reason: &str) {
         if self.playing > 0 {
             tracing::info!(reason, "voice: speech stopped");
         }
@@ -554,14 +616,15 @@ impl Worker {
 
     fn ended(&mut self) {
         self.session = None;
-        self.stop_playing("the live session ended");
+        self.streamed = None;
+        self.silence("the live session ended");
         self.decoder = pcm::Decoder::default();
         self.wake.reset_spotter();
     }
 
     fn publish(&self) {
         let state = match &self.session {
-            _ if self.playing > 0 => VoiceState::Speaking,
+            _ if self.playing > 0 || !self.aside.is_empty() => VoiceState::Speaking,
             Some(s) if s.ready => VoiceState::Live {
                 agent: s.opened_by.clone(),
             },
@@ -602,5 +665,178 @@ mod tests {
         assert_eq!(json["callId"], "fc-1");
         let spoken = serde_json::to_value(Utterance::new(None, "hi")).unwrap();
         assert!(spoken.get("callId").is_none());
+    }
+
+    /// Hears "Atlas" in whatever it's fed.
+    struct Atlas;
+
+    impl Names for Atlas {
+        fn set_names(&mut self, _names: &[String]) -> Result<()> {
+            Ok(())
+        }
+        fn feed(&mut self, _samples: &[f32], out: &mut dyn FnMut(Sound)) {
+            out(Sound::Name("Atlas".into()));
+        }
+        fn take_span(&mut self) -> Option<(u64, u64)> {
+            None
+        }
+        fn since_onset(&self, _max: usize) -> Vec<f32> {
+            Vec::new()
+        }
+        fn reset_spotter(&self) {}
+    }
+
+    struct NoSessions;
+
+    impl Sessions for NoSessions {
+        fn grant(&self, _engine: &str) -> Result<crate::hub::Grant> {
+            Err(eyre::eyre!("no sessions here"))
+        }
+    }
+
+    struct Quiet;
+
+    impl VoiceEvents for Quiet {
+        fn state(&self, _state: &VoiceState) {}
+        fn utterance(&self, _utterance: &Utterance) {}
+        fn unheard(&self) {}
+        fn error(&self, _message: &str) {}
+    }
+
+    /// The speakers: what was queued, by its length, each finished only
+    /// when the test says.
+    #[derive(Default)]
+    struct Speakers {
+        queued: Mutex<Vec<usize>>,
+    }
+
+    impl crate::AudioOut for Speakers {
+        fn play(&self, samples: &[f32], _rate: u32, _done: Box<dyn FnOnce() + Send>) {
+            self.queued.lock().unwrap().push(samples.len());
+        }
+        fn stop(&self) {}
+    }
+
+    fn worker(speakers: &Arc<Speakers>) -> Worker {
+        let (tx, _rx) = channel();
+        Worker {
+            wake: Box::new(Atlas),
+            protocol: Arc::new(gpt_live::GptLive),
+            sessions: Arc::new(NoSessions),
+            out: speakers.clone(),
+            events: Arc::new(Quiet),
+            state: Arc::new(Mutex::new(VoiceState::Listening { conversation: None })),
+            tx,
+            resampler: None,
+            session: None,
+            next_session: 0,
+            playing: 0,
+            decoder: pcm::Decoder::default(),
+            roster: Vec::new(),
+            judge: None,
+            clock: 0,
+            pending: None,
+            aside: VecDeque::new(),
+            streamed: None,
+        }
+    }
+
+    fn desk(len: usize) -> Input {
+        Input::Play(Audio {
+            samples: vec![0.0; len],
+            rate: SPEECH_RATE,
+        })
+    }
+
+    #[test]
+    fn a_name_in_desks_own_words_opens_no_session() {
+        let speakers = Arc::new(Speakers::default());
+        let mut worker = worker(&speakers);
+        let now = Instant::now();
+        worker.handle(desk(100), now);
+        worker.handle(Input::Audio(vec![0.0; 160], SPEECH_RATE), now);
+        assert!(worker.session.is_none() && worker.pending.is_none());
+        worker.handle(Input::Played, now);
+        worker.handle(Input::Audio(vec![0.0; 160], SPEECH_RATE), now);
+        assert!(
+            worker.session.is_some(),
+            "the person's own, once it's quiet"
+        );
+    }
+
+    /// A worker in session 1, and the model's audio `len` samples long.
+    fn in_session(speakers: &Arc<Speakers>, now: Instant) -> Worker {
+        let mut worker = worker(speakers);
+        let (link, _sent) = channel();
+        worker.session = Some(Session {
+            id: 1,
+            link,
+            ready: true,
+            pending: Vec::new(),
+            opened_by: None,
+            mode: Mode::Open,
+            calls: HashSet::new(),
+            lifetime: Lifetime::new(Timing::default(), now),
+        });
+        worker
+    }
+
+    fn reply(len: usize) -> Input {
+        Input::Live {
+            session: 1,
+            event: Live::Audio(pcm::encode(&vec![0.0; len])),
+        }
+    }
+
+    #[test]
+    fn desks_words_wait_for_the_models_reply_and_go_with_a_stop() {
+        let speakers = Arc::new(Speakers::default());
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut worker = in_session(&speakers, start);
+        let queued = || speakers.queued.lock().unwrap().clone();
+        worker.handle(reply(10), at(0));
+        worker.handle(desk(100), at(0));
+        worker.handle(Input::Played, at(50));
+        assert_eq!(queued(), [10], "a gap in the reply's stream");
+        worker.handle(reply(20), at(100));
+        worker.handle(desk(200), at(100));
+        worker.handle(Input::Played, at(150));
+        worker.tick(at(550));
+        worker.publish();
+        assert_eq!(queued(), [10, 20]);
+        assert_eq!(
+            *worker.state.lock().unwrap(),
+            VoiceState::Speaking,
+            "words waiting are still to be said"
+        );
+        worker.tick(at(650));
+        assert_eq!(queued(), [10, 20, 100], "once the reply is over");
+        worker.handle(Input::StopSpeaking, at(700));
+        worker.handle(Input::Played, at(700));
+        worker.tick(at(1_500));
+        assert_eq!(queued(), [10, 20, 100], "what waited goes with a stop");
+        assert_eq!(worker.playing, 0);
+        worker.publish();
+        assert_ne!(*worker.state.lock().unwrap(), VoiceState::Speaking);
+    }
+
+    #[test]
+    fn desks_words_waiting_are_said_when_the_session_ends() {
+        let speakers = Arc::new(Speakers::default());
+        let now = Instant::now();
+        let mut worker = in_session(&speakers, now);
+        worker.handle(reply(10), now);
+        worker.handle(desk(100), now);
+        worker.handle(
+            Input::Live {
+                session: 1,
+                event: Live::Closed,
+            },
+            now,
+        );
+        worker.handle(Input::Played, now);
+        assert!(worker.session.is_none());
+        assert_eq!(*speakers.queued.lock().unwrap(), [10, 100]);
     }
 }

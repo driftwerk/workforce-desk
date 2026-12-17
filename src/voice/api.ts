@@ -70,13 +70,14 @@ export const setVoiceRoster = (roster: RosterMember[]): Promise<void> =>
 export const pushToTalk = (pressed: boolean): Promise<void> =>
   invoke("voice_push_to_talk", { pressed });
 
-/** `voice`: the agent's own; the engine's default without one. */
-export const speak = (text: string, voice?: VoiceSpec): Promise<void> =>
+/** `voice`: the agent's own; the engine's default without one. Whether it
+ *  was given to the engine to say: not when a stop came first. */
+export const speak = (text: string, voice?: VoiceSpec): Promise<boolean> =>
   invoke("voice_speak", { text, voice });
 
 /** Says `text` while the answer to what was asked is still to come, so the
  *  conversation goes on waiting for it. */
-export const sayMeanwhile = (text: string, voice?: VoiceSpec): Promise<void> =>
+export const sayMeanwhile = (text: string, voice?: VoiceSpec): Promise<boolean> =>
   invoke("voice_speak", { text, voice, meanwhile: true });
 
 /** A DM takes the microphone: `"open"`, everything said is for it;
@@ -160,13 +161,21 @@ export interface VoiceOption {
   description: string;
 }
 
+/** Plays `text` in `voice`, through the running engine or, with none, the
+ *  speakers alone, the microphone left closed: how many milliseconds until
+ *  the speakers alone have played it (none through the engine), null when a
+ *  stop came while it was made. Rejects with what went wrong (e.g. the hub
+ *  has no key for that provider). */
+export const playAside = (voice: VoiceSpec, text: string): Promise<number | null> =>
+  invoke("voice_try", { voice, text });
+
 /** Plays `text` in `voice`, even with voice off; resolves with what went
- *  wrong (e.g. the hub has no key for that provider), or null. */
+ *  wrong, or null. */
 export const tryVoice = (
   voice: VoiceSpec,
   text: string,
 ): Promise<string | null> =>
-  invoke<void>("voice_try", { voice, text }).then(
+  playAside(voice, text).then(
     () => null,
     (e: unknown) => String(e),
   );
