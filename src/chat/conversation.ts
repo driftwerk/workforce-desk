@@ -274,6 +274,12 @@ const turnOver = (msgs: ChatMessage[], now: number): ChatMessage[] =>
     m.tools.some((t) => !t.done) ? { ...m, tools: m.tools.map((t) => (t.done ? t : { ...t, done: true, endedAt: now })) } : m,
   );
 
+/** `msgs` once a turn ends with `msg` at `now`: theirs, where it names
+ *  none; another's (a send of yours refused, or handed to a boss whose own
+ *  turn runs on) leaves their calls running. */
+const endedBy = (msgs: ChatMessage[], msg: ServerMessage, now: number): ChatMessage[] =>
+  msg.turn_ref ? closeStreaming(msgs) : turnOver(msgs, now);
+
 const updateLast = (msgs: ChatMessage[], f: (m: ChatMessage) => ChatMessage): ChatMessage[] => {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i]!;
@@ -646,7 +652,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
       };
     }
     case "turn_end":
-      return { ...s, typing: false, streaming: false, working: null, messages: turnOver(s.messages, now) };
+      return { ...s, typing: false, streaming: false, working: null, messages: endedBy(s.messages, msg, now) };
     case "turn_alive":
       return { ...s, beats: true, working: stillWorking(s.working, msg, now) };
     case "image": {
@@ -710,7 +716,9 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     }
     case "tool_start": {
       const name = msg.content ?? "tool";
-      const hasAnswer = s.messages.at(-1)?.role === "assistant";
+      const last = s.messages.at(-1);
+      // A boss's own turn that closed is done with: the next starts a note.
+      const hasAnswer = last?.role === "assistant" && !(s.endsOwn && last.id === s.closedWith);
       const messages = hasAnswer
         ? updateLast(s.messages, (m) => ({ ...m, tools: started(m.tools, name, now) }))
         : [...s.messages, { ...message("assistant", "", "streaming"), tools: started([], name, now) }];
@@ -733,7 +741,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
         typing: false,
         streaming: false,
         working: null,
-        messages: [...turnOver(s.messages, now), message("system", text, "error")],
+        messages: [...endedBy(s.messages, msg, now), message("system", text, "error")],
       };
     }
     default:

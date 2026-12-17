@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Proposal } from "../theme/proposal";
 import { proposalsFrom } from "../theme/proposals";
-import { lonelySpan, proposalSpans, setupSpans } from "./cards";
+import { cardsAt, lonelySpan } from "./cards";
 import { dropped, emptyConversation, reduce, toShow, type ConversationState } from "./conversation";
 import { fromHub, type HubMessage } from "./history";
 import { keptOf, shownWith } from "./reconcile";
@@ -30,8 +30,13 @@ const closing = (sec: number, text: string, tools = ["theme.propose"]) =>
 
 /** The rows of `shown` the proposal made at `made` shows on. */
 const cardsOn = (shown: readonly ChatMessage[], made: number): string[] => {
-  const spans = proposalSpans(shown);
-  return shown.filter((m) => spans.has(m.id) && proposalsFrom([proposed(made)], "h", "a", spans.get(m.id)!.since, spans.get(m.id)!.until).length > 0).map((m) => m.id);
+  const cards = cardsAt(shown);
+  return shown
+    .filter((m) => {
+      const at = cards.get(m.id);
+      return at?.proposalsAfter !== undefined && proposalsFrom([proposed(made)], "h", "a", at.proposalsAfter, at.proposalsBy).length > 0;
+    })
+    .map((m) => m.id);
 };
 
 /** The live row that ran `tool`. */
@@ -123,11 +128,11 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Let's connect it." }]);
     s = heard(s, 10, [{ type: "tool_start", content: "connections.setup: GitHub" }]);
     const note = ranIt(s, "connections.setup")!;
-    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBeUndefined();
+    expect(cardsAt(toShow(s.messages)).get(note)?.setupsBy).toBeUndefined();
     s = heard(s, 45, [{ type: "tool_end" }]);
-    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBe(iso(45 + 15 * 60));
+    expect(cardsAt(toShow(s.messages)).get(note)?.setupsBy).toBe(iso(45 + 15 * 60));
     s = heard(s, 60, [{ type: "stream_start" }, { type: "stream_delta", content: "And Linear." }, { type: "tool_start", content: "connections.setup: Linear" }, { type: "tool_end" }]);
-    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBe(iso(50));
+    expect(cardsAt(toShow(s.messages)).get(note)?.setupsBy).toBe(iso(50));
   });
 
   it("closes the span of a call its turn never finished, stopped or failed, so a later proposal shows once", () => {
@@ -153,14 +158,14 @@ describe("the span of an agent's answer that left cards", () => {
 
   it("runs from the message it answers to when it was said, past a delivery that came mid-turn", () => {
     const update = row({ id: "d1", from: "agent", text: "Working on it.", at: at("11:10"), mark: { delivery: "update" } });
-    const spans = setupSpans([question, update, answer("a1", "11:30")]);
-    expect(spans.get("a1")).toEqual({ since: at("11:03:55"), until: at("11:30:05") });
-    expect(spans.has("d1")).toBe(false);
+    const cards = cardsAt([question, update, answer("a1", "11:30")]);
+    expect(cards.get("a1")).toMatchObject({ setupsAfter: at("11:03:55"), setupsBy: at("11:30:05"), proposalsAfter: undefined });
+    expect(cards.has("d1")).toBe(false);
   });
 
   it("starts a second answer's where the first's ended, in a turn that set up two", () => {
-    const spans = setupSpans([question, answer("a0", "11:20"), answer("a1", "11:40")]);
-    expect(spans.get("a0")).toEqual({ since: at("11:03:55"), until: at("11:20:05") });
-    expect(spans.get("a1")).toEqual({ since: at("11:20:05"), until: at("11:40:05") });
+    const cards = cardsAt([question, answer("a0", "11:20"), answer("a1", "11:40")]);
+    expect(cards.get("a0")).toMatchObject({ setupsAfter: at("11:03:55"), setupsBy: at("11:20:05") });
+    expect(cards.get("a1")).toMatchObject({ setupsAfter: at("11:20:05"), setupsBy: at("11:40:05") });
   });
 });

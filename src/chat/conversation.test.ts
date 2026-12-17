@@ -138,6 +138,33 @@ describe("conversation", () => {
     }
   });
 
+  it("leaves a call running when another turn ends: a send of yours refused, or handed to a boss whose own turn runs on", () => {
+    for (const other of [{ type: "turn_end", turn_ref: "r9" }, { type: "error", turn_ref: "r9", content: "busy" }] as const) {
+      const s = run([{ type: "tool_start", content: "connections.setup: GitHub" }, other]);
+      expect(s.messages[0]!.tools[0]).toMatchObject({ done: false });
+    }
+  });
+
+  it("starts a boss's next own turn on a note of its own, never on the one its last turn closed", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const s = run(
+      [
+        { type: "turn_alive" },
+        { type: "stream_start" },
+        { type: "stream_delta", content: "Done." },
+        { type: "stream_end" },
+        { type: "turn_end", id: "R1" },
+        { type: "turn_alive" },
+        { type: "tool_start", content: "theme.propose: Moss" },
+      ],
+      boss,
+    );
+    expect(s.messages.map((m) => [m.id === "R1", m.tools.map((t) => t.name)])).toEqual([
+      [true, []],
+      [false, ["theme.propose: Moss"]],
+    ]);
+  });
+
   it("says what the agent is doing until the answer is in", () => {
     const steps = [
       { type: "typing" },
@@ -818,6 +845,18 @@ describe("sending on a Desk connection", () => {
     socket.receive(connected);
     return { c, socket };
   };
+
+  it("ends the calls of a turn you stop", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    let state = emptyConversation();
+    const c = new Conversation(hub, "scout", (next) => (state = next));
+    const socket = FakeSocket.find("/ws", "scout")!;
+    await new Promise((r) => setTimeout(r, 0));
+    socket.receive(declared);
+    socket.receive({ type: "tool_start", content: "theme.propose: Moss" });
+    c.cancel();
+    expect(state.messages.at(-1)!.tools).toEqual([{ name: "theme.propose: Moss", done: true, startedAt: expect.any(Number), endedAt: expect.any(Number) }]);
+  });
 
   it("sends the turn, a ref and that it answers approvals to a hub that takes them", async () => {
     const { c, socket } = await open(declared);

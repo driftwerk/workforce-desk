@@ -49,7 +49,7 @@ const TURN_MOST_MS = 15 * 60_000;
 
 /** How far the hub's clock, which times what a card shows, may be from
  *  this computer's, which times a call heard live. */
-const SLACK_MS = 5000;
+export const SLACK_MS = 5000;
 
 /** A row that left cards of one kind: when it made them, by its last call
  *  that left one (live, when that call ended, this computer's clock; kept,
@@ -115,11 +115,30 @@ const spansOf =
     );
   };
 
-/** Where each row's setups were started. */
-export const setupSpans = spansOf(isSetupCall);
+const setupSpans = spansOf(isSetupCall);
+const proposalSpans = spansOf(isProposal);
 
-/** Where each row's theme proposals were made. */
-export const proposalSpans = spansOf(isProposal);
+/** Where a row's setups were started and its theme proposals made, as the
+ *  plain props its message takes: the same from one render to the next
+ *  while they are. */
+export interface CardsAt {
+  setupsAfter?: string;
+  setupsBy?: string;
+  proposalsAfter?: string;
+  proposalsBy?: string;
+}
+
+/** Where each row of `shown` made the cards it shows. */
+export const cardsAt = (shown: readonly ChatMessage[]): ReadonlyMap<string, CardsAt> => {
+  const setups = setupSpans(shown);
+  const proposals = proposalSpans(shown);
+  return new Map(
+    [...new Set([...setups.keys(), ...proposals.keys()])].map((id) => [
+      id,
+      { setupsAfter: setups.get(id)?.since, setupsBy: setups.get(id)?.until, proposalsAfter: proposals.get(id)?.since, proposalsBy: proposals.get(id)?.until },
+    ]),
+  );
+};
 
 /** The span of a message no span was found for (a room's): from its own
  *  time, for as long as a turn may run. */

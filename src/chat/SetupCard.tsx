@@ -7,7 +7,7 @@ import { openChromeExtensions, openUrl } from "../platform";
 import { useUi } from "../shell/ui";
 import { useLive } from "../ui/useLive";
 import { useChat } from "./store";
-import { isSetupCall, setupsStarted } from "./cards";
+import { isSetupCall, setupsStarted, SLACK_MS } from "./cards";
 import type { ToolCall } from "./types";
 import "../styles/connections.css";
 
@@ -16,7 +16,6 @@ const POLL_MS = 2000;
 /** How long between asks at most, while the hub keeps failing. */
 const MOST_MS = 60_000;
 /** How far the clocks of Desk and its hub may differ. */
-const SKEW_MS = 5000;
 /** How long the hub keeps a setup: its `SETUP_TTL`. */
 export const SETUP_LIFE_MS = 60 * 60_000;
 /** How long a turn's setups are waited for before the hub lists any:
@@ -138,15 +137,15 @@ export function SetupCards({
     if (!api) return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const from = Date.parse(since) - SKEW_MS;
-    const to = until ? Date.parse(until) + SKEW_MS : Infinity;
+    const from = Date.parse(since) - SLACK_MS;
+    const to = until ? Date.parse(until) + SLACK_MS : Infinity;
     const within = (at: string | undefined) => {
       const t = at ? Date.parse(at) : NaN;
       return t >= from && t <= to;
     };
     // Past this the hub keeps none of them: an hour from the turn's start,
     // until it lists them, then from the last still under way.
-    let gone = from + SKEW_MS + SETUP_LIFE_MS + SKEW_MS;
+    let gone = from + SLACK_MS + SETUP_LIFE_MS + SLACK_MS;
     const began = Date.now();
     let failures = 0;
     const tick = async () => {
@@ -162,7 +161,7 @@ export function SetupCards({
         setSetups(mine);
         claim(anchor, Date.parse(since), mine.filter((s) => s.ended == null).map((s) => s.id));
         const running = mine.filter((s) => !settled(s)).map((s) => Date.parse(s.startedAt));
-        if (running.length > 0) gone = Math.max(gone, Math.max(...running) + SETUP_LIFE_MS + SKEW_MS);
+        if (running.length > 0) gone = Math.max(gone, Math.max(...running) + SETUP_LIFE_MS + SLACK_MS);
         // Done: every one shown has settled, and the rest the turn started
         // haven't come by now (the hub refused them, or keeps them no more).
         const waited = Date.now() - began >= FIRST_SHOW_MS;

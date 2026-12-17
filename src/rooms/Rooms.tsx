@@ -31,7 +31,7 @@ import { CloseButton, Dialog } from "../ui/Dialog";
 import { AgentMark } from "../ui/Mark";
 import { AgentChip, AgentTurn, askedBy, TurnOutcome } from "../chat/TurnCard";
 import { PendingSetups } from "../chat/SetupCard";
-import { proposalSpans, setupSpans } from "../chat/cards";
+import { cardsAt } from "../chat/cards";
 import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
@@ -383,8 +383,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
   );
   const told = turnsTold(shown);
-  const setupsAt = setupSpans(shown);
-  const proposalsAt = proposalSpans(shown);
+  const cards = cardsAt(shown);
   const keptIds = new Set((history?.messages ?? []).map((k) => k.id));
   const threadsOf = new Map(threads.map((t) => [t.parent, t]));
   // What your setting hides, in runs; never what search or a link shows,
@@ -668,8 +667,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                           orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                           answered={exerciseAnswered(m, i, lastYours)}
                           folded={foldsAway(m, told)}
-                          setupSpan={setupsAt.get(m.id)}
-                          proposalSpan={proposalsAt.get(m.id)}
+                          {...cards.get(m.id)}
                         />
                         <Reactions emoji={reactionsOn.get(m.id)} />
                         {m.role === "assistant" && (

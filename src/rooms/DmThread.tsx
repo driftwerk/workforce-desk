@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from
 import { toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
-import { proposalSpans, setupSpans } from "../chat/cards";
+import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { isRunning, useChat } from "../chat/store";
 import { splitKey, threadKey, type ThreadSummary } from "../chat/thread";
@@ -287,8 +287,8 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
     notesHidden(workingNotesOf(updates), conversation, turnsTold(replies), (m) => !kept.has(m.id)),
     notesOpened,
   );
-  const setupsAt = setupSpans(replies);
-  const proposalsAt = proposalSpans(replies);
+  // The opening row keeps the window it had; its replies may answer it.
+  const cards = cardsAt(first ? [first, ...replies] : replies);
   useLayoutEffect(() => {
     stay.keep();
   });
@@ -348,7 +348,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
                   <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={openNotes} />
                 ) : (
                   <div key={m.id} className="room-msg">
-                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} setupSpan={setupsAt.get(m.id)} proposalSpan={proposalsAt.get(m.id)} />
+                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...cards.get(m.id)} />
                     <Reactions emoji={reactionsOn.get(m.id)} />
                   </div>
                 ),

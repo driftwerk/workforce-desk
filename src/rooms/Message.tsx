@@ -24,7 +24,7 @@ import { TicketKeys } from "../board/TicketChip";
 import { commandMarkdown, shownText } from "../chat/commands";
 import { formAnswerParts } from "../chat/forms";
 import { SetupCards, setupsSince } from "../chat/SetupCard";
-import { lonelySpan, proposalsMade, setupsStarted, type CardSpan } from "../chat/cards";
+import { lonelySpan, proposalsMade, setupsStarted, type CardsAt } from "../chat/cards";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 import { WorkingNote } from "./BossConversation";
 
@@ -120,8 +120,10 @@ export const Message = memo(function Message({
   onSubmitForm,
   onRetry,
   onRemove,
-  setupSpan,
-  proposalSpan,
+  setupsAfter,
+  setupsBy,
+  proposalsAfter,
+  proposalsBy,
   folded,
   bossChat,
 }: {
@@ -155,13 +157,10 @@ export const Message = memo(function Message({
   onRetry?: (id: string) => void;
   /** Takes a message that wasn't delivered away. */
   onRemove?: (id: string) => void;
-  /** Where the setups and theme proposals its turn's tools left were made. */
-  setupSpan?: CardSpan;
-  proposalSpan?: CardSpan;
   /** A working note of a turn that told you something: folded away under
    *  what it told, one muted line. */
   folded?: boolean;
-}) {
+} & CardsAt) {
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
   const host = useMemo<RichHost>(
@@ -273,10 +272,10 @@ export const Message = memo(function Message({
           </details>
         )}
         {message.role === "assistant" && origin && setups > 0 && (
-          <SetupCards origin={origin} since={setupsSince(message, setupSpan?.since)} until={setupSpan?.until} count={setups} />
+          <SetupCards origin={origin} since={setupsSince(message, setupsAfter)} until={setupsBy} count={setups} />
         )}
         {message.role === "assistant" && origin && proposals > 0 && (
-          <ProposalCards hub={origin.hub} agent={origin.agent} {...(proposalSpan ?? lonelySpan(message))} />
+          <ProposalCards hub={origin.hub} agent={origin.agent} {...(proposalsAfter === undefined ? lonelySpan(message) : { since: proposalsAfter, until: proposalsBy })} />
         )}
         {message.attachments && <Attachments files={message.attachments} home={origin} />}
         {message.undelivered && you && (
