@@ -1,7 +1,7 @@
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { proposalsMade } from "../settings/ThemeProposals";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, BossConversationWork, NoticeRow, foldsAway, noticeRow, turnsTold } from "./BossConversation";
+import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, foldsAway, noticeRow, notesAway, notesHidden, turnsTold } from "./BossConversation";
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
 import { toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
@@ -56,6 +56,7 @@ import { BossedGroupChip, GroupChip, useGroupName } from "../groups/GroupChip";
 import { agentItem } from "../groups/model";
 import type { OversightLevel } from "../hub/types";
 import { useFocusRequest } from "../shell/focus";
+import { workingNotesOf } from "../crew/cadence";
 import { useOutOfSight } from "../panels/Stage";
 import { useOnScreen } from "../unread/seen";
 import { useUnread } from "../unread/summary";
@@ -204,6 +205,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const [searching, setSearching] = useState(false);
   // Which Updates control takes focus once the other is pressed.
   const updatesFocus = useRef<UpdatesFocus>(null);
+  // The runs of working notes your setting hides that you opened here, by
+  // their first row's id: only in this view, never the setting.
+  const [notesOpened, setNotesOpened] = useState<ReadonlySet<string>>(new Set());
   // The threads on this DM's messages, and the one open beside it.
   const threads = useDmThreads(activeAgent ?? null);
   const openThread = useUi((u) => u.setDmThread);
@@ -256,8 +260,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const standing = shownStanding(bossState);
   const overseeing = local && agent && manager?.agentId === agent.id && manager.level ? manager.level : null;
   // A boss that runs as one conversation has its updates only where its
-  // hub answers for them.
-  const bossUpdates = useBossUpdates(overseeing && conversation ? activeAgent : null, hub, agent?.id, tab === "chat" && !outOfSight);
+  // hub answers for them; which of its working notes show follows them,
+  // wherever its conversation shows.
+  const bossUpdates = useBossUpdates(conversation ? activeAgent : null, hub, agent?.id, tab === "chat" && !outOfSight);
   const updatesHere = !conversation || !!bossUpdates;
   const known = !!inPane && roster.some((a) => agentKey(a) === splitKey(inPane).agent);
   useEffect(() => {
@@ -379,6 +384,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
   );
   const told = turnsTold(shown);
+  const keptIds = new Set((history?.messages ?? []).map((k) => k.id));
+  // What your setting hides, in runs; never what search or a link shows.
+  const hides = notesHidden(workingNotesOf(bossUpdates), conversation, told, (m) => !around && !keptIds.has(m.id));
+  const notes = notesAway(shown, (m) => m.id !== chosen && m.id !== toShowAt.current && hides(m), notesOpened);
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
@@ -413,7 +422,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const threadsOf = new Map(threads.map((t) => [t.parent, t]));
   const yours = (m: ChatMessage) =>
     m.role === "user" && (!m.author || m.author.kind === "you") && !m.undelivered && !m.command && !relayedOf(m, sentOn);
-  const keptIds = new Set((history?.messages ?? []).map((k) => k.id));
   const startDelete = (m: ChatMessage) => {
     // Its turn may still be reading it; and the hub knows it only once kept.
     if (busy) return setEditNote(`You can delete a message once ${agent.name} has finished replying.`);
@@ -613,89 +621,95 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                     <span className="faint small">This is the start of your conversation with {agent.name}.</span>
                   </div>
                 )}
-                {shown.map((m, i) => (
-                  <Fragment key={m.id}>
-                    {m.id === newLine.current && (
-                      <div className="new-divider" role="separator" aria-label="New messages">
-                        <span>New</span>
-                      </div>
-                    )}
-                    <div
-                      className={`room-msg${editing && editing.id !== m.id && editing.aside.includes(m.id) ? " msg-dim" : ""}${openedThread === m.id ? " thread-open" : ""}${m.startsThread ? " thread-start" : ""}`}
-                      // A conversation of its own: opened by a click anywhere on it
-                      // (not a link, a button or a selection).
-                      onClick={
-                        m.startsThread && !overGroup
-                          ? (e) => {
-                              const t = e.target;
-                              if (t instanceof Element && t.closest("a, button, input, textarea, select, summary, [role='button'], .msg-confirm")) return;
-                              if (window.getSelection()?.toString()) return;
-                              openDmThread(activeAgent, m.id, !!inPane);
-                            }
-                          : undefined
-                      }
-                    >
-                      <DmMessage
-                        message={m}
-                        author={agent.name}
-                        authorKey={agentKey(agent)}
-                        youOn={agent.hubId}
-                        home={hub?.label}
-                        sentOn={sentOn}
-                        origin={origin}
-                        onSubmitForm={submitForm}
-                        onRetry={retry}
-                        onRemove={discard}
-                        conversation={conversation}
-                        bossChat={conversation ? activeAgent : undefined}
-                        orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
-                        answered={exerciseAnswered(m, i, lastYours)}
-                        folded={foldsAway(m, told)}
-                        {...turnOf(shown, m, i)}
-                      />
-                      <Reactions emoji={reactionsOn.get(m.id)} />
-                      {m.role === "assistant" && (
-                        <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
+                {shown.map((m, i) =>
+                  notes.away.has(m.id) ? (
+                    notes.runs.has(m.id) && (
+                      <HiddenNotes key={m.id} count={notes.runs.get(m.id)!} onShow={() => setNotesOpened((o) => new Set(o).add(m.id))} />
+                    )
+                  ) : (
+                    <Fragment key={m.id}>
+                      {m.id === newLine.current && (
+                        <div className="new-divider" role="separator" aria-label="New messages">
+                          <span>New</span>
+                        </div>
                       )}
-                      {!editing && deleting !== m.id && m.startsThread && !overGroup && (
-                        <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
-                      )}
-                      {!editing && deleting !== m.id && !m.startsThread && threadsOf.has(m.id) && (
-                        <ThreadChip agent={activeAgent} hub={agent.hubId} name={agent.name} thread={threadsOf.get(m.id)!} inPane={!!inPane} />
-                      )}
-                      {!editing && deleting !== m.id && ((editable && m === mine && !m.startsThread) || (deletable && yours(m)) || (threadable && keptIds.has(m.id) && !m.command && !m.startsThread)) && (
-                        <span className="msg-actions" role="toolbar" aria-label="Message actions">
-                          {threadable && keptIds.has(m.id) && !m.command && !m.startsThread && (
-                            <button type="button" className="msg-action" title="Reply in thread" onClick={() => openDmThread(activeAgent, m.id, !!inPane)}>
-                              Reply in thread
-                            </button>
-                          )}
-                          {editable && m === mine && !m.startsThread && (
-                            <button type="button" className="msg-action" title={whyNot ?? "Edit (↑)"} onClick={startEdit}>
-                              Edit
-                            </button>
-                          )}
-                          {deletable && yours(m) && (
-                            <button type="button" className="msg-action msg-action-danger" onClick={() => startDelete(m)}>
-                              Delete
-                            </button>
-                          )}
-                        </span>
-                      )}
-                      {deleting === m.id && hub && (
-                        <DeleteConfirm
-                          hub={hub}
-                          agentKey={activeAgent}
-                          agentId={agent.id}
-                          name={agent.name}
+                      <div
+                        className={`room-msg${editing && editing.id !== m.id && editing.aside.includes(m.id) ? " msg-dim" : ""}${openedThread === m.id ? " thread-open" : ""}${m.startsThread ? " thread-start" : ""}`}
+                        // A conversation of its own: opened by a click anywhere on it
+                        // (not a link, a button or a selection).
+                        onClick={
+                          m.startsThread && !overGroup
+                            ? (e) => {
+                                const t = e.target;
+                                if (t instanceof Element && t.closest("a, button, input, textarea, select, summary, [role='button'], .msg-confirm")) return;
+                                if (window.getSelection()?.toString()) return;
+                                openDmThread(activeAgent, m.id, !!inPane);
+                              }
+                            : undefined
+                        }
+                      >
+                        <DmMessage
                           message={m}
-                          replies={repliesTo(shown, m)}
-                          onClose={() => setDeleting(null)}
+                          author={agent.name}
+                          authorKey={agentKey(agent)}
+                          youOn={agent.hubId}
+                          home={hub?.label}
+                          sentOn={sentOn}
+                          origin={origin}
+                          onSubmitForm={submitForm}
+                          onRetry={retry}
+                          onRemove={discard}
+                          conversation={conversation}
+                          bossChat={conversation ? activeAgent : undefined}
+                          orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
+                          answered={exerciseAnswered(m, i, lastYours)}
+                          folded={foldsAway(m, told)}
+                          {...turnOf(shown, m, i)}
                         />
-                      )}
-                    </div>
-                  </Fragment>
-                ))}
+                        <Reactions emoji={reactionsOn.get(m.id)} />
+                        {m.role === "assistant" && (
+                          <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
+                        )}
+                        {!editing && deleting !== m.id && m.startsThread && !overGroup && (
+                          <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
+                        )}
+                        {!editing && deleting !== m.id && !m.startsThread && threadsOf.has(m.id) && (
+                          <ThreadChip agent={activeAgent} hub={agent.hubId} name={agent.name} thread={threadsOf.get(m.id)!} inPane={!!inPane} />
+                        )}
+                        {!editing && deleting !== m.id && ((editable && m === mine && !m.startsThread) || (deletable && yours(m)) || (threadable && keptIds.has(m.id) && !m.command && !m.startsThread)) && (
+                          <span className="msg-actions" role="toolbar" aria-label="Message actions">
+                            {threadable && keptIds.has(m.id) && !m.command && !m.startsThread && (
+                              <button type="button" className="msg-action" title="Reply in thread" onClick={() => openDmThread(activeAgent, m.id, !!inPane)}>
+                                Reply in thread
+                              </button>
+                            )}
+                            {editable && m === mine && !m.startsThread && (
+                              <button type="button" className="msg-action" title={whyNot ?? "Edit (↑)"} onClick={startEdit}>
+                                Edit
+                              </button>
+                            )}
+                            {deletable && yours(m) && (
+                              <button type="button" className="msg-action msg-action-danger" onClick={() => startDelete(m)}>
+                                Delete
+                              </button>
+                            )}
+                          </span>
+                        )}
+                        {deleting === m.id && hub && (
+                          <DeleteConfirm
+                            hub={hub}
+                            agentKey={activeAgent}
+                            agentId={agent.id}
+                            name={agent.name}
+                            message={m}
+                            replies={repliesTo(shown, m)}
+                            onClose={() => setDeleting(null)}
+                          />
+                        )}
+                      </div>
+                    </Fragment>
+                  ),
+                )}
                 {/* Desk's own agent says the setup in its DM while it's open. */}
                 <SetupInDm agent={agent} />
                 {convo.prompts.map((p) => (

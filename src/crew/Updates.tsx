@@ -214,36 +214,67 @@ function Refused({ problem }: { problem: string }) {
   );
 }
 
-/** The presets offered, as tiles: each its name and what it means. */
-function Presets({ updates, wide = false }: { updates: Updates; wide?: boolean }) {
+/** One of `choices`, side by side as a radio group: tiles of each one's
+ *  name and what it means where it says, else pills of its name. The
+ *  chosen one stands out; arrow keys move the choice. */
+function Choices<K extends string>({
+  label,
+  choices,
+  chosen,
+  onPick,
+  className,
+}: {
+  label: string;
+  choices: readonly { key: K; title: string; about?: string }[];
+  chosen: K | null;
+  onPick: (key: K) => void;
+  className: string;
+}) {
   const ids = useId();
-  const preset = presetOf(updates.cadence);
-  const { presets } = updates.offered;
-  const current = presets.findIndex((p) => p.key === preset);
+  const current = choices.findIndex((c) => c.key === chosen);
   return (
-    <div className={`upd-presets${wide ? " upd-presets-wide" : ""}`} role="radiogroup" aria-label="How you hear from it">
-      {presets.map((p, i) => (
+    <div className={className} role="radiogroup" aria-label={label}>
+      {choices.map((c, i) => (
         <button
-          key={p.key}
+          key={c.key}
           type="button"
           role="radio"
-          className="upd-preset"
-          aria-checked={preset === p.key}
+          className={c.about ? "upd-preset" : undefined}
+          aria-checked={chosen === c.key}
           tabIndex={i === Math.max(current, 0) ? 0 : -1}
-          onKeyDown={(k) => radioKeys(k, presets, current, (next) => updates.save({ preset: next.key }))}
-          aria-labelledby={`${ids}-${p.key}`}
-          aria-describedby={`${ids}-${p.key}-about`}
-          onClick={() => updates.save({ preset: p.key })}
+          onKeyDown={(k) => radioKeys(k, choices, current, (next) => onPick(next.key))}
+          aria-labelledby={c.about ? `${ids}-${c.key}` : undefined}
+          aria-describedby={c.about ? `${ids}-${c.key}-about` : undefined}
+          onClick={() => onPick(c.key)}
         >
-          <span id={`${ids}-${p.key}`} className="upd-preset-name">
-            {p.title}
-          </span>
-          <span id={`${ids}-${p.key}-about`} className="upd-preset-about">
-            {p.about}
-          </span>
+          {c.about ? (
+            <>
+              <span id={`${ids}-${c.key}`} className="upd-preset-name">
+                {c.title}
+              </span>
+              <span id={`${ids}-${c.key}-about`} className="upd-preset-about">
+                {c.about}
+              </span>
+            </>
+          ) : (
+            c.title
+          )}
         </button>
       ))}
     </div>
+  );
+}
+
+/** The presets offered, as tiles: each its name and what it means. */
+function Presets({ updates, wide = false }: { updates: Updates; wide?: boolean }) {
+  return (
+    <Choices
+      label="How you hear from it"
+      choices={updates.offered.presets}
+      chosen={presetOf(updates.cadence)}
+      onPick={(preset) => updates.save({ preset })}
+      className={`upd-presets${wide ? " upd-presets-wide" : ""}`}
+    />
   );
 }
 
@@ -467,29 +498,23 @@ function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; p
       )}
 
       {offered.workingNotes && (
-        <fieldset className="oversee-card upd-field">
+        <fieldset className="upd-field upd-choices">
           <legend>Working notes</legend>
-          {WORKING_NOTES.map((n) => (
-            <label key={n.key} className="oversee-check">
-              <input type="radio" name={`${ids}-notes`} checked={cadence.workingNotes === n.key} onChange={() => save({ set: { workingNotes: n.key } })} />
-              <span className="oversee-check-text">
-                {n.title}
-                <span className="oversee-sub">{n.about}</span>
-              </span>
-            </label>
-          ))}
-          <span className="oversee-sub">The short notes {agent.name} writes while sessions work. Hidden notes stay searchable, and the roundup sums them up.</span>
+          <span className="oversee-sub">The short notes {agent.name} writes while sessions work: what it looked at, what it started, what it’s waiting on.</span>
+          <Choices
+            label="Working notes"
+            choices={WORKING_NOTES}
+            chosen={cadence.workingNotes}
+            onPick={(workingNotes) => save({ set: { workingNotes } })}
+            className="upd-presets upd-presets-wide"
+          />
+          <span className="oversee-sub">Hidden notes stay searchable, and the roundup sums them up.</span>
         </fieldset>
       )}
 
-      <fieldset className="oversee-card upd-field">
+      <fieldset className="upd-field upd-choices">
         <legend>Roundup</legend>
-        {EVERY.map((e) => (
-          <label key={e.key} className="oversee-check">
-            <input type="radio" name={`${ids}-every`} checked={cadence.roundup === e.key} onChange={() => save({ set: { roundup: e.key } })} />
-            <span className="oversee-check-text">{e.title}</span>
-          </label>
-        ))}
+        <Choices label="Roundup every" choices={EVERY} chosen={cadence.roundup} onPick={(roundup) => save({ set: { roundup } })} className="seg upd-every" />
         <span className="oversee-sub">Skipped when nothing happened. A roundup starts with one line saying what matters most.</span>
       </fieldset>
 

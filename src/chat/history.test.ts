@@ -214,6 +214,29 @@ describe("reading a DM's history", () => {
     ]);
   });
 
+  it("reads how much a boss's working note or notice row matters, never on your words nor a weight it doesn't know", async () => {
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "agent", text: "Checked the queue.", mark: { note: true, weight: "routine" } },
+          { id: "h2", from: "agent", text: "Ticket 3 failed.", mark: { delivery: "notice", noticed: true, notice: "failed", weight: "important" } },
+          { id: "h3", from: "agent", text: "Looked again.", mark: { note: true, weight: "trivial" } },
+          { id: "h4", from: "user", text: "odd", mark: { weight: "routine" } },
+          { id: "h5", from: "agent", text: "Older hub's note.", mark: { note: true } },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "scout");
+    expect(page!.messages.map((m) => [m.id, m.weight])).toEqual([
+      ["h1", "routine"],
+      ["h2", "important"],
+      ["h3", undefined],
+      ["h4", undefined],
+      ["h5", undefined],
+    ]);
+  });
+
   it("asks for the page before a message", async () => {
     answer(() => json({ messages: [], more: false }));
     await fetchHistory(hub, "scout", "h1");

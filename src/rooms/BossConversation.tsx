@@ -2,6 +2,7 @@ import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
 import { memo, useState, type ReactNode } from "react";
 import { splitKey } from "../chat/thread";
 import type { Agent, ChatMessage } from "../chat/types";
+import type { WorkingNotes } from "../crew/cadence";
 import { BossWorkLists } from "../floor/BossWork";
 import { useMinute } from "../floor/RightNow";
 import { clock } from "../floor/time";
@@ -101,6 +102,58 @@ export const turnsTold = (messages: readonly ChatMessage[]): ReadonlySet<string>
 /** Whether `m` is a working note of a turn that told you something
  *  (`told`): folded away under what it told. */
 export const foldsAway = (m: ChatMessage, told: ReadonlySet<string>): boolean => !!m.note && !!m.turn && told.has(m.turn);
+
+/** Whether `notes`, your working-notes setting (null: all), keeps `m`, a
+ *  row of a boss's conversation (`conversation`), from sight: a working
+ *  note or notice row its hub weighed below what you see, or a note still
+ *  being said (`live`) before its weight is known, while they're off.
+ *  Anything the hub didn't weigh shows, as does a note folded under what
+ *  its turn told you (`told`). */
+export const notesHidden =
+  (notes: WorkingNotes | null, conversation: boolean, told: ReadonlySet<string>, live: (m: ChatMessage) => boolean) =>
+  (m: ChatMessage): boolean => {
+    if (!notes || notes === "all" || (!m.note && !noticeRow(m, conversation)) || foldsAway(m, told)) return false;
+    if (m.weight) return notes === "off" || m.weight === "routine";
+    return notes === "off" && !!m.note && live(m);
+  };
+
+/** The rows of `messages` `hidden` keeps from sight, in runs of them side
+ *  by side, but for the runs `opened` (by their first row's id): every
+ *  such row's id, and the first of each run with how many it holds. */
+export const notesAway = (
+  messages: readonly ChatMessage[],
+  hidden: (m: ChatMessage) => boolean,
+  opened: ReadonlySet<string>,
+): { away: ReadonlySet<string>; runs: ReadonlyMap<string, number> } => {
+  const runs = messages
+    .reduce<{ on: boolean; runs: string[][] }>(
+      (r, m) =>
+        !hidden(m)
+          ? { on: false, runs: r.runs }
+          : { on: true, runs: r.on ? [...r.runs.slice(0, -1), [...(r.runs.at(-1) ?? []), m.id]] : [...r.runs, [m.id]] },
+      { on: false, runs: [] },
+    )
+    .runs.filter(([first]) => !opened.has(first!));
+  return { away: new Set(runs.flat()), runs: new Map(runs.map((ids) => [ids[0]!, ids.length])) };
+};
+
+/** In place of a run of working notes your setting hides: how many, and
+ *  the way to see them here. */
+export function HiddenNotes({ count, onShow }: { count: number; onShow: () => void }) {
+  return (
+    <div className="dm-notes-hidden small">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <path d="M4 6h16M4 12h10M4 18h6" />
+      </svg>
+      <span>
+        {count} working {count === 1 ? "note" : "notes"} ·{" "}
+        <button type="button" className="link dm-notes-show" onClick={onShow}>
+          {count === 1 ? "Show it" : "Show them"}
+        </button>
+      </span>
+    </div>
+  );
+}
 
 /** A boss's working note beside what its turn told you: one muted line,
  *  opening to all of it. */

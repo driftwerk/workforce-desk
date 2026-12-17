@@ -8,6 +8,7 @@ import type { Place } from "./places";
 import { levelOf, type NotifyLevel } from "./prefs";
 import { laterPoint, pointOf } from "./reads";
 import { keyOf, LOCAL, machineOf } from "../hub/machines";
+import { bossHeld } from "./bossHeld";
 
 // One gate for every notification Desk sends: a session, a DM, a room.
 // Each place's level says what may interrupt you; the main window alone
@@ -88,9 +89,10 @@ const delivered = (room: Room | undefined, m: RoomMessage) => {
 /** What each session showed last, to tell a change from a repeat. */
 const shownBefore = new Map<string, SessionState>();
 
-/** An events socket's part: a session that starts needing you or
- *  finishes, on any engine (by its key, see `keyOf`), and a delivery into
- *  one of your rooms (this computer's). */
+/** An events socket's part: a session that starts needing you (unless
+ *  the boss that runs it holds that for its roundup) or finishes, on any
+ *  engine (by its key, see `keyOf`), and a delivery into one of your rooms
+ *  (this computer's). */
 export function noticesFrom(e: EngineEvent): void {
   const machine = machineOf(e);
   if (e.type === "snapshot") for (const s of e.sessions) shownBefore.set(keyOf(machine, s.id), shownState(s));
@@ -99,13 +101,18 @@ export function noticesFrom(e: EngineEvent): void {
     const state = shownState(e.session);
     const n = notificationFor(shownBefore.get(key), e.session, key);
     shownBefore.set(key, state);
-    if (n)
-      notifyPlace({
+    if (n) {
+      const notice: Notice = {
         ...n,
         place: { kind: "session", session: key },
         urgency: state === "blocked" ? "needs" : "forYou",
         id: `session:${key}:${state}:${e.session.updatedAt}`,
-      });
+      };
+      // What a session its boss runs needs you for is the boss's to tell,
+      // as your settings for it say.
+      if (e.session.waitsOnYou && (state === "blocked" || state === "asking")) void bossHeld(key).then((held) => held || notifyPlace(notice));
+      else notifyPlace(notice);
+    }
   }
   if (machine === LOCAL && e.type === "roomMessage" && e.message.delivery) delivered(useDesk.getState().rooms[e.message.roomId], e.message);
 }

@@ -1,5 +1,6 @@
 import { parse, stringify } from "smol-toml";
 import type { DeskHub } from "../hub/client";
+import type { BossUpdates } from "../hub/types";
 
 // How and when a boss tells you what happened: its `[oversight.updates]`
 // cadence keys, as the hub reads them (unsaid, Balanced). Each kind of news
@@ -73,11 +74,11 @@ export const ROUTES: readonly { key: Route; title: string }[] = [
 ];
 
 export const EVERY: readonly { key: RoundupEvery; title: string }[] = [
-  { key: "30m", title: "Every 30 minutes" },
-  { key: "1h", title: "Every hour" },
-  { key: "2h", title: "Every 2 hours" },
-  { key: "meals", title: "Morning, lunch and end of day" },
-  { key: "never", title: "Never — only right-away items" },
+  { key: "30m", title: "Every 30 min" },
+  { key: "1h", title: "Hourly" },
+  { key: "2h", title: "Every 2 h" },
+  { key: "meals", title: "At 9:00, 12:30 and 17:30" },
+  { key: "never", title: "Never" },
 ];
 
 export const DECIDED: readonly { key: Decided; title: string }[] = [
@@ -95,9 +96,9 @@ export const PRESETS: readonly { key: PresetName; title: string; about: string }
 ];
 
 export const WORKING_NOTES: readonly { key: WorkingNotes; title: string; about: string }[] = [
-  { key: "off", title: "Off", about: "None in the chat. The roundup sums them up." },
-  { key: "important", title: "Important only", about: "A failure, a question, a request, a limit, or a turn where it acted." },
   { key: "all", title: "All", about: "Every note, as it works." },
+  { key: "important", title: "Important only", about: "A failure, a question, a request, a limit, or a turn where it acted." },
+  { key: "off", title: "Off", about: "None in the chat. The roundup sums them up." },
 ];
 
 /** What each preset sets: the six rows, the roundup and the working
@@ -271,6 +272,20 @@ export const readUpdates = (u: Readonly<Record<string, unknown>>): { cadence: Ca
     workingNotes: one("working_notes", WORKING_NOTES, d.workingNotes, "Which of its working notes you see must be none, the important ones, or all."),
   };
   return { cadence, problem: problems[0] ?? problemOf(cadence) };
+};
+
+/** Which of a conversation boss's working notes its chat shows you, as
+ *  its hub answers `updates`; null (all of them) where that hub doesn't
+ *  offer the choice, isn't known yet, or answers what Desk can't read. */
+export const workingNotesOf = (updates: BossUpdates | null | undefined): WorkingNotes | null =>
+  Array.isArray(updates?.options) && offeredBy(updates.options).workingNotes ? readUpdates(updates.settings ?? {}).cadence.workingNotes : null;
+
+/** Whether a conversation boss's `updates` keep what needs you from
+ *  interrupting you now: it comes in the roundup, only if you ask, or
+ *  waits out the quiet hours. */
+export const needsYouHeld = (updates: BossUpdates): boolean => {
+  const { cadence } = readUpdates(updates.settings ?? {});
+  return cadence.needs_you !== "right_away" || (updates.quietNow && !cadence.quietNeedsYou);
 };
 
 /** The cadence the config says, or Balanced (the base to write from) where

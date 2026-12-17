@@ -4103,6 +4103,22 @@ samp,
 .msg-note-fold[open] > summary {
   margin-bottom: 6px;
 }
+/* In place of the working notes your setting hides: one quiet line,
+   opening them where they were. */
+.dm-notes-hidden {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 4px;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+.dm-notes-hidden .dm-notes-show {
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 
 .jump-pill-count {
   margin-left: 8px;

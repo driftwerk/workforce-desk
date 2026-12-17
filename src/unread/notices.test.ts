@@ -12,6 +12,9 @@ const { useDesk } = await import("../hub/store");
 const { useReads } = await import("./reads");
 const { interrupts, notifyPlace, resetSent } = await import("./notices");
 const { setLevel } = await import("./prefs");
+const { useChat } = await import("../chat/store");
+const { DeskHub } = await import("../hub/client");
+const { useBossUpdatesOf } = await import("../rooms/bossState");
 
 const room = { kind: "room", room: "r1" } as const;
 const n = (over: Partial<Notice> = {}): Notice => ({ place: room, urgency: "forYou", id: "x", title: "t", body: "b", ...over });
@@ -84,6 +87,72 @@ describe("sessions", () => {
     noticesFrom({ type: "session", session: s("blocked", "2") });
     noticesFrom({ type: "session", session: s("blocked", "3") });
     expect(sent).toEqual([{ title: "acme-web needs you", body: "Waiting for an answer" }]);
+  });
+});
+
+describe("a session a boss runs", () => {
+  let wheel: "boss" | "person";
+  const charges = () => [{ session: "s2", group: null, boss: "desk", bossName: "Desk", how: "handed", wheel, wheelSince: null, since: "1", releasedAt: null }];
+  const s = (state: string, updatedAt: string) =>
+    ({ id: "s2", name: "acme-api", state, live: true, updatedAt, pending: null, waitsOnYou: "Desk left this to you." }) as never;
+  let answer: () => Response;
+  const asked = vi.fn();
+
+  beforeEach(() => {
+    asked.mockClear();
+    wheel = "boss";
+    useDesk.setState({
+      hub: new DeskHub({
+        fetch: async (_method, path) => (path.startsWith("/api/desk/charges") ? Response.json(charges()) : new Response("{}", { status: 404 })),
+        socket: () => ({}) as never,
+      }),
+    });
+    useChat.setState({
+      hubs: [{ id: "local", label: "This Mac", url: "https://local.test", local: true, revision: "t" }],
+      roster: [{ hubId: "local", id: "desk", name: "Desk", model: null, provider: null, isDefault: false }],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string) => {
+        asked(new URL(String(input)).pathname);
+        return answer();
+      }),
+    );
+  });
+
+  const needsYou = (needs_you: string) => () =>
+    Response.json({ settings: { needs_you }, preset: null, options: ["needs_you_off"], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" });
+
+  const blocked = async (updatedAt: string) => {
+    const { noticesFrom } = await import("./notices");
+    noticesFrom({ type: "snapshot", sessions: [s("working", updatedAt)], restore: [], rooms: [] });
+    noticesFrom({ type: "session", session: s("blocked", `${updatedAt}b`) });
+  };
+
+  it("tells you it needs you only as that boss's settings say: never when they're Off or in the roundup", async () => {
+    for (const route of ["ask", "roundup"]) {
+      answer = needsYou(route);
+      await blocked(route);
+      await vi.waitFor(() => expect(useBossUpdatesOf.getState()["local/desk"]?.settings.needs_you).toBe(route));
+      await new Promise((go) => setTimeout(go, 0));
+    }
+    expect(sent).toEqual([]);
+    answer = needsYou("right_away");
+    await blocked("now");
+    await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api needs you", body: "Waiting for an answer" }]));
+  });
+
+  it("tells you as ever while you drive it, and where its boss has no such settings", async () => {
+    answer = needsYou("ask");
+    wheel = "person";
+    await blocked("1");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(asked).not.toHaveBeenCalled();
+    useBossUpdatesOf.setState({}, true);
+    answer = () => Response.json({ error: "not found" }, { status: 404 });
+    wheel = "boss";
+    await blocked("2");
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
   });
 });
 

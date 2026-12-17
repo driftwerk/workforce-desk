@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { BALANCED, cadenceOf, changed, offeredBy, presetOf, problemOf, readCadence, readUpdates, reportsOf, summaryOf, withCadence, withPreset, wireOf } from "./cadence";
+import type { BossUpdates } from "../hub/types";
+import {
+  BALANCED,
+  cadenceOf,
+  changed,
+  needsYouHeld,
+  offeredBy,
+  presetOf,
+  problemOf,
+  readCadence,
+  readUpdates,
+  reportsOf,
+  summaryOf,
+  withCadence,
+  withPreset,
+  wireOf,
+  workingNotesOf,
+} from "./cadence";
 
 describe("the boss's cadence in its config", () => {
   it("is Balanced unsaid, and reads what is written", () => {
@@ -126,5 +143,36 @@ describe("a conversation boss's settings", () => {
     expect(reportsOf(withPreset(BALANCED, "very_quiet"), ALL)).toBe("Roundups every 2 h · working notes: off");
     expect(reportsOf(BALANCED, offeredBy([]))).toBe("Roundups every hour");
     expect(problemOf({ ...BALANCED, roundup: "never", finished: "ask", progress: "ask", stopped: "roundup" })).toMatch(/the boss stopping would never be told/);
+  });
+});
+
+describe("what a conversation boss's hub answers of its updates", () => {
+  const updates = (settings: Record<string, unknown>, over: Partial<BossUpdates> = {}): BossUpdates => ({
+    settings,
+    preset: null,
+    options: ["needs_you_off", "stopped", "working_notes", "very_quiet"],
+    nextRoundup: null,
+    held: { roundup: 0, kept: 0, needsYou: 0 },
+    quietNow: false,
+    store: "config",
+    ...over,
+  });
+
+  it("says which working notes show, and none hidden where the hub doesn't offer the choice or isn't known", () => {
+    expect(workingNotesOf(updates({ working_notes: "off" }))).toBe("off");
+    expect(workingNotesOf(updates({ working_notes: "all" }))).toBe("all");
+    expect(workingNotesOf(updates({}))).toBe("important");
+    expect(workingNotesOf(updates({ working_notes: "off" }, { options: [] }))).toBeNull();
+    expect(workingNotesOf(null)).toBeNull();
+    expect(workingNotesOf(undefined)).toBeNull();
+  });
+
+  it("holds what needs you unless it comes right away, and in the quiet hours unless that still gets through", () => {
+    expect(needsYouHeld(updates({ needs_you: "right_away" }))).toBe(false);
+    expect(needsYouHeld(updates({ needs_you: "roundup" }))).toBe(true);
+    expect(needsYouHeld(updates({ needs_you: "ask" }))).toBe(true);
+    expect(needsYouHeld(updates({ needs_you: "right_away", quiet_needs_you: false }, { quietNow: true }))).toBe(true);
+    expect(needsYouHeld(updates({ needs_you: "right_away", quiet_needs_you: true }, { quietNow: true }))).toBe(false);
+    expect(needsYouHeld(updates({ needs_you: "right_away", quiet_needs_you: false }))).toBe(false);
   });
 });

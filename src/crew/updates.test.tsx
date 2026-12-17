@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { Agent, HubAccount } from "../chat/types";
@@ -91,12 +91,12 @@ describe("Settings › Updates", () => {
     held = [];
     render(<UpdatesSettings agent={BOSS} />);
     await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Finished: Right away" })));
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Every 2 hours" })));
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Every 2 h" })));
     expect((screen.getByRole("radio", { name: "Finished: Right away" }) as HTMLInputElement).checked).toBe(true);
     // The first write lands: the second change stays shown.
     await vi.waitFor(() => expect(held!.length).toBe(1));
     await act(async () => held!.shift()!());
-    expect((screen.getByRole("radio", { name: "Every 2 hours" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("radio", { name: "Every 2 h" }).getAttribute("aria-checked")).toBe("true");
     await vi.waitFor(() => expect(held!.length).toBe(1));
     await act(async () => held!.shift()!());
     await vi.waitFor(() => expect(config).toContain('roundup = "2h"'));
@@ -106,9 +106,9 @@ describe("Settings › Updates", () => {
 
   it("won't hold news for roundups that never come, and says why", async () => {
     render(<UpdatesSettings agent={BOSS} />);
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Never — only right-away items" })));
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Never" })));
     expect((await screen.findByRole("alert")).textContent).toMatch(/With no roundups, finished work and progress would never be told/);
-    expect((screen.getByRole("radio", { name: "Every hour" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("radio", { name: "Hourly" }).getAttribute("aria-checked")).toBe("true");
     expect(asked.some((a) => a.method === "PUT")).toBe(false);
   });
 
@@ -232,6 +232,23 @@ describe("a boss that runs as one conversation", () => {
     expect(screen.getByRole("group", { name: "Working notes" })).toBeTruthy();
   });
 
+  it("offers the working notes as tiles and the roundup as pills, one stop each in the tab order, moved with the arrow keys", async () => {
+    settings();
+    const notes = await screen.findByRole("radiogroup", { name: "Working notes" });
+    const tiles = within(notes).getAllByRole("radio");
+    expect(tiles.map((t) => t.querySelector(".upd-preset-name")?.textContent)).toEqual(["All", "Important only", "Off"]);
+    expect(tiles.map((t) => t.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+    expect(tiles.filter((t) => t.tabIndex === 0)).toEqual([screen.getByRole("radio", { name: "Important only" })]);
+    await act(async () => fireEvent.keyDown(screen.getByRole("radio", { name: "Important only" }), { key: "ArrowRight" }));
+    const every = screen.getByRole("radiogroup", { name: "Roundup every" });
+    expect(within(every).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Every 30 min", "Hourly", "Every 2 h", "At 9:00, 12:30 and 17:30", "Never"]);
+    expect(within(every).getAllByRole("radio").filter((r) => r.tabIndex === 0)).toEqual([screen.getByRole("radio", { name: "Hourly" })]);
+    await act(async () => fireEvent.keyDown(screen.getByRole("radio", { name: "Hourly" }), { key: "ArrowLeft" }));
+    await vi.waitFor(() => expect(changes).toEqual([{ working_notes: "off" }, { roundup: "30m" }]));
+    expect(screen.getByRole("radio", { name: "Off" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Every 30 min" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("says what the hub refuses, and shows again what stands", async () => {
     refusal = "Not changed: with no roundups, finished work would never be told.";
     settings();
@@ -246,7 +263,7 @@ describe("a boss that runs as one conversation", () => {
     settings();
     const finished = await screen.findByRole("radio", { name: "Finished: Right away" });
     await act(async () => fireEvent.click(finished));
-    await vi.waitFor(() => expect((screen.getByRole("radio", { name: "Every 2 hours" }) as HTMLInputElement).checked).toBe(true));
+    await vi.waitFor(() => expect(screen.getByRole("radio", { name: "Every 2 h" }).getAttribute("aria-checked")).toBe("true"));
     expect((screen.getByRole("radio", { name: "Finished: Right away" }) as HTMLInputElement).checked).toBe(true);
     expect(changes).toEqual([{ finished: "right_away" }]);
   });
