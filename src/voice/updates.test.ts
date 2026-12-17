@@ -78,4 +78,9 @@ describe("each agent's choice as Desk keeps it", () => {
     });
     expect(knownSpoken(undefined)).toEqual({});
   });
+
+  it("says updates in the agent's own voice where a live engine's was chosen, which can't say them", () => {
+    const puck = { said: ["needs_you"], voice: { provider: "gemini-live", voice: "Puck" } };
+    expect(knownSpoken({ "h/a": puck })).toEqual({ "h/a": { ...SPOKEN, said: ["needs_you"], voice: null } });
+  });
 });

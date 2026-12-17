@@ -2,6 +2,7 @@ import type { HubMessage } from "../chat/history";
 import type { DeliveryKind } from "../chat/types";
 import type { EventKind, MentionedUpdate } from "../hub/types";
 import type { VoiceSpec } from "../platform";
+import { speaks } from "../settings/voiceCatalog";
 
 /** The kinds of update an agent may say aloud, as its Settings name them. */
 export type Told = "needs_you" | "problems" | "finished" | "progress" | "routine";
@@ -66,7 +67,7 @@ const spokenOf = (saved: unknown): Spoken | null => {
   return {
     said: kinds ? TOLD.map((t) => t.kind).filter((k) => kinds.includes(k)) : SPOKEN.said,
     brief: flag("brief"),
-    voice: isVoice(s.voice) ? s.voice : null,
+    voice: isVoice(s.voice) && speaks(s.voice.provider) ? s.voice : null,
     quietInCall: flag("quietInCall"),
     quietAtNight: flag("quietAtNight"),
     waitTurn: flag("waitTurn"),

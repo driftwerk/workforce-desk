@@ -74,16 +74,6 @@ impl Protocol for GeminiLive {
         Some(json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string())
     }
 
-    fn say(&self, text: &str) -> String {
-        json!({
-            "clientContent": {
-                "turns": [{ "role": "user", "parts": [{ "text": format!("(From Desk, not the user) Tell the user: {text}") }] }],
-                "turnComplete": true,
-            },
-        })
-        .to_string()
-    }
-
     fn tool_result(&self, call_id: &str, text: &str) -> Vec<String> {
         vec![
             json!({
@@ -262,16 +252,5 @@ mod tests {
         );
         assert_eq!(GeminiLive.output_rate(), 24_000);
         assert_eq!(GeminiLive.close(), None);
-    }
-
-    #[test]
-    fn says_as_desk_not_as_the_user() {
-        let m = json(&GeminiLive.say("Atlas is offline."));
-        let text = m["clientContent"]["turns"][0]["parts"][0]["text"]
-            .as_str()
-            .unwrap();
-        assert!(
-            text.starts_with("(From Desk, not the user)") && text.ends_with("Atlas is offline.")
-        );
     }
 }

@@ -14,7 +14,7 @@ import { useVoiceStore } from "./store";
 import { CALL_WAIT_MS, readUpdate, REPLY_SILENCE_MS, SAYING_MAX_MS, setSpoken, spokenOf, stopSaying, testUpdate, useVoice, type Heard } from "./useVoice";
 import { SAMPLE_UPDATE, saidAt, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn((command: string) => Promise.resolve(command === "voice_speak" || undefined)) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("@tauri-apps/plugin-global-shortcut", () => ({ register: vi.fn(), unregister: vi.fn() }));
 vi.mock("../hub/client", async (actual) => ({ ...(await actual<typeof import("../hub/client")>()), deskCall: vi.fn() }));
@@ -460,6 +460,19 @@ describe("a test update", () => {
     const silent = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
     await vi.advanceTimersByTimeAsync(REPLY_SILENCE_MS);
     expect(await silent).toBe("Voice didn’t say it. Try again, or check Settings → Voice.");
+  });
+
+  it("says it was stopped, not that voice failed, when a stop came while it was made", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(false);
+    const stopped = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
+    await settle();
+    expect(await stopped).toBe("Stopped before it was said.");
+    useVoiceStore.setState({ status: { state: "off" } });
+    vi.mocked(invoke).mockResolvedValueOnce(null);
+    const aside = testUpdate(hub, allan, () => undefined).catch((e: Error) => e.message);
+    await settle();
+    expect(await aside).toBe("Stopped before it was said.");
+    expect(useVoiceStore.getState().aside).toBeNull();
   });
 
   it("plays one at a time for an agent, and waits for no engine that never stops", async () => {

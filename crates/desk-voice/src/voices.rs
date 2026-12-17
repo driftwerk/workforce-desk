@@ -29,6 +29,18 @@ impl Provider {
     pub fn is_live(self) -> bool {
         matches!(self, Provider::GptLive | Provider::GeminiLive)
     }
+
+    /// What the person knows it as.
+    pub fn name(self) -> &'static str {
+        match self {
+            Provider::Kokoro => "Kokoro",
+            Provider::FishAudio => "Fish Audio",
+            Provider::Elevenlabs => "ElevenLabs",
+            Provider::Openai => "OpenAI",
+            Provider::GptLive => "GPT-Live",
+            Provider::GeminiLive => "Gemini Live",
+        }
+    }
 }
 
 /// A voice: `{provider, model?, voice?, speed?}`. `speed` is how fast it
@@ -315,6 +327,26 @@ pub fn live_voice(member: &Member, engine: Provider) -> Option<&str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn each_provider_is_named_as_the_apps_catalog_names_it() {
+        let catalog = include_str!("../../../src/settings/voiceCatalog.ts")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for provider in [
+            Provider::Kokoro,
+            Provider::FishAudio,
+            Provider::Elevenlabs,
+            Provider::Openai,
+            Provider::GptLive,
+            Provider::GeminiLive,
+        ] {
+            let id = serde_json::to_value(provider).unwrap();
+            let entry = format!("id: {id}, name: \"{}\",", provider.name());
+            assert!(catalog.contains(&entry), "{entry}");
+        }
+    }
 
     #[test]
     fn hearing_reads_as_the_app_writes_it() {

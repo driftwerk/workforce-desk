@@ -56,8 +56,6 @@ pub trait Protocol: Send + Sync + 'static {
     fn audio(&self, samples: &[f32]) -> String;
     /// The microphone stopped (push-to-talk released).
     fn audio_end(&self) -> Option<String>;
-    /// Something Desk wants the model to tell the user.
-    fn say(&self, text: &str) -> String;
     fn tool_result(&self, call_id: &str, text: &str) -> Vec<String>;
     /// A graceful goodbye before the socket closes.
     fn close(&self) -> Option<String>;

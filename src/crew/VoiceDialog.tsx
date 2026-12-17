@@ -122,6 +122,7 @@ export function VoiceDialog({
   who,
   current,
   defaultVoice,
+  offers = () => true,
   onUse,
   onClose,
 }: {
@@ -132,11 +133,13 @@ export function VoiceDialog({
   /** Their own voice, or null on the default. */
   current: VoiceSpec | null;
   defaultVoice: VoiceSpec;
+  /** The providers offered, by id: all of them unless given. */
+  offers?: (provider: string) => boolean;
   onUse: (spec: VoiceSpec | null) => Promise<void> | void;
   onClose: () => void;
 }) {
   const hub = useDesk((s) => s.hub);
-  const start = current ?? defaultVoice;
+  const start = current && offers(current.provider) ? current : defaultVoice;
   const [provider, setProvider] = useState(start.provider);
   const [choice, setChoice] = useState<VoiceSpec>(start);
   const [have, setHave] = useState<string[] | null>(null);
@@ -189,7 +192,7 @@ export function VoiceDialog({
       <div className="dialog-body">
         <nav className="brain-nav" aria-label="Voice providers">
           <div className="brain-group">
-            {VOICE_PROVIDERS.map((vp) => (
+            {VOICE_PROVIDERS.filter((vp) => offers(vp.id)).map((vp) => (
               <button
                 key={vp.id}
                 type="button"

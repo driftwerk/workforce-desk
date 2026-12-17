@@ -168,6 +168,17 @@ impl Cascade {
         self.send(Input::Speak { speech, meanwhile });
     }
 
+    /// Says `text` in `voice` (Kokoro's default when `None`).
+    pub fn speak(&self, text: String, voice: Option<VoiceSpec>) {
+        self.say(Speech::Text(text, voice), false);
+    }
+
+    /// Says `text` while the reply to what was asked is still to come: once
+    /// it's said, the conversation goes on waiting for that reply.
+    pub fn say_meanwhile(&self, text: String, voice: Option<VoiceSpec>) {
+        self.say(Speech::Text(text, voice), true);
+    }
+
     /// Listens this way from now on: by name, or for the one conversation
     /// that holds the microphone (see [`ListenMode`]).
     pub fn set_mode(&self, mode: ListenMode) {
@@ -209,14 +220,6 @@ impl VoiceEngine for Cascade {
 
     fn push_to_talk(&self, pressed: bool) {
         self.send(Input::PushToTalk(pressed));
-    }
-
-    fn speak(&self, text: String, voice: Option<VoiceSpec>) {
-        self.say(Speech::Text(text, voice), false);
-    }
-
-    fn say_meanwhile(&self, text: String, voice: Option<VoiceSpec>) {
-        self.say(Speech::Text(text, voice), true);
     }
 
     fn play(&self, audio: Audio) {

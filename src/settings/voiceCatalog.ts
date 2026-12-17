@@ -123,6 +123,16 @@ export const keyName = (keyPath: string): string => keyPath.split("/")[1] ?? key
 
 export const providerById = (id: string): VoiceProvider | undefined => VOICE_PROVIDERS.find((p) => p.id === id);
 
+const LIVE = new Set(["gpt-live", "gemini-live"]);
+const SPOKEN = new Set(["kokoro", "fish_audio", "elevenlabs", "openai"]);
+
+/** Whether `provider` is a live engine, whose voices are only heard in its
+ *  own sessions. */
+export const isLiveProvider = (provider: string): boolean => LIVE.has(provider);
+
+/** Whether Desk can say words in `provider`'s voices. */
+export const speaks = (provider: string): boolean => SPOKEN.has(provider);
+
 /** Voices the voice engine itself knows (Kokoro's speakers, the live
  *  engines' voices). */
 export const engineVoices = (provider: string): Promise<VoiceChoice[]> =>

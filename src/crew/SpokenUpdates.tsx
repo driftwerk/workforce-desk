@@ -9,6 +9,8 @@ import { MenuPicker } from "../ui/MenuPicker";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEVELS, levelOf, saidAt, SPEECH_FEATURE, SPOKEN, TOLD, type Spoken } from "../voice/updates";
+import { speaks } from "../settings/voiceCatalog";
+import { voiceFor } from "../voice/route";
 import { setSpoken, testUpdate, type Heard } from "../voice/useVoice";
 import { useVoices, VoiceDialog } from "./VoiceDialog";
 
@@ -96,9 +98,9 @@ function Choices({ agent, hub, spoken }: { agent: Agent; hub: HubRef | undefined
 
 /** The voice `agent`'s updates are said in: its own, or another. */
 function UpdateVoice({ agent, spoken, onChange }: { agent: Agent; spoken: Spoken; onChange: (voice: VoiceSpec | null) => void }) {
+  const agentVoices = useSettings((s) => s.agentVoices);
   const defaultVoice = useSettings((s) => s.defaultVoice);
-  const own = useSettings((s) => s.agentVoices[agentKey(agent)] ?? null);
-  const theirs = own ?? defaultVoice;
+  const theirs = voiceFor(agent, agentVoices, defaultVoice);
   const ownName = useVoiceName(theirs);
   const otherName = useVoiceName(spoken.voice ?? theirs);
   const ownLabel = `Their own voice (${ownName})`;
@@ -129,6 +131,7 @@ function UpdateVoice({ agent, spoken, onChange }: { agent: Agent; spoken: Spoken
           who={agent.name}
           current={spoken.voice}
           defaultVoice={theirs}
+          offers={speaks}
           onUse={(spec) => onChange(spec)}
           onClose={() => setChoosing(false)}
         />
