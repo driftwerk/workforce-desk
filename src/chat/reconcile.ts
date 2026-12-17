@@ -11,8 +11,8 @@
 // hub kept no copy of goes by its own time among what it kept, never below
 // what was said after it: nor below a message sent from here after it, which
 // it goes before once that one is kept.
-import { ranBy } from "./cards";
 import { LOCAL_ID } from "./history";
+import { toolNameOf } from "./toolLine";
 import type { ChatMessage } from "./types";
 
 /** How much earlier than a live message the hub's copy of it may say it
@@ -26,6 +26,9 @@ const unnamed = (m: ChatMessage): boolean =>
 /** What a message says, whatever its spacing: the tools a live answer shows
  *  and the steps a kept one does are not its words. */
 const wordsOf = (m: ChatMessage): string => m.content.replace(/\s+/g, " ").trim();
+
+/** The tools `m` ran, by name: live, or as kept steps. */
+const ranBy = (m: ChatMessage): string[] => [...(m.steps ?? []).map((s) => s.tool), ...m.tools.map((t) => t.name)].map(toolNameOf);
 
 /** Whether `live`'s tools are among `kept`'s, in the order they ran. */
 const ranWithin = ([tool, ...rest]: readonly string[], kept: readonly string[]): boolean => {

@@ -127,7 +127,7 @@ describe("conversation", () => {
     ]);
     expect(s.messages.map((m) => m.content)).toEqual(["Right."]);
     expect(s.messages[0]!.tools).toEqual([
-      { name: "memory.recall", done: true, startedAt: expect.any(Number) },
+      { name: "memory.recall", done: true, startedAt: expect.any(Number), endedAt: expect.any(Number) },
     ]);
   });
 

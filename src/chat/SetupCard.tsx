@@ -112,9 +112,9 @@ export function SetupCards({
 }: {
   origin: FileHome;
   /** When its turn started, at the latest: its first setup's call, else
-   *  the message before it. */
+   *  where its span begins. */
   since: string;
-  /** When the next message came, where one has. */
+  /** Where its span ends, where it has. */
   until?: string;
   count: number;
   api?: ConnectionsApi;

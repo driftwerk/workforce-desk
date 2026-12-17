@@ -715,7 +715,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
         working: s.working && step(s, msg, now),
         messages: updateLast(s.messages, (m) => {
           const i = m.tools.findIndex((t) => !t.done);
-          return i < 0 ? m : { ...m, tools: m.tools.map((t, j) => (j === i ? { ...t, done: true } : t)) };
+          return i < 0 ? m : { ...m, tools: m.tools.map((t, j) => (j === i ? { ...t, done: true, endedAt: now } : t)) };
         }),
       };
     case "error": {

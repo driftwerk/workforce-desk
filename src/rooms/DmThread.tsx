@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from
 import { toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
-import { cardSpans } from "../chat/cards";
+import { proposalSpans, setupSpans } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { isRunning, useChat } from "../chat/store";
 import { splitKey, threadKey, type ThreadSummary } from "../chat/thread";
@@ -287,7 +287,9 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
     notesHidden(workingNotesOf(updates), conversation, turnsTold(replies), (m) => !kept.has(m.id)),
     notesOpened,
   );
-  const spans = cardSpans(first ? [first, ...replies] : replies);
+  const thread = first ? [first, ...replies] : replies;
+  const setupsAt = setupSpans(thread);
+  const proposalsAt = proposalSpans(thread);
   useLayoutEffect(() => {
     stay.keep();
   });
@@ -320,7 +322,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
             <div ref={stay.list} className="dm-list">
               {first && (
                 <div className="room-msg thread-first">
-                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...spans.get(first.id)} />
+                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} setupSpan={setupsAt.get(first.id)} proposalSpan={proposalsAt.get(first.id)} />
                 </div>
               )}
               <div className="thread-count-rule small">
@@ -347,7 +349,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
                   <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={openNotes} />
                 ) : (
                   <div key={m.id} className="room-msg">
-                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...spans.get(m.id)} />
+                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} setupSpan={setupsAt.get(m.id)} proposalSpan={proposalsAt.get(m.id)} />
                     <Reactions emoji={reactionsOn.get(m.id)} />
                   </div>
                 ),

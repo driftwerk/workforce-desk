@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Proposal } from "../theme/proposal";
 import { proposalsFrom } from "../theme/proposals";
-import { cardSpans } from "./cards";
+import { lonelySpan, proposalSpans, setupSpans } from "./cards";
 import { dropped, emptyConversation, reduce, toShow, type ConversationState } from "./conversation";
 import { fromHub, type HubMessage } from "./history";
 import { keptOf, shownWith } from "./reconcile";
@@ -30,12 +30,12 @@ const closing = (sec: number, text: string, tools = ["theme.propose"]) =>
 
 /** The rows of `shown` the proposal made at `made` shows on. */
 const cardsOn = (shown: readonly ChatMessage[], made: number): string[] => {
-  const spans = cardSpans(shown);
-  return shown.filter((m) => {
-    const span = spans.get(m.id);
-    return !!span && proposalsFrom([proposed(made)], "h", "a", span.cardsSince, span.cardsUntil).length > 0;
-  }).map((m) => m.id);
+  const spans = proposalSpans(shown);
+  return shown.filter((m) => spans.has(m.id) && proposalsFrom([proposed(made)], "h", "a", spans.get(m.id)!.since, spans.get(m.id)!.until).length > 0).map((m) => m.id);
 };
+
+/** The live row that ran `tool`. */
+const ranIt = (s: ConversationState, tool: string): string | undefined => s.messages.find((m) => m.tools.some((t) => t.name.startsWith(tool)))?.id;
 
 /** The rows `live` and `page` show the proposal made at 20s on, as the turn
  *  runs and once the hub's page has it. */
@@ -52,7 +52,7 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     s = heard(s, 20, proposing);
     s = heard(s, 40, [{ type: "turn_end", id: "R" }]);
     const { live, kept } = liveThenKept(s, [asked], [asked, closing(41, "")]);
-    expect(live).toHaveLength(1);
+    expect(live).toEqual([ranIt(s, "theme.propose")]);
     expect(kept).toEqual(["R"]);
   });
 
@@ -62,8 +62,9 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     s = heard(s, 20, proposing);
     s = heard(s, 30, [{ type: "stream_start" }, { type: "stream_delta", content: "Here is Moss." }, { type: "stream_end" }, { type: "turn_end", id: "R" }]);
     const { live, kept } = liveThenKept(s, [asked], [asked, closing(31, "Here is Moss.")]);
-    expect(live).toHaveLength(1);
-    expect(kept).toHaveLength(1);
+    // Its first words stay live: the hub keeps only its closing ones.
+    expect(live).toEqual([ranIt(s, "theme.propose")]);
+    expect(kept).toEqual([ranIt(s, "theme.propose")]);
   });
 
   it("stays where you wrote again while the turn ran", () => {
@@ -73,7 +74,7 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     s = heard(s, 40, [{ type: "turn_end", id: "R" }]);
     const again = row({ id: "U2", from: "user", text: "and darker", at: iso(30), seq: 2 });
     const { live, kept } = liveThenKept(s, [asked, again], [asked, again, closing(41, "")]);
-    expect(live).toHaveLength(1);
+    expect(live).toEqual([ranIt(s, "theme.propose")]);
     expect(kept).toEqual(["R"]);
   });
 
@@ -83,7 +84,7 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     s = heard(s, 20, proposing);
     s = heard(s, 40, [{ type: "turn_end", id: "R" }]);
     const { live, kept } = liveThenKept(s, [], [closing(41, "")]);
-    expect(live).toHaveLength(1);
+    expect(live).toEqual([ranIt(s, "theme.propose")]);
     expect(kept).toEqual(["R"]);
   });
 
@@ -104,24 +105,52 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     expect(cardsOn([asked, first, second], 20)).toEqual(["R"]);
     expect(cardsOn([asked, first, second], 80)).toEqual(["R2"]);
   });
+
+  it("shows a proposal made the moment its turn began, or by a hub whose clock is a little behind", () => {
+    const answer = row({ id: "A", from: "agent", text: "Here.", at: iso(30), mark: { in_reply_to: "c1", steps: [{ tool: "theme.revise", ok: true, ms: 3 }] } });
+    const shown = [{ ...asked, clientId: "c1" }, answer];
+    expect(cardsOn(shown, 3)).toEqual(["A"]);
+    expect(cardsOn(shown, -2)).toEqual(["A"]);
+  });
+
+  it("never gives a proposal to a row that only set connections up", () => {
+    const setUp = { ...closing(30, "", ["connections.setup"]), id: "S" };
+    expect(cardsOn([asked, setUp, closing(60, "")], 28)).toEqual(["R"]);
+  });
+
+  it("leaves a live row's setups open while its call waits on you, and while it is the newest", () => {
+    vi.useFakeTimers();
+    let s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Let's connect it." }]);
+    s = heard(s, 10, [{ type: "tool_start", content: "connections.setup: GitHub" }]);
+    const note = ranIt(s, "connections.setup")!;
+    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBeUndefined();
+    s = heard(s, 45, [{ type: "tool_end" }]);
+    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBeUndefined();
+    s = heard(s, 60, [{ type: "stream_start" }, { type: "stream_delta", content: "And Linear." }, { type: "tool_start", content: "connections.setup: Linear" }, { type: "tool_end" }]);
+    expect(setupSpans(toShow(s.messages)).get(note)?.until).toBe(iso(50));
+  });
+});
+
+it("gives a room's message, which has no span, the proposals of a turn's length from its own time", () => {
+  expect(lonelySpan({ at: iso(0) })).toEqual({ since: iso(-5), until: iso(15 * 60) });
 });
 
 describe("the span of an agent's answer that left cards", () => {
-  const at = (hm: string) => `2026-11-11T${hm}:00.000Z`;
+  const at = (hm: string) => new Date(`2026-11-11T${hm.length === 5 ? `${hm}:00` : hm}Z`).toISOString();
   const question = row({ id: "u1", from: "user", text: "connect me", at: at("11:04"), client_id: "c1" });
   const answer = (id: string, hm: string) =>
     row({ id, from: "agent", text: "Done.", at: at(hm), mark: { in_reply_to: "c1", steps: [{ tool: "connections.setup", ok: true, ms: 900 }] } });
 
   it("runs from the message it answers to when it was said, past a delivery that came mid-turn", () => {
     const update = row({ id: "d1", from: "agent", text: "Working on it.", at: at("11:10"), mark: { delivery: "update" } });
-    const spans = cardSpans([question, update, answer("a1", "11:30")]);
-    expect(spans.get("a1")).toEqual({ cardsSince: at("11:04"), cardsUntil: at("11:30") });
+    const spans = setupSpans([question, update, answer("a1", "11:30")]);
+    expect(spans.get("a1")).toEqual({ since: at("11:03:55"), until: at("11:30:05") });
     expect(spans.has("d1")).toBe(false);
   });
 
   it("starts a second answer's where the first's ended, in a turn that set up two", () => {
-    const spans = cardSpans([question, answer("a0", "11:20"), answer("a1", "11:40")]);
-    expect(spans.get("a0")).toEqual({ cardsSince: at("11:04"), cardsUntil: at("11:20") });
-    expect(spans.get("a1")).toEqual({ cardsSince: at("11:20"), cardsUntil: at("11:40") });
+    const spans = setupSpans([question, answer("a0", "11:20"), answer("a1", "11:40")]);
+    expect(spans.get("a0")).toEqual({ since: at("11:03:55"), until: at("11:20:05") });
+    expect(spans.get("a1")).toEqual({ since: at("11:20:05"), until: at("11:40:05") });
   });
 });

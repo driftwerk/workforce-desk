@@ -26,7 +26,8 @@ export const proposalsMade = (tools: readonly Called[] | undefined): number => (
 
 /** Whether `m` started setups or made theme proposals, live or as kept:
  *  the cards a turn's tools leave, shown on the message that made them. */
-export const leavesCards = (m: ChatMessage): boolean => m.role === "assistant" && [m.steps, m.tools].some((ran) => (ran ?? []).some(leavesCard));
+export const leavesCards = (m: ChatMessage): boolean =>
+  m.role === "assistant" && [m.steps, m.tools].some((ran) => (ran ?? []).some(leavesCard));
 
 /** A form or exercise in what an answer says. */
 const ASKS = /```wf-(form|learn)\b/;
@@ -42,25 +43,40 @@ export const carriesCard = (m: ChatMessage): boolean =>
       [m.desk?.approvals, m.desk?.suggestions, m.desk?.questions].some((cards) => !!cards?.length) ||
       ASKS.test(m.content)));
 
-/** The tools `m` ran, by name: live, or as kept steps. */
-export const ranBy = (m: ChatMessage): string[] => [...(m.steps ?? []), ...m.tools].map(calledName);
-
 /** How long before a row made its cards its turn may have made the first
  *  of them, where nothing nearer says when the turn began. */
-export const TURN_MOST_MS = 15 * 60_000;
+const TURN_MOST_MS = 15 * 60_000;
 
-/** When `m` made its cards, at the latest: live, its last call that left
- *  one (this computer's clock); kept, its own time, its turn's end. */
-const madeAt = (m: ChatMessage): number => {
-  const calls = m.tools.filter((t) => leavesCard(t) && t.startedAt !== undefined).map((t) => t.startedAt!);
-  return calls.length ? Math.max(...calls) : Date.parse(m.at);
+/** How far the hub's clock, which times what a card shows, may be from
+ *  this computer's, which times a call heard live. */
+const SLACK_MS = 5000;
+
+/** A row that left cards of one kind: when it made them, by its last call
+ *  that left one (live, when that call ended, this computer's clock; kept,
+ *  its own time, its turn's end), and whether it may still make them (a
+ *  call of its is still running, the hub yet to show what it made). */
+interface Maker {
+  id: string;
+  made: number;
+  running: boolean;
+  live: boolean;
+  begun: number;
+}
+
+const makerOf = (shown: readonly ChatMessage[], m: ChatMessage, i: number, leaves: (t: Called) => boolean): Maker[] => {
+  const calls = m.tools.filter(leaves);
+  const live = calls.length > 0;
+  if (m.role !== "assistant" || (!live && !(m.steps ?? []).some(leaves))) return [];
+  const times = calls.flatMap((t) => (t.endedAt ?? t.startedAt) ?? []);
+  const made = times.length ? Math.max(...times) : Date.parse(m.at);
+  return Number.isNaN(made) ? [] : [{ id: m.id, made, running: calls.some((t) => !t.done), live, begun: begunBy(shown, m, i, made) }];
 };
 
 /** When the turn of `m`, at `i` in `shown`, began at the latest: your
- *  message it names as the one it answers; else no later than a turn
- *  before it made its cards (`made`), nor than your last message before it
- *  (a boss answers no message of yours by name, and you may write while
- *  its turn runs). */
+ *  message it names as the one it answers; else the earlier of your last
+ *  message before it and `TURN_MOST_MS` before it made its cards (`made`):
+ *  a boss answers no message of yours by name, and you may write while its
+ *  turn runs. */
 const begunBy = (shown: readonly ChatMessage[], m: ChatMessage, i: number, made: number): number => {
   const named = m.replyTo ? shown.find((x) => x.role === "user" && x.clientId === m.replyTo) : undefined;
   if (named) return Date.parse(named.at);
@@ -68,27 +84,44 @@ const begunBy = (shown: readonly ChatMessage[], m: ChatMessage, i: number, made:
   return Math.min(yours ? Date.parse(yours.at) : Infinity, made - TURN_MOST_MS);
 };
 
-/** Where the cards a row shows were made, after `cardsSince` and by
- *  `cardsUntil` (ISO). */
+/** Where the cards of one kind a row shows were made: after `since` and by
+ *  `until` (ISO, as the hub's clock says), with no end where none is set. */
 export interface CardSpan {
-  cardsSince: string;
-  cardsUntil: string;
+  since: string;
+  until?: string;
 }
 
-/** The span of each row of `shown` that leaves cards: from when its turn
- *  began, or the row before it (in the order they made them) made its own,
- *  whichever is later, to when it made its own. The spans never overlap,
- *  so each card shows once, on the row that made it, however the rows are
- *  ordered and wherever your messages fall among them. */
-export const cardSpans = (shown: readonly ChatMessage[]): ReadonlyMap<string, CardSpan> => {
-  const rows = shown
-    .flatMap((m, i) => {
-      const made = madeAt(m);
-      return leavesCards(m) && !Number.isNaN(made) ? [{ id: m.id, made, begun: begunBy(shown, m, i, made) }] : [];
-    })
-    .sort((a, b) => a.made - b.made);
-  const iso = (t: number) => new Date(t).toISOString();
-  return new Map(
-    rows.map((r, i) => [r.id, { cardsSince: iso(Math.max(r.begun, rows[i - 1]?.made ?? -Infinity)), cardsUntil: iso(r.made) }]),
-  );
+/** The span of each row of `shown` that left cards by calls `leaves` takes:
+ *  from when its turn began, or where the span of the row that made its
+ *  own before it ends, whichever is later, to when it made its own. It has
+ *  no end while a call of its runs, nor where it is the newest still being
+ *  said: what it makes is still to come. The spans never overlap, so each
+ *  card shows once, on the row that made it, however the rows are ordered
+ *  and wherever your messages fall among them. */
+const spansOf =
+  (leaves: (t: Called) => boolean) =>
+  (shown: readonly ChatMessage[]): ReadonlyMap<string, CardSpan> => {
+    const makers = shown.flatMap((m, i) => makerOf(shown, m, i, leaves)).sort((a, b) => a.made - b.made);
+    const iso = (t: number) => new Date(t).toISOString();
+    const ends = (r: Maker, newest: boolean) => !r.running && !(r.live && newest);
+    return new Map(
+      makers.map((r, i) => {
+        const before = makers[i - 1];
+        const since = Math.max(r.begun - SLACK_MS, before ? before.made + SLACK_MS : -Infinity);
+        return [r.id, { since: iso(since), ...(ends(r, i === makers.length - 1) ? { until: iso(r.made + SLACK_MS) } : {}) }];
+      }),
+    );
+  };
+
+/** Where each row's setups were started. */
+export const setupSpans = spansOf(isSetupCall);
+
+/** Where each row's theme proposals were made. */
+export const proposalSpans = spansOf(isProposal);
+
+/** The span of a message no span was found for (a room's): from its own
+ *  time, for as long as a turn may run. */
+export const lonelySpan = (m: Pick<ChatMessage, "at">): CardSpan => {
+  const at = Date.parse(m.at);
+  return Number.isNaN(at) ? { since: m.at } : { since: new Date(at - SLACK_MS).toISOString(), until: new Date(at + TURN_MOST_MS).toISOString() };
 };

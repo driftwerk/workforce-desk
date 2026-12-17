@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { carriesCard, leavesCards, proposalsMade, ranBy, setupsStarted } from "./cards";
+import { carriesCard, leavesCards, proposalsMade, setupsStarted } from "./cards";
 import type { ChatMessage } from "./types";
 
 const said = (over: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -42,12 +42,5 @@ describe("the cards a message carries", () => {
     expect(carriesCard(said({ content: "```wf-chart\n{}\n```" }))).toBe(false);
     expect(carriesCard(said({ desk: { approvals: [], suggestions: [], questions: [] } }))).toBe(false);
     expect(carriesCard(said({ role: "user", content: "```wf-form\n{}\n```", requestId: "r1" }))).toBe(false);
-  });
-
-  it("names the tools a message ran, kept first and then live", () => {
-    expect(ranBy(said({ steps: [{ tool: "crew.read", ok: true, ms: 1 }], tools: [{ name: "theme.propose: Moss", done: true }] }))).toEqual([
-      "crew.read",
-      "theme.propose",
-    ]);
   });
 });

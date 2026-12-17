@@ -154,15 +154,11 @@ const answer = async (hub: string, job: ThemeJob): Promise<DeskAnswer> => {
   }
 };
 
-/** How far the hub's clock, which times a proposal, may run ahead of when
- *  Desk heard the call that made it. */
-const SLACK_MS = 5000;
-
 /** The proposals hub `hub`'s agent `agent` made after `since` and by
- *  `until` (ISO, each as the hub's clock may say it), for the card in its
- *  chat: spans that meet never share one. */
+ *  `until` (ISO), for the card in its chat: spans that meet never share
+ *  one. */
 export const proposalsFrom = (list: readonly Proposal[], hub: string, agent: string, since?: string, until?: string): Proposal[] => {
-  const from = since ? Date.parse(since) + SLACK_MS : -Infinity;
-  const to = until ? Date.parse(until) + SLACK_MS : Infinity;
+  const from = since ? Date.parse(since) : -Infinity;
+  const to = until ? Date.parse(until) : Infinity;
   return list.filter((p) => p.hub === hub && p.agent === agent && Date.parse(p.at) > from && Date.parse(p.at) <= to);
 };
