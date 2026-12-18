@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Agent, HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
-import { actsOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer } from "./asksFirst";
+import { actsOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer } from "../hub/asks";
 
 const CHOICES: { asks: Asks; label: string }[] = [
   { asks: "dangerous", label: "Acts on its own" },
@@ -12,36 +12,54 @@ const CHOICES: { asks: Asks; label: string }[] = [
 /** A refusal of the switch in the person's words. */
 const said = (e: unknown): string => (e instanceof HubError && (e.status === 401 || e.status === 403) ? "Only its owner or an admin can change this." : plainError(e));
 
+/** What the agent's hub said: its answer, that it has no such switch (an
+ *  older hub: 404), or why it couldn't be read. */
+type Read = { state: "reading" } | { state: "read"; answer: Answer } | { state: "unknown" } | { state: "failed"; problem: string };
+
 /** Whether `agent` acts on its own or asks you first, on its own hub: what
  *  it still asks about either way, and the rules someone set that make it
- *  ask. Hidden where its hub doesn't say, or you can't see it. */
-export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount | undefined }) {
-  const [answer, setAnswer] = useState<Answer | null | "hidden">(null);
+ *  ask. */
+export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
+  const [read, setRead] = useState<Read>({ state: "reading" });
   const [saving, setSaving] = useState<Asks | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const shownFor = useRef(0);
 
-  const read = useCallback(async () => {
-    if (!hub) return setAnswer("hidden");
+  const load = useCallback(async () => {
     const shown = shownFor.current;
-    try {
-      const a = await actsOnItsOwn(hub, agent.id);
-      if (shown === shownFor.current) setAnswer(a);
-    } catch {
-      if (shown === shownFor.current) setAnswer("hidden");
-    }
+    const next: Read = await actsOnItsOwn(hub, agent.id).then(
+      (answer): Read => ({ state: "read", answer }),
+      (e): Read => (e instanceof HubError && e.status === 404 ? { state: "unknown" } : { state: "failed", problem: plainError(e) }),
+    );
+    if (shown === shownFor.current) setRead(next);
   }, [hub, agent.id]);
 
   useEffect(() => {
-    setAnswer(null);
+    setRead({ state: "reading" });
     setProblem(null);
-    void read();
+    void load();
     return () => {
       shownFor.current++;
     };
-  }, [read]);
+  }, [load]);
 
-  if (answer === null || answer === "hidden" || !hub) return null;
+  if (read.state !== "read") {
+    return (
+      <section id="own" className="agent-section" aria-labelledby="own-head">
+        <h2 id="own-head">Acts on its own</h2>
+        {read.state === "unknown" && <p className="small faint">{agent.name}'s hub doesn't have this setting yet.</p>}
+        {read.state === "failed" && (
+          <p className="small state-blocked" role="alert">
+            {read.problem}{" "}
+            <button type="button" className="link small" onClick={() => void load()}>
+              Try again
+            </button>
+          </p>
+        )}
+      </section>
+    );
+  }
+  const { answer } = read;
 
   const choose = async (asks: Asks) => {
     if (saving || asks === answer.asks) return;
@@ -50,7 +68,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount | u
     setProblem(null);
     try {
       await setActsOnItsOwn(hub, agent.id, asks);
-      if (shown === shownFor.current) setAnswer({ ...answer, asks });
+      if (shown === shownFor.current) setRead({ state: "read", answer: { ...answer, asks } });
     } catch (e) {
       if (shown === shownFor.current) setProblem(said(e));
     }

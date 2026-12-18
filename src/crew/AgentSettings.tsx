@@ -72,7 +72,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} />}
         {local && <ChangedElsewhere agent={agent} />}
         <About agent={agent} hub={hub} local={local} />
-        {!hub?.machine && <ActsOnItsOwn agent={agent} hub={hub} />}
+        {hub && !hub.machine && <ActsOnItsOwn agent={agent} hub={hub} />}
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
         <Sound agent={agent} local={local} />
         <SpokenUpdates agent={agent} hub={hub} />

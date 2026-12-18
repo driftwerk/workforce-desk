@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, HubAccount } from "../chat/types";
 import { ActsOnItsOwn } from "./ActsOnItsOwn";
-import { actsOnItsOwn } from "./asksFirst";
+import { actsOnItsOwn } from "../hub/asks";
 
 // The agent's hub, asked over the paired path: each request recorded, and
 // answered as `hubSays` says.
@@ -83,10 +83,29 @@ describe("Whether an agent acts on its own", () => {
     expect(asked.filter((a) => a.method === "PUT")).toEqual([]);
   });
 
-  it("isn't shown where its hub doesn't say, or you can't see it", async () => {
+  it("says so where its hub doesn't have the switch", async () => {
     hubSays.status = 404;
-    const { container } = render(<ActsOnItsOwn agent={scout} hub={hub} />);
-    await waitFor(() => expect(asked).toHaveLength(1));
-    expect(container.innerHTML).toBe("");
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    expect(await screen.findByText("Scout's hub doesn't have this setting yet.")).toBeTruthy();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
+  it("says why it couldn't be read, and reads it again", async () => {
+    hubSays.status = 500;
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    await screen.findByRole("alert");
+    Object.assign(hubSays, { status: 200, get: { asks: "risky", never: NEVER, still_asked_by: [] } });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const first = await screen.findByRole("radio", { name: "Asks first" });
+    expect(first.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("is read and flipped on this computer's hub for an agent here", async () => {
+    hubSays.get = { asks: "dangerous", can_change: true, never: NEVER, still_asked_by: [] };
+    const here: HubAccount = { ...hub, id: "local", local: true };
+    render(<ActsOnItsOwn agent={{ ...scout, hubId: "local" }} hub={here} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Asks first" }));
+    await waitFor(() => expect(asked.at(-1)).toEqual({ hub: "local", method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks: "risky" }) }));
   });
 });

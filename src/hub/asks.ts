@@ -3,8 +3,8 @@
 // make it ask. Read and flipped on the agent's own hub, this computer's or
 // another, by its owner or an admin.
 
-import { refusal } from "../hub/client";
-import { jsonBody, pairedHub, type HubRef } from "../hub/net";
+import { refusal } from "./client";
+import { jsonBody, pairedHub, type HubRef } from "./net";
 
 /** `dangerous`: it acts on its own; `risky`: it asks first. */
 export type Asks = "dangerous" | "risky";
