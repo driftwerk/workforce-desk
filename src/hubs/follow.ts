@@ -128,7 +128,7 @@ async function arrived(hub: HubAccount, d: Delivered) {
   const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
   if (notice && (d.kind !== "notification" || alsoSystem(agent ? agentKey(agent) : `${hub.id}/${d.agentId}`))) notifyPlace(notice);
-  if (ringsAloud(key)) return;
+  if (d.kind === "notification" || ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
 }
 

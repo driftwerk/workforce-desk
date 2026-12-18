@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { dismiss, useAlarms } from "../alarms/store";
+import { dismiss, settleNotices, useAlarms } from "../alarms/store";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { useDesk } from "../hub/store";
@@ -42,23 +42,13 @@ const readUnseen = async (hub: HubAccount): Promise<void> => {
   useNotices.setState((s) => (s.unseen[hub.id] === unseen ? s : { unseen: { ...s.unseen, [hub.id]: unseen } }));
 };
 
-/** Closes each pop-up of `hub`'s notifications that was opened, dismissed
- *  or seen since, here or on another computer. */
-async function closeAnswered(hub: HubAccount): Promise<void> {
-  const shown = useAlarms.getState().ringing.filter((r) => r.notice?.hubId === hub.id && !r.trial);
-  if (!shown.length) return;
-  const stands = await historyOf(hub).states(shown.flatMap((r) => r.notice?.id ?? []));
-  const answered = new Set(stands.filter((n) => n.state !== "unseen").map((n) => n.id));
-  shown.filter((r) => answered.has(r.notice?.id ?? "")).forEach((r) => dismiss(r.id));
-}
-
 /** `hub` says yours moved, or its link opened again (whatever moved while
  *  it was down): what shows them reads them again, the count is read, and
  *  what was answered elsewhere closes. */
 export function noticesMoved(hub: HubAccount): void {
   useNotices.setState((s) => ({ moved: s.moved + 1 }));
   void readUnseen(hub).catch(warn(`read your notifications on ${hub.label}`));
-  void closeAnswered(hub).catch(warn(`check your notifications on ${hub.label}`));
+  void settleNotices(hub.id);
 }
 
 /** Tells hub `hubId` what you did with its notification `id`, on this

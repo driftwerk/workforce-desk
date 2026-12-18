@@ -149,23 +149,30 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
       if (r) raise(r);
     }
   }
-  if (heard.length) void ringUnanswered(hubId, heard);
+  void settleNotices(hubId, heard);
 }
 
-/** Rings each of `heard`, hub `hubId`'s notifications, that its hub says
- *  nobody has answered or seen yet; every one when it can't say, so none
- *  is lost to a hub that didn't answer. */
-async function ringUnanswered(hubId: string, heard: readonly Ringing[]): Promise<void> {
+/** Asks hub `hubId` how its notifications stand, those just `heard` and
+ *  those popped up already: rings each heard one nobody has answered or
+ *  seen yet, and closes each shown one answered here or elsewhere since.
+ *  Every heard one rings when it can't say, so none is lost to a hub that
+ *  didn't answer. */
+export async function settleNotices(hubId: string, heard: readonly Ringing[] = []): Promise<void> {
+  const shown = useAlarms.getState().ringing.filter((r) => r.notice?.hubId === hubId && !r.trial);
+  const ids = [...heard, ...shown].flatMap((r) => r.notice?.id ?? []);
+  if (!ids.length) return;
   const hub = useChat.getState().hubs.find((h) => h.id === hubId);
   const stands = hub
     ? await historyOf(hub)
-        .states(heard.flatMap((r) => r.notice?.id ?? []))
+        .states(ids)
         .then(
           (notices) => new Map(notices.map((n) => [n.id, n.state])),
           (e: unknown) => (console.warn(`couldn’t read how your notifications on ${hub.label} stand:`, e), null),
         )
     : null;
-  heard.filter((r) => !stands || stands.get(r.notice?.id ?? "") === "unseen").forEach(raise);
+  const unanswered = (r: Ringing) => !stands || stands.get(r.notice?.id ?? "") === "unseen";
+  shown.filter((r) => !unanswered(r)).forEach((r) => dismiss(r.id));
+  heard.filter(unanswered).forEach(raise);
 }
 
 /** Whether the firing `id` is ringing with a sound: its alarm says it. */

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { openNotice } from "../alarms/open";
+import { MISSED_MS } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { agentKey, type HubAccount } from "../chat/types";
 import { clock, dayClock, dayName } from "../floor/time";
@@ -12,9 +13,6 @@ import { actOn, closeShown, noticeHubs, noticesMoved, useNotices, type Whose } f
 
 /** How many of a hub's notifications a page reads at first. */
 const PAGE = 50;
-
-/** How long after it was sent one nobody answered reads as missed. */
-const MISSED_AFTER_MS = 24 * 60 * 60_000;
 
 const SHOWS: readonly [Show, string][] = [
   ["all", "All"],
@@ -45,7 +43,7 @@ export const chipsOf = (n: Notice, now: number): Chip[] => {
           ? { text: `Seen ${acted}`.trim(), tone: null }
           : n.held
             ? null
-            : now - Date.parse(n.created_at) > MISSED_AFTER_MS
+            : now - Date.parse(n.created_at) > MISSED_MS
               ? { text: "Missed · Desk was closed", tone: null }
               : { text: "Unseen", tone: "sig" };
   return [

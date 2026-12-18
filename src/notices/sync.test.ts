@@ -75,6 +75,14 @@ describe("two computers", () => {
     expect(shown()).toEqual([]);
   });
 
+  it("closes here what was dismissed on the other at the next drain, when the signal never came", async () => {
+    await drained("n1", NOW - 60_000);
+    hub.act("n1", "dismissed", "Studio Mac");
+    alarmsFrom("dw", "ada", [{ id: "m-x", from: "assistant", text: "Hello", at: new Date(NOW).toISOString() }], NOW);
+    await settled();
+    expect(shown()).toEqual([]);
+  });
+
   it("leaves what is unanswered showing on both", async () => {
     await drained("n1", NOW - 60_000);
     noticesMoved(dw);
