@@ -205,7 +205,15 @@ describe("how a notification rings", () => {
   });
 
   it("opens only a web address, a session or a room", () => {
-    expect([webAddress("https://x.dev/a"), webAddress("HTTP://x.dev"), webAddress("javascript:alert(1)"), webAddress("file:///etc"), webAddress("https://a b")]).toEqual([true, true, false, false, false]);
+    expect([webAddress("https://x.dev/a"), webAddress("HTTP://x.dev"), webAddress("javascript:alert(1)"), webAddress("file:///etc"), webAddress("https://a b"), webAddress("https://github.com@evil.example/x"), webAddress("https://me:pw@x.dev")]).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
     expect(notifying({}, sent({ open: { url: "javascript:alert(1)" } }), 1)!.notice!.open).toBeUndefined();
     expect([openOf({ session: "s-1" }), openOf({ room: "r-1" }), openOf({ session: " " }), openOf("x")]).toEqual([{ session: "s-1" }, { room: "r-1" }, undefined, undefined]);
   });

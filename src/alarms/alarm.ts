@@ -270,11 +270,13 @@ export const ringing = (
 const ONCE: AgentAlarm = { repeatMinutes: 0, louder: false, snoozes: 0, says: "title" };
 
 /** Whether `url` is an address a notification's Open may go to: `https`
- *  or `http`, and nothing else. */
+ *  or `http` with a host, and no user name to hide it behind
+ *  (`https://github.com@evil.example`), as the hub allows. */
 export const webAddress = (url: string): boolean => {
   if (!/^https?:\/\/\S+$/i.test(url.trim())) return false;
   try {
-    return ["https:", "http:"].includes(new URL(url.trim()).protocol);
+    const u = new URL(url.trim());
+    return ["https:", "http:"].includes(u.protocol) && u.hostname !== "" && u.username === "" && u.password === "";
   } catch {
     return false;
   }
