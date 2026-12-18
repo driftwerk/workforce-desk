@@ -7,6 +7,8 @@ import { agentKey, DESK_DM, type Agent, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
+import { NOTICES_FEATURE } from "../notices/api";
+import { noticesMoved } from "../notices/sync";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -169,9 +171,10 @@ export function followHubs(hubs: readonly HubAccount[]) {
         useChat.getState().learnFeatures(hub.id, features);
         void hubBack(hub);
         void catchUp(hub, link);
+        if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
       },
       delivered: (d) => void arrived(hub, d),
-      changed: (what) => (what === "reads" ? void refreshDms(hub) : readFloor([hub.id])),
+      changed: (what) => (what === "reads" ? void refreshDms(hub) : what === "notices" ? noticesMoved(hub) : readFloor([hub.id])),
       closed: () => {
         stopRetrying(hub.id);
         floorUnheard(hub.id);

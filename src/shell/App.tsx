@@ -76,6 +76,7 @@ import { QuickAsk } from "./QuickAsk";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
 import { Sidebar } from "./Sidebar";
+import { NoticesView } from "../notices/NoticesView";
 import { setSectionOpen } from "./SideSection";
 import { useUi, type SettingsSection } from "./ui";
 import { requestFocus } from "./focus";
@@ -508,6 +509,8 @@ export function App() {
                     <GridsMain />
                   ) : view === "board" ? (
                     <Board chrome={BOARD_CHROME} />
+                  ) : view === "notices" ? (
+                    <NoticesView />
                   ) : (
                     <Rooms />
                   )}

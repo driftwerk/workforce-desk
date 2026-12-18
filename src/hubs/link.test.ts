@@ -259,3 +259,16 @@ describe("read points across Desks", () => {
     expect(floor.asked).toEqual([]);
   });
 });
+
+describe("notifications across Desks", () => {
+  it("reads yours again when a hub says they moved, and not the floor", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { useNotices } = await import("../notices/sync");
+    const s = await link();
+    s.receive({ type: "hello", features: ["desk.notices"] });
+    await vi.waitFor(() => expect(useNotices.getState().moved).toBe(1));
+    s.receive({ type: "notices_changed" });
+    await vi.waitFor(() => expect(useNotices.getState().moved).toBe(2));
+    expect(floor.asked).toEqual([]);
+  });
+});
