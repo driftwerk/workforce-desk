@@ -119,6 +119,7 @@ describe("an agent's Notifications settings", () => {
     await settled();
     expect(hub.puts).toEqual([{ ...DEFAULTS, muted: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }]);
     expect(screen.queryByRole("checkbox", { name: /Pop up in Desk/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /See history/ })).toBeTruthy();
   });
 
   it("sends changes one at a time, each with those before it", async () => {

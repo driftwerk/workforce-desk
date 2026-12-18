@@ -322,6 +322,12 @@ export function AgentNotices({ agent }: { agent: Agent }) {
               </div>
             </div>
           )}
+          {prefs.muted && (
+            <div className="field-row notice-muted-history">
+              <span className="small faint">What {name} sent while muted is kept for you.</span>
+              <SeeHistory agent={agent} />
+            </div>
+          )}
           {problem && (
             <p className="small notice-problem" role="alert">
               {problem}
