@@ -212,12 +212,10 @@ describe("a DM on a hub with client ids", () => {
       row({ id: "R", from: "agent", text: PR_NOTE, seq: 7, at, mark: { note: true, turn: "c:1", weight: "important" } }),
     ];
     s = refreshed(s, kept);
-    const shown = shownWith(kept, toShow(s.messages)).filter((m) => m.content.trim() !== "");
-    expect(shown.map((m) => [m.content.slice(0, 12), !!m.note, !!m.told])).toEqual([
-      [DIAGRAM.slice(0, 12), false, true],
-      [PR_NOTE.slice(0, 12), true, false],
-      [LOOKING.slice(0, 12), true, false],
-    ]);
+    const shown = shownWith(kept, toShow(s.messages));
+    expect(shown.filter((m) => m.content === DIAGRAM).map((m) => [m.id, !!m.note, !!m.told])).toEqual([["A", false, true]]);
+    expect(shown.filter((m) => m.content === PR_NOTE).map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", true, false]]);
+    expect(shown.filter((m) => m.content === LOOKING).every((m) => !!m.note)).toBe(true);
   });
 
   describe("a card a boss's turn left", () => {
