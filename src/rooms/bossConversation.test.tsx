@@ -227,12 +227,14 @@ describe("a boss's DM as its conversation", () => {
       msg("n1", { content: "Ticket 3 finished. Its reply:\nMerged PR #620.", delivery: "notice", notice: "turn_end" }),
       msg("n2", { content: "The push failed.", delivery: "notice", notice: "failed" }),
       msg("n3", { content: "Something new happened.", delivery: "notice", notice: "newer_kind" }),
+      msg("n4", { content: "Your plan “Checkout v2” moved on.", delivery: "notice", notice: "plan" }),
     ]);
     const rows = [...container.querySelectorAll(".dm-notice")];
     expect(rows.map((r) => [r.querySelector(".dm-notice-kind")?.textContent ?? null, r.querySelector(".ev-dot")?.className])).toEqual([
       ["Finished · ", "ev-dot ev-done"],
       ["Failed · ", "ev-dot ev-failed"],
       [null, "ev-dot ev-manager"],
+      ["Desk plan · ", "ev-dot ev-manager"],
     ]);
     expect(rows[0]!.querySelector("summary")?.textContent).toBe("Finished · Ticket 3 finished. Its reply:");
     expect(rows[1]!.querySelector("span.ev-text")?.textContent).toBe("Failed · The push failed.");

@@ -1,7 +1,7 @@
 // A boss that runs as one conversation keeps a work list (what it owes, who
 // holds each piece, what it waits on) and watches (the waits it started
-// itself). The Floor shows them where its plans showed for a classic boss,
-// and a session's tile says which item of it the session holds.
+// itself). The Floor shows them beside its plans, and a session's tile says
+// which item of it the session holds.
 
 import { useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
