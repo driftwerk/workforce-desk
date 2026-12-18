@@ -275,7 +275,7 @@ export function AgentNotices({ agent }: { agent: Agent }) {
                   most={Math.min(MAX_IMPORTANT_PER_HOUR, prefs.per_hour)}
                   onChange={(important_per_hour) => save({ important_per_hour })}
                 />
-                <span className="small faint">Past that, {name} is told to stop and the rest are only counted in History.</span>
+                <span className="small faint">Past that, {name} is told to stop, and the rest show in History by their title alone.</span>
               </div>
               <div className="field-row alarm-wide">
                 <button type="button" className="btn" onClick={() => tryNotice(agent, own)}>
