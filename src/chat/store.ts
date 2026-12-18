@@ -363,6 +363,11 @@ export const workingRowOf = (c: ConversationState | undefined): ChatMessage | un
   return !c.endsOwn || (isRunning(c) && (!last.note || sinceOwnEnd(c, last))) ? last : undefined;
 };
 
+/** The thread of the DM that a boss's own turn running in conversation `c`
+ *  answers you in, where it shows working; none while it answers in the DM. */
+export const answeringIn = (c: ConversationState | undefined): string | undefined =>
+  c?.endsOwn && c.ownThread && isRunning(c) ? c.ownThread : undefined;
+
 /** Whether conversation `c`'s answer is being said. */
 export const answeringOf = (c: ConversationState | undefined): boolean => {
   const last = c?.messages.at(-1);
