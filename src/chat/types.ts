@@ -559,6 +559,9 @@ export interface ServerMessage {
   status?: TurnPhase;
   since?: string;
   text?: string;
+  /** On a boss's own turn's `turn_alive`: the thread of the DM it answers
+   *  you in. */
+  thread?: string;
   /** On `image`. */
   attachments?: FrameAttachment[];
   /** On `permission_prompt`. */
