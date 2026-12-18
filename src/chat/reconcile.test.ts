@@ -190,6 +190,54 @@ describe("a DM on a hub with client ids", () => {
     expect(shown.map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", false, true]]);
   });
 
+  it("shows a boss's answer said between its calls as the hub keeps it told, its later words a note, live, reloaded or rejoined", () => {
+    const LOOKING = "Pulling the live status of all 35 tickets to draw the diagram.";
+    const DIAGRAM = "Here is the build, by status:\n\n```mermaid\nflowchart LR\n  A[Done] --> B[In progress]\n```";
+    const PR_NOTE = "Working note: PR #12 merged; its ticket is Done.";
+    const said = (content: string): ServerMessage[] => [{ type: "stream_start" }, { type: "stream_delta", content }, { type: "stream_end" }];
+    const called = (tool: string): ServerMessage[] => [{ type: "tool_start", content: tool }, { type: "tool_end" }];
+    let s: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    s = fold(s, [
+      { type: "turn_alive" },
+      ...said(LOOKING),
+      ...called("linear.issue_list"),
+      ...said(DIAGRAM),
+      ...called("linear.issue_update"),
+      ...said(PR_NOTE),
+      { type: "turn_end", id: "R" },
+    ]);
+    const at = new Date().toISOString();
+    const kept = [
+      row({ id: "A", from: "agent", text: DIAGRAM, seq: 6, at, mark: { told: true, turn: "c:1", delivery: "update", notify: true } }),
+      row({ id: "R", from: "agent", text: PR_NOTE, seq: 7, at, mark: { note: true, turn: "c:1", weight: "important" } }),
+    ];
+    s = refreshed(s, kept);
+    const shown = shownWith(kept, toShow(s.messages));
+    expect(shown.filter((m) => m.content === DIAGRAM).map((m) => [m.id, !!m.note, !!m.told])).toEqual([["A", false, true]]);
+    expect(shown.filter((m) => m.content === PR_NOTE).map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", true, false]]);
+    expect(shown.filter((m) => m.content === LOOKING).every((m) => !!m.note)).toBe(true);
+    const reloaded = shownWith(kept, []);
+    expect(reloaded.map((m) => [m.id, !!m.note, !!m.told])).toEqual([
+      ["A", false, true],
+      ["R", true, false],
+    ]);
+
+    let again: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    again = fold(again, [
+      { type: "turn_alive" },
+      { type: "turn_snapshot", text: `${LOOKING}${DIAGRAM}`, status: "working" },
+      ...called("linear.issue_update"),
+      ...said(PR_NOTE),
+      { type: "turn_end", id: "R" },
+    ]);
+    again = refreshed(again, kept);
+    const rejoined = shownWith(kept, toShow(again.messages));
+    expect(rejoined.map((m) => [m.id, !!m.note, !!m.told])).toEqual([
+      ["A", false, true],
+      ["R", true, false],
+    ]);
+  });
+
   describe("a card a boss's turn left", () => {
     const boss = (): ConversationState => ({ ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) });
     const proposed: ServerMessage[] = [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }, { type: "tool_end" }];
