@@ -216,6 +216,11 @@ describe("a DM on a hub with client ids", () => {
     expect(shown.filter((m) => m.content === DIAGRAM).map((m) => [m.id, !!m.note, !!m.told])).toEqual([["A", false, true]]);
     expect(shown.filter((m) => m.content === PR_NOTE).map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", true, false]]);
     expect(shown.filter((m) => m.content === LOOKING).every((m) => !!m.note)).toBe(true);
+    const reloaded = shownWith(kept, []);
+    expect(reloaded.map((m) => [m.id, !!m.note, !!m.told])).toEqual([
+      ["A", false, true],
+      ["R", true, false],
+    ]);
   });
 
   describe("a card a boss's turn left", () => {
