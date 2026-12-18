@@ -1047,6 +1047,27 @@ describe("a boss's turn answering you in a thread", () => {
     }
   });
 
+  it("works on, where it answers, through the end of the turn of what you sent it meanwhile", () => {
+    const s = running("k4");
+    const sent = { ...s, messages: [...s.messages, msg("k5", { role: "user", content: "Also check main." })] };
+    const taken = reduce(sent, { type: "turn_end", turn_ref: "r5" });
+    expect(taken.working).toBe(s.working);
+    expect(answeringIn(taken)).toBe("k4");
+  });
+
+  it("queues a command you write in the DM while it answers in a thread, and has no Stop there", async () => {
+    const send = vi.fn(() => true);
+    const enqueue = vi.fn();
+    seedTurn(running("k4"), { send, enqueue });
+    render(<Rooms />);
+    const box = await screen.findByPlaceholderText("Message Allan");
+    fireEvent.change(box, { target: { value: "/compact" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(enqueue).toHaveBeenCalledWith("dw/allan", "/compact");
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+  });
+
   it("queues what you write while it works only behind a queue, or for a command, or for an agent that isn't a boss", () => {
     const base = { busy: true, waiting: false, followsUp: true, command: false };
     expect(waitsInQueue(base)).toBe(false);

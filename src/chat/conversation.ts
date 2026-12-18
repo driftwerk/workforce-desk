@@ -400,8 +400,15 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   // prompt is only kept, unless the hub sends it on live. A boss's own runs
   // on between its answers until it ends.
   const between = !!s.endsOwn && streams(s) && !msg.turn_ref && s.unprompted && !OWN_TURN_ENDS.has(msg.type);
+  // What you sent it meanwhile is given to it, and that message's own turn
+  // ends at once: its turn works on.
+  const given = !!s.endsOwn && s.unprompted && !!msg.turn_ref && msg.type === "turn_end";
   // One the hub says on a beat still runs works on between its answers.
-  const working = between && next.beats && !next.working && s.working ? moved(s.working, doing({ type: "typing" })!, now) : next.working;
+  const working = given
+    ? s.working
+    : between && next.beats && !next.working && s.working
+      ? moved(s.working, doing({ type: "typing" })!, now)
+      : next.working;
   const unprompted = msg.type === USER_MESSAGE ? false : working ? (s.working ? s.unprompted : true) : between;
   const heardAt = unprompted ? now : undefined;
   const ended = !msg.turn_ref && OWN_TURN_ENDS.has(msg.type);
@@ -1083,10 +1090,12 @@ export class Conversation {
     const earlier = clientId
       ? this.state.messages.map((m) => (m.status !== "streaming" && !m.before ? { ...m, before: clientId } : m))
       : this.state.messages;
+    // A boss's own turn running takes it in, and works on as it was.
+    const own = this.state.endsOwn && this.state.unprompted ? this.state.working : null;
     this.set({
       ...this.state,
       messages: [...earlier, said],
-      working: { since: now, at: now, phase: "sending", step: "Sending" },
+      working: own ?? { since: now, at: now, phase: "sending", step: "Sending" },
       turns: turnRef ? { ...this.state.turns, [turnRef]: { ...newTurn(turnRef, now), ...(clientId ? { clientId } : {}) } } : this.state.turns,
     });
     return { turnRef };

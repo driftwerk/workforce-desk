@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { ownNotes, toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
@@ -80,15 +80,9 @@ export const ThreadChip = memo(function ThreadChip({
   thread: ThreadSummary;
   inPane?: boolean;
 }) {
-  const openNow = useUi((u) => u.dmThreads[agent]);
   const working = useChat((s) => thread.working || answeringIn(s.conversations[agent]) === thread.parent);
   return (
-    <button
-      type="button"
-      className="thread-bar thread-chip small"
-      aria-current={openNow === thread.parent && !inPane ? "true" : undefined}
-      onClick={() => openDmThread(agent, thread.parent, inPane)}
-    >
+    <ThreadOpener agent={agent} parent={thread.parent} inPane={inPane}>
       {thread.authors.length > 0 && (
         <span className="thread-marks">
           {thread.authors.map((a) => (a === "user" ? <YouMark key={a} hub={hub} size="xs" /> : <AgentMark key={a} agent={agent} name={name} size="xs" />))}
@@ -107,7 +101,7 @@ export const ThreadChip = memo(function ThreadChip({
           <span className="thread-live thread-answering">· working</span>
         </>
       )}
-    </button>
+    </ThreadOpener>
   );
 });
 
@@ -144,12 +138,7 @@ export const StartedChip = memo(function StartedChip({
   if (thread?.replies && !lost)
     return <ThreadChip agent={agent} hub={hub} name={name} inPane={inPane} thread={working ? { ...thread, working: true } : thread} />;
   return (
-    <button
-      type="button"
-      className="thread-bar thread-chip small"
-      aria-current={openNow === parent && !inPane ? "true" : undefined}
-      onClick={() => openDmThread(agent, parent, inPane)}
-    >
+    <ThreadOpener agent={agent} parent={parent} inPane={inPane}>
       {lost ? (
         <span className="thread-failed">Not sent · open the thread to try again</span>
       ) : working ? (
@@ -157,13 +146,22 @@ export const StartedChip = memo(function StartedChip({
       ) : (
         <span className="thread-count">Open thread</span>
       )}
-    </button>
+    </ThreadOpener>
   );
 });
 
 /** In the DM, in place of a boss's own turn answering you in thread
  *  `parent`: a pointer to where it works, opening it. */
 export function ThreadWorking({ agent, name, parent, inPane }: { agent: string; name: string; parent: string; inPane: boolean }) {
+  return (
+    <ThreadOpener agent={agent} parent={parent} inPane={inPane}>
+      <span className="thread-live thread-answering">{name} is working in a thread</span>
+    </ThreadOpener>
+  );
+}
+
+/** A chip in the DM opening thread `parent`, marked while it's the one open. */
+function ThreadOpener({ agent, parent, inPane, children }: { agent: string; parent: string; inPane?: boolean; children: ReactNode }) {
   const openNow = useUi((u) => u.dmThreads[agent]);
   return (
     <button
@@ -172,7 +170,7 @@ export function ThreadWorking({ agent, name, parent, inPane }: { agent: string; 
       aria-current={openNow === parent && !inPane ? "true" : undefined}
       onClick={() => openDmThread(agent, parent, inPane)}
     >
-      <span className="thread-live thread-answering">{name} is working in a thread</span>
+      {children}
     </button>
   );
 }

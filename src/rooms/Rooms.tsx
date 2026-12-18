@@ -787,8 +787,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             to={activeAgent}
             agent={agent}
             hub={hub}
-            busy={busy && !answersIn}
+            busy={busy}
             followsUp={conversation}
+            inThread={!!answersIn}
             connected={convo.connected}
             overseeing={!!overseeing}
             onThisComputer={!!local}
@@ -1092,6 +1093,7 @@ function DmComposer({
   hub,
   busy,
   followsUp,
+  inThread,
   connected,
   overseeing,
   onThisComputer,
@@ -1114,6 +1116,8 @@ function DmComposer({
   /** A boss that runs its DM as one conversation: its running turn takes
    *  what you send in, or its next does, so nothing waits here for it. */
   followsUp: boolean;
+  /** Its running turn answers you in a thread, and is stopped from there. */
+  inThread: boolean;
   connected: boolean;
   overseeing: boolean;
   /** An agent on this computer: what it would post on its own (a boss's
@@ -1146,7 +1150,7 @@ function DmComposer({
   // A queue that's waiting to go keeps what you send behind it, and Stop
   // beside it, whatever the agent is doing.
   const waiting = useChat((s) => !!s.queues[to]?.items.length && !s.queues[to]!.paused);
-  const holding = busy || waiting;
+  const holding = (busy && !inThread) || waiting;
   const cancel = useChat((s) => s.cancel);
   const startThread = useChat((s) => s.startThread);
   // What's typed to each agent, kept until it's sent (and through a crash).
@@ -1261,7 +1265,7 @@ function DmComposer({
         // Still working once the files are up: they wait with the rest.
         const s = useChat.getState();
         const q = s.queues[to];
-        const later = { busy: isRunning(s.conversations[to]) && !answeringIn(s.conversations[to]), waiting: !!q?.items.length && !q.paused };
+        const later = { busy: isRunning(s.conversations[to]), waiting: !!q?.items.length && !q.paused };
         if (waitsInQueue({ ...later, followsUp, command: isCommand(text, hubCommands) })) enqueue(to, text, attachments);
         else if (!send(to, text, { attachments })) throw new Error(`Couldn’t reach ${agent.name}. Try again in a moment.`);
         else onSent();
