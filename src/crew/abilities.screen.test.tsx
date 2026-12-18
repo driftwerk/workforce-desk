@@ -229,6 +229,7 @@ describe("The Settings tab", () => {
     const links = within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link");
     expect(links.map((l) => l.textContent)).toEqual([
       "About",
+      "Acts on its own",
       "How they think",
       "How they sound",
       "Reminders",
