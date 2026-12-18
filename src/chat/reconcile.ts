@@ -44,6 +44,14 @@ const saysWhat = (k: ChatMessage, m: ChatMessage): boolean => {
   return wordsOf(k) === words && (words !== "" || ranWithin(ranBy(m), ranBy(k)));
 };
 
+/** Whether live working note `m` holds what kept `k` told: a boss's turn
+ *  Desk rejoined mid-way comes back as one note of all it said so far, so
+ *  an answer the hub told from it is in it, never all of it. */
+const holds = (k: ChatMessage, m: ChatMessage): boolean => {
+  const told = wordsOf(k);
+  return !!m.note && !!k.told && told !== "" && wordsOf(m).includes(told);
+};
+
 /** How much later than a live answer began its kept copy may say it was:
  *  a long turn is kept as it ends, and the clocks may differ. */
 export const LATE_MS = 60 * 60_000;
@@ -74,7 +82,8 @@ const sameAuthor = (k: ChatMessage, m: ChatMessage): boolean =>
  *  id of the hub's is the kept answer nearest it in time (not from well
  *  before it, nor far after) that says the same (or, saying nothing, ran
  *  the tools it ran, and not from before it), by the same one and to the
- *  same question where both say, and is no other live message's. */
+ *  same question where both say, and is no other live message's. A boss's
+ *  working note that holds a word the hub told from it is that one too. */
 export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[]): Set<string> => {
   const ids = new Set(kept.map((m) => m.id));
   const clientIds = new Set(kept.flatMap((m) => (m.clientId ? [m.clientId] : [])));
@@ -94,7 +103,7 @@ export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[
     let k: ChatMessage | undefined;
     let nearest = Infinity;
     for (const c of answers) {
-      const d = taken.has(c.id) || !sameAuthor(c, m) || !sameQuestion(c, m) || !saysWhat(c, m) ? null : apart(c, m);
+      const d = taken.has(c.id) || !sameAuthor(c, m) || !sameQuestion(c, m) || !(saysWhat(c, m) || holds(c, m)) ? null : apart(c, m);
       if (d !== null && d < nearest) [k, nearest] = [c, d];
     }
     if (!k) continue;

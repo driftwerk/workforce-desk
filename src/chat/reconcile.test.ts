@@ -190,7 +190,7 @@ describe("a DM on a hub with client ids", () => {
     expect(shown.map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", false, true]]);
   });
 
-  it("shows a boss's answer said between its calls as the hub keeps it told, its later words a note", () => {
+  it("shows a boss's answer said between its calls as the hub keeps it told, its later words a note, live, reloaded or rejoined", () => {
     const LOOKING = "Pulling the live status of all 35 tickets to draw the diagram.";
     const DIAGRAM = "Here is the build, by status:\n\n```mermaid\nflowchart LR\n  A[Done] --> B[In progress]\n```";
     const PR_NOTE = "Working note: PR #12 merged; its ticket is Done.";
@@ -218,6 +218,21 @@ describe("a DM on a hub with client ids", () => {
     expect(shown.filter((m) => m.content === LOOKING).every((m) => !!m.note)).toBe(true);
     const reloaded = shownWith(kept, []);
     expect(reloaded.map((m) => [m.id, !!m.note, !!m.told])).toEqual([
+      ["A", false, true],
+      ["R", true, false],
+    ]);
+
+    let again: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    again = fold(again, [
+      { type: "turn_alive" },
+      { type: "turn_snapshot", text: `${LOOKING}${DIAGRAM}`, status: "working" },
+      ...called("linear.issue_update"),
+      ...said(PR_NOTE),
+      { type: "turn_end", id: "R" },
+    ]);
+    again = refreshed(again, kept);
+    const rejoined = shownWith(kept, toShow(again.messages));
+    expect(rejoined.map((m) => [m.id, !!m.note, !!m.told])).toEqual([
       ["A", false, true],
       ["R", true, false],
     ]);
