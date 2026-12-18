@@ -86,7 +86,7 @@ describe("Whether an agent acts on its own", () => {
   it("says so where its hub doesn't have the switch", async () => {
     hubSays.status = 404;
     render(<ActsOnItsOwn agent={scout} hub={hub} />);
-    expect(await screen.findByText("Scout's hub doesn't have this setting yet.")).toBeTruthy();
+    expect(await screen.findByText("Scout’s hub doesn’t have this setting yet.")).toBeTruthy();
     expect(screen.queryByRole("radiogroup")).toBeNull();
   });
 

@@ -47,7 +47,9 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
     return (
       <section id="own" className="agent-section" aria-labelledby="own-head">
         <h2 id="own-head">Acts on its own</h2>
-        {read.state === "unknown" && <p className="small faint">{agent.name}'s hub doesn't have this setting yet.</p>}
+        {read.state === "unknown" && (
+          <p className="small faint">{hub.local ? "This version of Desk can’t do that yet. Update Desk to use it." : `${agent.name}’s hub doesn’t have this setting yet.`}</p>
+        )}
         {read.state === "failed" && (
           <p className="small state-blocked" role="alert">
             {read.problem}{" "}
