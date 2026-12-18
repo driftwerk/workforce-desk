@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyConversation } from "../chat/conversation";
-import { useChat, type History } from "../chat/store";
+import { emptyConversation, ownNotes, reduce, type ConversationState } from "../chat/conversation";
+import { answeringIn, useChat, type History } from "../chat/store";
 import { FEATURES, type ChatMessage, type HubAccount } from "../chat/types";
 import { bossOf } from "../hub/client";
 import { useDesk } from "../hub/store";
@@ -25,7 +25,7 @@ import {
 } from "./bossState";
 import { notesAway } from "./BossConversation";
 import { DmThreadPanel } from "./DmThread";
-import { DirectMessage, Rooms } from "./Rooms";
+import { DirectMessage, Rooms, waitsInQueue } from "./Rooms";
 import { bossKey, threadKey } from "../chat/thread";
 import { useSettings } from "../settings/store";
 import { NIGHT } from "../theme/builtin";
@@ -941,5 +941,139 @@ describe("a group's boss conversation on another hub", () => {
     await waitFor(() => expect(useBossStates.getState()[KEY]).toBeNull());
     expect(screen.queryByRole("status", { name: "Where Allan is" })).toBeNull();
     expect(screen.queryByText(/work here/)).toBeNull();
+  });
+});
+
+describe("a boss's turn answering you in a thread", () => {
+  const ALLAN = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
+  const FEATURED = new Set([FEATURES.stream, FEATURES.clientIds, FEATURES.dmThreads, FEATURES.threadStarts]);
+  const ASKED = msg("k4", { role: "user", content: "Fix the flaky test.", startsThread: true });
+
+  /** Allan's DM as its own turn left it after `frames`, answering in `thread`
+   *  when its beats name one, a working note said on the way. */
+  const running = (thread?: string): ConversationState =>
+    [
+      { type: "turn_alive", since: "2026-12-18T09:00:00Z", ...(thread ? { thread } : {}) },
+      { type: "stream_start" },
+      { type: "stream_delta", content: "Reading the test log." },
+      { type: "stream_end" },
+      { type: "turn_alive", since: "2026-12-18T09:00:00Z", ...(thread ? { thread } : {}) },
+    ].reduce<ConversationState>((s, frame) => reduce(s, frame), { ...emptyConversation(), connected: true, endsOwn: true, features: FEATURED });
+
+  const seedTurn = (dm: ConversationState, over: Partial<ReturnType<typeof useChat.getState>> = {}) => {
+    serve(() => json(conversation(standing({ doing: "running", said: "Working." }))));
+    useBossStates.setState({ "dw/allan": conversation(standing({ doing: "running" })) });
+    useUi.setState({ dmThreads: {} });
+    useChat.setState({
+      hubs: [HUB],
+      roster: [ALLAN],
+      activeAgent: "dw/allan",
+      conversations: { "dw/allan": dm },
+      histories: { "dw/allan": { state: "ready", messages: [ASKED], more: false, earlier: "idle", loadedAt: null } },
+      starting: {},
+      queues: {},
+      watchDm: () => undefined,
+      release: () => undefined,
+      ...over,
+    });
+  };
+
+  it("keeps the thread its beats name while it runs, and forgets it as it ends", () => {
+    const s = running("k4");
+    expect(s.ownThread).toBe("k4");
+    expect(answeringIn(s)).toBe("k4");
+    expect(ownNotes(s).map((m) => m.content)).toEqual(["Reading the test log."]);
+    const back = reduce(s, { type: "turn_alive", since: "2026-12-18T09:00:00Z" });
+    expect(answeringIn(back)).toBeUndefined();
+    expect(answeringIn(reduce(s, { type: "turn_end", id: "R1" }))).toBeUndefined();
+    expect(answeringIn(running())).toBeUndefined();
+    const classic = reduce({ ...emptyConversation(), connected: true, features: FEATURED }, { type: "turn_alive", thread: "k4" });
+    expect(classic.ownThread).toBeUndefined();
+  });
+
+  it("shows working in the thread, with Stop on the DM, and only a pointer in the DM", async () => {
+    seedTurn(running("k4"));
+    const cancel = vi.fn();
+    useChat.setState({ cancel });
+    const { container } = render(<Rooms />);
+    expect(await screen.findByRole("button", { name: "Allan is working in a thread" })).toBeTruthy();
+    expect(screen.queryByRole("article", { name: "Allan’s turn" })).toBeNull();
+    expect(container.textContent).not.toContain("Reading the test log.");
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+    cleanup();
+    render(<DmThreadPanel agent={ALLAN} hub={HUB} parent="k4" />);
+    const turn = await screen.findByRole("article", { name: "Allan’s turn" });
+    expect(screen.getByText("Reading the test log.")).toBeTruthy();
+    fireEvent.click(within(turn).getByRole("button", { name: "Stop Allan" }));
+    expect(cancel).toHaveBeenCalledWith("dw/allan");
+  });
+
+  it("opens the thread from the pointer", async () => {
+    seedTurn(running("k4"));
+    render(<Rooms />);
+    fireEvent.click(await screen.findByRole("button", { name: "Allan is working in a thread" }));
+    expect(useUi.getState().dmThreads["dw/allan"]).toBe("k4");
+  });
+
+  it("opens it beside the DM in Rooms from the narrow side panel", async () => {
+    seedTurn(running("k4"), { activeAgent: null });
+    render(<DirectMessage agent="dw/allan" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Allan is working in a thread" }));
+    expect(useUi.getState().dmThreads["dw/allan"]).toBe("k4");
+    expect(useChat.getState().activeAgent).toBe("dw/allan");
+  });
+
+  it("works in the DM as before when it answers there", async () => {
+    seedTurn(running());
+    render(<Rooms />);
+    expect(await screen.findByRole("article", { name: "Allan’s turn" })).toBeTruthy();
+    expect(screen.getByText("Reading the test log.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Allan is working in a thread" })).toBeNull();
+  });
+
+  it("sends what you write in the DM at once, for its turn to take in, whichever it answers in", async () => {
+    for (const thread of ["k4", undefined]) {
+      const send = vi.fn(() => true);
+      const enqueue = vi.fn();
+      seedTurn(running(thread), { send, enqueue });
+      render(<Rooms />);
+      const box = await screen.findByPlaceholderText("Message Allan");
+      fireEvent.change(box, { target: { value: "Also check main." } });
+      expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(send).toHaveBeenCalledWith("dw/allan", "Also check main.");
+      expect(enqueue).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("works on, where it answers, through the end of the turn of what you sent it meanwhile", () => {
+    const s = running("k4");
+    const sent = { ...s, messages: [...s.messages, msg("k5", { role: "user", content: "Also check main." })] };
+    const taken = reduce(sent, { type: "turn_end", turn_ref: "r5" });
+    expect(taken.working).toBe(s.working);
+    expect(answeringIn(taken)).toBe("k4");
+  });
+
+  it("queues a command you write in the DM while it answers in a thread, and has no Stop there", async () => {
+    const send = vi.fn(() => true);
+    const enqueue = vi.fn();
+    seedTurn(running("k4"), { send, enqueue });
+    render(<Rooms />);
+    const box = await screen.findByPlaceholderText("Message Allan");
+    fireEvent.change(box, { target: { value: "/compact" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(enqueue).toHaveBeenCalledWith("dw/allan", "/compact");
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+  });
+
+  it("queues what you write while it works only behind a queue, or for a command, or for an agent that isn't a boss", () => {
+    const base = { busy: true, waiting: false, followsUp: true, command: false };
+    expect(waitsInQueue(base)).toBe(false);
+    expect(waitsInQueue({ ...base, command: true })).toBe(true);
+    expect(waitsInQueue({ ...base, busy: false, waiting: true })).toBe(true);
+    expect(waitsInQueue({ ...base, followsUp: false })).toBe(true);
+    expect(waitsInQueue({ ...base, busy: false, followsUp: false })).toBe(false);
   });
 });

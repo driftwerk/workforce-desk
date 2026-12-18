@@ -110,6 +110,9 @@ export interface ConversationState {
   /** When that turn began, as Desk heard it: its answer is among what came
    *  since. */
   ownSince?: number;
+  /** The thread of the DM a boss's own turn answers you in, as its last
+   *  beat said: it shows working there, not in the DM. */
+  ownThread?: string;
   /** The id a boss's own turn that ended last kept its closing words under. */
   closedWith?: string;
   /** When a boss's own turn last ended, as Desk heard it, and the row it
@@ -311,6 +314,7 @@ export const ownOver = (s: ConversationState, now: number): ConversationState =>
   working: null,
   beats: undefined,
   ownSince: undefined,
+  ownThread: undefined,
 });
 
 /** `msgs` once a turn ends with `msg` at `now`: none of the turn that
@@ -341,6 +345,9 @@ export const sinceOwnEnd = (s: ConversationState, m: ChatMessage): boolean =>
 /** Whether `m` is a boss's live working note of the turn it runs now. */
 const ownNow = (s: ConversationState, m: ChatMessage): boolean =>
   m.role === "assistant" && !!m.note && m.id.startsWith(LOCAL_ID) && sinceOwnEnd(s, m);
+
+/** A boss's live working notes of the turn it runs now in `s`. */
+export const ownNotes = (s: ConversationState): ChatMessage[] => (s.endsOwn ? s.messages.filter((m) => ownNow(s, m)) : []);
 
 const updateLast = (msgs: ChatMessage[], f: (m: ChatMessage) => ChatMessage): ChatMessage[] => {
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -393,13 +400,21 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   // prompt is only kept, unless the hub sends it on live. A boss's own runs
   // on between its answers until it ends.
   const between = !!s.endsOwn && streams(s) && !msg.turn_ref && s.unprompted && !OWN_TURN_ENDS.has(msg.type);
+  // What you sent it meanwhile is given to it, and that message's own turn
+  // ends at once: its turn works on.
+  const given = !!s.endsOwn && s.unprompted && !!msg.turn_ref && msg.type === "turn_end";
   // One the hub says on a beat still runs works on between its answers.
-  const working = between && next.beats && !next.working && s.working ? moved(s.working, doing({ type: "typing" })!, now) : next.working;
+  const working = given
+    ? s.working
+    : between && next.beats && !next.working && s.working
+      ? moved(s.working, doing({ type: "typing" })!, now)
+      : next.working;
   const unprompted = msg.type === USER_MESSAGE ? false : working ? (s.working ? s.unprompted : true) : between;
   const heardAt = unprompted ? now : undefined;
   const ended = !msg.turn_ref && OWN_TURN_ENDS.has(msg.type);
   const ownSince = ended ? undefined : (s.ownSince ?? (unprompted ? now : undefined));
   const beats = ended ? undefined : next.beats;
+  const ownThread = ended ? undefined : next.ownThread;
   const closedWith = s.endsOwn && ended ? (msg.type === "turn_end" ? msg.id : undefined) : next.closedWith;
   // Its closing words were said since it began, and since the last ended.
   const since = s.ownSince === undefined ? undefined : Math.max(s.ownSince, s.ownEnded?.at ?? -Infinity);
@@ -414,8 +429,9 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
     next.ownSince === ownSince &&
     next.ownEnded === ownEnded &&
     next.beats === beats &&
+    next.ownThread === ownThread &&
     next.closedWith === closedWith;
-  return same ? next : { ...next, working, unprompted, heardAt, ownSince, ownEnded, beats, closedWith, messages };
+  return same ? next : { ...next, working, unprompted, heardAt, ownSince, ownEnded, beats, ownThread, closedWith, messages };
 };
 
 /** The frames of a boss's own turn that start what it says live: a working
@@ -720,7 +736,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     case "turn_end":
       return { ...s, typing: false, streaming: false, working: null, messages: endedBy(s, msg, now) };
     case "turn_alive":
-      return { ...s, beats: true, working: stillWorking(s.working, msg, now) };
+      return { ...s, beats: true, working: stillWorking(s.working, msg, now), ownThread: s.endsOwn ? msg.thread : undefined };
     case "image": {
       const files = framed(msg);
       if (!files.length) return s;
@@ -856,6 +872,7 @@ export const disconnected = (s: ConversationState, now = Date.now()): Conversati
   working: null,
   unprompted: false,
   heardAt: undefined,
+  ownThread: undefined,
   turns: Object.fromEntries(
     Object.entries(s.turns).map(([ref, t]) => [ref, t.state === "live" ? { ...t, state: "stalled" as const } : t]),
   ),
@@ -1073,10 +1090,12 @@ export class Conversation {
     const earlier = clientId
       ? this.state.messages.map((m) => (m.status !== "streaming" && !m.before ? { ...m, before: clientId } : m))
       : this.state.messages;
+    // A boss's own turn running takes it in, and works on as it was.
+    const own = this.state.endsOwn && this.state.unprompted ? this.state.working : null;
     this.set({
       ...this.state,
       messages: [...earlier, said],
-      working: { since: now, at: now, phase: "sending", step: "Sending" },
+      working: own ?? { since: now, at: now, phase: "sending", step: "Sending" },
       turns: turnRef ? { ...this.state.turns, [turnRef]: { ...newTurn(turnRef, now), ...(clientId ? { clientId } : {}) } } : this.state.turns,
     });
     return { turnRef };
