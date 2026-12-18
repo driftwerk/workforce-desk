@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { toShow } from "../chat/conversation";
+import { ownNotes, toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
-import { answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
 import { splitKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
@@ -81,6 +81,7 @@ export const ThreadChip = memo(function ThreadChip({
   inPane?: boolean;
 }) {
   const openNow = useUi((u) => u.dmThreads[agent]);
+  const working = useChat((s) => thread.working || answeringIn(s.conversations[agent]) === thread.parent);
   return (
     <button
       type="button"
@@ -100,7 +101,7 @@ export const ThreadChip = memo(function ThreadChip({
           <span className="thread-last">last {dayClock(thread.lastAt)}</span>
         </>
       )}
-      {thread.working && (
+      {working && (
         <>
           {" "}
           <span className="thread-live thread-answering">· working</span>
@@ -132,7 +133,8 @@ export const StartedChip = memo(function StartedChip({
   const running = useChat((s) => isRunning(s.conversations[key]));
   const lost = useChat((s) => !!s.conversations[key]?.messages.some((m) => m.role === "user" && m.clientId === parent && m.undelivered));
   const openNow = useUi((u) => u.dmThreads[agent]);
-  const working = running || !!thread?.working;
+  const answered = useChat((s) => answeringIn(s.conversations[agent]) === parent);
+  const working = running || answered || !!thread?.working;
   // Answered, and not shown: its connection goes until the thread is.
   const release = useChat((s) => s.release);
   const starting = useChat((s) => !!s.starting[agent]?.some((m) => m.id === parent));
@@ -158,6 +160,22 @@ export const StartedChip = memo(function StartedChip({
     </button>
   );
 });
+
+/** In the DM, in place of a boss's own turn answering you in thread
+ *  `parent`: a pointer to where it works, opening it. */
+export function ThreadWorking({ agent, name, parent, inPane }: { agent: string; name: string; parent: string; inPane: boolean }) {
+  const openNow = useUi((u) => u.dmThreads[agent]);
+  return (
+    <button
+      type="button"
+      className="thread-bar thread-chip small"
+      aria-current={openNow === parent && !inPane ? "true" : undefined}
+      onClick={() => openDmThread(agent, parent, inPane)}
+    >
+      <span className="thread-live thread-answering">{name} is working in a thread</span>
+    </button>
+  );
+}
 
 /** What you type in a thread: its own queue and drafts, and "Also send to the
  *  chat", which copies the reply to the DM. */
@@ -265,12 +283,19 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
     [stay.pane],
   );
   const pending = workingRowOf(convo);
-  const answering = answeringOf(convo);
+  // A boss's own turn answering you here works here, with its live notes,
+  // though it runs in the DM, where Stop reaches it.
+  const boss = answeringIn(chatLive) === parent ? chatLive : undefined;
+  const turn = boss ? { key: base, convo: boss } : convo && { key, convo };
+  const working = turn && workingRowOf(turn.convo);
   // The message that started the thread is shown once, above: here only
   // while it didn't get there, to send again.
-  const liveShown = toShow(pending ? (convo?.messages ?? []).slice(0, -1) : (convo?.messages ?? [])).filter(
-    (m) => !(m.role === "user" && m.clientId === parent && !m.undelivered),
-  );
+  const liveShown = [
+    ...toShow(pending ? (convo?.messages ?? []).slice(0, -1) : (convo?.messages ?? [])).filter(
+      (m) => !(m.role === "user" && m.clientId === parent && !m.undelivered),
+    ),
+    ...(boss ? toShow(ownNotes(boss).filter((m) => m !== working)) : []),
+  ];
   const { messages: replies, on: reactionsOn } = withReactions(
     convo?.features?.has(FEATURES.clientIds)
       ? shownWith(history?.messages ?? [], liveShown)
@@ -325,7 +350,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
               )}
               <div className="thread-count-rule small">
                 <span>{count ? repliesText(count, null) : "No replies yet"}</span>
-                {(convo ? isRunning(convo) : summary?.working) && <span className="thread-live thread-answering">· working</span>}
+                {(!!boss || (convo ? isRunning(convo) : summary?.working)) && <span className="thread-live thread-answering">· working</span>}
               </div>
               {history?.state === "loading" && replies.length === 0 && (
                 <div className="history-note">
@@ -352,9 +377,9 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
                   </div>
                 ),
               )}
-              {convo ? (
-                <AgentTurn chatKey={key} agent={base} name={agent.name} convo={convo} answering={answering} tools={pending?.tools}>
-                  <PendingSetups origin={origin} message={pending} before={replies.findLast((m) => m.role === "user")?.at ?? first?.at} />
+              {turn ? (
+                <AgentTurn chatKey={turn.key} agent={base} name={agent.name} convo={turn.convo} answering={answeringOf(turn.convo)} tools={working?.tools}>
+                  <PendingSetups origin={origin} message={working} before={replies.findLast((m) => m.role === "user")?.at ?? first?.at} />
                 </AgentTurn>
               ) : (
                 <PendingSetups origin={origin} message={pending} before={replies.findLast((m) => m.role === "user")?.at ?? first?.at} />

@@ -2,7 +2,7 @@ import { CopyOnSelect } from "../ui/CopiedHint";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
 import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, foldsAway, noticeRow, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
-import { toShow } from "../chat/conversation";
+import { ownNotes, toShow } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -14,7 +14,7 @@ import { AgentAccess } from "../computer/AgentAccess";
 import { withHistory } from "../chat/legacy";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { useCommandMenu, useHubCommands } from "../chat/commands";
-import { answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
 import { useDesk, localSessions } from "../hub/store";
 import { DM_TYPING_EVERY_MS, typingPinger } from "../line/typing";
 import { RoomView } from "./RoomView";
@@ -41,7 +41,7 @@ import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
-import { openDmThread, StartedChip, ThreadChip, threadsWorking, useDmThreads } from "./DmThread";
+import { openDmThread, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads } from "./DmThread";
 import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { splitKey, threadChannel } from "../chat/thread";
 import { useOverview } from "../overview/store";
@@ -355,7 +355,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const busy = isRunning(convo);
   const pending = workingRowOf(convo);
   const answering = answeringOf(convo);
-  const liveShown = toShow(pending ? convo.messages.slice(0, -1) : convo.messages);
+  // A boss's own turn answering you in a thread works there, its live notes
+  // with it: here only a pointer to it, and nothing you send waits on it.
+  const answersIn = answeringIn(convo);
+  const inThread = new Set(answersIn ? ownNotes(convo).map((m) => m.id) : []);
+  const liveShown = toShow(pending ? convo.messages.slice(0, -1) : convo.messages).filter((m) => !inThread.has(m.id));
   // A hub with client ids says which kept row each live message became;
   // an older hub's are matched by words and times.
   const all = around
@@ -720,9 +724,13 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                     onAnswer={(choice) => answerPrompt(activeAgent, p.requestId, choice)}
                   />
                 ))}
-                <AgentTurn chatKey={activeAgent} agent={agentKey(agent)} name={agent.name} convo={convo} answering={answering} tools={pending?.tools}>
-                  <PendingSetups origin={origin} message={pending} before={shown.findLast((m) => m.role === "user")?.at} />
-                </AgentTurn>
+                {answersIn ? (
+                  <ThreadWorking agent={activeAgent} name={agent.name} parent={answersIn} inPane={!!inPane} />
+                ) : (
+                  <AgentTurn chatKey={activeAgent} agent={agentKey(agent)} name={agent.name} convo={convo} answering={answering} tools={pending?.tools}>
+                    <PendingSetups origin={origin} message={pending} before={shown.findLast((m) => m.role === "user")?.at} />
+                  </AgentTurn>
+                )}
               </div>
             </div>
             {around && (
@@ -779,7 +787,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             to={activeAgent}
             agent={agent}
             hub={hub}
-            busy={busy}
+            busy={busy && !answersIn}
+            followsUp={conversation}
             connected={convo.connected}
             overseeing={!!overseeing}
             onThisComputer={!!local}
@@ -1068,6 +1077,13 @@ function EditLast({ name, editing, onCancel, onSave }: { name: string; editing: 
 /** Files dropped anywhere on the conversation go with its next message. */
 type Files = ReturnType<typeof usePendingFiles>;
 
+/** Whether what you send an agent waits in its queue: behind what's queued
+ *  already, or while it works, but for a boss that runs its DM as one
+ *  conversation (`followsUp`), whose running turn takes your words in. A
+ *  command still waits for it: the hub runs one as a turn of its own. */
+export const waitsInQueue = ({ busy, waiting, followsUp, command }: { busy: boolean; waiting: boolean; followsUp: boolean; command: boolean }): boolean =>
+  waiting || (busy && (!followsUp || command));
+
 /** What you type to an agent: on its own, so a keystroke renders the box
  *  and not the conversation above it. */
 function DmComposer({
@@ -1075,6 +1091,7 @@ function DmComposer({
   agent,
   hub,
   busy,
+  followsUp,
   connected,
   overseeing,
   onThisComputer,
@@ -1094,6 +1111,9 @@ function DmComposer({
   agent: Agent;
   hub: HubAccount | undefined;
   busy: boolean;
+  /** A boss that runs its DM as one conversation: its running turn takes
+   *  what you send in, or its next does, so nothing waits here for it. */
+  followsUp: boolean;
   connected: boolean;
   overseeing: boolean;
   /** An agent on this computer: what it would post on its own (a boss's
@@ -1126,9 +1146,7 @@ function DmComposer({
   // A queue that's waiting to go keeps what you send behind it, and Stop
   // beside it, whatever the agent is doing.
   const waiting = useChat((s) => !!s.queues[to]?.items.length && !s.queues[to]!.paused);
-  // A new thread runs beside whatever the DM is doing: it never waits for it.
   const holding = busy || waiting;
-  const queues = holding && !threading;
   const cancel = useChat((s) => s.cancel);
   const startThread = useChat((s) => s.startThread);
   // What's typed to each agent, kept until it's sent (and through a crash).
@@ -1168,6 +1186,9 @@ function DmComposer({
     commands: hubCommands,
   });
   const listing = commands.open ? commands : emoji.open ? emoji : null;
+  const waits = (text: string) => waitsInQueue({ busy, waiting, followsUp, command: isCommand(text, hubCommands) });
+  // A new thread runs beside whatever the DM is doing: it never waits for it.
+  const queues = (!threading || isCommand(draft, hubCommands)) && waits(draft);
   const voiceEntries = useDmVoiceEntries(to, agent.name);
   const always = useRepliesInThreads(to);
   const threadEntries: MenuEntry[] = canThread
@@ -1224,7 +1245,7 @@ function DmComposer({
     // While the agent works, what you send waits for its next turn: Stop
     // (or Esc) stops it, and a queued message can be sent at once.
     if (!picked.length) {
-      if (holding) {
+      if (waits(text)) {
         enqueue(to, text);
         setDraft("");
       } else if (send(to, text)) {
@@ -1240,7 +1261,8 @@ function DmComposer({
         // Still working once the files are up: they wait with the rest.
         const s = useChat.getState();
         const q = s.queues[to];
-        if (isRunning(s.conversations[to]) || (!!q?.items.length && !q.paused)) enqueue(to, text, attachments);
+        const later = { busy: isRunning(s.conversations[to]) && !answeringIn(s.conversations[to]), waiting: !!q?.items.length && !q.paused };
+        if (waitsInQueue({ ...later, followsUp, command: isCommand(text, hubCommands) })) enqueue(to, text, attachments);
         else if (!send(to, text, { attachments })) throw new Error(`Couldn’t reach ${agent.name}. Try again in a moment.`);
         else onSent();
         setDraft("");
