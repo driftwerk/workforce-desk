@@ -460,3 +460,44 @@ body:has(.alarm-window) {
 #alarms-head:focus {
   outline: none;
 }
+
+/* An agent's Notifications settings. */
+.notice-fields {
+  margin-top: 0;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+}
+.notice-fields .set-group > .check {
+  flex-wrap: wrap;
+}
+.notice-quiet {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.notice-time {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+.notice-quiet-add,
+.notice-copy {
+  align-self: flex-start;
+}
+.notice-problem {
+  margin: 0;
+  padding: 0 16px 14px;
+  color: var(--blocked);
+}
+.notice-kept {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+}

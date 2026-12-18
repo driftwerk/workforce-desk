@@ -37,6 +37,8 @@ import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
 import { LEARN_LANGUAGES, type LearnLanguage } from "../voice/api";
 import { AgentAlarms } from "../alarms/AgentAlarms";
+import { AgentNotices } from "../alarms/AgentNotices";
+import { NOTICES_FEATURE } from "../notices/api";
 import { setHearsMore, setLearning } from "../voice/useVoice";
 import { SPEECH_FEATURE } from "../voice/updates";
 import { SpokenUpdates } from "./SpokenUpdates";
@@ -64,11 +66,12 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const detached = useDesk((s) => s.detached);
   const inSight = !useOutOfSight();
   const speaks = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
+  const notifies = useChat((s) => s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE) ?? false);
   const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
   return (
     <div className="agent-page">
       <div className="agent-settings">
-        {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} />}
+        {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} notices={!detached && notifies} />}
         {local && <ChangedElsewhere agent={agent} />}
         <About agent={agent} hub={hub} local={local} />
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
@@ -76,6 +79,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         <SpokenUpdates agent={agent} hub={hub} />
         <Replying agent={agent} />
         <AgentAlarms agent={agent} />
+        <AgentNotices agent={agent} />
         {local && <HowTheyRemember agent={agent} ago={ago} />}
         {local && <HowTheyWork agent={agent} />}
         <WhatTheySee agent={agent} hub={hub} />
@@ -109,6 +113,7 @@ const SECTIONS: { id: string; name: string }[] = [
   { id: "sound", name: "How they sound" },
   { id: "spoken", name: "Spoken updates" },
   { id: "alarms", name: "Reminders" },
+  { id: "notices", name: "Notifications" },
   { id: "remember", name: "How they remember" },
   { id: "work", name: "How they work" },
   { id: "sees", name: "What they see" },
@@ -118,10 +123,10 @@ const SECTIONS: { id: string; name: string }[] = [
 ];
 
 /** Links to each section of a long Settings tab. */
-function SectionLinks({ mail, spoken, alarms }: { mail: boolean; spoken: boolean; alarms: boolean }) {
+function SectionLinks({ mail, spoken, alarms, notices }: { mail: boolean; spoken: boolean; alarms: boolean; notices: boolean }) {
   return (
     <nav className="section-links" aria-label="Sections">
-      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (spoken || s.id !== "spoken") && (alarms || s.id !== "alarms")).map((s) => (
+      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (spoken || s.id !== "spoken") && (alarms || s.id !== "alarms") && (notices || s.id !== "notices")).map((s) => (
         <a
           key={s.id}
           href={`#${s.id}`}

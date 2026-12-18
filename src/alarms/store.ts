@@ -124,7 +124,7 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
   const agent = useChat.getState().roster.find((a) => a.hubId === hubId && a.id === agentId);
   const key = agent ? agentKey(agent) : `${hubId}/${agentId}`;
   const name = agent?.name ?? agentId;
-  const { agentAlarms } = useSettings.getState();
+  const { agentAlarms, agentNotices } = useSettings.getState();
   for (const [id, at] of rung) if (now - at > LATE_MS) rung.delete(id);
   for (const m of messages) {
     const { alarm, notification } = m.mark ?? {};
@@ -133,14 +133,11 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
     if (!(alarm || notification) || rung.has(id) || !(now - at <= LATE_MS)) continue;
     rung.set(id, at);
     const r = notification
-      ? notifying({}, { id, hubId, agentId, agent: name, agentKey: key, messageId: m.id, notification, sentAt: at }, now)
+      ? notifying(agentNotices[key] ?? {}, { id, hubId, agentId, agent: name, agentKey: key, messageId: m.id, notification, sentAt: at }, now)
       : alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, agentKey: key, text: textOf(m), alarm }, now);
     if (r) raise(r);
   }
 }
-
-/** Whether the firing `id` is ringing. */
-export const rings = (id: string): boolean => useAlarms.getState().ringing.some((r) => r.id === id);
 
 /** Whether the firing `id` is ringing with a sound: its alarm says it. */
 export const ringsAloud = (id: string): boolean => useAlarms.getState().ringing.some((r) => r.id === id && r.sound !== "silent");

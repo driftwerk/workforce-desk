@@ -195,14 +195,41 @@ export const knownAlarm = (saved: Readonly<Record<string, unknown>> | null | und
   return Object.fromEntries(Object.entries(known).filter(([, v]) => v !== undefined));
 };
 
-/** The agents' own ways as saved, each one's unknown settings left out
- *  and an agent that keeps none forgotten. */
-export const knownAgentAlarms = (saved: Readonly<Record<string, Record<string, unknown>>> | undefined): Record<string, AgentAlarm> =>
-  Object.fromEntries(
-    Object.entries(saved ?? {})
-      .map(([key, alarm]) => [key, knownAlarm(alarm)] as const)
-      .filter(([, alarm]) => Object.keys(alarm).length > 0),
-  );
+/** What each agent keeps as saved, by `known`, each one's unknown
+ *  settings left out and an agent that keeps none forgotten. */
+const knownByAgent =
+  <T extends object>(known: (saved: Readonly<Record<string, unknown>>) => T) =>
+  (saved: Readonly<Record<string, Record<string, unknown>>> | undefined): Record<string, T> =>
+    Object.fromEntries(
+      Object.entries(saved ?? {})
+        .map(([key, own]) => [key, known(own)] as const)
+        .filter(([, own]) => Object.keys(own).length > 0),
+    );
+
+/** The agents' own ways as saved. */
+export const knownAgentAlarms = knownByAgent(knownAlarm);
+
+/** What you hear of a notification, which sounds once. */
+export const NOTICE_SOUNDS = ["silent", "tone", "voice"] as const satisfies readonly AlarmSound[];
+
+/** How an agent's notifications pop up and sound on this computer, as
+ *  settings keep it by agent key, and whether a system notification goes
+ *  with them: whatever it leaves out is Desk's own. */
+export type AgentNotice = Partial<Pick<AlarmSettings, "ring" | "position" | "size" | "screen" | "overFullScreen" | "tone">> & {
+  sound?: (typeof NOTICE_SOUNDS)[number];
+  system?: boolean;
+};
+
+/** What of `saved` (an agent's own notification way) this Desk can show,
+ *  the rest left out. */
+export const knownNotice = (saved: Readonly<Record<string, unknown>> | null | undefined): AgentNotice => {
+  const { ring, position, size, screen, overFullScreen, tone } = knownAlarm(saved);
+  const known: AgentNotice = { ring, position, size, screen, overFullScreen, sound: oneOf(NOTICE_SOUNDS, saved?.sound), tone, system: flag(saved?.system) };
+  return Object.fromEntries(Object.entries(known).filter(([, v]) => v !== undefined));
+};
+
+/** The agents' own notification ways as saved. */
+export const knownAgentNotices = knownByAgent(knownNotice);
 
 /** A job's own way, as the hub marks its firing, in Desk's words: its own
  *  words are what the voice says unless it says otherwise. */
@@ -292,11 +319,11 @@ export const openOf = (v: unknown): NoticeOpen | undefined => {
 };
 
 /** A notification the agent `agentKey` (called `agent`) sent on hub
- *  `hubId` as message `messageId`, at `sentAt` (ms): ringing as `way`
- *  says from `now`, silent when it arrived `late`. Null when it doesn't
- *  ring. */
+ *  `hubId` as message `messageId`, at `sentAt` (ms): ringing as the
+ *  agent's own way says from `now`, silent when it arrived `late`. Null
+ *  when it doesn't pop up. */
 export const notifying = (
-  way: AgentAlarm,
+  { system: _system, ...way }: AgentNotice,
   firing: { id: string; hubId: string; agentId: string; agent: string; agentKey: string; messageId: string; notification: DeskNotification; sentAt: number },
   now: number,
   late = false,
