@@ -65,6 +65,7 @@ export const DELIVERY_LABEL: Partial<Record<DeliveryKind, string>> = {
   update: "Update",
   away: "While you were away",
   monitor: "Monitor",
+  notification: "Notification",
 };
 
 /** A notice's first line of text, short. */

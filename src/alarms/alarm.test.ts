@@ -7,6 +7,8 @@ import {
   knownAlarm,
   minutesLabel,
   noteOf,
+  notifying,
+  openOf,
   ringing,
   settle,
   snoozeMs,
@@ -14,6 +16,7 @@ import {
   soundsUntil,
   spoken,
   titleOf,
+  webAddress,
   type DeskAlarm,
   type Ringing,
 } from "./alarm";
@@ -174,5 +177,45 @@ describe("an alarm kept ringing", () => {
 
   it("is nothing when it is not one", () => {
     expect([keptRinging(null), keptRinging({ ...r, kind: "update" }), keptRinging({ ...r, at: "now" }), keptRinging({ ...r, position: "middle" })]).toEqual([null, null, null, null]);
+  });
+});
+
+describe("how a notification rings", () => {
+  const sent = (over: Partial<Parameters<typeof notifying>[1]["notification"]> = {}) => ({
+    id: "dw/ada/m9",
+    hubId: "dw",
+    agentId: "ada",
+    agent: "Ada",
+    agentKey: "dw/ada",
+    messageId: "m9",
+    notification: { id: "n-1", title: "All three PRs are merged", body: "#412, #413 and #415 landed.", ...over },
+    sentAt: 900,
+  });
+
+  it("sounds once with no snooze, says its title, and keeps its own", () => {
+    const r = notifying({ position: "bottom_left", repeatMinutes: 10, snoozes: 5, louder: true, says: "title_and_note" }, sent({ importance: "important", open: { url: "https://github.com/acme/web/pull/415" } }), 1_000)!;
+    expect(r).toMatchObject({ kind: "notification", position: "bottom_left", repeatMinutes: 0, snoozes: 0, louder: false, say: "All three PRs are merged", at: 1_000 });
+    expect([titleOf(r), noteOf(r), soundsUntil(r)]).toEqual(["All three PRs are merged", "#412, #413 and #415 landed.", 1_000]);
+    expect(r.notice).toEqual({ hubId: "dw", agentId: "ada", id: "n-1", messageId: "m9", open: { url: "https://github.com/acme/web/pull/415" }, important: true, sentAt: 900, late: false });
+  });
+
+  it("is silent when it arrived late, and doesn't ring where its agent's don't", () => {
+    expect(notifying({}, sent(), 1_000, true)).toMatchObject({ sound: "silent", notice: { late: true } });
+    expect(notifying({ ring: false }, sent(), 1_000)).toBeNull();
+  });
+
+  it("opens only a web address, a session or a room", () => {
+    expect([webAddress("https://x.dev/a"), webAddress("HTTP://x.dev"), webAddress("javascript:alert(1)"), webAddress("file:///etc"), webAddress("https://a b")]).toEqual([true, true, false, false, false]);
+    expect(notifying({}, sent({ open: { url: "javascript:alert(1)" } }), 1)!.notice!.open).toBeUndefined();
+    expect([openOf({ session: "s-1" }), openOf({ room: "r-1" }), openOf({ session: " " }), openOf("x")]).toEqual([{ session: "s-1" }, { room: "r-1" }, undefined, undefined]);
+  });
+
+  it("is kept and taken up again with its own, and one kept without it is none", () => {
+    const r = notifying({}, sent({ open: { room: "r-1" } }), 1_000, true)!;
+    expect(keptRinging(JSON.parse(JSON.stringify(r)))).toEqual(r);
+    expect(keptRinging({ ...r, notice: undefined })).toBeNull();
+    expect(keptRinging({ ...r, notice: { ...r.notice, sentAt: "then" } })).toBeNull();
+    const reminder = ringing({}, firing("dw/ada"), 1)!;
+    expect(keptRinging({ ...reminder, notice: r.notice })).toEqual(reminder);
   });
 });

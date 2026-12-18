@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deskReady, windowBackground } from "../platform";
+import { clock } from "../floor/time";
 import { resolveTheme } from "../theme/store";
-import { ringing, type Ringing } from "./alarm";
-import { AlarmWindow, hearing, left, MISSED_AFTER_MS, stateOf } from "./AlarmWindow";
+import { notifying, ringing, type Ringing } from "./alarm";
+import { addressOf, AlarmWindow, hearing, left, MISSED_AFTER_MS, soundOnce, stateOf } from "./AlarmWindow";
 import { alarmReady, askAlarm, fitsOf, tellCards, tellFit, type AlarmState } from "./window";
 
 const told = vi.hoisted(() => ({ state: null as ((s: AlarmState) => void) | null }));
@@ -186,4 +187,61 @@ it("tells Desk where each of its cards stands each time the window, what it show
   expect(tellCards).not.toHaveBeenCalled();
   act(() => resized(screen.getByRole("article")));
   expect(tellCards).toHaveBeenCalledTimes(1);
+});
+
+describe("a notification", () => {
+  const notice = (id: string, over: Partial<Parameters<typeof notifying>[1]["notification"]> = {}, late = false, way = {}) =>
+    notifying(
+      way,
+      { id, hubId: "dw", agentId: "ada", agent: "Ada", agentKey: "dw/ada", messageId: "m1", notification: { id: "n-1", title: "All three PRs are merged", body: "CI is green.", ...over }, sentAt: NOW - 45 * 60_000 },
+      NOW,
+      late,
+    )!;
+
+  it("shows who it's from, what it says and where Open goes, with Open and Dismiss but no Snooze", async () => {
+    await shown([notice("a", { open: { url: "https://github.com/acme/web/pull/415" } })]);
+    const card = screen.getByRole("article", { name: "Ada: All three PRs are merged" });
+    expect(card.textContent).toContain("Ada · notification");
+    expect(card.textContent).toContain("CI is green.");
+    expect(card.textContent).toContain("github.com/acme/web/pull/415");
+    expect(card.textContent).toContain("Chime · once");
+    expect(card.className).not.toContain("important");
+    expect(within(card).queryByRole("button", { name: /Snooze/ })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Open" }));
+    expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "open" });
+    fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+    expect(askAlarm).toHaveBeenCalledWith({ id: "a", act: "dismiss" });
+  });
+
+  it("looks important when it is, and has no address line when Open goes into Desk", async () => {
+    await shown([notice("a", { importance: "important", open: { session: "s-1" } })]);
+    const card = screen.getByRole("article", { name: "Ada: All three PRs are merged" });
+    expect(card.className).toContain("important");
+    expect(card.textContent).toContain("Important");
+    expect(within(card).getByRole("button", { name: "Open" }).className).toContain("btn-blocked");
+    expect(card.querySelector(".pop-open")).toBeNull();
+  });
+
+  it("stays, silent and not missed, after it has sounded; one that arrived late shows missed at when it was sent", async () => {
+    await shown([notice("a"), notice("b", { title: "Deploy rolled back" }, true)]);
+    act(() => vi.advanceTimersByTime(10 * 60_000));
+    const fresh = screen.getByRole("article", { name: "Ada: All three PRs are merged" });
+    expect(fresh.className).not.toContain("missed");
+    expect(fresh.querySelector(".ringing")).toBeNull();
+    const late = screen.getByRole("article", { name: "Ada: Deploy rolled back" });
+    expect(late.className).toContain("missed");
+    expect(late.textContent).toContain(`missed · ${clock(NOW - 45 * 60_000)}`);
+  });
+
+  it("shows Open and ✕ when compact", async () => {
+    await shown([notice("a", {}, false, { size: "compact" })]);
+    const card = screen.getByRole("article", { name: "Ada: All three PRs are merged" });
+    expect(within(card).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Open", "Dismiss"]);
+    expect(card.textContent).toContain("Ada · notification");
+  });
+
+  it("says its address without https, and what you hear once", () => {
+    expect([addressOf(" https://x.dev/a "), addressOf("http://x.dev/a")]).toEqual(["x.dev/a", "http://x.dev/a"]);
+    expect([soundOnce(notice("a")), soundOnce(notice("a", {}, false, { sound: "voice" })), soundOnce(notice("a", {}, true))]).toEqual(["Chime · once", "Ada says it · once", "Silent"]);
+  });
 });

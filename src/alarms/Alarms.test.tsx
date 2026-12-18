@@ -20,7 +20,7 @@ vi.mock("./window", async (original) => ({
 
 const { Alarms } = await import("./Alarms");
 const { raise, resetAlarms, snooze } = await import("./store");
-const { ringing } = await import("./alarm");
+const { notifying, ringing } = await import("./alarm");
 const { sendAlarmState } = await import("./window");
 
 const NOW = Date.parse("2026-12-17T09:00:00Z");
@@ -90,5 +90,18 @@ describe("a snoozed alarm", () => {
     await settled();
     expect(lastShown().map(({ label, position, screen }) => ({ label, position, screen }))).toEqual(both.map(({ label, position, screen }) => ({ label, position, screen })));
     expect(lastTold("alarm-top_right-0").map((r) => r.id)).toEqual(["b"]);
+  });
+});
+
+describe("a notification", () => {
+  it("stacks with reminders in the same window, newest first", async () => {
+    const notice = notifying({}, { id: "n", hubId: "dw", agentId: "ada", agent: "Ada", agentKey: "dw/ada", messageId: "m1", notification: { id: "n-1", title: "Merged" }, sentAt: NOW }, NOW)!;
+    act(() => {
+      raise(alarm("a", "Stand-up"));
+      raise(notice);
+    });
+    await settled();
+    expect(lastShown().map((s) => s.label)).toEqual(["alarm-top_right-0"]);
+    expect(lastTold("alarm-top_right-0").map((r) => r.id)).toEqual(["n", "a"]);
   });
 });

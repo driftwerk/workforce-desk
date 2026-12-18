@@ -48,6 +48,28 @@ describe("what rings", () => {
     expect(useAlarms.getState().ringing).toEqual([]);
   });
 
+  it("rings an agent's notification by what it says, once, and never an old one", () => {
+    const notified = (id: string, at: number): HubMessage => ({
+      id,
+      from: "assistant",
+      text: "\u{1f514} Notification: Merged\nAll three",
+      at: new Date(at).toISOString(),
+      mark: { delivery: "notification", notification: { id: `n-${id}`, title: "Merged", body: "All three", importance: "important", open: { session: "s-1" } } },
+    });
+    alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000), notified("n2", NOW - LATE_MS - 1)], NOW);
+    alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000)], NOW);
+    expect(useAlarms.getState().ringing).toEqual([
+      expect.objectContaining({
+        id: "dw/ada/n1",
+        kind: "notification",
+        name: "Merged",
+        text: "All three",
+        snoozes: 0,
+        notice: { hubId: "dw", agentId: "ada", id: "n-n1", messageId: "n1", open: { session: "s-1" }, important: true, sentAt: NOW - 60_000, late: false },
+      }),
+    ]);
+  });
+
   it("rings nothing in a window other than the main one", () => {
     useDesk.setState({ detached: true });
     alarmsFrom("dw", "ada", [fired("m1")], NOW);

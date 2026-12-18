@@ -111,7 +111,8 @@ body:has(.alarm-window) {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.pop-sound {
+.pop-sound,
+.pop-open {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -127,6 +128,19 @@ body:has(.alarm-window) {
 .pop-sound .time {
   font-family: var(--font-mono);
   color: var(--text);
+}
+.pop-open .pop-line {
+  flex: 1;
+  font-family: var(--font-mono);
+}
+.pop.important {
+  border-color: var(--blocked);
+}
+.pop.important .pop-icon {
+  background: var(--blocked-soft);
+}
+.pop.important .pop-who {
+  color: var(--blocked);
 }
 .pop.last .pop-sound {
   color: var(--blocked);

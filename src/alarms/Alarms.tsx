@@ -4,9 +4,21 @@ import { focusMainWindow, invoke, subscribe } from "../platform";
 import { openAgent } from "../rooms/AgentPanel";
 import { useTheme } from "../theme/store";
 import type { Ringing } from "./alarm";
+import { openNotice } from "./open";
 import { conduct } from "./ring";
 import { dismiss, restoreAlarms, snooze, useAlarms } from "./store";
 import { chooseScreens, onAlarmAction, onAlarmFit, onAlarmReady, plan, sendAlarmState, type AlarmAction, type AlarmFit, type Screens } from "./window";
+
+/** Opens what `r` is about: a notification where it says, which answers
+ *  it; else its agent's conversation. */
+const open = (r: Ringing): void => {
+  if (r.notice) {
+    openNotice({ agentKey: r.agentKey, messageId: r.notice.messageId, open: r.notice.open });
+    return dismiss(r.id);
+  }
+  void focusMainWindow().catch(() => undefined);
+  openAgent(r.agentKey);
+};
 
 /** What each popup asks of its alarm. */
 const answer = ({ id, act }: AlarmAction): void => {
@@ -14,10 +26,7 @@ const answer = ({ id, act }: AlarmAction): void => {
   else if (act === "dismiss") dismiss(id);
   else {
     const r = useAlarms.getState().ringing.find((x) => x.id === id);
-    if (r) {
-      void focusMainWindow().catch(() => undefined);
-      openAgent(r.agentKey);
-    }
+    if (r) open(r);
   }
 };
 
