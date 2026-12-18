@@ -64,7 +64,7 @@ export class NoticesHub {
         .filter((n) => shows[show](n) && (!agent || n.agent_id === agent))
         .filter((n) => !before || n.created_at < before || (n.created_at === before && n.id < beforeId))
         .slice(0, Number(q.get("limit") ?? 50));
-      return { notices: page, unseen: this.notices.filter(unseen).length };
+      return { notices: page, unseen: this.notices.filter((n) => unseen(n) && (!agent || n.agent_id === agent)).length };
     }
     if (method === "POST" && url.pathname === "/api/desk/notices/state") {
       if (this.down) throw new Error("the hub is down");

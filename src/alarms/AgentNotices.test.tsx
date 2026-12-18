@@ -33,7 +33,7 @@ const DEFAULTS: NoticePrefs = {
 vi.mock("../hub/client", async (original) => ({
   ...(await original<typeof import("../hub/client")>()),
   hubCall: vi.fn(async (_hub: unknown, method: string, path: string, body?: NoticePrefs) => {
-    if (path.startsWith("/api/desk/notices?")) return { notices: hub.waiting, unseen: hub.waiting.length };
+    if (path.startsWith("/api/desk/notices?")) return { notices: hub.waiting.slice(0, 1), unseen: hub.waiting.length };
     expect(path).toBe("/api/desk/agents/ada/notice-prefs");
     if (method === "PUT") {
       hub.puts.push(body!);

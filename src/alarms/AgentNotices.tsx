@@ -6,7 +6,7 @@ import { agentKey, type Agent } from "../chat/types";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
-import { historyOf, MAX_IMPORTANT_PER_HOUR, MAX_PER_HOUR, noticesOf, NOTICES_FEATURE, PAGE_MAX, type NoticePrefs, type QuietHours } from "../notices/api";
+import { historyOf, MAX_IMPORTANT_PER_HOUR, MAX_PER_HOUR, noticesOf, NOTICES_FEATURE, type NoticePrefs, type QuietHours } from "../notices/api";
 import { showHistory, useNotices } from "../notices/sync";
 import { useOverview } from "../overview/store";
 import { setAgentNotice, useSettings } from "../settings/store";
@@ -193,7 +193,7 @@ function Quiet({ name, prefs, save }: { name: string; prefs: NoticePrefs; save: 
 }
 
 /** How many of `agent`'s notifications wait for you, read again each time
- *  any of yours move; null until read. Counted to a page's most. */
+ *  any of yours move; null until read. */
 function useAgentUnseen(agent: Agent): number | null {
   const hub = useChat((s) => s.hubs.find((h) => h.id === agent.hubId));
   const moved = useNotices((s) => s.moved);
@@ -203,9 +203,9 @@ function useAgentUnseen(agent: Agent): number | null {
     if (!hub) return;
     let live = true;
     historyOf(hub)
-      .page({ show: "unseen", agent: agent.id, limit: PAGE_MAX })
+      .page({ show: "unseen", agent: agent.id, limit: 1 })
       .then(
-        (p) => live && setCount(p.notices.length),
+        (p) => live && setCount(p.unseen),
         () => live && setCount(null),
       );
     return () => {
@@ -220,7 +220,7 @@ function SeeHistory({ agent }: { agent: Agent }) {
   const count = useAgentUnseen(agent);
   return (
     <button type="button" className="link small notice-history" onClick={() => showHistory({ hubId: agent.hubId, agentId: agent.id })}>
-      See history{count ? ` · ${count >= PAGE_MAX ? `${PAGE_MAX}+` : count} unseen` : ""}
+      See history{count ? ` · ${count} unseen` : ""}
     </button>
   );
 }
