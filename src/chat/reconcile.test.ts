@@ -190,6 +190,36 @@ describe("a DM on a hub with client ids", () => {
     expect(shown.map((m) => [m.id, !!m.note, !!m.told])).toEqual([["R", false, true]]);
   });
 
+  it("shows a boss's answer said between its calls as the hub keeps it told, its later words a note", () => {
+    const LOOKING = "Pulling the live status of all 35 tickets to draw the diagram.";
+    const DIAGRAM = "Here is the build, by status:\n\n```mermaid\nflowchart LR\n  A[Done] --> B[In progress]\n```";
+    const PR_NOTE = "Working note: PR #12 merged; its ticket is Done.";
+    const said = (content: string): ServerMessage[] => [{ type: "stream_start" }, { type: "stream_delta", content }, { type: "stream_end" }];
+    const called = (tool: string): ServerMessage[] => [{ type: "tool_start", content: tool }, { type: "tool_end" }];
+    let s: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    s = fold(s, [
+      { type: "turn_alive" },
+      ...said(LOOKING),
+      ...called("linear.issue_list"),
+      ...said(DIAGRAM),
+      ...called("linear.issue_update"),
+      ...said(PR_NOTE),
+      { type: "turn_end", id: "R" },
+    ]);
+    const at = new Date().toISOString();
+    const kept = [
+      row({ id: "A", from: "agent", text: DIAGRAM, seq: 6, at, mark: { told: true, turn: "c:1", delivery: "update", notify: true } }),
+      row({ id: "R", from: "agent", text: PR_NOTE, seq: 7, at, mark: { note: true, turn: "c:1", weight: "important" } }),
+    ];
+    s = refreshed(s, kept);
+    const shown = shownWith(kept, toShow(s.messages)).filter((m) => m.content.trim() !== "");
+    expect(shown.map((m) => [m.content.slice(0, 12), !!m.note, !!m.told])).toEqual([
+      [DIAGRAM.slice(0, 12), false, true],
+      [PR_NOTE.slice(0, 12), true, false],
+      [LOOKING.slice(0, 12), true, false],
+    ]);
+  });
+
   describe("a card a boss's turn left", () => {
     const boss = (): ConversationState => ({ ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) });
     const proposed: ServerMessage[] = [{ type: "turn_alive" }, { type: "tool_start", content: "theme.propose: Moss" }, { type: "tool_end" }];
