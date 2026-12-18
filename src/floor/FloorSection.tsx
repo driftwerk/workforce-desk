@@ -400,8 +400,8 @@ const FoldIcon = () => (
   </svg>
 );
 
-/** A section: its header, then its needs (in view folded too), its plans
- *  or its conversing boss's work list, what's working and what's done
+/** A section: its header, then its needs (in view folded too), its
+ *  conversing boss's work list, its plans, what's working and what's done
  *  today. */
 export function FloorSection({ section, now }: { section: Section; now: number }) {
   const H = useSubHeading();
@@ -417,10 +417,10 @@ export function FloorSection({ section, now }: { section: Section; now: number }
   const boss = section.boss;
   const bossKey = boss ? localKey(boss.agent) : null;
   const ids = useFloorIds();
-  // A boss that runs as one conversation keeps a work list, not plans: the
-  // overseer's is on its own card, a group's boss's here.
+  // A boss that runs as one conversation keeps a work list beside its
+  // plans: the overseer's is on its own card, a group's boss's here.
   const work = useLocalBossWork(boss?.agent);
-  const plans = work.conversing ? [] : section.plans;
+  const plans = section.plans;
   return (
     <section
       id={ids + sectionDomId(section.id)}

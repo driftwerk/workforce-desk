@@ -156,7 +156,7 @@ describe("a group's section", () => {
     expect(within(sec).getAllByText("acme-api").length).toBeGreaterThan(1);
   });
 
-  it("shows its boss's work list in place of its plans while the boss runs as one conversation, and which item a session holds", async () => {
+  it("shows its boss's work list beside its plans while the boss runs as one conversation, and which item a session holds", async () => {
     const said = { scope: "acme", doing: "running", paused: null, failures: 0, pending: 0, openWork: 1, openWatches: 0, said: "Working." };
     const task = { kind: "task", title: "Rebase onto main", detail: "", state: "doing", holder: { kind: "session", session: "s-web" }, ticket: null, pr: null, waitsOn: null, dueAt: null, evidence: null, children: [] };
     const answer = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
@@ -172,7 +172,7 @@ describe("a group's section", () => {
       const sec = screen.getByRole("region", { name: "Acme" });
       const list = await within(sec).findByRole("group", { name: "Sarah’s work list" });
       await waitFor(() => expect(list.textContent).toContain("Rebase onto main"));
-      expect(within(sec).queryByRole("group", { name: "Plan: Checkout v2" })).toBeNull();
+      expect(within(sec).getByRole("group", { name: "Plan: Checkout v2" })).toBeTruthy();
       expect(within(within(sec).getByRole("article", { name: "acme-web" })).getByText("holding: Rebase onto main")).toBeTruthy();
     } finally {
       vi.unstubAllGlobals();
