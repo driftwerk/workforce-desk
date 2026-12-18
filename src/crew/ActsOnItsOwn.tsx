@@ -10,8 +10,7 @@ const CHOICES: { asks: Asks; label: string }[] = [
 ];
 
 /** A refusal of the switch in the person's words. */
-const said = (e: unknown): string =>
-  e instanceof HubError && (e.status === 401 || e.status === 403) ? "Only its owner or an admin can change this." : plainError(e);
+const said = (e: unknown): string => (e instanceof HubError && (e.status === 401 || e.status === 403) ? "Only its owner or an admin can change this." : plainError(e));
 
 /** Whether `agent` acts on its own or asks you first, on its own hub: what
  *  it still asks about either way, and the rules someone set that make it
@@ -46,15 +45,16 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount | u
 
   const choose = async (asks: Asks) => {
     if (saving || asks === answer.asks) return;
+    const shown = shownFor.current;
     setSaving(asks);
     setProblem(null);
     try {
       await setActsOnItsOwn(hub, agent.id, asks);
-      setAnswer({ ...answer, asks });
+      if (shown === shownFor.current) setAnswer({ ...answer, asks });
     } catch (e) {
-      setProblem(said(e));
+      if (shown === shownFor.current) setProblem(said(e));
     }
-    setSaving(null);
+    if (shown === shownFor.current) setSaving(null);
   };
 
   return (
@@ -69,33 +69,41 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount | u
           ))}
         </div>
       </div>
-      {answer.asks === "dangerous" ? (
-        <>
-          <p className="small faint">
-            {agent.name} does its work without stopping to ask you. Everything it does is in the audit, and Stop still stops it. It still asks you before anything that:
-          </p>
-          <ul className="small faint" aria-label="What it still asks you about">
-            {answer.never.map((n) => (
-              <li key={n}>{n}</li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <p className="small faint">{agent.name} asks you first before anything risky.</p>
-      )}
-      {!answer.canChange && <p className="ability-note small">Only its owner or an admin can change this.</p>}
-      {answer.stillAskedBy.length > 0 && (
-        <>
-          <p className="small">Still asks because you or an admin set it</p>
-          <ul className="small faint" aria-label="Rules that make it ask">
-            {answer.stillAskedBy.map((r) => (
-              <li key={`${r.by}:${r.name}:${r.tool}`}>
-                <span className="mono">{r.tool}</span> · {r.by === "policy" ? `the policy rule ${r.name}` : "a permission rule on this agent"}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <div className="ability-card">
+        <div className="ability-row">
+          <div className="ability-text">
+            {answer.asks === "dangerous" ? (
+              <>
+                <span className="ability-sub">
+                  {agent.name} does its work without stopping to ask you. Everything it does is in the audit, and Stop still stops it. It still asks you before anything that:
+                </span>
+                <ul className="own-asks" aria-label="What it still asks you about">
+                  {answer.never.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <span className="ability-sub">{agent.name} asks you first before anything risky.</span>
+            )}
+          </div>
+        </div>
+        {answer.stillAskedBy.length > 0 && (
+          <div className="ability-row">
+            <div className="ability-text">
+              <b>Still asks because you or an admin set it</b>
+              <ul className="own-asks" aria-label="Rules that make it ask">
+                {answer.stillAskedBy.map((r) => (
+                  <li key={`${r.by}:${r.name}:${r.tool}`}>
+                    <span className="mono">{r.tool}</span> · {r.by === "policy" ? `the policy rule ${r.name}` : "a permission rule on this agent"}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+        {!answer.canChange && <p className="ability-note small faint">Only its owner or an admin can change this.</p>}
+      </div>
       {problem && (
         <p className="small state-blocked" role="alert">
           {problem}
