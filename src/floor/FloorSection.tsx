@@ -420,7 +420,6 @@ export function FloorSection({ section, now }: { section: Section; now: number }
   // A boss that runs as one conversation keeps a work list beside its
   // plans: the overseer's is on its own card, a group's boss's here.
   const work = useLocalBossWork(boss?.agent);
-  const plans = section.plans;
   return (
     <section
       id={ids + sectionDomId(section.id)}
@@ -458,11 +457,11 @@ export function FloorSection({ section, now }: { section: Section; now: number }
         {!folded && (
           <>
             {work.conversing && work.agent && section.kind !== "main" && <BossWorkLists work={work.work} open={work.open} boss={work.agent} now={now} />}
-            {plans.length > 0 && (
+            {section.plans.length > 0 && (
               <div>
-                <h3 className="ov-label">{plans.length === 1 ? "Plan" : `Plans · ${plans.length}`}</h3>
+                <h3 className="ov-label">{section.plans.length === 1 ? "Plan" : `Plans · ${section.plans.length}`}</h3>
                 <div className="fsec-plans">
-                  {plans.map((p) => (
+                  {section.plans.map((p) => (
                     <PlanProgressCard key={p.id} plan={p} />
                   ))}
                 </div>
@@ -484,7 +483,7 @@ export function FloorSection({ section, now }: { section: Section; now: number }
               </div>
             )}
             <DoneToday done={section.done} desk={section.desk.filter((d) => d.look === "done")} />
-            {section.needs.length + plans.length + workingIn(section) + doneIn(section) === 0 && !(work.conversing && section.kind !== "main") && (
+            {section.needs.length + section.plans.length + workingIn(section) + doneIn(section) === 0 && !(work.conversing && section.kind !== "main") && (
               <p className="faint small">Nothing here needs you, and nothing is running.</p>
             )}
           </>
