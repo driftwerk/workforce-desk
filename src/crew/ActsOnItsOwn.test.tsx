@@ -42,6 +42,7 @@ describe("Whether an agent acts on its own", () => {
     hubSays.get = { asks: "risky", never: [...NEVER, 7], still_asked_by: [{ by: "policy", name: "No deploys", tool: "exec.run" }, { by: "other" }] };
     expect(await actsOnItsOwn(hub, "a b")).toEqual({
       asks: "risky",
+      canChange: true,
       never: NEVER,
       stillAskedBy: [{ by: "policy", name: "No deploys", tool: "exec.run" }],
     });
@@ -70,6 +71,16 @@ describe("Whether an agent acts on its own", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Only its owner or an admin can change this.");
     expect(screen.getByRole("radio", { name: "Acts on its own" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("list", { name: "Rules that make it ask" })).toBeNull();
+  });
+
+  it("can't be flipped by someone its hub says may only see it", async () => {
+    hubSays.get = { asks: "dangerous", can_change: false, never: NEVER, still_asked_by: [] };
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    const first = await screen.findByRole("radio", { name: "Asks first" });
+    expect((first as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Only its owner or an admin can change this.")).toBeTruthy();
+    fireEvent.click(first);
+    expect(asked.filter((a) => a.method === "PUT")).toEqual([]);
   });
 
   it("isn't shown where its hub doesn't say, or you can't see it", async () => {

@@ -18,6 +18,9 @@ export interface StillAsked {
 
 export interface ActsOnItsOwn {
   asks: Asks;
+  /** Whether you may flip it: its owner, a member of the team that owns it,
+   *  or an admin. A hub that doesn't say lets you try. */
+  canChange: boolean;
   /** What it asks about even when it acts on its own, each after "it". */
   never: string[];
   stillAskedBy: StillAsked[];
@@ -39,9 +42,10 @@ const stillAsked = (x: unknown): StillAsked[] =>
 export async function actsOnItsOwn(hub: HubRef, agent: string): Promise<ActsOnItsOwn> {
   const res = await pairedHub(hub).fetch("GET", path(agent));
   if (!res.ok) throw await refusal(res);
-  const body = (await res.json()) as { asks?: unknown; never?: unknown; still_asked_by?: unknown };
+  const body = (await res.json()) as { asks?: unknown; can_change?: unknown; never?: unknown; still_asked_by?: unknown };
   return {
     asks: body.asks === "risky" ? "risky" : "dangerous",
+    canChange: body.can_change !== false,
     never: strings(body.never),
     stillAskedBy: stillAsked(body.still_asked_by),
   };

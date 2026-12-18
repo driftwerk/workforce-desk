@@ -63,7 +63,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount | u
         <h2 id="own-head">Acts on its own</h2>
         <div className="seg" role="radiogroup" aria-label={`Whether ${agent.name} acts on its own`}>
           {CHOICES.map((c) => (
-            <button key={c.asks} type="button" role="radio" aria-checked={answer.asks === c.asks} disabled={!!saving} onClick={() => void choose(c.asks)}>
+            <button key={c.asks} type="button" role="radio" aria-checked={answer.asks === c.asks} disabled={!!saving || !answer.canChange} onClick={() => void choose(c.asks)}>
               {c.label}
             </button>
           ))}
@@ -83,6 +83,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount | u
       ) : (
         <p className="small faint">{agent.name} asks you first before anything risky.</p>
       )}
+      {!answer.canChange && <p className="ability-note small">Only its owner or an admin can change this.</p>}
       {answer.stillAskedBy.length > 0 && (
         <>
           <p className="small">Still asks because you or an admin set it</p>
