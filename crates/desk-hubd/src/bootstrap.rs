@@ -536,15 +536,12 @@ mod tests {
         assert_eq!(find_device(&devices, "Desk on Oak"), None);
     }
 
+    /// Each request a hub was sent, as its line and body.
+    type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
     /// A hub whose Desk agent has `agent` for its owner fields, answering
-    /// every call with it. Returns its address and each request it was sent,
-    /// as its line and body.
-    fn agent_hub(
-        agent: Value,
-    ) -> (
-        String,
-        std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
-    ) {
+    /// every call with it. Returns its address and what it was sent.
+    fn agent_hub(agent: Value) -> (String, Seen) {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -599,7 +596,7 @@ mod tests {
         }
     }
 
-    fn lines(seen: &std::sync::Mutex<Vec<(String, Value)>>) -> Vec<String> {
+    fn lines(seen: &Seen) -> Vec<String> {
         seen.lock()
             .unwrap()
             .iter()
