@@ -1005,7 +1005,7 @@ async fn run_helper(
             let admin = secrets.get(Secret::GatewayToken).to_owned();
             let person = person.clone();
             async move {
-                if let Err(e) = bootstrap::run(&paths, &gateway, &admin, &person).await {
+                if let Err(e) = bootstrap::run(&paths, &gateway, &admin, &person, mode).await {
                     tracing::error!(error = %e, "could not pair Desk with its local hub");
                 }
             }
