@@ -349,7 +349,10 @@ mod tests {
             chrono::Duration::hours(12)
         );
         // Refused since: still waits.
-        let stuck = Stuck { relink: true, since: now };
+        let stuck = Stuck {
+            relink: true,
+            since: now,
+        };
         assert!(!home.due("dw/allan", Some(&stuck), now + mins(30)));
         assert!(home.due("dw/bea", None, now));
     }
