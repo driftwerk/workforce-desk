@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Agent, HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
+import { unticked } from "../ui/plain";
 import { actsOnItsOwn, ranOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer, type RanOnItsOwn } from "../hub/asks";
 import { whenText } from "../computer/access";
 import "../styles/computer.css";
@@ -224,7 +225,7 @@ function DoneOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
                     <span className="mono small" title={r.tool}>
                       {r.tool}
                     </span>
-                    {r.signal && <span className="small">{r.signal.replaceAll("`", "")}</span>}
+                    {r.signal && <span className="small">{unticked(r.signal)}</span>}
                   </span>
                 </li>
               ))}
