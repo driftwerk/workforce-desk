@@ -19,6 +19,7 @@ import {
 } from "../spend/budgets";
 import { useBudgets } from "../spend/budgetStore";
 import { hearBudget, type Known } from "../spend/sentence";
+import { useEdited } from "../ui/useEdited";
 
 /** What the form's "For" menu offers: a total, a default, or one item. */
 type ScopeChoice = "desk" | "each_session" | "each_agent" | `session:${string}` | `agent:${string}`;
@@ -161,8 +162,7 @@ export function Budgets() {
 /** "Pause new background work at __% of my weekly plan": saved when the
  *  field is left or Enter is pressed; a value that isn't 1 to 100 goes back. */
 function PlanPause({ at, onSave }: { at: number; onSave: (percent: number) => Promise<boolean> }) {
-  const [text, setText] = useState(String(at));
-  useEffect(() => setText(String(at)), [at]);
+  const [text, setText] = useEdited(String(at), at);
   const commit = () => {
     const n = Number(text.trim());
     if (!Number.isInteger(n) || n < 1 || n > 100) return setText(String(at));

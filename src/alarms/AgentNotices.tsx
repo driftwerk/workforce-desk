@@ -19,6 +19,7 @@ import { SwitchRow } from "../ui/SwitchRow";
 import { NOTICE_SOUNDS, notifying, SCREEN_LABEL, SCREENS, settle, SIZE_LABEL, SIZES, soundLabel, type AgentNotice } from "./alarm";
 import { Check, Spots, Tones } from "./AgentAlarms";
 import { raise } from "./store";
+import { useEdited } from "../ui/useEdited";
 
 /** Quiet hours offered when you first turn them on. */
 const OVERNIGHT: QuietHours = { from: "22:00:00", until: "07:00:00" };
@@ -137,10 +138,9 @@ function Stepper({ label, value, least, most, onChange }: { label: string; value
 }
 
 function Quiet({ name, prefs, save }: { name: string; prefs: NoticePrefs; save: (patch: Partial<NoticePrefs>) => void }) {
-  const [draft, setDraft] = useState<QuietHours | null>(prefs.quiet);
+  const [draft, setDraft] = useEdited<QuietHours | null>(prefs.quiet, `${prefs.quiet?.from}|${prefs.quiet?.until}`);
   const [said, setSaid] = useState<string | null>(null);
   const hasBoss = useOverview((s) => !!s.manager?.agentId);
-  useEffect(() => setDraft(prefs.quiet), [prefs.quiet?.from, prefs.quiet?.until]);
   const keep = (quiet: QuietHours) => {
     if (quiet.from === prefs.quiet?.from && quiet.until === prefs.quiet?.until) return;
     if (shownTime(quiet.from) === shownTime(quiet.until)) return setSaid("Quiet hours must start and end at different times.");

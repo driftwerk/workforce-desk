@@ -4,6 +4,7 @@ import type { DeskEvent, MemoryChoice, MemoryIndexStatus, MemorySettings } from 
 import { clock, count, providerName, thousands } from "../memory/words";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
+import { useEdited } from "../ui/useEdited";
 
 /** What the index says of itself, in plain words. */
 export const indexLines = (i: MemoryIndexStatus): string[] => {
@@ -298,19 +299,15 @@ function NumberChoice({
   onChange: (n: number) => void;
 }) {
   const id = useId();
-  const [typed, setTyped] = useState(String(value));
-  useEffect(() => setTyped(String(value)), [value]);
+  const [typed, setTyped] = useEdited(String(value), value);
   const n = Number(typed);
   const fits = Number.isInteger(n) && n >= min && n <= max;
-  // Enter, then leaving the field, asks once.
-  const asked = useRef<number | null>(null);
-  useEffect(() => {
-    asked.current = null;
-  }, [value]);
+  // Enter, then leaving the field, asks once for each value it shows.
+  const asked = useRef<{ at: number; n: number } | null>(null);
   const keep = () => {
     if (!fits) return setTyped(String(value));
-    if (n === value || n === asked.current) return;
-    asked.current = n;
+    if (n === value || (asked.current?.at === value && asked.current.n === n)) return;
+    asked.current = { at: value, n };
     onChange(n);
   };
   return (

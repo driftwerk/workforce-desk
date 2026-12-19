@@ -122,6 +122,30 @@ describe("Settings → Memory", () => {
     expect(hub.chooseMemory).toHaveBeenCalledWith({ retainDays: 365 });
   });
 
+  it("keeps the days typed the moment the field shows", async () => {
+    const hub = fakeHub(settingsOf());
+    let give: (s: MemorySettings) => void = () => undefined;
+    hub.memorySettings = vi.fn(() => new Promise<MemorySettings>((r) => (give = r)));
+    useDesk.setState({ hub: hub as unknown as DeskHub });
+    render(<Memory />);
+    // Typed as soon as the field is drawn, before React has run what it
+    // runs after drawing it.
+    const typed = new Promise<HTMLInputElement>((done) => {
+      const drawn = new MutationObserver(() => {
+        const days = screen.queryByLabelText<HTMLInputElement>(/Keep conversations for/);
+        if (!days) return;
+        drawn.disconnect();
+        fireEvent.change(days, { target: { value: "30" } });
+        done(days);
+      });
+      drawn.observe(document.body, { childList: true, subtree: true });
+    });
+    give(settingsOf());
+    const days = await typed;
+    await act(async () => {});
+    expect(days.value).toBe("30");
+  });
+
   it("asks before keeping conversations for less, saying how many go", async () => {
     const hub = fakeHub(settingsOf());
     hub.chooseMemory = vi.fn(async (c: object) => {
