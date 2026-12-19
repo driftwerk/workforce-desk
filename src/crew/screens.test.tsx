@@ -650,6 +650,44 @@ describe("Updates in a boss's Settings", () => {
     vi.unstubAllGlobals();
     useBossUpdatesOf.setState({}, true);
   });
+
+  const remote = { id: "dw", label: "Driftwerk", url: "https://dw.example.com", local: false, revision: "t" };
+  for (const [channels, replies, place] of [
+    ["on", false, local],
+    ["off", true, local],
+    ["on", false, remote],
+    ["off", true, remote],
+  ] as const)
+    it(`${replies ? "offer" : "leave out"} “Always reply in a thread” for one whose work channels are ${channels}, on ${place.label}`, async () => {
+      const agent = { ...boss, hubId: place.id };
+      const body = {
+        settings: { channels },
+        preset: "balanced",
+        options: ["working_notes", "channels"],
+        nextRoundup: null,
+        held: { roundup: 0, kept: 0, needsYou: 0 },
+        quietNow: false,
+        store: "config",
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: URL | string) => {
+          const answer = { "/api/desk/boss/desk/updates": body, "/api/desk/boss/desk/state": { runtime: "conversation", conversations: [] } }[new URL(String(input)).pathname];
+          return new Response(JSON.stringify(answer ?? {}), { status: answer ? 200 : 404, headers: { "content-type": "application/json" } });
+        }),
+      );
+      useChat.setState({ hubs: [local, remote], hubFeatures: { [place.id]: new Set(["desk.dm_threads", "desk.thread_starts", "boss.work_channels"]) } });
+      try {
+        render(<AgentSettings agent={agent} hub={place} onOpenFiles={() => {}} />);
+        const on = await screen.findByRole("switch", { name: "A channel for each piece of work" });
+        expect(on.getAttribute("aria-checked")).toBe(String(channels === "on"));
+        expect(!!screen.queryByRole("switch", { name: "Always reply in a thread" })).toBe(replies);
+      } finally {
+        vi.unstubAllGlobals();
+        useBossUpdatesOf.setState({}, true);
+        useChat.setState({ hubFeatures: {} });
+      }
+    });
 });
 
 describe("Spoken updates among an agent's Settings", () => {

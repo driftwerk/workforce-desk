@@ -24,8 +24,8 @@ import { useDesk } from "../hub/store";
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { Reactions, withReactions } from "./Reactions";
 import { HiddenNotes, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
-import { conversing, useBossStates, useBossUpdates } from "./bossState";
-import { workingNotesOf } from "../crew/cadence";
+import { conversing, useBossStates, useBossUpdates, useBossUpdatesOf } from "./bossState";
+import { channelsOn, workingNotesOf } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import { listedIn } from "./workList";
 import { openChannel, PaneChannel } from "./picked";
@@ -213,11 +213,13 @@ const ThreadComposer = memo(function ThreadComposer({
   const cancel = useChat((s) => s.cancel);
   const copyReply = useChat((s) => s.copyReply);
   // Where every new message starts a thread, the chat is a list of them: a
-  // copy of a reply there would read as one more.
+  // copy of a reply there would read as one more. A boss with work
+  // channels starts none.
   const base = mainKey(keyOf);
   const always = useRepliesInThreads(base);
   const features = useChat((s) => s.conversations[base]?.features);
-  const copies = !channel && !(always && canStartThreads(features));
+  const updates = useBossUpdatesOf((s) => s[base]);
+  const copies = !channel && !(always && canStartThreads(features) && !channelsOn(updates, features));
   const waiting = useChat((s) => !!s.queues[keyOf]?.items.length && !s.queues[keyOf]!.paused);
   const holding = busy || waiting;
   const [draft, setDraft] = useDraft(draftKey.dm(keyOf));

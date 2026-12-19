@@ -9,6 +9,7 @@ import { readBossUpdates, useBossUpdates } from "../rooms/bossState";
 import { useUi } from "../shell/ui";
 import { radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
+import { SwitchRow } from "../ui/SwitchRow";
 import { useAgentConfigs } from "./agentBrain";
 import { oversightOf } from "./oversight";
 import {
@@ -19,7 +20,10 @@ import {
   changed,
   DECIDED,
   EVERY,
+  MOVES,
   offeredBy,
+  parallelOffered,
+  POINTERS,
   presetOf,
   problemOf,
   readCadence,
@@ -421,6 +425,70 @@ export function UpdatesCard({ boss, ...props }: { agent: Agent; boss?: string; o
   return boss ? <ConversationCard {...props} boss={boss} /> : <ConfigCard {...props} />;
 }
 
+/** Whether `agent` opens a channel for each piece of work, and what goes
+ *  with them: what main shows of their updates, your words about their
+ *  work in main, and how many work at once. */
+function WorkChannels({ agent, updates }: { agent: Agent; updates: Updates }) {
+  const { cadence, save } = updates;
+  const on = cadence.channels === "on";
+  return (
+    <>
+      <fieldset className="oversee-card upd-field upd-channels">
+        <legend>Work channels</legend>
+        <SwitchRow
+          label="A channel for each piece of work"
+          sub={`Everything about one piece of work (${agent.name}’s messages, questions, the session’s updates) goes to its own channel in the Work list. Off: everything stays in one conversation, as before.`}
+          on={on}
+          onChange={(next) => save({ set: { channels: next ? "on" : "off" } })}
+        />
+        {on && (
+          <>
+            <div className="upd-channels-part">
+              <b>What the main chat shows of each update</b>
+              <Choices
+                label="What the main chat shows of each update"
+                choices={POINTERS}
+                chosen={cadence.pointers ?? "line"}
+                onPick={(pointers) => save({ set: { pointers } })}
+                className="seg upd-every"
+              />
+              <span className="oversee-sub">A question that needs you always comes with its buttons, as your Needs you setting allows.</span>
+            </div>
+            <div className="upd-channels-part">
+              <b>When you write about a piece of work in the main chat</b>
+              <Choices
+                label="When you write about a piece of work in the main chat"
+                choices={MOVES}
+                chosen={cadence.moves}
+                onPick={(moves) => save({ set: { moves } })}
+                className="upd-presets upd-presets-wide"
+              />
+            </div>
+            <div className="upd-channels-part">
+              <b>Channels working at once</b>
+              <Choices
+                label="Channels working at once"
+                choices={parallelOffered(cadence.maxParallel).map((n) => ({ key: String(n), title: String(n) }))}
+                chosen={String(cadence.maxParallel)}
+                onPick={(n) => save({ set: { maxParallel: Number(n) } })}
+                className="seg upd-every"
+              />
+              <span className="oversee-sub">
+                Each channel is its own conversation and runs beside main. More at once finishes sooner and uses your plan faster; the main chat never waits
+                for a slot.
+              </span>
+            </div>
+          </>
+        )}
+      </fieldset>
+      <span className="oversee-sub">
+        Turning channels off: each channel finishes what it’s doing and hands its work back to the main chat, which carries on with it. Their history stays
+        readable as threads and in search. Turn them back on and each channel takes its work back where it left off.
+      </span>
+    </>
+  );
+}
+
 /** Settings › Updates for `updates`, in full; `place`: the group they
  *  are of. */
 function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; place?: string }) {
@@ -511,6 +579,7 @@ function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; p
           <span className="oversee-sub">Hidden notes stay searchable, and the roundup sums them up.</span>
         </fieldset>
       )}
+      {offered.channels && <WorkChannels agent={agent} updates={updates} />}
 
       <fieldset className="upd-field upd-choices">
         <legend>Roundup</legend>

@@ -60,7 +60,7 @@ import { BossedGroupChip, GroupChip, useGroupName } from "../groups/GroupChip";
 import { agentItem } from "../groups/model";
 import type { OversightLevel } from "../hub/types";
 import { useFocusRequest } from "../shell/focus";
-import { workingNotesOf } from "../crew/cadence";
+import { channelsOn, workingNotesOf } from "../crew/cadence";
 import { useOutOfSight } from "../panels/Stage";
 import { useOnScreen } from "../unread/seen";
 import { useUnread } from "../unread/summary";
@@ -468,7 +468,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
   // A group's boss conversation has no threads: its hub keeps them on the DM.
   const threadable = !around && !overGroup && !!convo.features?.has(FEATURES.dmThreads);
-  const canThread = !overGroup && canStartThreads(convo.features);
+  // A boss with work channels gives each piece of work its own already.
+  const canThread = !overGroup && canStartThreads(convo.features) && !channelsOn(bossUpdates, convo.features);
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;

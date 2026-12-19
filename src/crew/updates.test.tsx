@@ -314,6 +314,70 @@ describe("a boss that runs as one conversation", () => {
     expect(screen.queryByRole("group", { name: "Working notes" })).toBeNull();
   });
 
+  describe("its work channels", () => {
+    const CHANNELS = { ...SETTINGS, pointers: "line", move: "propose", channels: "on", max_parallel: 3 };
+    beforeEach(() => {
+      body = { ...body, settings: CHANNELS, options: [...body.options, "channels"] };
+    });
+    const pills = (name: string) =>
+      within(screen.getByRole("radiogroup", { name }))
+        .getAllByRole("radio")
+        .map((r) => `${r.textContent}${r.getAttribute("aria-checked") === "true" ? "*" : ""}`);
+
+    it("offers the switch, what main shows, your words in main and how many at once, sending each change alone", async () => {
+      settings();
+      const on = await screen.findByRole("switch", { name: "A channel for each piece of work" });
+      expect(on.getAttribute("aria-checked")).toBe("true");
+      expect(screen.getByRole("group", { name: "Work channels" })).toBeTruthy();
+      expect(pills("What the main chat shows of each update")).toEqual(["One line*", "Only what needs you", "Nothing"]);
+      expect(pills("Channels working at once")).toEqual(["1", "2", "3*", "5", "8"]);
+      await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Only what needs you" })));
+      await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Move it for me" })));
+      await act(async () => fireEvent.click(screen.getByRole("radio", { name: "5" })));
+      await vi.waitFor(() => expect(changes).toEqual([{ pointers: "needs" }, { move: "auto" }, { max_parallel: 5 }]));
+      await vi.waitFor(() => expect(screen.getByRole("status").textContent).toBe("Saved."));
+      expect(pills("Channels working at once")).toEqual(["1", "2", "3", "5*", "8"]);
+      expect(screen.getByRole("radio", { name: "Move it for me" }).getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("turns them off, keeping only the switch and what off means", async () => {
+      settings();
+      const on = await screen.findByRole("switch", { name: "A channel for each piece of work" });
+      await act(async () => fireEvent.click(on));
+      await vi.waitFor(() => expect(changes).toEqual([{ channels: "off" }]));
+      expect(screen.getByRole("switch", { name: "A channel for each piece of work" }).getAttribute("aria-checked")).toBe("false");
+      expect(screen.queryByRole("radiogroup", { name: "Channels working at once" })).toBeNull();
+      expect(screen.getByText(/Turning channels off: each channel finishes what it’s doing/)).toBeTruthy();
+      await act(async () => fireEvent.click(screen.getByRole("switch", { name: "A channel for each piece of work" })));
+      await vi.waitFor(() => expect(changes).toEqual([{ channels: "off" }, { channels: "on" }]));
+      expect(await screen.findByRole("radiogroup", { name: "Channels working at once" })).toBeTruthy();
+    });
+
+    it("shows how many at once the hub keeps, though it isn't one offered", async () => {
+      body = { ...body, settings: { ...CHANNELS, max_parallel: 4 } };
+      settings();
+      await screen.findByRole("switch", { name: "A channel for each piece of work" });
+      expect(pills("Channels working at once")).toEqual(["1", "2", "3", "4*", "5", "8"]);
+    });
+
+    it("shows Very quiet as main showing only what needs you, as the hub sets it", async () => {
+      card();
+      const quiet = await screen.findByRole("radio", { name: "Very quiet" });
+      await act(async () => fireEvent.click(quiet));
+      expect(changes).toEqual([{ preset: "very_quiet" }]);
+      await vi.waitFor(() => expect(screen.getByRole("radio", { name: "Very quiet" }).getAttribute("aria-checked")).toBe("true"));
+      expect(body.settings.pointers).toBe("needs");
+    });
+
+    it("aren't offered by a hub that doesn't offer the switch", async () => {
+      body = { ...body, options: body.options.filter((o) => o !== "channels") };
+      settings();
+      await screen.findByRole("radio", { name: "Balanced" });
+      expect(screen.queryByRole("switch", { name: "A channel for each piece of work" })).toBeNull();
+      expect(screen.queryByRole("group", { name: "Work channels" })).toBeNull();
+    });
+  });
+
   it("says when they are the person's own, over the boss's owner's", async () => {
     body = { ...body, store: "person" };
     settings();

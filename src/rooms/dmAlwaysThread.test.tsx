@@ -43,16 +43,33 @@ const KEY = "dw/allan";
 const THREADS = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.edit", "desk.dm_threads", "desk.thread_starts"];
 const history = [{ id: "k0", from: "assistant", text: "Morning. Anything for me?", at: "2026-11-10T09:00:00Z" }];
 
-const open = async (features = THREADS) => {
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+
+/** A boss that runs as one conversation, with its work channels as `channels` says. */
+const boss = (channels: string | undefined) => ({
+  "/state": { runtime: "conversation", conversations: [] },
+  "/updates": {
+    settings: channels === undefined ? {} : { channels },
+    preset: "balanced",
+    options: ["working_notes", "channels"],
+    nextRoundup: null,
+    held: { roundup: 0, kept: 0, needsYou: 0 },
+    quietNow: false,
+    store: "config",
+  },
+});
+
+const open = async (features = THREADS, asBoss?: ReturnType<typeof boss>) => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) =>
-      String(url).includes("/threads")
-        ? new Response(JSON.stringify({ threads: [] }), { headers: { "content-type": "application/json" } })
-        : new Response(JSON.stringify({ messages: String(url).includes("channel=") ? [] : history, more: false }), {
-            headers: { "content-type": "application/json" },
-          }),
-    ),
+    vi.fn(async (url: string) => {
+      const path = new URL(url).pathname;
+      const bossSays = asBoss && Object.entries(asBoss).find(([end]) => path === `/api/desk/boss/allan${end}`)?.[1];
+      if (bossSays) return json(bossSays);
+      if (path.startsWith("/api/desk/boss/")) return json({ error: "Not Found" });
+      if (path.endsWith("/channels")) return json({ channels: [] });
+      return String(url).includes("/threads") ? json({ threads: [] }) : json({ messages: String(url).includes("channel=") ? [] : history, more: false });
+    }),
   );
   render(<Rooms />);
   act(() => useChat.getState().openDm(KEY));
@@ -150,4 +167,29 @@ describe("Always reply in a thread", () => {
     expect(dm.chats).toHaveLength(1);
     expect(threadSockets()).toHaveLength(0);
   });
+
+  it("is gone for a boss with work channels on, which sends in the chat though it was chosen", async () => {
+    useSettings.setState({ threadReplies: [KEY] });
+    const dm = await open([...THREADS, "boss.work_channels"], boss("on"));
+    await vi.waitFor(() => expect(screen.getByPlaceholderText("Message Allan")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "More for Allan" }));
+    expect(screen.queryByRole("menuitemcheckbox", { name: /Always reply in a thread/ })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    act(() => send("Message Allan", "hello"));
+    expect(dm.chats).toHaveLength(1);
+    expect(threadSockets()).toHaveLength(0);
+  });
+
+  for (const [said, channels] of [
+    ["off", "off"],
+    ["unsaid", undefined],
+  ] as const)
+    it(`comes back for a boss whose work channels are ${said}`, async () => {
+      useSettings.setState({ threadReplies: [KEY] });
+      await open([...THREADS, "boss.work_channels"], boss(channels));
+      await vi.waitFor(() => expect(FakeSocket.opened.length).toBeGreaterThan(0));
+      expect(screen.getByPlaceholderText("Start a thread with Allan")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "More for Allan" }));
+      expect(screen.getByRole("menuitemcheckbox", { name: /Always reply in a thread/ }).getAttribute("aria-checked")).toBe("true");
+    });
 });
