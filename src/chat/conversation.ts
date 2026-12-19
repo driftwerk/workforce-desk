@@ -897,15 +897,16 @@ const DRAWN = ["chart_specs"] as const;
 
 /** A conversation's socket on its hub, with what it asks for. It names no
  *  token: the native side puts the hub's in the handshake's header. A DM
- *  shows its turn's card, which takes the place of the turn's check-ins; a
- *  room keeps them. */
+ *  shows its turn's card, which takes the place of the turn's check-ins,
+ *  and a boss's work channels, which its hub opens only for a Desk that
+ *  says so; a room keeps the check-ins. */
 export const wsPath = (agentId: string, channel = "desk"): string =>
   `/ws?${new URLSearchParams({
     agent_id: agentId,
     channel,
     rich: [...RICH_KINDS, ...DRAWN].join(","),
     desk: "1",
-    ...(channel === "desk" ? { card: "1" } : {}),
+    ...(channel === "desk" ? { card: "1", channels: "1" } : {}),
     resync: "1",
     accept: "*/*",
   })}`;

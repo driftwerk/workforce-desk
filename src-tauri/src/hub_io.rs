@@ -35,7 +35,7 @@ const SOCKETS: &[(&str, &[&str])] = &[
     (
         "/ws",
         &[
-            "agent_id", "channel", "rich", "desk", "card", "resync", "accept",
+            "agent_id", "channel", "rich", "desk", "card", "channels", "resync", "accept",
         ],
     ),
     ("/ws/desk", &[]),
@@ -1864,13 +1864,13 @@ pub(crate) mod tests {
         assert_eq!(socket_target("/ws/desk").unwrap(), ("/ws/desk", None));
         assert_eq!(
             socket_target(
-                "/ws?agent_id=a%20b&channel=desk&rich=tables%2Ccharts&desk=1&card=1&resync=1&accept=*%2F*"
+                "/ws?agent_id=a%20b&channel=desk&rich=tables%2Ccharts&desk=1&card=1&channels=1&resync=1&accept=*%2F*"
             )
             .unwrap(),
             (
                 "/ws",
                 Some(
-                    "agent_id=a+b&channel=desk&rich=tables%2Ccharts&desk=1&card=1&resync=1&accept=*%2F*"
+                    "agent_id=a+b&channel=desk&rich=tables%2Ccharts&desk=1&card=1&channels=1&resync=1&accept=*%2F*"
                         .into()
                 )
             )

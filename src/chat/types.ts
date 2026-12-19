@@ -269,6 +269,10 @@ export const FEATURES = {
   /** A DM has threads: a conversation of its own on a message, listed by the
    *  hub, a reply in one optionally also sent to the DM (./thread.ts). */
   dmThreads: "desk.dm_threads",
+  /** Each thread of a conversing boss's DM is a conversation of its own,
+   *  with its own turns, and the boss keeps work channels, listed by the
+   *  hub (./channels.ts). */
+  workChannels: "boss.work_channels",
   /** A message in the DM may start the thread on itself (`starts_thread`):
    *  the hub keeps it in the DM, as the thread's parent, and the agent
    *  answers it in the thread from the first reply (./threadReplies.ts). */

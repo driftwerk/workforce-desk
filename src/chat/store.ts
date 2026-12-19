@@ -22,7 +22,8 @@ import type { BossState } from "../hub/types";
 import { conversing, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
-import { channelOf, contextBefore, copyToChat, fetchThreads, splitKey, threadKey, type ThreadSummary } from "./thread";
+import { fetchChannels, type WorkChannel } from "./channels";
+import { channelOf, contextBefore, copyToChat, fetchThreads, mainKey, splitKey, threadKey, type ThreadSummary } from "./thread";
 import { readAround, type Around } from "./search";
 import { emptyQueue, heldRetryMs, keepQueue, keptItems, merged, readQueue, withKept, type Queue } from "./queue";
 import { deskState } from "../restore/boot";
@@ -147,8 +148,15 @@ interface ChatStore {
   /** Each DM's threads, by agent key, the one with the newest reply first;
    *  absent until read, and on a hub that has none. */
   threads: Record<string, ThreadSummary[]>;
-  /** Reads the DM's threads from the hub (on one with `desk.dm_threads`). */
+  /** Reads the DM's threads from the hub (on one with `desk.dm_threads`),
+   *  and a conversing boss's work channels with them. */
   loadThreads: (key: string) => Promise<void>;
+  /** Each conversing boss's work channels, by its main conversation's key;
+   *  absent until read, and on a hub that has none. */
+  channels: Record<string, WorkChannel[]>;
+  /** Reads a conversing boss's work channels from the hub (on one with
+   *  `boss.work_channels`). */
+  loadChannels: (key: string) => Promise<void>;
   /** Sends your reply in a thread to the DM too, marked as the thread's; false
    *  when the hub couldn't take it. */
   copyReply: (key: string, text: string) => Promise<boolean>;
@@ -527,6 +535,8 @@ const fetchMe = async (hub: HubAccount): Promise<Me | null | undefined> => {
 const readsBegun = new Map<string, number>();
 /** How many reads of each DM's threads have begun: only the newest is shown. */
 const threadsBegun = new Map<string, number>();
+/** How many reads of each boss's channels have begun: only the newest is shown. */
+const channelsBegun = new Map<string, number>();
 const readShown = new Map<string, number>();
 
 /** Each hub's count of pictures you've set there, so a read of you that
@@ -556,16 +566,17 @@ export const startedByParent = (s: Pick<ChatStore, "histories" | "starting">, ba
  *  there, carrying the chat up to the thread's first message. A thread its
  *  parent started carries none: its own conversation began with it. */
 export const turnOf = (key: string, voice?: DeskVoice): DeskTurn => {
-  const { agent: base, parent } = splitKey(key);
+  const { agent, parent } = splitKey(key);
+  const base = mainKey(key);
   const turn = dmTurn(voice);
   if (!parent) return turn;
   const s = useChat.getState();
   const place = { kind: "dm", thread: parent } as const;
   if (startedByParent(s, base, parent)) return { ...turn, place };
-  const agent = s.roster.find((a) => agentKey(a) === base);
+  const name = s.roster.find((a) => agentKey(a) === agent)?.name;
   const seen = new Set<string>();
   const chat = [...(s.histories[base]?.messages ?? []), ...(s.conversations[base]?.messages ?? [])].filter((m) => !seen.has(m.id) && !!seen.add(m.id));
-  return { ...turn, place, context: contextBefore(chat, parent, "You", agent?.name ?? "The agent") };
+  return { ...turn, place, context: contextBefore(chat, parent, "You", name ?? "The agent") };
 };
 
 /** A live conversation with the agent, opened if it isn't yet; false for
@@ -573,8 +584,9 @@ export const turnOf = (key: string, voice?: DeskVoice): DeskTurn => {
 const ensure = (key: string): boolean => {
   if (live.has(key)) return true;
   const { roster, hubs } = useChat.getState();
-  const { agent: base, parent, boss } = splitKey(key);
-  const agent = roster.find((a) => agentKey(a) === base);
+  const { agent: of, parent, boss } = splitKey(key);
+  const base = mainKey(key);
+  const agent = roster.find((a) => agentKey(a) === of);
   const hub = agent && hubs.find((h) => h.id === agent.hubId);
   if (!agent || !hub) return false;
   const kept = useChat.getState().queues[key] ? null : readQueue(key);
@@ -612,7 +624,7 @@ const ensure = (key: string): boolean => {
     if (was?.unprompted && !c.unprompted && !c.working && c.connected) void useChat.getState().refreshHistory(key);
     // A thread's count and who's working in it are the DM's to show; a
     // message that started it is in the DM's copy once its turn is under way.
-    if (parent && c.working !== was?.working) {
+    if (parent && !!c.working !== !!was?.working) {
       void useChat.getState().loadThreads(base);
       if (useChat.getState().starting[base]?.some((m) => m.id === parent))
         void useChat
@@ -643,7 +655,14 @@ const ensure = (key: string): boolean => {
   convo.onQueued = (ticket, outcome) => settleQueued(key, ticket, outcome);
   live.set(key, convo);
   if (!parent) {
-    const follow = (states: Record<string, BossState | null>) => convo.endsOwnTurns(conversing(states[key]));
+    let was = false;
+    // A boss found to run as one conversation has its channels read.
+    const follow = (states: Record<string, BossState | null>) => {
+      const on = conversing(states[key]);
+      convo.endsOwnTurns(on);
+      if (on && !was) void useChat.getState().loadChannels(key);
+      was = on;
+    };
     follow(useBossStates.getState());
     bossWatch.set(key, useBossStates.subscribe(follow));
   }
@@ -882,7 +901,8 @@ export const useChat = create<ChatStore>((set, get) => ({
   },
   send: (key, content, opts = {}) => {
     unpause(key);
-    const { agent: base, parent } = splitKey(key);
+    const { parent } = splitKey(key);
+    const base = mainKey(key);
     // The message a thread was started by, sent (again) under its parent's
     // id: it starts the thread, which the hub does once.
     const starts = !!parent && opts.message === parent && !!get().starting[base]?.some((m) => m.id === parent);
@@ -949,6 +969,7 @@ export const useChat = create<ChatStore>((set, get) => ({
   },
   queues: {},
   threads: {},
+  channels: {},
   starting: {},
   release: (key) => {
     if (!splitKey(key).parent || !live.has(key)) return;
@@ -958,8 +979,8 @@ export const useChat = create<ChatStore>((set, get) => ({
     // A turn not yet over, or a thread its message is still starting (not
     // in the hub's copy of the DM yet), stays.
     if (Object.values(c?.turns ?? {}).some((t) => t.state !== "ended" && t.state !== "failed")) return;
-    const { agent: base, parent } = splitKey(key);
-    if (s.starting[base]?.some((m) => m.id === parent)) return;
+    const { parent } = splitKey(key);
+    if (s.starting[mainKey(key)]?.some((m) => m.id === parent)) return;
     get().forget(key);
   },
   startThread: (key, content, opts = {}) => {
@@ -991,6 +1012,7 @@ export const useChat = create<ChatStore>((set, get) => ({
     });
   },
   loadThreads: async (key) => {
+    void get().loadChannels(key);
     const target = whereIs(get(), key);
     if (!target || target.parent || !get().conversations[key]?.features?.has(FEATURES.dmThreads)) return;
     const read = (threadsBegun.get(key) ?? 0) + 1;
@@ -1004,6 +1026,23 @@ export const useChat = create<ChatStore>((set, get) => ({
       // What's shown stays; the next change reads it again.
     }
   },
+  loadChannels: async (key) => {
+    const target = whereIs(get(), key);
+    const kept = !!get().conversations[key]?.features?.has(FEATURES.workChannels) && conversing(useBossStates.getState()[key]);
+    if (!target || target.parent || !kept) return;
+    const read = (channelsBegun.get(key) ?? 0) + 1;
+    channelsBegun.set(key, read);
+    try {
+      const channels = await fetchChannels(target.hub, target.agent.id, { scope: splitKey(key).boss?.scope });
+      if (channelsBegun.get(key) !== read || !get().conversations[key]) return;
+      set((s) => {
+        const { [key]: _was, ...rest } = s.channels;
+        return { channels: channels ? { ...rest, [key]: channels } : rest };
+      });
+    } catch {
+      // What's shown stays; the next change reads it again.
+    }
+  },
   copyReply: async (key, text) => {
     const target = whereIs(get(), key);
     if (!target?.parent) return false;
@@ -1013,7 +1052,7 @@ export const useChat = create<ChatStore>((set, get) => ({
       return false;
     }
     // The DM shows it from the hub's copy.
-    void get().refreshHistory(splitKey(key).agent);
+    void get().refreshHistory(mainKey(key));
     return true;
   },
   setAside: {},
@@ -1135,8 +1174,10 @@ export const useChat = create<ChatStore>((set, get) => ({
       for (const k of new Set(kept)) if (k.startsWith(`${key}#`)) get().forget(k);
     }
     live.get(key)?.close();
-    // A read of its threads still out is stale once it is forgotten, even if it is opened again.
+    // A read of its threads or channels still out is stale once it is
+    // forgotten, even if it is opened again.
     threadsBegun.set(key, (threadsBegun.get(key) ?? 0) + 1);
+    channelsBegun.set(key, (channelsBegun.get(key) ?? 0) + 1);
     keepQueue(key, emptyQueue());
     held.delete(key);
     edits.delete(key);
@@ -1156,9 +1197,11 @@ export const useChat = create<ChatStore>((set, get) => ({
       const { [key]: _around, ...around } = s.around;
       const { [key]: _back, ...editBack } = s.editBack;
       const { [key]: _threads, ...threads } = s.threads;
+      const { [key]: _channels, ...channels } = s.channels;
       const { [key]: _starting, ...starting } = s.starting;
       return {
         threads,
+        channels,
         starting,
         conversations,
         histories,

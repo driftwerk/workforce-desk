@@ -279,6 +279,7 @@ describe("conversation", () => {
       "agent_id",
       "card",
       "channel",
+      "channels",
       "desk",
       "resync",
       "rich",
@@ -291,6 +292,8 @@ describe("conversation", () => {
     const room = new URL(wsPath("allan", "desk:release"), "ws://hub.invalid");
     expect(room.searchParams.get("channel")).toBe("desk:release");
     expect(room.searchParams.has("card")).toBe(false);
+    expect(url.searchParams.get("channels")).toBe("1");
+    expect(room.searchParams.has("channels")).toBe(false);
     expect(room.searchParams.get("resync")).toBe("1");
     expect(url.searchParams.get("desk")).toBe("1");
     expect(url.searchParams.get("accept")).toBe("*/*");
