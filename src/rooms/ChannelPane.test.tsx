@@ -93,7 +93,7 @@ beforeEach(() => {
   net.fetch.mockResolvedValue(json({}));
   loadChannels.mockClear();
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
-  useUi.setState({ channels: {}, dmThreads: {} });
+  useUi.setState({ channels: {}, workDoneOpen: {}, dmThreads: {} });
   useChat.setState({ hubs: [hub], roster: [agent], activeAgent: BASE, watchDm: () => undefined, release: () => undefined, loadChannels });
 });
 afterEach(cleanup);

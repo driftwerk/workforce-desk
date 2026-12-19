@@ -2239,6 +2239,47 @@ button.thread-bar:hover {
   font-family: var(--font-mono);
   font-size: 20px;
 }
+/* Narrow (DW-927, §9.5, mockup 4): under 980px the Work list nests under
+   its boss in the app sidebar; in a grid's pane, a switcher at the top
+   opens it. */
+.side-work {
+  list-style: none;
+}
+.side-work .work-row {
+  padding-left: 28px;
+  min-height: 30px;
+}
+.side-work .work-row-line {
+  display: none;
+}
+.side-work .work-label {
+  padding-left: 28px;
+}
+.work-split-pane {
+  flex-direction: column;
+}
+.work-switch {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.work-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.work-switch-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.popover.work-switch-list {
+  gap: 1px;
+  width: min(340px, calc(100vw - 16px));
+  padding: 6px;
+  border-radius: var(--radius-lg);
+}
 /* A channel in main's place (mockup 2): the way back to main, its title
    and chip, what can be done to it, and the facts of its work. */
 .channel-head {

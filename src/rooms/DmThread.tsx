@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ownNotes, toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
@@ -28,6 +28,7 @@ import { conversing, useBossStates, useBossUpdates } from "./bossState";
 import { workingNotesOf } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import { listedIn } from "./workList";
+import { openChannel, PaneChannel } from "./picked";
 
 // A thread in a DM: a column beside the chat holding the message it is on,
 // the replies, and a box to reply in. It is a conversation of its own (own
@@ -54,13 +55,6 @@ export const threadsWorking = (threads: readonly ThreadSummary[]): string | null
   return n ? `${n} thread${n === 1 ? "" : "s"} working` : null;
 };
 
-/** Opens boss `agent`'s work channel on `anchor` in its DM's place, main
- *  for null, never beside it as a thread too. */
-export const openChannel = (agent: string, anchor: string | null): void => {
-  const ui = useUi.getState();
-  if (anchor !== null && ui.dmThreads[agent] === anchor) ui.setDmThread(agent, null);
-  ui.setChannel(agent, anchor);
-};
 
 /** Opens thread `parent` of agent `agent`'s DM beside the DM in Rooms, or
  *  in its place when it is one of its boss's work channels: from a grid's
@@ -178,12 +172,15 @@ export function ThreadWorking({ agent, name, parent, inPane }: { agent: string; 
 /** A chip in the DM opening thread `parent`, marked while it's the one open. */
 function ThreadOpener({ agent, parent, inPane, children }: { agent: string; parent: string; inPane?: boolean; children: ReactNode }) {
   const openNow = useUi((u) => u.dmThreads[agent]);
+  const pane = useContext(PaneChannel);
+  const listed = useChat((s) => !!listedIn(s.channels[agent] ?? [], parent));
+  const open = () => (pane?.base === agent && listed ? pane.open(parent) : openDmThread(agent, parent, inPane));
   return (
     <button
       type="button"
       className="thread-bar thread-chip small"
       aria-current={openNow === parent && !inPane ? "true" : undefined}
-      onClick={() => openDmThread(agent, parent, inPane)}
+      onClick={open}
     >
       {children}
     </button>

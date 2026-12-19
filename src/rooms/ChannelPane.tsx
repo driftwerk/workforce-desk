@@ -7,7 +7,8 @@ import { dayClock } from "../floor/time";
 import { openLink } from "../shell/links";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
-import { DmThreadBody, openChannel } from "./DmThread";
+import { DmThreadBody } from "./DmThread";
+import { usePicked } from "./picked";
 import { chipOf, prLabel, titleOf } from "./workList";
 
 // A boss's work channel in place of its main conversation (DW-927 §9.3):
@@ -73,6 +74,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
   const thinking = useStep(key) !== undefined || c.running;
   const resumes = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.channelResume));
   const loadChannels = useChat((s) => s.loadChannels);
+  const [, show] = usePicked(base);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -99,7 +101,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
   return (
     <main className="room channel-pane" aria-label={`#${title}`}>
       <header className="channel-head">
-        <button type="button" className="channel-crumb small" onClick={() => openChannel(base, null)}>
+        <button type="button" className="channel-crumb small" onClick={() => show(null)}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <path d="M7.5 2.5L4 6l3.5 3.5" />
           </svg>
