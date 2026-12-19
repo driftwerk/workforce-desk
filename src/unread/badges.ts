@@ -58,7 +58,7 @@ export const pastPoints = (
 const NOTHING: Unread = { count: 0, forYou: 0, first: null, lastAt: null };
 
 /** Whether what's counted through `lastAt` is read by `point`. */
-const readBy = (lastAt: string | null | undefined, point: ReadPoint | undefined): boolean => !!lastAt && !!point && instant(lastAt) <= instant(point.at);
+export const readBy = (lastAt: string | null | undefined, point: ReadPoint | null | undefined): boolean => !!lastAt && !!point && instant(lastAt) <= instant(point.at);
 
 /** A room's summary less its timeline and threads on screen here, or read
  *  past what was counted (in this window or another, before its hub counts

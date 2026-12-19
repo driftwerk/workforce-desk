@@ -7,7 +7,7 @@ import { HubError } from "../hub/client";
 import { hubOf as engineOf, useDesk } from "../hub/store";
 import { keyOf, LOCAL, splitKey, type MachineId } from "../hub/machines";
 import type { ReadPoint, ReadRow, RoomMessage } from "../hub/types";
-import { putConversationRead } from "../hubs/surface";
+import { pointFrom, putConversationRead } from "../hubs/surface";
 import { useOverview } from "../overview/store";
 import { deskState } from "../restore/boot";
 import { instant, justBefore } from "../rooms/time";
@@ -372,7 +372,7 @@ export async function markEverythingRead(dms: Readonly<Record<string, Conversati
     const [hub = "", ...rest] = key.split("/");
     const place: Place = { kind: "dm", hub, agent: rest.join("/") };
     dmMoved.push([place, before.dms[key]]);
-    await advance(place, { at: u.last.at, message: u.last.message_id });
+    await advance(place, pointFrom(u.last));
   }
   return async () => {
     for (const r of moved) {

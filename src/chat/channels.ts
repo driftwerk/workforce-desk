@@ -1,6 +1,8 @@
 import { absent } from "./history";
 import { refusal } from "../hub/client";
 import { jsonBody, pairedHub } from "../hub/net";
+import type { ReadPoint } from "../hub/types";
+import { pointFrom, type ConversationRead, type ConversationUnread } from "../hubs/surface";
 import type { HubAccount } from "./types";
 
 // A boss's work channels, on a hub with `boss.work_channels`: a conversation
@@ -52,11 +54,39 @@ export interface WorkChannel {
   archivesAt: string | null;
   /** Its thread in Slack, where it has one. */
   slack: string | null;
+  /** How far you've read it, as its hub keeps it. */
+  read: ReadPoint | null;
+  /** What's unread in it, on a hub that counts it; null on one that
+   *  doesn't, whose rows are told unread by `lastAt` alone. */
+  unread: ConversationUnread | null;
 }
 
 const STATES: readonly ChannelState[] = ["open", "done", "archived"];
 
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+const conversationRead = (v: unknown): ConversationRead | null => {
+  const r = v as Record<string, unknown> | null;
+  return r && typeof r.at === "string" ? { at: r.at, message_id: text(r.message_id) } : null;
+};
+
+const unreadOf = (v: unknown): ConversationUnread | null => {
+  const u = v as Record<string, unknown> | null;
+  return u && typeof u.count === "number"
+    ? {
+        count: u.count,
+        for_you: typeof u.for_you === "number" ? u.for_you : 0,
+        first: text(u.first),
+        last: conversationRead(u.last),
+        capped: u.capped === true,
+      }
+    : null;
+};
+
+const pointOf = (v: unknown): ReadPoint | null => {
+  const r = conversationRead(v);
+  return r && pointFrom(r);
+};
 
 const sessionOf = (v: unknown): ChannelSession[] => {
   const s = v as Record<string, unknown> | null;
@@ -89,6 +119,8 @@ const listed = (v: unknown): WorkChannel[] => {
       openedAt: text(c.opened_at),
       archivesAt: text(c.archives_at),
       slack: text(c.slack),
+      read: pointOf(c.read),
+      unread: unreadOf(c.unread),
     },
   ];
 };
@@ -119,10 +151,16 @@ export const setChannelState = async (hub: HubAccount, agentId: string, conversa
 export const stopChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
   void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/stop`));
 
-/** Lets stopped channel `conversation` run again, on a hub with
- *  `boss.channel_resume`. */
-export const resumeChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
-  void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`));
+/** What a channel's Resume lifted: your Stop, or its pause for failing
+ *  turns; none while everything is stopped or channels are off. */
+export type Resumed = "stop" | "failing" | null;
+
+/** Lets stopped or failing channel `conversation` run again, on a hub
+ *  with `boss.channel_resume`: what it lifted. */
+export const resumeChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<Resumed> => {
+  const { resumed } = await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`);
+  return resumed === "stop" || resumed === "failing" ? resumed : null;
+};
 
 /** The channels of your main conversation with `agentId` over `scope`
  *  (`archived` too when asked); null on a hub without them, or

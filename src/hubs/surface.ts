@@ -1,5 +1,6 @@
 import { absent } from "../chat/history";
 import type { HubAccount, PermissionChoice } from "../chat/types";
+import type { ReadPoint } from "../hub/types";
 import { refusal } from "../hub/client";
 import { jsonBody, pairedHub } from "../hub/net";
 
@@ -15,6 +16,9 @@ export interface ConversationRead {
   at: string;
   message_id: string | null;
 }
+
+/** Read point `r` as Desk keeps one. */
+export const pointFrom = (r: ConversationRead): ReadPoint => ({ at: r.at, message: r.message_id });
 
 /** What's unread in a DM, from its read point (or your floor on its hub). */
 export interface ConversationUnread {

@@ -2402,6 +2402,23 @@ button.thread-bar:hover {
 .ptr-label {
   color: var(--blocked);
 }
+.ptr.ptr-asks {
+  grid-template-columns: 14px auto minmax(0, 1fr) auto;
+  row-gap: 8px;
+}
+.ptr-acts {
+  grid-column: 3 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ptr-acts .dm-inline {
+  margin: 0;
+}
+.ptr-acts .ptr-open {
+  margin-left: 6px;
+}
 .ptr-needs .ptr-what {
   white-space: normal;
 }

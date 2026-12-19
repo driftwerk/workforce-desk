@@ -233,6 +233,35 @@ describe("what a conversation boss's hub answers of its updates", () => {
     expect(channelsOn(undefined, channels)).toBe(false);
   });
 
+  it("reads the switch as the hub serves it: every option it understands, and every key written out", () => {
+    const channels = new Set(["boss.work_channels"]);
+    const served = (on: "on" | "off") =>
+      updates(
+        {
+          needs_you: "right_away",
+          problems: "right_away",
+          finished: "roundup",
+          progress: "roundup",
+          routine: "roundup",
+          stopped: "right_away",
+          roundup: "hourly",
+          working_notes: "important",
+          pointers: "line",
+          quiet_hours: "",
+          quiet_needs_you: true,
+          decisions: "roundup",
+          also_to: ["desk"],
+          move: "offer",
+          channels: on,
+          max_parallel: 3,
+        },
+        { options: ["needs_you_off", "stopped", "working_notes", "very_quiet", "channels"], store: "person" },
+      );
+    expect(offeredBy(served("on").options).channels).toBe(true);
+    expect(channelsOn(served("on"), channels)).toBe(true);
+    expect(channelsOn(served("off"), channels)).toBe(false);
+  });
+
   it("lets what needs you through only as the hub's gate would: right away, to Desk, and in the quiet hours only when they let it", () => {
     expect(comesNow(updates({ needs_you: "right_away" }), "needs_you")).toBe(true);
     expect(comesNow(updates({ needs_you: "roundup" }), "needs_you")).toBe(false);
