@@ -68,10 +68,7 @@ describe("The hub's work channels", () => {
     net.fetch.mockResolvedValue(
       json({
         agent: "allan",
-        conversations: [
-          { scope: "main", conversation: "m-1", channels: [billing, { conversation: "c-2", anchor: "row-2", channel_state: "gone" }, null] },
-          { scope: "main/t:row-9", conversation: "c-9", channels: [{ ...billing, conversation: "c-9" }] },
-        ],
+        conversations: [{ scope: "main", conversation: "m-1", channels: [billing, { conversation: "c-2", anchor: "row-2", channel_state: "gone" }, null] }, null, { scope: "main" }],
       }),
     );
     expect(await fetchChannels(hub, "allan")).toEqual([shown]);

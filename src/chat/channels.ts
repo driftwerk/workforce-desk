@@ -9,7 +9,7 @@ import type { HubAccount } from "./types";
 // it is had under that thread's key.
 
 /** The scope of the person's main conversation with a boss on its hub. */
-export const MAIN_SCOPE = "main";
+const MAIN_SCOPE = "main";
 
 /** Where a channel's work stands: archived ones are listed only when asked. */
 export type ChannelState = "open" | "done" | "archived";
@@ -93,7 +93,6 @@ export async function fetchChannels(
   const res = await pairedHub(hub).fetch("GET", `/api/desk/conversations/${encodeURIComponent(agentId)}/channels?${query}`);
   if (absent(res)) return null;
   if (!res.ok) throw await refusal(res);
-  const body = (await res.json()) as { conversations?: unknown };
-  const mains = Array.isArray(body.conversations) ? (body.conversations as Record<string, unknown>[]) : [];
-  return mains.filter((m) => m?.scope === scope).flatMap((m) => (Array.isArray(m.channels) ? m.channels.flatMap(listed) : []));
+  const { conversations } = (await res.json()) as { conversations?: unknown };
+  return Array.isArray(conversations) ? conversations.flatMap((m: { channels?: unknown } | null) => (Array.isArray(m?.channels) ? m.channels.flatMap(listed) : [])) : [];
 }
