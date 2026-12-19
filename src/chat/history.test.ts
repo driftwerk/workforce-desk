@@ -105,6 +105,27 @@ describe("reading a DM's history", () => {
     });
   });
 
+  it("reads main's lines pointing to its work channels, and your words moved to one", async () => {
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "agent", text: "#Billing export · 2 updates · last: green", mark: { noticed: true, delivery: "notice", pointer: { conversation: "c-1", updates: 2 } } },
+          { id: "h2", from: "user", text: "Moved to #Billing export.", mark: { moved: "c-1" } },
+          { id: "h3", from: "agent", text: "#Odd · x", mark: { pointer: { conversation: "c-2", updates: "lots" } } },
+          { id: "h4", from: "user", text: "not mine", mark: { pointer: { conversation: "c-3", updates: 1 } } },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "allan");
+    expect(page!.messages.map((m) => [m.pointer, m.moved])).toEqual([
+      [{ conversation: "c-1", updates: 2 }, undefined],
+      [undefined, "c-1"],
+      [{ conversation: "c-2", updates: 1 }, undefined],
+      [undefined, undefined],
+    ]);
+  });
+
   it("says who said each message, where the hub does", async () => {
     answer(() =>
       json({

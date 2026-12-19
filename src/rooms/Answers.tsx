@@ -91,7 +91,9 @@ const alwaysHere = new Map<string, string>();
 
 /** The answers to what the boss asked: settled on the hub when pressed,
  *  the recommended one filled amber, the rest outlined, and Hold, which
- *  leaves it open for later. Drop on one set aside. */
+ *  leaves it open for later. Drop on one set aside. One `offered`, which
+ *  nothing waits on, has no Hold: its first answer filled, the rest
+ *  quiet. */
 export function Answers({
   id,
   label,
@@ -100,6 +102,7 @@ export function Answers({
   parked,
   generalizes,
   told,
+  offered = false,
 }: {
   id: string;
   /** What it answers, for a screen reader: an update may hold several. */
@@ -111,6 +114,7 @@ export function Answers({
    *  "Always" once it's answered. */
   generalizes?: string | null;
   told?: boolean;
+  offered?: boolean;
 }) {
   const connected = useDesk((s) => !!s.hub);
   const [offer, setOfferHere] = useState<string | null>(offerHere.get(id) ?? null);
@@ -168,18 +172,18 @@ export function Answers({
   return (
     <>
       <div className="dm-inline" role="group" aria-label={`Your answer: ${label}`}>
-        {answers.map((o) => (
+        {answers.map((o, i) => (
           <button
             key={o.label}
             type="button"
-            className={`btn btn-sm${o.recommended ? " btn-blocked" : ""}`}
+            className={`btn btn-sm${offered ? (i === 0 ? " btn-signal" : " btn-ghost") : o.recommended ? " btn-blocked" : ""}`}
             disabled={busy !== null || !connected}
             onClick={() => void act(o.label, () => hub()!.answerItem(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
           >
             {o.label}
           </button>
         ))}
-        {answers.length > 0 && (
+        {answers.length > 0 && !offered && (
           <button type="button" className="link needs-hold" disabled={busy !== null} onClick={() => setHeld(true)}>
             Hold, I'll look
           </button>

@@ -42,6 +42,8 @@ import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf, type Around } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
 import { WorkSplit } from "./WorkChannels";
+import { MovedRow, MoveOffer, PointerRow } from "./ChannelRows";
+import { offersMove } from "./workList";
 import { openDmThread, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads } from "./DmThread";
 import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { splitKey, threadChannel } from "../chat/thread";
@@ -444,7 +446,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const lastYours = shown.findLastIndex((m) => m.role === "user");
   // Your latest message, what ↑ and Edit replace: one you typed, not one
   // the overseer sent on, a command, or one that never got there.
-  const mineAt = shown.findLastIndex((m) => m.role === "user" && !m.undelivered && !m.command && !relayedOf(m, sentOn));
+  const mineAt = shown.findLastIndex((m) => m.role === "user" && !m.undelivered && !m.command && !m.moved && !relayedOf(m, sentOn));
   const mine = mineAt >= 0 ? shown[mineAt] : undefined;
   // Around a search match, the chat is a stretch of its past: nothing is
   // edited or deleted from there. And only where the hub says which kept
@@ -471,7 +473,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;
   const yours = (m: ChatMessage) =>
-    m.role === "user" && (!m.author || m.author.kind === "you") && !m.undelivered && !m.command && !relayedOf(m, sentOn);
+    m.role === "user" && (!m.author || m.author.kind === "you") && !m.undelivered && !m.command && !m.moved && !relayedOf(m, sentOn);
+  // A line pointing to a work channel, or your words moved to one, is no
+  // message to start a thread on.
+  const threadsFrom = (m: ChatMessage) => threadable && keptIds.has(m.id) && !m.command && !m.startsThread && !m.moved && !m.pointer;
   const startDelete = (m: ChatMessage) => {
     // Its turn may still be reading it; and the hub knows it only once kept.
     if (busy) return setEditNote(`You can delete a message once ${agent.name} has finished replying.`);
@@ -724,9 +729,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         {!editing && deleting !== m.id && !m.startsThread && threadsOf.has(m.id) && (
                           <ThreadChip agent={activeAgent} hub={agent.hubId} name={agent.name} thread={threadsOf.get(m.id)!} inPane={!!inPane} />
                         )}
-                        {!editing && deleting !== m.id && ((editable && m === mine && !m.startsThread) || (deletable && yours(m)) || (threadable && keptIds.has(m.id) && !m.command && !m.startsThread)) && (
+                        {!editing && deleting !== m.id && ((editable && m === mine && !m.startsThread) || (deletable && yours(m)) || threadsFrom(m)) && (
                           <span className="msg-actions" role="toolbar" aria-label="Message actions">
-                            {threadable && keptIds.has(m.id) && !m.command && !m.startsThread && (
+                            {threadsFrom(m) && (
                               <button type="button" className="msg-action" title="Reply in thread" onClick={() => openDmThread(activeAgent, m.id, !!inPane)}>
                                 Reply in thread
                               </button>
@@ -891,6 +896,9 @@ export const DmMessage = memo(function DmMessage({
   const relayed = useMemo(() => relayedOf(message, sentOn), [message, sentOn]);
   const chips = useMemo(() => (orphan ? <span className="faint small msg-note msg-orphan">Answered a deleted message</span> : undefined), [orphan]);
   const said = useMemo(() => (message.told ? { ...message, delivery: undefined } : message), [message]);
+  if (message.pointer) return <PointerRow message={message} />;
+  if (message.moved) return <MovedRow message={message} />;
+  if (message.desk?.item && offersMove(message.desk.item)) return <MoveOffer message={message} item={message.desk.item} boss={shown.author} />;
   if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
   return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });

@@ -1266,6 +1266,11 @@ export interface DecisionLine {
 /** Something the boss asks of you, as its message carries it. */
 export interface MentionedItem {
   itemId: string;
+  /** What kind of ask it is: `move` offers to move your words in a boss's
+   *  main DM to one of its work channels. Unsaid by an older hub. */
+  kind?: string;
+  /** The work channel's conversation a `move` is to. */
+  channel?: string;
   recommendation?: string | null;
   options?: AnswerOption[];
   /** The question in one line, when the hub says it apart. */

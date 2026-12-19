@@ -59,6 +59,10 @@ const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {})
   lastAt: null,
   needs: 0,
   doneEvidence: null,
+  ticketTitle: null,
+  openedAt: null,
+  archivesAt: null,
+  slack: null,
   ...over,
 });
 
@@ -157,10 +161,10 @@ describe("a boss's Work list", () => {
     fireEvent.click(row(/Billing export/));
     expect(opened()).toBe("row-1");
     expect(screen.getByRole("heading", { name: "Billing export" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Reply in thread to Allan" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Message #Billing export" })).toBeTruthy();
     expect(screen.queryByPlaceholderText(/Allan/)).toBeNull();
     expect(current()).toBe(row(/Billing export/));
-    fireEvent.click(screen.getByRole("button", { name: "Back to main" }));
+    fireEvent.click(screen.getByRole("button", { name: "Allan · Main" }));
     expect(opened()).toBeNull();
     expect(mainBox()).toBeTruthy();
   });
@@ -179,7 +183,7 @@ describe("a boss's Work list", () => {
     await shown();
     fireEvent.change(mainBox(), { target: { value: "half a thought" } });
     fireEvent.click(row(/Billing export/));
-    fireEvent.click(screen.getByRole("button", { name: "Back to main" }));
+    fireEvent.click(screen.getByRole("button", { name: "Allan · Main" }));
     expect((mainBox() as HTMLTextAreaElement).value).toBe("half a thought");
   });
 
@@ -203,6 +207,21 @@ describe("a boss's Work list", () => {
     expect(row(/Flaky checkout test/).classList.contains("unread")).toBe(false);
   });
 
+  it("never offers to edit, delete or start a thread on your words moved to a channel", async () => {
+    await shown();
+    const features = new Set<string>([...FEATURED, FEATURES.edit, FEATURES.delete]);
+    act(() =>
+      useChat.setState((s) => ({
+        conversations: { ...s.conversations, [BASE]: { ...s.conversations[BASE]!, features } },
+        histories: { ...s.histories, [BASE]: read([kept("h0", 0), kept("h1", 1), { ...kept("h2", 2), content: "Moved to #Billing export.", moved: "c-row-1" }]) },
+      })),
+    );
+    const moved = screen.getByText("Moved to #Billing export.").closest(".room-msg") as HTMLElement;
+    expect(within(moved).queryByRole("toolbar")).toBeNull();
+    const before = screen.getByText("message h0").closest(".room-msg") as HTMLElement;
+    expect(within(before).getByRole("button", { name: "Edit" })).toBeTruthy();
+  });
+
   it("marks main while the channel last opened isn't listed", async () => {
     useUi.getState().setChannel(BASE, "row-gone");
     await shown();
@@ -218,7 +237,7 @@ describe("a boss's Work list", () => {
     expect(opened()).toBe("row-3");
     step("ArrowDown");
     expect(opened()).toBe("row-1");
-    step("ArrowDown", screen.getByRole("textbox", { name: "Reply in thread to Allan" }));
+    step("ArrowDown", screen.getByRole("textbox", { name: "Message #Billing export" }));
     expect(opened()).toBe("row-2");
     step("ArrowDown");
     expect(opened()).toBe("row-2");

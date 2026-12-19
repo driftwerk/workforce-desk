@@ -215,6 +215,10 @@ export interface ChatMessage {
   reactsTo?: string;
   /** A turn's failure that a later answer has replaced: shown folded away. */
   superseded?: boolean;
+  /** A line pointing to what a work channel said or asks. */
+  pointer?: ChannelPointer;
+  /** Your words, moved to the work channel of this conversation. */
+  moved?: string;
   /** A command the hub answered itself (`/status`, `cmd: help`, an unknown
    *  `/word`), or its answer: shown as a command, kept nowhere, and so
    *  shown only here, settled. */
@@ -273,6 +277,8 @@ export const FEATURES = {
    *  with its own turns, and the boss keeps work channels, listed by the
    *  hub (./channels.ts). */
   workChannels: "boss.work_channels",
+  /** A stopped work channel can be let run again on its own. */
+  channelResume: "boss.channel_resume",
   /** A message in the DM may start the thread on itself (`starts_thread`):
    *  the hub keeps it in the DM, as the thread's parent, and the agent
    *  answers it in the thread from the first reply (./threadReplies.ts). */
@@ -421,6 +427,19 @@ export interface DeskMark {
   alarm?: DeskAlarm;
   /** What an agent's `notify` pops up, as it sent it. */
   notification?: DeskNotification;
+  /** A row of a boss's main DM pointing to what one of its work channels
+   *  said or asks, standing for `updates` of them. */
+  pointer?: ChannelPointer;
+  /** Your words in a boss's main DM, moved to the work channel of this
+   *  conversation: the row is now a line pointing there. */
+  moved?: string;
+}
+
+/** Where a row of a boss's main DM points: the work channel's
+ *  conversation, and how many of its updates the row stands for. */
+export interface ChannelPointer {
+  conversation: string;
+  updates: number;
 }
 
 /** Where a notification's Open goes: an `https` or `http` address, a Desk

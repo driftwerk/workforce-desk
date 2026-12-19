@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchChannels, type WorkChannel } from "./channels";
+import { fetchChannels, resumeChannel, setChannelState, startChannel, stopChannel, type WorkChannel } from "./channels";
 import { emptyConversation } from "./conversation";
 import { useChat } from "./store";
 import { useBossStates } from "../rooms/bossState";
@@ -53,6 +53,10 @@ const shown: WorkChannel = {
   lastAt: "2026-12-18T10:00:00Z",
   needs: 1,
   doneEvidence: null,
+  ticketTitle: null,
+  openedAt: null,
+  archivesAt: null,
+  slack: null,
 };
 
 const conversingState = { runtime: "conversation", conversations: [] } as unknown as BossState;
@@ -84,6 +88,50 @@ describe("The hub's work channels", () => {
     expect(await fetchChannels(hub, "allan")).toBeNull();
     net.fetch.mockResolvedValueOnce(json({ error: "unavailable" }, 503));
     await expect(fetchChannels(hub, "allan")).rejects.toThrow();
+  });
+});
+
+describe("Changing a channel on its hub", () => {
+  it("reads what the hub says of a channel beyond its list, where it says", async () => {
+    net.fetch.mockResolvedValue(
+      json({
+        conversations: [
+          {
+            channels: [
+              {
+                ...billing,
+                ticket_title: "CSV and Parquet exports",
+                opened_at: "2026-12-18T09:02:00Z",
+                archives_at: "2026-12-25T09:00:00Z",
+                slack: "https://slack.example/t/1",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(await fetchChannels(hub, "allan")).toEqual([
+      { ...shown, ticketTitle: "CSV and Parquet exports", openedAt: "2026-12-18T09:02:00Z", archivesAt: "2026-12-25T09:00:00Z", slack: "https://slack.example/t/1" },
+    ]);
+  });
+
+  it("opens one for new work, marks one, stops one and lets it run again, on main's scope", async () => {
+    net.fetch.mockResolvedValue(json({ conversation: "c-9", item: "i-9" }));
+    expect(await startChannel(hub, "allan", "Sentinel tags")).toBe("c-9");
+    expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels?scope=main", { type: "application/json", data: '{"title":"Sentinel tags"}' });
+    await setChannelState(hub, "allan", "c-1", "done");
+    expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/state?scope=main", { type: "application/json", data: '{"state":"done"}' });
+    await stopChannel(hub, "allan", "c-1");
+    expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/stop?scope=main", expect.anything());
+    await resumeChannel(hub, "allan", "c-1");
+    expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/resume?scope=main", expect.anything());
+  });
+
+  it("throws what the hub refused with", async () => {
+    net.fetch.mockResolvedValue(json({ error: "A channel is for open work at the top of the list." }, 400));
+    await expect(startChannel(hub, "allan", "x")).rejects.toThrow();
+    net.fetch.mockResolvedValue(json({ item: "i-9" }));
+    await expect(startChannel(hub, "allan", "x")).rejects.toThrow("The hub didn't say which channel it opened.");
   });
 });
 
