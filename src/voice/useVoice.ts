@@ -3,7 +3,9 @@ import { acknowledgement } from "./ack";
 import { shown } from "./heard";
 import { hubOf, useChat } from "../chat/store";
 import type { HubMessage } from "../chat/history";
-import { agentKey, type Agent, type DeliveryKind, type DeskVoice } from "../chat/types";
+import { mainKey, threadKey } from "../chat/thread";
+import { agentKey, FEATURES, type Agent, type DeliveryKind, type DeskVoice } from "../chat/types";
+import { openChannel } from "../rooms/picked";
 import { deskCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useSettings } from "../settings/store";
@@ -36,6 +38,8 @@ import {
   type Hearing,
   type LearnLanguage,
 } from "./api";
+import { announcement, movedRows, movedTo, spokenIn, switchAsked, switchSaid, type SwitchAsked } from "./channels";
+import { titleOf } from "../rooms/workList";
 import { targetDm } from "./dms";
 import { voiceEngine } from "./engines";
 import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, repliesOver, replyStarted, switchTalk, toggleMute, toggleTalk, useMic } from "./mic";
@@ -417,6 +421,34 @@ export const readUpdate = (hub: HubRef, agent: Agent, kind: DeliveryKind, said: 
   void outOfCall(until).then((free) => (free ? sayInTurn(agent, words(), voice) : tellLater(agent, voice)));
 };
 
+/** What was announced lately, by conversation and message. */
+const announced = new Set<string>();
+
+/** Announces `said`, delivered as `kind` (its text `text`) in `agent`'s
+ *  conversation `key`, while you're in a call with that boss in another of
+ *  its conversations: what needs you with its question, a word that
+ *  notifies by the conversation's name, each once; the rest of it is left
+ *  for the chat. False when you're not, for it to be read as ever. */
+export const announceElsewhere = (agent: Agent, key: string, kind: DeliveryKind, said: HubMessage, text: string): boolean => {
+  const base = agentKey(agent);
+  const chat = useChat.getState();
+  const elsewhere =
+    !!chat.conversations[base]?.features?.has(FEATURES.workChannels) &&
+    inCall() &&
+    useVoiceStore.getState().talkingWith === base &&
+    mainKey(key) === base &&
+    spokenIn(base) !== key;
+  if (!elsewhere) return false;
+  const words = announcement(base, key, kind, said, text);
+  const once = `${key}/${said.id}`;
+  if (words && !announced.has(once)) {
+    announced.add(once);
+    if (announced.size > UPDATES_KEPT) announced.delete(announced.values().next().value!);
+    sayInTurn(agent, Promise.resolve(words), voiceOf(agent));
+  }
+  return true;
+};
+
 /** Told of each cloud voice that couldn't speak and was read by Kokoro
  *  instead. */
 const fellBack = new Set<(failed: CloudVoiceFailed) => void>();
@@ -573,10 +605,11 @@ export const sayInTalk = (key: string, text: string, shown: string): boolean => 
   return true;
 };
 
-/** Takes `text`, a boss's own words to you in its DM (message `id`), as its
- *  answer to what was said to it aloud. Closing words reach here only when
- *  the hub told them you, never as a second copy of what it already told.
- *  False when nothing said to it waits for one. */
+/** Takes `text`, a boss's own words to you in its conversation `key` (its
+ *  DM, or a work channel of it; message `id`), as its answer to what was
+ *  said to it aloud there. Closing words reach here only when the hub told
+ *  them you, never as a second copy of what it already told. False when
+ *  nothing said to it there waits for one. */
 export const bossTold = (key: string, id: string, text: string): boolean => running?.told(key, id, text) ?? false;
 
 /** An answer waited for: `told` takes a boss's own words to you as part of it. */
@@ -586,8 +619,10 @@ interface Wait {
 }
 
 /** Spoken turns: each utterance goes to its agent's DM through the chat
- *  store — the DM holding the microphone's, else the agent it named — and
- *  the answer goes back when it finishes. */
+ *  store — the DM holding the microphone's, else the agent it named; for a
+ *  boss, the work channel open in it — and the answer goes back when it
+ *  finishes. Answers are waited for by conversation; what's hushed and
+ *  waiting is by agent. */
 export class Turns {
   private current: Agent | null = null;
   private waiting = new Map<string, Wait>();
@@ -629,7 +664,7 @@ export class Turns {
    *  stay up to say them. What was said at once, stopped by anything but
    *  Desk asking, leaves the answer to come. */
   stopped(reason: StopReason) {
-    for (const key of this.waiting.keys()) if (!this.acked.delete(key) || reason === "asked") hushed.add(key);
+    for (const key of this.waiting.keys()) if (!this.acked.delete(key) || reason === "asked") hushed.add(mainKey(key));
     unwatchReply();
     repliesOver();
   }
@@ -657,15 +692,18 @@ export class Turns {
       this.current = agent;
       chat.openDm(key);
     }
+    const place = chat.conversations[key]?.features?.has(FEATURES.workChannels) ? switchAsked(u.text, chat.channels[key] ?? []) : null;
+    if (place) return this.switched(key, place, reply);
+    const to = spokenIn(key);
     const ack = acknowledge && !u.callId && !written ? acknowledgement(u.text) : null;
     if (ack) reply.answer(ack, true);
     const voice: DeskVoice = written
       ? { reply: "written" }
       : { reply: "spoken", speech: u.callId ? { provider: voiceEngine(useSettings.getState().voiceEngine).id } : speechOf(voiceOf(agent)) };
-    const done = this.awaitAnswer(key, agent.name, reply, Boolean(u.callId));
-    if (ack) this.acked.add(key);
+    const done = this.awaitAnswer(to, agent.name, reply, Boolean(u.callId), u.text);
+    if (ack) this.acked.add(to);
     const attempt = (n: number) => {
-      if (useChat.getState().send(key, u.text, { voice })) return;
+      if (useChat.getState().send(to, u.text, { voice })) return;
       if (n < SEND_TRIES) setTimeout(() => attempt(n + 1), SEND_RETRY_MS);
       else {
         done();
@@ -677,8 +715,20 @@ export class Turns {
     attempt(0);
   }
 
-  /** A boss's own words to you in `key`'s DM, `id`, for the answer waited
-   *  for there. */
+  /** Boss `base`'s DM shows the place `asked` names, and says so: what was
+   *  said to its other conversations is waited for no more. Places it
+   *  could be are named, for the person to say which. */
+  private switched(base: string, asked: SwitchAsked, reply: Reply) {
+    if ("to" in asked) {
+      openChannel(base, asked.to.anchor);
+      const to = spokenIn(base);
+      for (const [key, wait] of [...this.waiting]) if (mainKey(key) === base && key !== to) wait.done();
+    }
+    reply.answer(switchSaid(asked));
+  }
+
+  /** A boss's own words to you in its conversation `key`, `id`, for the
+   *  answer waited for there. */
   told(key: string, id: string, text: string): boolean {
     return this.waiting.get(key)?.told(id, text) ?? false;
   }
@@ -688,12 +738,17 @@ export class Turns {
    *  one result, all of it at the end. A boss that runs its DM as one
    *  conversation and takes what was said into it answers in its own words
    *  (`told`), until the closing words its own turn ended with come, or it
-   *  has been `BOSS_QUIET_MS` without a turn. */
-  private awaitAnswer(key: string, name: string, reply: Reply, cloud: boolean): () => void {
+   *  has been `BOSS_QUIET_MS` without a turn. What was said (`words`) in a
+   *  boss's main and moved to one of its work channels is answered there:
+   *  where it went is said, and the answer waited for there, after what a
+   *  voice model was given already (`given`). */
+  private awaitAnswer(key: string, name: string, reply: Reply, cloud: boolean, words: string, given: readonly string[] = []): () => void {
     this.waiting.get(key)?.done();
+    const base = mainKey(key);
     const since = Date.now();
     const baseline = asked(useChat.getState().conversations[key]);
-    const whole: string[] = [];
+    const kept = key === base ? movedRows(base) : null;
+    const whole: string[] = [...given];
     const toldIds = new Set<string>();
     let closing: ReturnType<typeof setTimeout> | null = null;
     let closingId: string | undefined;
@@ -718,7 +773,7 @@ export class Turns {
       feel(moodOf(parts.map((p) => p.content).join(" ")));
       for (const part of parts) {
         if (cloud) whole.push(forModel(part.content));
-        else if (!hushed.has(key)) reply.answer(speakable(part.speech ?? part.content));
+        else if (!hushed.has(base)) reply.answer(speakable(part.speech ?? part.content));
       }
     };
     const answered = () => {
@@ -726,6 +781,14 @@ export class Turns {
       if (cloud) reply.answer(whole.length ? whole.join(" ") : `${name} had nothing to say.`);
     };
     const unsubscribe = useChat.subscribe((s, prev) => {
+      const went = kept && s.histories[key] !== prev.histories[key] ? movedTo(base, words, kept) : undefined;
+      if (went) {
+        done();
+        const where = `Moved to ${titleOf(went)}.`;
+        if (!cloud && !hushed.has(base)) reply.answer(where);
+        this.awaitAnswer(threadKey(base, went.anchor), name, reply, cloud, words, cloud ? [...whole, where] : []);
+        return;
+      }
       const before = prev.conversations[key];
       const after = s.conversations[key];
       if (!before || !after || before === after) return;
@@ -737,7 +800,7 @@ export class Turns {
         feel("sorry");
         done();
         if (cloud && whole.length) reply.answer(whole.join(" "));
-        else if (!hushed.has(key)) reply.answer(`${name} couldn't answer. ${ERROR_IN_CHAT}`);
+        else if (!hushed.has(base)) reply.answer(`${name} couldn't answer. ${ERROR_IN_CHAT}`);
         return;
       }
       const over = saysWhenTurnsEnd(after) ? turnsOver(before, after, baseline) : answers.length > 0;
@@ -765,14 +828,15 @@ export class Turns {
       }
       // The turn is over, but its last part may only now be starting to be said.
       if (useMic.getState().replying > 0) watchReply();
+      if ([...this.waiting.keys()].some((k) => mainKey(k) === base)) return;
       useVoiceStore.setState((s) => {
-        const { [key]: _gone, ...waiting } = s.waiting;
+        const { [base]: _gone, ...waiting } = s.waiting;
         return { thinking: this.waiting.size > 0, waiting };
       });
     };
     const wait: Wait = { done, told };
     this.waiting.set(key, wait);
-    useVoiceStore.setState((s) => ({ thinking: true, waiting: { ...s.waiting, [key]: true } }));
+    useVoiceStore.setState((s) => ({ thinking: true, waiting: { ...s.waiting, [base]: true } }));
     return done;
   }
 
