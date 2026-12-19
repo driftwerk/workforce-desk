@@ -157,8 +157,9 @@ describe("a boss's Work list", () => {
     fireEvent.click(row(/Billing export/));
     expect(opened()).toBe("row-1");
     expect(screen.getByRole("heading", { name: "Billing export" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Reply in thread to Allan" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Message #Billing export" })).toBeTruthy();
     expect(screen.queryByPlaceholderText(/Allan/)).toBeNull();
+    expect(screen.queryByLabelText(/Also send to the chat/)).toBeNull();
     expect(current()).toBe(row(/Billing export/));
     fireEvent.click(screen.getByRole("button", { name: "Back to main" }));
     expect(opened()).toBeNull();
@@ -218,12 +219,22 @@ describe("a boss's Work list", () => {
     expect(opened()).toBe("row-3");
     step("ArrowDown");
     expect(opened()).toBe("row-1");
-    step("ArrowDown", screen.getByRole("textbox", { name: "Reply in thread to Allan" }));
+    step("ArrowDown", screen.getByRole("textbox", { name: "Message #Billing export" }));
     expect(opened()).toBe("row-2");
     step("ArrowDown");
     expect(opened()).toBe("row-2");
     step("ArrowUp");
     expect(opened()).toBe("row-1");
+  });
+
+  it("leaves ⌥↑ and ⌥↓ to the control they were pressed in when it takes them", async () => {
+    await shown();
+    const row = document.createElement("button");
+    row.addEventListener("keydown", (e) => e.preventDefault());
+    document.body.append(row);
+    step("ArrowDown", row);
+    expect(opened()).toBeNull();
+    row.remove();
   });
 
   it("shows a channel thinking in its row alone, never drawing main's box you type in", async () => {

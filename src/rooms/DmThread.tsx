@@ -191,9 +191,22 @@ function ThreadOpener({ agent, parent, inPane, children }: { agent: string; pare
 }
 
 /** What you type in a thread: its own queue and drafts, and "Also send to the
- *  chat", which copies the reply to the DM. Drawn again for what it shows,
- *  never for each of a turn's frames. */
-const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, busy }: { keyOf: string; name: string; connected: boolean; busy: boolean }) {
+ *  chat", which copies the reply to the DM; in work channel `channel`, what
+ *  you write there alone. Drawn again for what it shows, never for each of
+ *  a turn's frames. */
+const ThreadComposer = memo(function ThreadComposer({
+  keyOf,
+  name,
+  connected,
+  busy,
+  channel,
+}: {
+  keyOf: string;
+  name: string;
+  connected: boolean;
+  busy: boolean;
+  channel?: string;
+}) {
   const send = useChat((s) => s.send);
   const enqueue = useChat((s) => s.enqueue);
   const cancel = useChat((s) => s.cancel);
@@ -203,7 +216,7 @@ const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, bu
   const base = mainKey(keyOf);
   const always = useRepliesInThreads(base);
   const features = useChat((s) => s.conversations[base]?.features);
-  const threading = always && canStartThreads(features);
+  const copies = !channel && !(always && canStartThreads(features));
   const waiting = useChat((s) => !!s.queues[keyOf]?.items.length && !s.queues[keyOf]!.paused);
   const holding = busy || waiting;
   const [draft, setDraft] = useDraft(draftKey.dm(keyOf));
@@ -217,15 +230,15 @@ const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, bu
     if (holding) enqueue(keyOf, text);
     else if (!send(keyOf, text)) return setProblem(`Couldn’t reach ${name}. Try again in a moment.`);
     setDraft("");
-    if (also && !threading) void copyReply(keyOf, text).then((ok) => !ok && setProblem("Your reply is in the thread, but the chat didn’t take a copy."));
+    if (also && copies) void copyReply(keyOf, text).then((ok) => !ok && setProblem("Your reply is in the thread, but the chat didn’t take a copy."));
   };
   return (
     <form className="composer thread-composer" onSubmit={submit} data-composer="">
       <textarea
         rows={1}
         value={draft}
-        placeholder="Reply in thread"
-        aria-label={`Reply in thread to ${name}`}
+        placeholder={channel ? `Message #${channel}` : "Reply in thread"}
+        aria-label={channel ? `Message #${channel}` : `Reply in thread to ${name}`}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -237,7 +250,7 @@ const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, bu
           }
         }}
       />
-      {!threading && (
+      {copies && (
         <label className="also-in-room small">
           <input type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} /> Also send to the chat
         </label>
@@ -248,7 +261,7 @@ const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, bu
         </button>
       )}
       <button type="submit" className="btn btn-signal" disabled={!draft.trim() || (!holding && !connected)}>
-        {holding ? "Queue" : "Reply"}
+        {holding ? "Queue" : channel ? "Send" : "Reply"}
       </button>
       {problem && (
         <p className="composer-note small" role="status">
@@ -286,7 +299,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
  *  the replies, its own turn and the box to reply in. Its turn, busy
  *  state, Stop and queue are its own key's alone, so neither the DM's turn
  *  nor another thread's holds it up, nor it them. Read while on screen. */
-export function DmThreadBody({ agent, hub, parent }: { agent: Agent; hub: HubAccount; parent: string }) {
+export function DmThreadBody({ agent, hub, parent, channel }: { agent: Agent; hub: HubAccount; parent: string; channel?: string }) {
   const base = agentKey(agent);
   const key = threadKey(base, parent);
   const watch = useChat((s) => s.watchDm);
@@ -319,7 +332,7 @@ export function DmThreadBody({ agent, hub, parent }: { agent: Agent; hub: HubAcc
     [stay.pane],
   );
   const newest = useMemo(() => {
-    const said = (history?.messages ?? []).findLast((m) => m.role !== "user");
+    const said = history?.messages.at(-1);
     return said ? { at: said.at, message: said.id } : null;
   }, [history?.messages]);
   useOnScreen({ kind: "dm-thread", hub: agent.hubId, agent: agent.id, anchor: parent }, scroller, newest, { enabled: !useOutOfSight() });
@@ -417,7 +430,7 @@ export function DmThreadBody({ agent, hub, parent }: { agent: Agent; hub: HubAcc
             </div>
           </div>
         </div>
-        <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} />
+        <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} channel={channel} />
       </div>
       <CopyOnSelect el={paneEl} />
     </>
