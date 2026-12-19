@@ -631,7 +631,7 @@ const ensure = (key: string): boolean => {
     if (was?.unprompted && !c.unprompted && !c.working && c.connected) void useChat.getState().refreshHistory(key);
     // A thread's count and who's working in it are the DM's to show; a
     // message that started it is in the DM's copy once its turn is under way.
-    if (parent && c.working !== was?.working) {
+    if (parent && !!c.working !== !!was?.working) {
       void useChat.getState().loadThreads(base);
       if (useChat.getState().starting[base]?.some((m) => m.id === parent))
         void useChat

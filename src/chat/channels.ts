@@ -55,7 +55,7 @@ const sessionOf = (v: unknown): ChannelSession[] => {
   return s && typeof s.id === "string" ? [{ id: s.id, name: text(s.name) ?? s.id, state: text(s.state) ?? "unknown" }] : [];
 };
 
-const channelOf = (v: unknown): WorkChannel[] => {
+const listed = (v: unknown): WorkChannel[] => {
   const c = v as Record<string, unknown> | null;
   const state = STATES.find((s) => s === c?.channel_state);
   if (!c || typeof c.conversation !== "string" || typeof c.anchor !== "string" || !state) return [];
@@ -95,5 +95,5 @@ export async function fetchChannels(
   if (!res.ok) throw await refusal(res);
   const body = (await res.json()) as { conversations?: unknown };
   const mains = Array.isArray(body.conversations) ? (body.conversations as Record<string, unknown>[]) : [];
-  return mains.filter((m) => m?.scope === scope).flatMap((m) => (Array.isArray(m.channels) ? m.channels.flatMap(channelOf) : []));
+  return mains.filter((m) => m?.scope === scope).flatMap((m) => (Array.isArray(m.channels) ? m.channels.flatMap(listed) : []));
 }
