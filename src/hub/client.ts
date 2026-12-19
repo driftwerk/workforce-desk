@@ -524,6 +524,31 @@ export const sortsMail = (hub: HubRef, agentId: string): Promise<boolean> =>
     },
   );
 
+/** What the person does to a boss's cards, by `call` to the hub keeping
+ *  them: each answers with what came of it, in the hub's words. */
+export const cardsVia = (call: <T>(method: string, path: string, body?: unknown) => Promise<T>) => {
+  const item = (id: string, what: string) => `/api/desk/items/${encodeURIComponent(id)}/${what}`;
+  return {
+    /** Undoes one of the boss's decisions, as you. */
+    undoDecision: (id: string): Promise<{ done: string }> => call("POST", `/api/desk/decisions/${encodeURIComponent(id)}/undo`),
+    /** Answers what the boss asked you, from its buttons: settled on the
+     *  hub in this request, and sent on to whoever asked. */
+    answerItem: (id: string, answer: string): Promise<{ done: string }> => call("POST", item(id, "answer"), { answer }),
+    /** "Always", once you've answered: your answer is kept as a preference
+     *  for the kind of case the item settles, said back in the hub's
+     *  words. `then`: the answer given, for a question whose answer went
+     *  on to its session. */
+    alwaysItem: (id: string, then?: string): Promise<{ done: string }> => call("POST", item(id, "always"), then ? { then } : {}),
+    /** Something the boss left for you, done by you. */
+    doneItem: (id: string): Promise<{ done: string }> => call("POST", item(id, "done")),
+    /** Drops what the boss asked you, unanswered. */
+    dropItem: (id: string): Promise<{ done: string }> => call("POST", item(id, "drop")),
+  };
+};
+
+/** What can be done to a boss's cards, on the hub keeping them. */
+export type Cards = ReturnType<typeof cardsVia>;
+
 /** A Desk route; in the browser preview, the dev bridge answers the ones
  *  the running hub doesn't have yet. */
 export const deskCall = <T>(hub: HubRef, method: string, path: string, body?: unknown): Promise<T> =>
@@ -1046,22 +1071,12 @@ export class DeskHub {
   /** Skip for now, and Stop asking (or asking again). */
   directivesAsking = (boss: string, change: { skipped?: boolean; stop?: boolean }): Promise<Directives> =>
     this.desk("POST", "/api/desk/directives/asking", { boss, ...change });
-  /** Undoes one of the boss's decisions, as you: what was done. */
-  undoDecision = (id: string): Promise<{ done: string }> => this.desk("POST", `/api/desk/decisions/${encodeURIComponent(id)}/undo`);
-  /** Answers what the boss asked you, from its buttons: settled on the hub
-   *  in this request, and sent on to whoever asked. */
-  answerItem = (id: string, answer: string): Promise<{ done: string }> =>
-    this.desk("POST", `/api/desk/items/${encodeURIComponent(id)}/answer`, { answer });
-  /** "Always", once you've answered: your answer is kept as a preference
-   *  for the kind of case the item settles, said back in the hub's words.
-   *  `then`: the answer given, for a question whose answer went on to its
-   *  session. */
-  alwaysItem = (id: string, then?: string): Promise<{ done: string }> =>
-    this.desk("POST", `/api/desk/items/${encodeURIComponent(id)}/always`, then ? { then } : {});
-  /** Something the boss left for you, done by you. */
-  doneItem = (id: string): Promise<{ done: string }> => this.desk("POST", `/api/desk/items/${encodeURIComponent(id)}/done`);
-  /** Drops what the boss asked you, unanswered. */
-  dropItem = (id: string): Promise<{ done: string }> => this.desk("POST", `/api/desk/items/${encodeURIComponent(id)}/drop`);
+  readonly #cards = cardsVia(this.desk);
+  undoDecision = this.#cards.undoDecision;
+  answerItem = this.#cards.answerItem;
+  alwaysItem = this.#cards.alwaysItem;
+  doneItem = this.#cards.doneItem;
+  dropItem = this.#cards.dropItem;
   /** You're typing to `agent`: its own posts (a boss's updates, what your
    *  monitors saw) wait for a pause. Quiet on a hub without the route (an
    *  older one), or for an agent it doesn't know. */

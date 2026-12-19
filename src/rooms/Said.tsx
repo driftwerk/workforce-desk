@@ -3,7 +3,6 @@ import type { BriefItem, Roundup, RoundupSection, RoundupSectionKey, Said, Sessi
 import { openSession } from "../overview/people";
 import { Row } from "./Brief";
 import { UNDO_LABEL, useUndo } from "./undo";
-import { useDesk } from "../hub/store";
 
 // The boss's updates as a teammate writes them. Shape A: each piece of work
 // in a headline sentence, one or two more with its ids in brackets after,
@@ -148,10 +147,9 @@ const DECIDED = "→";
 /** A decision it made without you: what, why, when, its session, and its
  *  Undo. */
 function Decided({ line }: { line: Said }) {
-  const connected = useDesk((s) => !!s.hub);
   const [why, setWhy] = useState(false);
   const item = line.did?.[0];
-  const { undone, isUndone, fixed, busy, problem, undo } = useUndo(item?.id ?? "", false);
+  const { undone, isUndone, fixed, busy, problem, undo, connected } = useUndo(item?.id ?? "", false);
   const can = !!item?.undo && !isUndone && !fixed;
   const ids = idsOf(line.ids);
   // What it did, word for word ("Told the session: …"), on asking.
