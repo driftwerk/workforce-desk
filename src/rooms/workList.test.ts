@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkChannel } from "../chat/channels";
-import { groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, workingIn } from "./workList";
+import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, offersMove, pointerOf, prLabel, rowOf, stepped, stepsOf, thinkingLine, workingIn } from "./workList";
 
 const channel = (anchor: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,
@@ -19,6 +19,10 @@ const channel = (anchor: string, over: Partial<WorkChannel> = {}): WorkChannel =
   lastAt: null,
   needs: 0,
   doneEvidence: null,
+  ticketTitle: null,
+  openedAt: null,
+  archivesAt: null,
+  slack: null,
   ...over,
 });
 
@@ -129,5 +133,45 @@ describe("a channel's row", () => {
     expect(rowOf(said, { ...idle, read: { at: "2026-12-18T09:00:00Z", message: null } }).unread).toBe(true);
     expect(rowOf(said, { ...idle, read: { at: "2026-12-18T10:00:00Z", message: null } }).unread).toBe(false);
     expect(rowOf(channel("a"), idle).unread).toBe(false);
+  });
+});
+
+describe("a channel's header", () => {
+  it("says where it stands in one chip, what's closed first", () => {
+    const chip = (over: Partial<WorkChannel>, thinking = false) => chipOf(channel("a", over), thinking);
+    expect(chip({ state: "archived", needs: 1 })).toEqual({ label: "Archived", tone: "idle", live: false });
+    expect(chip({ state: "done" }, true)).toEqual({ label: "Done", tone: "done", live: false });
+    expect(chip({ paused: "stop" })).toMatchObject({ label: "Stopped" });
+    expect(chip({ paused: "global_stop" })).toMatchObject({ label: "Stopped" });
+    expect(chip({ paused: "budget" })).toMatchObject({ label: "Paused" });
+    expect(chip({ needs: 2 }, true)).toEqual({ label: "Needs you", tone: "blocked", live: false });
+    expect(chip({}, true)).toEqual({ label: "Thinking", tone: "working", live: true });
+    expect(chip({ queued: true })).toMatchObject({ label: "Queued" });
+    expect(chip({})).toMatchObject({ label: "Open" });
+  });
+
+  it("says a PR by its number where it has one", () => {
+    expect(prLabel("driftwerk/workforce#612")).toBe("PR #612");
+    expect(prLabel("https://github.com/driftwerk/workforce/pull/612/")).toBe("PR #612");
+    expect(prLabel(" the billing PR ")).toBe("the billing PR");
+  });
+
+  it("reads main's pointer line: the channel's name, what it said, and whether it asks you", () => {
+    expect(pointerOf("#Billing export · PR #612 merged", "Billing export")).toEqual({ name: "Billing export", what: "PR #612 merged", needs: false });
+    expect(pointerOf("#Billing export · 3 updates · last: tests green", "Billing export").what).toBe("3 updates · last: tests green");
+    expect(pointerOf("#A · b · needs you: deploy?", "A · b")).toEqual({ name: "A · b", what: "deploy?", needs: true });
+    expect(pointerOf("#Old name · needs you: deploy?", undefined)).toEqual({ name: "Old name", what: "deploy?", needs: true });
+    expect(pointerOf("#A · 2 updates · last: needs you: deploy?", "A")).toEqual({ name: "A", what: "2 updates · last: deploy?", needs: true });
+    expect(pointerOf("Something else", "Billing export")).toEqual({ name: "Billing export", what: "Something else", needs: false });
+  });
+
+  it("knows a card offering to move your words, by its kind, else by its two answers", () => {
+    expect(offersMove({ kind: "move", options: [] })).toBe(true);
+    expect(offersMove({ kind: "ask", options: ["Move it there", "Keep here"] })).toBe(false);
+    expect(offersMove({ options: ["Move it there", "Keep here"] })).toBe(true);
+    expect(offersMove({ options: [{ label: "Move it there" }, { label: "Keep here" }] })).toBe(true);
+    expect(offersMove({ options: ["Keep here", "Move it there"] })).toBe(false);
+    expect(offersMove({ options: ["Yes", "No"] })).toBe(false);
+    expect(offersMove({})).toBe(false);
   });
 });

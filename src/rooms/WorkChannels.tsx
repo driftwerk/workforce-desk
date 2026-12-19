@@ -1,15 +1,17 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { fetchChannels, type WorkChannel } from "../chat/channels";
-import { isRunning, useChat } from "../chat/store";
+import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { fetchChannels, startChannel, type WorkChannel } from "../chat/channels";
+import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
-import { agentKey, type Agent, type HubAccount } from "../chat/types";
+import { agentKey } from "../chat/types";
 import { useAppShortcut } from "../shortcuts/manager";
 import { useUi } from "../shell/ui";
 import { Badge, needsYou } from "../ui/Badge";
+import { plainError } from "../ui/plainError";
 import { useUnreadDms } from "../unread/Marks";
 import { useReads } from "../unread/reads";
 import { followMoves, keepRead } from "./bossState";
-import { DmThreadBody, openChannel } from "./DmThread";
+import { ChannelPane, useStep } from "./ChannelPane";
+import { openChannel } from "./DmThread";
 import { useDesk } from "../hub/store";
 import { groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, workingIn, type ChannelRow, type Jump, type WorkGroups } from "./workList";
 
@@ -35,13 +37,6 @@ export const useJumps = (q: string): { jumps: Jump[]; go: (j: Jump) => void } | 
   const jumps = useMemo(() => jumpsOf(groups, q), [groups, q]);
   return shown && hasWork(groups) ? { jumps, go: (j) => openChannel(shown, j.anchor) } : null;
 };
-
-/** What `key`'s conversation is doing while its own turn runs here. */
-const useStep = (key: string): string | undefined =>
-  useChat((s) => {
-    const c = s.conversations[key];
-    return isRunning(c) ? (c?.working?.step ?? "Thinking") : undefined;
-  });
 
 /** A row of the list: its dot, title, where it stands and its counts. */
 function Row({ row, on, onPick }: { row: ChannelRow; on: boolean; onPick: (anchor: string) => void }) {
@@ -121,8 +116,48 @@ function GroupHead({ name, count, tone, fold }: { name: string; count: number; t
   );
 }
 
+/** A channel for new work, named as it is typed: opened by `onStart`,
+ *  which says what went wrong, or put away. */
+function NewChannel({ onStart, onClose }: { onStart: (title: string) => Promise<void>; onClose: () => void }) {
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await onStart(title.trim());
+      onClose();
+    } catch (err) {
+      setProblem(plainError(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="work-new" onSubmit={(e) => void submit(e)}>
+      <input
+        autoFocus
+        className="field-text"
+        value={title}
+        disabled={busy}
+        placeholder="What's the work?"
+        aria-label="New channel's work"
+        onChange={(e) => setTitle(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onClose())}
+      />
+      {problem && (
+        <p className="small state-blocked" role="alert">
+          {problem}
+        </p>
+      )}
+    </form>
+  );
+}
+
 /** Boss `base`'s Work list (`hub/agent`), with `open` the channel shown:
- *  ⌥↑ and ⌥↓ step through what it shows. */
+ *  ⌥↑ and ⌥↓ step through what it shows, and + opens one for new work. */
 function WorkChannels({
   base,
   name,
@@ -131,6 +166,7 @@ function WorkChannels({
   open,
   archived,
   onArchived,
+  onStart,
 }: {
   base: string;
   name: string;
@@ -139,8 +175,10 @@ function WorkChannels({
   open: string | null;
   archived: readonly WorkChannel[] | null;
   onArchived: () => void;
+  onStart: (title: string) => Promise<void>;
 }) {
   const [doneOpen, setDoneOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
   const pick = useMemo(() => (anchor: string) => openChannel(base, anchor), [base]);
   const step = (by: 1 | -1) => openChannel(base, stepped(stepsOf(groups, doneOpen), open, by));
   useAppShortcut("previousChannel", () => step(-1), true, { fromFields: "composers" });
@@ -157,7 +195,13 @@ function WorkChannels({
     <aside className="work-channels" aria-label={`${name}’s work`}>
       <header className="work-head">
         <h2>Work</h2>
+        <button type="button" className="icon-btn-sm" aria-label="New channel" title="New channel" aria-expanded={starting} onClick={() => setStarting(!starting)}>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M7 2v10M2 7h10" />
+          </svg>
+        </button>
       </header>
+      {starting && <NewChannel onStart={onStart} onClose={() => setStarting(false)} />}
       <nav className="work-list" aria-label="Work channels">
         <div className="work-group">
           <MainRow base={base} on={open === null} onPick={() => openChannel(base, null)} />
@@ -191,34 +235,6 @@ function WorkChannels({
   );
 }
 
-/** Channel `c` of boss `base`, in place of its main conversation: its
- *  title, where it stands, the way back to main, and its conversation. */
-function ChannelPane({ base, agent, hub, c, working }: { base: string; agent: Agent; hub: HubAccount; c: WorkChannel; working: number }) {
-  const key = threadKey(base, c.anchor);
-  const step = useStep(key);
-  const read = useReads((s) => s.dms[key]);
-  const row = rowOf(c, { step, read, working });
-  return (
-    <main className="room channel-pane" aria-label={row.title}>
-      <header className="room-head">
-        <span className="room-title">
-          <span className="room-title-name">
-            <span className="channel-hash" aria-hidden="true">
-              #
-            </span>
-            <h1 className="display-lg">{row.title}</h1>
-          </span>
-          <span className={`small work-row-line${row.live ? ` work-row-${row.live}` : ""}`}>{row.line}</span>
-        </span>
-        <button type="button" className="btn btn-ghost channel-back" onClick={() => openChannel(base, null)}>
-          Back to main
-        </button>
-      </header>
-      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={row.title} />
-    </main>
-  );
-}
-
 /** DM `base` (`hub/agent`), shown as `main`, with its boss's Work list
  *  beside it once the boss has work channels, kept read while it shows,
  *  and the channel picked there in main's place. */
@@ -234,6 +250,13 @@ export function WorkSplit({ base, main }: { base: string; main: ReactNode }) {
   const working = useMemo(() => workingIn(channels ?? NO_CHANNELS), [channels]);
   const open = anchor ? listedIn([...(channels ?? NO_CHANNELS), ...(archived ?? NO_CHANNELS)], anchor) : undefined;
   const shown = agent && hub && (open || hasWork(groups));
+  const start = async (title: string) => {
+    if (!agent || !hub) return;
+    const conversation = await startChannel(hub, agent.id, title);
+    await loadChannels(base);
+    const made = useChat.getState().channels[base]?.find((c) => c.conversation === conversation);
+    if (made) openChannel(base, made.anchor);
+  };
   const toggleArchived = () => {
     if (archived || !agent || !hub) return setArchived(null);
     fetchChannels(hub, agent.id, { archived: true }).then(
@@ -252,9 +275,10 @@ export function WorkSplit({ base, main }: { base: string; main: ReactNode }) {
           open={open?.anchor ?? null}
           archived={archived}
           onArchived={toggleArchived}
+          onStart={start}
         />
       )}
-      {shown && open ? <ChannelPane key={open.anchor} base={base} agent={agent} hub={hub} c={open} working={working} /> : main}
+      {shown && open ? <ChannelPane key={open.anchor} base={base} agent={agent} hub={hub} c={open} /> : main}
     </div>
   );
 }

@@ -65,7 +65,8 @@ export const stepped = (steps: readonly (string | null)[], at: string | null, by
   return steps[Math.min(steps.length - 1, Math.max(0, (i < 0 ? 0 : i) + by))] ?? null;
 };
 
-const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
+/** Channel `c`'s name, wherever it is shown. */
+export const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
 
 const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
 
@@ -129,3 +130,60 @@ export const jumpsOf = (g: WorkGroups, q: string): Jump[] => {
     ...g.done.map(of("Done")),
   ].filter((j) => j.title.toLowerCase().includes(want));
 };
+
+/** Where a channel stands, as the chip in its header says it. */
+export interface StateChip {
+  label: string;
+  tone: "working" | "blocked" | "done" | "idle";
+  live: boolean;
+}
+
+/** Channel `c`'s chip: `thinking` while its turn runs. */
+export const chipOf = (c: WorkChannel, thinking: boolean): StateChip =>
+  c.state === "archived"
+    ? { label: "Archived", tone: "idle", live: false }
+    : c.state === "done"
+      ? { label: "Done", tone: "done", live: false }
+      : c.paused
+        ? { label: c.paused === "stop" || c.paused === "global_stop" ? "Stopped" : "Paused", tone: "idle", live: false }
+        : c.needs > 0
+          ? { label: "Needs you", tone: "blocked", live: false }
+          : thinking
+            ? { label: "Thinking", tone: "working", live: true }
+            : c.queued
+              ? { label: "Queued", tone: "idle", live: false }
+              : { label: "Open", tone: "idle", live: false };
+
+/** A PR as a fact says it: "PR #612" for `owner/repo#612` or a pull's
+ *  address, else as the hub has it. */
+export const prLabel = (pr: string): string => {
+  const n = /(?:#|\/pull\/)(\d+)\/?$/.exec(pr.trim())?.[1];
+  return n ? `PR #${n}` : pr.trim();
+};
+
+/** What a channel asks you, as main's line says it: first, or after the
+ *  updates folded before it. */
+const NEEDS = /^(\d+ updates · last: )?needs you: /;
+
+/** Main's line pointing to a channel, as the hub writes it ("#Title ·
+ *  what it said", "#Title · needs you: …"): the channel's name, and what it
+ *  says of it, `title` its name where the list has it. */
+export const pointerOf = (text: string, title: string | undefined): { name: string; what: string; needs: boolean } => {
+  const said = text.trim();
+  const named = title !== undefined && said.startsWith(`#${title} · `) ? `#${title}`.length : said.startsWith("#") ? said.indexOf(" · ") : -1;
+  const name = named > 0 ? said.slice(1, named) : (title ?? "");
+  const rest = named > 0 ? said.slice(named + 3) : said;
+  return { name, what: rest.replace(NEEDS, "$1"), needs: NEEDS.test(rest) };
+};
+
+/** The hub's two answers on its card offering to move your words to a
+ *  channel. */
+export const MOVE = "Move it there";
+export const KEEP = "Keep here";
+
+/** Whether `item` offers to move your words to a work channel: as the hub
+ *  says, else, from a hub that doesn't, by its two answers. */
+export const offersMove = (item: { kind?: string; options?: readonly (string | { label: string })[] }): boolean =>
+  item.kind !== undefined
+    ? item.kind === "move"
+    : item.options?.length === 2 && item.options.map((o) => (typeof o === "string" ? o : o.label)).join("\n") === `${MOVE}\n${KEEP}`;

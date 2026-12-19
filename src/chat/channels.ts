@@ -1,6 +1,6 @@
 import { absent } from "./history";
 import { refusal } from "../hub/client";
-import { pairedHub } from "../hub/net";
+import { jsonBody, pairedHub } from "../hub/net";
 import type { HubAccount } from "./types";
 
 // A boss's work channels, on a hub with `boss.work_channels`: a conversation
@@ -44,6 +44,14 @@ export interface WorkChannel {
   /** The questions its sessions asked that wait on you. */
   needs: number;
   doneEvidence: string | null;
+  /** Its ticket's title in plain words, where the hub says. */
+  ticketTitle: string | null;
+  /** When it opened, where the hub says. */
+  openedAt: string | null;
+  /** When a done one goes to Archived, where the hub says. */
+  archivesAt: string | null;
+  /** Its thread in Slack, where it has one. */
+  slack: string | null;
 }
 
 const STATES: readonly ChannelState[] = ["open", "done", "archived"];
@@ -77,9 +85,44 @@ const listed = (v: unknown): WorkChannel[] => {
       lastAt: text(c.last_at),
       needs: typeof c.needs === "number" ? c.needs : 0,
       doneEvidence: text(c.done_evidence),
+      ticketTitle: text(c.ticket_title),
+      openedAt: text(c.opened_at),
+      archivesAt: text(c.archives_at),
+      slack: text(c.slack),
     },
   ];
 };
+
+const path = (agentId: string, rest = ""): string => `/api/desk/conversations/${encodeURIComponent(agentId)}/channels${rest}?scope=${MAIN_SCOPE}`;
+
+/** Asks `agentId`'s hub to do `what` to a channel, or to the list, with
+ *  `body`; what the hub refused with, thrown. */
+const post = async (hub: HubAccount, agentId: string, rest: string, body?: unknown): Promise<Record<string, unknown>> => {
+  const res = await pairedHub(hub).fetch("POST", path(agentId, rest), jsonBody(body ?? {}));
+  if (!res.ok) throw await refusal(res);
+  return (await res.json()) as Record<string, unknown>;
+};
+
+/** Opens a channel for new work called `title` beside your main
+ *  conversation with `agentId`: its conversation. */
+export const startChannel = async (hub: HubAccount, agentId: string, title: string): Promise<string> => {
+  const { conversation } = await post(hub, agentId, "", { title });
+  if (typeof conversation !== "string") throw new Error("The hub didn't say which channel it opened.");
+  return conversation;
+};
+
+/** Marks channel `conversation` done, archives it, or opens it again. */
+export const setChannelState = async (hub: HubAccount, agentId: string, conversation: string, state: ChannelState): Promise<void> =>
+  void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/state`, { state }));
+
+/** Stops channel `conversation`'s turn, and pauses it until you resume it. */
+export const stopChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
+  void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/stop`));
+
+/** Lets stopped channel `conversation` run again, on a hub with
+ *  `boss.channel_resume`. */
+export const resumeChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
+  void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`));
 
 /** The channels of your main conversation with `agentId` over `scope`
  *  (`archived` too when asked); null on a hub without them, or

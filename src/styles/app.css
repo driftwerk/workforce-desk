@@ -2131,7 +2131,18 @@ button.thread-bar:hover {
 .work-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 0 8px;
+}
+.work-new {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px;
+}
+.work-new .field-text {
+  width: 100%;
+  padding: 7px 10px;
 }
 .work-head h2 {
   margin: 0;
@@ -2228,8 +2239,177 @@ button.thread-bar:hover {
   font-family: var(--font-mono);
   font-size: 20px;
 }
-.channel-back {
+/* A channel in main's place (mockup 2): the way back to main, its title
+   and chip, what can be done to it, and the facts of its work. */
+.channel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: calc(var(--title-h) + 2px) 28px 12px;
+}
+.channel-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+}
+.channel-crumb:hover {
+  color: var(--text);
+}
+.channel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.channel-title-row h1 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channel-actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.channel-facts {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  color: var(--faint);
+}
+.channel-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.channel-fact b {
+  color: var(--muted);
+  font-weight: 500;
+}
+.channel-done {
+  margin: 0 28px 10px;
+  padding: 9px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+.channel-done .link {
+  margin-left: auto;
+}
+
+/* What a boss's main DM shows of its channels (mockups 1 and 3): a line
+   pointing to what one said, amber when it asks you; your words moved to
+   one; the boss's one-line offer to move them there. */
+.ptr {
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 9px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--muted);
+}
+.ptr:hover {
+  background: var(--raised);
+}
+.ptr-hash {
+  font-family: var(--font-mono);
+  color: var(--faint);
+  text-align: center;
+}
+.ptr-name {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ptr-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ptr-time {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.ptr-open {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ptr.ptr-needs {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--blocked-soft);
+  color: var(--text);
+}
+.ptr-needs .ptr-hash,
+.ptr-label {
+  color: var(--blocked);
+}
+.ptr-needs .ptr-what {
+  white-space: normal;
+}
+.ptr-label {
+  margin-right: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ptr-moved {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--faint);
+}
+.move-offer {
+  align-self: flex-end;
+  max-width: 560px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  font-size: 13px;
+}
+.move-kicker {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.move-q {
+  color: var(--muted);
+}
+.move-offer .dm-inline {
+  margin: 0;
 }
 
 /* A DM's thread, as the mockup draws it: a chip under the message that

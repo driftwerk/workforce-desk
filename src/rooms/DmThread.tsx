@@ -200,12 +200,16 @@ const ThreadComposer = memo(function ThreadComposer({
   connected,
   busy,
   channel,
+  writing,
 }: {
   keyOf: string;
   name: string;
   connected: boolean;
   busy: boolean;
   channel?: string;
+  /** What writing in the channel does besides, said in its box: reopens a
+   *  done one, lifts a stop. */
+  writing?: string;
 }) {
   const send = useChat((s) => s.send);
   const enqueue = useChat((s) => s.enqueue);
@@ -237,7 +241,7 @@ const ThreadComposer = memo(function ThreadComposer({
       <textarea
         rows={1}
         value={draft}
-        placeholder={channel ? `Message #${channel}` : "Reply in thread"}
+        placeholder={channel ? (writing ?? `Message #${channel}`) : "Reply in thread"}
         aria-label={channel ? `Message #${channel}` : `Reply in thread to ${name}`}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -299,7 +303,20 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
  *  the replies, its own turn and the box to reply in. Its turn, busy
  *  state, Stop and queue are its own key's alone, so neither the DM's turn
  *  nor another thread's holds it up, nor it them. Read while on screen. */
-export function DmThreadBody({ agent, hub, parent, channel }: { agent: Agent; hub: HubAccount; parent: string; channel?: string }) {
+export function DmThreadBody({
+  agent,
+  hub,
+  parent,
+  channel,
+  writing,
+}: {
+  agent: Agent;
+  hub: HubAccount;
+  parent: string;
+  /** The work channel it is, by its title. */
+  channel?: string;
+  writing?: string;
+}) {
   const base = agentKey(agent);
   const key = threadKey(base, parent);
   const watch = useChat((s) => s.watchDm);
@@ -430,7 +447,7 @@ export function DmThreadBody({ agent, hub, parent, channel }: { agent: Agent; hu
             </div>
           </div>
         </div>
-        <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} channel={channel} />
+        <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} channel={channel} writing={writing} />
       </div>
       <CopyOnSelect el={paneEl} />
     </>
