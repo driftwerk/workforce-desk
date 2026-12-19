@@ -1,8 +1,8 @@
 import { useEffect, useId, useState } from "react";
 import { systemFonts } from "../platform";
 import { SIZE_RANGES, type SizeRole, type ThemeSpec } from "../theme/tokens";
-import { faceOf, FontPicker, fontOptions } from "./FontPicker";
 import { useEdited } from "../ui/useEdited";
+import { faceOf, FontPicker, fontOptions } from "./FontPicker";
 
 const FONT_ROLES = [
   ["display", "Headings", "titles and names"],
@@ -77,7 +77,7 @@ export function TypeSettings({ spec, onEdit }: { spec: ThemeSpec; onEdit: (patch
 function SizeRow({ role, label, value, onChange }: { role: SizeRole; label: string; value: number; onChange: (v: number) => void }) {
   const id = useId();
   const [min, max] = SIZE_RANGES[role];
-  const [text, setText] = useEdited(String(value), value);
+  const [text, setText] = useEdited(String(value));
   return (
     <>
       <label htmlFor={id}>{label}</label>

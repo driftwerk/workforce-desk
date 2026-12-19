@@ -16,10 +16,10 @@ import "../styles/settings.css";
 import { plainError } from "../ui/plainError";
 import { Segmented } from "../ui/Segmented";
 import { SwitchRow } from "../ui/SwitchRow";
+import { useEdited } from "../ui/useEdited";
 import { NOTICE_SOUNDS, notifying, SCREEN_LABEL, SCREENS, settle, SIZE_LABEL, SIZES, soundLabel, type AgentNotice } from "./alarm";
 import { Check, Spots, Tones } from "./AgentAlarms";
 import { raise } from "./store";
-import { useEdited } from "../ui/useEdited";
 
 /** Quiet hours offered when you first turn them on. */
 const OVERNIGHT: QuietHours = { from: "22:00:00", until: "07:00:00" };

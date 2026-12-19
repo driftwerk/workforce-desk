@@ -105,9 +105,6 @@ describe("Settings → Memory", () => {
       return { ...s, limits: { ...s.limits, ...c } };
     });
     await show(hub);
-    // The field's own mount effect (it re-reads its value) has to have run, or
-    // it lands after the typing below and puts the old number back.
-    await act(async () => {});
     const days = screen.getByLabelText(/Keep conversations for/) as HTMLInputElement;
     fireEvent.change(days, { target: { value: "0" } });
     expect(screen.getByText("Between 1 and 3 650 days.")).toBeTruthy();
@@ -165,6 +162,13 @@ describe("Settings → Memory", () => {
     fireEvent.click(screen.getByRole("button", { name: "Keep them" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(hub.chooseMemory).not.toHaveBeenCalled();
+    // Typed again, it asks again.
+    fireEvent.change(days, { target: { value: "3" } });
+    fireEvent.change(days, { target: { value: "30" } });
+    await act(async () => fireEvent.keyDown(days, { key: "Enter" }));
+    await waitFor(() => expect(hub.memoryRetainPreview).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep them" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     fireEvent.change(days, { target: { value: "31" } });
     await waitFor(() => expect(days.value).toBe("31"));
     await act(async () => fireEvent.keyDown(days, { key: "Enter" }));

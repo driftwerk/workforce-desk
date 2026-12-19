@@ -162,7 +162,7 @@ export function Budgets() {
 /** "Pause new background work at __% of my weekly plan": saved when the
  *  field is left or Enter is pressed; a value that isn't 1 to 100 goes back. */
 function PlanPause({ at, onSave }: { at: number; onSave: (percent: number) => Promise<boolean> }) {
-  const [text, setText] = useEdited(String(at), at);
+  const [text, setText] = useEdited(String(at));
   const commit = () => {
     const n = Number(text.trim());
     if (!Number.isInteger(n) || n < 1 || n > 100) return setText(String(at));

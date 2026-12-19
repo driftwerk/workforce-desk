@@ -299,15 +299,15 @@ function NumberChoice({
   onChange: (n: number) => void;
 }) {
   const id = useId();
-  const [typed, setTyped] = useEdited(String(value), value);
+  const [typed, setTyped] = useEdited(String(value));
   const n = Number(typed);
   const fits = Number.isInteger(n) && n >= min && n <= max;
-  // Enter, then leaving the field, asks once for each value it shows.
-  const asked = useRef<{ at: number; n: number } | null>(null);
+  // Enter, then leaving the field, asks once for what was typed.
+  const asked = useRef<number | null>(null);
   const keep = () => {
     if (!fits) return setTyped(String(value));
-    if (n === value || (asked.current?.at === value && asked.current.n === n)) return;
-    asked.current = { at: value, n };
+    if (n === value || n === asked.current) return;
+    asked.current = n;
     onChange(n);
   };
   return (
@@ -329,7 +329,10 @@ function NumberChoice({
           aria-invalid={!fits}
           disabled={saving}
           onWheel={(e) => e.currentTarget.blur()}
-          onChange={(e) => setTyped(e.target.value)}
+          onChange={(e) => {
+            asked.current = null;
+            setTyped(e.target.value);
+          }}
           onBlur={keep}
           onKeyDown={(e) => e.key === "Enter" && keep()}
         />
