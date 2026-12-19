@@ -10,8 +10,12 @@ import type { ChatMessage, DeskLine, HubAccount } from "./types";
 // is had beside its DM too, on the channel its link opened: kept under the
 // agent's key, the group and the hub's key for the group.
 
-/** The key of the thread on DM message `parent` of agent `agent`. */
-export const threadKey = (agent: string, parent: string): string => `${agent}#${parent}`;
+// A thread of a group's boss conversation is kept under that conversation's
+// key and the thread's anchor, as a DM's is under the agent's.
+
+/** The key of the thread on message `parent` of conversation `main`: an
+ *  agent's DM, or a group's boss conversation. */
+export const threadKey = (main: string, parent: string): string => `${main}#${parent}`;
 
 /** A group's boss conversation: the sidebar group it bosses, and the key its
  *  hub knows the group by. */
@@ -26,19 +30,31 @@ const BOSS_MARK = "boss:";
 /** The key of agent `agent`'s boss conversation over `of`. */
 export const bossKey = (agent: string, of: BossOf): string => `${agent}#${BOSS_MARK}${of.group}:${of.scope}`;
 
+/** The group a boss conversation's key names after its agent's, if it is one. */
+const bossOf = (rest: string): BossOf | undefined => {
+  const of = rest.startsWith(BOSS_MARK) ? rest.slice(BOSS_MARK.length) : "";
+  const colon = of.lastIndexOf(":");
+  return colon > 0 && colon < of.length - 1 ? { group: of.slice(0, colon), scope: of.slice(colon + 1) } : undefined;
+};
+
 /** The agent's key, and the parent of the thread or the group of the boss
- *  conversation when the key is one. */
+ *  conversation when the key is one: both for a thread of a group's boss
+ *  conversation. */
 export const splitKey = (key: string): { agent: string; parent?: string; boss?: BossOf } => {
   const at = key.lastIndexOf("#");
   if (at < 0) return { agent: key };
-  const agent = key.slice(0, at);
+  const head = key.slice(0, at);
   const rest = key.slice(at + 1);
-  const of = rest.startsWith(BOSS_MARK) ? rest.slice(BOSS_MARK.length) : "";
-  const colon = of.lastIndexOf(":");
-  return colon > 0 && colon < of.length - 1
-    ? { agent, boss: { group: of.slice(0, colon), scope: of.slice(colon + 1) } }
-    : { agent, parent: rest };
+  const inner = head.lastIndexOf("#");
+  const over = inner < 0 ? undefined : bossOf(head.slice(inner + 1));
+  if (over) return { agent: head.slice(0, inner), boss: over, parent: rest };
+  const boss = bossOf(rest);
+  return boss ? { agent: head, boss } : { agent: head, parent: rest };
 };
+
+/** The key of the conversation `key` is a thread of: `key` itself when it
+ *  is no thread. */
+export const mainKey = (key: string): string => (splitKey(key).parent === undefined ? key : key.slice(0, key.lastIndexOf("#")));
 
 /** What the channel of a thread of the DM starts with. */
 const THREAD_CHANNEL = "desk:thread:";

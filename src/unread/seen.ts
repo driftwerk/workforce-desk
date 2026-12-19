@@ -4,7 +4,7 @@ import type { ReadPoint } from "../hub/types";
 import { later } from "../rooms/time";
 import { attending, useDeskFocus } from "./focus";
 import { placeKey, type Place } from "./places";
-import { advance, laterPoint, pointOf, useReads } from "./reads";
+import { advance, laterPoint, onAgentHub, pointOf, useReads } from "./reads";
 import { useUnread } from "./summary";
 import { release, useWatching, watchOff, watchOn } from "./watching";
 import { LOCAL, splitKey } from "../hub/machines";
@@ -263,7 +263,7 @@ export function useOnScreen(
   const message = newest?.message ?? null;
   useEffect(() => {
     const here = where.current;
-    if (!key || reading !== key || !here || !at || held || (here.kind !== "dm" && !loaded)) return;
+    if (!key || reading !== key || !here || !at || held || (!onAgentHub(here) && !loaded)) return;
     // Read through now only for something not read yet: not again on every
     // return to it.
     if (upToNow && !laterPoint({ at, message }, pointOf(here))) return;

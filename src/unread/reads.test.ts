@@ -12,7 +12,7 @@ vi.mock("../hubs/surface", () => ({
 const { useChat } = await import("../chat/store");
 const { HubError } = await import("../hub/client");
 const { useDesk } = await import("../hub/store");
-const { advance, advanced, effective, flushPending, loadLocal, markEverythingRead, markUnread, unreadFrom, useReads } = await import("./reads");
+const { advance, advanced, dmPointsFrom, effective, flushPending, loadLocal, markEverythingRead, markUnread, unreadFrom, useReads } = await import("./reads");
 
 const at = (sec: number) => new Date(Date.UTC(2026, 9, 27, 9, 0, sec)).toISOString();
 const ROOM = { kind: "room", room: "r1" } as const;
@@ -82,6 +82,20 @@ describe("writing read points", () => {
     await advance({ kind: "dm", hub: "dw", agent: "allan" }, { at: at(7), message: "d7" });
     expect(conversationReads).toEqual([{ agent: "allan", read: { channel: "desk", at: at(7), message: "d7", mark: "advance" } }]);
     expect(useReads.getState().dms["dw/allan"]).toEqual({ at: at(7), message: "d7" });
+  });
+
+  it("writes a DM thread's point on its agent's hub, on the thread's channel, and keeps it beside the DM's", async () => {
+    const thread = { kind: "dm-thread", hub: "dw", agent: "allan", anchor: "row-7" } as const;
+    await advance(thread, { at: at(7), message: "t7" });
+    await advance(thread, { at: at(6), message: "t6" });
+    expect(conversationReads).toEqual([{ agent: "allan", read: { channel: "desk:thread:row-7", at: at(7), message: "t7", mark: "advance" } }]);
+    expect(useReads.getState().dms).toEqual({ "dw/allan#row-7": { at: at(7), message: "t7" } });
+    // No listing says a thread's point: one that leaves it out drops nothing.
+    expect(dmPointsFrom("dw", {})).toEqual({});
+    expect(Object.keys(state.get("unread.dms.kept") as object)).toEqual(["dw/allan#row-7"]);
+    useChat.setState({ hubFeatures: { dw: new Set(["desk.floor"]) } });
+    await advance(thread, { at: at(8), message: "t8" });
+    expect(conversationReads).toHaveLength(1);
   });
 
   it("writes no DM point to a hub that said it keeps none, and asks one not heard from here", async () => {
