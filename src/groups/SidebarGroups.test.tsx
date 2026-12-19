@@ -101,6 +101,22 @@ describe("groups in the sidebar", () => {
     expect(row("Ada").textContent).toContain("Office");
   });
 
+  it("nests the work of the boss shown under its row in a narrow window, outside the rows you sort", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.startsWith("(max-width"), addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
+    const work = { item: "i1", handle: "w1", ticket: null, pr: null, state: "open" as const, paused: null, running: false, queued: false, sessions: [], replies: 1, lastAt: null };
+    const more = { doneEvidence: null, ticketTitle: null, openedAt: null, archivesAt: null, slack: null };
+    useDesk.setState({ view: "rooms", activeRoom: null, inbox: false });
+    useChat.setState({ activeAgent: "remote/ada", channels: { "remote/ada": [{ ...work, ...more, conversation: "c1", anchor: "a1", title: "Billing export", needs: 1 }] } });
+    groups();
+    const nest = screen.getByRole("navigation", { name: "Ada’s work" });
+    expect(row("Ada").closest("li")!.nextElementSibling).toBe(nest.closest("li"));
+    expect(within(nest).getByRole("button", { name: /Billing export/ })).toBeTruthy();
+    expect(rows("Ungrouped")).toEqual(["Ada", "web-release"]);
+    expect(screen.queryByRole("navigation", { name: "Scout’s work" })).toBeNull();
+    vi.unstubAllGlobals();
+    useChat.setState({ activeAgent: null, channels: {} });
+  });
+
   it("marks the agent you're talking with", () => {
     groups();
     const mic = (name: string) => within(row(name)).queryByRole("img", { name: "Has the microphone" });

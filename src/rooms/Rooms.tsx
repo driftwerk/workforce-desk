@@ -898,8 +898,7 @@ export const DmMessage = memo(function DmMessage({
   const said = useMemo(() => (message.told ? { ...message, delivery: undefined } : message), [message]);
   if (message.pointer) return <PointerRow message={message} />;
   if (message.moved) return <MovedRow message={message} />;
-  if (message.desk?.item && offersMove(message.desk.item) && shown.youOn)
-    return <MoveOffer message={message} item={message.desk.item} boss={shown.author} hubId={shown.youOn} />;
+  if (message.desk?.item && offersMove(message.desk.item)) return <MoveOffer message={message} item={message.desk.item} boss={shown.author} hubId={shown.youOn ?? null} />;
   if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
   return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
 });

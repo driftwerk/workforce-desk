@@ -11,9 +11,11 @@ import { useUnreadDms } from "../unread/Marks";
 import { useReads } from "../unread/reads";
 import { followMoves, keepRead } from "./bossState";
 import { ChannelPane, useStep } from "./ChannelPane";
-import { openChannel } from "./DmThread";
 import { useDesk } from "../hub/store";
-import { groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, workingIn, type ChannelRow, type Jump, type WorkGroups } from "./workList";
+import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, workingIn, type ChannelRow, type Jump, type WorkGroups } from "./workList";
+import { openChannel, PaneChannel, usePicked, type PanePick } from "./picked";
+import { Popover } from "../ui/Popover";
+import { useNarrowWindow } from "../ui/useNarrowWindow";
 
 // A boss's Work list (DW-927): a column beside its conversation holding
 // main and a channel for each piece of work, each its own conversation,
@@ -156,41 +158,88 @@ function NewChannel({ onStart, onClose }: { onStart: (title: string) => Promise<
   );
 }
 
-/** Boss `base`'s Work list (`hub/agent`), with `open` the channel shown:
- *  ⌥↑ and ⌥↓ step through what it shows, and + opens one for new work. */
-function WorkChannels({
+/** Boss `base`'s rows (`hub/agent`), with `open` the one shown and
+ *  `onOpen` showing another: main, what needs you, what's working, and
+ *  what's done folded under `doneOpen`; with `heads`, each group under
+ *  its name, and `archived` once asked for. */
+function WorkRows({
   base,
-  name,
   groups,
   working,
   open,
-  archived,
-  onArchived,
-  onStart,
+  onOpen,
+  doneOpen,
+  onDone,
+  heads,
+  archived = null,
 }: {
   base: string;
-  name: string;
   groups: WorkGroups;
   working: number;
   open: string | null;
-  archived: readonly WorkChannel[] | null;
-  onArchived: () => void;
-  onStart: (title: string) => Promise<void>;
+  onOpen: (anchor: string | null) => void;
+  doneOpen: boolean;
+  onDone: (open: boolean) => void;
+  heads: boolean;
+  archived?: readonly WorkChannel[] | null;
 }) {
-  const [doneOpen, setDoneOpen] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const pick = useMemo(() => (anchor: string) => openChannel(base, anchor), [base]);
-  const step = (by: 1 | -1) => openChannel(base, stepped(stepsOf(groups, doneOpen), open, by));
-  useAppShortcut("previousChannel", () => step(-1), true, { fromFields: "composers" });
-  useAppShortcut("nextChannel", () => step(1), true, { fromFields: "composers" });
   const rows = (list: readonly WorkChannel[]) =>
-    list.map((c) => <ChannelRowOf key={c.anchor} base={base} c={c} working={working} on={open === c.anchor} onPick={pick} />);
+    list.map((c) => <ChannelRowOf key={c.anchor} base={base} c={c} working={working} on={open === c.anchor} onPick={onOpen} />);
   const group = (label: string, list: readonly WorkChannel[], head: ReactNode, shown = true) => (
     <div className="work-group" role="group" aria-label={label}>
       {head}
       {shown && rows(list)}
     </div>
   );
+  return (
+    <>
+      <div className="work-group">
+        <MainRow base={base} on={open === null} onPick={() => onOpen(null)} />
+      </div>
+      {groups.needs.length > 0 && group("Needs you", groups.needs, heads && <GroupHead name="Needs you" count={groups.needs.length} tone="needs" />)}
+      {groups.working.length > 0 && group("Working", groups.working, heads && <GroupHead name="Working" count={groups.working.length} />)}
+      {groups.done.length > 0 &&
+        group("Done", groups.done, <GroupHead name="Done" count={groups.done.length} fold={{ open: doneOpen, onToggle: () => onDone(!doneOpen) }} />, doneOpen)}
+      {archived &&
+        group(
+          "Archived",
+          archived,
+          <>
+            <GroupHead name="Archived" count={archived.length} />
+            {!archived.length && <span className="work-empty faint small">Nothing archived.</span>}
+          </>,
+        )}
+    </>
+  );
+}
+
+/** What boss `base` (`hub/agent`) has to its Work list: its channels
+ *  grouped, how many work at once, and what's done shown or folded. */
+interface Work {
+  base: string;
+  groups: WorkGroups;
+  working: number;
+  open: string | null;
+  onOpen: (anchor: string | null) => void;
+  doneOpen: boolean;
+  onDone: (open: boolean) => void;
+}
+
+/** Boss `base`'s Work list as a column beside its conversation: + opens
+ *  a channel for new work, and Archived shows those put away. */
+function WorkChannels({
+  name,
+  archived,
+  onArchived,
+  onStart,
+  ...work
+}: Work & {
+  name: string;
+  archived: readonly WorkChannel[] | null;
+  onArchived: () => void;
+  onStart: (title: string) => Promise<void>;
+}) {
+  const [starting, setStarting] = useState(false);
   return (
     <aside className="work-channels" aria-label={`${name}’s work`}>
       <header className="work-head">
@@ -203,22 +252,7 @@ function WorkChannels({
       </header>
       {starting && <NewChannel onStart={onStart} onClose={() => setStarting(false)} />}
       <nav className="work-list" aria-label="Work channels">
-        <div className="work-group">
-          <MainRow base={base} on={open === null} onPick={() => openChannel(base, null)} />
-        </div>
-        {groups.needs.length > 0 && group("Needs you", groups.needs, <GroupHead name="Needs you" count={groups.needs.length} tone="needs" />)}
-        {groups.working.length > 0 && group("Working", groups.working, <GroupHead name="Working" count={groups.working.length} />)}
-        {groups.done.length > 0 &&
-          group("Done", groups.done, <GroupHead name="Done" count={groups.done.length} fold={{ open: doneOpen, onToggle: () => setDoneOpen(!doneOpen) }} />, doneOpen)}
-        {archived &&
-          group(
-            "Archived",
-            archived,
-            <>
-              <GroupHead name="Archived" count={archived.length} />
-              {!archived.length && <span className="work-empty faint small">Nothing archived.</span>}
-            </>,
-          )}
+        <WorkRows {...work} heads archived={archived} />
       </nav>
       <footer className="work-foot">
         <button type="button" className="side-row work-row" aria-expanded={!!archived} onClick={onArchived}>
@@ -235,27 +269,113 @@ function WorkChannels({
   );
 }
 
+/** At the top of a grid's pane: where in boss `base`'s work it is, how
+ *  many of its other channels need you, and the list to go elsewhere. */
+function WorkSwitcher({ title, ...work }: Work & { title: string }) {
+  const [from, setFrom] = useState<HTMLElement | null>(null);
+  const shown = [...work.groups.needs, ...work.groups.working, ...work.groups.done].find((c) => c.anchor === work.open);
+  const elsewhere = [...work.groups.needs, ...work.groups.working].filter((c) => c.anchor !== work.open).reduce((n, c) => n + c.needs, 0);
+  const tone = shown ? chipOf(shown, false).tone : "idle";
+  return (
+    <header className="work-switch">
+      <button
+        type="button"
+        className="btn btn-sm work-switch-btn"
+        aria-haspopup="true"
+        aria-expanded={!!from}
+        aria-label={`${title}: ${shown ? shown.title || "Untitled work" : "Main"}${elsewhere ? `, ${needsYou(elsewhere)} elsewhere` : ""}`}
+        onClick={(e) => setFrom(from ? null : e.currentTarget)}
+      >
+        <span className={tone === "idle" ? "dot" : `dot dot-${tone}`} aria-hidden="true" />
+        <b className="work-switch-title">{shown ? shown.title || "Untitled work" : "Main"}</b>
+        {elsewhere > 0 && (
+          <>
+            <span className="faint small">· {elsewhere} need you elsewhere</span>
+            <Badge count={elsewhere} says={needsYou(elsewhere)} tone="needs" />
+          </>
+        )}
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="M2 3.5l3 3 3-3" />
+        </svg>
+      </button>
+      {from && (
+        <Popover label={`${title}`} from={from} onClose={() => setFrom(null)} align="center" className="work-switch-list">
+          <nav aria-label="Work channels">
+            <WorkRows
+              {...work}
+              heads={false}
+              onOpen={(anchor) => {
+                work.onOpen(anchor);
+                setFrom(null);
+                from.focus();
+              }}
+            />
+          </nav>
+        </Popover>
+      )}
+    </header>
+  );
+}
+
+/** Boss `base`'s work in the app sidebar of a narrow window, under its row
+ *  while its conversation shows: main and its channels, nested. */
+export function SideWork({ base, name }: { base: string; name: string }) {
+  const narrow = useNarrowWindow();
+  const inRooms = useDesk((s) => s.view === "rooms" && !s.activeRoom && !s.inbox);
+  const active = useChat((s) => s.activeAgent === base);
+  const { channels, groups } = useGroups(base);
+  const working = useMemo(() => workingIn(channels ?? NO_CHANNELS), [channels]);
+  const [anchor, open] = usePicked(base);
+  const doneOpen = useUi((u) => !!u.workDoneOpen[base]);
+  const setDoneOpen = useUi((u) => u.setWorkDoneOpen);
+  if (!narrow || !inRooms || !active || !hasWork(groups)) return null;
+  return (
+    <li className="side-work">
+      <nav aria-label={`${name}’s work`}>
+        <WorkRows
+          base={base}
+          groups={groups}
+          working={working}
+          open={listedIn(channels ?? NO_CHANNELS, anchor ?? "")?.anchor ?? null}
+          onOpen={open}
+          doneOpen={doneOpen}
+          onDone={(on) => setDoneOpen(base, on)}
+          heads={false}
+        />
+      </nav>
+    </li>
+  );
+}
+
 /** DM `base` (`hub/agent`), shown as `main`, with its boss's Work list
- *  beside it once the boss has work channels, kept read while it shows,
- *  and the channel picked there in main's place. */
-export function WorkSplit({ base, main }: { base: string; main: ReactNode }) {
+ *  once the boss has work channels, kept read while it shows, and the
+ *  channel picked there in main's place. In Rooms the list is a column
+ *  (in the app sidebar, under the boss, in a narrow window) that ⌥↑ and
+ *  ⌥↓ step through; in a grid's pane (`switcher`), a switcher at its top. */
+export function WorkSplit({ base, main, switcher = false }: { base: string; main: ReactNode; switcher?: boolean }) {
   const { channels, groups } = useGroups(base);
   const agent = useChat((s) => s.roster.find((a) => agentKey(a) === base));
   const hub = useChat((s) => (agent ? s.hubs.find((h) => h.id === agent.hubId) : undefined));
   const loadChannels = useChat((s) => s.loadChannels);
-  const anchor = useUi((u) => u.channels[base]);
+  const [anchor, show] = usePicked(base);
+  const narrow = useNarrowWindow();
+  const doneOpen = useUi((u) => !!u.workDoneOpen[base]);
+  const setDoneOpen = useUi((u) => u.setWorkDoneOpen);
   const [archived, setArchived] = useState<WorkChannel[] | null>(null);
   const kept = !!channels;
   useEffect(() => (kept ? keepRead(`channels:${base}`, () => void loadChannels(base), followMoves(base)) : undefined), [kept, base, loadChannels]);
   const working = useMemo(() => workingIn(channels ?? NO_CHANNELS), [channels]);
   const open = anchor ? listedIn([...(channels ?? NO_CHANNELS), ...(archived ?? NO_CHANNELS)], anchor) : undefined;
   const shown = agent && hub && (open || hasWork(groups));
+  const step = (by: 1 | -1) => show(stepped(stepsOf(groups, doneOpen), open?.anchor ?? null, by));
+  useAppShortcut("previousChannel", () => step(-1), !!shown && !switcher, { fromFields: "composers" });
+  useAppShortcut("nextChannel", () => step(1), !!shown && !switcher, { fromFields: "composers" });
   const start = async (title: string) => {
     if (!agent || !hub) return;
     const conversation = await startChannel(hub, agent.id, title);
     await loadChannels(base);
     const made = useChat.getState().channels[base]?.find((c) => c.conversation === conversation);
-    if (made) openChannel(base, made.anchor);
+    if (made) show(made.anchor);
   };
   const toggleArchived = () => {
     if (archived || !agent || !hub) return setArchived(null);
@@ -264,21 +384,32 @@ export function WorkSplit({ base, main }: { base: string; main: ReactNode }) {
       () => setArchived([]),
     );
   };
+  const work: Work = { base, groups, working, open: open?.anchor ?? null, onOpen: show, doneOpen, onDone: (on) => setDoneOpen(base, on) };
+  const pane = shown && open ? <ChannelPane key={open.anchor} base={base} agent={agent} hub={hub} c={open} /> : main;
+  if (switcher)
+    return (
+      <div className="work-split work-split-pane">
+        {shown && <WorkSwitcher {...work} title={`${agent.name}’s work`} />}
+        {pane}
+      </div>
+    );
   return (
     <div className="work-split">
-      {shown && (
-        <WorkChannels
-          base={base}
-          name={agent.name}
-          groups={groups}
-          working={working}
-          open={open?.anchor ?? null}
-          archived={archived}
-          onArchived={toggleArchived}
-          onStart={start}
-        />
-      )}
-      {shown && open ? <ChannelPane key={open.anchor} base={base} agent={agent} hub={hub} c={open} /> : main}
+      {shown && !narrow && <WorkChannels {...work} name={agent.name} archived={archived} onArchived={toggleArchived} onStart={start} />}
+      {pane}
     </div>
+  );
+}
+
+/** DM `base` (`hub/agent`), shown as `children`, in a grid's pane: its
+ *  boss's work behind a switcher at its top, the channel picked kept by
+ *  the pane alone. */
+export function PaneWork({ base, children }: { base: string; children: ReactNode }) {
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const pick = useMemo<PanePick>(() => ({ base, anchor, open: setAnchor }), [base, anchor]);
+  return (
+    <PaneChannel.Provider value={pick}>
+      <WorkSplit base={base} main={children} switcher />
+    </PaneChannel.Provider>
   );
 }

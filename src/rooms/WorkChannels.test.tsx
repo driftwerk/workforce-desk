@@ -12,7 +12,7 @@ import { servePictures } from "../pictures/testing";
 import { useUi } from "../shell/ui";
 import { DirectMessage } from "./Rooms";
 import { openDmThread } from "./DmThread";
-import { WorkSplit } from "./WorkChannels";
+import { PaneWork, SideWork, WorkSplit } from "./WorkChannels";
 
 // A boss's Work list: main and its channels in a column beside the DM,
 // each row saying where its work stands, the one picked shown in main's
@@ -115,13 +115,16 @@ const column = () => screen.getByRole("complementary", { name: "Allan’s work" 
 const row = (name: RegExp | string) => within(column()).getByRole("button", { name });
 const current = () => within(column()).getAllByRole("button").find((b) => b.getAttribute("aria-current") === "true");
 const opened = () => useUi.getState().channels[BASE] ?? null;
+/** The window `narrow` (under 980px) or not, as matchMedia says. */
+const windowNarrow = (narrow: boolean) =>
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: narrow && q.startsWith("(max-width"), addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
 const step = (key: "ArrowUp" | "ArrowDown", target: Element | Window = window) =>
   act(() => void fireEvent.keyDown(target, { key, code: key, altKey: true }));
 
 beforeEach(() => {
   servePictures();
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
-  useUi.setState({ channels: {}, dmThreads: {} });
+  useUi.setState({ channels: {}, workDoneOpen: {}, dmThreads: {} });
   useChat.setState({
     hubs: [hub],
     roster: [agent],
@@ -300,5 +303,100 @@ describe("⌘K over a boss's Work list", () => {
     useDesk.setState({ activeRoom: "r1" });
     render(<SearchMemory onClose={() => undefined} />);
     expect(screen.queryByRole("listbox", { name: "Work channels" })).toBeNull();
+  });
+});
+
+describe("a boss's Work list in a narrow window", () => {
+  beforeEach(() => windowNarrow(true));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("folds the column away, still showing the channel picked in main's place and stepping with ⌥↑ and ⌥↓", async () => {
+    await shown();
+    expect(screen.queryByRole("complementary", { name: "Allan’s work" })).toBeNull();
+    step("ArrowDown");
+    expect(opened()).toBe("row-3");
+    expect(screen.getByRole("heading", { name: "Friday's release" })).toBeTruthy();
+    step("ArrowUp");
+    expect(opened()).toBeNull();
+  });
+
+  it("nests the open boss's work in the sidebar, under its row, opening a channel in main's place", async () => {
+    await shown();
+    render(
+      <ul>
+        <SideWork base={BASE} name="Allan" />
+      </ul>,
+    );
+    const nest = screen.getByRole("navigation", { name: "Allan’s work" });
+    const names = () => within(nest).getAllByRole("button").map((b) => b.querySelector(".work-row-title, .work-label")?.textContent?.trim() ?? b.textContent);
+    expect(names()).toEqual(["Main", "Friday's release", "Billing export", "Flaky checkout test", "Done1"]);
+    expect(within(nest).queryByText("Needs you")).toBeNull();
+    fireEvent.click(within(nest).getByRole("button", { name: /Billing export/ }));
+    expect(opened()).toBe("row-1");
+    expect(within(nest).getByRole("button", { name: /Billing export/ }).getAttribute("aria-current")).toBe("true");
+    expect(screen.getByRole("heading", { name: "Billing export" })).toBeTruthy();
+    fireEvent.click(within(nest).getByRole("button", { name: /^Done/ }));
+    expect(within(nest).getByRole("button", { name: /Login copy/ })).toBeTruthy();
+  });
+
+  it("nests nothing for a boss not shown, nor in a wide window", async () => {
+    await shown();
+    act(() => useChat.setState({ activeAgent: "dw/other" }));
+    const { unmount } = render(
+      <ul>
+        <SideWork base={BASE} name="Allan" />
+      </ul>,
+    );
+    expect(screen.queryByRole("navigation", { name: "Allan’s work" })).toBeNull();
+    unmount();
+    act(() => useChat.setState({ activeAgent: BASE }));
+    windowNarrow(false);
+    render(
+      <ul>
+        <SideWork base={BASE} name="Allan" />
+      </ul>,
+    );
+    expect(screen.queryByRole("navigation", { name: "Allan’s work" })).toBeNull();
+  });
+});
+
+describe("a boss's Work list in a grid's pane", () => {
+  const pane = async () => {
+    await shown();
+    cleanup();
+    render(
+      <PaneWork base={BASE}>
+        <p>Allan’s DM</p>
+      </PaneWork>,
+    );
+    await settle();
+  };
+  const switcher = () => screen.getByRole("button", { name: /^Allan’s work:/ });
+
+  it("says where it is and how many need you elsewhere, at the top", async () => {
+    await pane();
+    expect(switcher().getAttribute("aria-label")).toBe("Allan’s work: Main, 2 need you elsewhere");
+    expect(switcher().textContent).toContain("· 2 need you elsewhere");
+    expect(screen.getByText("Allan’s DM")).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Allan’s work" })).toBeNull();
+  });
+
+  it("opens a channel picked from its list in the pane alone, and goes back to main there", async () => {
+    await pane();
+    fireEvent.click(switcher());
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Work channels" })).getByRole("button", { name: /Friday's release/ }));
+    expect(screen.getByRole("heading", { name: "Friday's release" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Work channels" })).toBeNull();
+    expect(switcher().getAttribute("aria-label")).toBe("Allan’s work: Friday's release");
+    expect(opened()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Allan · Main/ }));
+    expect(screen.getByText("Allan’s DM")).toBeTruthy();
+  });
+
+  it("leaves ⌥↑ and ⌥↓ to Rooms' own list", async () => {
+    await pane();
+    step("ArrowDown");
+    expect(opened()).toBeNull();
+    expect(screen.getByText("Allan’s DM")).toBeTruthy();
   });
 });

@@ -6,7 +6,7 @@ import { clock } from "../floor/time";
 import type { MentionedItem } from "../hub/types";
 import { Answers } from "./Answers";
 import { CardsOn } from "./cards";
-import { openChannel } from "./DmThread";
+import { usePicked } from "./picked";
 import { pointerOf } from "./workList";
 
 // What a boss's main DM shows of its work channels (DW-927 §6, §9.4): a
@@ -21,13 +21,19 @@ const useChannelOf = (conversation: string): { base: string; c: WorkChannel } | 
   return base && c ? { base, c } : undefined;
 };
 
-/** Open, where the channel is listed. */
-function OpenIt({ found, label = "Open" }: { found: { base: string; c: WorkChannel } | undefined; label?: string }) {
-  return found ? (
-    <button type="button" className="link small ptr-open" onClick={() => openChannel(found.base, found.c.anchor)}>
+/** Open: boss `base`'s channel on `anchor`, where this is drawn. */
+function OpenOf({ base, anchor, label }: { base: string; anchor: string; label: string }) {
+  const [, open] = usePicked(base);
+  return (
+    <button type="button" className="link small ptr-open" onClick={() => open(anchor)}>
       {label}
     </button>
-  ) : null;
+  );
+}
+
+/** Open, where the channel is listed. */
+function OpenIt({ found, label = "Open" }: { found: { base: string; c: WorkChannel } | undefined; label?: string }) {
+  return found ? <OpenOf base={found.base} anchor={found.c.anchor} label={label} /> : null;
 }
 
 /** Main's line pointing to what a channel said or asks. */
@@ -69,7 +75,7 @@ export const MovedRow = memo(function MovedRow({ message }: { message: ChatMessa
 /** Boss `boss`'s offer to move your words to a channel: one line, its two
  *  answers, settled on `hubId`, the boss's hub, which keeps it; nothing
  *  waiting on it. */
-export const MoveOffer = memo(function MoveOffer({ message, item, boss, hubId }: { message: ChatMessage; item: MentionedItem; boss: string; hubId: string }) {
+export const MoveOffer = memo(function MoveOffer({ message, item, boss, hubId }: { message: ChatMessage; item: MentionedItem; boss: string; hubId: string | null }) {
   return (
     <div className="move-offer" data-message-id={message.id}>
       <span className="move-kicker">{boss} asks</span>
