@@ -93,7 +93,13 @@ impl KnowsHome {
     {
         let _one = self.minting.lock().await;
         let linked = io
-            .link_knows(remote, LOCAL, agent, engine_key, (KNOWS_ENGINE_ID, ENGINE_NAME))
+            .link_knows(
+                remote,
+                LOCAL,
+                agent,
+                engine_key,
+                (KNOWS_ENGINE_ID, ENGINE_NAME),
+            )
             .await?;
         if let KnowsLinked::Kept { agent: named } = &linked {
             let key = format!("{remote}/{named}");
@@ -338,7 +344,10 @@ mod tests {
         for _ in 0..10 {
             home.couldnt("dw/allan", "429: slow down", now);
         }
-        assert_eq!(home.failed.lock().unwrap()["dw/allan"].1, chrono::Duration::hours(12));
+        assert_eq!(
+            home.failed.lock().unwrap()["dw/allan"].1,
+            chrono::Duration::hours(12)
+        );
         // Refused since: still waits.
         let stuck = Stuck { relink: true, since: now };
         assert!(!home.due("dw/allan", Some(&stuck), now + mins(30)));
