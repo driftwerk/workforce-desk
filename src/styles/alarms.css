@@ -495,11 +495,16 @@ body:has(.alarm-window) {
   color: var(--blocked);
 }
 .notice-kept {
+  display: flex;
+  gap: 10px;
   margin: 0;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--sunken);
   color: var(--muted);
+}
+.notice-kept::before {
+  content: "ℹ︎";
 }
 .notice-history {
   margin-left: auto;
