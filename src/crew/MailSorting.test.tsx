@@ -44,6 +44,8 @@ const show = async (rules: SortRule[] = [NEWS, BOSS], others?: (method: string, 
   serve(rules, others);
   render(<Section />);
   await screen.findByRole("heading", { name: "Mail sorting" });
+  // The heading shows while the rules are still being read.
+  await waitFor(() => expect(screen.queryByText("Reading your mail sorting rules…")).toBeNull());
 };
 
 const row = (says: string) => screen.getByText(says).closest(".ability-row") as HTMLElement;

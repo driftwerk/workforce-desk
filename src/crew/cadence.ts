@@ -39,7 +39,7 @@ export interface Cadence {
   workingNotes: WorkingNotes;
   /** A channel of its own for each piece of work. */
   channels: "on" | "off";
-  /** Null where the settings don't say, so no preset is told by it. */
+  /** Null where the settings don't say, so no preset sets it. */
   pointers: Pointers | null;
   moves: Moves;
   /** How many channels take a turn at once. */
@@ -203,17 +203,13 @@ export const withPreset = (c: Cadence, p: PresetName): Cadence => {
   return { ...c, ...rows, roundup, workingNotes, pointers: c.pointers === null ? null : pointers };
 };
 
-/** The preset `c`'s rows, roundup, working notes and pointers (where it
- *  says them) are; null: Custom. */
+/** The preset `c`'s rows, roundup and working notes are, as its hub names
+ *  it: what main shows of its channels is set by one, never told by it.
+ *  Null: Custom. */
 export const presetOf = (c: Cadence): PresetName | null =>
   PRESETS.find(({ key }) => {
-    const { rows, roundup, workingNotes, pointers } = ROW_SETS[key];
-    return (
-      ROWS.every((r) => c[r.key] === rows[r.key]) &&
-      c.roundup === roundup &&
-      c.workingNotes === workingNotes &&
-      (c.pointers === null || c.pointers === pointers)
-    );
+    const { rows, roundup, workingNotes } = ROW_SETS[key];
+    return ROWS.every((r) => c[r.key] === rows[r.key]) && c.roundup === roundup && c.workingNotes === workingNotes;
   })?.key ?? null;
 
 /** A change to a boss's update settings: a preset, or some of them. */

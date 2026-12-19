@@ -154,13 +154,13 @@ describe("a conversation boss's settings", () => {
     });
   });
 
-  it("tell a preset by the pointers where they're said, as the hub's presets set them", () => {
+  it("set the pointers where they're said, as the hub's presets do, and are named without them, as the hub names them", () => {
     const said = { ...BALANCED, pointers: "line" as const };
     expect(withPreset(said, "very_quiet").pointers).toBe("needs");
     expect(withPreset(withPreset(said, "very_quiet"), "balanced").pointers).toBe("line");
     expect(presetOf(withPreset(said, "very_quiet"))).toBe("very_quiet");
-    expect(presetOf({ ...withPreset(said, "very_quiet"), pointers: "line" })).toBeNull();
-    expect(presetOf({ ...said, pointers: "off" })).toBeNull();
+    expect(presetOf({ ...withPreset(said, "very_quiet"), pointers: "line" })).toBe("very_quiet");
+    expect(presetOf({ ...said, pointers: "off" })).toBe("balanced");
     expect(withPreset(BALANCED, "very_quiet").pointers).toBeNull();
     expect(presetOf(withPreset(BALANCED, "very_quiet"))).toBe("very_quiet");
     expect(wireOf({ set: withPreset(BALANCED, "very_quiet") })).not.toHaveProperty("pointers");

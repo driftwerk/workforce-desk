@@ -5,7 +5,14 @@ import { useSyncExternalStore } from "react";
 export const NARROW_WINDOW_PX = 980;
 
 const QUERY = `(max-width: ${NARROW_WINDOW_PX - 0.02}px)`;
-const media = (): MediaQueryList | null => (typeof matchMedia === "function" ? matchMedia(QUERY) : null);
+let asked: { of: typeof matchMedia; list: MediaQueryList } | null = null;
+
+/** The one list for QUERY, asked of the window's matchMedia once. */
+const media = (): MediaQueryList | null => {
+  if (typeof matchMedia !== "function") return null;
+  if (asked?.of !== matchMedia) asked = { of: matchMedia, list: matchMedia(QUERY) };
+  return asked.list;
+};
 
 const follow = (changed: () => void): (() => void) => {
   const m = media();
