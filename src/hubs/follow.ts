@@ -16,7 +16,7 @@ import { announceElsewhere, bossTold, readAloud, readUpdate } from "../voice/use
 import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
-import { HubLink, type Delivered } from "./link";
+import { HubLink, type Changed, type ChangedIn, type Delivered } from "./link";
 import { activeConversations } from "./surface";
 
 // Desk's links to its hubs: one per paired hub, from the main window only.
@@ -155,6 +155,36 @@ function threadAnswered(base: string, parent: string) {
   if (chat.histories[key]) void chat.refreshHistory(key);
 }
 
+/** The DM of the agent `at` is about on `hub`, by its key, where the
+ *  roster has it. */
+const dmOf = (hub: HubAccount, at: ChangedIn): string | undefined => {
+  const agent = useChat.getState().roster.find((a) => a.hubId === hub.id && a.id === at.agentId);
+  return agent && agentKey(agent);
+};
+
+/** Every boss's work channels on `hub` that Desk keeps, read again: what
+ *  the link didn't hear while it was down. */
+const channelsAgain = (hub: HubAccount) => {
+  const chat = useChat.getState();
+  for (const key of Object.keys(chat.channels)) if (key.startsWith(`${hub.id}/`)) void chat.loadChannels(key);
+};
+
+/** `hub` says `what` changed, in the conversation `at` when it names one:
+ *  a thread read elsewhere reads its boss's channels again, and a channel
+ *  turning on its own reads them and that thread too. */
+export function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
+  const base = at && dmOf(hub, at);
+  const parent = at ? threadParent(at.channel) : undefined;
+  if (what === "reads") {
+    void refreshDms(hub);
+    if (base && parent) void useChat.getState().loadChannels(base);
+  } else if (what === "channels") {
+    if (base && parent) threadAnswered(base, parent);
+    else if (base) void useChat.getState().loadChannels(base);
+  } else if (what === "notices") noticesMoved(hub);
+  else readFloor([hub.id]);
+}
+
 const links = new Map<string, HubLink>();
 /** Hubs without a link for Desk, by the token they had, until they're
  *  paired again. */
@@ -185,9 +215,10 @@ export function followHubs(hubs: readonly HubAccount[]) {
         void hubBack(hub);
         void catchUp(hub, link);
         if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
+        channelsAgain(hub);
       },
       delivered: (d) => void handled(hub, d),
-      changed: (what) => (what === "reads" ? void refreshDms(hub) : what === "notices" ? noticesMoved(hub) : readFloor([hub.id])),
+      changed: (what, at) => changedOn(hub, what, at),
       closed: () => {
         stopRetrying(hub.id);
         floorUnheard(hub.id);

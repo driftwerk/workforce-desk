@@ -2179,6 +2179,10 @@ button.thread-bar:hover {
   white-space: nowrap;
   font-size: 13.5px;
 }
+.work-row-badges {
+  display: inline-flex;
+  gap: 4px;
+}
 .work-row.unread .work-row-title {
   font-weight: 700;
 }
@@ -2401,6 +2405,12 @@ button.thread-bar:hover {
 .ptr-needs .ptr-hash,
 .ptr-label {
   color: var(--blocked);
+}
+.ptr-answers {
+  grid-column: 3 / -1;
+}
+.ptr-answers .dm-inline {
+  margin: 4px 0 0;
 }
 .ptr-needs .ptr-what {
   white-space: normal;

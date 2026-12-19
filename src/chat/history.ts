@@ -72,7 +72,13 @@ export const fromHub = (m: HubMessage): ChatMessage => {
     ...((m.mark?.weight === "important" || m.mark?.weight === "routine") && m.from !== "user" ? { weight: m.mark.weight } : {}),
     ...(m.mark?.reacts_to && m.from !== "user" ? { reactsTo: m.mark.reacts_to } : {}),
     ...(m.mark?.pointer && typeof m.mark.pointer.conversation === "string" && m.from !== "user"
-      ? { pointer: { conversation: m.mark.pointer.conversation, updates: Math.max(1, Number(m.mark.pointer.updates) || 1) } }
+      ? {
+          pointer: {
+            conversation: m.mark.pointer.conversation,
+            updates: Math.max(1, Number(m.mark.pointer.updates) || 1),
+            ...(typeof m.mark.pointer.itemId === "string" ? { itemId: m.mark.pointer.itemId } : {}),
+          },
+        }
       : {}),
     ...(typeof m.mark?.moved === "string" ? { moved: m.mark.moved } : {}),
     ...(m.desk && m.from !== "user" ? { desk: m.desk } : {}),

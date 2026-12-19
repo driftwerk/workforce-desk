@@ -232,7 +232,12 @@ describe("a hub link", () => {
     await Promise.resolve();
     s.receive({ type: "usage_changed" });
     s.receive({ type: "floor_changed" });
-    expect(changed.mock.calls).toEqual([["usage"], ["floor"]]);
+    s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
+    expect(changed.mock.calls).toEqual([
+      ["usage", null],
+      ["floor", null],
+      ["channels", { agentId: "allan", channel: "desk:thread:row-1" }],
+    ]);
     s.drop();
     expect(closed).toHaveBeenCalledTimes(1);
   });
@@ -257,6 +262,46 @@ describe("read points across Desks", () => {
     s.receive({ type: "read_changed", agent_id: "allan", channel: "desk" });
     await vi.waitFor(() => expect(sinces).toHaveLength(2));
     expect(floor.asked).toEqual([]);
+  });
+});
+
+describe("a boss's work channels across Desks", () => {
+  const kept = () => {
+    const loadChannels = vi.fn(async () => undefined);
+    const loadThreads = vi.fn(async () => undefined);
+    const refreshHistory = vi.fn(async () => undefined);
+    useChat.setState({ loadChannels, loadThreads, refreshHistory, channels: { "dw/allan": [], "other/bea": [] }, histories: {} });
+    return { loadChannels, loadThreads, refreshHistory };
+  };
+
+  it("reads a boss's channels and the thread again when one begins a turn of its own", async () => {
+    const s = await link();
+    const { loadChannels, loadThreads } = kept();
+    s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
+    expect(loadThreads).toHaveBeenCalledWith("dw/allan");
+    s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk" });
+    expect(loadChannels).toHaveBeenCalledWith("dw/allan");
+    s.receive({ type: "channels_changed", agent_id: "nobody", channel: "desk:thread:row-1" });
+    expect(loadThreads).toHaveBeenCalledTimes(1);
+    expect(loadChannels).toHaveBeenCalledTimes(1);
+    expect(floor.asked).toEqual([]);
+  });
+
+  it("reads a boss's channels again when another Desk read one of its threads, and the DM's counts", async () => {
+    const s = await link();
+    const { loadChannels } = kept();
+    s.receive({ type: "read_changed", agent_id: "allan", channel: "desk:thread:row-1" });
+    expect(loadChannels).toHaveBeenCalledWith("dw/allan");
+    await vi.waitFor(() => expect(sinces).toHaveLength(1));
+    s.receive({ type: "read_changed", agent_id: "allan", channel: "desk" });
+    expect(loadChannels).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads every boss's channels on the hub again on each hello, for what it missed", async () => {
+    const s = await link();
+    const { loadChannels } = kept();
+    s.receive({ type: "hello", features: ["desk.channels"] });
+    expect(loadChannels.mock.calls).toEqual([["dw/allan"]]);
   });
 });
 

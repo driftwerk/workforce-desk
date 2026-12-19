@@ -1,7 +1,9 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import type { WorkChannel } from "../chat/channels";
+import { readConversation } from "../chat/history";
 import { useChat } from "../chat/store";
-import type { ChatMessage } from "../chat/types";
+import { threadChannel, threadKey } from "../chat/thread";
+import { agentKey, type ChatMessage, type HubAccount } from "../chat/types";
 import { clock } from "../floor/time";
 import type { MentionedItem } from "../hub/types";
 import { Answers } from "./Answers";
@@ -36,9 +38,53 @@ function OpenIt({ found, label = "Open" }: { found: { base: string; c: WorkChann
   return found ? <OpenOf base={found.base} anchor={found.c.anchor} label={label} /> : null;
 }
 
-/** Main's line pointing to what a channel said or asks. */
+/** The card `itemId` among `messages`, where one carries it. */
+const cardAmong = (messages: readonly { desk?: { item?: MentionedItem } }[] | undefined, itemId: string): MentionedItem | null =>
+  messages?.map((m) => m.desk?.item).find((i): i is MentionedItem => i?.itemId === itemId) ?? null;
+
+/** The cards channels asked on, by item id, as read from their threads:
+ *  one not there stays not there, its pointer written after it. */
+const asked = new Map<string, Promise<MentionedItem | null>>();
+
+/** The card `itemId` that boss `agentId` on `hub` asked on in the thread
+ *  on `anchor`, among its newest messages; null where it isn't there. */
+export const cardIn = (hub: HubAccount, agentId: string, anchor: string, itemId: string): Promise<MentionedItem | null> => {
+  const known = asked.get(itemId);
+  if (known) return known;
+  const reading = readConversation(hub, agentId, { channel: threadChannel(anchor) }).then((page) => cardAmong(page?.messages, itemId));
+  asked.set(itemId, reading);
+  reading.catch(() => asked.delete(itemId));
+  return reading;
+};
+
+/** The card a needs-you pointer to `found`'s channel carries, `itemId`:
+ *  from the channel's thread as Desk has it, else as its boss's hub does. */
+function useCardOf(found: { base: string; c: WorkChannel } | undefined, itemId: string | undefined): { item: MentionedItem; hubId: string } | null {
+  const agent = useChat((s) => (found ? s.roster.find((a) => agentKey(a) === found.base) : undefined));
+  const hub = useChat((s) => (agent ? s.hubs.find((h) => h.id === agent.hubId) : undefined));
+  const anchor = found?.c.anchor;
+  const held = useChat((s) => (found && anchor && itemId ? cardAmong(s.histories[threadKey(found.base, anchor)]?.messages, itemId) : null));
+  const [read, setRead] = useState<MentionedItem | null>(null);
+  useEffect(() => {
+    if (held || !hub || !agent || !anchor || !itemId) return;
+    let current = true;
+    cardIn(hub, agent.id, anchor, itemId).then(
+      (card) => current && setRead(card),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [held, hub, agent, anchor, itemId]);
+  const item = held ?? (read?.itemId === itemId ? read : null);
+  return item && hub ? { item, hubId: hub.id } : null;
+}
+
+/** Main's line pointing to what a channel said or asks: one that asks on
+ *  a card carries its buttons, answered on the boss's hub. */
 export const PointerRow = memo(function PointerRow({ message }: { message: ChatMessage }) {
   const found = useChannelOf(message.pointer!.conversation);
+  const card = useCardOf(found, message.pointer!.itemId);
   const { name, what, needs } = pointerOf(message.content, found?.c.title);
   return (
     <div className={`ptr${needs ? " ptr-needs" : ""}`} data-message-id={message.id}>
@@ -54,6 +100,19 @@ export const PointerRow = memo(function PointerRow({ message }: { message: ChatM
         {clock(message.at)}
       </time>
       <OpenIt found={found} label={needs ? "Open channel" : "Open"} />
+      {card && (
+        <div className="ptr-answers">
+          <CardsOn.Provider value={card.hubId}>
+            <Answers
+              id={card.item.itemId}
+              label={card.item.question?.trim() || what}
+              options={card.item.options ?? []}
+              recommendation={card.item.recommendation}
+              parked={card.item.parked}
+            />
+          </CardsOn.Provider>
+        </div>
+      )}
     </div>
   );
 });

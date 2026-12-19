@@ -40,6 +40,8 @@ const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {})
   openedAt: null,
   archivesAt: null,
   slack: null,
+  read: null,
+  unread: null,
   ...over,
 });
 

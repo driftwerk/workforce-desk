@@ -279,6 +279,9 @@ export const FEATURES = {
   workChannels: "boss.work_channels",
   /** A stopped work channel can be let run again on its own. */
   channelResume: "boss.channel_resume",
+  /** The hub link says when a boss's work channel or thread begins a turn
+   *  you didn't start there (`channels_changed`). */
+  channelsPushed: "desk.channels",
   /** A message in the DM may start the thread on itself (`starts_thread`):
    *  the hub keeps it in the DM, as the thread's parent, and the agent
    *  answers it in the thread from the first reply (./threadReplies.ts). */
@@ -436,10 +439,12 @@ export interface DeskMark {
 }
 
 /** Where a row of a boss's main DM points: the work channel's
- *  conversation, and how many of its updates the row stands for. */
+ *  conversation, how many of its updates the row stands for, and the
+ *  needs-you card its latest asked on, whose buttons it carries. */
 export interface ChannelPointer {
   conversation: string;
   updates: number;
+  itemId?: string;
 }
 
 /** Where a notification's Open goes: an `https` or `http` address, a Desk

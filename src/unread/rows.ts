@@ -1,6 +1,6 @@
 import type { Agent, HubAccount } from "../chat/types";
 import type { Brief, Engine, ReadPoint, Room, RoomMessage, Session, SessionUnread } from "../hub/types";
-import type { ConversationUnread } from "../hubs/surface";
+import { pointFrom, type ConversationUnread } from "../hubs/surface";
 import type { Target } from "../shell/navigate";
 import { authorOf } from "../rooms/names";
 import { instant, justBefore } from "../rooms/time";
@@ -59,7 +59,7 @@ const before = (at: string | null): ReadPoint | null => (at ? { at: justBefore(a
 
 /** What Mark read writes for a DM: through its newest message. */
 export const dmReadPoint = (u: ConversationUnread): ReadPoint =>
-  u.last ? { at: u.last.at, message: u.last.message_id } : { at: new Date(0).toISOString(), message: null };
+  u.last ? pointFrom(u.last) : { at: new Date(0).toISOString(), message: null };
 
 /** What Mark read writes for a session: through what made it unread. */
 export const sessionReadPoint = (u: SessionUnread): ReadPoint => ({ at: u.since, message: null });
