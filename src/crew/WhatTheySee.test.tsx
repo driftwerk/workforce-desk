@@ -128,6 +128,22 @@ describe("What they see", () => {
     expect(await screen.findByRole("radio", { name: /Everything/ })).toBeTruthy();
   });
 
+  it("says why nothing can go to an agent, apart from nothing being shared today", async () => {
+    kept = viewOf(ruleOf("dw/allan", { places: ["all"] }));
+    await show(allan, driftwerk);
+    expect(screen.getByText(/Nothing shared today/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    kept = {
+      ...viewOf(ruleOf("dw/allan", { places: ["all"] })),
+      stuck: { why: "This hub doesn't know that token, or it has ended.", relink: true, since: new Date().toISOString() },
+    };
+    await show(allan, driftwerk);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Desk can’t share with Allan: This hub doesn't know that token, or it has ended (just now). Desk links them again by itself.",
+    );
+  });
+
   it("is set to everything, with the rest of the rule as it was", async () => {
     kept = viewOf(ruleOf("local/ledger", { transcripts: true, digest: "live" }));
     await show();

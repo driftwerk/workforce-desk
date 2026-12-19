@@ -44,8 +44,13 @@ export type KnowsHeld = { items: number; transcripts: number; sessions: number; 
 /** One kind shared in the last day. */
 export type KnowsShared = { kind: string; items: number; bytes: number };
 
-/** One agent's rule, what it holds outside it, and what it was told today. */
-export type KnowsView = { rule: KnowsRule; heldOutside: KnowsHeld; sharedToday: KnowsShared[] };
+/** Why an agent's share can't go now, in its hub's words, since when.
+ *  `relink`: Desk links it again by itself. */
+export type KnowsStuck = { why: string; relink: boolean; since: string };
+
+/** One agent's rule, what it holds outside it, what it was told today, and
+ *  why nothing can go now, if it can't (an older hub says nothing). */
+export type KnowsView = { rule: KnowsRule; heldOutside: KnowsHeld; sharedToday: KnowsShared[]; stuck?: KnowsStuck | null };
 
 /** A change of rule: what the agent holds that the new rule no longer
  *  covers. Nothing more of it is shared meanwhile. */

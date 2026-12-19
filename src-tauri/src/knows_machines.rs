@@ -521,7 +521,7 @@ fn places_for(share: &Share, id: &str) -> Vec<String> {
 }
 
 /// The rule keys (`<hub>/<agent>`) in a `GET /api/desk/knows` answer.
-fn keys_of(body: &[u8]) -> Vec<String> {
+pub(crate) fn keys_of(body: &[u8]) -> Vec<String> {
     serde_json::from_slice::<serde_json::Value>(body)
         .ok()
         .and_then(|v| {
@@ -535,14 +535,14 @@ fn keys_of(body: &[u8]) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn split_key(key: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_key(key: &str) -> Option<(&str, &str)> {
     key.split_once('/')
         .filter(|(h, a)| !h.is_empty() && !a.is_empty())
 }
 
 /// `path` on `hub` read as `T`: `None` when the hub has no such route (an
 /// older one) or no such thing.
-async fn get_json<T: serde::de::DeserializeOwned>(
+pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
     io: &HubIo,
     hub: &str,
     path: &str,

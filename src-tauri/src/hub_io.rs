@@ -850,7 +850,7 @@ pub(crate) fn engine_key_of(status: u16, body: &str) -> Result<String, String> {
 }
 
 /// What this computer's engine is called on an agent's hub.
-const ENGINE_NAME: &str = if cfg!(target_os = "macos") {
+pub(crate) const ENGINE_NAME: &str = if cfg!(target_os = "macos") {
     "Desk on this Mac"
 } else {
     "Desk on this computer"

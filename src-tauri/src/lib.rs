@@ -19,6 +19,7 @@ mod hub_io;
 mod hubs;
 mod issues_relay;
 mod key_copies;
+mod knows_home;
 mod knows_machines;
 mod links;
 mod local_bosses;
@@ -1482,6 +1483,9 @@ pub fn run() {
             // (Sees K7): told when a rule changes, and every few minutes.
             let knows = Arc::new(knows_machines::KnowsMachines::default());
             app.manage(Arc::clone(&knows));
+            // This computer's own links with them, made again before they
+            // end (DW-937).
+            let home = knows_home::KnowsHome::default();
             let ending = Arc::new(knows_machines::Ending::at(&paths));
             app.manage(Arc::clone(&ending));
             app.manage(Arc::clone(&machines));
@@ -1505,6 +1509,15 @@ pub fn run() {
                             ending
                                 .retry(&io, knows_machines::paired_hubs(&paths).as_deref())
                                 .await;
+                            if let Some(broker) = handle.try_state::<broker::Broker>() {
+                                let broker = broker.inner();
+                                home.renew(&io, move || async move {
+                                    let answer =
+                                        broker.fetch_native("GET", "/api/desk/engine-key").await?;
+                                    hub_io::engine_key_of(answer.status, &answer.body)
+                                })
+                                .await;
+                            }
                             knows.sync_all(&io, &list).await;
                         }
                     }
