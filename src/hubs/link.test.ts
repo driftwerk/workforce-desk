@@ -277,14 +277,17 @@ describe("a boss's work channels across Desks", () => {
 
   it("reads a boss's channels and the thread again when one begins a turn of its own, in its DM and its groups' conversations", async () => {
     const s = await link();
-    const { loadChannels, loadThreads } = kept();
+    const { loadChannels, loadThreads, refreshHistory } = kept();
+    useChat.setState({ histories: { [`${GROUP}#row-1`]: { state: "ready", messages: [], more: false, earlier: "idle", loadedAt: null } } });
     s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
-    expect(loadThreads.mock.calls).toEqual([["dw/allan"], [GROUP]]);
+    expect(loadThreads.mock.calls).toEqual([["dw/allan"]]);
+    expect(loadChannels.mock.calls).toEqual([[GROUP]]);
+    expect(refreshHistory.mock.calls).toEqual([[`${GROUP}#row-1`]]);
     s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk" });
-    expect(loadChannels.mock.calls).toEqual([["dw/allan"], [GROUP]]);
+    expect(loadChannels.mock.calls).toEqual([[GROUP], ["dw/allan"], [GROUP]]);
     s.receive({ type: "channels_changed", agent_id: "nobody", channel: "desk:thread:row-1" });
-    expect(loadThreads).toHaveBeenCalledTimes(2);
-    expect(loadChannels).toHaveBeenCalledTimes(2);
+    expect(loadThreads).toHaveBeenCalledTimes(1);
+    expect(loadChannels).toHaveBeenCalledTimes(3);
     expect(floor.asked).toEqual([]);
   });
 

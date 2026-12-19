@@ -178,10 +178,15 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
     for (const key of keptChannels(hub, at.agentId)) void useChat.getState().loadChannels(key);
   } else if (what === "channels") {
     if (!at) return;
-    const dm = useChat.getState().roster.find((a) => a.hubId === hub.id && a.id === at.agentId);
-    for (const key of new Set([...(dm ? [agentKey(dm)] : []), ...keptChannels(hub, at.agentId)]))
-      if (parent) threadAnswered(key, parent);
-      else void useChat.getState().loadChannels(key);
+    const chat = useChat.getState();
+    const agent = chat.roster.find((a) => a.hubId === hub.id && a.id === at.agentId);
+    const dm = agent && agentKey(agent);
+    if (dm && parent) threadAnswered(dm, parent);
+    for (const key of keptChannels(hub, at.agentId)) {
+      if (parent && key === dm) continue;
+      void chat.loadChannels(key);
+      if (parent && chat.histories[threadKey(key, parent)]) void chat.refreshHistory(threadKey(key, parent));
+    }
   } else if (what === "notices") noticesMoved(hub);
   else readFloor([hub.id]);
 }

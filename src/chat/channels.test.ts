@@ -228,6 +228,19 @@ describe("A boss's channels in the store", () => {
     expect(useChat.getState().channels[KEY]).toEqual([shown]);
   });
 
+  it("are read afresh once the DM was forgotten, whatever read of them still hangs", async () => {
+    open(["boss.work_channels"]);
+    useBossStates.setState({ [KEY]: conversingState });
+    net.fetch.mockReturnValueOnce(new Promise(() => undefined));
+    void useChat.getState().loadChannels(KEY);
+    await vi.waitFor(() => expect(net.fetch).toHaveBeenCalledTimes(1));
+    useChat.getState().forget(KEY);
+    open(["boss.work_channels"]);
+    net.fetch.mockResolvedValue(json({ conversations: [{ scope: "main", conversation: "m-1", channels: [billing] }] }));
+    await useChat.getState().loadChannels(KEY);
+    expect(useChat.getState().channels[KEY]).toEqual([shown]);
+  });
+
   it("are read with the DM's threads", async () => {
     open(["boss.work_channels", "desk.dm_threads"]);
     useBossStates.setState({ [KEY]: conversingState });

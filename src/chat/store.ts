@@ -553,11 +553,14 @@ const oneAtATime = (key: string, read: () => Promise<void>): Promise<void> => {
   }
   const reading = { again: false, done: Promise.resolve() };
   reading.done = (async () => {
-    do {
-      reading.again = false;
-      await read();
-    } while (reading.again);
-    channelsReading.delete(key);
+    try {
+      do {
+        reading.again = false;
+        await read();
+      } while (reading.again);
+    } finally {
+      if (channelsReading.get(key) === reading) channelsReading.delete(key);
+    }
   })();
   channelsReading.set(key, reading);
   return reading.done;
@@ -1211,6 +1214,7 @@ export const useChat = create<ChatStore>((set, get) => ({
     // forgotten, even if it is opened again.
     threadsBegun.set(key, (threadsBegun.get(key) ?? 0) + 1);
     channelsBegun.set(key, (channelsBegun.get(key) ?? 0) + 1);
+    channelsReading.delete(key);
     keepQueue(key, emptyQueue());
     held.delete(key);
     edits.delete(key);
