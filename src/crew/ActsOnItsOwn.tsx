@@ -20,11 +20,11 @@ const said = (e: unknown): string => (e instanceof HubError && (e.status === 401
  *  to, so that its 404 means the agent isn't shown to you. */
 const useOffered = (hub: HubAccount): boolean => useChat((s) => s.hubFeatures[hub.id]?.has(ACTS_ON_ITS_OWN_FEATURE) ?? false);
 
-/** Why the hub answered 404: on one that offers the switch, it doesn't show
- *  you this agent's; any other is older, or shows it to its owner alone. */
+/** Why the hub answered 404: on one that offers the switch, the agent isn't
+ *  listed to you; any other is older, or shows it to its owner alone. */
 const unshown = (agent: Agent, hub: HubAccount, offered: boolean): string =>
   offered
-    ? "Only its owner or an admin can see this."
+    ? `${agent.name} isn’t shared with you on its hub.`
     : hub.local
       ? "This version of Desk can’t do that yet. Update Desk to use it."
       : `${agent.name}’s hub needs an update to show this here.`;

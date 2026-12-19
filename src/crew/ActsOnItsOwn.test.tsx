@@ -87,24 +87,24 @@ describe("Whether an agent acts on its own", () => {
 
   it("is shown read-only to someone its hub says may only see it, without what it did on its own", async () => {
     offered();
-    hubSays.get = { asks: "risky", can_change: false, never: NEVER, still_asked_by: [{ by: "policy", name: "No deploys", tool: "exec.run" }] };
+    hubSays.get = { asks: "risky", can_change: false, never: NEVER, still_asked_by: [] };
     render(<ActsOnItsOwn agent={scout} hub={hub} />);
     const first = await screen.findByRole("radio", { name: "Asks first" });
     expect(first.getAttribute("aria-checked")).toBe("true");
     expect((first as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Only its owner or an admin can change this.")).toBeTruthy();
-    expect(screen.getByRole("list", { name: "Rules that make it ask" }).textContent).toContain("exec.run · the policy rule No deploys");
+    expect(screen.queryByRole("list", { name: "Rules that make it ask" })).toBeNull();
     fireEvent.click(first);
     expect(asked.filter((a) => a.method === "PUT")).toEqual([]);
     expect(screen.queryByText("What it did on its own")).toBeNull();
     expect(asked.filter((a) => a.path.includes("/ran"))).toEqual([]);
   });
 
-  it("says only its owner or an admin can see it where its hub offers the switch but doesn't show it you", async () => {
+  it("says it isn't shared with you where its hub offers the switch but doesn't show it you", async () => {
     offered();
     hubSays.status = 404;
     render(<ActsOnItsOwn agent={scout} hub={hub} />);
-    expect(await screen.findByText("Only its owner or an admin can see this.")).toBeTruthy();
+    expect(await screen.findByText("Scout isn’t shared with you on its hub.")).toBeTruthy();
     expect(screen.queryByRole("radiogroup")).toBeNull();
   });
 
@@ -116,7 +116,7 @@ describe("Whether an agent acts on its own", () => {
     offered("elsewhere");
     expect(screen.getByText("Scout’s hub needs an update to show this here.")).toBeTruthy();
     offered();
-    expect(screen.getByText("Only its owner or an admin can see this.")).toBeTruthy();
+    expect(screen.getByText("Scout isn’t shared with you on its hub.")).toBeTruthy();
   });
 
   it("is read from a hub that doesn't say it offers the switch", async () => {

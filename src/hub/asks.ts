@@ -29,6 +29,7 @@ export interface ActsOnItsOwn {
   canChange: boolean;
   /** What it asks about even when it acts on its own, each after "it". */
   never: string[];
+  /** Empty for anyone who may not flip it. */
   stillAskedBy: StillAsked[];
 }
 
