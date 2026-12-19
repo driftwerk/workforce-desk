@@ -372,9 +372,11 @@ export const workingRowOf = (c: ConversationState | undefined): ChatMessage | un
 };
 
 /** The thread of the DM that a boss's own turn running in conversation `c`
- *  answers you in, where it shows working; none while it answers in the DM. */
+ *  answers you in, where it shows working; none while it answers in the DM,
+ *  and none on a hub whose threads run turns of their own, where a turn of
+ *  the DM is the DM's wherever it answers. */
 export const answeringIn = (c: ConversationState | undefined): string | undefined =>
-  c?.endsOwn && c.ownThread && isRunning(c) ? c.ownThread : undefined;
+  c?.endsOwn && c.ownThread && !c.features?.has(FEATURES.workChannels) && isRunning(c) ? c.ownThread : undefined;
 
 /** Whether conversation `c`'s answer is being said. */
 export const answeringOf = (c: ConversationState | undefined): boolean => {
@@ -603,9 +605,14 @@ const ensure = (key: string): boolean => {
   }));
   let everConnected = false;
   const settling = new Set<string>();
+  // A boss's DM ends its own turns, and so does each thread of it on a hub
+  // where the thread is a conversation of its own.
+  const ownTurns = (states: Record<string, BossState | null>) =>
+    conversing(states[base]) && (!parent || !!useChat.getState().conversations[key]?.features?.has(FEATURES.workChannels));
   const convo = new Conversation(hub, agent.id, (c) => {
     const was = useChat.getState().conversations[key];
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: c } }));
+    if (parent && c.features !== was?.features) live.get(key)?.endsOwnTurns(ownTurns(useBossStates.getState()));
     // A boss conversation is offered less than its hub's DMs are.
     if (c.features && c.features !== was?.features && !boss) useChat.getState().learnFeatures(hub.id, c.features);
     if (!parent && c.features?.has(FEATURES.dmThreads) && !was?.features?.has(FEATURES.dmThreads)) void useChat.getState().loadThreads(key);
@@ -654,18 +661,16 @@ const ensure = (key: string): boolean => {
   }, channelOf(key));
   convo.onQueued = (ticket, outcome) => settleQueued(key, ticket, outcome);
   live.set(key, convo);
-  if (!parent) {
-    let was = false;
-    // A boss found to run as one conversation has its channels read.
-    const follow = (states: Record<string, BossState | null>) => {
-      const on = conversing(states[key]);
-      convo.endsOwnTurns(on);
-      if (on && !was) void useChat.getState().loadChannels(key);
-      was = on;
-    };
-    follow(useBossStates.getState());
-    bossWatch.set(key, useBossStates.subscribe(follow));
-  }
+  let was = false;
+  // A boss found to run as one conversation has its channels read.
+  const follow = (states: Record<string, BossState | null>) => {
+    const on = ownTurns(states);
+    convo.endsOwnTurns(on);
+    if (on && !was && !parent) void useChat.getState().loadChannels(key);
+    was = on;
+  };
+  follow(useBossStates.getState());
+  bossWatch.set(key, useBossStates.subscribe(follow));
   return true;
 };
 

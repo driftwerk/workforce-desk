@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ownNotes, toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
@@ -10,7 +10,7 @@ import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
-import { SidePanel } from "../panels/Stage";
+import { SidePanel, useOutOfSight } from "../panels/Stage";
 import { useUi } from "../shell/ui";
 import { AgentTurn } from "../chat/TurnCard";
 import { PendingSetups } from "../chat/SetupCard";
@@ -26,10 +26,12 @@ import { Reactions, withReactions } from "./Reactions";
 import { HiddenNotes, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
 import { conversing, useBossStates, useBossUpdates } from "./bossState";
 import { workingNotesOf } from "../crew/cadence";
+import { useOnScreen } from "../unread/seen";
 
 // A thread in a DM: a column beside the chat holding the message it is on,
 // the replies, and a box to reply in. It is a conversation of its own (own
-// history, own queue), so it works while the DM does.
+// history, own queue), so it works while the DM does; a conversing boss's
+// runs its own turns too, on a hub whose threads are its work channels.
 
 const NO_THREADS: ThreadSummary[] = [];
 
@@ -80,7 +82,9 @@ export const ThreadChip = memo(function ThreadChip({
   thread: ThreadSummary;
   inPane?: boolean;
 }) {
-  const working = useChat((s) => thread.working || answeringIn(s.conversations[agent]) === thread.parent);
+  const working = useChat(
+    (s) => thread.working || isRunning(s.conversations[threadKey(agent, thread.parent)]) || answeringIn(s.conversations[agent]) === thread.parent,
+  );
   return (
     <ThreadOpener agent={agent} parent={thread.parent} inPane={inPane}>
       {thread.authors.length > 0 && (
@@ -247,9 +251,33 @@ const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, bu
 
 /** A thread of the DM: its first message, the replies, and a reply box. */
 export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAccount; parent: string }) {
+  const close = useUi((u) => u.setDmThread);
+  return (
+    <SidePanel
+      className="thread-panel"
+      label="Thread"
+      noun="the thread"
+      onClose={() => close(agentKey(agent), null)}
+      title={
+        <span className="thread-head">
+          <span className="thread-head-row">
+            <b className="display rpanel-name">Thread</b>
+          </span>
+        </span>
+      }
+    >
+      <DmThreadBody agent={agent} hub={hub} parent={parent} />
+    </SidePanel>
+  );
+}
+
+/** What a thread of the DM holds, wherever it shows: the message it is on,
+ *  the replies, its own turn and the box to reply in. Its turn, busy
+ *  state, Stop and queue are its own key's alone, so neither the DM's turn
+ *  nor another thread's holds it up, nor it them. Read while on screen. */
+export function DmThreadBody({ agent, hub, parent }: { agent: Agent; hub: HubAccount; parent: string }) {
   const base = agentKey(agent);
   const key = threadKey(base, parent);
-  const close = useUi((u) => u.setDmThread);
   const watch = useChat((s) => s.watchDm);
   const loadHistory = useChat((s) => s.loadHistory);
   const release = useChat((s) => s.release);
@@ -274,16 +302,24 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
   const read = history?.state === "ready" || history?.state === "absent" || history?.state === "failed";
   const stay = useStayPut(`thread:${key}`, read);
   const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
   const paneRef = useCallback(
     (el: HTMLDivElement | null) => {
+      scroller.current = el;
       setPaneEl(el);
       stay.pane(el);
     },
     [stay.pane],
   );
+  const newest = useMemo(() => {
+    const said = (history?.messages ?? []).findLast((m) => m.role !== "user");
+    return said ? { at: said.at, message: said.id } : null;
+  }, [history?.messages]);
+  useOnScreen({ kind: "dm-thread", hub: agent.hubId, agent: agent.id, anchor: parent }, scroller, newest, { enabled: !useOutOfSight() });
   const pending = workingRowOf(convo);
-  // A boss's own turn answering you here works here, with its live notes,
-  // though it runs in the DM, where Stop reaches it.
+  // On a hub whose threads run no turns of their own, a boss's own turn
+  // answering you here works here, with its live notes, though it runs in
+  // the DM, where Stop reaches it.
   const boss = answeringIn(chatLive) === parent ? chatLive : undefined;
   const turn = boss ? { key: base, convo: boss } : convo && { key, convo };
   const working = turn && workingRowOf(turn.convo);
@@ -325,19 +361,7 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
   const origin = useMemo(() => ({ hub: agent.hubId, agent: agent.id }), [agent.hubId, agent.id]);
   const count = Math.max(summary?.replies ?? 0, replies.length);
   return (
-    <SidePanel
-      className="thread-panel"
-      label="Thread"
-      noun="the thread"
-      onClose={() => close(base, null)}
-      title={
-        <span className="thread-head">
-          <span className="thread-head-row">
-            <b className="display rpanel-name">Thread</b>
-          </span>
-        </span>
-      }
-    >
+    <>
       <div className="thread-body">
         <div className="timeline">
           <div ref={paneRef} className="room-scroll dm-scroll">
@@ -389,6 +413,6 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
         <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} />
       </div>
       <CopyOnSelect el={paneEl} />
-    </SidePanel>
+    </>
   );
 }
