@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { useDesk } from "../hub/store";
-import { HubError } from "../hub/client";
 import type { AnswerOption } from "../hub/types";
 import { plainError } from "../ui/plainError";
+import { settledAlready, useCards } from "./cards";
 
 // The answers to what a boss asks, pressed wherever it is asked: the chat's
 // update and question, and a plan's card.
@@ -89,12 +88,11 @@ const offerHere = new Map<string, string>();
 /** What came of an "Always" or "Just this time", by item. */
 const alwaysHere = new Map<string, string>();
 
-/** The answers to what the boss asked: settled on the hub when pressed,
+/** The answers to what the boss asked: settled on its hub when pressed,
  *  the recommended one filled amber, the rest outlined, and Hold, which
  *  leaves it open for later. Drop on one set aside. One `offered`, which
  *  nothing waits on, has no Hold: its first answer filled, the rest
- *  quiet. `answer` settles it where its asker's hub keeps it, in place of
- *  this computer's hub. */
+ *  quiet. */
 export function Answers({
   id,
   label,
@@ -104,7 +102,6 @@ export function Answers({
   generalizes,
   told,
   offered = false,
-  answer,
 }: {
   id: string;
   /** What it answers, for a screen reader: an update may hold several. */
@@ -117,9 +114,8 @@ export function Answers({
   generalizes?: string | null;
   told?: boolean;
   offered?: boolean;
-  answer?: (id: string, label: string) => Promise<{ done: string }>;
 }) {
-  const connected = useDesk((s) => !!s.hub) || !!answer;
+  const { cards, connected } = useCards();
   const [offer, setOfferHere] = useState<string | null>(offerHere.get(id) ?? null);
   const [busy, setBusy] = useState<string | null>(null);
   const [held, setHeldHere] = useState(heldHere.has(id));
@@ -165,12 +161,11 @@ export function Answers({
       }
       setSettled(said);
     } catch (e) {
-      if (e instanceof HubError && (e.status === 404 || e.status === 409)) setSettled("Already settled.");
+      if (settledAlready(e)) setSettled("Already settled.");
       else setProblem(plainError(e));
     }
     setBusy(null);
   };
-  const hub = () => useDesk.getState().hub;
   const answers = answerOptions(options, recommendation, told);
   return (
     <>
@@ -181,7 +176,7 @@ export function Answers({
             type="button"
             className={`btn btn-sm${offered ? (i === 0 ? " btn-signal" : " btn-ghost") : o.recommended ? " btn-blocked" : ""}`}
             disabled={busy !== null || !connected}
-            onClick={() => void act(o.label, () => (answer ?? hub()!.answerItem)(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
+            onClick={() => void act(o.label, () => cards().answerItem(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
           >
             {o.label}
           </button>
@@ -197,7 +192,7 @@ export function Answers({
             className="link small"
             aria-label={`Drop: ${label}`}
             disabled={busy !== null || !connected}
-            onClick={() => void act("drop", () => hub()!.dropItem(id).then(() => "Dropped."))}
+            onClick={() => void act("drop", () => cards().dropItem(id).then(() => "Dropped."))}
           >
             Drop
           </button>
@@ -218,7 +213,7 @@ const lowerFirst = (s: string): string => (/^[A-Z](?![A-Z])/.test(s) ? s.charAt(
 /** After an answer: "Always do this when …? Always · Just this time".
  *  Always keeps it as a preference, listed in the boss's settings. */
 function Always({ id, when, then }: { id: string; when: string; then: string }) {
-  const connected = useDesk((s) => !!s.hub);
+  const { cards, connected } = useCards();
   const [said, setSaidHere] = useState<string | null>(alwaysHere.get(id) ?? null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -229,18 +224,16 @@ function Always({ id, when, then }: { id: string; when: string; then: string }) 
   const plainWhen = lowerFirst(when.trim().replace(/^(when(ever)?|if)\s+/i, "").replace(/[.?:,]+$/, ""));
   if (said) return <p className="faint small">{said}</p>;
   const always = async () => {
-    const hub = useDesk.getState().hub;
-    if (!hub) return;
     setBusy(true);
     setProblem(null);
     try {
       // The hub keeps it from the item (its boss, where it holds, the rule
       // in words) and says it back.
-      const r = await hub.alwaysItem(id, then);
+      const r = await cards().alwaysItem(id, then);
       setSaid(`${r.done} It’s in the boss’s settings, to change or forget.`);
     } catch (e) {
       // Dropped or gone since: nothing left to keep.
-      if (e instanceof HubError && (e.status === 404 || e.status === 409)) setSaid("Already settled.");
+      if (settledAlready(e)) setSaid("Already settled.");
       else setProblem(plainError(e));
     }
     setBusy(false);

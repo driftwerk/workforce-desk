@@ -1,10 +1,11 @@
-import { memo, useCallback } from "react";
-import { answerOn, type WorkChannel } from "../chat/channels";
+import { memo } from "react";
+import type { WorkChannel } from "../chat/channels";
 import { useChat } from "../chat/store";
 import type { ChatMessage } from "../chat/types";
 import { clock } from "../floor/time";
 import type { MentionedItem } from "../hub/types";
 import { Answers } from "./Answers";
+import { CardsOn } from "./cards";
 import { openChannel } from "./DmThread";
 import { pointerOf } from "./workList";
 
@@ -69,16 +70,13 @@ export const MovedRow = memo(function MovedRow({ message }: { message: ChatMessa
  *  answers, settled on `hubId`, the boss's hub, which keeps it; nothing
  *  waiting on it. */
 export const MoveOffer = memo(function MoveOffer({ message, item, boss, hubId }: { message: ChatMessage; item: MentionedItem; boss: string; hubId: string }) {
-  const hub = useChat((s) => s.hubs.find((h) => h.id === hubId));
-  const answer = useCallback(
-    (id: string, label: string) => (hub ? answerOn(hub, id, label) : Promise.reject(new Error(`${boss}’s hub isn’t connected.`))),
-    [hub, boss],
-  );
   return (
     <div className="move-offer" data-message-id={message.id}>
       <span className="move-kicker">{boss} asks</span>
       <span className="move-q">{item.question?.trim() || message.content.trim()}</span>
-      <Answers id={item.itemId} label={message.content.trim()} options={item.options ?? []} offered answer={answer} />
+      <CardsOn.Provider value={hubId}>
+        <Answers id={item.itemId} label={message.content.trim()} options={item.options ?? []} offered />
+      </CardsOn.Provider>
     </div>
   );
 });
