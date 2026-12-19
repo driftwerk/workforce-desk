@@ -127,6 +127,12 @@ describe("a channel's header", () => {
     expect(within(head()).getByText("Open")).toBeTruthy();
   });
 
+  it("is named as its row is when its work has no title", async () => {
+    await opened(channel({ title: "" }));
+    expect(screen.getByRole("heading", { name: "Untitled work" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Message #Untitled work" })).toBeTruthy();
+  });
+
   it("goes to its thread in Slack where it has one", async () => {
     await opened(channel({ slack: "https://slack.example/t/1" }));
     expect(within(head()).getByRole("button", { name: "Slack" })).toBeTruthy();
