@@ -1,7 +1,8 @@
 name: Dev install
 
 # Builds Desk Helper (`desk-hubd`, with the dev-overrides feature) for Apple
-# Silicon Macs from every commit on main, so a developer's Mac can download it
+# Silicon Macs from the newest commit on main (a newer push cancels an older
+# build, so it never holds a Mac runner other checks are waiting for), so a developer's Mac can download it
 # (~/bin/desk-fetch.sh) instead of compiling it. The binary is unsigned:
 # whoever downloads it signs it. It is a workflow artifact, kept for 14 days,
 # named with the full commit sha:
@@ -22,8 +23,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: dev-install-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: false
+  group: dev-install-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 
