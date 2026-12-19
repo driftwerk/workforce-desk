@@ -17,10 +17,10 @@ import type { ConversationUnread } from "../hubs/surface";
 
 // Read points: this computer's hub's (rooms, threads, sessions, Activity,
 // the brief, the update) and each agent hub's DM and DM thread points, as
-// last heard. A
-// write goes to the hub that owns the place, which merges it forward-only;
-// while that hub is away it waits under `unread.pending.<hub>`, and is sent
-// as an advance once the hub is back, where order doesn't matter.
+// last heard. A write goes to the hub that owns the place, which merges it
+// forward-only; while that hub is away it waits under
+// `unread.pending.<hub>`, and is sent as an advance once the hub is back,
+// where order doesn't matter.
 
 interface ReadsState {
   /** This computer's hub's points, by place key. */
