@@ -2146,8 +2146,10 @@ button.thread-bar:hover {
 }
 .work-head h2 {
   margin: 0;
+  font-family: var(--font-display);
   font-size: 15px;
   font-weight: 700;
+  letter-spacing: -0.005em;
 }
 .work-list {
   flex: 1;
@@ -2198,6 +2200,9 @@ button.thread-bar:hover {
   display: grid;
   place-items: center;
   color: var(--muted);
+}
+.work-icon.faint {
+  color: var(--faint);
 }
 .work-label {
   display: flex;

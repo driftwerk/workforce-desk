@@ -222,7 +222,7 @@ function WorkChannels({
       </nav>
       <footer className="work-foot">
         <button type="button" className="side-row work-row" aria-expanded={!!archived} onClick={onArchived}>
-          <span className="work-icon" aria-hidden="true">
+          <span className="work-icon faint" aria-hidden="true">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="4" width="18" height="5" rx="1.5" />
               <path d="M5 9v10h14V9M10 13h4" />

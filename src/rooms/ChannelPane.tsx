@@ -159,7 +159,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
         </p>
       )}
       {menuAt && <Menu label={`#${c.title}`} at={menuAt} entries={menu} onClose={() => setMenuAt(null)} />}
-      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={c.title} />
+      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={c.title} closed={closed} />
     </main>
   );
 }
