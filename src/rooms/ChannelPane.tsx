@@ -63,6 +63,11 @@ function Facts({ c }: { c: WorkChannel }) {
   return facts.length ? <p className="channel-facts small">{facts}</p> : null;
 }
 
+/** What writing in channel `c` does besides: reopens it once done, and
+ *  lifts your Stop, as Resume does. */
+const writingDoes = (c: WorkChannel): string | undefined =>
+  c.state !== "open" ? "Writing here reopens the channel" : c.paused === "stop" ? "Writing here resumes the channel" : undefined;
+
 /** Channel `c` of boss `agent` (`base`), in place of its main conversation. */
 export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agent; hub: HubAccount; c: WorkChannel }) {
   const key = threadKey(base, c.anchor);
@@ -162,7 +167,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
         </p>
       )}
       {menuAt && <Menu label={`#${title}`} at={menuAt} entries={menu} onClose={() => setMenuAt(null)} />}
-      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={title} closed={closed} />
+      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={title} writing={writingDoes(c)} />
     </main>
   );
 }
