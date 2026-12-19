@@ -204,11 +204,12 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
   // The cap the person approves a proposed plan with, in dollars: the
   // boss's proposal to start with ("" is none).
   const proposedCap = plan.budget && plan.budget.unit === "usd" ? String(plan.budget.amount) : "";
-  const [cap, setCap] = useEdited(proposedCap);
+  const proposal = `${proposedCap}|${plan.budget?.warnAt}|${plan.budget?.onExceed}`;
+  const [cap, setCap] = useEdited(proposedCap, proposal);
   // When it warns and what it does when over: the proposal's, else 80% and
   // pause new starts.
-  const [warnAt, setWarnAt] = useEdited(plan.budget?.warnAt ?? 0.8);
-  const [onExceed, setOnExceed] = useEdited<PlanBudget["onExceed"]>(plan.budget?.onExceed ?? "pause");
+  const [warnAt, setWarnAt] = useEdited(plan.budget?.warnAt ?? 0.8, proposal);
+  const [onExceed, setOnExceed] = useEdited<PlanBudget["onExceed"]>(plan.budget?.onExceed ?? "pause", proposal);
 
   const tickets = useMemo(() => liveTickets(detail, board), [detail, board]);
   const rules = useMemo(() => tickets.map(ruled), [tickets]);
