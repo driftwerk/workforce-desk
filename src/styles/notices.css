@@ -63,15 +63,6 @@
   background: var(--signal-soft);
   color: var(--text);
 }
-.notices-bar select {
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-}
 .notices-waiting {
   display: flex;
   flex-direction: column;

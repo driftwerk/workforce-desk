@@ -210,9 +210,6 @@ body:has(.alarm-window) {
   align-items: center;
   gap: 12px;
 }
-.agent-alarm-fields select {
-  min-height: 36px;
-}
 .agent-alarm-fields .check {
   display: flex;
   align-items: center;
