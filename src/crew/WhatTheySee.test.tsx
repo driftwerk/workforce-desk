@@ -140,7 +140,16 @@ describe("What they see", () => {
     };
     await show(allan, driftwerk);
     expect(screen.getByRole("alert").textContent).toBe(
-      "Desk can’t share with Allan: This hub doesn't know that token, or it has ended (just now). Desk links them again by itself.",
+      "Allan’s link with this Desk ended (just now), so nothing can go to them until Desk links them again.",
+    );
+    cleanup();
+    kept = {
+      ...viewOf(ruleOf("dw/allan", { places: ["all"] })),
+      stuck: { why: "today's limit of 50 MB is reached", relink: false, since: new Date().toISOString() },
+    };
+    await show(allan, driftwerk);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Desk can’t share with Allan: today's limit of 50 MB is reached (just now).",
     );
   });
 

@@ -1485,7 +1485,8 @@ pub fn run() {
             app.manage(Arc::clone(&knows));
             // This computer's own links with them, made again before they
             // end (DW-937).
-            let home = knows_home::KnowsHome::default();
+            let home = Arc::new(knows_home::KnowsHome::default());
+            app.manage(Arc::clone(&home));
             let ending = Arc::new(knows_machines::Ending::at(&paths));
             app.manage(Arc::clone(&ending));
             app.manage(Arc::clone(&machines));

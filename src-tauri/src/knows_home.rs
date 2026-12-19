@@ -57,22 +57,57 @@ struct Stuck {
     since: DateTime<Utc>,
 }
 
+/// The first wait after a link couldn't be made, doubling to [`RELINK`].
+pub const RETRY_FIRST: Duration = Duration::from_secs(10 * 60);
+
 /// What this computer's links remember in this run of Desk.
 #[derive(Default)]
 pub struct KnowsHome {
     /// When each agent (`<hub>/<agent>`) was last linked in this run.
     linked: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// Each agent whose link couldn't be made: not tried again before
+    /// then, and the wait that was.
+    failed: Mutex<HashMap<String, (DateTime<Utc>, chrono::Duration)>>,
     /// What couldn't be linked, warned of once a run: (agent, why).
     warned: Mutex<HashSet<(String, String)>>,
     /// One pass at a time.
     pass: tokio::sync::Mutex<()>,
+    /// One link made at a time, the person's own and the pass's: a token
+    /// minted after another replaces it, so they are kept in that order.
+    minting: tokio::sync::Mutex<()>,
 }
 
 impl KnowsHome {
+    /// Links agent `agent` on hub `remote` with this computer's hub
+    /// ([`HubIo::link_knows`]), remembered as linked now when it is kept.
+    pub async fn link<K, F>(
+        &self,
+        io: &HubIo,
+        remote: &str,
+        agent: &str,
+        engine_key: K,
+    ) -> Result<KnowsLinked, String>
+    where
+        K: FnOnce() -> F,
+        F: std::future::Future<Output = Result<String, String>>,
+    {
+        let _one = self.minting.lock().await;
+        let linked = io
+            .link_knows(remote, LOCAL, agent, engine_key, (KNOWS_ENGINE_ID, ENGINE_NAME))
+            .await?;
+        if let KnowsLinked::Kept { agent: named } = &linked {
+            let key = format!("{remote}/{named}");
+            self.failed.lock().expect("failed").remove(&key);
+            self.linked.lock().expect("linked").insert(key, Utc::now());
+        }
+        Ok(linked)
+    }
+
     /// Links again each agent on another hub whose rule shares something,
     /// when its link is due: never made in this run, older than [`RELINK`],
-    /// or refused there since it was made. `engine_key` is this computer's
-    /// engine's key, asked only when one is made.
+    /// or refused there since it was made, and not waiting after one that
+    /// couldn't be made. `engine_key` is this computer's engine's key, asked
+    /// only when one is made.
     pub async fn renew<K, F>(&self, io: &HubIo, engine_key: K)
     where
         K: Fn() -> F,
@@ -110,22 +145,11 @@ impl KnowsHome {
                     continue;
                 }
             };
-            let now = Utc::now();
-            if view.rule.nothing() || !self.due(&key, view.stuck.as_ref(), now) {
+            if view.rule.nothing() || !self.due(&key, view.stuck.as_ref(), Utc::now()) {
                 continue;
             }
-            match io
-                .link_knows(
-                    hub,
-                    LOCAL,
-                    agent,
-                    &engine_key,
-                    (KNOWS_ENGINE_ID, ENGINE_NAME),
-                )
-                .await
-            {
+            match self.link(io, hub, agent, &engine_key).await {
                 Ok(KnowsLinked::Kept { .. } | KnowsLinked::Local { .. }) => {
-                    self.linked.lock().expect("linked").insert(key.clone(), now);
                     self.warned
                         .lock()
                         .expect("warned")
@@ -133,15 +157,24 @@ impl KnowsHome {
                     tracing::info!(%hub, %agent, "this computer's link with an agent was made again");
                 }
                 Ok(KnowsLinked::NotAllowed { status, error }) => {
-                    self.couldnt(&key, &format!("{status}: {error}"));
+                    self.couldnt(&key, &format!("{status}: {error}"), Utc::now());
                 }
-                Err(e) => self.couldnt(&key, &e),
+                Err(e) => self.couldnt(&key, &e, Utc::now()),
             }
         }
     }
 
     /// Whether `key`'s link is to be made again at `now`.
     fn due(&self, key: &str, stuck: Option<&Stuck>, now: DateTime<Utc>) -> bool {
+        if self
+            .failed
+            .lock()
+            .expect("failed")
+            .get(key)
+            .is_some_and(|(until, _)| now < *until)
+        {
+            return false;
+        }
         let relink = chrono::Duration::from_std(RELINK).unwrap_or(chrono::Duration::MAX);
         match self.linked.lock().expect("linked").get(key) {
             None => true,
@@ -149,8 +182,17 @@ impl KnowsHome {
         }
     }
 
-    /// `key` couldn't be linked, for `why`: warned of once a run.
-    fn couldnt(&self, key: &str, why: &str) {
+    /// `key` couldn't be linked at `now`, for `why`: tried again after a
+    /// wait that doubles each time, and warned of once a run.
+    fn couldnt(&self, key: &str, why: &str, now: DateTime<Utc>) {
+        let first_wait = chrono::Duration::from_std(RETRY_FIRST).unwrap_or(chrono::Duration::MAX);
+        let most = chrono::Duration::from_std(RELINK).unwrap_or(chrono::Duration::MAX);
+        let mut failed = self.failed.lock().expect("failed");
+        let wait = failed
+            .get(key)
+            .map_or(first_wait, |(_, last)| (*last * 2).min(most));
+        failed.insert(key.to_string(), (now + wait, wait));
+        drop(failed);
         let first = self
             .warned
             .lock()
@@ -280,5 +322,26 @@ mod tests {
         assert!(!home.due("dw/allan", Some(&stuck(false, now)), now));
         assert!(home.due("dw/allan", Some(&stuck(true, now)), now));
         assert!(home.due("dw/allan", None, now + chrono::Duration::hours(12)));
+    }
+
+    #[test]
+    fn a_link_that_couldnt_be_made_waits_doubling_to_the_relink() {
+        let home = KnowsHome::default();
+        let now = Utc::now();
+        let mins = chrono::Duration::minutes;
+        home.couldnt("dw/allan", "429: slow down", now);
+        assert!(!home.due("dw/allan", None, now + mins(9)));
+        assert!(home.due("dw/allan", None, now + mins(10)));
+        home.couldnt("dw/allan", "429: slow down", now);
+        assert!(!home.due("dw/allan", None, now + mins(19)));
+        assert!(home.due("dw/allan", None, now + mins(20)));
+        for _ in 0..10 {
+            home.couldnt("dw/allan", "429: slow down", now);
+        }
+        assert_eq!(home.failed.lock().unwrap()["dw/allan"].1, chrono::Duration::hours(12));
+        // Refused since: still waits.
+        let stuck = Stuck { relink: true, since: now };
+        assert!(!home.due("dw/allan", Some(&stuck), now + mins(30)));
+        assert!(home.due("dw/bea", None, now));
     }
 }
