@@ -74,7 +74,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
       <div className="agent-settings">
         {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} notices={!detached && notifies} />}
         {local && <ChangedElsewhere agent={agent} />}
-        <About agent={agent} hub={hub} local={local} />
+        <About key={agentKey(agent)} agent={agent} hub={hub} local={local} />
         {hub && !hub.machine && <ActsOnItsOwn agent={agent} hub={hub} />}
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
         <Sound agent={agent} local={local} />
@@ -162,15 +162,6 @@ function About({ agent, hub, local }: { agent: Agent; hub: HubAccount | undefine
   // Where the old name is still said after a rename; null: couldn't check.
   const [stillSaid, setStillSaid] = useState<{ was: string; mentions: NameMention[] | null } | null>(null);
   const loadManager = useOverview((s) => s.loadManager);
-
-  useEffect(() => {
-    setSavedName(agent.name);
-    setName(agent.name);
-    setState("idle");
-    setProblem(null);
-    setStillSaid(null);
-    // A new agent, not a new name: the roster renames during a save.
-  }, [agent.hubId, agent.id]);
 
   useEffect(() => {
     if (!local || !desk) return;
