@@ -145,7 +145,7 @@ describe("a channel's header", () => {
     expect(loadChannels).toHaveBeenCalledWith(BASE);
   });
 
-  it("stops it, or archives it, from its menu, and resumes it only where the hub can", async () => {
+  it("stops it, or archives it, from its menu, resumes it there only where the hub can, and says writing resumes it", async () => {
     await opened(channel({ running: true }));
     fireEvent.click(within(head()).getByRole("button", { name: "More for #Billing export" }));
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Stop this channel", "Archive"]);
@@ -153,6 +153,7 @@ describe("a channel's header", () => {
     expect(posted().at(-1)).toEqual(["/api/desk/conversations/allan/channels/c-1/stop?scope=main", "{}"]);
     cleanup();
     await opened(channel({ paused: "stop" }));
+    expect(screen.getByRole("textbox", { name: "Message #Billing export" }).getAttribute("placeholder")).toBe("Writing here resumes the channel");
     fireEvent.click(within(head()).getByRole("button", { name: "More for #Billing export" }));
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Archive"]);
     cleanup();
