@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { plain } from "./plain";
+import { plain, unticked } from "./plain";
 
 describe("plain", () => {
   it("drops markdown syntax but keeps the words", () => {
@@ -7,5 +7,9 @@ describe("plain", () => {
       "Done. See PR #441 and cargo test.\none\nNext",
     );
     expect(plain("before\n```rust\nfn x() {}\n```\nafter")).toBe("before\n\nafter");
+  });
+
+  it("drops only the code marks from a line that names tools and paths", () => {
+    expect(unticked("`file.write` would change /srv/a_b_c/x_y")).toBe("file.write would change /srv/a_b_c/x_y");
   });
 });

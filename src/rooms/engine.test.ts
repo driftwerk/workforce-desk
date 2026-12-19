@@ -243,7 +243,7 @@ describe("asking a room's members", () => {
     allan.receive({ type: "typing", turn_ref: ref, id: "m9" });
     allan.receive({ type: "stream_start", turn_ref: ref, id: "m9" });
     allan.receive({ type: "stream_delta", turn_ref: ref, id: "m9", content: "Two left" });
-    expect(drafts()[0]).toMatchObject({ text: "Two left", threadId: "t1", source: "dw/allan/m9" });
+    await vi.waitFor(() => expect(drafts()[0]).toMatchObject({ text: "Two left", threadId: "t1", source: "dw/allan/m9" }));
     keep("allan", { id: "m9", from: "agent", text: "Two left.", mark: { room: ROOM_ID, thread: "t1" } });
     allan.receive({ type: "stream_end", turn_ref: ref, id: "m9" });
     allan.receive({ type: "turn_end", turn_ref: ref, id: "m9" });
@@ -407,7 +407,7 @@ describe("asking a room's members", () => {
     const again = await connect("allan");
     again.receive({ type: "turn_snapshot", turn_ref: ref, id: "m1", status: "writing", since: new Date().toISOString(), text: "Part one. Part two. " });
     again.receive({ type: "stream_delta", turn_ref: ref, id: "m1", content: "Part three." });
-    expect(drafts()[0]).toMatchObject({ state: "live", text: "Part one. Part two. Part three." });
+    await vi.waitFor(() => expect(drafts()[0]).toMatchObject({ state: "live", text: "Part one. Part two. Part three." }));
   });
 
   it("shows an answer that never came as interrupted, and asks again on Retry", async () => {

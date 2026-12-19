@@ -158,6 +158,7 @@ it("closes once the crew member is made whole: their chat failing to open never 
   const hub = {
     providers: vi.fn(async () => providers),
     accounts: vi.fn(async () => ({ accounts: [], store: "the keychain", signIns: [] })),
+    myId: vi.fn(async () => "person-1"),
     createAgent: vi.fn(async () => {}),
     agentConfig: vi.fn(async () => ""),
     saveAgentConfig: vi.fn(async () => {}),

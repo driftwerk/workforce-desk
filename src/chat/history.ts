@@ -4,6 +4,7 @@ import { carriesCard } from "./cards";
 import type { Attachment, Author, ChatMessage, DeskMark, HubAccount } from "./types";
 import { refusal } from "../hub/client";
 import { pairedHub } from "../hub/net";
+import { stable } from "../restore/store";
 
 /** One message of a Desk conversation as the hub keeps it. */
 export interface HubMessage {
@@ -141,6 +142,16 @@ export const LOCAL_ID = "m-";
 /** A file the hub shows as a message of its own carries an id no
  *  transcript message has. */
 export const FILE_PREFIX = "file:";
+
+/** `page` read again, its rows that say just what they did in `was` kept as
+ *  they were: a message shown renders again only when it changed. */
+export const keepingSame = (was: readonly ChatMessage[], page: ChatMessage[]): ChatMessage[] => {
+  const had = new Map(was.map((m) => [m.id, m]));
+  return page.map((m) => {
+    const before = had.get(m.id);
+    return before && stable(before) === stable(m) ? before : m;
+  });
+};
 
 /** `earlier` put before `messages`, each message once. */
 export const prepend = (earlier: ChatMessage[], messages: ChatMessage[]): ChatMessage[] => {

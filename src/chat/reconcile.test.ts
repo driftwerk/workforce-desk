@@ -433,3 +433,34 @@ describe("an answer Desk heard after it restarted mid-turn", () => {
     expect(shownWith(withCopy, [answer]).map((m) => m.id)).toEqual(["h-m", "h-r", "h-s", "h-v", "h-ok", "h-br"]);
   });
 });
+
+// A boss's chat is shown again for each of its turn's frames: what the hub
+// kept is read for it once, not again for every live message on every frame.
+describe("a long DM shown again and again", () => {
+  const page = Array.from({ length: 400 }, (_, i) =>
+    row({ id: `k${i}`, from: i % 2 ? "agent" : "user", text: `${"a long kept answer, ".repeat(40)}${i}`, seq: i }),
+  );
+  const live: ChatMessage[] = Array.from({ length: 40 }, (_, i) => ({
+    id: `m-${i}`,
+    role: "assistant",
+    content: `a working note ${i}, said live and not kept yet`,
+    note: true,
+    at: "2026-11-06T06:47:00Z",
+    status: "complete",
+    tools: [],
+  }));
+
+  it("shows the same messages it did", () => {
+    const shown = shownWith(page, live);
+    expect(shown).toHaveLength(440);
+    expect(shownWith(page, [...live])).toEqual(shown);
+  });
+
+  it("reads what the hub kept once for all its frames", () => {
+    shownWith(page, live);
+    const started = performance.now();
+    for (let frame = 0; frame < 200; frame++) shownWith(page, [...live]);
+    // About 0.15 s here, and over 12 s when each frame read every kept row again.
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});

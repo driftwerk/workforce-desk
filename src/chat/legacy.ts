@@ -74,7 +74,7 @@ const look = (kept: ChatMessage[], from: number, m: ChatMessage, taken: Readonly
  *  them and `m`, each by its own time: then which of them is whose isn't
  *  known, and the next read, which may have kept `m`'s own, decides. */
 const contested = (
-  kept: ChatMessage[],
+  kept: readonly ChatMessage[],
   at: number,
   m: ChatMessage,
   earlier: readonly ChatMessage[],
@@ -206,7 +206,7 @@ export const covered = (kept: ChatMessage[], all: ChatMessage[], before: string,
  *  it is the latest, and stays last. One the hub knows by its id is the kept
  *  message, files or not: on a hub that streams answers by id, a file delivered
  *  directly to an answer doesn't show once the kept answer does. */
-export const withHistory = (history: ChatMessage[], all: ChatMessage[], loadedAt: string | null): ChatMessage[] => {
+export const withHistory = (history: readonly ChatMessage[], all: ChatMessage[], loadedAt: string | null): ChatMessage[] => {
   if (history.length === 0) return all;
   // A message the hub sent live by its id (the overseer's) is the kept one.
   const kept = new Set(history.map((m) => m.id));

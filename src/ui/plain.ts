@@ -9,3 +9,8 @@ export const plain = (md: string): string =>
     .replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, "")
     .replace(/[ \t]+\n/g, "\n")
     .trim();
+
+/** The hub's words with its code marks dropped and nothing else touched:
+ *  for a line that names tools and paths, where `plain`'s emphasis rule
+ *  would eat a `_`. */
+export const unticked = (text: string): string => text.replaceAll("`", "");

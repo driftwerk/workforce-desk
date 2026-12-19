@@ -740,6 +740,26 @@ describe("a DM's history in the store", () => {
       expect(stored().loadedAt).toBe(again);
     });
 
+    it("keeps the messages a read again says the same of as they were, so none is drawn again", async () => {
+      answerAfterAWhile([
+        { id: "h1", from: "user", text: "status?", at: start },
+        { id: "h2", from: "agent", text: "Working on it.", at: start },
+      ]);
+      useChat.getState().openDm(key);
+      await vi.waitFor(() => expect(stored().state).toBe("ready"));
+      const [asked, answered] = stored().messages;
+      answerAfterAWhile([
+        { id: "h1", from: "user", text: "status?", at: start },
+        { id: "h2", from: "agent", text: "All done.", at: start },
+        { id: "h3", from: "user", text: "thanks", at: mid },
+      ]);
+      await useChat.getState().refreshHistory(key);
+      const [h1, h2, h3] = stored().messages;
+      expect(h1).toBe(asked);
+      expect(h2).not.toBe(answered);
+      expect([h2!.content, h3!.content]).toEqual(["All done.", "thanks"]);
+    });
+
     it("doesn't take an image sent while it ran for an earlier message that said the same", async () => {
       answerAfterAWhile([{ id: "h1", from: "user", text: "look", at: start }]);
       useChat.getState().openDm(key);

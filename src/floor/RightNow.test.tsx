@@ -430,6 +430,19 @@ describe("Right now's needs, answered in place", () => {
     ]);
   });
 
+  it("says why an agent acting on its own still asks, in the hub's words without their code marks", () => {
+    show([
+      need("routed:r1", agent("scout", "Scout"), {
+        kind: "approval",
+        ask: "Send to slack #ops?",
+        why: "`slack.send` would send to slack #ops. Even acting on its own, it asks first: it sends to someone new",
+        answer: { kind: "decide", at: { kind: "routed", requestId: "r1" } },
+      }),
+    ]);
+    render(<RightNow brief={null} />);
+    expect(within(needRows()[0]!).getByText("slack.send would send to slack #ops. Even acting on its own, it asks first: it sends to someone new")).toBeTruthy();
+  });
+
   it("opens from the row's body, beside the Floor, and replies there too", () => {
     show([npmTest, need("question:t2", agent("scout", "Scout"), { ask: "Main or release?", since: at(9) })]);
     render(<RightNow brief={null} />);
