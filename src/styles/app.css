@@ -1778,6 +1778,12 @@ body.side-resizing * {
   background: var(--surface);
   color: var(--text);
   font: inherit;
+  outline: none;
+}
+.agent-alarm-fields select:focus,
+.notices-bar select:focus {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .field-row {
   display: flex;
