@@ -505,6 +505,7 @@ body:has(.alarm-window) {
 }
 .notice-kept::before {
   content: "ℹ︎";
+  content: "ℹ︎" / "";
 }
 .notice-history {
   margin-left: auto;
