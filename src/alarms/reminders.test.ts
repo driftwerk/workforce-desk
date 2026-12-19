@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../hub/client", () => ({ hubCall: vi.fn() }));
+
+import { hubCall } from "../hub/client";
 import { settle } from "./alarm";
-import { blankDraft, bodyOf, draftOf, hubAlarm, problemOf, ROWS, valueLabel, whenLabel, type Draft, type ReminderWire } from "./reminders";
+import { blankDraft, bodyOf, draftOf, hubAlarm, listReminders, problemOf, ROWS, valueLabel, whenLabel, type Draft, type ReminderWire } from "./reminders";
 
 const now = new Date(2026, 11, 16, 9, 20);
 
@@ -14,6 +18,7 @@ const saved: ReminderWire = {
   next_run: "2026-12-16T17:25:00Z",
   reminder: { starts: "2026-12-16T17:30:00", timezone: "Europe/London", early_minutes: 5, repeat: { kind: "weekdays" } },
   alarm: { position: "center", snoozes: 1, say: "Time to render.", says: "words", repeat_minutes: 0 },
+  deliver_to: { surface: "desk" },
 };
 
 describe("a reminder's form", () => {
@@ -100,5 +105,17 @@ describe("a reminder's form", () => {
     expect(whenLabel({ ...saved, enabled: false }, [])).toBe("Done");
     const follows = { ...saved, next_run: null, reminder: { ...saved.reminder!, repeat: { kind: "after_job" as const, job: "j" } } };
     expect(whenLabel(follows, [{ id: "j", name: "Nightly backup" }])).toBe("When Nightly backup finishes");
+  });
+
+  it("lists only the reminders that go off on Desk, never one that goes off on Slack", async () => {
+    const onDesk = { ...saved, id: "desk", deliver_to: { surface: "desk" } };
+    const told = { ...saved, id: "told", reminder: null, deliver_to: { surface: "desk" } };
+    const onSlack = { ...saved, id: "slack", reminder: null, deliver_to: null };
+    const { deliver_to: _none, ...unsaid } = { ...saved, id: "unsaid" };
+    const spoken = { ...saved, id: "voice", deliver_to: { surface: "voice" } };
+    vi.mocked(hubCall).mockResolvedValueOnce({ reminders: [onSlack, onDesk, unsaid, told, spoken] });
+    const hub = { id: "dw", url: "https://hub.example" };
+    expect((await listReminders(hub, "ada")).map((r) => r.id)).toEqual(["desk", "told"]);
+    expect(hubCall).toHaveBeenCalledWith(hub, "GET", "/api/agents/ada/reminders");
   });
 });

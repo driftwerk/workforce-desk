@@ -58,6 +58,9 @@ export interface ReminderWire {
   /** Absent on one made in conversation, which has no terms to show. */
   reminder?: PlanWire | null;
   alarm?: Omit<DeskAlarm, "name"> | null;
+  /** Where it goes off: `desk` on Desk; none (Slack) or another surface
+   *  on one made elsewhere. */
+  deliver_to?: { surface: string } | null;
 }
 
 /** A scheduled job a reminder may follow. */
@@ -225,8 +228,10 @@ export const whenLabel = (r: ReminderWire, jobs: readonly JobChoice[]): string =
 
 const path = (agentId: string, id?: string) => `/api/agents/${encodeURIComponent(agentId)}/reminders${id ? `/${encodeURIComponent(id)}` : ""}`;
 
+/** The person's reminders with the agent that go off on Desk: one made on
+ *  Slack goes off there, and isn't Desk's to show. */
 export const listReminders = async (hub: HubRef, agentId: string): Promise<ReminderWire[]> =>
-  (await hubCall<{ reminders?: ReminderWire[] }>(hub, "GET", path(agentId))).reminders ?? [];
+  ((await hubCall<{ reminders?: ReminderWire[] }>(hub, "GET", path(agentId))).reminders ?? []).filter((r) => r.deliver_to?.surface === "desk");
 
 export const createReminder = async (hub: HubRef, agentId: string, body: ReturnType<typeof bodyOf>): Promise<ReminderWire> =>
   (await hubCall<{ reminder: ReminderWire }>(hub, "POST", path(agentId), body)).reminder;
