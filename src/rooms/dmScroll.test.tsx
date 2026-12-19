@@ -202,8 +202,8 @@ const open = async (history = kept20()) => {
   return s;
 };
 
-/** Allan answers turn `ref` word by word. */
-/** The words streamed, and drawn: a turn's beats are shown once a frame. */
+/** Allan answers turn `ref` word by word, drawn as the next frame is: a
+ *  turn's beats are shown once a frame. */
 const streams = (s: FakeSocket, ref: string, id: string, words: string[]) =>
   act(async () => {
     s.receive({ type: "typing", session_id: "s-allan", turn_ref: ref });
