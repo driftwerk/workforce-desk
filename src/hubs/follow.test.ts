@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubMessage } from "../chat/history";
 import { threadChannel } from "../chat/thread";
 import { DESK_DM, type Agent } from "../chat/types";
-import { bossTold, readAloud, readUpdate } from "../voice/useVoice";
+import { announceElsewhere, bossTold, readAloud, readUpdate } from "../voice/useVoice";
 import { readDelivered } from "./follow";
 import type { Delivered } from "./link";
 
-vi.mock("../voice/useVoice", () => ({ bossTold: vi.fn(() => false), readAloud: vi.fn(), readUpdate: vi.fn() }));
+vi.mock("../voice/useVoice", () => ({ announceElsewhere: vi.fn(() => false), bossTold: vi.fn(() => false), readAloud: vi.fn(), readUpdate: vi.fn() }));
 
 const hub = { id: "hub-1", url: "http://hub" };
 const allan: Agent = { hubId: "hub-1", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
@@ -29,6 +29,7 @@ beforeEach(() => {
   vi.mocked(bossTold).mockReset().mockReturnValue(false);
   vi.mocked(readAloud).mockReset();
   vi.mocked(readUpdate).mockReset();
+  vi.mocked(announceElsewhere).mockReset().mockReturnValue(false);
 });
 
 describe("reading a delivery aloud", () => {
@@ -55,13 +56,29 @@ describe("reading a delivery aloud", () => {
     expect(readAloud).toHaveBeenCalledTimes(2);
   });
 
-  it("leaves a boss's words in a thread, and anything not to be heard or with no words, unread", () => {
+  it("gives a boss's words in a thread, a work channel's among them, to what was said aloud there alone", () => {
     readDelivered(hub, allan, delivered({ channel: threadChannel("p1") }), told);
+    expect(vi.mocked(bossTold).mock.calls).toEqual([["hub-1/allan#p1", "m1", "The export is merged."]]);
+    expect(announceElsewhere).toHaveBeenCalledWith(allan, "hub-1/allan#p1", "update", told, "The export is merged.");
+    expect(readAloud).not.toHaveBeenCalled();
+  });
+
+  it("leaves anything not to be heard or with no words unread", () => {
     readDelivered(hub, allan, delivered(), told);
     readDelivered(hub, allan, delivered({ spoken: true }), undefined);
     readDelivered(hub, allan, delivered({ spoken: true }), { ...told, text: "" });
     expect(bossTold).toHaveBeenCalledTimes(1);
     expect(readAloud).not.toHaveBeenCalled();
+  });
+
+  it("only announces what comes while you talk with its boss in another of its conversations", () => {
+    vi.mocked(announceElsewhere).mockReturnValueOnce(true);
+    readDelivered(hub, allan, delivered({ spoken: true, channel: threadChannel("p1") }), update);
+    expect(readAloud).not.toHaveBeenCalled();
+    expect(readUpdate).not.toHaveBeenCalled();
+    readDelivered(hub, allan, delivered({ channel: "slack:C1" }), update);
+    expect(announceElsewhere).toHaveBeenCalledTimes(1);
+    expect(readUpdate).toHaveBeenCalledTimes(1);
   });
 
   it("offers what isn't to be heard, and isn't what was said aloud waits on, as an update", () => {

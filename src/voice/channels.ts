@@ -1,0 +1,91 @@
+import type { WorkChannel } from "../chat/channels";
+import type { HubMessage } from "../chat/history";
+import { useChat } from "../chat/store";
+import { splitKey, threadKey } from "../chat/thread";
+import type { DeliveryKind } from "../chat/types";
+import { groupsOf, jumpsOf, listedIn, titleOf, type Jump } from "../rooms/workList";
+import { useUi } from "../shell/ui";
+import { newsOf } from "./updates";
+
+// A boss's work channels, by voice: what's said to it goes to the channel
+// open on screen, a switch command opens another, and what another tells
+// you is announced by its name.
+
+/** The conversation of boss `base` what's said to it aloud goes to: the
+ *  work channel open in its DM in Rooms, else main. */
+export const spokenIn = (base: string): string => {
+  const anchor = useUi.getState().channels[base];
+  return anchor && listedIn(useChat.getState().channels[base] ?? [], anchor) ? threadKey(base, anchor) : base;
+};
+
+/** `text` in plain lower-case words, as it's matched. */
+const wordsOf = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+const SWITCH = /^(?:(?:ok|okay|please|now)\s+)*(?:(?:switch|go|move|jump|change|take me)(?:\s+back)?|back)\s+to\s+(?:the\s+)?(.+?)(?:\s+(?:channel|please))*$/;
+const MAIN = new Set(["main", "main chat", "main conversation"]);
+
+/** What a switch command asks for: the one place it names, or the places
+ *  it could be. */
+export type SwitchAsked = { to: Jump } | { among: Jump[] };
+
+/** The place among `channels`, boss's Work list, that `text` asks to
+ *  switch to ("switch to billing export", "back to main"): by its whole
+ *  title, else the titles it starts, else those with all its words, in the
+ *  order the list shows them. None when `text` asks for no switch, or for
+ *  a place the list hasn't: it's for the boss. */
+export const switchAsked = (text: string, channels: readonly WorkChannel[]): SwitchAsked | null => {
+  const asked = SWITCH.exec(wordsOf(text))?.[1];
+  if (!asked) return null;
+  const [main, ...places] = jumpsOf(groupsOf(channels), "");
+  if (MAIN.has(asked)) return { to: main! };
+  const titled = places.map((place) => ({ place, words: wordsOf(place.title) }));
+  const wanted = asked.split(" ");
+  const tiers = [
+    titled.filter((t) => t.words === asked),
+    titled.filter((t) => t.words.startsWith(asked)),
+    titled.filter((t) => wanted.every((w) => t.words.split(" ").includes(w))),
+  ];
+  const found = tiers.find((tier) => tier.length)?.map((t) => t.place) ?? [];
+  return found.length === 1 ? { to: found[0]! } : found.length ? { among: found } : null;
+};
+
+/** What's said of a switch to `asked`. */
+export const switchSaid = (asked: SwitchAsked): string =>
+  "to" in asked
+    ? asked.to.anchor === null
+      ? "Back in main."
+      : `Now in ${asked.to.title}.`
+    : `Which one: ${asked.among
+        .map((p) => p.title)
+        .join(", ")
+        .replace(/, ([^,]*)$/, " or $1")}?`;
+
+/** The ids of boss `base`'s rows in main that are your words moved to a
+ *  work channel. */
+export const movedRows = (base: string): ReadonlySet<string> =>
+  new Set((useChat.getState().histories[base]?.messages ?? []).filter((m) => m.moved).map((m) => m.id));
+
+/** The work channel of boss `base` your words `text` in main were moved
+ *  to, by a row of main not among `kept`, where they were and it's listed. */
+export const movedTo = (base: string, text: string, kept: ReadonlySet<string>): WorkChannel | undefined => {
+  const { histories, channels } = useChat.getState();
+  const row = histories[base]?.messages.find((m) => m.moved && !kept.has(m.id) && m.content.trim() === text.trim());
+  return row && channels[base]?.find((c) => c.conversation === row.moved);
+};
+
+/** What's announced of `said`, delivered as `kind` in boss `base`'s
+ *  conversation `key` while you're talking with it in another: what needs
+ *  you, by the conversation's name with its question, and a word of its
+ *  own to you that notifies, by name alone. None for the rest. */
+export const announcement = (base: string, key: string, kind: DeliveryKind, said: HubMessage, text: string): string | null => {
+  const anchor = splitKey(key).parent ?? null;
+  const channel = anchor === null ? undefined : useChat.getState().channels[base]?.find((c) => c.anchor === anchor);
+  const name = anchor === null ? "Main" : channel ? titleOf(channel) : "A thread";
+  if (newsOf(kind, said)?.includes("needs_you")) return `${name} needs you. ${text}`;
+  return said.mark?.told && said.mark.notify ? `${name} has an update.` : null;
+};
