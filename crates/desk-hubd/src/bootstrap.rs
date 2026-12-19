@@ -1,18 +1,18 @@
 //! Makes Desk a paired device of its own local hub, linked to the person
 //! who owns this computer, so chat works (`/ws` refuses the admin token). Uses the
 //! hub's existing admin endpoints; idempotent, so it runs on every start.
-//! On the person's own computer it also makes Desk's local agent theirs, so
-//! their paired Desk reaches it as they do.
+//! On the person's own computer it also gives the local agents no one owns
+//! to them, so their paired Desk reaches them as they do.
 
 use std::time::Duration;
 
 use desk_core::host::Host;
 use desk_core::{LOCAL_HUB_ID, Paths, Secrets, device_token_account};
-
-use crate::config::{DESK_AGENT, Mode};
 use eyre::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::config::Mode;
 
 const DEVICE_KIND: &str = "desktop_device";
 
@@ -250,28 +250,38 @@ async fn device_token(hub: &Hub, owner: &Owner, person: &Person) -> Result<Strin
     Ok(token)
 }
 
-/// Whether the hub's `GET /api/agents/{id}` says the agent is `owner`'s.
-fn owned_by(agent: &Value, owner: &Owner) -> bool {
-    agent["owner_id"].as_str() == Some(owner.identity_id.as_str())
-        && agent["owner_type"].as_str() == Some("user")
+/// The agents of the hub's `GET /api/agents` that have no owner.
+fn ownerless(agents: &Value) -> Vec<&str> {
+    agents["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["owner_id"].as_str().is_none_or(str::is_empty))
+        .filter_map(|a| a["id"].as_str())
+        .collect()
 }
 
-/// Makes Desk's local agent the owner's, so their paired Desk, never the
-/// hub's admin, reaches it (its reminders, asks and memories). An agent
-/// already theirs is left be; else the hub takes the owner at once and keeps
-/// it in its own record of the agent from then on.
-async fn ensure_agent_owner(hub: &Hub, owner: &Owner) -> Result<()> {
-    let path = format!("/api/agents/{DESK_AGENT}");
-    if owned_by(&hub.admin(reqwest::Method::GET, &path, None).await?, owner) {
-        return Ok(());
+/// Gives every agent of the local hub that has no owner (Desk's own agent
+/// and the crew it made, as Desk made them before) to the computer's owner,
+/// so their paired Desk, never the hub's admin, reaches them. An agent
+/// already someone's is left be; the hub keeps the owner it is given.
+async fn ensure_agents_owned(hub: &Hub, owner: &Owner) -> Result<()> {
+    let agents = hub.admin(reqwest::Method::GET, "/api/agents", None).await?;
+    for id in ownerless(&agents) {
+        match hub
+            .admin(
+                reqwest::Method::PATCH,
+                &format!("/api/agents/{}", urlencode(id)),
+                Some(json!({ "owner_id": owner.identity_id, "owner_type": "user" })),
+            )
+            .await
+        {
+            Ok(_) => tracing::info!(agent = id, "a local agent is now the computer's owner's"),
+            Err(e) => {
+                tracing::warn!(agent = id, error = %e, "could not give a local agent to the computer's owner")
+            }
+        }
     }
-    hub.admin(
-        reqwest::Method::PATCH,
-        &path,
-        Some(json!({ "owner_id": owner.identity_id, "owner_type": "user" })),
-    )
-    .await?;
-    tracing::info!("Desk's local agent is now its owner's");
     Ok(())
 }
 
@@ -322,8 +332,8 @@ async fn wait_for_hub(hub: &Hub, retry: &Retry) {
 }
 
 /// Waits for the hub, then makes sure Desk holds a device token for it that
-/// resolves to the owner, and, on the person's own computer, that Desk's
-/// local agent is the owner's.
+/// resolves to the owner, and, on the person's own computer, that the local
+/// agents no one owns are the owner's.
 pub async fn run(
     paths: &Paths,
     gateway: &str,
@@ -348,9 +358,9 @@ pub async fn run(
     let person = tokio::task::spawn_blocking(move || person(&named)).await?;
     let owner = ensure_owner(&hub, paths, &person).await?;
     if mode == Mode::Desktop
-        && let Err(e) = ensure_agent_owner(&hub, &owner).await
+        && let Err(e) = ensure_agents_owned(&hub, &owner).await
     {
-        tracing::warn!(error = %e, "could not make Desk's local agent its owner's");
+        tracing::warn!(error = %e, "could not give the local agents to the computer's owner");
     }
     let env = std::env::vars().collect();
     let secrets = Secrets::for_host(paths, &Host::running_here(&env))?;
@@ -393,14 +403,18 @@ mod tests {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let mut buf = [0u8; 2048];
                 let _ = sock.read(&mut buf).await;
-                let _ = sock
-                    .write_all(
-                        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
-                    )
-                    .await;
+                let _ = sock.write_all(ok("{}").as_bytes()).await;
             }
         });
         (format!("http://{addr}"), served)
+    }
+
+    /// A `200 OK` answering `body` as JSON.
+    fn ok(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
     }
 
     fn test_hub(base: String) -> Hub {
@@ -539,9 +553,9 @@ mod tests {
     /// Each request a hub was sent, as its line and body.
     type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
 
-    /// A hub whose Desk agent has `agent` for its owner fields, answering
-    /// every call with it. Returns its address and what it was sent.
-    fn agent_hub(agent: Value) -> (String, Seen) {
+    /// A hub answering every call with `answer`. Returns its address and
+    /// what it was sent.
+    fn answering_hub(answer: Value) -> (String, Seen) {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -575,16 +589,7 @@ mod tests {
                 log.lock()
                     .unwrap()
                     .push((line, serde_json::from_str(&body).unwrap_or(Value::Null)));
-                let answer = agent.to_string();
-                let _ = sock
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
-                            answer.len()
-                        )
-                        .as_bytes(),
-                    )
-                    .await;
+                let _ = sock.write_all(ok(&answer.to_string()).as_bytes()).await;
             }
         });
         (format!("http://{addr}"), seen)
@@ -596,61 +601,52 @@ mod tests {
         }
     }
 
-    fn lines(seen: &Seen) -> Vec<String> {
-        seen.lock()
-            .unwrap()
-            .iter()
-            .map(|(l, _)| l.clone())
-            .collect()
+    /// Local agents as the hub lists them to its admin: Desk's own and a
+    /// crew member's with no owner (one with none said, one empty), the
+    /// owner's own, and a team's.
+    fn roster() -> Value {
+        json!({"agents": [
+            {"id": "desk", "owner_id": null, "owner_type": null},
+            {"id": "release-captain", "owner_type": "user"},
+            {"id": "scout", "owner_id": "", "owner_type": "user"},
+            {"id": "mine", "owner_id": owner().identity_id, "owner_type": "user"},
+            {"id": "ops", "owner_id": "team-ops", "owner_type": "team"},
+        ]})
     }
 
-    /// An install whose Desk agent has no owner, as every one before had,
-    /// is given the computer's owner.
+    /// Only the agents no one owns are given to the computer's owner: an
+    /// agent already someone's, the owner's or a team's, is left be.
     #[tokio::test]
-    async fn an_ownerless_desk_agent_is_given_the_owner() {
-        let (base, seen) =
-            agent_hub(json!({"id": DESK_AGENT, "owner_id": null, "owner_type": "user"}));
-        ensure_agent_owner(&test_hub(base), &owner()).await.unwrap();
+    async fn the_ownerless_local_agents_are_given_the_owner() {
+        let (base, seen) = answering_hub(roster());
+        ensure_agents_owned(&test_hub(base), &owner())
+            .await
+            .unwrap();
+        let given = json!({"owner_id": owner().identity_id, "owner_type": "user"});
         assert_eq!(
-            lines(&seen),
+            *seen.lock().unwrap(),
             [
-                "GET /api/agents/desk HTTP/1.1",
-                "PATCH /api/agents/desk HTTP/1.1"
+                ("GET /api/agents HTTP/1.1".to_string(), Value::Null),
+                ("PATCH /api/agents/desk HTTP/1.1".to_string(), given.clone()),
+                (
+                    "PATCH /api/agents/release-captain HTTP/1.1".to_string(),
+                    given.clone()
+                ),
+                ("PATCH /api/agents/scout HTTP/1.1".to_string(), given),
             ]
         );
-        assert_eq!(
-            seen.lock().unwrap()[1].1,
-            json!({"owner_id": owner().identity_id, "owner_type": "user"})
-        );
     }
 
-    /// One already the owner's is left be, so a start writes nothing.
+    /// Once every agent is someone's, a start writes nothing.
     #[tokio::test]
-    async fn an_owned_desk_agent_is_left_be() {
-        let (base, seen) = agent_hub(
-            json!({"id": DESK_AGENT, "owner_id": owner().identity_id, "owner_type": "user"}),
-        );
-        ensure_agent_owner(&test_hub(base), &owner()).await.unwrap();
-        assert_eq!(lines(&seen), ["GET /api/agents/desk HTTP/1.1"]);
-    }
-
-    /// Another person's, or a team's of the same id, is not the owner's.
-    #[test]
-    fn only_the_owner_themself_owns_it() {
-        let id = owner().identity_id;
-        assert!(owned_by(
-            &json!({"owner_id": id, "owner_type": "user"}),
-            &owner()
-        ));
-        assert!(!owned_by(
-            &json!({"owner_id": id, "owner_type": "team"}),
-            &owner()
-        ));
-        assert!(!owned_by(
-            &json!({"owner_id": "someone-else", "owner_type": "user"}),
-            &owner()
-        ));
-        assert!(!owned_by(&json!({"owner_type": "user"}), &owner()));
+    async fn owned_local_agents_are_left_be() {
+        let (base, seen) = answering_hub(json!({"agents": [
+            {"id": "desk", "owner_id": owner().identity_id, "owner_type": "user"},
+        ]}));
+        ensure_agents_owned(&test_hub(base), &owner())
+            .await
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[test]

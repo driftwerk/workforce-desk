@@ -148,13 +148,14 @@ export async function createLocalAgent(
   voice?: { provider: string; model?: string; voice?: string },
 ): Promise<string> {
   const who = name.trim();
+  const owner = await hub.myId();
   // The roster may be behind the hub: an id it says is taken goes to the
   // next free one.
   const tried = [...taken];
   let id = agentId(name, tried);
   for (let n = 1; ; n++) {
     try {
-      await hub.createAgent({ id, name: who, system_prompt: instructions(who, purpose) });
+      await hub.createAgent({ id, name: who, system_prompt: instructions(who, purpose), owner_id: owner });
       break;
     } catch (e) {
       if (!(e instanceof HubError && e.status === 409) || n >= ID_TRIES) throw e;

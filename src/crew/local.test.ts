@@ -310,6 +310,7 @@ describe("making a crew member", () => {
     let config = "";
     const calls: string[] = [];
     const hub = {
+      myId: vi.fn(async () => "person-1"),
       createAgent: vi.fn(async () => void calls.push("create")),
       agentConfig: vi.fn(async () => config),
       saveAgentConfig: vi.fn(async (_id: string, toml: string) => {
@@ -336,6 +337,19 @@ describe("making a crew member", () => {
     expect(JSON.stringify(config)).toContain("v1");
     expect(JSON.stringify(config)).toContain("sonnet");
     expect(h.files["SOUL.md"]).toContain("Watch CI.");
+  });
+
+  it("makes them the person's, so their paired Desk reaches them", async () => {
+    const h = fakeHub();
+    await createLocalAgent(h.hub, "Scout", "Watch CI.", brain, []);
+    expect(h.hub.createAgent).toHaveBeenCalledWith(expect.objectContaining({ id: "scout", owner_id: "person-1" }));
+  });
+
+  it("makes nothing until Desk knows who the person is on the hub", async () => {
+    const h = fakeHub();
+    (h.hub.myId as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new HubError(503, "Desk hasn’t connected to this engine as you yet."));
+    await expect(createLocalAgent(h.hub, "Scout", "Watch CI.", brain, [])).rejects.toMatchObject({ status: 503 });
+    expect(h.hub.createAgent).not.toHaveBeenCalled();
   });
 
   it("leaves nothing half-made: a step that fails removes them again", async () => {

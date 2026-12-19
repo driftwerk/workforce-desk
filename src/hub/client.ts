@@ -810,9 +810,12 @@ export class DeskHub {
   saveVoiceKey = (provider: string, key: string): Promise<void> =>
     this.call("POST", `/api/desk/voice/keys/${encodeURIComponent(provider)}`, { key });
 
-  /** The local agents themselves, created and configured on the person's behalf. */
-  createAgent = (agent: { id: string; name: string; system_prompt: string }): Promise<unknown> =>
-    this.call("POST", "/api/agents", agent);
+  /** The person's id on this hub, as their paired Desk is taken to be. */
+  myId = async (): Promise<string> => (await this.asPerson<{ id: string }>("GET", "/api/me")).id;
+  /** The local agents themselves, created and configured on the person's
+   *  behalf, and theirs (`owner_id`), so their paired Desk reaches them. */
+  createAgent = (agent: { id: string; name: string; system_prompt: string; owner_id: string }): Promise<unknown> =>
+    this.call("POST", "/api/agents", { ...agent, owner_type: "user" });
   deleteAgent = (id: string): Promise<unknown> => this.call("DELETE", `/api/agents/${encodeURIComponent(id)}`);
   /** A new name and, for agents Desk made, the instructions that say it. */
   renameAgent = (id: string, name: string, systemPrompt?: string): Promise<unknown> =>
