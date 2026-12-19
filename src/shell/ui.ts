@@ -56,6 +56,9 @@ interface UiState {
   /** The thread open beside each DM, by agent key: the id of the message it
    *  is on. */
   dmThreads: Record<string, string>;
+  /** The channel open in each boss's Work list, by its DM's key: the
+   *  anchor of the thread it is. A boss with none shows its main one. */
+  channels: Record<string, string>;
   /** Conversations scrolled up from their newest message, by pane
    *  (`dm:<agent>`, `room:<id>`); one at its newest has none. */
   anchors: Record<string, Anchor>;
@@ -92,6 +95,9 @@ interface UiState {
   setAgentFile: (agent: string, file: string) => void;
   setRoomThread: (room: string, thread: string | null) => void;
   setDmThread: (agent: string, parent: string | null) => void;
+  /** Opens boss `boss`'s channel on `anchor` in place of its main
+   *  conversation; null goes back to main. */
+  setChannel: (boss: string, anchor: string | null) => void;
   setAnchor: (pane: string, anchor: Anchor | null) => void;
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
@@ -109,6 +115,7 @@ export const useUi = create<UiState>((set) => ({
   agentFiles: {},
   roomThreads: {},
   dmThreads: {},
+  channels: {},
   anchors: {},
   panelWidths: {},
   panelFocus: null,
@@ -149,6 +156,12 @@ export const useUi = create<UiState>((set) => ({
     set((s) => {
       const { [agent]: _was, ...rest } = s.dmThreads;
       return { dmThreads: parent ? { ...rest, [agent]: parent } : rest };
+    }),
+  setChannel: (boss, anchor) =>
+    set((s) => {
+      if ((s.channels[boss] ?? null) === anchor) return s;
+      const { [boss]: _was, ...rest } = s.channels;
+      return { channels: anchor ? { ...rest, [boss]: anchor } : rest };
     }),
   setAnchor: (pane, anchor) =>
     set((s) => {

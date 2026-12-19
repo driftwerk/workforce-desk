@@ -1,7 +1,8 @@
 // `ui.main`: what the main window shows — Floor or Rooms, the room or DM
 // that's open, the session card, the DM beside the Floor, the right-hand
 // panels' widths and the one focused, whether the Floor's Activity list is
-// open or docked, the settings page and its section,
+// open or docked, the settings page and its section, each boss's open work
+// channel,
 // each agent's tab and the panes' scroll positions. Dialogs aren't kept: they
 // reopen on nothing.
 
@@ -34,6 +35,9 @@ export interface MainUi {
   agentFiles: Record<string, string>;
   /** The thread open in each room. */
   roomThreads: Record<string, string>;
+  /** The work channel open in each boss's Work list; absent from an older
+   *  Desk's. */
+  channels?: Record<string, string>;
   /** Conversations scrolled up from their newest message. */
   anchors: Record<string, Anchor>;
   /** Each right-hand panel kind's width, once dragged. */
@@ -59,6 +63,7 @@ export const DEFAULT_UI: MainUi = {
   scroll: {},
   agentFiles: {},
   roomThreads: {},
+  channels: {},
   anchors: {},
   panelWidths: {},
   panelFocus: null,
@@ -97,6 +102,7 @@ export const sanitize = (raw: unknown): MainUi => {
     scroll: record(o.scroll, (v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0),
     agentFiles: record(o.agentFiles, (v): v is string => typeof v === "string" && v !== ""),
     roomThreads: record(o.roomThreads, (v): v is string => typeof v === "string" && v !== ""),
+    channels: record(o.channels, (v): v is string => typeof v === "string" && v !== ""),
     anchors: record(
       o.anchors,
       (v): v is Anchor =>
@@ -134,6 +140,7 @@ export const capture = (): MainUi => {
     scroll: ui.scroll,
     agentFiles: ui.agentFiles,
     roomThreads: ui.roomThreads,
+    channels: ui.channels,
     anchors: ui.anchors,
     panelWidths: ui.panelWidths,
     panelFocus: ui.panelFocus,
@@ -154,6 +161,7 @@ export const apply = (ui: MainUi): void => {
     scroll: ui.scroll,
     agentFiles: ui.agentFiles,
     roomThreads: ui.roomThreads,
+    channels: ui.channels ?? {},
     anchors: ui.anchors,
     panelWidths: ui.panelWidths,
     panelFocus: ui.panelFocus,

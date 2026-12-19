@@ -273,6 +273,27 @@
 .memory-result[aria-selected="true"] {
   background: var(--sunken);
 }
+/* ⌘K over a boss's Work list: its channels, one line each, above what
+   Desk remembers. */
+.jump-results {
+  flex: none;
+  max-height: 40%;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.jump-result {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+}
+.jump-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .memory-result-head {
   display: flex;
   align-items: center;

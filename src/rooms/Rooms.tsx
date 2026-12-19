@@ -41,6 +41,7 @@ import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf, type Around } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
+import { WorkSplit } from "./WorkChannels";
 import { openDmThread, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads } from "./DmThread";
 import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { splitKey, threadChannel } from "../chat/thread";
@@ -147,7 +148,7 @@ export function Rooms() {
   if (room) return <RoomView key={room.id} room={room} />;
   // A room put back on launch shows once the hub says what rooms it has.
   if (activeRoom && !loaded) return <Waiting />;
-  return <DirectMessage key={activeAgent ?? ""} />;
+  return <WorkSplit key={activeAgent ?? ""} base={activeAgent ?? ""} main={<DirectMessage />} />;
 }
 
 /** In place of a room or DM that's open but not loaded yet: not the empty
