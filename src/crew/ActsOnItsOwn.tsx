@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useChat } from "../chat/store";
 import type { Agent, HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
 import { unticked } from "../ui/plain";
-import { actsOnItsOwn, ranOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer, type RanOnItsOwn } from "../hub/asks";
+import { ACTS_ON_ITS_OWN_FEATURE, actsOnItsOwn, ranOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer, type RanOnItsOwn } from "../hub/asks";
 import { whenText } from "../computer/access";
 import "../styles/computer.css";
 
@@ -15,22 +16,32 @@ const CHOICES: { asks: Asks; label: string }[] = [
 /** A refusal of the switch in the person's words. */
 const said = (e: unknown): string => (e instanceof HubError && (e.status === 401 || e.status === 403) ? "Only its owner or an admin can change this." : plainError(e));
 
-/** What an older hub, one without `what` (it answers 404), says of it. */
-const olderHub = (agent: Agent, hub: HubAccount, what: string): string =>
-  hub.local ? "This version of Desk can’t do that yet. Update Desk to use it." : `${agent.name}’s hub doesn’t ${what} yet.`;
+/** Whether `hub` says it shows the switch to everyone its agent is listed
+ *  to, so that its 404 means the agent isn't shown to you. */
+const useOffered = (hub: HubAccount): boolean => useChat((s) => s.hubFeatures[hub.id]?.has(ACTS_ON_ITS_OWN_FEATURE) ?? false);
 
-/** Why reading from the hub failed: it doesn't keep it (404), or why. */
-const unread = (e: unknown): { state: "unknown" } | { state: "failed"; problem: string } =>
-  e instanceof HubError && e.status === 404 ? { state: "unknown" } : { state: "failed", problem: plainError(e) };
+/** Why the hub answered 404: on one that offers the switch, the agent isn't
+ *  listed to you; any other is older, or shows it to its owner alone. */
+const unshown = (agent: Agent, hub: HubAccount, offered: boolean): string =>
+  offered
+    ? `${agent.name} isn’t shared with you on its hub.`
+    : hub.local
+      ? "This version of Desk can’t do that yet. Update Desk to use it."
+      : `${agent.name}’s hub needs an update to show this here.`;
 
-/** What the agent's hub said: its answer, that it has no such switch (an
- *  older hub: 404), or why it couldn't be read. */
-type Read = { state: "reading" } | { state: "read"; answer: Answer } | { state: "unknown" } | { state: "failed"; problem: string };
+/** Why reading from the hub failed: it answered 404, or why. */
+const unread = (e: unknown): { state: "unshown" } | { state: "failed"; problem: string } =>
+  e instanceof HubError && e.status === 404 ? { state: "unshown" } : { state: "failed", problem: plainError(e) };
+
+/** What the agent's hub said: its answer, 404 (`unshown`), or why it
+ *  couldn't be read. */
+type Read = { state: "reading" } | { state: "read"; answer: Answer } | { state: "unshown" } | { state: "failed"; problem: string };
 
 /** Whether `agent` acts on its own or asks you first, on its own hub: what
  *  it still asks about either way, and the rules someone set that make it
  *  ask. */
 export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
+  const offered = useOffered(hub);
   const [read, setRead] = useState<Read>({ state: "reading" });
   const [saving, setSaving] = useState<Asks | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -58,9 +69,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
     return (
       <section id="own" className="agent-section" aria-labelledby="own-head">
         <h2 id="own-head">Acts on its own</h2>
-        {read.state === "unknown" && (
-          <p className="small faint">{olderHub(agent, hub, "have this setting")}</p>
-        )}
+        {read.state === "unshown" && <p className="small faint">{unshown(agent, hub, offered)}</p>}
         {read.state === "failed" && (
           <p className="small state-blocked" role="alert">
             {read.problem}{" "}
@@ -133,8 +142,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
             </div>
           </div>
         )}
-        <DoneOnItsOwn agent={agent} hub={hub} />
-        {!answer.canChange && <p className="ability-note small faint">Only its owner or an admin can change this.</p>}
+        {answer.canChange ? <DoneOnItsOwn agent={agent} hub={hub} /> : <p className="ability-note small faint">Only its owner or an admin can change this.</p>}
       </div>
       {problem && (
         <p className="small state-blocked" role="alert">
@@ -146,13 +154,15 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
 }
 
 /** What was read of what the agent did on its own: the pages so far and
- *  where the next begins, that its hub doesn't keep it, or why not. */
-type Done = { state: "reading" } | Shown | { state: "unknown" } | { state: "failed"; problem: string };
+ *  where the next begins, 404 (`unshown`), or why not. */
+type Done = { state: "reading" } | Shown | { state: "unshown" } | { state: "failed"; problem: string };
 type Shown = { state: "read"; rows: RanOnItsOwn[]; next: string | null };
 
 /** What `agent` did on its own that it would have asked you about first,
- *  newest first, a page at a time, from its own hub's audit. */
+ *  newest first, a page at a time, from its own hub's audit: for whoever
+ *  may flip its switch. */
 function DoneOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
+  const offered = useOffered(hub);
   const [done, setDone] = useState<Done>({ state: "reading" });
   const [more, setMore] = useState<"idle" | "reading" | { problem: string }>("idle");
   const shownFor = useRef(0);
@@ -201,8 +211,8 @@ function DoneOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
         <span className="ability-sub">Each of these is something it would have asked you about first.</span>
         {done.state === "reading" ? (
           <span className="small faint">Reading…</span>
-        ) : done.state === "unknown" ? (
-          <span className="small faint">{olderHub(agent, hub, "keep this")}</span>
+        ) : done.state === "unshown" ? (
+          <span className="small faint">{unshown(agent, hub, offered)}</span>
         ) : done.state === "failed" ? (
           <span className="small state-blocked" role="alert">
             {done.problem}{" "}
