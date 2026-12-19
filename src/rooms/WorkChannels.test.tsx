@@ -9,9 +9,11 @@ import { FEATURES, type ChatMessage, type ServerMessage } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { SearchMemory } from "../memory/SearchMemory";
 import { servePictures } from "../pictures/testing";
+import { useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
+import { useBossUpdatesOf } from "./bossState";
 import { DirectMessage } from "./Rooms";
-import { openDmThread } from "./DmThread";
+import { DmThreadPanel, openDmThread } from "./DmThread";
 import { PaneWork, SideWork, WorkSplit } from "./WorkChannels";
 
 // A boss's Work list: main and its channels in a column beside the DM,
@@ -202,6 +204,36 @@ describe("a boss's Work list", () => {
     openDmThread(BASE, "row-5");
     expect(useUi.getState().dmThreads[BASE]).toBe("row-5");
     expect(opened()).toBe("row-1");
+  });
+
+  it("lets a plain thread copy its reply to the chat for a boss with channels on, though Always reply in a thread was chosen", async () => {
+    useSettings.setState({ threadReplies: [BASE] });
+    await shown();
+    const starts = { ...live(), features: new Set<string>([...FEATURED, FEATURES.threadStarts]) };
+    const updates = (channels: string) => ({
+      [BASE]: {
+        settings: { channels },
+        preset: null,
+        options: ["channels"],
+        nextRoundup: null,
+        held: { roundup: 0, kept: 0, needsYou: 0 },
+        quietNow: false,
+        store: "config" as const,
+      },
+    });
+    act(() => {
+      useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: starts } }));
+      useBossUpdatesOf.setState(updates("on"));
+    });
+    render(<DmThreadPanel agent={agent} hub={hub} parent="row-5" />);
+    try {
+      expect(await screen.findByLabelText(/Also send to the chat/)).toBeTruthy();
+      act(() => useBossUpdatesOf.setState(updates("off")));
+      expect(screen.queryByLabelText(/Also send to the chat/)).toBeNull();
+    } finally {
+      useSettings.setState({ threadReplies: [] });
+      useBossUpdatesOf.setState({}, true);
+    }
   });
 
   it("never marks the channel open unread", async () => {

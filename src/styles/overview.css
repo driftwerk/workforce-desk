@@ -2093,6 +2093,18 @@ a.ref {
   padding: 0;
   border: 0;
 }
+/* Each of the work channels' settings under a rule of its own. */
+.upd-channels-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.upd-channels-part > b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
 /* Its options one under another, each its own height. */
 .upd-field .oversee-check {
   flex: none;

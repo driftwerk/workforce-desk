@@ -17,7 +17,7 @@ import { Failover } from "./Failover";
 import { AGENT_FILES, ago, useDrafts } from "./files";
 import { mentionPlace, NAME_TAKEN, nameTaken, purposeOf, renameLocalAgent, setAgentBackground, setAgentBrain, setAgentConversation, setAgentPurpose, setAgentVoice } from "./local";
 import { tickFloor, useFloor } from "../floor/store";
-import type { Choice, NameMention } from "../hub/types";
+import type { BossUpdates, Choice, NameMention } from "../hub/types";
 import { useOverview } from "../overview/store";
 import { useUi } from "../shell/ui";
 import { PictureField } from "../pictures/PictureField";
@@ -25,7 +25,8 @@ import { useAgentImage } from "../pictures/who";
 import { CheckingIn, HowTheyRemember, HowTheyWork } from "./AgentAbilities";
 import { BossPlans } from "./PlanRow";
 import { UpdatesSettings } from "./Updates";
-import { conversing, useBossState } from "../rooms/bossState";
+import { conversing, useBossState, useBossUpdates } from "../rooms/bossState";
+import { channelsOn } from "./cadence";
 import { useOutOfSight } from "../panels/Stage";
 import { OverseesTheCrew } from "./OverseesTheCrew";
 import { MailSorting, useMailSorting } from "./MailSorting";
@@ -69,6 +70,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const speaks = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
   const notifies = useChat((s) => s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE) ?? false);
   const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
+  const updates = useBossUpdates(conversation ? agentKey(agent) : null, hub, agent.id, inSight);
   return (
     <div className="agent-page">
       <div className="agent-settings">
@@ -79,7 +81,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
         <Sound agent={agent} local={local} />
         <SpokenUpdates agent={agent} hub={hub} />
-        <Replying agent={agent} />
+        <Replying agent={agent} updates={updates} />
         <AgentAlarms agent={agent} />
         <AgentNotices agent={agent} />
         {local && <HowTheyRemember agent={agent} ago={ago} />}
@@ -720,14 +722,15 @@ function Learning({ agent, learning, onChange }: { agent: Agent; learning: Learn
 const OPENAI_KEY = "speech/openai/api_key";
 
 /** How they reply in their DM: always in a thread, on a hub that can start
- *  one on a new message; nothing where it can't. */
-function Replying({ agent }: { agent: Agent }) {
+ *  one on a new message; nothing where it can't, or for a boss with work
+ *  channels (by its `updates`), which gives each piece of work its own. */
+function Replying({ agent, updates }: { agent: Agent; updates: BossUpdates | null | undefined }) {
   const key = agentKey(agent);
   const features = useChat((s) => s.conversations[key]?.features ?? s.hubFeatures[agent.hubId]);
   const on = useRepliesInThreads(key);
   // A grid's own window saves no settings: it's changed from the main one.
   const detached = useDesk((s) => s.detached);
-  if (!canStartThreads(features) || detached) return null;
+  if (!canStartThreads(features) || detached || channelsOn(updates, features)) return null;
   return (
     <section id="replying" className="agent-section" aria-labelledby="replying-head">
       <h2 id="replying-head">How they reply</h2>

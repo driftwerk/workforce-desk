@@ -4,8 +4,10 @@ import {
   BALANCED,
   cadenceOf,
   changed,
+  channelsOn,
   comesNow,
   offeredBy,
+  parallelOffered,
   presetOf,
   type PresetName,
   problemOf,
@@ -127,11 +129,59 @@ describe("a conversation boss's settings", () => {
     expect(changed(BALANCED, { set: { stopped: "ask" } }).stopped).toBe("ask");
   });
 
+  it("read the work channels' settings as the hub does, and refuse in its words what it would", () => {
+    expect(readUpdates({ channels: "off", pointers: "needs", move: "auto", max_parallel: 8 })).toEqual({
+      cadence: { ...BALANCED, channels: "off", pointers: "needs", moves: "auto", maxParallel: 8 },
+      problem: null,
+    });
+    expect(readUpdates({}).cadence).toMatchObject({ channels: "on", pointers: null, moves: "propose", maxParallel: 3 });
+    for (const [u, said] of [
+      [{ channels: "maybe" }, "Work channels must be on or off."],
+      [{ channels: true }, "Work channels must be on or off."],
+      [{ max_parallel: 0 }, "How many channels work at once must be a whole number from 1 to 8."],
+      [{ max_parallel: 9 }, "How many channels work at once must be a whole number from 1 to 8."],
+      [{ max_parallel: "3" }, "How many channels work at once must be a whole number from 1 to 8."],
+      [{ max_parallel: 2.5 }, "How many channels work at once must be a whole number from 1 to 8."],
+      [{ pointers: "some" }, "What main shows of its channels must be a line for each update, only what needs you, or nothing."],
+      [{ move: "ask" }, "What happens to your words in main about a channel's work must be an offer to move them, moving them, or never."],
+    ] as const)
+      expect(readUpdates(u).problem).toBe(said);
+    expect(wireOf({ set: { channels: "off", pointers: "off", moves: "never", maxParallel: 5 } })).toEqual({
+      channels: "off",
+      pointers: "off",
+      move: "never",
+      max_parallel: 5,
+    });
+  });
+
+  it("tell a preset by the pointers where they're said, as the hub's presets set them", () => {
+    const said = { ...BALANCED, pointers: "line" as const };
+    expect(withPreset(said, "very_quiet").pointers).toBe("needs");
+    expect(withPreset(withPreset(said, "very_quiet"), "balanced").pointers).toBe("line");
+    expect(presetOf(withPreset(said, "very_quiet"))).toBe("very_quiet");
+    expect(presetOf({ ...withPreset(said, "very_quiet"), pointers: "line" })).toBeNull();
+    expect(presetOf({ ...said, pointers: "off" })).toBeNull();
+    expect(withPreset(BALANCED, "very_quiet").pointers).toBeNull();
+    expect(presetOf(withPreset(BALANCED, "very_quiet"))).toBe("very_quiet");
+    expect(wireOf({ set: withPreset(BALANCED, "very_quiet") })).not.toHaveProperty("pointers");
+  });
+
+  it("never write the work channels' settings into a classic boss's config", () => {
+    const out = withCadence("", { ...BALANCED, channels: "off", pointers: "off", maxParallel: 5 });
+    expect(out).not.toMatch(/channels|pointers|max_parallel|move/);
+  });
+
+  it("offer how many channels work at once with the one kept among them", () => {
+    expect(parallelOffered(3)).toEqual([1, 2, 3, 5, 8]);
+    expect(parallelOffered(4)).toEqual([1, 2, 3, 4, 5, 8]);
+  });
+
   it("offer only what the hub understands", () => {
     const none = offeredBy([]);
     expect(none.rows.map((r) => r.key)).not.toContain("stopped");
     expect(none.presets.map((p) => p.key)).toEqual(["as_it_happens", "balanced", "roundups_only"]);
-    expect([none.needsYouOff, none.workingNotes]).toEqual([false, false]);
+    expect([none.needsYouOff, none.workingNotes, none.channels]).toEqual([false, false, false]);
+    expect(offeredBy(["channels"]).channels).toBe(true);
     expect(ALL.rows.map((r) => r.key)).toContain("stopped");
     expect(ALL.presets.map((p) => p.key)).toContain("very_quiet");
     expect(offeredBy(["stopped"]).workingNotes).toBe(false);
@@ -166,6 +216,21 @@ describe("what a conversation boss's hub answers of its updates", () => {
     expect(workingNotesOf(updates({ working_notes: "off" }, { options: [] }))).toBeNull();
     expect(workingNotesOf(null)).toBeNull();
     expect(workingNotesOf(undefined)).toBeNull();
+  });
+
+  it("says channels are on only where the hub offers the switch, says it on, and has work channels", () => {
+    const channels = new Set(["boss.work_channels"]);
+    const offered = { options: ["working_notes", "channels"] };
+    expect(channelsOn(updates({ channels: "on" }, offered), channels)).toBe(true);
+    expect(channelsOn(updates({ channels: " on " }, offered), channels)).toBe(true);
+    expect(channelsOn(updates({ channels: "off" }, offered), channels)).toBe(false);
+    expect(channelsOn(updates({}, offered), channels)).toBe(false);
+    expect(channelsOn(updates({ channels: true }, offered), channels)).toBe(false);
+    expect(channelsOn(updates({ channels: "on" }), channels)).toBe(false);
+    expect(channelsOn(updates({ channels: "on" }, offered), new Set())).toBe(false);
+    expect(channelsOn(updates({ channels: "on" }, offered), undefined)).toBe(false);
+    expect(channelsOn(null, channels)).toBe(false);
+    expect(channelsOn(undefined, channels)).toBe(false);
   });
 
   it("lets what needs you through only as the hub's gate would: right away, to Desk, and in the quiet hours only when they let it", () => {

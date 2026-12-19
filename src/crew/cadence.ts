@@ -1,5 +1,6 @@
 import { parse, stringify } from "smol-toml";
 import type { DeskHub } from "../hub/client";
+import { FEATURES } from "../chat/types";
 import type { BossUpdates } from "../hub/types";
 
 // How and when a boss tells you what happened: its `[oversight.updates]`
@@ -12,9 +13,13 @@ export type Decided = "important" | "important_right_away" | "all" | "ask";
 export type PresetName = "as_it_happens" | "balanced" | "roundups_only" | "very_quiet";
 export type Row = "needs_you" | "problems" | "finished" | "progress" | "routine" | "stopped";
 export type WorkingNotes = "off" | "important" | "all";
+/** What main shows of each update its work channels make. */
+export type Pointers = "line" | "needs" | "off";
+/** What comes of your words in main about one channel's work. */
+export type Moves = "propose" | "auto" | "never";
 /** What a hub that runs its boss as one conversation understands beyond
  *  the classic settings, as its updates API lists them. */
-export type UpdatesOption = "needs_you_off" | "stopped" | "working_notes" | "very_quiet";
+export type UpdatesOption = "needs_you_off" | "stopped" | "working_notes" | "very_quiet" | "channels";
 
 export interface Cadence {
   needs_you: Route;
@@ -32,6 +37,13 @@ export interface Cadence {
   decisions: Decided;
   /** Which of its working notes the chat shows. */
   workingNotes: WorkingNotes;
+  /** A channel of its own for each piece of work. */
+  channels: "on" | "off";
+  /** Null where the settings don't say, so no preset is told by it. */
+  pointers: Pointers | null;
+  moves: Moves;
+  /** How many channels take a turn at once. */
+  maxParallel: number;
 }
 
 export const ROWS: readonly { key: Row; title: string; about: string }[] = [
@@ -101,28 +113,53 @@ export const WORKING_NOTES: readonly { key: WorkingNotes; title: string; about: 
   { key: "off", title: "Off", about: "None in the chat. The roundup sums them up." },
 ];
 
-/** What each preset sets: the six rows, the roundup and the working
- *  notes. */
-const ROW_SETS: Record<PresetName, { rows: Record<Row, Route>; roundup: RoundupEvery; workingNotes: WorkingNotes }> = {
+export const POINTERS: readonly { key: Pointers; title: string }[] = [
+  { key: "line", title: "One line" },
+  { key: "needs", title: "Only what needs you" },
+  { key: "off", title: "Nothing" },
+];
+
+export const MOVES: readonly { key: Moves; title: string; about: string }[] = [
+  { key: "propose", title: "Offer to move it", about: "One click moves it to the work’s channel." },
+  { key: "auto", title: "Move it for me", about: "Desk moves it and leaves a line in main." },
+  { key: "never", title: "Leave it in main", about: "Desk answers where you wrote." },
+];
+
+const ON_OFF = [{ key: "on" }, { key: "off" }] as const;
+
+/** The most channels that may take a turn at once, as the hub takes it. */
+export const MOST_PARALLEL = 8;
+
+/** How many channels may work at once, as offered: `kept` among them,
+ *  whatever it is. */
+export const parallelOffered = (kept: number): number[] => [...new Set([1, 2, 3, 5, MOST_PARALLEL, kept])].sort((a, b) => a - b);
+
+/** What each preset sets: the six rows, the roundup, the working notes
+ *  and what main shows of its channels' updates. */
+const ROW_SETS: Record<PresetName, { rows: Record<Row, Route>; roundup: RoundupEvery; workingNotes: WorkingNotes; pointers: Pointers }> = {
   as_it_happens: {
     rows: { needs_you: "right_away", problems: "right_away", finished: "right_away", progress: "right_away", routine: "ask", stopped: "right_away" },
     roundup: "never",
     workingNotes: "important",
+    pointers: "line",
   },
   balanced: {
     rows: { needs_you: "right_away", problems: "right_away", finished: "roundup", progress: "roundup", routine: "ask", stopped: "right_away" },
     roundup: "1h",
     workingNotes: "important",
+    pointers: "line",
   },
   roundups_only: {
     rows: { needs_you: "right_away", problems: "roundup", finished: "roundup", progress: "roundup", routine: "ask", stopped: "right_away" },
     roundup: "1h",
     workingNotes: "important",
+    pointers: "line",
   },
   very_quiet: {
     rows: { needs_you: "roundup", problems: "roundup", finished: "roundup", progress: "ask", routine: "ask", stopped: "roundup" },
     roundup: "2h",
     workingNotes: "off",
+    pointers: "needs",
   },
 };
 
@@ -136,6 +173,7 @@ export const offeredBy = (options: readonly string[]) => {
     presets: PRESETS.filter((p) => p.key !== "very_quiet" || has("very_quiet")),
     needsYouOff: has("needs_you_off"),
     workingNotes: has("working_notes"),
+    channels: has("channels"),
   };
 };
 export type Offered = ReturnType<typeof offeredBy>;
@@ -152,20 +190,30 @@ export const BALANCED: Cadence = {
   quietNeedsYou: true,
   decisions: "important",
   workingNotes: "important",
+  channels: "on",
+  pointers: null,
+  moves: "propose",
+  maxParallel: 3,
 };
 
-/** `c` with preset `p`'s six rows, roundup and working notes; the rest as
- *  it was. */
+/** `c` with preset `p`'s six rows, roundup, working notes and pointers
+ *  (where `c` says them); the rest as it was. */
 export const withPreset = (c: Cadence, p: PresetName): Cadence => {
-  const { rows, roundup, workingNotes } = ROW_SETS[p];
-  return { ...c, ...rows, roundup, workingNotes };
+  const { rows, roundup, workingNotes, pointers } = ROW_SETS[p];
+  return { ...c, ...rows, roundup, workingNotes, pointers: c.pointers === null ? null : pointers };
 };
 
-/** The preset `c`'s rows, roundup and working notes are; null: Custom. */
+/** The preset `c`'s rows, roundup, working notes and pointers (where it
+ *  says them) are; null: Custom. */
 export const presetOf = (c: Cadence): PresetName | null =>
   PRESETS.find(({ key }) => {
-    const { rows, roundup, workingNotes } = ROW_SETS[key];
-    return ROWS.every((r) => c[r.key] === rows[r.key]) && c.roundup === roundup && c.workingNotes === workingNotes;
+    const { rows, roundup, workingNotes, pointers } = ROW_SETS[key];
+    return (
+      ROWS.every((r) => c[r.key] === rows[r.key]) &&
+      c.roundup === roundup &&
+      c.workingNotes === workingNotes &&
+      (c.pointers === null || c.pointers === pointers)
+    );
   })?.key ?? null;
 
 /** A change to a boss's update settings: a preset, or some of them. */
@@ -270,9 +318,37 @@ export const readUpdates = (u: Readonly<Record<string, unknown>>): { cadence: Ca
       "Which of its decisions you hear of must be the important ones in the roundup, the important ones right away, every one in the roundup, or only when you ask.",
     ),
     workingNotes: one("working_notes", WORKING_NOTES, d.workingNotes, "Which of its working notes you see must be none, the important ones, or all."),
+    channels: one("channels", ON_OFF, d.channels, "Work channels must be on or off."),
+    pointers:
+      "pointers" in u
+        ? one("pointers", POINTERS, "line", "What main shows of its channels must be a line for each update, only what needs you, or nothing.")
+        : d.pointers,
+    moves: one(
+      "move",
+      MOVES,
+      d.moves,
+      "What happens to your words in main about a channel's work must be an offer to move them, moving them, or never.",
+    ),
+    maxParallel: (() => {
+      if (!("max_parallel" in u)) return d.maxParallel;
+      const n = u.max_parallel;
+      if (Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MOST_PARALLEL) return n as number;
+      problems.push(`How many channels work at once must be a whole number from 1 to ${MOST_PARALLEL}.`);
+      return d.maxParallel;
+    })(),
   };
   return { cadence, problem: problems[0] ?? problemOf(cadence) };
 };
+
+/** Whether a conversation boss opens a channel for each piece of work, as
+ *  its hub (with `features`) answers `updates`: never where that hub
+ *  doesn't offer the switch, isn't known yet, or doesn't say. */
+export const channelsOn = (updates: BossUpdates | null | undefined, features: ReadonlySet<string> | null | undefined): boolean =>
+  !!features?.has(FEATURES.workChannels) &&
+  Array.isArray(updates?.options) &&
+  offeredBy(updates.options).channels &&
+  typeof updates.settings?.channels === "string" &&
+  updates.settings.channels.trim() === "on";
 
 /** Which of a conversation boss's working notes its chat shows you, as
  *  its hub answers `updates`; null (all of them) where that hub doesn't
@@ -321,15 +397,21 @@ const KEY_OF: Record<keyof Cadence, string> = {
   quietNeedsYou: "quiet_needs_you",
   decisions: "decisions",
   workingNotes: "working_notes",
+  channels: "channels",
+  pointers: "pointers",
+  moves: "move",
+  maxParallel: "max_parallel",
 };
 
 /** `change` as the hub's updates API takes it: its preset, or the keys it
- *  sets and nothing else. */
+ *  sets and nothing else (none it doesn't say). */
 export const wireOf = (change: CadenceChange): Record<string, unknown> =>
   "preset" in change
     ? { preset: change.preset }
     : Object.fromEntries(
-        (Object.entries(change.set) as [keyof Cadence, unknown][]).map(([k, v]) => [KEY_OF[k], k === "quiet" ? quietSaid(v as Cadence["quiet"]) : v]),
+        (Object.entries(change.set) as [keyof Cadence, unknown][])
+          .filter(([k, v]) => k === "quiet" || v !== null)
+          .map(([k, v]) => [KEY_OF[k], k === "quiet" ? quietSaid(v as Cadence["quiet"]) : v]),
       );
 
 /** The keys every hub reads: the rest (the boss stopping, its working
