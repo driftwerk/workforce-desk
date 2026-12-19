@@ -25,6 +25,7 @@ describe("a line's rows", () => {
     expect(from({ kind: "call" })).toBe("in a call of its own");
     expect(from({ kind: "elsewhere" })).toBe("on the hub it runs on");
     expect(from(null)).toBe("by Desk's own rules");
+    expect(from({ kind: "dream" } as unknown as NonNullable<typeof DESK.turn>)).toBe("in a turn this Desk can't name");
     expect(turnText(msg({ from: S2, to: S1, kind: "tell" }))).toBeNull();
     expect(turnText(msg({ from: YOU, to: S1, kind: "tell" }))).toBeNull();
   });

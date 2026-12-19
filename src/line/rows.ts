@@ -55,6 +55,8 @@ export const turnText = (m: LineMessage): string | null => {
         : "in a call of its own";
     case "elsewhere":
       return "on the hub it runs on";
+    default:
+      return "in a turn this Desk can't name";
   }
 };
 
