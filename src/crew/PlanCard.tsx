@@ -15,6 +15,7 @@ import { useLocalAgent } from "../overview/people";
 import { homeShort } from "../ui/paths";
 import { plainError } from "../ui/plainError";
 import { amountText, parseAmount, standingText } from "../spend/budgets";
+import { useEdited } from "../ui/useEdited";
 import {
   awaiting,
   budgetText,
@@ -203,16 +204,12 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
   // The cap the person approves a proposed plan with, in dollars: the
   // boss's proposal to start with ("" is none).
   const proposedCap = plan.budget && plan.budget.unit === "usd" ? String(plan.budget.amount) : "";
-  const [cap, setCap] = useState(proposedCap);
+  const proposal = `${proposedCap}|${plan.budget?.warnAt}|${plan.budget?.onExceed}`;
+  const [cap, setCap] = useEdited(proposedCap, proposal);
   // When it warns and what it does when over: the proposal's, else 80% and
   // pause new starts.
-  const [warnAt, setWarnAt] = useState(plan.budget?.warnAt ?? 0.8);
-  const [onExceed, setOnExceed] = useState<PlanBudget["onExceed"]>(plan.budget?.onExceed ?? "pause");
-  useEffect(() => {
-    setCap(proposedCap);
-    setWarnAt(plan.budget?.warnAt ?? 0.8);
-    setOnExceed(plan.budget?.onExceed ?? "pause");
-  }, [proposedCap, plan.budget?.warnAt, plan.budget?.onExceed]);
+  const [warnAt, setWarnAt] = useEdited(plan.budget?.warnAt ?? 0.8, proposal);
+  const [onExceed, setOnExceed] = useEdited<PlanBudget["onExceed"]>(plan.budget?.onExceed ?? "pause", proposal);
 
   const tickets = useMemo(() => liveTickets(detail, board), [detail, board]);
   const rules = useMemo(() => tickets.map(ruled), [tickets]);

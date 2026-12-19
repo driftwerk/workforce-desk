@@ -15,6 +15,7 @@ import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
 import { bossTold, readAloud, readUpdate } from "../voice/useVoice";
 import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
+import { useDesk } from "../hub/store";
 import { HubLink, type Delivered } from "./link";
 import { activeConversations } from "./surface";
 
@@ -132,6 +133,14 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (agent) readDelivered(hub, agent, d, said);
 }
 
+/** `d` handled as it `arrived`; what went wrong in it is logged and shown
+ *  as Desk's problems are, never left unhandled. */
+export const handled = (hub: HubAccount, d: Delivered): Promise<void> =>
+  arrived(hub, d).catch((e: unknown) => {
+    console.warn(`couldn't take in what ${d.agentId} sent on ${hub.label}:`, e);
+    useDesk.getState().fail(e, { what: "taking in a new message" });
+  });
+
 /** A thread of DM `base` on `parent` was posted in with no turn of its own
  *  running there (a boss's answer): its count, and its replies when read,
  *  are read again. */
@@ -173,7 +182,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         void catchUp(hub, link);
         if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
       },
-      delivered: (d) => void arrived(hub, d),
+      delivered: (d) => void handled(hub, d),
       changed: (what) => (what === "reads" ? void refreshDms(hub) : what === "notices" ? noticesMoved(hub) : readFloor([hub.id])),
       closed: () => {
         stopRetrying(hub.id);
