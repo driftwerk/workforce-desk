@@ -115,7 +115,11 @@ describe("a channel's row", () => {
     expect(rowOf(channel("a", { paused: "budget" }), idle).line).toBe("paused");
     expect(rowOf(channel("a", { state: "done", doneEvidence: "PR #676 merged" }), idle)).toMatchObject({ line: "PR #676 merged", tone: "done" });
     expect(rowOf(channel("a", { state: "done" }), idle).line).toBe("done");
-    expect(rowOf(channel("a", { sessions: [{ id: "s", name: "x", state: "working" }] }), idle).line).toBe("1 session at work");
+    expect(rowOf(channel("a", { sessions: [{ id: "s", name: "x", state: "working" }] }), idle)).toMatchObject({ line: "1 session at work", tone: "working" });
+    expect(rowOf(channel("a", { sessions: [{ id: "s", name: "x", state: "idle" }, { id: "t", name: "y", state: "done" }] }), idle)).toMatchObject({
+      line: "nothing running",
+      tone: "idle",
+    });
     expect(rowOf(channel("a"), idle)).toMatchObject({ line: "nothing running", tone: "idle", title: "Work a" });
   });
 

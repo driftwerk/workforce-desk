@@ -9,7 +9,7 @@ import { Badge, needsYou } from "../ui/Badge";
 import { useUnreadDms } from "../unread/Marks";
 import { useReads } from "../unread/reads";
 import { followMoves, keepRead } from "./bossState";
-import { DmThreadBody } from "./DmThread";
+import { DmThreadBody, openChannel } from "./DmThread";
 import { useDesk } from "../hub/store";
 import { groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, workingIn, type ChannelRow, type Jump, type WorkGroups } from "./workList";
 
@@ -33,7 +33,7 @@ export const useJumps = (q: string): { jumps: Jump[]; go: (j: Jump) => void } | 
   const shown = dm ? active : null;
   const { groups } = useGroups(shown);
   const jumps = useMemo(() => jumpsOf(groups, q), [groups, q]);
-  return shown && hasWork(groups) ? { jumps, go: (j) => useUi.getState().setChannel(shown, j.anchor) } : null;
+  return shown && hasWork(groups) ? { jumps, go: (j) => openChannel(shown, j.anchor) } : null;
 };
 
 /** What `key`'s conversation is doing while its own turn runs here. */
@@ -48,7 +48,7 @@ function Row({ row, on, onPick }: { row: ChannelRow; on: boolean; onPick: (ancho
   return (
     <button
       type="button"
-      className={`side-row work-row${on ? " on" : ""}${row.unread ? " unread" : ""}`}
+      className={`side-row work-row${on ? " on" : row.unread ? " unread" : ""}`}
       aria-current={on ? "true" : undefined}
       onClick={() => onPick(row.anchor)}
     >
@@ -140,10 +140,9 @@ function WorkChannels({
   archived: readonly WorkChannel[] | null;
   onArchived: () => void;
 }) {
-  const setChannel = useUi((u) => u.setChannel);
   const [doneOpen, setDoneOpen] = useState(false);
-  const pick = useMemo(() => (anchor: string) => setChannel(base, anchor), [base, setChannel]);
-  const step = (by: 1 | -1) => setChannel(base, stepped(stepsOf(groups, doneOpen), open, by));
+  const pick = useMemo(() => (anchor: string) => openChannel(base, anchor), [base]);
+  const step = (by: 1 | -1) => openChannel(base, stepped(stepsOf(groups, doneOpen), open, by));
   useAppShortcut("previousChannel", () => step(-1), true, { fromFields: "composers" });
   useAppShortcut("nextChannel", () => step(1), true, { fromFields: "composers" });
   const rows = (list: readonly WorkChannel[]) =>
@@ -161,7 +160,7 @@ function WorkChannels({
       </header>
       <nav className="work-list" aria-label="Work channels">
         <div className="work-group">
-          <MainRow base={base} on={open === null} onPick={() => setChannel(base, null)} />
+          <MainRow base={base} on={open === null} onPick={() => openChannel(base, null)} />
         </div>
         {groups.needs.length > 0 && group("Needs you", groups.needs, <GroupHead name="Needs you" count={groups.needs.length} tone="needs" />)}
         {groups.working.length > 0 && group("Working", groups.working, <GroupHead name="Working" count={groups.working.length} />)}
@@ -195,7 +194,6 @@ function WorkChannels({
 /** Channel `c` of boss `base`, in place of its main conversation: its
  *  title, where it stands, the way back to main, and its conversation. */
 function ChannelPane({ base, agent, hub, c, working }: { base: string; agent: Agent; hub: HubAccount; c: WorkChannel; working: number }) {
-  const setChannel = useUi((u) => u.setChannel);
   const key = threadKey(base, c.anchor);
   const step = useStep(key);
   const read = useReads((s) => s.dms[key]);
@@ -212,7 +210,7 @@ function ChannelPane({ base, agent, hub, c, working }: { base: string; agent: Ag
           </span>
           <span className={`small work-row-line${row.live ? ` work-row-${row.live}` : ""}`}>{row.line}</span>
         </span>
-        <button type="button" className="btn btn-ghost channel-back" onClick={() => setChannel(base, null)}>
+        <button type="button" className="btn btn-ghost channel-back" onClick={() => openChannel(base, null)}>
           Back to main
         </button>
       </header>

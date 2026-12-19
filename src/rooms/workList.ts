@@ -85,6 +85,7 @@ const pausedLine = (why: string): string =>
 export const rowOf = (c: WorkChannel, { step, read, working }: { step: string | undefined; read: ReadPoint | undefined; working: number }): ChannelRow => {
   const thinking = step !== undefined || c.running;
   const queued = !thinking && c.queued;
+  const busy = c.sessions.filter((x) => x.state === "working").length;
   const line = thinking
     ? thinkingLine(step)
     : queued
@@ -95,14 +96,14 @@ export const rowOf = (c: WorkChannel, { step, read, working }: { step: string | 
           ? (c.doneEvidence ?? "done")
           : c.needs > 0
             ? `${plural(c.needs, "question", "questions")} for you`
-            : c.sessions.length
-              ? `${plural(c.sessions.length, "session", "sessions")} at work`
+            : busy
+              ? `${plural(busy, "session", "sessions")} at work`
               : "nothing running";
   return {
     anchor: c.anchor,
     title: titleOf(c),
     line,
-    tone: c.needs > 0 ? "blocked" : thinking ? "working" : c.state === "done" ? "done" : "idle",
+    tone: c.needs > 0 ? "blocked" : thinking || busy ? "working" : c.state === "done" ? "done" : "idle",
     needs: c.needs,
     unread: !!c.lastAt && (!read || instant(c.lastAt) > instant(read.at)),
     live: thinking ? "thinking" : queued ? "queued" : null,

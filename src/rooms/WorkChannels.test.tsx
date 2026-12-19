@@ -11,6 +11,7 @@ import { SearchMemory } from "../memory/SearchMemory";
 import { servePictures } from "../pictures/testing";
 import { useUi } from "../shell/ui";
 import { DirectMessage } from "./Rooms";
+import { openDmThread } from "./DmThread";
 import { WorkSplit } from "./WorkChannels";
 
 // A boss's Work list: main and its channels in a column beside the DM,
@@ -116,7 +117,7 @@ const step = (key: "ArrowUp" | "ArrowDown", target: Element | Window = window) =
 beforeEach(() => {
   servePictures();
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
-  useUi.setState({ channels: {} });
+  useUi.setState({ channels: {}, dmThreads: {} });
   useChat.setState({
     hubs: [hub],
     roster: [agent],
@@ -172,6 +173,34 @@ describe("a boss's Work list", () => {
     expect(column()).toBeTruthy();
     expect(mainBox()).toBe(box);
     expect((box as HTMLTextAreaElement).value).toBe("half a thought");
+  });
+
+  it("keeps what you were writing in main while a channel shows", async () => {
+    await shown();
+    fireEvent.change(mainBox(), { target: { value: "half a thought" } });
+    fireEvent.click(row(/Billing export/));
+    fireEvent.click(screen.getByRole("button", { name: "Back to main" }));
+    expect((mainBox() as HTMLTextAreaElement).value).toBe("half a thought");
+  });
+
+  it("opens a channel's thread in main's place, never beside it as well", async () => {
+    await shown();
+    useUi.getState().setDmThread(BASE, "row-1");
+    openDmThread(BASE, "row-2");
+    expect(opened()).toBe("row-2");
+    expect(useUi.getState().dmThreads[BASE]).toBe("row-1");
+    fireEvent.click(row(/Billing export/));
+    expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
+    openDmThread(BASE, "row-5");
+    expect(useUi.getState().dmThreads[BASE]).toBe("row-5");
+    expect(opened()).toBe("row-1");
+  });
+
+  it("never marks the channel open unread", async () => {
+    await shown(CHANNELS.map((c) => ({ ...c, lastAt: "2026-12-18T10:00:00Z" })));
+    expect(row(/Flaky checkout test/).classList.contains("unread")).toBe(true);
+    fireEvent.click(row(/Flaky checkout test/));
+    expect(row(/Flaky checkout test/).classList.contains("unread")).toBe(false);
   });
 
   it("marks main while the channel last opened isn't listed", async () => {

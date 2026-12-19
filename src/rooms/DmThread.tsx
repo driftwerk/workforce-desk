@@ -27,6 +27,7 @@ import { HiddenNotes, notesAway, notesHidden, turnsTold, useOpenedNotes } from "
 import { conversing, useBossStates, useBossUpdates } from "./bossState";
 import { workingNotesOf } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
+import { listedIn } from "./workList";
 
 // A thread in a DM: a column beside the chat holding the message it is on,
 // the replies, and a box to reply in. It is a conversation of its own (own
@@ -53,9 +54,18 @@ export const threadsWorking = (threads: readonly ThreadSummary[]): string | null
   return n ? `${n} thread${n === 1 ? "" : "s"} working` : null;
 };
 
-/** Opens thread `parent` of agent `agent`'s DM beside the DM in Rooms: from
- *  a grid's pane or the side panel (`inPane`), which have no room for it,
- *  the DM opens there first. */
+/** Opens boss `agent`'s work channel on `anchor` in its DM's place, main
+ *  for null, never beside it as a thread too. */
+export const openChannel = (agent: string, anchor: string | null): void => {
+  const ui = useUi.getState();
+  if (anchor !== null && ui.dmThreads[agent] === anchor) ui.setDmThread(agent, null);
+  ui.setChannel(agent, anchor);
+};
+
+/** Opens thread `parent` of agent `agent`'s DM beside the DM in Rooms, or
+ *  in its place when it is one of its boss's work channels: from a grid's
+ *  pane or the side panel (`inPane`), which have no room for it, the DM
+ *  opens there first. */
 export const openDmThread = (agent: string, parent: string, inPane = false): void => {
   if (inPane) {
     const chat = useChat.getState();
@@ -64,7 +74,8 @@ export const openDmThread = (agent: string, parent: string, inPane = false): voi
     useUi.getState().setAgentTab(agent, "chat");
     chat.openDm(agent);
   }
-  useUi.getState().setDmThread(agent, parent);
+  if (listedIn(useChat.getState().channels[agent] ?? [], parent)) openChannel(agent, parent);
+  else useUi.getState().setDmThread(agent, parent);
 };
 
 /** Under a message with replies: how many, when last, and who is working in
