@@ -1,8 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { useChat } from "../chat/store";
 import type { Agent, HubAccount } from "../chat/types";
 import { ActsOnItsOwn } from "./ActsOnItsOwn";
-import { actsOnItsOwn, ranOnItsOwn } from "../hub/asks";
+import { ACTS_ON_ITS_OWN_FEATURE, actsOnItsOwn, ranOnItsOwn } from "../hub/asks";
 
 // The agent's hub, asked over the paired path: each request recorded, and
 // answered as `hubSays` says.
@@ -35,7 +37,12 @@ afterEach(() => {
   cleanup();
   asked.length = 0;
   Object.assign(hubSays, { status: 200, get: {}, put: 204, ran: { status: 200, pages: {} } });
+  useChat.setState({ hubFeatures: {} });
 });
+
+/** The hub says, in its hello, that it shows the switch to everyone its
+ *  agent is listed to. */
+const offered = (id = "acme") => act(() => useChat.getState().learnFeatures(id, new Set(["desk.speech", ACTS_ON_ITS_OWN_FEATURE])));
 
 const hub: HubAccount = { id: "acme", label: "Acme", url: "https://hub.example.com", local: false, revision: "t" };
 const scout: Agent = { hubId: "acme", id: "scout", name: "Scout", model: null, provider: null, isDefault: false };
@@ -78,21 +85,45 @@ describe("Whether an agent acts on its own", () => {
     expect(screen.queryByRole("list", { name: "Rules that make it ask" })).toBeNull();
   });
 
-  it("can't be flipped by someone its hub says may only see it", async () => {
-    hubSays.get = { asks: "dangerous", can_change: false, never: NEVER, still_asked_by: [] };
+  it("is shown read-only to someone its hub says may only see it, without what it did on its own", async () => {
+    offered();
+    hubSays.get = { asks: "risky", can_change: false, never: NEVER, still_asked_by: [{ by: "policy", name: "No deploys", tool: "exec.run" }] };
     render(<ActsOnItsOwn agent={scout} hub={hub} />);
     const first = await screen.findByRole("radio", { name: "Asks first" });
+    expect(first.getAttribute("aria-checked")).toBe("true");
     expect((first as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Only its owner or an admin can change this.")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Rules that make it ask" }).textContent).toContain("exec.run · the policy rule No deploys");
     fireEvent.click(first);
     expect(asked.filter((a) => a.method === "PUT")).toEqual([]);
+    expect(screen.queryByText("What it did on its own")).toBeNull();
+    expect(asked.filter((a) => a.path.includes("/ran"))).toEqual([]);
   });
 
-  it("says so where its hub doesn't have the switch", async () => {
+  it("says only its owner or an admin can see it where its hub offers the switch but doesn't show it you", async () => {
+    offered();
     hubSays.status = 404;
     render(<ActsOnItsOwn agent={scout} hub={hub} />);
-    expect(await screen.findByText("Scout’s hub doesn’t have this setting yet.")).toBeTruthy();
+    expect(await screen.findByText("Only its owner or an admin can see this.")).toBeTruthy();
     expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
+  it("says its hub needs an update where it doesn't say it offers the switch, until it says so", async () => {
+    hubSays.status = 404;
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    expect(await screen.findByText("Scout’s hub needs an update to show this here.")).toBeTruthy();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    offered("elsewhere");
+    expect(screen.getByText("Scout’s hub needs an update to show this here.")).toBeTruthy();
+    offered();
+    expect(screen.getByText("Only its owner or an admin can see this.")).toBeTruthy();
+  });
+
+  it("is read from a hub that doesn't say it offers the switch", async () => {
+    hubSays.get = { asks: "risky", never: NEVER, still_asked_by: [] };
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    expect((await screen.findByRole("radio", { name: "Asks first" })).getAttribute("aria-checked")).toBe("true");
+    expect(asked.filter((a) => a.method === "GET").map((a) => a.path)).toContain("/api/agents/scout/sentinel-asks");
   });
 
   it("says why it couldn't be read, and reads it again", async () => {
@@ -153,7 +184,7 @@ describe("Whether an agent acts on its own", () => {
 
     hubSays.ran.status = 404;
     render(<ActsOnItsOwn agent={scout} hub={hub} />);
-    expect(await screen.findByText("Scout’s hub doesn’t keep this yet.")).toBeTruthy();
+    expect(await screen.findByText("Scout’s hub needs an update to show this here.")).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Acts on its own" }).getAttribute("aria-checked")).toBe("true");
     cleanup();
     render(<ActsOnItsOwn agent={{ ...scout, hubId: "local" }} hub={{ ...hub, id: "local", local: true }} />);
