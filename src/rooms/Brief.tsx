@@ -1,8 +1,7 @@
 import { useId, useState } from "react";
-import { useDesk } from "../hub/store";
-import { HubError } from "../hub/client";
 import type { BriefGroup, BriefItem } from "../hub/types";
 import { plainError } from "../ui/plainError";
+import { settledAlready, useCards } from "./cards";
 import { settleHere, useSettled } from "./settled";
 import { UNDO_LABEL, useUndo } from "./undo";
 
@@ -83,27 +82,25 @@ function Group({ group }: { group: BriefGroup }) {
 }
 
 export function Row({ item, quiet = false }: { item: BriefItem; quiet?: boolean }) {
-  const connected = useDesk((s) => !!s.hub);
+  const { cards } = useCards();
   const [more, setMore] = useState(false);
   const panel = useId();
   const what = clause(item.action);
   const forYou = item.kind === "forYou";
-  const { undone, isUndone, fixed, busy, problem, undo } = useUndo(item.id, false);
+  const { undone, isUndone, fixed, busy, problem, undo, connected } = useUndo(item.id, false);
   const [marking, setMarking] = useState(false);
   const [markProblem, setMarkProblem] = useState<string | null>(null);
   const markDone = async () => {
-    const hub = useDesk.getState().hub;
-    if (!hub) return;
     setMarking(true);
     setMarkProblem(null);
     try {
-      await hub.doneItem(item.id);
+      await cards().doneItem(item.id);
       // Off your list: it folds with what else was settled.
       settleHere(item.id, "you");
       return;
     } catch (e) {
       // Settled already, or gone: it is off your list either way.
-      if (e instanceof HubError && (e.status === 404 || e.status === 409)) return settleHere(item.id, "you");
+      if (settledAlready(e)) return settleHere(item.id, "you");
       setMarkProblem(plainError(e));
     }
     setMarking(false);

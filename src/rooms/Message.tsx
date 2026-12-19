@@ -7,6 +7,7 @@ import { saveMadeFile } from "../attachments/save";
 import { linkParts, openLink } from "../shell/links";
 import { DESK_RICH_HOST } from "../shell/richHost";
 import { useChat } from "../chat/store";
+import { CardsOn } from "./cards";
 import { learnHost } from "./learnHost";
 import type { Relayed } from "../chat/relayed";
 import type { ChatMessage, DeliveryKind } from "../chat/types";
@@ -230,7 +231,9 @@ export const Message = memo(function Message({
             anything else the boss said with it (its closing summary) stays. */}
         {fromExtras && message.desk ? (
           <RichHostProvider host={host}>
-            <OverseerBody extras={message.desk} content={message.content} message={message} boss={name} bossChat={bossChat} />
+            <CardsOn.Provider value={youOn}>
+              <OverseerBody extras={message.desk} content={message.content} message={message} boss={name} bossChat={bossChat} />
+            </CardsOn.Provider>
           </RichHostProvider>
         ) : question && message.content.trim() ? (
           <RichHostProvider host={host}>

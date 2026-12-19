@@ -64,7 +64,7 @@ describe("Whether an agent acts on its own", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "Asks first" }));
     await waitFor(() => expect(screen.getByRole("radio", { name: "Asks first" }).getAttribute("aria-checked")).toBe("true"));
-    expect(asked.at(-1)).toEqual({ hub: "acme", method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks: "risky" }) });
+    expect(asked.filter((a) => a.method === "PUT")).toEqual([{ hub: "acme", method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks: "risky" }) }]);
     expect(screen.getByText("Scout asks you first before anything risky.")).toBeTruthy();
   });
 
