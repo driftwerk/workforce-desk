@@ -164,7 +164,10 @@ function DoneOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
         unread,
       );
       if (shown !== shownFor.current) return;
-      if (after && next.state !== "read") return setMore({ problem: next.state === "failed" ? next.problem : "Couldn’t read more just now." });
+      if (after && next.state !== "read") {
+        setMore({ problem: next.state === "failed" ? next.problem : "Couldn’t read more just now." });
+        return;
+      }
       setMore("idle");
       setDone(next);
     },

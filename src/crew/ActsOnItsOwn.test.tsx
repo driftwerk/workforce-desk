@@ -129,6 +129,22 @@ describe("Whether an agent acts on its own", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
+  it("keeps what it read when the next page can't be read, and tries it again", async () => {
+    hubSays.get = { asks: "dangerous", never: NEVER, still_asked_by: [] };
+    hubSays.ran.pages[""] = { rows: [{ id: "9", at: "2026-12-18T10:00:00Z", tool: "web.fetch", signal: "", read: "" }], next: "9" };
+    hubSays.ran.pages["9"] = { rows: [{ id: "4", at: "2026-12-17T10:00:00Z", tool: "exec.run", signal: "", read: "" }], next: null };
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    await screen.findByRole("list", { name: "What Scout did on its own" });
+    hubSays.ran.status = 500;
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("list", { name: "What Scout did on its own" }).children).toHaveLength(1);
+    hubSays.ran.status = 200;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("list", { name: "What Scout did on its own" }).children).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says when it did nothing on its own yet, when its hub doesn't keep it, and why it couldn't be read", async () => {
     hubSays.get = { asks: "dangerous", never: NEVER, still_asked_by: [] };
     render(<ActsOnItsOwn agent={scout} hub={hub} />);
