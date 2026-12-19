@@ -18,15 +18,24 @@ export interface Snoozed {
   due: number;
 }
 
+/** A notification sent while this Desk was away from its hub, by
+ *  `hub/notification`, and when it was sent (ms). */
+export interface Away {
+  key: string;
+  sentAt: number;
+}
+
 interface Alarms {
   ringing: Ringing[];
   snoozed: Snoozed[];
+  away: Away[];
 }
 
-export const useAlarms = create<Alarms>(() => ({ ringing: [], snoozed: [] }));
+export const useAlarms = create<Alarms>(() => ({ ringing: [], snoozed: [], away: [] }));
 
 export const SNOOZED_KEY = "alarms.snoozed";
 export const RINGING_KEY = "alarms.ringing";
+export const AWAY_KEY = "notices.away";
 
 /** How long after it fired a firing Desk only now hears of (it was asleep,
  *  or away from its hub) still rings. */
@@ -35,6 +44,16 @@ export const LATE_MS = 30 * 60_000;
 /** How long after it was sent a notification Desk only now hears of still
  *  pops up, silent, as missed: an older one waits in History. */
 export const MISSED_MS = 24 * 60 * 60_000;
+
+/** How long History keeps a notification, and so whether it was sent while
+ *  Desk was away. */
+const KEPT_MS = 30 * 24 * 60 * 60_000;
+
+const awayKey = (hubId: string, noticeId: string): string => `${hubId}/${noticeId}`;
+
+/** Whether `away` says hub `hubId`'s notification `noticeId` was sent while
+ *  this Desk was away from its hub. */
+export const sentAway = (away: readonly Away[], hubId: string, noticeId: string): boolean => away.some((a) => a.key === awayKey(hubId, noticeId));
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 /** The firings already rung, by key, and when each fired: one older than
@@ -98,6 +117,11 @@ const snoozedOf = (v: unknown): Snoozed | null => {
   return alarm && { alarm, due: s!.due! };
 };
 
+const awayOf = (v: unknown): Away | null => {
+  const a = v as Partial<Away> | null;
+  return typeof a === "object" && a !== null && typeof a.key === "string" && typeof a.sentAt === "number" ? { key: a.key, sentAt: a.sentAt } : null;
+};
+
 const kept = <T,>(key: string, read: (v: unknown) => T | null): T[] => {
   const list = deskState.get(key);
   return Array.isArray(list) ? list.map(read).filter((x): x is T => x !== null) : [];
@@ -111,9 +135,13 @@ export function restoreAlarms(): () => void {
   useAlarms.setState((s) => ({
     ringing: [...s.ringing, ...kept(RINGING_KEY, keptRinging).filter((r) => !s.ringing.some((x) => x.id === r.id))],
     snoozed,
+    away: kept(AWAY_KEY, awayOf),
   }));
   snoozed.forEach(arm);
-  const unsubscribe = useAlarms.subscribe((s, was) => s.ringing !== was.ringing && store(RINGING_KEY, s.ringing.filter((r) => !r.trial)));
+  const unsubscribe = useAlarms.subscribe((s, was) => {
+    if (s.ringing !== was.ringing) store(RINGING_KEY, s.ringing.filter((r) => !r.trial));
+    if (s.away !== was.away) store(AWAY_KEY, s.away);
+  });
   return () => {
     unsubscribe();
     timers.forEach(clearTimeout);
@@ -125,7 +153,8 @@ export function restoreAlarms(): () => void {
  *  hub `hubId`, once: a reminder's or job's firing of the last `LATE_MS`;
  *  an agent's notification nobody answered, here or elsewhere, sounding
  *  within `LATE_MS` and silent, as missed, within `MISSED_MS` (an older
- *  one waits in History). */
+ *  one waits in History). A notification heard later than `LATE_MS` was
+ *  sent while this Desk was away, which History says once it is missed. */
 export function alarmsFrom(hubId: string, agentId: string, messages: readonly HubMessage[], now = Date.now()): void {
   if (useDesk.getState().detached) return;
   const agent = useChat.getState().roster.find((a) => a.hubId === hubId && a.id === agentId);
@@ -134,11 +163,13 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
   const { agentAlarms, agentNotices } = useSettings.getState();
   for (const [id, at] of rung) if (now - at > MISSED_MS) rung.delete(id);
   const heard: Ringing[] = [];
+  const away: Away[] = [];
   for (const m of messages) {
     const { alarm, notification } = m.mark ?? {};
     const id = sourceKey(hubId, agentId, m.id);
     const at = Date.parse(m.at ?? "");
     const age = now - at;
+    if (notification?.id && age > LATE_MS && age <= KEPT_MS) away.push({ key: awayKey(hubId, notification.id), sentAt: at });
     if (!(alarm || notification) || rung.has(id) || !(age <= (notification ? MISSED_MS : LATE_MS))) continue;
     rung.set(id, at);
     if (notification) {
@@ -149,8 +180,17 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
       if (r) raise(r);
     }
   }
+  if (away.length) markAway(away, now);
   void settleNotices(hubId, heard);
 }
+
+/** Notes `away` as sent while this Desk was away, forgetting what History
+ *  no longer keeps. */
+const markAway = (away: readonly Away[], now: number): void =>
+  useAlarms.setState((s) => {
+    const fresh = away.filter((a) => !s.away.some((x) => x.key === a.key));
+    return fresh.length ? { away: [...s.away, ...fresh].filter((a) => now - a.sentAt <= KEPT_MS) } : s;
+  });
 
 /** Asks hub `hubId` how its notifications stand, those just `heard` and
  *  those popped up already: rings each heard one nobody has answered or
@@ -183,5 +223,5 @@ export const resetAlarms = (): void => {
   timers.forEach(clearTimeout);
   timers.clear();
   rung.clear();
-  useAlarms.setState({ ringing: [], snoozed: [] });
+  useAlarms.setState({ ringing: [], snoozed: [], away: [] });
 };

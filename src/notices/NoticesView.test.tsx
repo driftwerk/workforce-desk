@@ -15,6 +15,7 @@ const { useChat } = await import("../chat/store");
 const { useHost } = await import("../shell/host");
 const { openNotice } = await import("../alarms/open");
 const { resetNotices, useNotices } = await import("./sync");
+const { resetAlarms, useAlarms } = await import("../alarms/store");
 const { chipsOf, merged, NoticesView, waitsOn } = await import("./NoticesView");
 
 const NOW = Date.parse("2026-12-18T14:00:00Z");
@@ -36,6 +37,7 @@ beforeEach(() => {
   there = new NoticesHub(pw);
   hubs.set("dw", here).set("pw", there);
   resetNotices();
+  resetAlarms();
   useHost.setState({ computerName: "Desk Mac" });
   useChat.setState({
     hubs: [dw, pw],
@@ -109,11 +111,23 @@ describe("Notifications history", () => {
 describe("what a notification's row says became of it", () => {
   it("says who did what, where, and why it was held", () => {
     const at = new Date(NOW - HOUR).toISOString();
-    expect(chipsOf(notice("a", NOW - HOUR), NOW)).toEqual([{ text: "Unseen", tone: "sig" }]);
-    expect(chipsOf(notice("a", NOW - 25 * HOUR), NOW)).toEqual([{ text: "Missed · Desk was closed", tone: null }]);
-    expect(chipsOf(notice("a", NOW - HOUR, { state: "dismissed", acted_on: "Studio Mac", acted_at: at }), NOW)).toEqual([{ text: "Dismissed on Studio Mac", tone: null }]);
-    expect(chipsOf(notice("a", NOW - HOUR, { held: "limited", importance: "important" }), NOW).map((c) => c.text)).toEqual(["Important", "Held · over the limit"]);
-    expect(chipsOf(notice("a", NOW - HOUR, { held: "quiet", state: "seen", acted_at: at }), NOW)[1]!.text).toMatch(/^Seen /);
+    expect(chipsOf(notice("a", NOW - HOUR), NOW, false)).toEqual([{ text: "Unseen", tone: "sig" }]);
+    expect(chipsOf(notice("a", NOW - 25 * HOUR), NOW, false)).toEqual([{ text: "Missed", tone: null }]);
+    expect(chipsOf(notice("a", NOW - 25 * HOUR), NOW, true)).toEqual([{ text: "Missed · Desk was closed", tone: null }]);
+    expect(chipsOf(notice("a", NOW - HOUR), NOW, true)).toEqual([{ text: "Unseen", tone: "sig" }]);
+    expect(chipsOf(notice("a", NOW - HOUR, { state: "dismissed", acted_on: "Studio Mac", acted_at: at }), NOW, false)).toEqual([{ text: "Dismissed on Studio Mac", tone: null }]);
+    expect(chipsOf(notice("a", NOW - HOUR, { held: "limited", importance: "important" }), NOW, false).map((c) => c.text)).toEqual(["Important", "Held · over the limit"]);
+    expect(chipsOf(notice("a", NOW - HOUR, { held: "quiet", state: "seen", acted_at: at }), NOW, false)[1]!.text).toMatch(/^Seen /);
+  });
+
+
+  it("says one was missed while Desk was closed only when it was sent while Desk was away", async () => {
+    here.notices.push(notice("rang", NOW - 25 * HOUR, { title: "Rang" }), notice("away", NOW - 26 * HOUR, { title: "Away" }));
+    useAlarms.setState({ away: [{ key: "dw/away", sentAt: NOW - 26 * HOUR }] });
+    await shown();
+    expect(screen.getByRole("listitem", { name: "Ada: Rang" }).textContent).toContain("Missed");
+    expect(screen.getByRole("listitem", { name: "Ada: Rang" }).textContent).not.toContain("Desk was closed");
+    expect(screen.getByRole("listitem", { name: "Ada: Away" }).textContent).toContain("Missed · Desk was closed");
   });
 });
 
