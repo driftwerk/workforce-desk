@@ -2,7 +2,7 @@ import { CopyOnSelect } from "../ui/CopiedHint";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
 import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, foldsAway, noticeRow, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
-import { ownNotes, toShow } from "../chat/conversation";
+import { ownNotes, toShow, type ConversationState } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -39,7 +39,7 @@ import { QueuedMessages } from "./QueuedMessages";
 import { Reactions, withReactions } from "./Reactions";
 import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
-import { termsOf } from "../chat/search";
+import { termsOf, type Around } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
 import { openDmThread, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads } from "./DmThread";
 import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
@@ -49,6 +49,7 @@ import { useUi, type AgentTab } from "../shell/ui";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
 import { useReads } from "../unread/reads";
+import { useStable } from "../ui/useStable";
 import type { Agent, ChatMessage, HubAccount } from "../chat/types";
 import type { MenuEntry } from "../ui/Menu";
 import type { Step } from "../hub/types";
@@ -85,6 +86,54 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 const overseeingLine = (roster: Agent[], manager: Agent, tracked: number, level: OversightLevel): string => {
   const crew = roster.filter((a) => a.hubId === manager.hubId && a.id !== manager.id).length;
   return `Overseeing ${crew} crew and ${count(tracked, "session", "sessions")} · ${LEVEL[level]}`;
+};
+
+/** What of conversation `c` shows among its DM's messages: not the working
+ *  row its turn shows as, nor a boss's live notes from a turn answering you
+ *  in a thread, which work there. */
+const liveShownOf = (c: ConversationState | undefined): ChatMessage[] => {
+  if (!c) return [];
+  const inThread = new Set(answeringIn(c) ? ownNotes(c).map((m) => m.id) : []);
+  return toShow(workingRowOf(c) ? c.messages.slice(0, -1) : c.messages).filter((m) => !inThread.has(m.id));
+};
+
+/** A DM's messages as shown, from what its hub kept (`kept`, read at
+ *  `loadedAt`) and what is `live`: or the stretch `around` a search match.
+ *  A hub with client ids (`byClientIds`) says which kept row each live
+ *  message became; an older hub's are matched by words and times. A new
+ *  message `starting` its thread shows at once, until the hub's copy has
+ *  it; what an edit set `aside` doesn't. */
+const timelineOf = ({
+  kept,
+  loadedAt,
+  live,
+  around,
+  byClientIds,
+  starting,
+  aside,
+}: {
+  kept: readonly ChatMessage[];
+  loadedAt: string | null;
+  live: ChatMessage[];
+  around: Around | undefined;
+  byClientIds: boolean;
+  starting: readonly ChatMessage[] | undefined;
+  aside: readonly string[] | undefined;
+}) => {
+  const all = around ? around.messages : byClientIds ? shownWith(kept, live) : onceEach(withHistory(kept, live, loadedAt));
+  const keptAs = new Set(all.flatMap((m) => (m.clientId ? [m.id, m.clientId] : [m.id])));
+  const keptIds = new Set(kept.map((m) => m.id));
+  const pendingStarts = !around && starting?.length ? starting.filter((m) => !keptAs.has(m.id)) : [];
+  // Each where it was sent among the live messages after the hub's copy.
+  const withStarting = pendingStarts.reduce((list, top) => {
+    const at = list.findIndex((m) => !keptIds.has(m.id) && ms(m.at) > ms(top.at));
+    return at < 0 ? [...list, top] : [...list.slice(0, at), top, ...list.slice(at)];
+  }, all);
+  const asideSet = new Set(aside);
+  const { messages: shown, on: reactionsOn } = withReactions(
+    asideSet.size ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
+  );
+  return { shown, reactionsOn, told: turnsTold(shown), cards: cardsAt(shown), keptIds };
 };
 
 export function Rooms() {
@@ -163,7 +212,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const drop = useFileDrop(files.add, files.setProblem);
   // Held here, not in the composer, so a message still uploading while
   // another tab is open is still sending when you come back.
-  const sending = useState(false);
+  const [sending, setSending] = useState(false);
   const root = useRef<HTMLElement | null>(null);
   // Where "talk here" finds this DM, and lets its microphone go when it goes.
   useDmPresence(agent ? (activeAgent ?? null) : null, root);
@@ -220,6 +269,14 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const showAround = useChat((s) => s.showAround);
   const leaveAround = useChat((s) => s.leaveAround);
   const toShowAt = useRef<string | null>(null);
+  // What's shown, worked out again only when a message it's made of
+  // changes: not on each of a turn's beats, steps and progress.
+  const liveShown = useChat(useShallow((s) => liveShownOf(activeAgent ? s.conversations[activeAgent] : undefined)));
+  const byClientIds = !!convo?.features?.has(FEATURES.clientIds);
+  const timeline = useMemo(
+    () => timelineOf({ kept: history?.messages ?? [], loadedAt: history?.loadedAt ?? null, live: liveShown, around, byClientIds, starting, aside }),
+    [history?.messages, history?.loadedAt, liveShown, around, byClientIds, starting, aside],
+  );
   const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
   const scrollerRef = useCallback(
     (el: HTMLDivElement | null) => {
@@ -311,6 +368,19 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     return { local, crew, overseer, person };
   }, [local, roster, hubId, overseerId, person]);
 
+  // What the composer is handed, the same function across renders: a turn's
+  // frames draw the conversation again, never what you're typing in.
+  const editLastSent = useStable(() => startEdit());
+  const editGivenBack = useStable((why: string, restored: boolean) =>
+    setEditNote(`${agent?.name}’s hub didn’t take your edit${why ? ` (${why})` : ""}.${restored ? " Your words are back in the box." : ""}`),
+  );
+  const threadStarted = useStable((id: string) => {
+    latest();
+    // Beside the DM in Rooms; a pane or the side panel stays as it is, its
+    // chip saying the reply is coming.
+    if (!inPane && activeAgent) openThread(activeAgent, id);
+  });
+
   if (inPane && (!agent || !convo)) {
     return (
       <div className="pane-note">
@@ -358,34 +428,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // A boss's own turn answering you in a thread works there, its live notes
   // with it: here only a pointer to it, and nothing you send waits on it.
   const answersIn = answeringIn(convo);
-  const inThread = new Set(answersIn ? ownNotes(convo).map((m) => m.id) : []);
-  const liveShown = toShow(pending ? convo.messages.slice(0, -1) : convo.messages).filter((m) => !inThread.has(m.id));
-  // A hub with client ids says which kept row each live message became;
-  // an older hub's are matched by words and times.
-  const all = around
-    ? around.messages
-    : convo.features?.has(FEATURES.clientIds)
-    ? shownWith(history?.messages ?? [], liveShown)
-    : onceEach(withHistory(history?.messages ?? [], liveShown, history?.loadedAt ?? null));
-  // A new message starting its thread shows at once, until the hub's copy
-  // of the chat has it.
-  const keptAs = new Set(all.flatMap((m) => (m.clientId ? [m.id, m.clientId] : [m.id])));
-  const historyIds = new Set((history?.messages ?? []).map((m) => m.id));
-  const pendingStarts = !around && starting?.length ? starting.filter((m) => !keptAs.has(m.id)) : [];
-  // Each where it was sent among the live messages after the hub's copy.
-  const withStarting = pendingStarts.length
-    ? pendingStarts.reduce((list, top) => {
-        const at = list.findIndex((m) => !historyIds.has(m.id) && ms(m.at) > ms(top.at));
-        return at < 0 ? [...list, top] : [...list.slice(0, at), top, ...list.slice(at)];
-      }, all)
-    : all;
-  const asideSet = new Set(aside ?? []);
-  const { messages: shown, on: reactionsOn } = withReactions(
-    aside?.length ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
-  );
-  const told = turnsTold(shown);
-  const cards = cardsAt(shown);
-  const keptIds = new Set((history?.messages ?? []).map((k) => k.id));
+  const { shown, reactionsOn, told, cards, keptIds } = timeline;
   const threadsOf = new Map(threads.map((t) => [t.parent, t]));
   // What your setting hides, in runs; never what search or a link shows,
   // nor a note your thread is on.
@@ -780,10 +823,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             />
           ) : (
           <DmComposer
-            onEditLast={startEdit}
-            onEditBack={(why, restored) =>
-              setEditNote(`${agent.name}’s hub didn’t take your edit${why ? ` (${why})` : ""}.${restored ? " Your words are back in the box." : ""}`)
-            }
+            onEditLast={editLastSent}
+            onEditBack={editGivenBack}
             to={activeAgent}
             agent={agent}
             hub={hub}
@@ -796,16 +837,12 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             inPane={!!inPane}
             files={files}
             sending={sending}
+            setSending={setSending}
             onSent={latest}
             away={stay.away}
             threading={threading}
             canThread={canThread && !detached}
-            onThreadStarted={(id) => {
-              latest();
-              // Beside the DM in Rooms; a pane or the side panel stays as it
-              // is, its chip saying the reply is coming.
-              if (!inPane) openThread(activeAgent, id);
-            }}
+            onThreadStarted={threadStarted}
           />
           )}
           {drop.dragging && <DropOverlay to={agent.name} />}
@@ -1086,8 +1123,9 @@ export const waitsInQueue = ({ busy, waiting, followsUp, command }: { busy: bool
   waiting || (busy && (!followsUp || command));
 
 /** What you type to an agent: on its own, so a keystroke renders the box
- *  and not the conversation above it. */
-function DmComposer({
+ *  and not the conversation above it, and what the conversation is sent
+ *  renders it and not the box. */
+const DmComposer = memo(function DmComposer({
   to,
   agent,
   hub,
@@ -1099,7 +1137,8 @@ function DmComposer({
   onThisComputer,
   inPane,
   files,
-  sending: [sending, setSending],
+  sending,
+  setSending,
   onSent,
   away,
   onEditLast,
@@ -1126,7 +1165,8 @@ function DmComposer({
   /** In a grid's pane: its placeholder is short, as a room's is there. */
   inPane: boolean;
   files: Files;
-  sending: [boolean, (sending: boolean) => void];
+  sending: boolean;
+  setSending: (sending: boolean) => void;
   /** Something you sent went: the chat goes to it. Not a queued one. */
   onSent: () => void;
   /** Scrolled up from the newest message: End takes you back. */
@@ -1353,7 +1393,7 @@ function DmComposer({
       </form>
     </>
   );
-}
+});
 
 /** Asked when leaving Files with changes not saved. */
 function LeaveFiles({

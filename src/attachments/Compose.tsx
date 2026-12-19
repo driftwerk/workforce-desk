@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
 import { droppedFiles, readDropped, type DroppedFile } from "../drop/native";
 import { nativeDrops, registerZone, useDropOver, ZONE_ATTR } from "../drop/route";
 import { describe, formatSize, kindOf } from "./kinds";
@@ -37,7 +37,7 @@ export function usePendingFiles() {
     [],
   );
   const setProblem = useCallback((problem: string | null) => setState((s) => ({ ...s, problem })), []);
-  return { ...state, files: state.pending.map((p) => p.file), add, remove, sent, setProblem };
+  return useMemo(() => ({ ...state, files: state.pending.map((p) => p.file), add, remove, sent, setProblem }), [state, add, remove, sent, setProblem]);
 }
 
 /** 📎: picks files for your next message. */

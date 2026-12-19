@@ -966,8 +966,39 @@ export type QueuedOutcome = "taken" | "busy" | "lost";
  *  first after a queued send means the hub took it. */
 const UNDER_WAY = new Set(["typing", "stream_start", "stream_delta", "message", "tool_start", USER_MESSAGE]);
 
+/** The longest what a socket says waits to be shown: a window out of sight
+ *  draws no frames, and what it hears still has to be told. */
+export const FRAME_MS = 50;
+
+/** The frames a turn says how it's getting on with, as often as it likes. */
+const BEATS = new Set(["stream_delta", "turn_progress", "turn_alive", "tool_start", "tool_end", "typing", "context_update"]);
+
+/** Whether frame `msg`, taking `was` to `now`, only says how a turn is
+ *  getting on: told once a frame. One that starts or ends the work, or
+ *  brings a message, is told at once, as is every other kind. */
+const onlyBeat = (msg: ServerMessage, was: ConversationState, now: ConversationState): boolean =>
+  BEATS.has(msg.type) && !was.working === !now.working && was.messages.length === now.messages.length;
+
+/** Calls `f` once, as the next frame is drawn or `FRAME_MS` on, whichever
+ *  comes first; what's returned calls it off. */
+const atNextFrame = (f: () => void): (() => void) => {
+  const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => go()) : undefined;
+  const timer = setTimeout(() => go(), FRAME_MS);
+  const off = () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+  const go = () => {
+    off();
+    f();
+  };
+  return off;
+};
+
 /** One conversation with an agent: a `/ws` connection on a Desk channel,
- *  reconnecting until closed. */
+ *  reconnecting until closed. A turn's beats are told at most once a frame,
+ *  however fast they come; anything else is told at once, with what was
+ *  heard before it. */
 export class Conversation {
   private ws: DeskSocket | null = null;
   private state: ConversationState = emptyConversation();
@@ -998,11 +1029,25 @@ export class Conversation {
     this.open();
   }
 
-  private set(s: ConversationState) {
-    const before = this.state;
+  /** What `onChange` was last told. */
+  private told: ConversationState = this.state;
+  /** Calls off telling what was heard at the next frame, while it waits. */
+  private telling: (() => void) | undefined;
+
+  private set(s: ConversationState, soon = false) {
     this.state = s;
-    this.onChange(s);
-    if (this.onAnswer) for (const m of finishedAnswers(before, s)) this.onAnswer(m.content);
+    if (!soon) this.tell();
+    else this.telling ??= atNextFrame(() => this.tell());
+  }
+
+  private tell() {
+    this.telling?.();
+    this.telling = undefined;
+    const before = this.told;
+    if (before === this.state) return;
+    this.told = this.state;
+    this.onChange(this.state);
+    if (this.onAnswer) for (const m of finishedAnswers(before, this.state)) this.onAnswer(m.content);
   }
 
   get connected(): boolean {
@@ -1030,7 +1075,8 @@ export class Conversation {
       try {
         const msg = JSON.parse(e.data as string) as ServerMessage;
         if (this.settleQueued(msg)) return;
-        this.set(reduce(this.state, msg));
+        const next = reduce(this.state, msg);
+        this.set(next, onlyBeat(msg, this.state, next));
         if (msg.type === "resync") this.awaitSnapshots();
       } catch {
         /* not a message Desk renders */
@@ -1264,6 +1310,8 @@ export class Conversation {
 
   close() {
     this.closed = true;
+    this.telling?.();
+    this.telling = undefined;
     clearTimeout(this.timer);
     clearTimeout(this.recheck);
     for (const t of this.unconfirmed.values()) clearTimeout(t);

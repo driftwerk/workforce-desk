@@ -8,6 +8,7 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
+import { FRAME_MS } from "../chat/conversation";
 
 // Where a DM stays while you read it. It follows the newest message only
 // when you're already there; scrolled up, what you're reading stays put
@@ -202,8 +203,9 @@ const open = async (history = kept20()) => {
 };
 
 /** Allan answers turn `ref` word by word. */
+/** The words streamed, and drawn: a turn's beats are shown once a frame. */
 const streams = (s: FakeSocket, ref: string, id: string, words: string[]) =>
-  act(() => {
+  act(async () => {
     s.receive({ type: "typing", session_id: "s-allan", turn_ref: ref });
     s.receive({
       type: "stream_start",
@@ -219,6 +221,7 @@ const streams = (s: FakeSocket, ref: string, id: string, words: string[]) =>
         id,
         content: `${w} `,
       });
+    await new Promise((r) => setTimeout(r, FRAME_MS));
   });
 const ends = (s: FakeSocket, ref: string, id: string) =>
   act(async () => {

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { Conversation, emptyConversation, sinceOwnEnd, type ConversationState, type QueuedOutcome } from "./conversation";
 import { currentTurn, type PausedTurn } from "./turnStatus";
-import { cursorIn, fetchHistory, prepend } from "./history";
+import { cursorIn, fetchHistory, keepingSame, prepend } from "./history";
 import { settle, type Reading } from "./legacy";
 import { keptOf } from "./reconcile";
 import {
@@ -872,7 +872,7 @@ export const useChat = create<ChatStore>((set, get) => ({
         ...s.histories,
         [key]: {
           ...was,
-          messages: prepend(was.messages, page.messages),
+          messages: prepend(was.messages, keepingSame(was.messages, page.messages)),
           more: reachesBack ? page.more : was.more,
           loadedAt: started,
         },
