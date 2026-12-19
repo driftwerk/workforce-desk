@@ -105,9 +105,6 @@ describe("Settings → Memory", () => {
       return { ...s, limits: { ...s.limits, ...c } };
     });
     await show(hub);
-    // The field's own mount effect (it re-reads its value) has to have run, or
-    // it lands after the typing below and puts the old number back.
-    await act(async () => {});
     const days = screen.getByLabelText(/Keep conversations for/) as HTMLInputElement;
     fireEvent.change(days, { target: { value: "0" } });
     expect(screen.getByText("Between 1 and 3 650 days.")).toBeTruthy();
@@ -120,6 +117,30 @@ describe("Settings → Memory", () => {
     await act(async () => fireEvent.blur(days));
     expect(hub.chooseMemory).toHaveBeenCalledTimes(1);
     expect(hub.chooseMemory).toHaveBeenCalledWith({ retainDays: 365 });
+  });
+
+  it("keeps the days typed the moment the field shows", async () => {
+    const hub = fakeHub(settingsOf());
+    let give: (s: MemorySettings) => void = () => undefined;
+    hub.memorySettings = vi.fn(() => new Promise<MemorySettings>((r) => (give = r)));
+    useDesk.setState({ hub: hub as unknown as DeskHub });
+    render(<Memory />);
+    // Typed as soon as the field is drawn, before React has run what it
+    // runs after drawing it.
+    const typed = new Promise<HTMLInputElement>((done) => {
+      const drawn = new MutationObserver(() => {
+        const days = screen.queryByLabelText<HTMLInputElement>(/Keep conversations for/);
+        if (!days) return;
+        drawn.disconnect();
+        fireEvent.change(days, { target: { value: "30" } });
+        done(days);
+      });
+      drawn.observe(document.body, { childList: true, subtree: true });
+    });
+    give(settingsOf());
+    const days = await typed;
+    await act(async () => {});
+    expect(days.value).toBe("30");
   });
 
   it("asks before keeping conversations for less, saying how many go", async () => {
@@ -141,6 +162,13 @@ describe("Settings → Memory", () => {
     fireEvent.click(screen.getByRole("button", { name: "Keep them" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(hub.chooseMemory).not.toHaveBeenCalled();
+    // Typed again, it asks again.
+    fireEvent.change(days, { target: { value: "3" } });
+    fireEvent.change(days, { target: { value: "30" } });
+    await act(async () => fireEvent.keyDown(days, { key: "Enter" }));
+    await waitFor(() => expect(hub.memoryRetainPreview).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep them" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     fireEvent.change(days, { target: { value: "31" } });
     await waitFor(() => expect(days.value).toBe("31"));
     await act(async () => fireEvent.keyDown(days, { key: "Enter" }));

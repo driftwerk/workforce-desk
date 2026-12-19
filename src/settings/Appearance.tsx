@@ -8,6 +8,7 @@ import { serializeTheme } from "../theme/toml";
 import { ThemePreview } from "../theme/ThemePreview";
 import { contrastChecks, derive, isHex, takesAlpha, type ContrastCheck, type Corners, type Density, type ThemeSpec, type Token } from "../theme/tokens";
 import { Segmented } from "../ui/Segmented";
+import { useEdited } from "../ui/useEdited";
 import { applyEdit, BACKGROUNDS, copyOf, DERIVED, derivedGroups, isBuiltin, signalsFor, upsert, withOverride, type Swatch } from "./editing";
 import { exportThemeFile, pickThemeFile } from "./files";
 import { ThemeProposals } from "./ThemeProposals";
@@ -331,10 +332,7 @@ function ColourField({
   alpha?: boolean;
   onChange: (hex: string) => void;
 }) {
-  const [text, setText] = useState(value);
-  useEffect(() => {
-    setText(value);
-  }, [value]);
+  const [text, setText] = useEdited(value);
   // A transparent one (lift and edge unless set) becomes opaque when picked:
   // a colour picked should show.
   const opacity = value.slice(7) === "00" ? "FF" : value.slice(7);

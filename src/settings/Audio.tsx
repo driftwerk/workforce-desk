@@ -5,6 +5,7 @@ import { perPlatform, useHost } from "../shell/host";
 import type { MenuEntry } from "../ui/Menu";
 import { MenuPicker } from "../ui/MenuPicker";
 import { SwitchRow } from "../ui/SwitchRow";
+import { useEdited } from "../ui/useEdited";
 import { audioDevices, audioLevel, audioMeter, audioNow, audioTest, type AudioDevice, type AudioDevices, type AudioNow } from "../voice/api";
 import { ShortcutField } from "./ShortcutField";
 import { setAudio, useSettings } from "./store";
@@ -124,9 +125,8 @@ export function AudioSettings() {
   const devices = useAudioDevices();
   const [now, setNow] = useState<AudioNow | null>(null);
   const [testing, setTesting] = useState<Testing>({ state: "idle" });
-  const [sense, setSense] = useState(audio.sensitivity);
+  const [sense, setSense] = useEdited(audio.sensitivity);
   const senseId = useId();
-  useEffect(() => setSense(audio.sensitivity), [audio.sensitivity]);
 
   // The meter's microphone while this is shown (voice's own when it has
   // one), and what's in use.
