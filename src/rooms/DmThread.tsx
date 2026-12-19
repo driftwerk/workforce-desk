@@ -197,15 +197,16 @@ const ThreadComposer = memo(function ThreadComposer({
   connected,
   busy,
   channel,
-  closed = false,
+  writing,
 }: {
   keyOf: string;
   name: string;
   connected: boolean;
   busy: boolean;
   channel?: string;
-  /** The channel is done or archived: writing in it reopens it. */
-  closed?: boolean;
+  /** What writing in the channel does besides, said in its box: reopens a
+   *  done one, lifts a stop. */
+  writing?: string;
 }) {
   const send = useChat((s) => s.send);
   const enqueue = useChat((s) => s.enqueue);
@@ -237,7 +238,7 @@ const ThreadComposer = memo(function ThreadComposer({
       <textarea
         rows={1}
         value={draft}
-        placeholder={channel ? (closed ? "Writing here reopens the channel" : `Message #${channel}`) : "Reply in thread"}
+        placeholder={channel ? (writing ?? `Message #${channel}`) : "Reply in thread"}
         aria-label={channel ? `Message #${channel}` : `Reply in thread to ${name}`}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -304,14 +305,14 @@ export function DmThreadBody({
   hub,
   parent,
   channel,
-  closed,
+  writing,
 }: {
   agent: Agent;
   hub: HubAccount;
   parent: string;
   /** The work channel it is, by its title. */
   channel?: string;
-  closed?: boolean;
+  writing?: string;
 }) {
   const base = agentKey(agent);
   const key = threadKey(base, parent);
@@ -443,7 +444,7 @@ export function DmThreadBody({
             </div>
           </div>
         </div>
-        <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} channel={channel} closed={closed} />
+        <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} channel={channel} writing={writing} />
       </div>
       <CopyOnSelect el={paneEl} />
     </>
