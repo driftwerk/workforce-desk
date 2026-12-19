@@ -9,6 +9,7 @@ import { dismissQuestions } from "../line/LinePanel";
 import { dismissNeed } from "../unread/needsSeen";
 import { useLinePanel } from "../line/panel";
 import { plainError } from "../ui/plainError";
+import { unticked } from "../ui/plain";
 import type { FloorNeed } from "./merge";
 import { FloorRow, useStaleNote, useWhoName } from "./Row";
 import { useFloor } from "./store";
@@ -190,7 +191,7 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
         {need.chose && <span className="faint"> It chose: {need.chose}</span>}
         {where && <span className="faint"> · {where}</span>}
         {asking?.asked && <span className="faint"> · {asking.asked.why}</span>}
-        {need.why && <span className="floor-need-why faint small">{need.why}</span>}
+        {need.why && <span className="floor-need-why faint small">{unticked(need.why)}</span>}
         {planBudget && <span className="floor-need-why faint small">Capped at {budgetText(planBudget)}.</span>}
       </FloorRow>
       {handOf(need) && <HeldWords agent={handOf(need)!} asked={`${need.since}·${need.ask}`} />}
