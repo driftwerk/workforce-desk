@@ -69,7 +69,9 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const inSight = !useOutOfSight();
   const speaks = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
   const notifies = useChat((s) => s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE) ?? false);
-  const conversation = conversing(useBossState(local ? agentKey(agent) : null, hub, agent.id, inSight, null));
+  // A boss that runs as one conversation, here or on a hub you're paired
+  // with, has its updates where its hub answers for them.
+  const conversation = conversing(useBossState(agentKey(agent), hub, agent.id, inSight, null));
   const updates = useBossUpdates(conversation ? agentKey(agent) : null, hub, agent.id, inSight);
   return (
     <div className="agent-page">
@@ -102,7 +104,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {/* An agent on a paired hub (not a machine's engine) can boss one
             of the person's groups, through that group's Boss sheet. */}
         {hub && !local && !hub.machine && BossOfAGroup && <BossOfAGroup agent={agent} hub={hub} />}
-        {local && <UpdatesSettings agent={agent} boss={conversation ? agentKey(agent) : undefined} />}
+        {(local || conversation) && <UpdatesSettings agent={agent} boss={conversation ? agentKey(agent) : undefined} />}
         {local && <BossPlans boss={agent.id} name={agent.name} />}
         {local && <FineTuning agent={agent} onOpen={onOpenFiles} />}
         {local && !agent.isDefault && <Remove agent={agent} />}
