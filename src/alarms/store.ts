@@ -3,6 +3,7 @@ import { textOf, type HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { sourceKey } from "../hubs/drain";
+import { historyOf } from "../notices/api";
 import { useDesk } from "../hub/store";
 import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
@@ -31,9 +32,13 @@ export const RINGING_KEY = "alarms.ringing";
  *  or away from its hub) still rings. */
 export const LATE_MS = 30 * 60_000;
 
+/** How long after it was sent a notification Desk only now hears of still
+ *  pops up, silent, as missed: an older one waits in History. */
+export const MISSED_MS = 24 * 60 * 60_000;
+
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 /** The firings already rung, by key, and when each fired: one older than
- *  `LATE_MS` never rings again anyway, so it is forgotten. */
+ *  `MISSED_MS` never rings again anyway, so it is forgotten. */
 const rung = new Map<string, number>();
 
 const store = (key: string, list: readonly unknown[]) => (list.length ? deskState.set(key, list) : deskState.remove(key));
@@ -117,26 +122,57 @@ export function restoreAlarms(): () => void {
 }
 
 /** Rings each of `messages`, drained from `agentId`'s conversations on
- *  hub `hubId`, that is a reminder's or job's firing, or an agent's
- *  notification, of the last `LATE_MS`, once. */
+ *  hub `hubId`, once: a reminder's or job's firing of the last `LATE_MS`;
+ *  an agent's notification nobody answered, here or elsewhere, sounding
+ *  within `LATE_MS` and silent, as missed, within `MISSED_MS` (an older
+ *  one waits in History). */
 export function alarmsFrom(hubId: string, agentId: string, messages: readonly HubMessage[], now = Date.now()): void {
   if (useDesk.getState().detached) return;
   const agent = useChat.getState().roster.find((a) => a.hubId === hubId && a.id === agentId);
   const key = agent ? agentKey(agent) : `${hubId}/${agentId}`;
   const name = agent?.name ?? agentId;
   const { agentAlarms, agentNotices } = useSettings.getState();
-  for (const [id, at] of rung) if (now - at > LATE_MS) rung.delete(id);
+  for (const [id, at] of rung) if (now - at > MISSED_MS) rung.delete(id);
+  const heard: Ringing[] = [];
   for (const m of messages) {
     const { alarm, notification } = m.mark ?? {};
     const id = sourceKey(hubId, agentId, m.id);
     const at = Date.parse(m.at ?? "");
-    if (!(alarm || notification) || rung.has(id) || !(now - at <= LATE_MS)) continue;
+    const age = now - at;
+    if (!(alarm || notification) || rung.has(id) || !(age <= (notification ? MISSED_MS : LATE_MS))) continue;
     rung.set(id, at);
-    const r = notification
-      ? notifying(agentNotices[key] ?? {}, { id, hubId, agentId, agent: name, agentKey: key, messageId: m.id, notification, sentAt: at }, now)
-      : alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, agentKey: key, text: textOf(m), alarm }, now);
-    if (r) raise(r);
+    if (notification) {
+      const r = notifying(agentNotices[key] ?? {}, { id, hubId, agentId, agent: name, agentKey: key, messageId: m.id, notification, sentAt: at }, now, age > LATE_MS);
+      if (r) heard.push(r);
+    } else {
+      const r = alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, agentKey: key, text: textOf(m), alarm }, now);
+      if (r) raise(r);
+    }
   }
+  void settleNotices(hubId, heard);
+}
+
+/** Asks hub `hubId` how its notifications stand, those just `heard` and
+ *  those popped up already: rings each heard one nobody has answered or
+ *  seen yet, and closes each shown one answered here or elsewhere since.
+ *  Every heard one rings when it can't say, so none is lost to a hub that
+ *  didn't answer. */
+export async function settleNotices(hubId: string, heard: readonly Ringing[] = []): Promise<void> {
+  const shown = useAlarms.getState().ringing.filter((r) => r.notice?.hubId === hubId && !r.trial);
+  const ids = [...heard, ...shown].flatMap((r) => r.notice?.id ?? []);
+  if (!ids.length) return;
+  const hub = useChat.getState().hubs.find((h) => h.id === hubId);
+  const stands = hub
+    ? await historyOf(hub)
+        .states(ids)
+        .then(
+          (notices) => new Map(notices.map((n) => [n.id, n.state])),
+          (e: unknown) => (console.warn(`couldn’t read how your notifications on ${hub.label} stand:`, e), null),
+        )
+    : null;
+  const unanswered = (r: Ringing) => !stands || stands.get(r.notice?.id ?? "") === "unseen";
+  shown.filter((r) => !unanswered(r)).forEach((r) => dismiss(r.id));
+  heard.filter(unanswered).forEach(raise);
 }
 
 /** Whether the firing `id` is ringing with a sound: its alarm says it. */

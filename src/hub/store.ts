@@ -12,7 +12,7 @@ import { afterPage, inWindow, isLive, ofPlace, placeKey, shown, type PageDir, ty
 import type { DeskEvent, Room, RoomMessage, Session } from "./types";
 
 /** The main window's views: the Floor, Rooms, and Grids. */
-export type View = "rooms" | "floor" | "grids" | "board";
+export type View = "rooms" | "floor" | "grids" | "board" | "notices";
 
 /** One engine the page talks to: this computer's (`local`) or a machine's. Each
  *  runs its own sessions, boss, board, lines, budgets and breaker. */

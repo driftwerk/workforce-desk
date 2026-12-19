@@ -4,9 +4,10 @@ import { focusMainWindow, invoke, subscribe } from "../platform";
 import { openAgent } from "../rooms/AgentPanel";
 import { useTheme } from "../theme/store";
 import type { Ringing } from "./alarm";
+import { answer } from "../notices/sync";
 import { openNotice } from "./open";
 import { conduct } from "./ring";
-import { dismiss, restoreAlarms, snooze, useAlarms } from "./store";
+import { restoreAlarms, snooze, useAlarms } from "./store";
 import { chooseScreens, onAlarmAction, onAlarmFit, onAlarmReady, plan, sendAlarmState, type AlarmAction, type AlarmFit, type Screens } from "./window";
 
 /** Opens what `r` is about: a notification where it says, which answers
@@ -14,16 +15,16 @@ import { chooseScreens, onAlarmAction, onAlarmFit, onAlarmReady, plan, sendAlarm
 const open = (r: Ringing): void => {
   if (r.notice) {
     openNotice({ agentKey: r.agentKey, messageId: r.notice.messageId, open: r.notice.open });
-    return dismiss(r.id);
+    return answer(r.id, "opened");
   }
   void focusMainWindow().catch(() => undefined);
   openAgent(r.agentKey);
 };
 
 /** What each popup asks of its alarm. */
-const answer = ({ id, act }: AlarmAction): void => {
+const asked = ({ id, act }: AlarmAction): void => {
   if (act === "snooze") snooze(id);
-  else if (act === "dismiss") dismiss(id);
+  else if (act === "dismiss") answer(id, "dismissed");
   else {
     const r = useAlarms.getState().ringing.find((x) => x.id === id);
     if (r) open(r);
@@ -64,7 +65,7 @@ export function Alarms() {
     () => subscribe(onAlarmReady((label) => void sendAlarmState(label, { alarms: told.current.get(label) ?? [], theme: themed.current }).catch(() => undefined))),
     [],
   );
-  useEffect(() => subscribe(onAlarmAction(answer)), []);
+  useEffect(() => subscribe(onAlarmAction(asked)), []);
   useEffect(
     () =>
       subscribe(

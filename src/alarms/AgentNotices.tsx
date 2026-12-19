@@ -6,7 +6,8 @@ import { agentKey, type Agent } from "../chat/types";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
-import { MAX_IMPORTANT_PER_HOUR, MAX_PER_HOUR, noticesOf, NOTICES_FEATURE, type NoticePrefs, type QuietHours } from "../notices/api";
+import { historyOf, MAX_IMPORTANT_PER_HOUR, MAX_PER_HOUR, noticesOf, NOTICES_FEATURE, type NoticePrefs, type QuietHours } from "../notices/api";
+import { showHistory, useNotices } from "../notices/sync";
 import { useOverview } from "../overview/store";
 import { setAgentNotice, useSettings } from "../settings/store";
 import { notify } from "../shell/notify";
@@ -51,7 +52,8 @@ export async function updateQuietHours(): Promise<QuietHours | null> {
 }
 
 /** How you want `agent`'s notifications as its hub `hub` keeps them, read
- *  while `on`, with your changes on their way, one at a time and each
+ *  while `on` and again each time any of yours move (another computer may
+ *  have changed them), with your changes on their way, one at a time and each
  *  sending all of them: until the last lands what's shown is yours, then
  *  what the hub answered; one refused puts back what stands. */
 export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boolean) {
@@ -61,6 +63,7 @@ export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boole
   const writes = useRef<Promise<unknown>>(Promise.resolve());
   const pending = useRef(0);
   const hubId = hub?.id;
+  const moved = useNotices((s) => s.moved);
   useEffect(() => {
     if (!hub || !on) return;
     let live = true;
@@ -77,7 +80,7 @@ export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boole
     return () => {
       live = false;
     };
-  }, [hubId, agent, on]);
+  }, [hubId, agent, on, moved]);
   const save = (patch: Partial<NoticePrefs>) => {
     if (!hub || !shown) return;
     const next = withPatch(shown, patch);
@@ -189,6 +192,39 @@ function Quiet({ name, prefs, save }: { name: string; prefs: NoticePrefs; save: 
   );
 }
 
+/** How many of `agent`'s notifications wait for you, read again each time
+ *  any of yours move; null until read. */
+function useAgentUnseen(agent: Agent): number | null {
+  const hub = useChat((s) => s.hubs.find((h) => h.id === agent.hubId));
+  const moved = useNotices((s) => s.moved);
+  const [count, setCount] = useState<number | null>(null);
+  const hubId = hub?.id;
+  useEffect(() => {
+    if (!hub) return;
+    let live = true;
+    historyOf(hub)
+      .page({ show: "unseen", agent: agent.id, limit: 1 })
+      .then(
+        (p) => live && setCount(p.unseen),
+        () => live && setCount(null),
+      );
+    return () => {
+      live = false;
+    };
+  }, [hubId, agent.id, moved]);
+  return count;
+}
+
+/** Opens History at `agent`'s notifications, saying how many wait. */
+function SeeHistory({ agent }: { agent: Agent }) {
+  const count = useAgentUnseen(agent);
+  return (
+    <button type="button" className="link small notice-history" onClick={() => showHistory({ hubId: agent.hubId, agentId: agent.id })}>
+      See history{count ? ` · ${count} unseen` : ""}
+    </button>
+  );
+}
+
 /** How `agent`'s notifications reach you: whether they may at all, where
  *  they go, how they pop up and sound here, quiet hours and how many an
  *  hour. The pop-up's look and sound are kept on this computer, as
@@ -282,7 +318,14 @@ export function AgentNotices({ agent }: { agent: Agent }) {
                   Try it now
                 </button>
                 <span className="small faint">Pops up a test notification where you chose, with this sound. It isn’t sent to {name}’s hub or counted.</span>
+                <SeeHistory agent={agent} />
               </div>
+            </div>
+          )}
+          {prefs.muted && (
+            <div className="field-row notice-muted-history">
+              <span className="small faint">What {name} sent while muted is kept for you.</span>
+              <SeeHistory agent={agent} />
             </div>
           )}
           {problem && (

@@ -27,10 +27,11 @@ export interface Delivered {
 export type Unlinked = "legacy" | "unlinked";
 
 /** What a hub says changed of yours, beyond your conversations: its
- *  floor, plans' usage, or how far you've read a DM (on another Desk). */
-export type Changed = "floor" | "usage" | "reads";
+ *  floor, plans' usage, how far you've read a DM (on another Desk), or
+ *  your notifications. */
+export type Changed = "floor" | "usage" | "reads" | "notices";
 
-const CHANGED: Record<string, Changed> = { floor_changed: "floor", usage_changed: "usage", read_changed: "reads" };
+const CHANGED: Record<string, Changed> = { floor_changed: "floor", usage_changed: "usage", read_changed: "reads", notices_changed: "notices" };
 
 export interface LinkEvents {
   hello: (features: ReadonlySet<string>) => void;

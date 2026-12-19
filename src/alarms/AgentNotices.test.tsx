@@ -18,6 +18,7 @@ const hub = vi.hoisted(() => ({
   refuse: false,
   puts: [] as NoticePrefs[],
   updates: null as { settings: Record<string, unknown> } | null,
+  waiting: [] as unknown[],
 }));
 const DEFAULTS: NoticePrefs = {
   muted: false,
@@ -32,6 +33,7 @@ const DEFAULTS: NoticePrefs = {
 vi.mock("../hub/client", async (original) => ({
   ...(await original<typeof import("../hub/client")>()),
   hubCall: vi.fn(async (_hub: unknown, method: string, path: string, body?: NoticePrefs) => {
+    if (path.startsWith("/api/desk/notices?")) return { notices: hub.waiting.slice(0, 1), unseen: hub.waiting.length };
     expect(path).toBe("/api/desk/agents/ada/notice-prefs");
     if (method === "PUT") {
       hub.puts.push(body!);
@@ -50,6 +52,7 @@ const { useOverview } = await import("../overview/store");
 const { notify } = await import("../shell/notify");
 const { AgentNotices, withPatch } = await import("./AgentNotices");
 const { resetAlarms, useAlarms } = await import("./store");
+const { useNotices } = await import("../notices/sync");
 
 const ada = { hubId: "dw", id: "ada", name: "Ada" } as Agent;
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
@@ -62,7 +65,7 @@ const shown = async () => {
 };
 
 beforeEach(async () => {
-  Object.assign(hub, { kept: null, refuse: false, puts: [], updates: null });
+  Object.assign(hub, { kept: null, refuse: false, puts: [], updates: null, waiting: [] });
   resetAlarms();
   useDesk.setState({ detached: false });
   useChat.setState({ hubs: [dw], roster: [ada], hubFeatures: { dw: new Set(["desk.notices"]) } });
@@ -116,6 +119,7 @@ describe("an agent's Notifications settings", () => {
     await settled();
     expect(hub.puts).toEqual([{ ...DEFAULTS, muted: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }]);
     expect(screen.queryByRole("checkbox", { name: /Pop up in Desk/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /See history/ })).toBeTruthy();
   });
 
   it("sends changes one at a time, each with those before it", async () => {
@@ -182,5 +186,15 @@ describe("an agent's Notifications settings", () => {
     expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ kind: "notification", agent: "Ada", trial: true, name: "A test notification" })]);
     expect(notify).toHaveBeenCalledWith({ title: "Ada · Notification", body: "A test notification" });
     expect(hub.puts).toEqual([]);
+  });
+});
+
+describe("its history", () => {
+  it("says how many of the agent's wait for you, and opens History at theirs", async () => {
+    hub.waiting = [{}, {}];
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "See history · 2 unseen" }));
+    expect(useDesk.getState().view).toBe("notices");
+    expect(useNotices.getState().whose).toEqual({ hubId: "dw", agentId: "ada" });
   });
 });

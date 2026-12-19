@@ -9,7 +9,7 @@ vi.mock("../restore/boot", () => ({
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
 const { useSettings } = await import("../settings/store");
-const { alarmsFrom, dismiss, LATE_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
+const { alarmsFrom, dismiss, LATE_MS, MISSED_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
 const { ringing } = await import("./alarm");
 
 const NOW = Date.parse("2026-12-16T14:00:00Z");
@@ -48,7 +48,7 @@ describe("what rings", () => {
     expect(useAlarms.getState().ringing).toEqual([]);
   });
 
-  it("rings an agent's notification by what it says, once, and never an old one", () => {
+  it("rings an agent's notification by what it says, once, and never one a day old", async () => {
     const notified = (id: string, at: number): HubMessage => ({
       id,
       from: "assistant",
@@ -56,8 +56,9 @@ describe("what rings", () => {
       at: new Date(at).toISOString(),
       mark: { delivery: "notification", notification: { id: `n-${id}`, title: "Merged", body: "All three", importance: "important", open: { session: "s-1" } } },
     });
-    alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000), notified("n2", NOW - LATE_MS - 1)], NOW);
+    alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000), notified("n2", NOW - MISSED_MS - 1)], NOW);
     alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000)], NOW);
+    await Promise.resolve();
     expect(useAlarms.getState().ringing).toEqual([
       expect.objectContaining({
         id: "dw/ada/n1",

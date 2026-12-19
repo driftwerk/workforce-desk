@@ -1,0 +1,145 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HubAccount } from "../chat/types";
+import { notice, NoticesHub } from "../testing/noticesHub";
+
+vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
+vi.mock("../alarms/open", () => ({ openNotice: vi.fn() }));
+const hubs = vi.hoisted(() => new Map<string, NoticesHub>());
+vi.mock("../hub/client", async (original) => ({
+  ...(await original<typeof import("../hub/client")>()),
+  hubCall: vi.fn(async (hub: { id: string }, method: string, path: string, body?: unknown) => hubs.get(hub.id)!.answer(method, path, body)),
+}));
+
+const { useChat } = await import("../chat/store");
+const { useHost } = await import("../shell/host");
+const { openNotice } = await import("../alarms/open");
+const { resetNotices, useNotices } = await import("./sync");
+const { chipsOf, merged, NoticesView, waitsOn } = await import("./NoticesView");
+
+const NOW = Date.parse("2026-12-18T14:00:00Z");
+const HOUR = 3_600_000;
+const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
+const pw = { id: "pw", url: "http://pw", label: "PW", local: false } as HubAccount;
+let here: NoticesHub;
+let there: NoticesHub;
+const settled = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+const titles = () => screen.queryAllByRole("button", { name: /^Open: / }).map((b) => b.getAttribute("aria-label")!.slice("Open: ".length));
+const shown = async () => {
+  render(<NoticesView />);
+  await settled();
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  here = new NoticesHub(dw);
+  there = new NoticesHub(pw);
+  hubs.set("dw", here).set("pw", there);
+  resetNotices();
+  useHost.setState({ computerName: "Desk Mac" });
+  useChat.setState({
+    hubs: [dw, pw],
+    roster: [{ hubId: "dw", id: "ada", name: "Ada" } as never, { hubId: "pw", id: "scout", name: "Scout" } as never],
+    hubFeatures: { dw: new Set(["desk.notices"]), pw: new Set(["desk.notices"]) },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.mocked(openNotice).mockClear();
+});
+
+describe("Notifications history", () => {
+  it("lists every agent's on every hub, newest first, by day", async () => {
+    here.notices.push(notice("a", NOW - HOUR, { title: "Merged" }), notice("c", NOW - 26 * HOUR, { title: "Nightly" }));
+    there.notices.push(notice("b", NOW - 2 * HOUR, { agent_id: "scout", title: "Rolled back", importance: "important" }));
+    await shown();
+    expect(titles()).toEqual(["Merged", "Rolled back", "Nightly"]);
+    expect(screen.getByText("Today")).toBeTruthy();
+    expect(screen.getByText("Yesterday")).toBeTruthy();
+    const row = screen.getByRole("listitem", { name: "Scout: Rolled back" });
+    expect(row.className).toContain("unseen");
+    expect(within(row).getByText("Important")).toBeTruthy();
+  });
+
+  it("shows what you choose, on the hub of the agent you choose", async () => {
+    here.notices.push(notice("a", NOW - HOUR, { title: "Merged" }), notice("h", NOW - 2 * HOUR, { title: "Quiet", held: "quiet" }));
+    there.notices.push(notice("b", NOW - 2 * HOUR, { agent_id: "scout", title: "Rolled back" }));
+    await shown();
+    fireEvent.click(screen.getByRole("radio", { name: "Held back" }));
+    await settled();
+    expect(titles()).toEqual(["Quiet"]);
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Whose" }), { target: { value: "pw/scout" } });
+    await settled();
+    expect(titles()).toEqual(["Rolled back"]);
+    expect(here.calls.at(-1)!.path).not.toContain("agent=scout");
+    expect(there.calls.at(-1)!.path).toContain("agent=scout");
+  });
+
+  it("opens one where it says, telling its hub from this computer", async () => {
+    here.notices.push(notice("a", NOW - HOUR, { title: "Merged", open: { url: "https://x.dev/pr/1" } }));
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Open: Merged" }));
+    await settled();
+    expect(openNotice).toHaveBeenCalledWith({ agentKey: "dw/ada", messageId: "m-a", open: { url: "https://x.dev/pr/1" } });
+    expect(here.notices[0]).toMatchObject({ state: "opened", acted_on: "Desk Mac" });
+  });
+
+  it("marks every one seen on every hub, and counts what waits", async () => {
+    here.notices.push(notice("a", NOW - HOUR));
+    there.notices.push(notice("b", NOW - HOUR, { agent_id: "scout" }));
+    await shown();
+    useNotices.setState({ unseen: { dw: 1, pw: 1 } });
+    await settled();
+    expect(screen.getByText("2 unseen")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Mark all seen" }));
+    await settled();
+    expect([...here.notices, ...there.notices].map((n) => n.state)).toEqual(["seen", "seen"]);
+    expect(useNotices.getState().unseen).toEqual({ dw: 0, pw: 0 });
+  });
+
+  it("reads older ones only as far as every hub has been read", () => {
+    const read = (hub: HubAccount, at: number[], more: boolean) => ({ hub, notices: at.map((t, i) => notice(`${hub.id}${i}`, t)), more });
+    const rows = merged([read(dw, [NOW - HOUR, NOW - 5 * HOUR], true), read(pw, [NOW - 2 * HOUR, NOW - 9 * HOUR], false)]);
+    expect(rows.map((r) => r.notice.id)).toEqual(["dw0", "pw0", "dw1"]);
+  });
+});
+
+describe("what a notification's row says became of it", () => {
+  it("says who did what, where, and why it was held", () => {
+    const at = new Date(NOW - HOUR).toISOString();
+    expect(chipsOf(notice("a", NOW - HOUR), NOW)).toEqual([{ text: "Unseen", tone: "sig" }]);
+    expect(chipsOf(notice("a", NOW - 25 * HOUR), NOW)).toEqual([{ text: "Missed · Desk was closed", tone: null }]);
+    expect(chipsOf(notice("a", NOW - HOUR, { state: "dismissed", acted_on: "Studio Mac", acted_at: at }), NOW)).toEqual([{ text: "Dismissed on Studio Mac", tone: null }]);
+    expect(chipsOf(notice("a", NOW - HOUR, { held: "limited", importance: "important" }), NOW).map((c) => c.text)).toEqual(["Important", "Held · over the limit"]);
+    expect(chipsOf(notice("a", NOW - HOUR, { held: "quiet", state: "seen", acted_at: at }), NOW)[1]!.text).toMatch(/^Seen /);
+  });
+});
+
+describe("Waiting to tell you", () => {
+  const promise = { id: "p1", agent_id: "ada", title: "PRs merged", condition: { prs: { repo: "acme/web", numbers: [412, 413, 415] } }, state: "waiting" as const, created_at: new Date(NOW - HOUR).toISOString(), expires_at: new Date(NOW + 70 * HOUR).toISOString() };
+
+  it("is hidden where no hub makes promises", async () => {
+    await shown();
+    expect(screen.queryByRole("heading", { name: "Waiting to tell you" })).toBeNull();
+  });
+
+  it("lists what each agent waits on, and cancels one", async () => {
+    here.promises = [promise, { ...promise, id: "p2", state: "told" }];
+    await shown();
+    const list = screen.getByRole("heading", { name: "Waiting to tell you" }).parentElement!;
+    expect(list.textContent).toContain("Ada waits on #412, #413 and #415 merged in acme/web");
+    fireEvent.click(within(list).getByRole("button", { name: "Cancel: PRs merged" }));
+    await settled();
+    expect(here.promises[0]!.state).toBe("cancelled");
+    expect(within(list).queryByRole("button", { name: "Cancel: PRs merged" })).toBeNull();
+  });
+
+  it("says each condition in words", () => {
+    expect(waitsOn({ ci: { repo: "acme/web", branch: "main" } })).toBe("CI on main in acme/web finishing");
+    expect(waitsOn({ ticket: { tracker: "linear", id: "DW-932", state: "Done" } })).toBe("DW-932 reaching Done");
+    expect(waitsOn({ check: { prompt: "…", every_minutes: 15 } })).toBe("a check every 15 min");
+    expect(waitsOn({})).toBe("something it checks");
+  });
+});

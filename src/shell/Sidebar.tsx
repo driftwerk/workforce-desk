@@ -38,6 +38,7 @@ import { useSavedScroll } from "../restore/scroll";
 import { NEW_CREW_LINE, NEW_SESSION_LINE } from "./newLines";
 import { JumpKey } from "./JumpKey";
 import { DeskVersion } from "./DeskVersion";
+import { NoticesRow } from "../notices/NoticesRow";
 
 /** The Unread page's row: everything new for you, each item once; with
  *  nothing to show it goes, but while the page is open. */
@@ -255,6 +256,7 @@ export function Sidebar({
         </button>
         <DashboardRow />
         <UnreadRow />
+        <NoticesRow />
       </div>
       <div className="side-mid">
         <div ref={middle} className="side-scroll">

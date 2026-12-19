@@ -12,6 +12,7 @@ export function useMainName(): string {
   const grid = useGrids((s) => shownGrid(s)?.name);
   if (view === "floor") return "Dashboard";
   if (view === "board") return "Board";
+  if (view === "notices") return "Notifications";
   if (view === "grids") return grid ?? "Grids";
   return room ?? agent ?? "Rooms";
 }
