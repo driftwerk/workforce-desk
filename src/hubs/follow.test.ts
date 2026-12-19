@@ -3,7 +3,9 @@ import type { HubMessage } from "../chat/history";
 import { threadChannel } from "../chat/thread";
 import { DESK_DM, type Agent } from "../chat/types";
 import { bossTold, readAloud, readUpdate } from "../voice/useVoice";
-import { readDelivered } from "./follow";
+import { useDesk } from "../hub/store";
+import { drainer } from "../rooms/engine";
+import { handled, readDelivered } from "./follow";
 import type { Delivered } from "./link";
 
 vi.mock("../voice/useVoice", () => ({ bossTold: vi.fn(() => false), readAloud: vi.fn(), readUpdate: vi.fn() }));
@@ -72,5 +74,24 @@ describe("reading a delivery aloud", () => {
     readDelivered(hub, allan, delivered({ spoken: true }), update);
     readDelivered(hub, allan, delivered(), { ...update, text: "" });
     expect(readUpdate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("taking in a delivery", () => {
+  it("logs what went wrong in it and shows it as Desk's problem, never leaving it unhandled", async () => {
+    vi.spyOn(drainer, "drain").mockResolvedValue(true);
+    vi.spyOn(drainer, "said").mockImplementation(() => {
+      throw new Error("The archive couldn’t be read.");
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    useDesk.setState({ error: null });
+    try {
+      await expect(handled({ ...hub, label: "Driftwerk", local: false, revision: "t" }, delivered())).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith("couldn't take in what allan sent on Driftwerk:", expect.any(Error));
+      expect(useDesk.getState().error).toMatchObject({ what: "taking in a new message" });
+    } finally {
+      vi.restoreAllMocks();
+      useDesk.setState({ error: null });
+    }
   });
 });

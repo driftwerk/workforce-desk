@@ -5,6 +5,7 @@ import { effortName } from "../hub/providers";
 import { useDesk } from "../hub/store";
 import { radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
+import { useEdited } from "../ui/useEdited";
 import {
   abilitiesOf,
   ADVISOR_EFFORTS,
@@ -271,8 +272,7 @@ export function HowTheyWork({ agent }: { agent: Agent }) {
   const ids = useId();
   const off = !a;
   const v = a ?? DESK_DEFAULTS;
-  const [angles, setAngles] = useState<{ text: string; problem: string | null }>({ text: String(v.angles), problem: null });
-  useEffect(() => setAngles({ text: String(v.angles), problem: null }), [v.angles]);
+  const [angles, setAngles] = useEdited<Typed>({ text: String(v.angles), problem: null }, v.angles);
   const current = KNOW_HOW.findIndex((k) => k.id === v.knowHow);
   const commitAngles = () => {
     const n = Number(angles.text.trim());
@@ -393,10 +393,8 @@ export function CheckingIn({ agent, ago, onEditList }: { agent: Agent; ago: (at:
   const off = !a;
   const v = a ?? DESK_DEFAULTS;
   const [hb, setHb] = useState<AgentHeartbeat | null>(null);
-  const [from, setFrom] = useState<Typed>({ text: v.quietFrom, problem: null });
-  const [to, setTo] = useState<Typed>({ text: v.quietTo, problem: null });
-  useEffect(() => setFrom({ text: v.quietFrom, problem: null }), [v.quietFrom]);
-  useEffect(() => setTo({ text: v.quietTo, problem: null }), [v.quietTo]);
+  const [from, setFrom] = useEdited<Typed>({ text: v.quietFrom, problem: null }, v.quietFrom);
+  const [to, setTo] = useEdited<Typed>({ text: v.quietTo, problem: null }, v.quietTo);
   useEffect(() => {
     if (!desk || !v.heartbeat) return;
     let live = true;

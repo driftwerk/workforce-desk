@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import { agentKey, type Agent } from "../chat/types";
 import { useSettings } from "../settings/store";
+import { useEdited } from "../ui/useEdited";
 import { voiceEngine } from "../voice/engines";
 import { asSpeed, FASTEST, GRID, PRESETS, SLOWEST, speedLabel } from "../voice/speed";
 import { setSpeed } from "../voice/useVoice";
@@ -11,9 +12,8 @@ import { setSpeed } from "../voice/useVoice";
 export function VoiceSpeed({ agent, speed }: { agent: Agent; speed: number }) {
   const key = agentKey(agent);
   const engine = voiceEngine(useSettings((s) => s.voiceEngine));
-  const [sliding, setSliding] = useState(speed);
+  const [sliding, setSliding] = useEdited(speed);
   const id = useId();
-  useEffect(() => setSliding(speed), [speed]);
   const commit = () => {
     if (sliding !== speed) setSpeed(key, sliding);
   };
