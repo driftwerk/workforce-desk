@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Agent, HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
-import { actsOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer } from "../hub/asks";
+import { actsOnItsOwn, ranOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer, type RanOnItsOwn } from "../hub/asks";
+import { whenText } from "../computer/access";
+import "../styles/computer.css";
 
 const CHOICES: { asks: Asks; label: string }[] = [
   { asks: "dangerous", label: "Acts on its own" },
@@ -11,6 +13,14 @@ const CHOICES: { asks: Asks; label: string }[] = [
 
 /** A refusal of the switch in the person's words. */
 const said = (e: unknown): string => (e instanceof HubError && (e.status === 401 || e.status === 403) ? "Only its owner or an admin can change this." : plainError(e));
+
+/** What an older hub, one without `what` (it answers 404), says of it. */
+const olderHub = (agent: Agent, hub: HubAccount, what: string): string =>
+  hub.local ? "This version of Desk can’t do that yet. Update Desk to use it." : `${agent.name}’s hub doesn’t ${what} yet.`;
+
+/** Why reading from the hub failed: it doesn't keep it (404), or why. */
+const unread = (e: unknown): { state: "unknown" } | { state: "failed"; problem: string } =>
+  e instanceof HubError && e.status === 404 ? { state: "unknown" } : { state: "failed", problem: plainError(e) };
 
 /** What the agent's hub said: its answer, that it has no such switch (an
  *  older hub: 404), or why it couldn't be read. */
@@ -29,7 +39,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
     const shown = shownFor.current;
     const next: Read = await actsOnItsOwn(hub, agent.id).then(
       (answer): Read => ({ state: "read", answer }),
-      (e): Read => (e instanceof HubError && e.status === 404 ? { state: "unknown" } : { state: "failed", problem: plainError(e) }),
+      (e): Read => unread(e),
     );
     if (shown === shownFor.current) setRead(next);
   }, [hub, agent.id]);
@@ -48,7 +58,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
       <section id="own" className="agent-section" aria-labelledby="own-head">
         <h2 id="own-head">Acts on its own</h2>
         {read.state === "unknown" && (
-          <p className="small faint">{hub.local ? "This version of Desk can’t do that yet. Update Desk to use it." : `${agent.name}’s hub doesn’t have this setting yet.`}</p>
+          <p className="small faint">{olderHub(agent, hub, "have this setting")}</p>
         )}
         {read.state === "failed" && (
           <p className="small state-blocked" role="alert">
@@ -122,6 +132,7 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
             </div>
           </div>
         )}
+        <DoneOnItsOwn agent={agent} hub={hub} />
         {!answer.canChange && <p className="ability-note small faint">Only its owner or an admin can change this.</p>}
       </div>
       {problem && (
@@ -130,5 +141,104 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
         </p>
       )}
     </section>
+  );
+}
+
+/** What was read of what the agent did on its own: the pages so far and
+ *  where the next begins, that its hub doesn't keep it, or why not. */
+type Done = { state: "reading" } | Shown | { state: "unknown" } | { state: "failed"; problem: string };
+type Shown = { state: "read"; rows: RanOnItsOwn[]; next: string | null };
+
+/** What `agent` did on its own that it would have asked you about first,
+ *  newest first, a page at a time, from its own hub's audit. */
+function DoneOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
+  const [done, setDone] = useState<Done>({ state: "reading" });
+  const [more, setMore] = useState<"idle" | "reading" | { problem: string }>("idle");
+  const shownFor = useRef(0);
+
+  const read = useCallback(
+    async (after: Shown | null) => {
+      const shown = shownFor.current;
+      const next: Done = await ranOnItsOwn(hub, agent.id, after?.next ?? undefined).then(
+        (page): Done => ({ state: "read", rows: [...(after?.rows ?? []), ...page.rows], next: page.next }),
+        unread,
+      );
+      if (shown !== shownFor.current) return;
+      if (after && next.state !== "read") return setMore({ problem: next.state === "failed" ? next.problem : "Couldn’t read more just now." });
+      setMore("idle");
+      setDone(next);
+    },
+    [hub, agent.id],
+  );
+
+  useEffect(() => {
+    setDone({ state: "reading" });
+    setMore("idle");
+    void read(null);
+    return () => {
+      shownFor.current++;
+    };
+  }, [read]);
+
+  const again = () => {
+    setDone({ state: "reading" });
+    void read(null);
+  };
+  const showMore = () => {
+    if (done.state !== "read" || more === "reading") return;
+    setMore("reading");
+    void read(done);
+  };
+
+  return (
+    <div className="ability-row">
+      <div className="ability-text own-done">
+        <b>What it did on its own</b>
+        <span className="ability-sub">Each of these is something it would have asked you about first.</span>
+        {done.state === "reading" ? (
+          <span className="small faint">Reading…</span>
+        ) : done.state === "unknown" ? (
+          <span className="small faint">{olderHub(agent, hub, "keep this")}</span>
+        ) : done.state === "failed" ? (
+          <span className="small state-blocked" role="alert">
+            {done.problem}{" "}
+            <button type="button" className="link small" onClick={again}>
+              Try again
+            </button>
+          </span>
+        ) : done.rows.length === 0 ? (
+          <span className="small faint">Nothing yet. What {agent.name} does without asking you shows here.</span>
+        ) : (
+          <>
+            <ul className="computer-list" aria-label={`What ${agent.name} did on its own`}>
+              {done.rows.map((r) => (
+                <li key={r.id} className="computer-row">
+                  <span className="computer-row-text">
+                    <span className="small faint">
+                      {whenText(r.at)}
+                      {r.read ? ` · after reading ${r.read}` : ""}
+                    </span>
+                    <span className="mono small" title={r.tool}>
+                      {r.tool}
+                    </span>
+                    {r.signal && <span className="small">{r.signal.replaceAll("`", "")}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {typeof more === "object" && (
+              <span className="small state-blocked" role="alert">
+                {more.problem}
+              </span>
+            )}
+            {done.next && (
+              <button type="button" className="link small" disabled={more === "reading"} onClick={showMore}>
+                {more === "reading" ? "Reading…" : typeof more === "object" ? "Try again" : "Show more"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
   );
 }

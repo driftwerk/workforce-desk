@@ -995,6 +995,11 @@ button.card-icon:hover:not(:disabled) {
   line-height: 1.45;
   color: var(--muted);
 }
+/* What an agent acting on its own did that it would have asked about: the
+   audit's rows, Show more under them at its own width. */
+.own-done > .link {
+  align-self: flex-start;
+}
 .ability-head .seg button:disabled {
   cursor: default;
 }

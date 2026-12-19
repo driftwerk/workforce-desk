@@ -1,7 +1,7 @@
 // Whether an agent acts on its own or asks first (`[sentinel] asks` on its
 // hub): what it still asks about either way, and the rules a person set that
-// make it ask. Read and flipped on the agent's own hub, this computer's or
-// another, by its owner or an admin.
+// make it ask, and what it did on its own. Read and flipped on the agent's
+// own hub, this computer's or another, by its owner or an admin.
 
 import { refusal } from "./client";
 import { jsonBody, pairedHub, type HubRef } from "./net";
@@ -55,4 +55,40 @@ export async function actsOnItsOwn(hub: HubRef, agent: string): Promise<ActsOnIt
 export async function setActsOnItsOwn(hub: HubRef, agent: string, asks: Asks): Promise<void> {
   const res = await pairedHub(hub).fetch("PUT", path(agent), jsonBody({ asks }));
   if (!res.ok) throw await refusal(res);
+}
+
+/** A call the agent made on its own that one asking first would have asked
+ *  you about: what ran, when, why it would have asked, and what the turn
+ *  had read. */
+export interface RanOnItsOwn {
+  id: string;
+  at: string;
+  tool: string;
+  signal: string;
+  read: string;
+}
+
+/** A page of what it did on its own, newest first; `next` reads the page
+ *  after it. */
+export interface RanPage {
+  rows: RanOnItsOwn[];
+  next: string | null;
+}
+
+const text = (x: unknown): string => (typeof x === "string" ? x : "");
+
+const ran = (x: unknown): RanOnItsOwn[] =>
+  Array.isArray(x)
+    ? x
+        .filter((r): r is Pick<RanOnItsOwn, "id" | "at" | "tool"> & Record<string, unknown> => !!r && typeof r.id === "string" && typeof r.at === "string" && typeof r.tool === "string")
+        .map((r) => ({ id: r.id, at: r.at, tool: r.tool, signal: text(r.signal), read: text(r.read) }))
+    : [];
+
+/** What `agent` did on its own on `hub`, the page after `before` when given;
+ *  a hub that doesn't keep it refuses with 404. */
+export async function ranOnItsOwn(hub: HubRef, agent: string, before?: string): Promise<RanPage> {
+  const res = await pairedHub(hub).fetch("GET", `${path(agent)}/ran${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+  if (!res.ok) throw await refusal(res);
+  const body = (await res.json()) as { rows?: unknown; next?: unknown };
+  return { rows: ran(body.rows), next: typeof body.next === "string" ? body.next : null };
 }

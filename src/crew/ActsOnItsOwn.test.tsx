@@ -2,12 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, HubAccount } from "../chat/types";
 import { ActsOnItsOwn } from "./ActsOnItsOwn";
-import { actsOnItsOwn } from "../hub/asks";
+import { actsOnItsOwn, ranOnItsOwn } from "../hub/asks";
 
 // The agent's hub, asked over the paired path: each request recorded, and
 // answered as `hubSays` says.
 const asked = vi.hoisted(() => [] as { hub: string; method: string; path: string; body: string | null }[]);
-const hubSays = vi.hoisted(() => ({ status: 200, get: {} as unknown, put: 204 }));
+const hubSays = vi.hoisted(() => ({ status: 200, get: {} as unknown, put: 204, ran: { status: 200, pages: {} as Record<string, unknown> } }));
 vi.mock("../hub/net", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hub/net")>()),
   pairedHub: (hub: { id: string }) => ({
@@ -18,7 +18,12 @@ vi.mock("../hub/net", async (importOriginal) => ({
           ? new Response(null, { status: 204 })
           : new Response(JSON.stringify({ error: "Only this agent's owner or an admin can change what it asks you about." }), { status: hubSays.put });
       }
-      return new Response(JSON.stringify(hubSays.get), { status: hubSays.status, headers: { "content-type": "application/json" } });
+      const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      if (path.includes("/ran")) {
+        const before = new URL(path, "https://hub.example.com").searchParams.get("before") ?? "";
+        return json(hubSays.ran.pages[before] ?? { rows: [], next: null }, hubSays.ran.status);
+      }
+      return json(hubSays.get, hubSays.status);
     },
     socket: () => {
       throw new Error("no sockets here");
@@ -29,7 +34,7 @@ vi.mock("../hub/net", async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   asked.length = 0;
-  Object.assign(hubSays, { status: 200, get: {}, put: 204 });
+  Object.assign(hubSays, { status: 200, get: {}, put: 204, ran: { status: 200, pages: {} } });
 });
 
 const hub: HubAccount = { id: "acme", label: "Acme", url: "https://hub.example.com", local: false, revision: "t" };
@@ -98,6 +103,53 @@ describe("Whether an agent acts on its own", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     const first = await screen.findByRole("radio", { name: "Asks first" });
     expect(first.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reads what it did on its own from its hub, a page at a time, keeping only what each says", async () => {
+    hubSays.ran.pages[""] = { rows: [{ id: "9", at: "2026-12-18T10:00:00Z", tool: "web.fetch", signal: "s", read: "web.search", session: "desk:s1" }, { id: 8 }], next: "9" };
+    expect(await ranOnItsOwn(hub, "a b")).toEqual({ rows: [{ id: "9", at: "2026-12-18T10:00:00Z", tool: "web.fetch", signal: "s", read: "web.search" }], next: "9" });
+    expect(await ranOnItsOwn(hub, "a b", "9")).toEqual({ rows: [], next: null });
+    expect(asked.map((a) => a.path)).toEqual(["/api/agents/a%20b/sentinel-asks/ran", "/api/agents/a%20b/sentinel-asks/ran?before=9"]);
+  });
+
+  it("lists what it did on its own under the switch, and shows more", async () => {
+    hubSays.get = { asks: "dangerous", never: NEVER, still_asked_by: [] };
+    hubSays.ran.pages[""] = {
+      rows: [{ id: "9", at: "2026-12-18T10:00:00Z", tool: "coding.session", signal: "`coding.session` would run commands, which can reach anywhere", read: "advisor" }],
+      next: "9",
+    };
+    hubSays.ran.pages["9"] = { rows: [{ id: "4", at: "2026-12-17T10:00:00Z", tool: "web.fetch", signal: "", read: "" }], next: null };
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    const list = await screen.findByRole("list", { name: "What Scout did on its own" });
+    expect(list.textContent).toContain("after reading advisor");
+    expect(list.textContent).toContain("coding.session would run commands, which can reach anywhere");
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(screen.getByRole("list", { name: "What Scout did on its own" }).children).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("says when it did nothing on its own yet, when its hub doesn't keep it, and why it couldn't be read", async () => {
+    hubSays.get = { asks: "dangerous", never: NEVER, still_asked_by: [] };
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    expect(await screen.findByText("Nothing yet. What Scout does without asking you shows here.")).toBeTruthy();
+    cleanup();
+
+    hubSays.ran.status = 404;
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    expect(await screen.findByText("Scout’s hub doesn’t keep this yet.")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Acts on its own" }).getAttribute("aria-checked")).toBe("true");
+    cleanup();
+    render(<ActsOnItsOwn agent={{ ...scout, hubId: "local" }} hub={{ ...hub, id: "local", local: true }} />);
+    expect(await screen.findByText("This version of Desk can’t do that yet. Update Desk to use it.")).toBeTruthy();
+    cleanup();
+
+    hubSays.ran.status = 500;
+    render(<ActsOnItsOwn agent={scout} hub={hub} />);
+    await screen.findByRole("alert");
+    hubSays.ran.status = 200;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Nothing yet. What Scout does without asking you shows here.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
