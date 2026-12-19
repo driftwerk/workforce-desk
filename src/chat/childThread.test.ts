@@ -45,6 +45,20 @@ describe("A thread of a conversing boss's DM", () => {
     expect(useChat.getState().conversations[KEY]?.endsOwn).toBe(false);
   });
 
+  it("learns how its boss runs when opened before its DM was shown", async () => {
+    useBossStates.setState({}, true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) =>
+        String(url instanceof Request ? url.url : url).includes("/api/desk/boss/allan/state")
+          ? Response.json({ runtime: "conversation", conversations: [] })
+          : new Response("", { status: 404 }),
+      ),
+    );
+    await opened([FEATURES.stream, FEATURES.workChannels]);
+    await vi.waitFor(() => expect(useChat.getState().conversations[KEY]?.endsOwn).toBe(true));
+  });
+
   it("runs no turns of its own on an older hub, the DM's answering there", async () => {
     await opened([FEATURES.stream, FEATURES.dmThreads]);
     expect(useChat.getState().conversations[KEY]?.endsOwn).toBeFalsy();

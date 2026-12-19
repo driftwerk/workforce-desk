@@ -5,7 +5,7 @@ import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
-import { splitKey, threadKey, type ThreadSummary } from "../chat/thread";
+import { mainKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
@@ -189,7 +189,7 @@ const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, bu
   const copyReply = useChat((s) => s.copyReply);
   // Where every new message starts a thread, the chat is a list of them: a
   // copy of a reply there would read as one more.
-  const base = splitKey(keyOf).agent;
+  const base = mainKey(keyOf);
   const always = useRepliesInThreads(base);
   const features = useChat((s) => s.conversations[base]?.features);
   const threading = always && canStartThreads(features);
@@ -288,16 +288,12 @@ export function DmThreadBody({ agent, hub, parent }: { agent: Agent; hub: HubAcc
   }, [key, watch, release]);
   const convo = useChat((s) => s.conversations[key]);
   const history = useChat((s) => s.histories[key]);
-  const chat = useChat((s) => s.histories[base]);
-  const chatLive = useChat((s) => s.conversations[base]);
   const summary = useChat((s) => s.threads[base]?.find((t) => t.parent === parent));
-  const starting = useChat((s) => s.starting[base]);
-  const first = useMemo(
-    () =>
-      chat?.messages.find((m) => m.id === parent) ??
-      chatLive?.messages.find((m) => m.id === parent) ??
-      starting?.find((m) => m.id === parent),
-    [chat?.messages, chatLive?.messages, starting, parent],
+  const first = useChat(
+    (s) =>
+      s.histories[base]?.messages.find((m) => m.id === parent) ??
+      s.conversations[base]?.messages.find((m) => m.id === parent) ??
+      s.starting[base]?.find((m) => m.id === parent),
   );
   const read = history?.state === "ready" || history?.state === "absent" || history?.state === "failed";
   const stay = useStayPut(`thread:${key}`, read);
@@ -320,7 +316,7 @@ export function DmThreadBody({ agent, hub, parent }: { agent: Agent; hub: HubAcc
   // On a hub whose threads run no turns of their own, a boss's own turn
   // answering you here works here, with its live notes, though it runs in
   // the DM, where Stop reaches it.
-  const boss = answeringIn(chatLive) === parent ? chatLive : undefined;
+  const boss = useChat((s) => (answeringIn(s.conversations[base]) === parent ? s.conversations[base] : undefined));
   const turn = boss ? { key: base, convo: boss } : convo && { key, convo };
   const working = turn && workingRowOf(turn.convo);
   // The message that started the thread is shown once, above: here only

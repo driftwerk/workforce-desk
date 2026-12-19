@@ -19,7 +19,7 @@ import {
 } from "./types";
 import { pairedHub } from "../hub/net";
 import type { BossState } from "../hub/types";
-import { conversing, useBossStates } from "../rooms/bossState";
+import { conversing, readBossState, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
 import { fetchChannels, type WorkChannel } from "./channels";
@@ -671,6 +671,8 @@ const ensure = (key: string): boolean => {
   };
   follow(useBossStates.getState());
   bossWatch.set(key, useBossStates.subscribe(follow));
+  // A thread opened while its DM isn't on screen still learns how its boss runs.
+  if (parent && !(base in useBossStates.getState())) void readBossState(base, hub, agent.id);
   return true;
 };
 

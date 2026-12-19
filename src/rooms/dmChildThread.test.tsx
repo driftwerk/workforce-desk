@@ -14,7 +14,7 @@ import { DirectMessage } from "./Rooms";
 // its own turn: its thinking shows in it alone, its Stop is its own, and
 // the DM goes on beside it, its box you type in never drawn for it.
 
-const draws = { composer: 0, message: 0 };
+const draws = { composer: 0, message: 0, threadComposer: 0, threadMessage: 0 };
 
 vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
@@ -39,8 +39,21 @@ vi.mock("./Message", async (orig) => {
     ...m,
     Message: memo((p: Parameters<typeof m.Message>[0]) => {
       if (p.message.id.startsWith("h")) draws.message++;
+      if (p.message.id.startsWith("t")) draws.threadMessage++;
       return <m.Message {...p} />;
     }),
+  };
+});
+
+// Drawn by each composer of a thread, each time it is.
+vi.mock("./QueuedMessages", async (orig) => {
+  const m = await orig<typeof import("./QueuedMessages")>();
+  return {
+    ...m,
+    QueuedMessages: (p: Parameters<typeof m.QueuedMessages>[0]) => {
+      if (p.to === KEY) draws.threadComposer++;
+      return <m.QueuedMessages {...p} />;
+    },
   };
 });
 
@@ -75,7 +88,7 @@ const live = (features: string[]) => ({ ...emptyConversation(), connected: true,
 const shown = async (features: string[]) => {
   useChat.setState({
     conversations: { [BASE]: live(features), [KEY]: live(features) },
-    histories: { [BASE]: read(Array.from({ length: 20 }, (_, i) => kept(i))), [KEY]: read([]) },
+    histories: { [BASE]: read(Array.from({ length: 20 }, (_, i) => kept(i))), [KEY]: read([{ ...kept(1), id: "t1" }]) },
   });
   render(
     <>
@@ -84,8 +97,7 @@ const shown = async (features: string[]) => {
     </>,
   );
   await act(() => new Promise((r) => setTimeout(r, 0)));
-  draws.composer = 0;
-  draws.message = 0;
+  Object.assign(draws, { composer: 0, message: 0, threadComposer: 0, threadMessage: 0 });
 };
 
 const thread = () => screen.getByRole("textbox", { name: "Reply in thread to Allan" }).closest(".thread-body") as HTMLElement;
@@ -111,11 +123,24 @@ describe("a thread that runs its own turns", () => {
     }
     expect(within(thread()).getByRole("article", { name: "Allan’s turn" })).toBeTruthy();
     expect(screen.getAllByRole("article", { name: "Allan’s turn" })).toHaveLength(1);
-    expect(draws).toEqual({ composer: 0, message: 0 });
+    expect(draws).toMatchObject({ composer: 0, message: 0 });
     const box = screen.getAllByRole("textbox").find((t) => !thread().contains(t))!;
     fireEvent.change(box, { target: { value: "meanwhile, the release" } });
     expect((box as HTMLTextAreaElement).value).toBe("meanwhile, the release");
     expect(draws.composer).toBe(1);
+  });
+
+  it("goes on beside the DM's turn, never drawn again for its frames", async () => {
+    await shown(CHILDREN);
+    frame(BASE, { type: "user_message", content: "the release?", id: "u2" });
+    frame(BASE, { type: "typing" });
+    for (let i = 0; i < 10; i++) {
+      frame(BASE, { type: "tool_start", content: `desk_sessions: read ${i}` });
+      frame(BASE, { type: "tool_end", content: "desk_sessions (12ms, ok)" });
+      frame(BASE, { type: "turn_alive" });
+    }
+    expect(within(thread()).queryByRole("article", { name: "Allan’s turn" })).toBeNull();
+    expect(draws).toMatchObject({ threadComposer: 0, threadMessage: 0 });
   });
 
   it("is stopped alone, and the DM's turn naming it stays the DM's", async () => {
