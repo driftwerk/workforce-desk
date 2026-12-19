@@ -2239,8 +2239,6 @@ button.thread-bar:hover {
   font-family: var(--font-mono);
   font-size: 20px;
 }
-/* A channel in main's place (mockup 2): the way back to main, its title
-   and chip, what can be done to it, and the facts of its work. */
 /* Narrow (DW-927, §9.5, mockup 4): under 980px the Work list nests under
    its boss in the app sidebar; in a grid's pane, a switcher at the top
    opens it. */
@@ -2282,6 +2280,8 @@ button.thread-bar:hover {
   padding: 6px;
   border-radius: var(--radius-lg);
 }
+/* A channel in main's place (mockup 2): the way back to main, its title
+   and chip, what can be done to it, and the facts of its work. */
 .channel-head {
   display: flex;
   flex-direction: column;

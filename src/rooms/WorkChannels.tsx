@@ -12,7 +12,7 @@ import { useReads } from "../unread/reads";
 import { followMoves, keepRead } from "./bossState";
 import { ChannelPane, useStep } from "./ChannelPane";
 import { useDesk } from "../hub/store";
-import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, workingIn, type ChannelRow, type Jump, type WorkGroups } from "./workList";
+import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, titleOf, workingIn, type ChannelRow, type Jump, type WorkGroups } from "./workList";
 import { openChannel, PaneChannel, usePicked, type PanePick } from "./picked";
 import { Popover } from "../ui/Popover";
 import { useNarrowWindow } from "../ui/useNarrowWindow";
@@ -283,14 +283,14 @@ function WorkSwitcher({ title, ...work }: Work & { title: string }) {
         className="btn btn-sm work-switch-btn"
         aria-haspopup="true"
         aria-expanded={!!from}
-        aria-label={`${title}: ${shown ? shown.title || "Untitled work" : "Main"}${elsewhere ? `, ${needsYou(elsewhere)} elsewhere` : ""}`}
+        aria-label={`${title}: ${shown ? titleOf(shown) : "Main"}${elsewhere ? `, ${needsYou(elsewhere)} elsewhere` : ""}`}
         onClick={(e) => setFrom(from ? null : e.currentTarget)}
       >
         <span className={tone === "idle" ? "dot" : `dot dot-${tone}`} aria-hidden="true" />
-        <b className="work-switch-title">{shown ? shown.title || "Untitled work" : "Main"}</b>
+        <b className="work-switch-title">{shown ? titleOf(shown) : "Main"}</b>
         {elsewhere > 0 && (
           <>
-            <span className="faint small">· {elsewhere} need you elsewhere</span>
+            <span className="faint small">· {needsYou(elsewhere)} elsewhere</span>
             <Badge count={elsewhere} says={needsYou(elsewhere)} tone="needs" />
           </>
         )}
@@ -299,7 +299,7 @@ function WorkSwitcher({ title, ...work }: Work & { title: string }) {
         </svg>
       </button>
       {from && (
-        <Popover label={`${title}`} from={from} onClose={() => setFrom(null)} align="center" className="work-switch-list">
+        <Popover label={title} from={from} onClose={() => setFrom(null)} align="center" className="work-switch-list">
           <nav aria-label="Work channels">
             <WorkRows
               {...work}
@@ -323,12 +323,17 @@ export function SideWork({ base, name }: { base: string; name: string }) {
   const narrow = useNarrowWindow();
   const inRooms = useDesk((s) => s.view === "rooms" && !s.activeRoom && !s.inbox);
   const active = useChat((s) => s.activeAgent === base);
+  return narrow && inRooms && active ? <SideWorkOf base={base} name={name} /> : null;
+}
+
+/** SideWork while it shows: kept off every other boss's row. */
+function SideWorkOf({ base, name }: { base: string; name: string }) {
   const { channels, groups } = useGroups(base);
   const working = useMemo(() => workingIn(channels ?? NO_CHANNELS), [channels]);
   const [anchor, open] = usePicked(base);
   const doneOpen = useUi((u) => !!u.workDoneOpen[base]);
   const setDoneOpen = useUi((u) => u.setWorkDoneOpen);
-  if (!narrow || !inRooms || !active || !hasWork(groups)) return null;
+  if (!hasWork(groups)) return null;
   return (
     <li className="side-work">
       <nav aria-label={`${name}’s work`}>

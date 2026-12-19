@@ -381,6 +381,12 @@ describe("a boss's Work list in a grid's pane", () => {
     expect(screen.queryByRole("complementary", { name: "Allan’s work" })).toBeNull();
   });
 
+  it("says one needing you elsewhere as one", async () => {
+    await pane();
+    act(() => useChat.setState((s) => ({ channels: { ...s.channels, [BASE]: [BILLING, { ...RELEASE, needs: 1 }] } })));
+    expect(switcher().textContent).toContain("· 1 needs you elsewhere");
+  });
+
   it("opens a channel picked from its list in the pane alone, and goes back to main there", async () => {
     await pane();
     fireEvent.click(switcher());
