@@ -1,6 +1,6 @@
 import type { WorkChannel } from "../chat/channels";
 import type { ReadPoint } from "../hub/types";
-import { instant } from "./time";
+import { readBy } from "../unread/badges";
 
 // A boss's Work list, as its column shows it: main, then what needs you,
 // what's at work, and what's done, each row saying in plain words where its
@@ -16,7 +16,10 @@ export interface ChannelRow {
   line: string;
   tone: Tone;
   needs: number;
+  /** It has something you haven't read: bold. */
   unread: boolean;
+  /** How many messages of it you haven't read, where its hub counts them. */
+  unreadCount: number;
   /** Its line is its turn's: thinking, or waiting for a slot. */
   live: "thinking" | "queued" | null;
 }
@@ -78,12 +81,22 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 
 /** Why a paused channel waits, in plain words. */
 const pausedLine = (why: string): string =>
-  why === "stop" || why === "global_stop" ? "stopped" : why === "channels" ? "paused while channels are off" : why === "plan" ? "paused at your plan's limit" : "paused";
+  why === "stop" || why === "global_stop" ? "stopped" : why === "failing" ? "paused · its turns kept failing" : why === "channels" ? "paused while channels are off" : why === "plan" ? "paused at your plan's limit" : "paused";
+
+/** The later of two read points, either of which may be missing. */
+const laterOf = (a: ReadPoint | null | undefined, b: ReadPoint | null | undefined): ReadPoint | null =>
+  a && b ? (readBy(a.at, b) ? b : a) : (a ?? b ?? null);
+
+/** How many of `c`'s messages are unread, read through `seen`: none once
+ *  that has passed the newest its hub counted. */
+const unreadIn = (c: WorkChannel, seen: ReadPoint | null): number => (c.unread && !readBy(c.unread.last?.at, seen) ? c.unread.count : 0);
 
 /** Channel `c`'s row: `step` is what its own turn is doing while it runs
- *  here, `read` how far you've read it, and `working` how many channels'
- *  turns run. */
+ *  here, `read` how far you've read it here (its hub's point counts too,
+ *  whichever is later), and `working` how many channels' turns run. */
 export const rowOf = (c: WorkChannel, { step, read, working }: { step: string | undefined; read: ReadPoint | undefined; working: number }): ChannelRow => {
+  const seen = laterOf(read, c.read);
+  const unreadCount = unreadIn(c, seen);
   const thinking = step !== undefined || c.running;
   const queued = !thinking && c.queued;
   const busy = c.sessions.filter((x) => x.state === "working").length;
@@ -106,7 +119,8 @@ export const rowOf = (c: WorkChannel, { step, read, working }: { step: string | 
     line,
     tone: c.needs > 0 ? "blocked" : thinking || busy ? "working" : c.state === "done" ? "done" : "idle",
     needs: c.needs,
-    unread: !!c.lastAt && (!read || instant(c.lastAt) > instant(read.at)),
+    unread: c.unread ? unreadCount > 0 : !!c.lastAt && !readBy(c.lastAt, seen),
+    unreadCount,
     live: thinking ? "thinking" : queued ? "queued" : null,
   };
 };

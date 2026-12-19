@@ -57,6 +57,8 @@ const shown: WorkChannel = {
   openedAt: null,
   archivesAt: null,
   slack: null,
+  read: null,
+  unread: null,
 };
 
 const conversingState = { runtime: "conversation", conversations: [] } as unknown as BossState;
@@ -115,6 +117,30 @@ describe("Changing a channel on its hub", () => {
     ]);
   });
 
+  it("reads how far you've read a channel and what's unread in it, where its hub counts them", async () => {
+    const unread = { count: 3, for_you: 2, first: "m-7", last: { at: "2026-12-18T10:00:00Z", message_id: "m-9" }, capped: false };
+    net.fetch.mockResolvedValue(
+      json({
+        conversations: [
+          {
+            channels: [
+              { ...billing, read: { at: "2026-12-18T09:00:00Z", message_id: "m-6" }, unread },
+              { ...billing, anchor: "row-2", read: null, unread: null },
+              { ...billing, anchor: "row-3", read: { message_id: "m-1" }, unread: { for_you: 1 } },
+              { ...billing, anchor: "row-4", unread: { count: 1, last: { at: 5 } } },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(await fetchChannels(hub, "allan")).toEqual([
+      { ...shown, read: { at: "2026-12-18T09:00:00Z", message: "m-6" }, unread },
+      { ...shown, anchor: "row-2" },
+      { ...shown, anchor: "row-3" },
+      { ...shown, anchor: "row-4", unread: { count: 1, for_you: 0, first: null, last: null, capped: false } },
+    ]);
+  });
+
   it("opens one for new work, marks one, stops one and lets it run again, on main's scope", async () => {
     net.fetch.mockResolvedValue(json({ conversation: "c-9", item: "i-9" }));
     expect(await startChannel(hub, "allan", "Sentinel tags")).toBe("c-9");
@@ -123,8 +149,16 @@ describe("Changing a channel on its hub", () => {
     expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/state?scope=main", { type: "application/json", data: '{"state":"done"}' });
     await stopChannel(hub, "allan", "c-1");
     expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/stop?scope=main", expect.anything());
-    await resumeChannel(hub, "allan", "c-1");
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: "failing" }));
+    expect(await resumeChannel(hub, "allan", "c-1")).toBe("failing");
     expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/resume?scope=main", expect.anything());
+  });
+
+  it("says a Resume lifted nothing while everything is stopped or channels are off", async () => {
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: null }));
+    expect(await resumeChannel(hub, "allan", "c-1")).toBeNull();
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: "stop" }));
+    expect(await resumeChannel(hub, "allan", "c-1")).toBe("stop");
   });
 
   it("throws what the hub refused with", async () => {
@@ -176,6 +210,35 @@ describe("A boss's channels in the store", () => {
     late(json({ conversations: [{ scope: "main", conversation: "m-1", channels: [billing] }] }));
     await stale;
     expect(useChat.getState().channels[KEY]).toBeUndefined();
+  });
+
+  it("are read once at a time: asked again while read, they are read once more after, for every asker", async () => {
+    open(["boss.work_channels"]);
+    useBossStates.setState({ [KEY]: conversingState });
+    const later: ((r: unknown) => void)[] = [];
+    net.fetch.mockImplementation(() => new Promise((resolve) => later.push(resolve)));
+    const first = useChat.getState().loadChannels(KEY);
+    const asked = [useChat.getState().loadChannels(KEY), useChat.getState().loadChannels(KEY), useChat.getState().loadChannels(KEY)];
+    await vi.waitFor(() => expect(later).toHaveLength(1));
+    later[0]!(json({ conversations: [{ scope: "main", conversation: "m-1", channels: [] }] }));
+    await vi.waitFor(() => expect(later).toHaveLength(2));
+    later[1]!(json({ conversations: [{ scope: "main", conversation: "m-1", channels: [billing] }] }));
+    await Promise.all([first, ...asked]);
+    expect(net.fetch).toHaveBeenCalledTimes(2);
+    expect(useChat.getState().channels[KEY]).toEqual([shown]);
+  });
+
+  it("are read afresh once the DM was forgotten, whatever read of them still hangs", async () => {
+    open(["boss.work_channels"]);
+    useBossStates.setState({ [KEY]: conversingState });
+    net.fetch.mockReturnValueOnce(new Promise(() => undefined));
+    void useChat.getState().loadChannels(KEY);
+    await vi.waitFor(() => expect(net.fetch).toHaveBeenCalledTimes(1));
+    useChat.getState().forget(KEY);
+    open(["boss.work_channels"]);
+    net.fetch.mockResolvedValue(json({ conversations: [{ scope: "main", conversation: "m-1", channels: [billing] }] }));
+    await useChat.getState().loadChannels(KEY);
+    expect(useChat.getState().channels[KEY]).toEqual([shown]);
   });
 
   it("are read with the DM's threads", async () => {

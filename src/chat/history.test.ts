@@ -113,6 +113,8 @@ describe("reading a DM's history", () => {
           { id: "h2", from: "user", text: "Moved to #Billing export.", mark: { moved: "c-1" } },
           { id: "h3", from: "agent", text: "#Odd · x", mark: { pointer: { conversation: "c-2", updates: "lots" } } },
           { id: "h4", from: "user", text: "not mine", mark: { pointer: { conversation: "c-3", updates: 1 } } },
+          { id: "h5", from: "agent", text: "#Billing export · needs you: monthly?", mark: { pointer: { conversation: "c-1", updates: 1, itemId: "it-7" } } },
+          { id: "h6", from: "agent", text: "#Billing export · x", mark: { pointer: { conversation: "c-1", updates: 1, itemId: 7 } } },
         ],
         more: false,
       }),
@@ -123,6 +125,8 @@ describe("reading a DM's history", () => {
       [undefined, "c-1"],
       [{ conversation: "c-2", updates: 1 }, undefined],
       [undefined, undefined],
+      [{ conversation: "c-1", updates: 1, itemId: "it-7" }, undefined],
+      [{ conversation: "c-1", updates: 1 }, undefined],
     ]);
   });
 

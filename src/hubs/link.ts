@@ -27,16 +27,29 @@ export interface Delivered {
 export type Unlinked = "legacy" | "unlinked";
 
 /** What a hub says changed of yours, beyond your conversations: its
- *  floor, plans' usage, how far you've read a DM (on another Desk), or
- *  your notifications. */
-export type Changed = "floor" | "usage" | "reads" | "notices";
+ *  floor, plans' usage, how far you've read a DM or a thread of one (on
+ *  another Desk), your notifications, or a boss's work channels (one
+ *  began a turn you didn't start there). */
+export type Changed = "floor" | "usage" | "reads" | "notices" | "channels";
 
-const CHANGED: Record<string, Changed> = { floor_changed: "floor", usage_changed: "usage", read_changed: "reads", notices_changed: "notices" };
+const CHANGED: Record<string, Changed> = {
+  floor_changed: "floor",
+  usage_changed: "usage",
+  read_changed: "reads",
+  notices_changed: "notices",
+  channels_changed: "channels",
+};
+
+/** The conversation a change is in, where its frame names one. */
+export interface ChangedIn {
+  agentId: string;
+  channel: string;
+}
 
 export interface LinkEvents {
   hello: (features: ReadonlySet<string>) => void;
   delivered: (d: Delivered) => void;
-  changed: (what: Changed) => void;
+  changed: (what: Changed, at: ChangedIn | null) => void;
   /** The link dropped: until its next `hello`, nothing it would say is heard. */
   closed: () => void;
   unavailable: (why: Unlinked) => void;
@@ -111,7 +124,7 @@ export class HubLink {
       const d = m.type === "desk_delivered" ? delivered(m) : null;
       if (d) this.events.delivered(d);
       const changed = CHANGED[m.type];
-      if (changed) this.events.changed(changed);
+      if (changed) this.events.changed(changed, m.agent_id && m.channel ? { agentId: m.agent_id, channel: m.channel } : null);
     };
     ws.onclose = () => {
       this.alive?.stop();

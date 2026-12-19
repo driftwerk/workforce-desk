@@ -8,6 +8,7 @@ import { openLink } from "../shell/links";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import { DmThreadBody } from "./DmThread";
+import { liftsPause } from "./bossState";
 import { usePicked } from "./picked";
 import { chipOf, prLabel, titleOf } from "./workList";
 
@@ -22,8 +23,10 @@ export const useStep = (key: string): string | undefined =>
     return isRunning(c) ? (c?.working?.step ?? "Thinking") : undefined;
   });
 
-/** What can be done to channel `c` from its header, and how it is said. */
-type Act = { label: string; run: (hub: HubAccount, agent: string, conversation: string) => Promise<void> };
+/** What can be done to channel `c` from its header, how it is said, and
+ *  what it says once done while `c` is still paused, when that is more
+ *  than the list shows. */
+type Act = { label: string; run: (hub: HubAccount, agent: string, conversation: string) => Promise<string | void> };
 
 const stated = (label: string, state: ChannelState): Act => ({ label, run: (hub, agent, conversation) => setChannelState(hub, agent, conversation, state) });
 
@@ -31,7 +34,13 @@ const DONE = stated("Mark done", "done");
 const REOPEN = stated("Reopen", "open");
 const ARCHIVE = stated("Archive", "archived");
 const STOP: Act = { label: "Stop this channel", run: stopChannel };
-const RESUME: Act = { label: "Resume", run: resumeChannel };
+/** What a Resume that lifted nothing says. */
+export const STAYS_PAUSED = "It stays paused while everything is stopped or work channels are off.";
+
+const RESUME: Act = {
+  label: "Resume",
+  run: async (hub, agent, conversation) => ((await resumeChannel(hub, agent, conversation)) ? undefined : STAYS_PAUSED),
+};
 
 /** The facts of `c`'s work its hub says: its ticket, the sessions at it,
  *  its PR and when it opened. */
@@ -86,8 +95,10 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
     setBusy(true);
     setProblem(null);
     try {
-      await run(hub, agent.id, c.conversation);
+      const said = await run(hub, agent.id, c.conversation);
       await loadChannels(base);
+      const now = useChat.getState().channels[base]?.find((x) => x.conversation === c.conversation);
+      if (said && now?.paused) setProblem(said);
     } catch (e) {
       setProblem(plainError(e));
     }
@@ -95,7 +106,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
   };
   const menu: MenuEntry[] = [
     ...((thinking || c.queued) && !c.paused ? [STOP] : []),
-    ...(c.paused === "stop" && resumes ? [RESUME] : []),
+    ...(liftsPause(c.paused) && resumes ? [RESUME] : []),
     ...(c.state !== "archived" ? [ARCHIVE] : []),
   ].map((a) => ({ kind: "item", label: a.label, disabled: busy, onSelect: () => void act(a) }));
   return (

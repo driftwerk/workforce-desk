@@ -4,7 +4,7 @@ import { DESK_DM, type HubAccount } from "../chat/types";
 import { deskListeners, engineListeners, hubOf, useDesk, type EngineEvent } from "../hub/store";
 import { LOCAL, machineOf, type MachineId } from "../hub/machines";
 import type { DeskEvent, UnreadSummary } from "../hub/types";
-import { activeConversations, type Active, type ConversationUnread } from "../hubs/surface";
+import { activeConversations, pointFrom, type Active, type ConversationUnread } from "../hubs/surface";
 import { deskState } from "../restore/boot";
 import { shareFocus } from "./focus";
 import { sharePresence } from "./presence";
@@ -139,11 +139,11 @@ export function dmsFrom(hub: HubAccount, rows: readonly Active[]): void {
     return { dms, dmsAt: { ...s.dmsAt, [hub.id]: at } };
   });
   // Forward of what this Desk read and the hub hasn't caught up with.
-  const said = Object.fromEntries(dmRows.flatMap((r) => (r.read ? [[`${hub.id}/${r.agent_id}`, { at: r.read.at, message: r.read.message_id }]] : [])));
+  const said = Object.fromEntries(dmRows.flatMap((r) => (r.read ? [[`${hub.id}/${r.agent_id}`, pointFrom(r.read)]] : [])));
   useReads.setState((s) => ({ dms: { ...s.dms, ...dmPointsFrom(hub.id, said) } }));
   // The overseer's DM read elsewhere has read its check-in, the brief.
   for (const r of dmRows)
-    if (r.read) void checkInDmRead({ kind: "dm", hub: hub.id, agent: r.agent_id }, { at: r.read.at, message: r.read.message_id });
+    if (r.read) void checkInDmRead({ kind: "dm", hub: hub.id, agent: r.agent_id }, pointFrom(r.read));
 }
 
 /** Reads `hub`'s DM counts again: rows with something unread are listed

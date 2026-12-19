@@ -81,30 +81,33 @@ export const shownStanding = (state: BossState | null | undefined): BossStanding
  *  themselves, or when you write to it ("go on"). */
 const RESUMED: ReadonlySet<string> = new Set(["stop", "failing"]);
 
+/** Whether Resume lifts a pause for `why`. */
+export const liftsPause = (why: string | null | undefined): boolean => !!why && RESUMED.has(why);
+
 /** Whether Resume lifts what paused `s`. */
-export const resumable = (s: BossStanding): boolean => !!s.paused && RESUMED.has(s.paused.why);
+export const resumable = (s: BossStanding): boolean => liftsPause(s.paused?.why);
 
 /** What is read every `BOSS_STATE_EVERY_MS`, by what and whose: one
  *  timer each, however many views show it. */
 const kept = new Map<string, { views: number; stop: () => void }>();
 
-/** Keeps `read` run while Desk is in sight: every `BOSS_STATE_EVERY_MS`,
- *  once more as it comes back into sight, and whenever `follow` calls it,
- *  until every view that asked for `id` lets it go. */
-export const keepRead = (id: string, read: () => void, follow?: (again: () => void) => () => void): (() => void) => {
+/** Keeps `read` run while Desk is in sight: `every` so often, once more as
+ *  it comes back into sight, and whenever `follow` calls it, until every
+ *  view that asked for `id` lets it go. */
+export const keepRead = (id: string, read: () => void, follow?: (again: () => void) => () => void, every = BOSS_STATE_EVERY_MS): (() => void) => {
   const found = kept.get(id);
   if (found) found.views++;
   else {
     const again = () => {
       if (document.visibilityState === "visible") read();
     };
-    const every = window.setInterval(again, BOSS_STATE_EVERY_MS);
+    const timer = window.setInterval(again, every);
     document.addEventListener("visibilitychange", again);
     const unfollow = follow?.(again);
     kept.set(id, {
       views: 1,
       stop: () => {
-        window.clearInterval(every);
+        window.clearInterval(timer);
         document.removeEventListener("visibilitychange", again);
         unfollow?.();
       },

@@ -23,6 +23,8 @@ const channel = (anchor: string, over: Partial<WorkChannel> = {}): WorkChannel =
   openedAt: null,
   archivesAt: null,
   slack: null,
+  read: null,
+  unread: null,
   ...over,
 });
 
@@ -117,6 +119,7 @@ describe("a channel's row", () => {
     expect(rowOf(channel("a", { paused: "channels" }), idle).line).toBe("paused while channels are off");
     expect(rowOf(channel("a", { paused: "plan" }), idle).line).toBe("paused at your plan's limit");
     expect(rowOf(channel("a", { paused: "budget" }), idle).line).toBe("paused");
+    expect(rowOf(channel("a", { paused: "failing" }), idle).line).toBe("paused · its turns kept failing");
     expect(rowOf(channel("a", { state: "done", doneEvidence: "PR #676 merged" }), idle)).toMatchObject({ line: "PR #676 merged", tone: "done" });
     expect(rowOf(channel("a", { state: "done" }), idle).line).toBe("done");
     expect(rowOf(channel("a", { sessions: [{ id: "s", name: "x", state: "working" }] }), idle)).toMatchObject({ line: "1 session at work", tone: "working" });
@@ -133,6 +136,29 @@ describe("a channel's row", () => {
     expect(rowOf(said, { ...idle, read: { at: "2026-12-18T09:00:00Z", message: null } }).unread).toBe(true);
     expect(rowOf(said, { ...idle, read: { at: "2026-12-18T10:00:00Z", message: null } }).unread).toBe(false);
     expect(rowOf(channel("a"), idle).unread).toBe(false);
+    expect(rowOf(said, idle).unreadCount).toBe(0);
+  });
+
+  it("is read as far as its hub says too, read on another Desk of yours", () => {
+    const said = channel("a", { lastAt: "2026-12-18T10:00:00Z", read: { at: "2026-12-18T10:00:00Z", message: "m-9" } });
+    expect(rowOf(said, idle).unread).toBe(false);
+    expect(rowOf(said, { ...idle, read: { at: "2026-12-18T08:00:00Z", message: null } }).unread).toBe(false);
+  });
+
+  it("counts what's unread as its hub does, until you've read past the newest it counted", () => {
+    const counted = channel("a", {
+      lastAt: "2026-12-18T10:00:00Z",
+      unread: { count: 3, for_you: 1, first: "m-7", last: { at: "2026-12-18T10:00:00Z", message_id: "m-9" }, capped: false },
+    });
+    expect(rowOf(counted, idle)).toMatchObject({ unread: true, unreadCount: 3 });
+    expect(rowOf(counted, { ...idle, read: { at: "2026-12-18T09:30:00Z", message: "m-8" } })).toMatchObject({ unread: true, unreadCount: 3 });
+    expect(rowOf(counted, { ...idle, read: { at: "2026-12-18T10:00:00Z", message: "m-9" } })).toMatchObject({ unread: false, unreadCount: 0 });
+    expect(rowOf({ ...counted, read: { at: "2026-12-18T11:00:00Z", message: null } }, idle)).toMatchObject({ unread: false, unreadCount: 0 });
+  });
+
+  it("is never bold on a hub that counts nothing unread in it, whatever it said last", () => {
+    const none = channel("a", { lastAt: "2026-12-18T10:00:00Z", unread: { count: 0, for_you: 0, first: null, last: null, capped: false } });
+    expect(rowOf(none, idle)).toMatchObject({ unread: false, unreadCount: 0 });
   });
 });
 

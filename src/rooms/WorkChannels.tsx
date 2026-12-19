@@ -2,14 +2,14 @@ import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } fr
 import { fetchChannels, startChannel, type WorkChannel } from "../chat/channels";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
-import { agentKey } from "../chat/types";
+import { agentKey, FEATURES } from "../chat/types";
 import { useAppShortcut } from "../shortcuts/manager";
 import { useUi } from "../shell/ui";
 import { Badge, needsYou } from "../ui/Badge";
 import { plainError } from "../ui/plainError";
 import { useUnreadDms } from "../unread/Marks";
 import { useReads } from "../unread/reads";
-import { followMoves, keepRead } from "./bossState";
+import { BOSS_STATE_EVERY_MS, followMoves, keepRead } from "./bossState";
 import { ChannelPane, useStep } from "./ChannelPane";
 import { useDesk } from "../hub/store";
 import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, thinkingLine, titleOf, workingIn, type ChannelRow, type Jump, type WorkGroups } from "./workList";
@@ -22,6 +22,14 @@ import { useNarrowWindow } from "../ui/useNarrowWindow";
 // live at once. Picking a row shows that conversation in place of main's.
 
 const NO_CHANNELS: readonly WorkChannel[] = [];
+
+/** How often a boss's channels are read again on a hub whose link says
+ *  when one turns on its own: what it doesn't say (a turn ending, a
+ *  question waiting) still shows. */
+const CHANNELS_PUSHED_EVERY_MS = 60_000;
+
+/** The archived channels among `all`: threads with no work stay threads. */
+const archivedIn = (all: readonly WorkChannel[]): WorkChannel[] => all.filter((c) => c.item !== null && c.state === "archived");
 
 /** Boss `base`'s work channels as its Work list groups them. */
 const useGroups = (base: string | null): { channels: readonly WorkChannel[] | undefined; groups: WorkGroups } => {
@@ -42,6 +50,7 @@ export const useJumps = (q: string): { jumps: Jump[]; go: (j: Jump) => void } | 
 
 /** A row of the list: its dot, title, where it stands and its counts. */
 function Row({ row, on, onPick }: { row: ChannelRow; on: boolean; onPick: (anchor: string) => void }) {
+  const unread = on ? 0 : row.unreadCount;
   return (
     <button
       type="button"
@@ -51,7 +60,7 @@ function Row({ row, on, onPick }: { row: ChannelRow; on: boolean; onPick: (ancho
     >
       <span className={row.tone === "idle" ? "dot" : `dot dot-${row.tone}`} aria-hidden="true" />
       <span className="work-row-title">{row.title}</span>
-      {row.needs > 0 && <Badge count={row.needs} says={needsYou(row.needs)} tone="needs" />}
+      {row.needs > 0 ? <Badge count={row.needs} says={needsYou(row.needs)} tone="needs" /> : unread > 0 && <Badge count={unread} says={`${unread} unread`} />}
       <span className={`work-row-line${row.live ? ` work-row-${row.live}` : ""}`}>{row.line}</span>
     </button>
   );
@@ -366,9 +375,26 @@ export function WorkSplit({ base, main, switcher = false }: { base: string; main
   const narrow = useNarrowWindow();
   const doneOpen = useUi((u) => !!u.workDoneOpen[base]);
   const setDoneOpen = useUi((u) => u.setWorkDoneOpen);
+  const pushed = useChat((s) => !!agent && !!s.hubFeatures[agent.hubId]?.has(FEATURES.channelsPushed));
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [archived, setArchived] = useState<WorkChannel[] | null>(null);
   const kept = !!channels;
-  useEffect(() => (kept ? keepRead(`channels:${base}`, () => void loadChannels(base), followMoves(base)) : undefined), [kept, base, loadChannels]);
+  const every = pushed ? CHANNELS_PUSHED_EVERY_MS : BOSS_STATE_EVERY_MS;
+  useEffect(
+    () => (kept ? keepRead(`channels:${base}:${every}`, () => void loadChannels(base), followMoves(base), every) : undefined),
+    [kept, base, loadChannels, every],
+  );
+  useEffect(() => {
+    if (!archivedOpen || !agent || !hub) return;
+    let current = true;
+    fetchChannels(hub, agent.id, { archived: true }).then(
+      (all) => current && setArchived(archivedIn(all ?? [])),
+      () => current && setArchived((was) => was ?? []),
+    );
+    return () => {
+      current = false;
+    };
+  }, [archivedOpen, agent, hub, channels]);
   const working = useMemo(() => workingIn(channels ?? NO_CHANNELS), [channels]);
   const open = anchor ? listedIn([...(channels ?? NO_CHANNELS), ...(archived ?? NO_CHANNELS)], anchor) : undefined;
   const shown = agent && hub && (open || hasWork(groups));
@@ -383,11 +409,8 @@ export function WorkSplit({ base, main, switcher = false }: { base: string; main
     if (made) show(made.anchor);
   };
   const toggleArchived = () => {
-    if (archived || !agent || !hub) return setArchived(null);
-    fetchChannels(hub, agent.id, { archived: true }).then(
-      (all) => setArchived((all ?? []).filter((c) => c.item !== null && c.state === "archived")),
-      () => setArchived([]),
-    );
+    setArchived(null);
+    setArchivedOpen(!archivedOpen);
   };
   const work: Work = { base, groups, working, open: open?.anchor ?? null, onOpen: show, doneOpen, onDone: (on) => setDoneOpen(base, on) };
   const pane = shown && open ? <ChannelPane key={open.anchor} base={base} agent={agent} hub={hub} c={open} /> : main;
@@ -400,7 +423,7 @@ export function WorkSplit({ base, main, switcher = false }: { base: string; main
     );
   return (
     <div className="work-split">
-      {shown && !narrow && <WorkChannels {...work} name={agent.name} archived={archived} onArchived={toggleArchived} onStart={start} />}
+      {shown && !narrow && <WorkChannels {...work} name={agent.name} archived={archivedOpen ? archived : null} onArchived={toggleArchived} onStart={start} />}
       {pane}
     </div>
   );

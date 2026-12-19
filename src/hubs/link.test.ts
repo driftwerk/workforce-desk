@@ -232,7 +232,12 @@ describe("a hub link", () => {
     await Promise.resolve();
     s.receive({ type: "usage_changed" });
     s.receive({ type: "floor_changed" });
-    expect(changed.mock.calls).toEqual([["usage"], ["floor"]]);
+    s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
+    expect(changed.mock.calls).toEqual([
+      ["usage", null],
+      ["floor", null],
+      ["channels", { agentId: "allan", channel: "desk:thread:row-1" }],
+    ]);
     s.drop();
     expect(closed).toHaveBeenCalledTimes(1);
   });
@@ -257,6 +262,52 @@ describe("read points across Desks", () => {
     s.receive({ type: "read_changed", agent_id: "allan", channel: "desk" });
     await vi.waitFor(() => expect(sinces).toHaveLength(2));
     expect(floor.asked).toEqual([]);
+  });
+});
+
+describe("a boss's work channels across Desks", () => {
+  const GROUP = "dw/allan#boss:g-1:team";
+  const kept = () => {
+    const loadChannels = vi.fn(async () => undefined);
+    const loadThreads = vi.fn(async () => undefined);
+    const refreshHistory = vi.fn(async () => undefined);
+    useChat.setState({ loadChannels, loadThreads, refreshHistory, channels: { "dw/allan": [], [GROUP]: [], "dw/bea": [], "other/allan": [] }, histories: {} });
+    return { loadChannels, loadThreads, refreshHistory };
+  };
+
+  it("reads a boss's channels and the thread again when one begins a turn of its own, in its DM and its groups' conversations", async () => {
+    const s = await link();
+    const { loadChannels, loadThreads, refreshHistory } = kept();
+    useChat.setState({ histories: { [`${GROUP}#row-1`]: { state: "ready", messages: [], more: false, earlier: "idle", loadedAt: null } } });
+    s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
+    expect(loadThreads.mock.calls).toEqual([["dw/allan"]]);
+    expect(loadChannels.mock.calls).toEqual([[GROUP]]);
+    expect(refreshHistory.mock.calls).toEqual([[`${GROUP}#row-1`]]);
+    s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk" });
+    expect(loadChannels.mock.calls).toEqual([[GROUP], ["dw/allan"], [GROUP]]);
+    s.receive({ type: "channels_changed", agent_id: "nobody", channel: "desk:thread:row-1" });
+    expect(loadThreads).toHaveBeenCalledTimes(1);
+    expect(loadChannels).toHaveBeenCalledTimes(3);
+    expect(floor.asked).toEqual([]);
+  });
+
+  it("reads a boss's channels again when another Desk read one of its threads, and the DM's counts only when it read the DM", async () => {
+    const s = await link();
+    const { loadChannels } = kept();
+    s.receive({ type: "read_changed", agent_id: "allan", channel: "desk:thread:row-1" });
+    expect(loadChannels.mock.calls).toEqual([["dw/allan"], [GROUP]]);
+    s.receive({ type: "read_changed", agent_id: "allan", channel: "desk" });
+    await vi.waitFor(() => expect(sinces).toHaveLength(1));
+    expect(loadChannels).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads every boss's channels on the hub again on each hello from a hub that pushes their turns, for what it missed", async () => {
+    const s = await link();
+    const { loadChannels } = kept();
+    s.receive({ type: "hello", features: [] });
+    expect(loadChannels).not.toHaveBeenCalled();
+    s.receive({ type: "hello", features: ["desk.channels"] });
+    expect(loadChannels.mock.calls).toEqual([["dw/allan"], [GROUP], ["dw/bea"]]);
   });
 });
 

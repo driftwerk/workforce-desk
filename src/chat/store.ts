@@ -539,6 +539,32 @@ const readsBegun = new Map<string, number>();
 const threadsBegun = new Map<string, number>();
 /** How many reads of each boss's channels have begun: only the newest is shown. */
 const channelsBegun = new Map<string, number>();
+/** Each boss's read of its channels under way, and whether it was asked
+ *  for again meanwhile: one more read then, however many asked. */
+const channelsReading = new Map<string, { again: boolean; done: Promise<void> }>();
+
+/** Runs `read` for `key` once at a time: asked while it runs, it runs once
+ *  more after, and the asker waits for that. */
+const oneAtATime = (key: string, read: () => Promise<void>): Promise<void> => {
+  const running = channelsReading.get(key);
+  if (running) {
+    running.again = true;
+    return running.done;
+  }
+  const reading = { again: false, done: Promise.resolve() };
+  reading.done = (async () => {
+    try {
+      do {
+        reading.again = false;
+        await read();
+      } while (reading.again);
+    } finally {
+      if (channelsReading.get(key) === reading) channelsReading.delete(key);
+    }
+  })();
+  channelsReading.set(key, reading);
+  return reading.done;
+};
 const readShown = new Map<string, number>();
 
 /** Each hub's count of pictures you've set there, so a read of you that
@@ -1034,21 +1060,24 @@ export const useChat = create<ChatStore>((set, get) => ({
     }
   },
   loadChannels: async (key) => {
-    const target = whereIs(get(), key);
-    const kept = !!get().conversations[key]?.features?.has(FEATURES.workChannels) && conversing(useBossStates.getState()[key]);
-    if (!target || target.parent || !kept) return;
-    const read = (channelsBegun.get(key) ?? 0) + 1;
-    channelsBegun.set(key, read);
-    try {
-      const channels = await fetchChannels(target.hub, target.agent.id, { scope: splitKey(key).boss?.scope });
-      if (channelsBegun.get(key) !== read || !get().conversations[key]) return;
-      set((s) => {
-        const { [key]: _was, ...rest } = s.channels;
-        return { channels: channels ? { ...rest, [key]: channels } : rest };
-      });
-    } catch {
-      // What's shown stays; the next change reads it again.
-    }
+    const kept = () => !!get().conversations[key]?.features?.has(FEATURES.workChannels) && conversing(useBossStates.getState()[key]);
+    if (splitKey(key).parent !== undefined || !kept()) return;
+    return oneAtATime(key, async () => {
+      const target = whereIs(get(), key);
+      if (!target || !kept()) return;
+      const read = (channelsBegun.get(key) ?? 0) + 1;
+      channelsBegun.set(key, read);
+      try {
+        const channels = await fetchChannels(target.hub, target.agent.id, { scope: splitKey(key).boss?.scope });
+        if (channelsBegun.get(key) !== read || !get().conversations[key]) return;
+        set((s) => {
+          const { [key]: _was, ...rest } = s.channels;
+          return { channels: channels ? { ...rest, [key]: channels } : rest };
+        });
+      } catch {
+        // What's shown stays; the next change reads it again.
+      }
+    });
   },
   copyReply: async (key, text) => {
     const target = whereIs(get(), key);
@@ -1185,6 +1214,7 @@ export const useChat = create<ChatStore>((set, get) => ({
     // forgotten, even if it is opened again.
     threadsBegun.set(key, (threadsBegun.get(key) ?? 0) + 1);
     channelsBegun.set(key, (channelsBegun.get(key) ?? 0) + 1);
+    channelsReading.delete(key);
     keepQueue(key, emptyQueue());
     held.delete(key);
     edits.delete(key);
