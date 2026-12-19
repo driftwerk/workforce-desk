@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
-import { ringsAloud } from "../alarms/store";
+import { rings, ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
 import { agentKey, DESK_DM, type Agent, type HubAccount } from "../chat/types";
@@ -118,9 +118,10 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (d.channel === DESK_DM) void refreshDms(hub);
   const parent = threadParent(d.channel);
   if (parent && agent) threadAnswered(agentKey(agent), parent);
+  const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
-  if (notice) notifyPlace(notice);
-  if (ringsAloud(sourceKey(hub.id, d.agentId, d.messageId))) return;
+  if (notice && !(d.kind === "notification" && rings(key))) notifyPlace(notice);
+  if (ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
 }
 
