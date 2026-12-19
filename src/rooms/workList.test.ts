@@ -161,6 +161,7 @@ describe("a channel's header", () => {
     expect(pointerOf("#Billing export · 3 updates · last: tests green", "Billing export").what).toBe("3 updates · last: tests green");
     expect(pointerOf("#A · b · needs you: deploy?", "A · b")).toEqual({ name: "A · b", what: "deploy?", needs: true });
     expect(pointerOf("#Old name · needs you: deploy?", undefined)).toEqual({ name: "Old name", what: "deploy?", needs: true });
+    expect(pointerOf("#A · 2 updates · last: needs you: deploy?", "A")).toEqual({ name: "A", what: "2 updates · last: deploy?", needs: true });
     expect(pointerOf("Something else", "Billing export")).toEqual({ name: "Billing export", what: "Something else", needs: false });
   });
 

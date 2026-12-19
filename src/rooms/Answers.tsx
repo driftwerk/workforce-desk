@@ -93,7 +93,8 @@ const alwaysHere = new Map<string, string>();
  *  the recommended one filled amber, the rest outlined, and Hold, which
  *  leaves it open for later. Drop on one set aside. One `offered`, which
  *  nothing waits on, has no Hold: its first answer filled, the rest
- *  quiet. */
+ *  quiet. `answer` settles it where its asker's hub keeps it, in place of
+ *  this computer's hub. */
 export function Answers({
   id,
   label,
@@ -103,6 +104,7 @@ export function Answers({
   generalizes,
   told,
   offered = false,
+  answer,
 }: {
   id: string;
   /** What it answers, for a screen reader: an update may hold several. */
@@ -115,8 +117,9 @@ export function Answers({
   generalizes?: string | null;
   told?: boolean;
   offered?: boolean;
+  answer?: (id: string, label: string) => Promise<{ done: string }>;
 }) {
-  const connected = useDesk((s) => !!s.hub);
+  const connected = useDesk((s) => !!s.hub) || !!answer;
   const [offer, setOfferHere] = useState<string | null>(offerHere.get(id) ?? null);
   const [busy, setBusy] = useState<string | null>(null);
   const [held, setHeldHere] = useState(heldHere.has(id));
@@ -178,7 +181,7 @@ export function Answers({
             type="button"
             className={`btn btn-sm${offered ? (i === 0 ? " btn-signal" : " btn-ghost") : o.recommended ? " btn-blocked" : ""}`}
             disabled={busy !== null || !connected}
-            onClick={() => void act(o.label, () => hub()!.answerItem(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
+            onClick={() => void act(o.label, () => (answer ?? hub()!.answerItem)(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
           >
             {o.label}
           </button>

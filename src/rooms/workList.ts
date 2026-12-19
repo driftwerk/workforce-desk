@@ -160,7 +160,9 @@ export const prLabel = (pr: string): string => {
   return n ? `PR #${n}` : pr.trim();
 };
 
-const NEEDS = "needs you: ";
+/** What a channel asks you, as main's line says it: first, or after the
+ *  updates folded before it. */
+const NEEDS = /^(\d+ updates · last: )?needs you: /;
 
 /** Main's line pointing to a channel, as the hub writes it ("#Title ·
  *  what it said", "#Title · needs you: …"): the channel's name, and what it
@@ -170,8 +172,7 @@ export const pointerOf = (text: string, title: string | undefined): { name: stri
   const named = title !== undefined && said.startsWith(`#${title} · `) ? `#${title}`.length : said.startsWith("#") ? said.indexOf(" · ") : -1;
   const name = named > 0 ? said.slice(1, named) : (title ?? "");
   const rest = named > 0 ? said.slice(named + 3) : said;
-  const needs = rest.startsWith(NEEDS);
-  return { name, what: needs ? rest.slice(NEEDS.length) : rest, needs };
+  return { name, what: rest.replace(NEEDS, "$1"), needs: NEEDS.test(rest) };
 };
 
 /** The hub's two answers on its card offering to move your words to a

@@ -10,6 +10,7 @@ import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { servePictures } from "../pictures/testing";
 import { useUi } from "../shell/ui";
+import { notesHidden } from "./BossConversation";
 import { DmMessage } from "./Rooms";
 import { WorkSplit } from "./WorkChannels";
 
@@ -220,6 +221,11 @@ describe("main's lines about its channels", () => {
     expect(useUi.getState().channels[BASE]).toBe("row-1");
   });
 
+  it("is never folded away with working notes, which the hub already weighed it by", () => {
+    const pointer: ChatMessage = { id: "p", role: "assistant", content: "#Billing export · green", at: "", status: "complete", tools: [], delivery: "notice", pointer: { conversation: "c-1", updates: 1 } };
+    for (const notes of ["off", "important"] as const) expect(notesHidden(notes, true, new Set(), () => true)(pointer)).toBe(false);
+  });
+
   it("marks what a channel asks you", () => {
     row({ content: "#Billing export · needs you: one file per month?", pointer: { conversation: "c-1", updates: 1 } });
     expect(document.querySelector(".ptr-needs .ptr-label")!.textContent).toBe("Needs you");
@@ -239,9 +245,10 @@ describe("main's lines about its channels", () => {
     expect(useUi.getState().channels[BASE]).toBe("row-1");
   });
 
-  it("offers to move your words in one line, answered with nothing held", async () => {
-    const answerItem = vi.fn(async () => ({ done: "Moved to #Billing export." }));
+  it("offers to move your words in one line, answered on the boss's hub with nothing held", async () => {
+    const answerItem = vi.fn(async () => ({ done: "Elsewhere." }));
     useDesk.setState({ hub: { answerItem } as unknown as DeskHub });
+    net.fetch.mockResolvedValue(json({ done: "Moved to #Billing export." }));
     row({ content: "This is about #Billing export.", desk: { item: { itemId: "it-1", options: ["Move it there", "Keep here"] } } });
     const offer = document.querySelector(".move-offer") as HTMLElement;
     expect(within(offer).getByText("Allan asks")).toBeTruthy();
@@ -249,7 +256,8 @@ describe("main's lines about its channels", () => {
     expect(within(offer).queryByRole("button", { name: /Hold/ })).toBeNull();
     expect(within(offer).getByRole("button", { name: "Move it there" }).className).toContain("btn-signal");
     await act(async () => void fireEvent.click(within(offer).getByRole("button", { name: "Move it there" })));
-    expect(answerItem).toHaveBeenCalledWith("it-1", "Move it there");
+    expect(posted()).toEqual([["/api/desk/items/it-1/answer", '{"answer":"Move it there"}']]);
+    expect(answerItem).not.toHaveBeenCalled();
     expect(within(offer).getByRole("status").textContent).toBe("You answered: Move it there. Moved to #Billing export.");
   });
 

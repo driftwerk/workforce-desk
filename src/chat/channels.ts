@@ -124,6 +124,15 @@ export const stopChannel = async (hub: HubAccount, agentId: string, conversation
 export const resumeChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
   void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`));
 
+/** Answers `answer` to what boss `hub`'s card `id` asks, on the boss's own
+ *  hub, which keeps it: what came of it, in the hub's words. */
+export const answerOn = async (hub: HubAccount, id: string, answer: string): Promise<{ done: string }> => {
+  const res = await pairedHub(hub).fetch("POST", `/api/desk/items/${encodeURIComponent(id)}/answer`, jsonBody({ answer }));
+  if (!res.ok) throw await refusal(res);
+  const { done } = (await res.json()) as { done?: unknown };
+  return { done: typeof done === "string" ? done : "" };
+};
+
 /** The channels of your main conversation with `agentId` over `scope`
  *  (`archived` too when asked); null on a hub without them, or
  *  where `agentId` is no conversing boss of yours. */
