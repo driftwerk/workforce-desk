@@ -207,6 +207,7 @@ const NOTICE_KINDS: Readonly<Record<string, { label: string; dot: string }>> = {
   preference: { label: "Preference", dot: "ev-manager" },
   due: { label: "Due", dot: "ev-manager" },
   quiet: { label: "Gone quiet", dot: "ev-quiet" },
+  plan: { label: "Desk plan", dot: "ev-manager" },
 };
 
 /** Whether `m` shows as a notice row: a notice its conversation was given,

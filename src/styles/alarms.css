@@ -111,7 +111,8 @@ body:has(.alarm-window) {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.pop-sound {
+.pop-sound,
+.pop-open {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -127,6 +128,19 @@ body:has(.alarm-window) {
 .pop-sound .time {
   font-family: var(--font-mono);
   color: var(--text);
+}
+.pop-open .pop-line {
+  flex: 1;
+  font-family: var(--font-mono);
+}
+.pop.important {
+  border-color: var(--blocked);
+}
+.pop.important .pop-icon {
+  background: var(--blocked-soft);
+}
+.pop.important .pop-who {
+  color: var(--blocked);
 }
 .pop.last .pop-sound {
   color: var(--blocked);
@@ -445,4 +459,45 @@ body:has(.alarm-window) {
 }
 #alarms-head:focus {
   outline: none;
+}
+
+/* An agent's Notifications settings. */
+.notice-fields {
+  margin-top: 0;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+}
+.notice-fields .set-group > .check {
+  flex-wrap: wrap;
+}
+.notice-quiet {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.notice-time {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+.notice-quiet-add,
+.notice-copy {
+  align-self: flex-start;
+}
+.notice-problem {
+  margin: 0;
+  padding: 0 16px 14px;
+  color: var(--blocked);
+}
+.notice-kept {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
 }

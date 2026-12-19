@@ -5,7 +5,7 @@ import { subscribe } from "../platform";
 import "../styles/alarms.css";
 import { useToldTheme } from "../theme/told";
 import { Mark } from "../ui/Mark";
-import { minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing } from "./alarm";
+import { minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing, type RingingNotice } from "./alarm";
 import { alarmReady, askAlarm, cardsOf, EDGE, fitsOf, onAlarmState, tellCards, tellFit, type AlarmAction } from "./window";
 
 /** How long after its sound's time is up an unanswered alarm shows as
@@ -34,7 +34,84 @@ const act = (id: string, a: AlarmAction["act"]) => () => void askAlarm({ id, act
 export const stateOf = (r: Ringing, now: number): "ringing" | "last" | "missed" =>
   now >= soundsUntil(r) + MISSED_AFTER_MS ? "missed" : r.snoozes > 0 && snoozesLeft(r) === 0 ? "last" : "ringing";
 
+/** A notification's web address as its card shows it, before Open goes
+ *  there: whole, but for an `https://` in front. */
+export const addressOf = (url: string): string => url.trim().replace(/^https:\/\//i, "");
+
+/** What you hear of a notification, which sounds once. */
+export const soundOnce = (r: Ringing): string =>
+  r.sound === "silent" ? "Silent" : `${r.sound === "voice" ? `${r.agent} says it` : TONE_LABEL[r.tone].name} · once`;
+
+/** An agent's notification: Open (where it says) and Dismiss, no snooze.
+ *  It sounds once, then waits silent; one that arrived late shows missed. */
+function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotice; now: number }) {
+  const title = titleOf(r);
+  const note = noteOf(r);
+  const sounding = !notice.late && now < soundsUntil(r) + MISSED_AFTER_MS;
+  const url = notice.open && "url" in notice.open ? notice.open.url : null;
+  const said = `${r.agent} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : "notification"}`;
+  const look = `pop ${r.size}${notice.late ? " missed" : ""}${notice.important ? " important" : ""}`;
+  const important = notice.important && <span className="chip warn">Important</span>;
+  const compact = r.size === "compact";
+  const open = (
+    <button type="button" className={`btn ${notice.important ? "btn-blocked" : "btn-signal"}`} onClick={act(r.id, "open")} title={url ?? undefined}>
+      Open
+    </button>
+  );
+  const dismiss = (
+    <button type="button" className="btn" onClick={act(r.id, "dismiss")} aria-label={compact ? "Dismiss" : undefined}>
+      {compact ? "✕" : "Dismiss"}
+    </button>
+  );
+  if (compact)
+    return (
+      <article className={look} aria-label={`${r.agent}: ${title}`}>
+        <span className={sounding ? "ringing" : ""}>
+          <Mark name={r.agent} size="sm" />
+        </span>
+        <div className="pop-body">
+          <b className="pop-line">{title}</b>
+          <span className="tiny faint">
+            {said} {important}
+          </span>
+        </div>
+        {open}
+        {dismiss}
+      </article>
+    );
+  return (
+    <article className={look} aria-label={`${r.agent}: ${title}`}>
+      <div className="pop-head">
+        <span className={`pop-icon${sounding ? " ringing" : ""}`} aria-hidden>
+          {notice.late ? "🔕︎" : "🔔︎"}
+        </span>
+        <div className="pop-body">
+          <span className="pop-who">
+            <Mark name={r.agent} size="xs" />
+            {said}
+            {important}
+          </span>
+          <div className="pop-title">{title}</div>
+          {note && <div className="muted pop-note">{note}</div>}
+        </div>
+      </div>
+      {url && (
+        <div className="pop-open">
+          <span className="dot" aria-hidden />
+          <span className="pop-line">{addressOf(url)}</span>
+          <span className="tiny">{soundOnce(r)}</span>
+        </div>
+      )}
+      <div className="pop-actions">
+        {open}
+        {dismiss}
+      </div>
+    </article>
+  );
+}
+
 function RingingCard({ r, now }: { r: Ringing; now: number }) {
+  if (r.notice) return <NotificationCard r={r} notice={r.notice} now={now} />;
   const state = stateOf(r, now);
   const kind = r.kind === "reminder" ? "reminder" : "scheduled job";
   const title = titleOf(r);

@@ -6,6 +6,7 @@ import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
 import { agentKey, DESK_DM, type Agent, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
+import { useSettings } from "../settings/store";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -109,6 +110,10 @@ export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: Hub
   else readUpdate(hub, agent, d.kind, said, text);
 }
 
+/** Whether agent `key`'s notifications come with a system notification
+ *  too, as you chose for it on this computer. */
+const alsoSystem = (key: string): boolean => useSettings.getState().agentNotices[key]?.system === true;
+
 /** A message was delivered into one of your conversations on `hub`. */
 async function arrived(hub: HubAccount, d: Delivered) {
   await drainer.drain(hub, d.agentId, d.channel).catch(() => false);
@@ -118,9 +123,10 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (d.channel === DESK_DM) void refreshDms(hub);
   const parent = threadParent(d.channel);
   if (parent && agent) threadAnswered(agentKey(agent), parent);
+  const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
-  if (notice) notifyPlace(notice);
-  if (ringsAloud(sourceKey(hub.id, d.agentId, d.messageId))) return;
+  if (notice && (d.kind !== "notification" || alsoSystem(agent ? agentKey(agent) : `${hub.id}/${d.agentId}`))) notifyPlace(notice);
+  if (ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
 }
 

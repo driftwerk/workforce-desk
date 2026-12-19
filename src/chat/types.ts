@@ -297,6 +297,8 @@ export type DeliveryKind =
   | "away"
   /** What one of your monitors saw, in its agent's DM. */
   | "monitor"
+  /** What an agent's `notify` pops up for you, now (`DeskMark.notification`). */
+  | "notification"
   | "other";
 
 export type DeskPlace =
@@ -413,6 +415,26 @@ export interface DeskMark {
   turn?: string;
   /** The reminder or job whose firing it is, and how it rings. */
   alarm?: DeskAlarm;
+  /** What an agent's `notify` pops up, as it sent it. */
+  notification?: DeskNotification;
+}
+
+/** Where a notification's Open goes: an `https` or `http` address, a Desk
+ *  session, or a Desk room. */
+export type NoticeOpen = { url: string } | { session: string } | { room: string };
+
+/** How much a notification matters: an important one looks it. */
+export type Importance = "normal" | "important";
+
+/** A notification an agent sent you with `notify`: its row in its hub's
+ *  ledger, what it says, and where Open goes (its conversation when
+ *  unsaid). */
+export interface DeskNotification {
+  id: string;
+  title: string;
+  body?: string;
+  open?: NoticeOpen;
+  importance?: Importance;
 }
 
 /** What a live turn is doing, as a snapshot says. */

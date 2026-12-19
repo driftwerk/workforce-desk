@@ -19,7 +19,7 @@ import { knownLanguages, type LearnLanguage } from "../voice/api";
 import { knownSpeeds } from "../voice/speed";
 import { knownSpoken, type Spoken } from "../voice/updates";
 import { DEFAULT_PICK, useThemeStore } from "../theme/store";
-import { knownAgentAlarms, type AgentAlarm } from "../alarms/alarm";
+import { knownAgentAlarms, knownAgentNotices, type AgentAlarm, type AgentNotice } from "../alarms/alarm";
 
 interface SettingsStore extends Settings {
   formerNames: Record<string, string[]>;
@@ -29,6 +29,7 @@ interface SettingsStore extends Settings {
   talkingHeadModel: string | null;
   talkingHeadModels: Record<string, string>;
   agentAlarms: Record<string, AgentAlarm>;
+  agentNotices: Record<string, AgentNotice>;
   setup: SetupProgress;
   /** Which builds Desk updates to ("stable" or "nightly"), as read; only
    *  `useUpdates().switchChannel` changes it. */
@@ -84,6 +85,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     talkingHeadModel: s.talkingHeadModel ?? null,
     talkingHeadModels: s.talkingHeadModels ?? {},
     agentAlarms: knownAgentAlarms(s.agentAlarms),
+    agentNotices: knownAgentNotices(s.agentNotices),
     setup: s.setup ?? NO_SETUP,
     updateChannel: s.updateChannel === "nightly" ? "nightly" : "stable",
     writtenReplies: s.writtenReplies ?? [],
@@ -130,6 +132,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   talkingHeadModel: null,
   talkingHeadModels: {},
   agentAlarms: {},
+  agentNotices: {},
   setup: NO_SETUP,
   updateChannel: "stable",
   keys: defaultShortcuts(),
@@ -174,6 +177,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       talkingHeadModel: s.talkingHeadModel,
       talkingHeadModels: s.talkingHeadModels,
       agentAlarms: s.agentAlarms,
+      agentNotices: s.agentNotices,
       setup: s.setup,
     });
   },
@@ -207,14 +211,25 @@ export const removeCustomVoice = (provider: string, id: string): void => {
   set({ customVoices: left.length ? { ...others, [provider]: left } : others });
 };
 
-/** Changes how `key`'s agent's reminders and jobs ring; a setting given as
+/** `byAgent` with `key`'s own changed by `patch`: a setting given as
  *  undefined goes back to Desk's own, and an agent left with none is
  *  forgotten. */
+const patched = <T extends object>(byAgent: Readonly<Record<string, T>>, key: string, patch: T): Record<string, T> => {
+  const { [key]: was, ...others } = byAgent;
+  const next = Object.fromEntries(Object.entries({ ...was, ...patch }).filter(([, v]) => v !== undefined)) as T;
+  return Object.keys(next).length ? { ...others, [key]: next } : others;
+};
+
+/** Changes how `key`'s agent's reminders and jobs ring. */
 export const setAgentAlarm = (key: string, patch: AgentAlarm): void => {
   const { agentAlarms, set } = useSettings.getState();
-  const { [key]: was, ...others } = agentAlarms;
-  const next = Object.fromEntries(Object.entries({ ...was, ...patch }).filter(([, v]) => v !== undefined));
-  set({ agentAlarms: Object.keys(next).length ? { ...others, [key]: next } : others });
+  set({ agentAlarms: patched(agentAlarms, key, patch) });
+};
+
+/** Changes how `key`'s agent's notifications show on this computer. */
+export const setAgentNotice = (key: string, patch: AgentNotice): void => {
+  const { agentNotices, set } = useSettings.getState();
+  set({ agentNotices: patched(agentNotices, key, patch) });
 };
 
 /** Pictures from `site` show in agent markdown without a click. */

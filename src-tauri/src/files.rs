@@ -201,6 +201,37 @@ pub struct Settings {
     /// say otherwise.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub agent_alarms: std::collections::BTreeMap<String, AgentAlarm>,
+    /// How each agent's notifications show on this computer, by agent key;
+    /// what one leaves out shows as Desk's own.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub agent_notices: std::collections::BTreeMap<String, AgentNotice>,
+}
+
+/// How one agent's notifications show on this computer, and whether a
+/// system notification goes with them: each setting left out is Desk's
+/// own. Kept as text, as an [`AgentAlarm`]'s are.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentNotice {
+    /// Whether they pop up in Desk at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ring: Option<bool>,
+    /// Whether a system notification goes with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_full_screen: Option<bool>,
+    /// `tone`, `voice` or `silent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
 }
 
 /// How one agent's alarms ring: each setting left out is Desk's own. Its
@@ -325,6 +356,7 @@ impl Default for Settings {
             setup: Setup::default(),
             update_channel: default_update_channel(),
             agent_alarms: std::collections::BTreeMap::new(),
+            agent_notices: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -976,6 +1008,41 @@ mod tests {
             std::fs::read_to_string(paths.settings())
                 .unwrap()
                 .contains(r#""voiceSpeeds": {"#)
+        );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn agents_notices_round_trip_and_older_files_have_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system","voice":true}"#).unwrap();
+        assert!(load_settings(&paths).unwrap().agent_notices.is_empty());
+        let chosen = Settings {
+            agent_notices: [(
+                "hub/ada".to_string(),
+                AgentNotice {
+                    system: Some(true),
+                    position: Some("bottom_left".into()),
+                    over_full_screen: Some(true),
+                    sound: Some("voice".into()),
+                    ..AgentNotice::default()
+                },
+            )]
+            .into(),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(paths.settings()).unwrap()).unwrap();
+        assert_eq!(
+            saved["agentNotices"],
+            serde_json::json!({"hub/ada": {
+                "system": true,
+                "position": "bottom_left",
+                "overFullScreen": true,
+                "sound": "voice"
+            }})
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

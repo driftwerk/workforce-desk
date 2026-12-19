@@ -400,8 +400,8 @@ const FoldIcon = () => (
   </svg>
 );
 
-/** A section: its header, then its needs (in view folded too), its plans
- *  or its conversing boss's work list, what's working and what's done
+/** A section: its header, then its needs (in view folded too), its
+ *  conversing boss's work list, its plans, what's working and what's done
  *  today. */
 export function FloorSection({ section, now }: { section: Section; now: number }) {
   const H = useSubHeading();
@@ -417,10 +417,9 @@ export function FloorSection({ section, now }: { section: Section; now: number }
   const boss = section.boss;
   const bossKey = boss ? localKey(boss.agent) : null;
   const ids = useFloorIds();
-  // A boss that runs as one conversation keeps a work list, not plans: the
-  // overseer's is on its own card, a group's boss's here.
+  // A boss that runs as one conversation keeps a work list beside its
+  // plans: the overseer's is on its own card, a group's boss's here.
   const work = useLocalBossWork(boss?.agent);
-  const plans = work.conversing ? [] : section.plans;
   return (
     <section
       id={ids + sectionDomId(section.id)}
@@ -458,11 +457,11 @@ export function FloorSection({ section, now }: { section: Section; now: number }
         {!folded && (
           <>
             {work.conversing && work.agent && section.kind !== "main" && <BossWorkLists work={work.work} open={work.open} boss={work.agent} now={now} />}
-            {plans.length > 0 && (
+            {section.plans.length > 0 && (
               <div>
-                <h3 className="ov-label">{plans.length === 1 ? "Plan" : `Plans · ${plans.length}`}</h3>
+                <h3 className="ov-label">{section.plans.length === 1 ? "Plan" : `Plans · ${section.plans.length}`}</h3>
                 <div className="fsec-plans">
-                  {plans.map((p) => (
+                  {section.plans.map((p) => (
                     <PlanProgressCard key={p.id} plan={p} />
                   ))}
                 </div>
@@ -484,7 +483,7 @@ export function FloorSection({ section, now }: { section: Section; now: number }
               </div>
             )}
             <DoneToday done={section.done} desk={section.desk.filter((d) => d.look === "done")} />
-            {section.needs.length + plans.length + workingIn(section) + doneIn(section) === 0 && !(work.conversing && section.kind !== "main") && (
+            {section.needs.length + section.plans.length + workingIn(section) + doneIn(section) === 0 && !(work.conversing && section.kind !== "main") && (
               <p className="faint small">Nothing here needs you, and nothing is running.</p>
             )}
           </>

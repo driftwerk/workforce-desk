@@ -1,10 +1,12 @@
-import type { DeliveryKind } from "../chat/types";
+import type { DeliveryKind, DeskNotification, NoticeOpen } from "../chat/types";
 import { firstLine } from "../unread/notices";
 import { speakable } from "../voice/speakable";
 
 // A reminder's or a scheduled job's firing, as it rings on Desk: Desk's
 // own way, each agent's own over it (Settings, by agent), and whatever the
-// reminder or job sets over that (the hub's `workforce_core::alarm`).
+// reminder or job sets over that (the hub's `workforce_core::alarm`). An
+// agent's notification rings the same way, but sounds once and has no
+// snooze.
 
 export const POSITIONS = ["center", "top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right"] as const;
 export type AlarmPosition = (typeof POSITIONS)[number];
@@ -127,12 +129,28 @@ export interface DeskAlarm {
 /** How a ringing alarm shows and sounds. */
 type Shown = Omit<AlarmSettings, "ring" | "says">;
 
-/** A reminder or job ringing: what it says, where and how, and how many
- *  times it has been snoozed. */
+/** A notification ringing: its row in its hub's ledger, the message it is
+ *  in its conversation, where Open goes, whether it matters, when it was
+ *  sent (ms), and whether it arrived too late to sound. */
+export interface RingingNotice {
+  hubId: string;
+  agentId: string;
+  id: string;
+  messageId: string;
+  open?: NoticeOpen;
+  important: boolean;
+  sentAt: number;
+  late: boolean;
+}
+
+/** A reminder, job or notification ringing: what it says, where and how,
+ *  and how many times it has been snoozed. */
 export interface Ringing extends Shown {
   /** The firing's own key (`hub/agent/message`). */
   id: string;
-  kind: "reminder" | "job";
+  kind: "reminder" | "job" | "notification";
+  /** A notification's own, which only it has. */
+  notice?: RingingNotice;
   /** Who it's from, by name. */
   agent: string;
   /** The agent's key, whose voice says it. */
@@ -177,14 +195,41 @@ export const knownAlarm = (saved: Readonly<Record<string, unknown>> | null | und
   return Object.fromEntries(Object.entries(known).filter(([, v]) => v !== undefined));
 };
 
-/** The agents' own ways as saved, each one's unknown settings left out
- *  and an agent that keeps none forgotten. */
-export const knownAgentAlarms = (saved: Readonly<Record<string, Record<string, unknown>>> | undefined): Record<string, AgentAlarm> =>
-  Object.fromEntries(
-    Object.entries(saved ?? {})
-      .map(([key, alarm]) => [key, knownAlarm(alarm)] as const)
-      .filter(([, alarm]) => Object.keys(alarm).length > 0),
-  );
+/** What each agent keeps as saved, by `known`, each one's unknown
+ *  settings left out and an agent that keeps none forgotten. */
+const knownByAgent =
+  <T extends object>(known: (saved: Readonly<Record<string, unknown>>) => T) =>
+  (saved: Readonly<Record<string, Record<string, unknown>>> | undefined): Record<string, T> =>
+    Object.fromEntries(
+      Object.entries(saved ?? {})
+        .map(([key, own]) => [key, known(own)] as const)
+        .filter(([, own]) => Object.keys(own).length > 0),
+    );
+
+/** The agents' own ways as saved. */
+export const knownAgentAlarms = knownByAgent(knownAlarm);
+
+/** What you hear of a notification, which sounds once. */
+export const NOTICE_SOUNDS = ["silent", "tone", "voice"] as const satisfies readonly AlarmSound[];
+
+/** How an agent's notifications pop up and sound on this computer, as
+ *  settings keep it by agent key, and whether a system notification goes
+ *  with them: whatever it leaves out is Desk's own. */
+export type AgentNotice = Partial<Pick<AlarmSettings, "ring" | "position" | "size" | "screen" | "overFullScreen" | "tone">> & {
+  sound?: (typeof NOTICE_SOUNDS)[number];
+  system?: boolean;
+};
+
+/** What of `saved` (an agent's own notification way) this Desk can show,
+ *  the rest left out. */
+export const knownNotice = (saved: Readonly<Record<string, unknown>> | null | undefined): AgentNotice => {
+  const { ring, position, size, screen, overFullScreen, tone } = knownAlarm(saved);
+  const known: AgentNotice = { ring, position, size, screen, overFullScreen, sound: oneOf(NOTICE_SOUNDS, saved?.sound), tone, system: flag(saved?.system) };
+  return Object.fromEntries(Object.entries(known).filter(([, v]) => v !== undefined));
+};
+
+/** The agents' own notification ways as saved. */
+export const knownAgentNotices = knownByAgent(knownNotice);
 
 /** A job's own way, as the hub marks its firing, in Desk's words: its own
  *  words are what the voice says unless it says otherwise. */
@@ -203,12 +248,12 @@ export const settle = (...layers: AgentAlarm[]): AlarmSettings => Object.assign(
 const REMINDER_OPENING = /^\u{1f514}\s*Reminder:\s*/u;
 
 /** What an alarm is called: a reminder's first line, without the bell its
- *  heading says already, or a job's name. */
+ *  heading says already, or a job's or notification's name. */
 export const titleOf = (r: Pick<Ringing, "kind" | "name" | "text">): string =>
   r.kind === "reminder" ? firstLine(r.text.replace(REMINDER_OPENING, "")) : r.name;
 
-/** What more it says: a reminder's lines after its first, or what a job
- *  answered. */
+/** What more it says: a reminder's lines after its first, what a job
+ *  answered, or a notification's body. */
 export const noteOf = (r: Pick<Ringing, "kind" | "text">): string =>
   r.kind === "reminder" ? r.text.split("\n").slice(1).join("\n").trim() : r.text.trim();
 
@@ -247,6 +292,93 @@ export const ringing = (
   };
 };
 
+/** How a notification rings over its agent's way: it sounds once, softly
+ *  never, with no snooze, and the voice says its title. */
+const ONCE: AgentAlarm = { repeatMinutes: 0, louder: false, snoozes: 0, says: "title" };
+
+/** Whether `url` is an address a notification's Open may go to: `https`
+ *  or `http` with a host, and no user name to hide it behind
+ *  (`https://github.com@evil.example`), as the hub allows. */
+export const webAddress = (url: string): boolean => {
+  if (!/^https?:\/\/\S+$/i.test(url.trim())) return false;
+  try {
+    const u = new URL(url.trim());
+    return ["https:", "http:"].includes(u.protocol) && u.hostname !== "" && u.username === "" && u.password === "";
+  } catch {
+    return false;
+  }
+};
+
+/** Where `v`, as a hub marks or Desk kept it, says Open goes; undefined
+ *  for anything else. */
+export const openOf = (v: unknown): NoticeOpen | undefined => {
+  if (typeof v !== "object" || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.url === "string" && webAddress(o.url)) return { url: o.url.trim() };
+  if (typeof o.session === "string" && o.session.trim()) return { session: o.session };
+  if (typeof o.room === "string" && o.room.trim()) return { room: o.room };
+  return undefined;
+};
+
+/** A notification the agent `agentKey` (called `agent`) sent on hub
+ *  `hubId` as message `messageId`, at `sentAt` (ms): ringing as the
+ *  agent's own way says from `now`, silent when it arrived `late`. Null
+ *  when it doesn't pop up. */
+export const notifying = (
+  { system: _system, ...way }: AgentNotice,
+  firing: { id: string; hubId: string; agentId: string; agent: string; agentKey: string; messageId: string; notification: DeskNotification; sentAt: number },
+  now: number,
+  late = false,
+): Ringing | null => {
+  const { ring, says, ...shown } = settle(way, ONCE);
+  if (!ring) return null;
+  const { notification: n } = firing;
+  const open = openOf(n.open);
+  const body = n.body?.trim() ?? "";
+  return {
+    ...shown,
+    ...(late ? { sound: "silent" as const } : {}),
+    id: firing.id,
+    kind: "notification",
+    agent: firing.agent,
+    agentKey: firing.agentKey,
+    name: n.title,
+    text: body,
+    say: spoken(says, n.title, body),
+    snoozed: 0,
+    at: now,
+    notice: {
+      hubId: firing.hubId,
+      agentId: firing.agentId,
+      id: n.id,
+      messageId: firing.messageId,
+      ...(open ? { open } : {}),
+      important: n.importance === "important",
+      sentAt: firing.sentAt,
+      late,
+    },
+  };
+};
+
+/** A notification's own, as Desk kept it; null when it is none. */
+const keptNotice = (v: unknown): RingingNotice | null => {
+  if (typeof v !== "object" || v === null) return null;
+  const n = v as Record<string, unknown>;
+  const named = ["hubId", "agentId", "id", "messageId"].every((k) => typeof n[k] === "string");
+  if (!named || typeof n.sentAt !== "number" || !Number.isFinite(n.sentAt)) return null;
+  const open = openOf(n.open);
+  return {
+    hubId: n.hubId as string,
+    agentId: n.agentId as string,
+    id: n.id as string,
+    messageId: n.messageId as string,
+    ...(open ? { open } : {}),
+    important: n.important === true,
+    sentAt: n.sentAt,
+    late: n.late === true,
+  };
+};
+
 /** A length of minutes, as a button says it. */
 export const minutesLabel = (minutes: number): string =>
   minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;
@@ -275,7 +407,10 @@ export const keptRinging = (v: unknown): Ringing | null => {
   const named = ["id", "agent", "agentKey", "name", "text", "say"].every((k) => typeof kept[k] === "string");
   const counted = [kept.snoozed, kept.at].every((n) => typeof n === "number" && Number.isFinite(n));
   const sounded = oneOf(POSITIONS, kept.position) && oneOf(SOUNDS, kept.sound) && toneOf(kept.tone);
-  if (!(kept.kind === "reminder" || kept.kind === "job") || !named || !counted || !sounded) return null;
+  if (!named || !counted || !sounded) return null;
   const { ring: _ring, says: _says, ...shown } = settle(knownAlarm(kept));
-  return { ...(kept as unknown as Ringing), ...shown };
+  const { notice: _notice, ...rest } = kept as unknown as Ringing;
+  if (kept.kind === "reminder" || kept.kind === "job") return { ...rest, ...shown };
+  const notice = kept.kind === "notification" ? keptNotice(kept.notice) : null;
+  return notice && { ...rest, ...shown, notice };
 };

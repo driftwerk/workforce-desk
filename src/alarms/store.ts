@@ -6,7 +6,7 @@ import { sourceKey } from "../hubs/drain";
 import { useDesk } from "../hub/store";
 import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
-import { keptRinging, ringing, snoozeMs, snoozesLeft, type Ringing } from "./alarm";
+import { keptRinging, notifying, ringing, snoozeMs, snoozesLeft, type Ringing } from "./alarm";
 
 // What rings on Desk, newest first, and what is snoozed, kept on this
 // computer so both outlast Desk quitting. Only the main window rings.
@@ -117,21 +117,24 @@ export function restoreAlarms(): () => void {
 }
 
 /** Rings each of `messages`, drained from `agentId`'s conversations on
- *  hub `hubId`, that is a reminder's or job's firing of the last
- *  `LATE_MS`, once. */
+ *  hub `hubId`, that is a reminder's or job's firing, or an agent's
+ *  notification, of the last `LATE_MS`, once. */
 export function alarmsFrom(hubId: string, agentId: string, messages: readonly HubMessage[], now = Date.now()): void {
   if (useDesk.getState().detached) return;
   const agent = useChat.getState().roster.find((a) => a.hubId === hubId && a.id === agentId);
   const key = agent ? agentKey(agent) : `${hubId}/${agentId}`;
-  const { agentAlarms } = useSettings.getState();
+  const name = agent?.name ?? agentId;
+  const { agentAlarms, agentNotices } = useSettings.getState();
   for (const [id, at] of rung) if (now - at > LATE_MS) rung.delete(id);
   for (const m of messages) {
-    const alarm = m.mark?.alarm;
+    const { alarm, notification } = m.mark ?? {};
     const id = sourceKey(hubId, agentId, m.id);
     const at = Date.parse(m.at ?? "");
-    if (!alarm || rung.has(id) || !(now - at <= LATE_MS)) continue;
+    if (!(alarm || notification) || rung.has(id) || !(now - at <= LATE_MS)) continue;
     rung.set(id, at);
-    const r = ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: agent?.name ?? agentId, agentKey: key, text: textOf(m), alarm }, now);
+    const r = notification
+      ? notifying(agentNotices[key] ?? {}, { id, hubId, agentId, agent: name, agentKey: key, messageId: m.id, notification, sentAt: at }, now)
+      : alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, agentKey: key, text: textOf(m), alarm }, now);
     if (r) raise(r);
   }
 }

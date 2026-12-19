@@ -89,7 +89,7 @@ export const playsOut = (now: Pick<AlarmSettings, "snoozes" | "snoozeMinutes">):
   return n ? [first, ...backs] : [first, { when: "", what: "No Snooze button: Dismiss only", last: true }];
 };
 
-function Spots({ value, onPick }: { value: AlarmPosition; onPick: (p: AlarmPosition) => void }) {
+export function Spots({ value, onPick }: { value: AlarmPosition; onPick: (p: AlarmPosition) => void }) {
   return (
     <div className="set-group">
       <span className="set-label">Where it pops up</span>
@@ -113,7 +113,7 @@ function Spots({ value, onPick }: { value: AlarmPosition; onPick: (p: AlarmPosit
   );
 }
 
-function Tones({ agent, value, onPick }: { agent: string; value: AlarmSettings["tone"]; onPick: (t: AlarmSettings["tone"]) => void }) {
+export function Tones({ agent, value, onPick }: { agent: string; value: AlarmSettings["tone"]; onPick: (t: AlarmSettings["tone"]) => void }) {
   return (
     <div className="set-group">
       <span className="set-label">{agent}’s alarm sound</span>
@@ -144,11 +144,13 @@ function Tones({ agent, value, onPick }: { agent: string; value: AlarmSettings["
   );
 }
 
-function Check({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+/** A choice that is on or off, with a word on what it is for (`hint`). */
+export function Check({ label, hint, on, onChange }: { label: string; hint?: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <label className="check small">
       <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
       {label}
+      {hint && <span className="tiny faint">· {hint}</span>}
     </label>
   );
 }
