@@ -1,10 +1,16 @@
 // Whether an agent acts on its own or asks first (`[sentinel] asks` on its
 // hub): what it still asks about either way, and the rules a person set that
-// make it ask, and what it did on its own. Read and flipped on the agent's
-// own hub, this computer's or another, by its owner or an admin.
+// make it ask, and what it did on its own. Read on the agent's own hub, this
+// computer's or another, by everyone it is listed to (a hub that declares
+// `ACTS_ON_ITS_OWN_FEATURE`; an older one, by its owner or an admin alone),
+// and flipped there by its owner or an admin.
 
 import { refusal } from "./client";
 import { jsonBody, pairedHub, type HubRef } from "./net";
+
+/** What a hub that shows the switch to everyone its agent is listed to
+ *  declares; there a 404 means the agent isn't shown to you. */
+export const ACTS_ON_ITS_OWN_FEATURE = "desk.acts_on_its_own";
 
 /** `dangerous`: it acts on its own; `risky`: it asks first. */
 export type Asks = "dangerous" | "risky";
@@ -23,6 +29,7 @@ export interface ActsOnItsOwn {
   canChange: boolean;
   /** What it asks about even when it acts on its own, each after "it". */
   never: string[];
+  /** Empty for anyone who may not flip it. */
   stillAskedBy: StillAsked[];
 }
 
@@ -38,7 +45,8 @@ const stillAsked = (x: unknown): StillAsked[] =>
       )
     : [];
 
-/** `agent`'s answer on `hub`; a hub that doesn't say it refuses with 404. */
+/** `agent`'s answer on `hub`; 404 from a hub that doesn't say it, or that
+ *  doesn't show you the agent. */
 export async function actsOnItsOwn(hub: HubRef, agent: string): Promise<ActsOnItsOwn> {
   const res = await pairedHub(hub).fetch("GET", path(agent));
   if (!res.ok) throw await refusal(res);
@@ -85,7 +93,7 @@ const ran = (x: unknown): RanOnItsOwn[] =>
     : [];
 
 /** What `agent` did on its own on `hub`, the page after `before` when given;
- *  a hub that doesn't keep it refuses with 404. */
+ *  404 from a hub that doesn't keep it, or that doesn't show you the agent. */
 export async function ranOnItsOwn(hub: HubRef, agent: string, before?: string): Promise<RanPage> {
   const res = await pairedHub(hub).fetch("GET", `${path(agent)}/ran${before ? `?before=${encodeURIComponent(before)}` : ""}`);
   if (!res.ok) throw await refusal(res);
