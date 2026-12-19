@@ -75,11 +75,14 @@ describe("a boss's card", () => {
     card("dw", asked);
     await press("Ship it");
     expect(screen.getByRole("status").textContent).toBe("Already settled.");
-    cleanup();
+  });
+
+  it("says what the hub said where it has no such card, and leaves it open", async () => {
     net.fetch.mockResolvedValue(json({ error: "That isn’t open any more." }, 404));
     card("dw", asked);
     await press("Ship it");
-    expect(screen.getByRole("status").textContent).toBe("Already settled.");
+    expect(screen.getByRole("alert").textContent).toBe("That isn’t there any more.");
+    expect(screen.queryByText("Already settled.")).toBeNull();
   });
 
   it.each(routeless)("says a hub without the route can't take it, and leaves it open ($status)", async (res) => {

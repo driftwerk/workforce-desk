@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
-import { cardsVia, deskCall, HubError, noRoute, type Cards } from "../hub/client";
+import { cardsVia, deskCall, HubError, type Cards } from "../hub/client";
 import { useDesk } from "../hub/store";
 
 // A boss's cards are settled on the hub that keeps them: the hub of the
@@ -41,6 +41,7 @@ export function useCards(): { cards: () => Cards; connected: boolean } {
   return { cards: () => cardsOn(hubId), connected: to === "here" ? here : !!to };
 }
 
-/** Whether `e` says the card was settled already, or is gone, on the hub
- *  keeping it: not that the hub has no such route. */
-export const settledAlready = (e: unknown): boolean => e instanceof HubError && (e.status === 409 || (e.status === 404 && !noRoute(e)));
+/** Whether `e` says the hub keeping the card settled it already: never
+ *  that it has no such card (a 404, as from a hub not keeping it) or no
+ *  such route. */
+export const settledAlready = (e: unknown): boolean => e instanceof HubError && e.status === 409;

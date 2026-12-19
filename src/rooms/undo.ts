@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { HubError } from "../hub/client";
+import { HubError, noRoute } from "../hub/client";
 import { plainError } from "../ui/plainError";
 import type { DecisionLine } from "../hub/types";
 import { settledAlready, useCards } from "./cards";
@@ -38,8 +38,9 @@ export function useUndo(id: string, undoneAlready: boolean) {
       const r = await cards().undoDecision(id);
       done(r?.done ?? "");
     } catch (e) {
-      // Undone already elsewhere, or gone with its session: it shows so.
-      if (settledAlready(e)) done("");
+      // Undone already elsewhere, or gone with its session from the hub
+      // keeping it: it shows so.
+      if (settledAlready(e) || (e instanceof HubError && e.status === 404 && !noRoute(e))) done("");
       else {
         if (e instanceof HubError && e.status === 400) setFixed(true);
         setProblem(plainError(e));
