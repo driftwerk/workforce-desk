@@ -9,7 +9,7 @@ vi.mock("../restore/boot", () => ({
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
 const { useSettings } = await import("../settings/store");
-const { alarmsFrom, dismiss, LATE_MS, MISSED_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
+const { alarmsFrom, AWAY_KEY, dismiss, LATE_MS, MISSED_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, sentAway, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
 const { ringing } = await import("./alarm");
 
 const NOW = Date.parse("2026-12-16T14:00:00Z");
@@ -69,6 +69,37 @@ describe("what rings", () => {
         notice: { hubId: "dw", agentId: "ada", id: "n-n1", messageId: "n1", open: { session: "s-1" }, important: true, sentAt: NOW - 60_000, late: false },
       }),
     ]);
+  });
+
+  it("marks a notification heard only after Desk was away as sent while it was, and keeps the mark", () => {
+    const notified = (id: string, at: number): HubMessage => ({
+      id,
+      from: "assistant",
+      text: "\u{1f514} Notification: Merged",
+      at: new Date(at).toISOString(),
+      mark: { delivery: "notification", notification: { id: `n-${id}`, title: "Merged" } },
+    });
+    const stop = restoreAlarms();
+    alarmsFrom("dw", "ada", [notified("live", NOW - 60_000), notified("late", NOW - LATE_MS - 1), notified("day", NOW - MISSED_MS - 1)], NOW);
+    alarmsFrom("dw", "ada", [notified("late", NOW - LATE_MS - 1)], NOW);
+    const { away } = useAlarms.getState();
+    expect(sentAway(away, "dw", "n-live")).toBe(false);
+    expect(sentAway(away, "dw", "n-late")).toBe(true);
+    expect(sentAway(away, "dw", "n-day")).toBe(true);
+    expect(sentAway(away, "pw", "n-late")).toBe(false);
+    expect(away).toHaveLength(2);
+    expect(state.get(AWAY_KEY)).toEqual(away);
+    stop();
+    resetAlarms();
+    restoreAlarms()();
+    expect(useAlarms.getState().away).toEqual(away);
+  });
+
+  it("forgets a mark once History no longer keeps its notification", () => {
+    state.set(AWAY_KEY, [{ key: "dw/old", sentAt: NOW - 31 * 24 * 3_600_000 }, { key: "dw/kept", sentAt: NOW - 2 * 3_600_000 }, { key: 7 }]);
+    restoreAlarms()();
+    alarmsFrom("dw", "ada", [{ id: "m", from: "assistant", text: "x", at: new Date(NOW - LATE_MS - 1).toISOString(), mark: { delivery: "notification", notification: { id: "new", title: "x" } } }], NOW);
+    expect(useAlarms.getState().away.map((a) => a.key)).toEqual(["dw/kept", "dw/new"]);
   });
 
   it("rings nothing in a window other than the main one", () => {

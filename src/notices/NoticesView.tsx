@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { openNotice } from "../alarms/open";
-import { MISSED_MS } from "../alarms/store";
+import { MISSED_MS, sentAway, useAlarms } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { agentKey, type HubAccount } from "../chat/types";
 import { clock, dayClock, dayName } from "../floor/time";
@@ -31,8 +31,9 @@ export interface Chip {
 
 /** What `n`'s row says became of it, as of `now`: whether it matters, why
  *  it was held, and what you did with it where. One nobody answered for a
- *  day was missed while Desk was closed. */
-export const chipsOf = (n: Notice, now: number): Chip[] => {
+ *  day was missed, and said to be missed while Desk was closed when it was
+ *  sent while Desk was `away`. */
+export const chipsOf = (n: Notice, now: number, away: boolean): Chip[] => {
   const acted = n.acted_at ? clock(n.acted_at) : "";
   const done: Chip | null =
     n.state === "opened"
@@ -44,7 +45,7 @@ export const chipsOf = (n: Notice, now: number): Chip[] => {
           : n.held
             ? null
             : now - Date.parse(n.created_at) > MISSED_MS
-              ? { text: "Missed · Desk was closed", tone: null }
+              ? { text: away ? "Missed · Desk was closed" : "Missed", tone: null }
               : { text: "Unseen", tone: "sig" };
   return [
     ...(n.importance === "important" ? [{ text: "Important", tone: "warn" as const }] : []),
@@ -237,6 +238,7 @@ export function NoticesView() {
   const { show, whose, moved } = useNotices(useShallow((s) => ({ show: s.show, whose: s.whose, moved: s.moved })));
   const waiting = useNotices((s) => hubs.reduce((n, h) => n + (s.unseen[h.id] ?? 0), 0));
   const roster = useChat((s) => s.roster);
+  const away = useAlarms((s) => s.away);
   const named = useAgentNames();
   const { reads, problem, older, scope } = useHistory(hubs, show, whose, moved);
   const [now] = useState(Date.now);
@@ -308,7 +310,7 @@ export function NoticesView() {
                   <b className="notice-title">{n.title}</b>
                   {n.body && <span className="notice-body">{n.body}</span>}
                   <span className="notice-chips">
-                    {chipsOf(n, now).map((c) => (
+                    {chipsOf(n, now, sentAway(away, hub.id, n.id)).map((c) => (
                       <span key={c.text} className={`chip${c.tone ? ` ${c.tone}` : ""}`}>
                         {c.text}
                       </span>
