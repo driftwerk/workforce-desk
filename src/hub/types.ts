@@ -883,7 +883,28 @@ export interface ActivityParty {
   name: string;
   engine?: Engine | null;
   origin?: Origin | null;
+  /** Which of a boss's turns acted; none for Desk's own rules acting in
+   *  its name, and for anyone else. */
+  turn?: BossTurn | null;
 }
+
+/** What one call to a boss's model spent. */
+export interface BossSpend {
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+}
+
+/** Which of a boss's turns said or did something: its main conversation
+ *  with you, a work channel or a thread beside it, a classic turn, a call
+ *  of its own outside any conversation, or a turn on the hub it runs on. */
+export type BossTurn =
+  | { kind: "main" }
+  | { kind: "channel"; title: string }
+  | { kind: "thread" }
+  | { kind: "classic" }
+  | { kind: "call"; spent?: BossSpend | null }
+  | { kind: "elsewhere" };
 
 export type ActivityKind =
   | "started"

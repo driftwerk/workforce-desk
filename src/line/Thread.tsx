@@ -8,7 +8,7 @@ import { Composer } from "./Composer";
 import { LineAnswer } from "./LineAnswer";
 import { headlineOf } from "./questions";
 import { QuestionDetails } from "./QuestionDetails";
-import { askedText, deliveryText, editable, headOf, lineOf, outgoing, waitsOnYou, withWheel } from "./rows";
+import { askedText, deliveryText, editable, headOf, lineOf, outgoing, turnText, waitsOnYou, withWheel } from "./rows";
 import { useLine } from "./store";
 import { useNow } from "../chat/WorkingRow";
 import { machineOf, sessionKey, type MachineId } from "../hub/machines";
@@ -74,7 +74,7 @@ export function Thread({ session, history = false }: { session: Session; history
 
 function Row({ m, session, now, focusKey, answers }: { m: LineMessage; session: Session; now: number; focusKey: string; answers: boolean }) {
   const out = outgoing(m, session.id);
-  const status = [askedText(m), deliveryText(m, now)].filter(Boolean).join(" · ");
+  const status = [turnText(m), askedText(m), deliveryText(m, now)].filter(Boolean).join(" · ");
   const hop = m.from.kind === "session" && m.to.kind === "session" ? ` · hop ${m.hop}` : "";
   const waiting = m.delivery === "queued" || m.delivery === "held" || m.delivery === "handed";
   return (

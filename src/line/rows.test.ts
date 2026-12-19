@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedText, deliveryText, editable, headOf, lineOf, merged, onThread, steerOf, waitsOnYou, withWheel } from "./rows";
+import { askedText, deliveryText, editable, headOf, lineOf, merged, onThread, steerOf, turnText, waitsOnYou, withWheel } from "./rows";
 import { DESK, lined, msg, S1, S2, YOU } from "./testing";
 
 const NOW = new Date("2026-11-03T12:00:00Z").getTime();
@@ -11,6 +11,22 @@ describe("a line's rows", () => {
     expect(headOf(msg({ from: YOU, to: S1, kind: "tell" }), "s1")).toBe("You say");
     expect(headOf(msg({ from: S2, to: S1, kind: "tell" }), "s1")).toBe("acme-api says");
     expect(headOf(msg({ to: YOU }), "s1")).toBe("It asks you");
+  });
+
+  it("say which of its boss's turns wrote a boss's message, and what a call of its own spent", () => {
+    const from = (turn: NonNullable<typeof DESK.turn> | null) => turnText(msg({ from: { ...DESK, turn }, to: S1, kind: "answer" }));
+    expect(from({ kind: "main" })).toBe("in your conversation with it");
+    expect(from({ kind: "channel", title: "Release 4.2" })).toBe("in its channel “Release 4.2”");
+    expect(from({ kind: "thread" })).toBe("in a thread of your conversation with it");
+    expect(from({ kind: "classic" })).toBe("in one of its own turns");
+    expect(from({ kind: "call", spent: { model: "fable", tokens_in: 1200, tokens_out: 40 } })).toBe(
+      "in a call of its own (fable: 1200 tokens in, 40 out)",
+    );
+    expect(from({ kind: "call" })).toBe("in a call of its own");
+    expect(from({ kind: "elsewhere" })).toBe("on the hub it runs on");
+    expect(from(null)).toBe("by Desk's own rules");
+    expect(turnText(msg({ from: S2, to: S1, kind: "tell" }))).toBeNull();
+    expect(turnText(msg({ from: YOU, to: S1, kind: "tell" }))).toBeNull();
   });
 
   it("say why a message hasn't gone in, and when it did", () => {
