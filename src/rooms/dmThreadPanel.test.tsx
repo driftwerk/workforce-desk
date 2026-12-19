@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatMessage } from "../chat/types";
+import type { ChatMessage, ServerMessage } from "../chat/types";
 
 // A thread of the DM beside the chat: what it shows, and what you select in
 // it copied, as the chat does.
@@ -17,7 +17,21 @@ vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
+// Drawn by the thread's reply box alone, each time it is.
+const composerDraws = vi.hoisted(() => ({ n: 0 }));
+vi.mock("./QueuedMessages", async (orig) => {
+  const m = await orig<typeof import("./QueuedMessages")>();
+  return {
+    ...m,
+    QueuedMessages: (p: Parameters<typeof m.QueuedMessages>[0]) => {
+      composerDraws.n++;
+      return <m.QueuedMessages {...p} />;
+    },
+  };
+});
+
 const { useChat } = await import("../chat/store");
+const { emptyConversation, reduce } = await import("../chat/conversation");
 const { threadKey } = await import("../chat/thread");
 const { DmThreadPanel } = await import("./DmThread");
 
@@ -98,5 +112,29 @@ describe("a thread of the DM", () => {
     const on = screen.getByRole("group", { name: "Reactions" });
     expect(on.textContent).toBe("👍");
     expect(on.closest(".room-msg")?.textContent).toContain("Thanks, that's all.");
+  });
+
+  it("draws its reply box for what you type, never for a turn's frames", () => {
+    const key = threadKey(BASE, "k4");
+    const frame = (m: Partial<ServerMessage>) =>
+      act(() =>
+        useChat.setState((s) => ({
+          conversations: { ...s.conversations, [key]: reduce(s.conversations[key]!, { session_id: "s1", turn_ref: "r1", ...m } as ServerMessage) },
+        })),
+      );
+    useChat.setState({ conversations: { [key]: { ...emptyConversation(), connected: true } } });
+    render(<DmThreadPanel agent={agent} hub={hub} parent="k4" />);
+    frame({ type: "typing" });
+    composerDraws.n = 0;
+    for (let i = 0; i < 10; i++) {
+      frame({ type: "tool_start", content: `desk_sessions: read ${i}` });
+      frame({ type: "tool_end", content: "desk_sessions (12ms, ok)" });
+      frame({ type: "turn_alive" });
+    }
+    expect(composerDraws.n).toBe(0);
+    const box = screen.getByRole("textbox", { name: "Reply in thread to Allan" });
+    fireEvent.change(box, { target: { value: "and the flaky one?" } });
+    expect((box as HTMLTextAreaElement).value).toBe("and the flaky one?");
+    expect(composerDraws.n).toBe(1);
   });
 });

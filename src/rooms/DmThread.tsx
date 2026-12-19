@@ -176,8 +176,9 @@ function ThreadOpener({ agent, parent, inPane, children }: { agent: string; pare
 }
 
 /** What you type in a thread: its own queue and drafts, and "Also send to the
- *  chat", which copies the reply to the DM. */
-function ThreadComposer({ keyOf, name, connected, busy }: { keyOf: string; name: string; connected: boolean; busy: boolean }) {
+ *  chat", which copies the reply to the DM. Drawn again for what it shows,
+ *  never for each of a turn's frames. */
+const ThreadComposer = memo(function ThreadComposer({ keyOf, name, connected, busy }: { keyOf: string; name: string; connected: boolean; busy: boolean }) {
   const send = useChat((s) => s.send);
   const enqueue = useChat((s) => s.enqueue);
   const cancel = useChat((s) => s.cancel);
@@ -242,7 +243,7 @@ function ThreadComposer({ keyOf, name, connected, busy }: { keyOf: string; name:
       <QueuedMessages to={keyOf} name={name} busy={busy} />
     </form>
   );
-}
+});
 
 /** A thread of the DM: its first message, the replies, and a reply box. */
 export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAccount; parent: string }) {

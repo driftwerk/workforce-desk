@@ -5,6 +5,7 @@ import {
   disconnected,
   emptyConversation,
   finishedAnswers,
+  FRAME_MS,
   reduce,
   resynced,
   statusOf,
@@ -1014,5 +1015,73 @@ describe("sending on a Desk connection", () => {
       choice: "allow_always",
     });
     expect(c.current.prompts).toEqual([]);
+  });
+});
+
+// A turn's frames came faster than Desk could draw them, and each was
+// drawn: typing froze while the boss was thinking.
+describe("what a Desk connection is told of a turn's frames", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const hub: HubAccount = { id: "local", label: "Local", url: "http://127.0.0.1:9", local: true, revision: "t" };
+  const opened = async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const told: ConversationState[] = [];
+    const answers: string[] = [];
+    const c = new Conversation(hub, "scout", (next) => told.push(next), "desk", (a) => answers.push(a));
+    const socket = FakeSocket.find("/ws", "scout")!;
+    await new Promise((r) => setTimeout(r, 0));
+    socket.receive(declared);
+    c.send("status?");
+    socket.receive(stamp("typing"));
+    return { c, socket, told, answers };
+  };
+
+  it("tells a turn's beats once a frame, all of them", async () => {
+    const { c, socket, told } = await opened();
+    socket.receive(stamp("tool_start", { content: "desk_sessions: read" }));
+    const before = told.length;
+    socket.receive(stamp("tool_end", { content: "desk_sessions (12ms, ok)" }));
+    socket.receive(stamp("turn_progress", { progress: { steps: [], earlier: 1, earlier_ms: 12, quiet_ms: 0 } }));
+    socket.receive(stamp("turn_alive"));
+    socket.receive(stamp("tool_start", { content: "desk_sessions: read again" }));
+    expect(told).toHaveLength(before);
+    await new Promise((r) => setTimeout(r, FRAME_MS));
+    expect(told).toHaveLength(before + 1);
+    expect(told.at(-1)).toBe(c.current);
+    expect(c.current.turns.t1?.progress?.card.earlier).toBe(1);
+    expect(c.current.messages.at(-1)!.tools.map((t) => [t.name, t.done])).toEqual([
+      ["desk_sessions: read", true],
+      ["desk_sessions: read again", false],
+    ]);
+  });
+
+  it("tells an answer as it ends at once, with the beats before it and what it said", async () => {
+    const { socket, told, answers } = await opened();
+    socket.receive(stamp("stream_start"));
+    socket.receive(stamp("stream_delta", { content: "All " }));
+    socket.receive(stamp("stream_delta", { content: "done." }));
+    expect(told.at(-1)!.messages.at(-1)).toMatchObject({ content: "", status: "streaming" });
+    socket.receive(stamp("stream_end"));
+    expect(told.at(-1)!.messages.at(-1)).toMatchObject({ content: "All done.", status: "complete" });
+    expect(answers).toEqual(["All done."]);
+  });
+
+  it("tells at once what Desk does itself, with the beats before it", async () => {
+    const { c, socket, told } = await opened();
+    socket.receive(stamp("tool_start", { content: "desk_sessions: read" }));
+    socket.receive(stamp("tool_end", { content: "desk_sessions (12ms, ok)" }));
+    c.cancel();
+    expect(told.at(-1)).toBe(c.current);
+    expect(c.current.messages.at(-1)!.tools[0]!.done).toBe(true);
+  });
+
+  it("tells nothing once closed", async () => {
+    const { c, socket, told } = await opened();
+    socket.receive(stamp("tool_start", { content: "desk_sessions: read" }));
+    const before = told.length;
+    socket.receive(stamp("tool_end", { content: "desk_sessions (12ms, ok)" }));
+    c.close();
+    await new Promise((r) => setTimeout(r, FRAME_MS));
+    expect(told).toHaveLength(before);
   });
 });

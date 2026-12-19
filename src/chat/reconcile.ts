@@ -23,9 +23,24 @@ export const SKEW_MS = 2 * 60_000;
 const unnamed = (m: ChatMessage): boolean =>
   m.role === "assistant" && m.status === "complete" && (!!m.byWords || m.id.startsWith(LOCAL_ID));
 
+/** `f`, worked out once for each value: a message, or a page the hub read,
+ *  is never changed in place, so what it gives stays true of it. */
+const once = <K extends object, V>(f: (k: K) => V): ((k: K) => V) => {
+  const known = new WeakMap<K, V>();
+  return (k) => {
+    if (known.has(k)) return known.get(k) as V;
+    const v = f(k);
+    known.set(k, v);
+    return v;
+  };
+};
+
 /** What a message says, whatever its spacing: the tools a live answer shows
  *  and the steps a kept one does are not its words. */
-const wordsOf = (m: ChatMessage): string => m.content.replace(/\s+/g, " ").trim();
+const wordsOf = once((m: ChatMessage): string => m.content.replace(/\s+/g, " ").trim());
+
+/** When a message says it was, in ms: NaN where it says no time. */
+const atOf = once((m: ChatMessage): number => Date.parse(m.at));
 
 /** The tools `m` ran, by name: live, or as kept steps. */
 const ranBy = (m: ChatMessage): string[] => [...(m.steps ?? []).map((s) => s.tool), ...m.tools.map((t) => t.name)].map(toolNameOf);
@@ -62,7 +77,7 @@ export const LATE_MS = 60 * 60_000;
  *  from far after it. Null where it couldn't be, or where either has no
  *  time. */
 const apart = (k: ChatMessage, m: ChatMessage): number | null => {
-  const d = Date.parse(k.at) - Date.parse(m.at);
+  const d = atOf(k) - atOf(m);
   const earliest = wordsOf(m) === "" ? 0 : -SKEW_MS;
   return Number.isNaN(d) || d < earliest || d > LATE_MS ? null : Math.abs(d);
 };
@@ -85,9 +100,7 @@ const sameAuthor = (k: ChatMessage, m: ChatMessage): boolean =>
  *  same question where both say, and is no other live message's. A boss's
  *  working note that holds a word the hub told from it is that one too. */
 export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[]): Set<string> => {
-  const ids = new Set(kept.map((m) => m.id));
-  const clientIds = new Set(kept.flatMap((m) => (m.clientId ? [m.clientId] : [])));
-  const answered = new Set(kept.flatMap((m) => (m.role !== "user" && m.replyTo ? [m.replyTo] : [])));
+  const { ids, clientIds, answered, answers } = pageOf(kept);
   const drop = new Set<string>();
   const byWords: ChatMessage[] = [];
   for (const m of live) {
@@ -98,7 +111,6 @@ export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[
   if (byWords.length === 0) return drop;
   // A kept row a live message is by its id is that one's, never another's.
   const taken = new Set(live.map((m) => m.id));
-  const answers = inOrder(kept).filter((k) => k.role === "assistant" && !taken.has(k.id));
   for (const m of byWords) {
     let k: ChatMessage | undefined;
     let nearest = Infinity;
@@ -124,7 +136,7 @@ export const onceEach = (messages: readonly ChatMessage[]): ChatMessage[] => {
  *  message of its own has none: it takes the number of the row the hub put
  *  it after (its message), or before when it leads, and keeps its place
  *  beside it. */
-const inOrder = (kept: readonly ChatMessage[]): ChatMessage[] => {
+const inOrder = once((kept: readonly ChatMessage[]): ChatMessage[] => {
   const numbered = kept.map((m, i) => {
     if (m.seq !== undefined) return { m, seq: m.seq, i };
     const before = kept.slice(0, i).reverse().find((k) => k.seq !== undefined);
@@ -132,7 +144,17 @@ const inOrder = (kept: readonly ChatMessage[]): ChatMessage[] => {
     return { m, seq: before?.seq ?? after?.seq ?? 0, i };
   });
   return numbered.sort((a, b) => a.seq - b.seq || a.i - b.i).map(({ m }) => m);
-};
+});
+
+/** What a page the hub read is known by, read once for it: the ids and
+ *  client ids it keeps rows under, the questions it has answers to, and its
+ *  answers in its order. */
+const pageOf = once((kept: readonly ChatMessage[]) => ({
+  ids: new Set(kept.map((m) => m.id)),
+  clientIds: new Set(kept.flatMap((m) => (m.clientId ? [m.clientId] : []))),
+  answered: new Set(kept.flatMap((m) => (m.role !== "user" && m.replyTo ? [m.replyTo] : []))),
+  answers: inOrder(kept).filter((k) => k.role === "assistant"),
+}));
 
 /** Whether `m` is an answer to a turn of the conversation: what a reminder,
  *  a job or another delivery says doesn't answer what failed. */
@@ -154,11 +176,11 @@ const byTime = (kept: readonly ChatMessage[], live: readonly ChatMessage[]): Cha
   const before = new Map<number, ChatMessage[]>();
   const after: ChatMessage[] = [];
   for (const m of live) {
-    const t = Date.parse(m.at);
+    const t = atOf(m);
     // Before the message sent from here next, once that one is kept: what
     // was said first was said first, however near in time the two were.
     const next = m.before ? kept.findIndex((k) => k.clientId === m.before) : -1;
-    let at = next >= 0 ? next : !timed(m) || Number.isNaN(t) ? -1 : kept.findIndex((k) => Date.parse(k.at) > t + SKEW_MS);
+    let at = next >= 0 ? next : !timed(m) || Number.isNaN(t) ? -1 : kept.findIndex((k) => atOf(k) > t + SKEW_MS);
     // Never before the question it answers, whatever the clocks say.
     const asked = m.replyTo ? kept.findIndex((k) => k.clientId === m.replyTo) : -1;
     if (at >= 0 && asked >= at) at = asked + 1 < kept.length ? asked + 1 : -1;
