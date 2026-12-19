@@ -31,6 +31,7 @@ import { OverseesTheCrew } from "./OverseesTheCrew";
 import { MailSorting, useMailSorting } from "./MailSorting";
 import { reachesEmail } from "./sortRules";
 import { WhatTheySee } from "./WhatTheySee";
+import { ActsOnItsOwn } from "./ActsOnItsOwn";
 import { VoiceCard, VoiceDialog } from "./VoiceDialog";
 import { VoiceSpeed } from "./VoiceSpeed";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
@@ -74,6 +75,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} notices={!detached && notifies} />}
         {local && <ChangedElsewhere agent={agent} />}
         <About agent={agent} hub={hub} local={local} />
+        {hub && !hub.machine && <ActsOnItsOwn agent={agent} hub={hub} />}
         {local ? <Thinking agent={agent} /> : <ThinkingElsewhere agent={agent} hub={hub} />}
         <Sound agent={agent} local={local} />
         <SpokenUpdates agent={agent} hub={hub} />
@@ -109,6 +111,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
 
 const SECTIONS: { id: string; name: string }[] = [
   { id: "about", name: "About" },
+  { id: "own", name: "Acts on its own" },
   { id: "think", name: "How they think" },
   { id: "sound", name: "How they sound" },
   { id: "spoken", name: "Spoken updates" },

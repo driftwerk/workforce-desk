@@ -986,6 +986,21 @@ button.card-icon:hover:not(:disabled) {
 .ability-note {
   margin: 0;
 }
+/* What an agent acting on its own still asks about, and the rules that make
+   it ask: short lines under the card's text. */
+.own-asks {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.ability-head .seg button:disabled {
+  cursor: default;
+}
+.ability-head .seg button:disabled:not([aria-checked="true"]) {
+  opacity: 0.5;
+}
 /* Choices inside an ability's card are its rows, hairlines between them and
    the ring saying which is chosen: no card inside the card. */
 .ability-card > .pick-list {
