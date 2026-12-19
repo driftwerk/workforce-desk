@@ -150,8 +150,10 @@ jobs:
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: macos-latest
-    # The hub built here when there is no prebuilt one is ~60 min.
-    timeout-minutes: 240
+    # The hub built here when there is no prebuilt one is ~60 min. The Intel
+    # half gets 240; the Apple Silicon job, which also waits up to those 240
+    # minutes for it (below) and then signs and notarizes, gets 360.
+    timeout-minutes: ${{ matrix.target == 'x86_64-apple-darwin' && 240 || 360 }}
     steps:
       - name: Check out Desk
         uses: actions/checkout@v7
@@ -314,7 +316,8 @@ jobs:
           REPO: ${{ github.repository }}
           RUN: ${{ github.run_id }}
         run: |
-          deadline=$((SECONDS + 120 * 60))
+          # As long as the Intel job's own timeout-minutes (240), no less.
+          deadline=$((SECONDS + 240 * 60))
           until gh api "repos/$REPO/actions/runs/$RUN/artifacts?name=macos-app-x86_64-apple-darwin" \
             --jq '.artifacts[0].id // empty' | grep -q .; do
             state=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
@@ -322,7 +325,7 @@ jobs:
             case "$state" in
               failure | cancelled | timed_out) echo "::error::the Intel half didn't build ($state)"; exit 1 ;;
             esac
-            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::no Intel half after two hours"; exit 1; }
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::no Intel half after four hours"; exit 1; }
             sleep 15
           done
           gh run download "$RUN" --repo "$REPO" --name macos-app-x86_64-apple-darwin --dir "$RUNNER_TEMP/intel"
