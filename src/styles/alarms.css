@@ -503,6 +503,7 @@ body:has(.alarm-window) {
 }
 .notice-history {
   margin-left: auto;
+  white-space: nowrap;
 }
 .notice-muted-history {
   align-items: center;
