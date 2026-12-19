@@ -1769,6 +1769,16 @@ body.side-resizing * {
   border-color: var(--signal);
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
+.agent-alarm-fields select,
+.notices-bar select {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
 .field-row {
   display: flex;
   gap: 8px;
