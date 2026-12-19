@@ -1,0 +1,131 @@
+import type { WorkChannel } from "../chat/channels";
+import type { ReadPoint } from "../hub/types";
+import { instant } from "./time";
+
+// A boss's Work list, as its column shows it: main, then what needs you,
+// what's at work, and what's done, each row saying in plain words where its
+// work stands.
+
+/** What a row's dot says. */
+export type Tone = "working" | "blocked" | "done" | "idle";
+
+/** A channel as its row shows it. */
+export interface ChannelRow {
+  anchor: string;
+  title: string;
+  line: string;
+  tone: Tone;
+  needs: number;
+  unread: boolean;
+  /** Its line is its turn's: thinking, or waiting for a slot. */
+  live: "thinking" | "queued" | null;
+}
+
+/** The channels a Work list shows, in its groups: archived ones aside, and
+ *  threads with no work of their own, which stay threads of the DM. */
+export interface WorkGroups {
+  needs: WorkChannel[];
+  working: WorkChannel[];
+  done: WorkChannel[];
+}
+
+/** A thread is a channel once it holds work. */
+const isChannel = (c: WorkChannel): boolean => c.item !== null;
+
+export const groupsOf = (channels: readonly WorkChannel[]): WorkGroups => {
+  const listed = channels.filter((c) => isChannel(c) && c.state !== "archived");
+  const open = listed.filter((c) => c.state === "open");
+  return {
+    needs: open.filter((c) => c.needs > 0),
+    working: open.filter((c) => c.needs === 0),
+    done: listed.filter((c) => c.state === "done"),
+  };
+};
+
+/** Whether `g` lists anything: a boss's Work list shows once it does. */
+export const hasWork = (g: WorkGroups): boolean => g.needs.length + g.working.length + g.done.length > 0;
+
+/** The channel on `anchor` among `channels`, if it is one. */
+export const listedIn = (channels: readonly WorkChannel[], anchor: string): WorkChannel | undefined =>
+  channels.find((c) => c.anchor === anchor && isChannel(c));
+
+/** How many of `channels` have a turn running. */
+export const workingIn = (channels: readonly WorkChannel[]): number => channels.filter((c) => c.running).length;
+
+/** The places ⌥↑ and ⌥↓ step through, in the order shown: main (null),
+ *  then each channel, the done ones only while their group is open. */
+export const stepsOf = (g: WorkGroups, doneOpen: boolean): (string | null)[] => [
+  null,
+  ...[...g.needs, ...g.working, ...(doneOpen ? g.done : [])].map((c) => c.anchor),
+];
+
+/** The place `by` steps from `at` among `steps`, staying at either end. */
+export const stepped = (steps: readonly (string | null)[], at: string | null, by: 1 | -1): string | null => {
+  const i = steps.indexOf(at);
+  return steps[Math.min(steps.length - 1, Math.max(0, (i < 0 ? 0 : i) + by))] ?? null;
+};
+
+const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
+
+const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** "thinking", with what its turn is doing when that says more. */
+export const thinkingLine = (step: string | undefined): string =>
+  step && step.toLowerCase() !== "thinking" ? `thinking · ${lowerFirst(step)}` : "thinking";
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Why a paused channel waits, in plain words. */
+const pausedLine = (why: string): string =>
+  why === "stop" || why === "global_stop" ? "stopped" : why === "channels" ? "paused while channels are off" : why === "plan" ? "paused at your plan's limit" : "paused";
+
+/** Channel `c`'s row: `step` is what its own turn is doing while it runs
+ *  here, `read` how far you've read it, and `working` how many channels'
+ *  turns run. */
+export const rowOf = (c: WorkChannel, { step, read, working }: { step: string | undefined; read: ReadPoint | undefined; working: number }): ChannelRow => {
+  const thinking = step !== undefined || c.running;
+  const queued = !thinking && c.queued;
+  const busy = c.sessions.filter((x) => x.state === "working").length;
+  const line = thinking
+    ? thinkingLine(step)
+    : queued
+      ? `queued · ${plural(working, "channel is", "channels are")} working`
+      : c.paused
+        ? pausedLine(c.paused)
+        : c.state === "done"
+          ? (c.doneEvidence ?? "done")
+          : c.needs > 0
+            ? `${plural(c.needs, "question", "questions")} for you`
+            : busy
+              ? `${plural(busy, "session", "sessions")} at work`
+              : "nothing running";
+  return {
+    anchor: c.anchor,
+    title: titleOf(c),
+    line,
+    tone: c.needs > 0 ? "blocked" : thinking || busy ? "working" : c.state === "done" ? "done" : "idle",
+    needs: c.needs,
+    unread: !!c.lastAt && (!read || instant(c.lastAt) > instant(read.at)),
+    live: thinking ? "thinking" : queued ? "queued" : null,
+  };
+};
+
+/** A place ⌘K can jump to in a Work list: main (null) or a channel. */
+export interface Jump {
+  anchor: string | null;
+  title: string;
+  group: string;
+}
+
+/** The places in Work list `g` whose title has `q` in it, any case, in
+ *  the order the list shows them: all of them for nothing typed. */
+export const jumpsOf = (g: WorkGroups, q: string): Jump[] => {
+  const want = q.trim().toLowerCase();
+  const of = (group: string) => (c: WorkChannel): Jump => ({ anchor: c.anchor, title: titleOf(c), group });
+  return [
+    { anchor: null, title: "Main", group: "Main" },
+    ...g.needs.map(of("Needs you")),
+    ...g.working.map(of("Working")),
+    ...g.done.map(of("Done")),
+  ].filter((j) => j.title.toLowerCase().includes(want));
+};

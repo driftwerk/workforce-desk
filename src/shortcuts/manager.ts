@@ -99,8 +99,10 @@ export function useAppShortcut(id: ShortcutId, onPress: () => void, enabled = tr
   const guard = opts?.fromFields === false ? allowedFrom : opts?.fromFields === "composers" ? allowedFromComposers : null;
   useEffect(() => {
     if (!enabled || recording) return;
+    // A key the control it was pressed in already took (a row moved with
+    // ⌥↑) is that control's.
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || !matches(e, inTerminal(e.target) ? terminalKeys(keys) : keys) || (guard && !guard(e.target))) return;
+      if (e.repeat || e.defaultPrevented || !matches(e, inTerminal(e.target) ? terminalKeys(keys) : keys) || (guard && !guard(e.target))) return;
       e.preventDefault();
       handler.current();
     };

@@ -52,12 +52,14 @@ describe("shortcut keys on macOS", () => {
       unread: "Primary+Shift+U",
       searchMemory: "Primary+K",
       board: "Primary+B",
+      previousChannel: "Alt+Up",
+      nextChannel: "Alt+Down",
       goTo: "Primary+1",
     });
     expect(refusal(MAC.pushToTalk, "global", "macos")).toBeNull();
     expect(refusal(MAC.ask, "global", "macos")).toBeNull();
     expect(warning(MAC.ask, "macos")).toBeNull();
-    for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "board", "goTo"] as const) expect(refusal(MAC[id], "app", "macos")).toBeNull();
+    for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "board", "previousChannel", "nextChannel", "goTo"] as const) expect(refusal(MAC[id], "app", "macos")).toBeNull();
     expect(new Set(Object.values(MAC)).size).toBe(Object.keys(MAC).length);
   });
 
@@ -72,6 +74,8 @@ describe("shortcut keys on macOS", () => {
     expect(refusal("Super+C", "app", "macos")).toBe("⌘C is Copy — choose another");
     expect(refusal("Super+Q", "app", "macos")).toBe("⌘Q is Quit — choose another");
     expect(refusal("Alt+K", "app", "macos")).toBe("⌥K would stop you typing — add ⌘ or ⌃");
+    expect(refusal("Alt+Up", "app", "macos")).toBeNull();
+    expect(refusal("Up", "app", "macos")).toBe("↑ would stop you typing — add ⌘ or ⌃");
     expect(refusal("Super+Space", "app", "macos")).toMatch(/Spotlight/);
     expect(usable("Super+J", "newSession", "macos")).toBe("Primary+J");
     expect(usable("Super+V", "saveFile", "macos")).toBe("Primary+S");
@@ -239,6 +243,8 @@ describe("shortcut keys on Windows and Linux", () => {
       unread: "Primary+Shift+U",
       searchMemory: "Primary+K",
       board: "Primary+B",
+      previousChannel: "Alt+Up",
+      nextChannel: "Alt+Down",
       goTo: "Primary+1",
     });
     expect(defaultShortcuts("linux")).toEqual(WIN);

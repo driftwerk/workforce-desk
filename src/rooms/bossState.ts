@@ -91,7 +91,7 @@ const kept = new Map<string, { views: number; stop: () => void }>();
 /** Keeps `read` run while Desk is in sight: every `BOSS_STATE_EVERY_MS`,
  *  once more as it comes back into sight, and whenever `follow` calls it,
  *  until every view that asked for `id` lets it go. */
-const keepRead = (id: string, read: () => void, follow?: (again: () => void) => () => void): (() => void) => {
+export const keepRead = (id: string, read: () => void, follow?: (again: () => void) => () => void): (() => void) => {
   const found = kept.get(id);
   if (found) found.views++;
   else {
@@ -152,7 +152,7 @@ const moved = (state: BossState | null | undefined): string =>
   conversing(state) ? state.conversations.map((c) => `${c.scope}:${c.doing}:${c.openWork}:${c.openWatches}`).join("|") : "";
 
 /** Calls `again` now, and each time `key`'s boss state moves. */
-const followMoves =
+export const followMoves =
   (key: string) =>
   (again: () => void): (() => void) => {
     again();

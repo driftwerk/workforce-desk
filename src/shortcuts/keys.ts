@@ -110,6 +110,22 @@ export const SHORTCUTS = [
   },
   { id: "board", name: "Board", about: "Opens the board: the tickets sessions and agents work on.", keys: "Primary+B", scope: "app", terminal: false },
   {
+    id: "previousChannel",
+    name: "Previous work channel",
+    about: "Opens the work channel above the one you’re in, in a boss’s Work list; from its composer too.",
+    keys: "Alt+Up",
+    scope: "app",
+    terminal: false,
+  },
+  {
+    id: "nextChannel",
+    name: "Next work channel",
+    about: "Opens the work channel below the one you’re in, in a boss’s Work list; from its composer too.",
+    keys: "Alt+Down",
+    scope: "app",
+    terminal: false,
+  },
+  {
     id: "goTo",
     name: "Go to a sidebar item",
     about: "With 1 to 9 as the last key: 1 opens the Dashboard, 2 to 9 the grids, rooms and boards under it, in the order the sidebar shows them.",
@@ -448,10 +464,13 @@ const ADD: Record<Platform, { app: string; global: string; beyondPrimary: string
   linux: { app: "Ctrl", global: "Ctrl, Alt or Super", beyondPrimary: "Alt or Shift" },
 };
 
+/** Keys that move rather than type: with ⌥ they still type nothing. */
+const ARROWS = new Set(["Up", "Down", "Left", "Right"]);
+
 /** Why a shortcut can't be Desk's, in plain words; null when it can. A
  *  global one mustn't be a key the system or an app uses for itself; one
- *  that works only in Desk needs the command key (or ⌃ on macOS) so it
- *  doesn't stop you typing. */
+ *  that works only in Desk needs the command key (or ⌃ on macOS), or is ⌥
+ *  and an arrow, so it doesn't stop you typing. */
 export const refusal = (accel: string, scope: Scope = "global", platform: Platform = platformNow()): string | null => {
   const p = parse(accel, platform);
   if (!p) return "Desk can’t use that key — choose another";
@@ -462,7 +481,8 @@ export const refusal = (accel: string, scope: Scope = "global", platform: Platfo
   const fKey = /^F\d+$/.test(p.key);
   const add = ADD[platform];
   if (scope === "app") {
-    if (!p.mods.has("Primary") && !p.mods.has("Control") && !fKey) return `${label} would stop you typing — add ${add.app}`;
+    if (!p.mods.has("Primary") && !p.mods.has("Control") && !fKey && !(p.mods.has("Alt") && ARROWS.has(p.key)))
+      return `${label} would stop you typing — add ${add.app}`;
   } else {
     if ([...p.mods].every((m) => m === "Shift") && !fKey) return `${label} would stop you typing it — add ${add.global}`;
     if (p.mods.size === 1 && p.mods.has("Primary") && !fKey) return `${label} belongs to whichever app you’re in — add ${add.beyondPrimary}`;
