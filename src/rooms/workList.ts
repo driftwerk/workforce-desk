@@ -65,7 +65,8 @@ export const stepped = (steps: readonly (string | null)[], at: string | null, by
   return steps[Math.min(steps.length - 1, Math.max(0, (i < 0 ? 0 : i) + by))] ?? null;
 };
 
-const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
+/** Channel `c`'s name, wherever it is shown. */
+export const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
 
 const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
 

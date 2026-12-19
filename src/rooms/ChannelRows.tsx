@@ -7,7 +7,7 @@ import type { MentionedItem } from "../hub/types";
 import { Answers } from "./Answers";
 import { CardsOn } from "./cards";
 import { usePicked } from "./picked";
-import { pointerOf } from "./workList";
+import { pointerOf, titleOf } from "./workList";
 
 // What a boss's main DM shows of its work channels (DW-927 §6, §9.4): a
 // line pointing to what one said or asks, your words moved to one, and the
@@ -66,7 +66,7 @@ export const MovedRow = memo(function MovedRow({ message }: { message: ChatMessa
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M5 12h12M13 6l6 6-6 6" />
       </svg>
-      <span>{found ? `Moved to #${found.c.title}.` : message.content}</span>
+      <span>{found ? `Moved to #${titleOf(found.c)}.` : message.content}</span>
       <OpenIt found={found} />
     </div>
   );

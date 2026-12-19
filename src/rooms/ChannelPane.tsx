@@ -9,7 +9,7 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import { DmThreadBody } from "./DmThread";
 import { usePicked } from "./picked";
-import { chipOf, prLabel } from "./workList";
+import { chipOf, prLabel, titleOf } from "./workList";
 
 // A boss's work channel in place of its main conversation (DW-927 §9.3):
 // the way back to main, its title and where it stands, the facts of its
@@ -76,6 +76,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
   const more = useRef<HTMLButtonElement>(null);
   const chip = chipOf(c, thinking);
   const closed = c.state !== "open";
+  const title = titleOf(c);
   const act = async ({ run }: Act) => {
     setBusy(true);
     setProblem(null);
@@ -93,7 +94,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
     ...(c.state !== "archived" ? [ARCHIVE] : []),
   ].map((a) => ({ kind: "item", label: a.label, disabled: busy, onSelect: () => void act(a) }));
   return (
-    <main className="room channel-pane" aria-label={`#${c.title}`}>
+    <main className="room channel-pane" aria-label={`#${title}`}>
       <header className="channel-head">
         <button type="button" className="channel-crumb small" onClick={() => show(null)}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -105,7 +106,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
           <span className="channel-hash" aria-hidden="true">
             #
           </span>
-          <h1 className="display-lg">{c.title}</h1>
+          <h1 className="display-lg">{title}</h1>
           <span className={`status-chip tone-${chip.tone}`}>
             <span className={chip.live ? "status-dot status-dot-live" : "status-dot"} aria-hidden="true" />
             {chip.label}
@@ -124,7 +125,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
                 ref={more}
                 type="button"
                 className="icon-btn-sm"
-                aria-label={`More for #${c.title}`}
+                aria-label={`More for #${title}`}
                 aria-haspopup="menu"
                 aria-expanded={!!menuAt}
                 onClick={() => {
@@ -160,8 +161,8 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
           </button>
         </p>
       )}
-      {menuAt && <Menu label={`#${c.title}`} at={menuAt} entries={menu} onClose={() => setMenuAt(null)} />}
-      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={c.title} closed={closed} />
+      {menuAt && <Menu label={`#${title}`} at={menuAt} entries={menu} onClose={() => setMenuAt(null)} />}
+      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={title} closed={closed} />
     </main>
   );
 }
