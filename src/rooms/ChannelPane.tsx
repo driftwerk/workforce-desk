@@ -24,7 +24,8 @@ export const useStep = (key: string): string | undefined =>
   });
 
 /** What can be done to channel `c` from its header, how it is said, and
- *  what it says once done, when it says more than the list shows. */
+ *  what it says once done while `c` is still paused, when that is more
+ *  than the list shows. */
 type Act = { label: string; run: (hub: HubAccount, agent: string, conversation: string) => Promise<string | void> };
 
 const stated = (label: string, state: ChannelState): Act => ({ label, run: (hub, agent, conversation) => setChannelState(hub, agent, conversation, state) });
@@ -96,7 +97,8 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
     try {
       const said = await run(hub, agent.id, c.conversation);
       await loadChannels(base);
-      if (said) setProblem(said);
+      const now = useChat.getState().channels[base]?.find((x) => x.conversation === c.conversation);
+      if (said && now?.paused) setProblem(said);
     } catch (e) {
       setProblem(plainError(e));
     }

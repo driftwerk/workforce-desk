@@ -11,6 +11,7 @@ import { useDesk } from "../hub/store";
 import { servePictures } from "../pictures/testing";
 import { useUi } from "../shell/ui";
 import { notesHidden } from "./BossConversation";
+import { useSettled } from "./settled";
 import { STAYS_PAUSED } from "./ChannelPane";
 import { DmMessage } from "./Rooms";
 import { WorkSplit } from "./WorkChannels";
@@ -71,7 +72,7 @@ const live = (features: string[] = [FEATURES.stream, FEATURES.clientIds, FEATURE
   features: new Set(features),
   messages: [],
 });
-const loadChannels = vi.fn(async () => undefined);
+const loadChannels = vi.fn<(key: string) => Promise<void>>(async () => undefined);
 
 /** Channel `c` open in main's place. */
 const opened = async (c: WorkChannel, features?: string[]) => {
@@ -181,6 +182,10 @@ describe("a channel's header", () => {
     await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Resume" })));
     expect(within(head()).getByRole("alert").textContent).toBe(STAYS_PAUSED);
     expect(loadChannels).toHaveBeenCalledWith(BASE);
+    loadChannels.mockImplementationOnce(async () => useChat.setState({ channels: { [BASE]: [channel()] } }));
+    fireEvent.click(within(head()).getByRole("button", { name: "More for #Billing export" }));
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Resume" })));
+    expect(within(head()).queryByRole("alert")).toBeNull();
     cleanup();
     await opened(channel({ paused: "global_stop" }), resumes);
     fireEvent.click(within(head()).getByRole("button", { name: "More for #Billing export" }));
@@ -312,8 +317,37 @@ describe("main's lines about its channels", () => {
     net.fetch.mockResolvedValue(json({ messages: [{ id: "m-1", from: "agent", text: "Earlier" }] }));
     row({ content: "#Billing export · needs you: one file per month?", pointer: { conversation: "c-1", updates: 1, itemId: "it-8" } });
     await act(() => new Promise((r) => setTimeout(r, 0)));
-    expect(document.querySelector(".ptr-answers")).toBeNull();
+    expect(document.querySelector(".ptr-acts")).toBeNull();
     expect(screen.getByRole("button", { name: "Open channel" })).toBeTruthy();
+  });
+
+  it("reads a channel's thread once for every card asked of it, keeping the cards it holds", async () => {
+    const card = (itemId: string) => ({ id: `m-${itemId}`, from: "agent", text: itemId, desk: { item: { itemId, question: itemId, options: ["Yes", "No"] } } });
+    net.fetch.mockResolvedValue(json({ messages: [card("it-20"), card("it-21"), card("it-22")] }));
+    const asks = (itemId: string) => row({ content: `#Billing export · needs you: ${itemId}`, pointer: { conversation: "c-1", updates: 1, itemId } });
+    asks("it-20");
+    asks("it-21");
+    await screen.findByRole("group", { name: "Your answer: it-21" });
+    asks("it-22");
+    await screen.findByRole("group", { name: "Your answer: it-22" });
+    expect(screen.getAllByRole("group", { name: /^Your answer/ })).toHaveLength(3);
+    expect(net.fetch.mock.calls.filter(([method]) => method === "GET")).toHaveLength(1);
+  });
+
+  it("draws no buttons for a card Desk heard settled, nor for one with nothing to press", async () => {
+    useSettled.setState({ by: { "it-30": "you" } });
+    net.fetch.mockResolvedValue(json({ messages: [{ id: "m-1", from: "agent", text: "Rotate the key", desk: { item: { itemId: "it-31", forYou: true } } }] }));
+    row({ content: "#Billing export · needs you: deploy?", pointer: { conversation: "c-1", updates: 1, itemId: "it-30" } });
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(net.fetch).not.toHaveBeenCalled();
+    cleanup();
+    row({ content: "#Billing export · needs you: rotate the key", pointer: { conversation: "c-1", updates: 1, itemId: "it-31" } });
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(net.fetch).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".ptr-acts")).toBeNull();
+    expect(screen.queryByText("Answer in this chat.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open channel" })).toBeTruthy();
+    useSettled.setState({ by: {} });
   });
 
   it("asks as any card does when the hub says it is no move", () => {
@@ -336,7 +370,13 @@ describe("a boss's Work list kept live", () => {
 
   it("counts what's unread in each channel as its hub does", async () => {
     const unread = { count: 4, for_you: 1, first: "m-1", last: { at: "2026-12-18T10:00:00Z", message_id: "m-4" }, capped: false };
-    await listed([channel({ lastAt: "2026-12-18T10:00:00Z", unread }), channel({ conversation: "c-2", anchor: "row-2", title: "Sentinel tags", lastAt: "2026-12-18T10:00:00Z" })]);
+    await listed([
+      channel({ lastAt: "2026-12-18T10:00:00Z", unread }),
+      channel({ conversation: "c-2", anchor: "row-2", title: "Sentinel tags", lastAt: "2026-12-18T10:00:00Z" }),
+      channel({ conversation: "c-3", anchor: "row-3", title: "Stripe retries", lastAt: "2026-12-18T10:00:00Z", needs: 1, unread }),
+    ]);
+    const asks = within(column()).getByRole("button", { name: /Stripe retries/ });
+    expect([...asks.querySelectorAll(".badge")].map((b) => b.getAttribute("title"))).toEqual(["1 needs you"]);
     const billing = within(column()).getByRole("button", { name: /Billing export/ });
     expect(billing.classList.contains("unread")).toBe(true);
     expect(within(billing).getByTitle("4 unread")).toBeTruthy();

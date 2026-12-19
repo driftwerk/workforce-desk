@@ -212,6 +212,22 @@ describe("A boss's channels in the store", () => {
     expect(useChat.getState().channels[KEY]).toBeUndefined();
   });
 
+  it("are read once at a time: asked again while read, they are read once more after, for every asker", async () => {
+    open(["boss.work_channels"]);
+    useBossStates.setState({ [KEY]: conversingState });
+    const later: ((r: unknown) => void)[] = [];
+    net.fetch.mockImplementation(() => new Promise((resolve) => later.push(resolve)));
+    const first = useChat.getState().loadChannels(KEY);
+    const asked = [useChat.getState().loadChannels(KEY), useChat.getState().loadChannels(KEY), useChat.getState().loadChannels(KEY)];
+    await vi.waitFor(() => expect(later).toHaveLength(1));
+    later[0]!(json({ conversations: [{ scope: "main", conversation: "m-1", channels: [] }] }));
+    await vi.waitFor(() => expect(later).toHaveLength(2));
+    later[1]!(json({ conversations: [{ scope: "main", conversation: "m-1", channels: [billing] }] }));
+    await Promise.all([first, ...asked]);
+    expect(net.fetch).toHaveBeenCalledTimes(2);
+    expect(useChat.getState().channels[KEY]).toEqual([shown]);
+  });
+
   it("are read with the DM's threads", async () => {
     open(["boss.work_channels", "desk.dm_threads"]);
     useBossStates.setState({ [KEY]: conversingState });

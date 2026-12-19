@@ -2,8 +2,8 @@ import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
 import { ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
-import { BOSS_CHANNEL, threadKey, threadParent } from "../chat/thread";
-import { agentKey, DESK_DM, type Agent, type HubAccount } from "../chat/types";
+import { BOSS_CHANNEL, splitKey, threadKey, threadParent } from "../chat/thread";
+import { agentKey, DESK_DM, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
@@ -155,32 +155,33 @@ function threadAnswered(base: string, parent: string) {
   if (chat.histories[key]) void chat.refreshHistory(key);
 }
 
-/** The DM of the agent `at` is about on `hub`, by its key, where the
- *  roster has it. */
-const dmOf = (hub: HubAccount, at: ChangedIn): string | undefined => {
-  const agent = useChat.getState().roster.find((a) => a.hubId === hub.id && a.id === at.agentId);
-  return agent && agentKey(agent);
-};
+/** The conversations on `hub` whose work channels Desk keeps, of agent
+ *  `agentId` alone when given: a boss's DM and its groups' conversations. */
+const keptChannels = (hub: HubAccount, agentId?: string): string[] =>
+  Object.keys(useChat.getState().channels).filter((key) =>
+    agentId === undefined ? key.startsWith(`${hub.id}/`) : splitKey(key).agent === agentKey({ hubId: hub.id, id: agentId }),
+  );
 
 /** Every boss's work channels on `hub` that Desk keeps, read again: what
  *  the link didn't hear while it was down. */
 const channelsAgain = (hub: HubAccount) => {
-  const chat = useChat.getState();
-  for (const key of Object.keys(chat.channels)) if (key.startsWith(`${hub.id}/`)) void chat.loadChannels(key);
+  for (const key of keptChannels(hub)) void useChat.getState().loadChannels(key);
 };
 
 /** `hub` says `what` changed, in the conversation `at` when it names one:
  *  a thread read elsewhere reads its boss's channels again, and a channel
  *  turning on its own reads them and that thread too. */
-export function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
-  const base = at && dmOf(hub, at);
+function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   const parent = at ? threadParent(at.channel) : undefined;
   if (what === "reads") {
-    void refreshDms(hub);
-    if (base && parent) void useChat.getState().loadChannels(base);
+    if (!at || !parent) return void refreshDms(hub);
+    for (const key of keptChannels(hub, at.agentId)) void useChat.getState().loadChannels(key);
   } else if (what === "channels") {
-    if (base && parent) threadAnswered(base, parent);
-    else if (base) void useChat.getState().loadChannels(base);
+    if (!at) return;
+    const dm = useChat.getState().roster.find((a) => a.hubId === hub.id && a.id === at.agentId);
+    for (const key of new Set([...(dm ? [agentKey(dm)] : []), ...keptChannels(hub, at.agentId)]))
+      if (parent) threadAnswered(key, parent);
+      else void useChat.getState().loadChannels(key);
   } else if (what === "notices") noticesMoved(hub);
   else readFloor([hub.id]);
 }
@@ -215,7 +216,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         void hubBack(hub);
         void catchUp(hub, link);
         if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
-        channelsAgain(hub);
+        if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
       },
       delivered: (d) => void handled(hub, d),
       changed: (what, at) => changedOn(hub, what, at),

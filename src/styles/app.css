@@ -2179,10 +2179,6 @@ button.thread-bar:hover {
   white-space: nowrap;
   font-size: 13.5px;
 }
-.work-row-badges {
-  display: inline-flex;
-  gap: 4px;
-}
 .work-row.unread .work-row-title {
   font-weight: 700;
 }
@@ -2406,11 +2402,22 @@ button.thread-bar:hover {
 .ptr-label {
   color: var(--blocked);
 }
-.ptr-answers {
-  grid-column: 3 / -1;
+.ptr.ptr-asks {
+  grid-template-columns: 14px auto minmax(0, 1fr) auto;
+  row-gap: 8px;
 }
-.ptr-answers .dm-inline {
-  margin: 4px 0 0;
+.ptr-acts {
+  grid-column: 3 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ptr-acts .dm-inline {
+  margin: 0;
+}
+.ptr-acts .ptr-open {
+  margin-left: 6px;
 }
 .ptr-needs .ptr-what {
   white-space: normal;

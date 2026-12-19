@@ -60,12 +60,7 @@ function Row({ row, on, onPick }: { row: ChannelRow; on: boolean; onPick: (ancho
     >
       <span className={row.tone === "idle" ? "dot" : `dot dot-${row.tone}`} aria-hidden="true" />
       <span className="work-row-title">{row.title}</span>
-      {(row.needs > 0 || unread > 0) && (
-        <span className="work-row-badges">
-          {row.needs > 0 && <Badge count={row.needs} says={needsYou(row.needs)} tone="needs" />}
-          {unread > 0 && <Badge count={unread} says={`${unread} unread`} />}
-        </span>
-      )}
+      {row.needs > 0 ? <Badge count={row.needs} says={needsYou(row.needs)} tone="needs" /> : unread > 0 && <Badge count={unread} says={`${unread} unread`} />}
       <span className={`work-row-line${row.live ? ` work-row-${row.live}` : ""}`}>{row.line}</span>
     </button>
   );
