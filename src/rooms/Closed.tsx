@@ -1,4 +1,3 @@
-import { useDesk } from "../hub/store";
 import type { ClosedLine, ClosedSession } from "../hub/types";
 import { UNDO_LABEL, useUndo } from "./undo";
 
@@ -52,8 +51,7 @@ function Line({ line }: { line: ClosedLine }) {
 
 /** A closed session's name, and its Undo (which reopens it). */
 function Name({ session, last }: { session: ClosedSession; last: boolean }) {
-  const connected = useDesk((s) => !!s.hub);
-  const { isUndone, fixed, busy, problem, undo } = useUndo(session.decisionId ?? "", false);
+  const { isUndone, fixed, busy, problem, undo, connected } = useUndo(session.decisionId ?? "", false);
   const can = !!session.decisionId && !!session.undo && !isUndone && !fixed;
   return (
     <span className="closed-name">

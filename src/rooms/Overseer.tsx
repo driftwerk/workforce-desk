@@ -3,7 +3,6 @@ import { hubOf, useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
 import { offeredBy, readUpdates, reportsOf } from "../crew/cadence";
 import { useDesk } from "../hub/store";
-import { HubError } from "../hub/client";
 import type {
   DirectivesOpen,
   AnswerOption,
@@ -33,6 +32,7 @@ import { useBossUpdates } from "./bossState";
 import { useSettled, useSettledBy } from "./settled";
 import { UNDO_LABEL, useUndo } from "./undo";
 import { Answers, settledHere } from "./Answers";
+import { settledAlready, useCards } from "./cards";
 
 // What the boss says in your chat with it, laid out as the agreed "Update"
 // board has it, in Desk's own tokens and never boxed:
@@ -368,7 +368,7 @@ function CatchUp({ away, update }: { away: MentionedAway; update: MentionedUpdat
 
 /** A parked item, by its words, with Drop. */
 function Parked({ id, text }: { id: string; text: string }) {
-  const connected = useDesk((s) => !!s.hub);
+  const { cards, connected } = useCards();
   const [state, setState] = useState<"open" | "busy" | "dropped">(settledHere.has(id) ? "dropped" : "open");
   const [problem, setProblem] = useState<string | null>(null);
   const dropped = () => {
@@ -376,15 +376,13 @@ function Parked({ id, text }: { id: string; text: string }) {
     setState("dropped");
   };
   const drop = async () => {
-    const hub = useDesk.getState().hub;
-    if (!hub) return;
     setState("busy");
     setProblem(null);
     try {
-      await hub.dropItem(id);
+      await cards().dropItem(id);
       dropped();
     } catch (e) {
-      if (e instanceof HubError && (e.status === 404 || e.status === 409)) dropped();
+      if (settledAlready(e)) dropped();
       else {
         setProblem(plainError(e));
         setState("open");
@@ -749,8 +747,7 @@ function WhatIDid({ decisions, labelled = true }: { decisions: readonly Decision
 }
 
 function DecisionRow({ line, action, why, message, refused, timed }: { line: DecisionLine; action: string; why: string; message: string | null; refused: boolean; timed: boolean }) {
-  const connected = useDesk((s) => !!s.hub);
-  const { undone, isUndone, fixed, busy, problem, undo } = useUndo(line.id, !!line.undone);
+  const { undone, isUndone, fixed, busy, problem, undo, connected } = useUndo(line.id, !!line.undone);
   const [shown, setShown] = useState(false);
   const panel = useId();
   const what = action.replace(/\.$/, "");
