@@ -184,6 +184,8 @@ Never shared:
    - A transcript is sent once. Its key is `(engine, key)`, as in [memory] §2.4.
 6. **Rates.** At most `send_per_minute` (600) items and `send_mb_per_day` (512) per agent. Past the cap, the sync waits and the setting says so.
 7. **Hub restart.** The worker resumes from `knows_cursors`.
+8. **A share that can't go** (DW-937) is kept in `knows_stuck` (agent, why, `relink`, since) from the first pass that fails for that reason until one goes. Each change is warned of once, decided by the row, so two hubs over one Postgres warn once. The rule view serves it as `stuck`, and "What they see" says it. `relink` is set for a `401` from the agent's hub, or no usable link, which only a fresh link mends. A link being unlinked, or one naming another hub's address, is the person's to settle and isn't relinked.
+9. **Links made again** (`src-tauri/src/knows_home.rs`). In the machines' 5-minute loop, Desk mints a fresh `wfk_` for each agent on another hub whose rule shares something: once each run, every 12 h, and as soon as `stuck.relink` is newer than its last link. The agent's hub ends the token the device held for that agent and engine, so tokens don't pile up. A re-paired Desk mints with its new device. One mint runs at a time, the person's own included. A mint that fails waits 10 min, doubling to 12 h. A kept link clears the sync's back-off and wakes it, so the backlog goes at once, within the limits.
 
 ## 5. Security
 

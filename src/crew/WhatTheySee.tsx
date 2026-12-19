@@ -498,6 +498,13 @@ export function WhatTheySee({ agent, hub }: { agent: Agent; hub: HubAccount | un
                 {showLog ? "Hide what was shared" : "See what was shared"}
               </button>
             </p>
+            {view?.stuck && (
+              <p className="small state-blocked" role="alert">
+                {view.stuck.relink
+                  ? `${name}’s link with this Desk ended (${ago(view.stuck.since)}), so nothing can go to them until Desk links them again.`
+                  : `Desk can’t share with ${name}: ${view.stuck.why.replace(/\.$/, "")} (${ago(view.stuck.since)}).`}
+              </p>
+            )}
             {held && held.items > 0 && !asking && (
               <p className="small muted">
                 {name} holds {heldSaid(held)} that they no longer see.{" "}

@@ -819,6 +819,7 @@ pub async fn board_sync_mint(
 pub async fn knows_link(
     io: tauri::State<'_, HubIo>,
     local: tauri::State<'_, crate::broker::Broker>,
+    home: tauri::State<'_, std::sync::Arc<crate::knows_home::KnowsHome>>,
     remote: String,
     agent: String,
 ) -> CommandResult<KnowsLinked> {
@@ -826,14 +827,7 @@ pub async fn knows_link(
         let answer = local.fetch_native("GET", "/api/desk/engine-key").await?;
         engine_key_of(answer.status, &answer.body)
     };
-    io.link_knows(
-        &remote,
-        desk_core::LOCAL_HUB_ID,
-        &agent,
-        key,
-        (KNOWS_ENGINE_ID, ENGINE_NAME),
-    )
-    .await
+    home.link(&io, &remote, &agent, key).await
 }
 
 /// This computer's engine key, from its hub's answer.
@@ -850,7 +844,7 @@ pub(crate) fn engine_key_of(status: u16, body: &str) -> Result<String, String> {
 }
 
 /// What this computer's engine is called on an agent's hub.
-const ENGINE_NAME: &str = if cfg!(target_os = "macos") {
+pub(crate) const ENGINE_NAME: &str = if cfg!(target_os = "macos") {
     "Desk on this Mac"
 } else {
     "Desk on this computer"
