@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { readConversation } from "../chat/history";
 import { useChat } from "../chat/store";
+import { splitKey as splitChatKey, threadChannel, threadKey } from "../chat/thread";
 import { DESK_DM, type HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { hubOf as engineOf, useDesk } from "../hub/store";
@@ -15,15 +16,17 @@ import { hold } from "./watching";
 import type { ConversationUnread } from "../hubs/surface";
 
 // Read points: this computer's hub's (rooms, threads, sessions, Activity,
-// the brief, the update) and each agent hub's DM points, as last heard. A
-// write goes to the hub that owns the place, which merges it forward-only;
-// while that hub is away it waits under `unread.pending.<hub>`, and is sent
-// as an advance once the hub is back, where order doesn't matter.
+// the brief, the update) and each agent hub's DM and DM thread points, as
+// last heard. A write goes to the hub that owns the place, which merges it
+// forward-only; while that hub is away it waits under
+// `unread.pending.<hub>`, and is sent as an advance once the hub is back,
+// where order doesn't matter.
 
 interface ReadsState {
   /** This computer's hub's points, by place key. */
   local: Record<string, ReadPoint>;
-  /** DM points on the agents' hubs, by agent key (`hub/agent`). */
+  /** DM points on the agents' hubs, by agent key (`hub/agent`), and their
+   *  threads' by thread key (`hub/agent#anchor`). */
   dms: Record<string, ReadPoint>;
   /** This computer's hub's points have been read. */
   loaded: boolean;
@@ -53,9 +56,22 @@ export const effective = (point: ReadPoint | null | undefined, floor: string | n
   return !point || laterPoint(start, point) ? start : point;
 };
 
+/** Where an agent's hub keeps `place`'s point: its hub and agent, its
+ *  channel there, and its key in `dms`; null for a place this computer's
+ *  hub keeps. */
+export const onAgentHub = (place: Place): { hub: string; agent: string; channel: string; key: string } | null => {
+  if (place.kind !== "dm" && place.kind !== "dm-thread") return null;
+  const dm = `${place.hub}/${place.agent}`;
+  return place.kind === "dm"
+    ? { hub: place.hub, agent: place.agent, channel: DESK_DM, key: dm }
+    : { hub: place.hub, agent: place.agent, channel: threadChannel(place.anchor), key: threadKey(dm, place.anchor) };
+};
+
 const localHub = (): HubAccount | undefined => useChat.getState().hubs.find((h) => h.local);
-const hubOf = (place: Place): HubAccount | undefined =>
-  place.kind === "dm" ? useChat.getState().hubs.find((h) => h.id === place.hub) : localHub();
+const hubOf = (place: Place): HubAccount | undefined => {
+  const there = onAgentHub(place);
+  return there ? useChat.getState().hubs.find((h) => h.id === there.hub) : localHub();
+};
 
 const pendingKey = (hubId: string) => `unread.pending.${hubId}`;
 
@@ -127,7 +143,8 @@ export const onDmWritten = (f: (hub: HubAccount) => void): void => void (dmWritt
 /** A point's current value, as heard. */
 export const pointOf = (place: Place): ReadPoint | undefined => {
   const s = useReads.getState();
-  return place.kind === "dm" ? s.dms[`${place.hub}/${place.agent}`] : s.local[placeKey(place)];
+  const there = onAgentHub(place);
+  return there ? s.dms[there.key] : s.local[placeKey(place)];
 };
 
 // A DM's point moved here is kept here too, until its hub says it has it:
@@ -136,7 +153,8 @@ export const pointOf = (place: Place): ReadPoint | undefined => {
 // as you read it, not as the hub last said.
 
 /** DM points moved here that their hubs haven't said they have, by agent
- *  key, with how they were moved. */
+ *  key (a thread's by its key), with how they were moved. A hub lists no
+ *  thread's point, so a thread's is kept until its time is up. */
 const KEPT_DMS = "unread.dms.kept";
 
 interface KeptDm {
@@ -190,7 +208,7 @@ export function dmPointsFrom(hubId: string, said: Readonly<Record<string, ReadPo
   const kept = keptDms();
   const out: Record<string, ReadPoint> = { ...said };
   for (const [key, k] of Object.entries(kept)) {
-    if (!key.startsWith(`${hubId}/`)) continue;
+    if (!key.startsWith(`${hubId}/`) || splitChatKey(key).parent !== undefined) continue;
     const theirs = said[key];
     const caught = theirs && (k.mark === "advance" ? !laterPoint(k.point, theirs) : instant(theirs.at) === instant(k.point.at));
     // The hub took it and has said something else since: read or marked on
@@ -210,18 +228,16 @@ export const restoreKeptDms = (): void => {
 };
 
 const shown = (place: Place, point: ReadPoint, mark: "advance" | "set" = "advance") => {
-  if (place.kind === "dm") keepDm(`${place.hub}/${place.agent}`, { point, mark, since: Date.now() });
-  useReads.setState((s) =>
-    place.kind === "dm"
-      ? { dms: { ...s.dms, [`${place.hub}/${place.agent}`]: point } }
-      : { local: { ...s.local, [placeKey(place)]: point } },
-  );
+  const there = onAgentHub(place);
+  if (there) keepDm(there.key, { point, mark, since: Date.now() });
+  useReads.setState((s) => (there ? { dms: { ...s.dms, [there.key]: point } } : { local: { ...s.local, [placeKey(place)]: point } }));
 };
 
-/** Its hub took `point` for the DM `place`, if that is still the one kept. */
+/** Its hub took `point` for `place`, a DM or a thread of one, if that is
+ *  still the one kept. */
 function landed(place: Place, point: ReadPoint): void {
-  if (place.kind !== "dm") return;
-  const key = `${place.hub}/${place.agent}`;
+  const key = onAgentHub(place)?.key;
+  if (!key) return;
   const k = keptDms()[key];
   if (k && k.point.at === point.at && k.point.message === point.message) deskState.set(KEPT_DMS, { ...keptDms(), [key]: { ...k, landed: Date.now() } });
 }
@@ -241,10 +257,11 @@ async function write(place: Place, point: ReadPoint, mark: "advance" | "set"): P
   // A hub whose link said what it offers, without DM read points, takes
   // none; one not heard from here (a detached window has no links) is asked.
   const offers = useChat.getState().hubFeatures[hub.id];
-  if (place.kind === "dm" && offers && !offers.has("desk.reads")) return;
+  const agentHub = onAgentHub(place);
+  if (agentHub && offers && !offers.has("desk.reads")) return;
   try {
-    if (place.kind === "dm") {
-      await putConversationRead(hub, place.agent, { channel: DESK_DM, at: point.at, message: point.message, mark });
+    if (agentHub) {
+      await putConversationRead(hub, agentHub.agent, { channel: agentHub.channel, at: point.at, message: point.message, mark });
       landed(place, point);
       dmWritten(hub);
     } else {
