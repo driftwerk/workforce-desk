@@ -32,6 +32,34 @@ export const toLabel = (m: LineMessage, sessionId: string): string | null => {
   }
 };
 
+/** Which of its boss's turns wrote a boss's message, as its row says it:
+ *  so a turn you never saw is never taken for your conversation with it.
+ *  None for anyone else's. */
+export const turnText = (m: LineMessage): string | null => {
+  if (m.from.kind !== "manager") return null;
+  const turn = m.from.turn;
+  switch (turn?.kind) {
+    case undefined:
+      return "by Desk's own rules";
+    case "main":
+      return "in your conversation with it";
+    case "channel":
+      return `in its channel “${turn.title}”`;
+    case "thread":
+      return "in a thread of your conversation with it";
+    case "classic":
+      return "in one of its own turns";
+    case "call":
+      return turn.spent
+        ? `in a call of its own (${turn.spent.model}: ${turn.spent.tokens_in} tokens in, ${turn.spent.tokens_out} out)`
+        : "in a call of its own";
+    case "elsewhere":
+      return "on the hub it runs on";
+    default:
+      return "in a turn this Desk can't name";
+  }
+};
+
 /** Whether the session sent it (rather than was sent it). */
 export const outgoing = (m: LineMessage, sessionId: string): boolean => m.from.kind === "session" && m.from.id === sessionId;
 
