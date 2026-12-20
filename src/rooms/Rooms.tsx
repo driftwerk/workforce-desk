@@ -8,7 +8,7 @@ import { formAnswer } from "../chat/forms";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
-import { sendWithFiles } from "../attachments/send";
+import { sendWithFiles, unreachable } from "../attachments/send";
 import { uploadAll } from "../attachments/upload";
 import { PromptCard } from "../chat/Approvals";
 import { AgentAccess } from "../computer/AgentAccess";
@@ -820,7 +820,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                       ? `You can edit your last message once ${agent.name} has finished replying.`
                       : why === "queued"
                         ? "You can edit your last message once your queued messages have gone."
-                        : `Couldn’t reach ${agent.name}. Try again in a moment.`,
+                        : unreachable(agent.name),
                   );
                 setEditing(null);
                 latest();
@@ -1266,18 +1266,17 @@ const DmComposer = memo(function DmComposer({
       const now = typedNow();
       setDraft(now ? `${text}\n${now}` : text);
     };
-    const unreachable = `Couldn’t reach ${agent.name}. Try again in a moment.`;
     setDraft("");
     if (!picked.length) {
-      void startThread(to, text, { message: id }).then((ok) => (ok ? onThreadStarted(ok) : failed(unreachable)));
+      void startThread(to, text, { message: id }).then((ok) => (ok ? onThreadStarted(ok) : failed(unreachable(agent.name))));
       return;
     }
-    if (!hub) return failed(unreachable);
+    if (!hub) return failed(unreachable(agent.name));
     setSending(true);
     uploadAll(hub, agent.id, threadChannel(id), picked)
       .then(async (attachments) => {
         const ok = await startThread(to, text, { message: id, attachments });
-        if (!ok) throw new Error(unreachable);
+        if (!ok) throw new Error(unreachable(agent.name));
         files.sent(picked);
         onThreadStarted(ok);
       })

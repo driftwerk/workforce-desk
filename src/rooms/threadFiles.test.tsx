@@ -250,13 +250,13 @@ describe.each(PLACES)("$name", (place) => {
       expect(chips()).toEqual(["shot.png"]);
     });
 
-    it("takes files dropped on it, with the overlay while they're over it", () => {
+    it("takes files dropped anywhere on it, its channel's header too, with the overlay while they're over it", () => {
       place.open(hub, []);
-      const body = document.querySelector(".thread-body")!;
+      const over = document.querySelector(".channel-head") ?? document.querySelector(".thread-body")!;
       const dataTransfer = { types: ["Files"], files: [new File(["b"], "notes.txt")], dropEffect: "none" };
-      fireEvent.dragEnter(body, { dataTransfer });
+      fireEvent.dragEnter(over, { dataTransfer });
       expect(screen.getByText(`Drop to send to ${place.to}`)).toBeTruthy();
-      fireEvent.drop(body, { dataTransfer });
+      fireEvent.drop(over, { dataTransfer });
       expect(screen.queryByText(`Drop to send to ${place.to}`)).toBeNull();
       expect(chips()).toEqual(["notes.txt"]);
     });
@@ -268,7 +268,7 @@ describe.each(PLACES)("$name", (place) => {
         if (cmd === "dropped_file_read") return new TextEncoder().encode("data").buffer;
       });
       place.open(hub, []);
-      const zone = document.querySelector(".thread-body")!.getAttribute(ZONE_ATTR);
+      const zone = (document.querySelector(".channel-head") ?? document.querySelector(".thread-body")!).closest(`[${ZONE_ATTR}]`)!.getAttribute(ZONE_ATTR);
       const r = new DropRouter(() => zone);
       act(() => r.handle({ type: "enter", paths: ["/Users/me/notes.txt"], position: { x: 1, y: 1 } }));
       expect(screen.getByText(`Drop to send to ${place.to}`)).toBeTruthy();
@@ -291,6 +291,17 @@ describe.each(PLACES)("$name", (place) => {
       expect(shownIds()).toEqual(["u1", "p1", "w2"]);
       expect(document.querySelector('article[data-message-id="w2"] details.msg-note-fold')).not.toBeNull();
     });
+  });
+});
+
+describe("a thread on a notice of its DM", () => {
+  it("shows the notice it is on as its DM does, one compact row", () => {
+    useChat.setState({
+      hubs: [{ id: "dw", local: false, label: "Driftwerk", url: "https://dw", revision: "t" }],
+      histories: { [BASE]: read([row("k5", { content: "The push failed.", delivery: "notice", notice: "failed" })]), [threadKey(BASE, "k5")]: read([]) },
+    });
+    render(<DmThreadPanel agent={agent} hub={{ id: "dw", local: false, label: "Driftwerk", url: "https://dw", revision: "t" }} parent="k5" />);
+    expect(document.querySelector('.thread-first .dm-notice[data-message-id="k5"]')).not.toBeNull();
   });
 });
 

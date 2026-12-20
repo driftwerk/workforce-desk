@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { plainError } from "../ui/plainError";
 import { NotShared } from "./share";
-import { AttachButton, DropOverlay, PendingFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
+import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
 import { useChat } from "../chat/store";
 import { agentKey, type Agent } from "../chat/types";
 import { useNeeds } from "../floor/store";
@@ -145,6 +145,7 @@ function Composer({ room, threadId, placeholder, files }: { room: Room; threadId
           emoji.onSelect(e);
         }}
         onFocus={emoji.onFocus}
+        onPaste={pasteFiles(files.add)}
         onKeyDown={(e) => {
           if (emoji.onKeyDown(e)) return;
           if (open) {

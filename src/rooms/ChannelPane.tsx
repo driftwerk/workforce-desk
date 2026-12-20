@@ -109,8 +109,8 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
     ...(liftsPause(c.paused) && resumes ? [RESUME] : []),
     ...(c.state !== "archived" ? [ARCHIVE] : []),
   ].map((a) => ({ kind: "item", label: a.label, disabled: busy, onSelect: () => void act(a) }));
-  return (
-    <main className="room channel-pane" aria-label={`#${title}`}>
+  const head = (
+    <>
       <header className="channel-head">
         <button type="button" className="channel-crumb small" onClick={() => show(null)}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -177,8 +177,12 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
           </button>
         </p>
       )}
+    </>
+  );
+  return (
+    <main className="room channel-pane" aria-label={`#${title}`}>
       {menuAt && <Menu label={`#${title}`} at={menuAt} entries={menu} onClose={() => setMenuAt(null)} />}
-      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={title} writing={writingDoes(c)} />
+      <DmThreadBody agent={agent} hub={hub} parent={c.anchor} channel={title} writing={writingDoes(c)} head={head} />
     </main>
   );
 }

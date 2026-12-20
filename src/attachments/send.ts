@@ -2,6 +2,9 @@ import { isRunning, useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { uploadAll } from "./upload";
 
+/** What a message to `name` that didn't go says. */
+export const unreachable = (name: string): string => `Couldn’t reach ${name}. Try again in a moment.`;
+
 /** Where conversation `to` stands as files picked for it finish going up:
  *  working, and with a queue that's waiting to go. */
 export interface Standing {
@@ -39,6 +42,6 @@ export const sendWithFiles = async ({
     s.enqueue(to, text, attachments);
     return false;
   }
-  if (!s.send(to, text, { attachments })) throw new Error(`Couldn’t reach ${name}. Try again in a moment.`);
+  if (!s.send(to, text, { attachments })) throw new Error(unreachable(name));
   return true;
 };

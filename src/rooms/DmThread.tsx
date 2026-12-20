@@ -16,7 +16,7 @@ import { AgentTurn } from "../chat/TurnCard";
 import { PendingSetups } from "../chat/SetupCard";
 import { relayedOf } from "../chat/relayed";
 import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
-import { sendWithFiles } from "../attachments/send";
+import { sendWithFiles, unreachable } from "../attachments/send";
 import { DmMessage } from "./Rooms";
 import { QueuedMessages } from "./QueuedMessages";
 import { repliesText } from "./ThreadBar";
@@ -246,7 +246,7 @@ const ThreadComposer = memo(function ThreadComposer({
     setProblem(null);
     if (!picked.length) {
       if (holding) enqueue(keyOf, text);
-      else if (!send(keyOf, text)) return setProblem(`Couldn’t reach ${name}. Try again in a moment.`);
+      else if (!send(keyOf, text)) return setProblem(unreachable(name));
       setDraft("");
       copied(text);
       return;
@@ -327,8 +327,9 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
   );
 }
 
-/** What a thread of the DM holds, wherever it shows: the message it is on,
- *  the replies, its own turn and the box to reply in. Its turn, busy
+/** What a thread of the DM holds, wherever it shows: what `head` says of
+ *  it, the message it is on, the replies, its own turn and the box to
+ *  reply in, all of it taking dropped files. Its turn, busy
  *  state, Stop and queue are its own key's alone, so neither the DM's turn
  *  nor another thread's holds it up, nor it them. Read while on screen. */
 export function DmThreadBody({
@@ -337,6 +338,7 @@ export function DmThreadBody({
   parent,
   channel,
   writing,
+  head,
 }: {
   agent: Agent;
   hub: HubAccount;
@@ -344,6 +346,7 @@ export function DmThreadBody({
   /** The work channel it is, by its title. */
   channel?: string;
   writing?: string;
+  head?: ReactNode;
 }) {
   const base = agentKey(agent);
   const key = threadKey(base, parent);
@@ -380,7 +383,8 @@ export function DmThreadBody({
     const said = history?.messages.at(-1);
     return said ? { at: said.at, message: said.id } : null;
   }, [history?.messages]);
-  useOnScreen({ kind: "dm-thread", hub: agent.hubId, agent: agent.id, anchor: parent }, scroller, newest, { enabled: !useOutOfSight() });
+  const inSight = !useOutOfSight();
+  useOnScreen({ kind: "dm-thread", hub: agent.hubId, agent: agent.id, anchor: parent }, scroller, newest, { enabled: inSight });
   const pending = workingRowOf(convo);
   // On a hub whose threads run no turns of their own, a boss's own turn
   // answering you here works here, with its live notes, though it runs in
@@ -403,7 +407,7 @@ export function DmThreadBody({
   );
   // A boss's working notes here follow your setting, as in its DM.
   const conversation = conversing(useBossStates((s) => s[base]));
-  const updates = useBossUpdates(conversation ? base : null, hub, agent.id, true);
+  const updates = useBossUpdates(conversation ? base : null, hub, agent.id, inSight);
   const kept = new Set((history?.messages ?? []).map((m) => m.id));
   const notes = useWorkingNotes(replies, { chat: base, conversation, updates, live: (m) => !kept.has(m.id) });
   // The opening row keeps the window it had; its replies may answer it.
@@ -425,12 +429,13 @@ export function DmThreadBody({
   return (
     <>
       <div className="thread-body drop-target" {...drop.handlers}>
+        {head}
         <div className="timeline">
           <div ref={paneRef} className="room-scroll dm-scroll">
             <div ref={stay.list} className="dm-list">
               {first && (
                 <div className="room-msg thread-first">
-                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} />
+                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(first)} />
                 </div>
               )}
               <div className="thread-count-rule small">

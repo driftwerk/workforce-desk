@@ -151,13 +151,6 @@ export const notesAway = (
  *  id Desk sent it under, the boss's by what it says. */
 const idOf = (m: ChatMessage): string => m.clientId ?? (m.role === "user" ? m.id : `${m.role}\u0000${m.content.trim()}`);
 
-/** The runs of hidden working notes a view opened, by what opens them, and
- *  the way to open one there: never a change to the setting. */
-const useOpenedNotes = (): [ReadonlySet<string>, (opens: readonly string[]) => void] => {
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  return [opened, useCallback((opens: readonly string[]) => setOpened((o) => new Set([...o, ...opens])), [])];
-};
-
 /** How the rows of a boss's conversation `chat` (`conversation`: while it
  *  runs as one) show under your working-notes setting in `updates`, in its
  *  DM and in each of its threads and work channels alike: the runs it hides
@@ -180,7 +173,9 @@ export function useWorkingNotes(
     keeps?: (m: ChatMessage) => boolean;
   },
 ) {
-  const [opened, open] = useOpenedNotes();
+  // The runs opened here, by what opens them: never a change to the setting.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const open = useCallback((opens: readonly string[]) => setOpened((o) => new Set([...o, ...opens])), []);
   const told = useMemo(() => turnsTold(rows), [rows]);
   const hidden = notesHidden(workingNotesOf(updates), conversation, told, live);
   const { away, runs } = notesAway(rows, (m) => !keeps(m) && hidden(m), opened);
