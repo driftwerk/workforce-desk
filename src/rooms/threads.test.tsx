@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoomDraft } from "../hub/store";
 import type { RoomMessage } from "../hub/types";
@@ -204,5 +204,20 @@ describe("what an answer's turn ran", () => {
     const { container } = render(<RoomView room={room} />);
     expect(screen.getByText("What Scout did · 2 steps")).toBeTruthy();
     expect([...container.querySelectorAll(".prog-step")].map((s) => s.textContent)).toEqual(["repo.search1.2s", "×ci.statusfailed 0.3s"]);
+  });
+});
+
+describe("a room's message boxes", () => {
+  it("take the files pasted into them, in the room and in a thread, leaving a paste of text to the box", () => {
+    const chips = () => [...document.querySelectorAll(".pending-file .att-name")].map((n) => n.textContent);
+    for (const view of [<RoomView key="room" room={room} />, <ThreadPanel key="thread" room={room} thread="bb" />]) {
+      render(view);
+      const box = screen.getAllByRole("combobox").at(-1)!;
+      fireEvent.paste(box, { clipboardData: { types: ["text/plain"], files: [new File(["a"], "copied.png")] } });
+      expect(chips()).toEqual([]);
+      fireEvent.paste(box, { clipboardData: { types: ["Files"], files: [new File(["a"], "shot.png", { type: "image/png" })] } });
+      expect(chips()).toEqual(["shot.png"]);
+      cleanup();
+    }
   });
 });

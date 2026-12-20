@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { droppedFiles, readDropped, type DroppedFile } from "../drop/native";
 import { nativeDrops, registerZone, useDropOver, ZONE_ATTR } from "../drop/route";
 import { describe, formatSize, kindOf } from "./kinds";
@@ -39,6 +39,17 @@ export function usePendingFiles() {
   const setProblem = useCallback((problem: string | null) => setState((s) => ({ ...s, problem })), []);
   return useMemo(() => ({ ...state, files: state.pending.map((p) => p.file), add, remove, sent, setProblem }), [state, add, remove, sent, setProblem]);
 }
+
+/** A message box's paste: the files it carries go to `onFiles`, when it
+ *  carries some and no text; a paste with text stays the box's own. */
+export const pasteFiles =
+  (onFiles: (files: File[]) => void) =>
+  (e: ClipboardEvent<HTMLElement>): void => {
+    const { types, files } = e.clipboardData;
+    if ([...types].includes("text/plain") || !files.length) return;
+    e.preventDefault();
+    onFiles([...files]);
+  };
 
 /** 📎: picks files for your next message. */
 export function AttachButton({ onFiles, disabled = false }: { onFiles: (files: File[]) => void; disabled?: boolean }) {

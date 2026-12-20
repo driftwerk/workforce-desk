@@ -1,15 +1,15 @@
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
-import { memo, useCallback, useId, useState, type ReactNode } from "react";
+import { memo, useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { carriesCard } from "../chat/cards";
 import { splitKey } from "../chat/thread";
 import type { Agent, ChatMessage } from "../chat/types";
-import type { WorkingNotes } from "../crew/cadence";
+import { workingNotesOf, type WorkingNotes } from "../crew/cadence";
 import { BossWorkLists } from "../floor/BossWork";
 import { useMinute } from "../floor/RightNow";
 import { clock } from "../floor/time";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
-import type { BossStanding } from "../hub/types";
+import type { BossStanding, BossUpdates } from "../hub/types";
 import { ImageBudget } from "../shell/RemoteImage";
 import { plainError } from "../ui/plainError";
 import { firstLine } from "../unread/notices";
@@ -151,12 +151,37 @@ export const notesAway = (
  *  id Desk sent it under, the boss's by what it says. */
 const idOf = (m: ChatMessage): string => m.clientId ?? (m.role === "user" ? m.id : `${m.role}\u0000${m.content.trim()}`);
 
-/** The runs of hidden working notes a view opened, by what opens them, and
- *  the way to open one there: never a change to the setting. */
-export const useOpenedNotes = (): [ReadonlySet<string>, (opens: readonly string[]) => void] => {
+/** How the rows of a boss's conversation `chat` (`conversation`: while it
+ *  runs as one) show under your working-notes setting in `updates`, in its
+ *  DM and in each of its threads and work channels alike: the runs it hides
+ *  but for those opened here and rows it `keeps` in sight, the way to open
+ *  one, and what each row is shown with. A row not yet kept by the hub is
+ *  `live`. */
+export function useWorkingNotes(
+  rows: readonly ChatMessage[],
+  {
+    chat,
+    conversation,
+    updates,
+    live,
+    keeps = () => false,
+  }: {
+    chat: string;
+    conversation: boolean;
+    updates: BossUpdates | null | undefined;
+    live: (m: ChatMessage) => boolean;
+    keeps?: (m: ChatMessage) => boolean;
+  },
+) {
+  // The runs opened here, by what opens them: never a change to the setting.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  return [opened, useCallback((opens: readonly string[]) => setOpened((o) => new Set([...o, ...opens])), [])];
-};
+  const open = useCallback((opens: readonly string[]) => setOpened((o) => new Set([...o, ...opens])), []);
+  const told = useMemo(() => turnsTold(rows), [rows]);
+  const hidden = notesHidden(workingNotesOf(updates), conversation, told, live);
+  const { away, runs } = notesAway(rows, (m) => !keeps(m) && hidden(m), opened);
+  const shownWith = (m: ChatMessage) => ({ conversation, bossChat: conversation ? chat : undefined, folded: foldsAway(m, told) });
+  return { away, runs, open, shownWith };
+}
 
 /** In place of a run of working notes your setting hides, at its first
  *  (`run`; nothing at the rest): how many, and the way to see them here. */
