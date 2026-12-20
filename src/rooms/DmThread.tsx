@@ -5,7 +5,7 @@ import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
-import { mainKey, threadKey, type ThreadSummary } from "../chat/thread";
+import { mainKey, threadChannel, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
@@ -15,6 +15,8 @@ import { useUi } from "../shell/ui";
 import { AgentTurn } from "../chat/TurnCard";
 import { PendingSetups } from "../chat/SetupCard";
 import { relayedOf } from "../chat/relayed";
+import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
+import { sendWithFiles } from "../attachments/send";
 import { DmMessage } from "./Rooms";
 import { QueuedMessages } from "./QueuedMessages";
 import { repliesText } from "./ThreadBar";
@@ -23,9 +25,9 @@ import { AgentMark, YouMark } from "../ui/Mark";
 import { useDesk } from "../hub/store";
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { Reactions, withReactions } from "./Reactions";
-import { HiddenNotes, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
+import { HiddenNotes, useWorkingNotes } from "./BossConversation";
 import { conversing, useBossStates, useBossUpdates, useBossUpdatesOf } from "./bossState";
-import { channelsOn, workingNotesOf } from "../crew/cadence";
+import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import { listedIn } from "./workList";
 import { openChannel, PaneChannel } from "./picked";
@@ -187,22 +189,28 @@ function ThreadOpener({ agent, parent, inPane, children }: { agent: string; pare
   );
 }
 
-/** What you type in a thread: its own queue and drafts, and "Also send to the
- *  chat", which copies the reply to the DM; in work channel `channel`, what
- *  you write there alone. Drawn again for what it shows, never for each of
- *  a turn's frames. */
+/** What you type in a thread: its own queue and drafts, the files picked
+ *  for it, and "Also send to the chat", which copies the reply's words to
+ *  the DM; in work channel `channel`, what you write there alone. Drawn
+ *  again for what it shows, never for each of a turn's frames. */
 const ThreadComposer = memo(function ThreadComposer({
   keyOf,
-  name,
+  parent,
+  agent,
+  hub,
   connected,
   busy,
+  files,
   channel,
   writing,
 }: {
   keyOf: string;
-  name: string;
+  parent: string;
+  agent: Agent;
+  hub: HubAccount;
   connected: boolean;
   busy: boolean;
+  files: ReturnType<typeof usePendingFiles>;
   channel?: string;
   /** What writing in the channel does besides, said in its box: reopens a
    *  done one, lifts a stop. */
@@ -225,24 +233,44 @@ const ThreadComposer = memo(function ThreadComposer({
   const [draft, setDraft] = useDraft(draftKey.dm(keyOf));
   const [also, setAlso] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const name = agent.name;
+  const copied = (text: string) => {
+    if (also && copies && text) void copyReply(keyOf, text).then((ok) => !ok && setProblem("Your reply is in the thread, but the chat didn’t take a copy."));
+  };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text) return;
+    const picked = files.files;
+    if (sending || (!text && !picked.length)) return;
     setProblem(null);
-    if (holding) enqueue(keyOf, text);
-    else if (!send(keyOf, text)) return setProblem(`Couldn’t reach ${name}. Try again in a moment.`);
-    setDraft("");
-    if (also && copies) void copyReply(keyOf, text).then((ok) => !ok && setProblem("Your reply is in the thread, but the chat didn’t take a copy."));
+    if (!picked.length) {
+      if (holding) enqueue(keyOf, text);
+      else if (!send(keyOf, text)) return setProblem(`Couldn’t reach ${name}. Try again in a moment.`);
+      setDraft("");
+      copied(text);
+      return;
+    }
+    setSending(true);
+    sendWithFiles({ hub, agent: agent.id, name, to: keyOf, channel: threadChannel(parent), text, picked, waits: (now) => now.busy || now.waiting })
+      .then(() => {
+        setDraft("");
+        files.sent(picked);
+        copied(text);
+      })
+      .catch((err: unknown) => files.setProblem(err instanceof Error ? err.message : String(err)))
+      .finally(() => setSending(false));
   };
   return (
     <form className="composer thread-composer" onSubmit={submit} data-composer="">
+      <PendingFiles pending={files.pending} problem={files.problem} onRemove={files.remove} />
       <textarea
         rows={1}
         value={draft}
         placeholder={channel ? (writing ?? `Message #${channel}`) : "Reply in thread"}
         aria-label={channel ? `Message #${channel}` : `Reply in thread to ${name}`}
         onChange={(e) => setDraft(e.target.value)}
+        onPaste={pasteFiles(files.add)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter" && !e.shiftKey) submit(e);
@@ -253,6 +281,7 @@ const ThreadComposer = memo(function ThreadComposer({
           }
         }}
       />
+      <AttachButton onFiles={files.add} disabled={sending} />
       {copies && (
         <label className="also-in-room small">
           <input type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} /> Also send to the chat
@@ -263,8 +292,8 @@ const ThreadComposer = memo(function ThreadComposer({
           Stop
         </button>
       )}
-      <button type="submit" className="btn btn-signal" disabled={!draft.trim() || (!holding && !connected)}>
-        {holding ? "Queue" : channel ? "Send" : "Reply"}
+      <button type="submit" className="btn btn-signal" disabled={sending || (!draft.trim() && !files.pending.length) || (!holding && !connected)}>
+        {sending ? "Sending…" : holding ? "Queue" : channel ? "Send" : "Reply"}
       </button>
       {problem && (
         <p className="composer-note small" role="status">
@@ -375,13 +404,8 @@ export function DmThreadBody({
   // A boss's working notes here follow your setting, as in its DM.
   const conversation = conversing(useBossStates((s) => s[base]));
   const updates = useBossUpdates(conversation ? base : null, hub, agent.id, true);
-  const [notesOpened, openNotes] = useOpenedNotes();
   const kept = new Set((history?.messages ?? []).map((m) => m.id));
-  const notes = notesAway(
-    replies,
-    notesHidden(workingNotesOf(updates), conversation, turnsTold(replies), (m) => !kept.has(m.id)),
-    notesOpened,
-  );
+  const notes = useWorkingNotes(replies, { chat: base, conversation, updates, live: (m) => !kept.has(m.id) });
   // The opening row keeps the window it had; its replies may answer it.
   const cards = cardsAt(first ? [first, ...replies] : replies);
   useLayoutEffect(() => {
@@ -393,12 +417,14 @@ export function DmThreadBody({
   const submitForm = useCallback((summary: string, values: Record<string, unknown>) => send(key, formAnswer(summary, values)), [key, send]);
   const onRetry = useCallback((id: string) => void retry(key, id), [key, retry]);
   const onRemove = useCallback((id: string) => discard(key, id), [key, discard]);
+  const files = usePendingFiles();
+  const drop = useFileDrop(files.add, files.setProblem);
   const sentOn = useMemo<Parameters<typeof relayedOf>[1]>(() => ({ local: hub.local ?? false, crew: [], overseer: null, person: null }), [hub.local]);
   const origin = useMemo(() => ({ hub: agent.hubId, agent: agent.id }), [agent.hubId, agent.id]);
   const count = Math.max(summary?.replies ?? 0, replies.length);
   return (
     <>
-      <div className="thread-body">
+      <div className="thread-body drop-target" {...drop.handlers}>
         <div className="timeline">
           <div ref={paneRef} className="room-scroll dm-scroll">
             <div ref={stay.list} className="dm-list">
@@ -428,10 +454,10 @@ export function DmThreadBody({
               )}
               {replies.map((m) =>
                 notes.away.has(m.id) ? (
-                  <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={openNotes} />
+                  <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={notes.open} />
                 ) : (
                   <div key={m.id} className="room-msg">
-                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...cards.get(m.id)} />
+                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(m)} {...cards.get(m.id)} />
                     <Reactions emoji={reactionsOn.get(m.id)} />
                   </div>
                 ),
@@ -446,7 +472,8 @@ export function DmThreadBody({
             </div>
           </div>
         </div>
-        <ThreadComposer keyOf={key} name={agent.name} connected={!!convo?.connected} busy={isRunning(convo)} channel={channel} writing={writing} />
+        <ThreadComposer keyOf={key} parent={parent} agent={agent} hub={hub} connected={!!convo?.connected} busy={isRunning(convo)} files={files} channel={channel} writing={writing} />
+        {drop.dragging && <DropOverlay to={channel ? `#${channel}` : "the thread"} />}
       </div>
       <CopyOnSelect el={paneEl} />
     </>

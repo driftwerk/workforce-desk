@@ -1,13 +1,14 @@
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, foldsAway, noticeRow, notesAway, notesHidden, turnsTold, useOpenedNotes } from "./BossConversation";
+import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, noticeRow, useWorkingNotes } from "./BossConversation";
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
 import { ownNotes, toShow, type ConversationState } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
 import { formAnswer } from "../chat/forms";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { AttachButton, DropOverlay, PendingFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
+import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
+import { sendWithFiles } from "../attachments/send";
 import { uploadAll } from "../attachments/upload";
 import { PromptCard } from "../chat/Approvals";
 import { AgentAccess } from "../computer/AgentAccess";
@@ -60,7 +61,7 @@ import { BossedGroupChip, GroupChip, useGroupName } from "../groups/GroupChip";
 import { agentItem } from "../groups/model";
 import type { OversightLevel } from "../hub/types";
 import { useFocusRequest } from "../shell/focus";
-import { channelsOn, workingNotesOf } from "../crew/cadence";
+import { channelsOn } from "../crew/cadence";
 import { useOutOfSight } from "../panels/Stage";
 import { useOnScreen } from "../unread/seen";
 import { useUnread } from "../unread/summary";
@@ -136,7 +137,7 @@ const timelineOf = ({
   const { messages: shown, on: reactionsOn } = withReactions(
     asideSet.size ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
   );
-  return { shown, reactionsOn, told: turnsTold(shown), cards: cardsAt(shown), keptIds };
+  return { shown, reactionsOn, cards: cardsAt(shown), keptIds };
 };
 
 export function Rooms() {
@@ -257,8 +258,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const [searching, setSearching] = useState(false);
   // Which Updates control takes focus once the other is pressed.
   const updatesFocus = useRef<UpdatesFocus>(null);
-  // The runs of working notes your setting hides that you opened here.
-  const [notesOpened, openNotes] = useOpenedNotes();
   // The threads on this DM's messages, and the one open beside it.
   const threads = useDmThreads(activeAgent ?? null);
   const openThread = useUi((u) => u.setDmThread);
@@ -323,6 +322,16 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // wherever its conversation shows.
   const bossUpdates = useBossUpdates(conversation ? activeAgent : null, hub, agent?.id, tab === "chat" && !outOfSight);
   const updatesHere = !conversation || !!bossUpdates;
+  const threadsOf = new Map(threads.map((t) => [t.parent, t]));
+  // What your setting hides, in runs; never what search or a link shows,
+  // nor a note your thread is on.
+  const notes = useWorkingNotes(timeline.shown, {
+    chat: activeAgent ?? "",
+    conversation,
+    updates: bossUpdates,
+    live: (m) => !around && !timeline.keptIds.has(m.id),
+    keeps: (m) => m.id === chosen || m.id === toShowAt.current || !!m.startsThread || threadsOf.has(m.id) || m.id === openedThread,
+  });
   const known = !!inPane && roster.some((a) => agentKey(a) === splitKey(inPane).agent);
   useEffect(() => {
     if (inPane && known) watchDm(inPane);
@@ -431,16 +440,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // A boss's own turn answering you in a thread works there, its live notes
   // with it: here only a pointer to it, and nothing you send waits on it.
   const answersIn = answeringIn(convo);
-  const { shown, reactionsOn, told, cards, keptIds } = timeline;
-  const threadsOf = new Map(threads.map((t) => [t.parent, t]));
-  // What your setting hides, in runs; never what search or a link shows,
-  // nor a note your thread is on.
-  const hides = notesHidden(workingNotesOf(bossUpdates), conversation, told, (m) => !around && !keptIds.has(m.id));
-  const notes = notesAway(
-    shown,
-    (m) => m.id !== chosen && m.id !== toShowAt.current && !m.startsThread && !threadsOf.has(m.id) && m.id !== openedThread && hides(m),
-    notesOpened,
-  );
+  const { shown, reactionsOn, cards, keptIds } = timeline;
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
@@ -679,7 +679,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                 )}
                 {shown.map((m, i) =>
                   notes.away.has(m.id) ? (
-                    <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={openNotes} />
+                    <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={notes.open} />
                   ) : (
                     <Fragment key={m.id}>
                       {m.id === newLine.current && (
@@ -713,11 +713,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                           onSubmitForm={submitForm}
                           onRetry={retry}
                           onRemove={discard}
-                          conversation={conversation}
-                          bossChat={conversation ? activeAgent : undefined}
                           orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                           answered={exerciseAnswered(m, i, lastYours)}
-                          folded={foldsAway(m, told)}
+                          {...notes.shownWith(m)}
                           {...cards.get(m.id)}
                         />
                         <Reactions emoji={reactionsOn.get(m.id)} />
@@ -1310,15 +1308,10 @@ const DmComposer = memo(function DmComposer({
     }
     if (!hub) return;
     setSending(true);
-    uploadAll(hub, agent.id, DESK_DM, picked)
-      .then((attachments) => {
-        // Still working once the files are up: they wait with the rest.
-        const s = useChat.getState();
-        const q = s.queues[to];
-        const later = { busy: isRunning(s.conversations[to]), waiting: !!q?.items.length && !q.paused };
-        if (waitsInQueue({ ...later, followsUp, command: isCommand(text, hubCommands) })) enqueue(to, text, attachments);
-        else if (!send(to, text, { attachments })) throw new Error(`Couldn’t reach ${agent.name}. Try again in a moment.`);
-        else onSent();
+    // Still working once the files are up: they wait with the rest.
+    sendWithFiles({ hub, agent: agent.id, name: agent.name, to, channel: DESK_DM, text, picked, waits: (now) => waitsInQueue({ ...now, followsUp, command: isCommand(text, hubCommands) }) })
+      .then((sent) => {
+        if (sent) onSent();
         setDraft("");
         files.sent(picked);
       })
@@ -1354,6 +1347,7 @@ const DmComposer = memo(function DmComposer({
           }}
           onSelect={emoji.onSelect}
           onFocus={emoji.onFocus}
+          onPaste={pasteFiles(files.add)}
           onKeyDown={(e) => {
             // Keys that pick or end an IME composition are the input method's.
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;

@@ -2548,8 +2548,11 @@ button.thread-bar:hover {
   flex: 1;
   min-width: 0;
 }
+.thread-composer > .composer-attach {
+  margin: 0 auto 0 0;
+}
 .thread-composer .composer-note,
-.thread-composer > :not(textarea):not(label):not(.btn) {
+.thread-composer > :not(textarea):not(label):not(.btn):not(.composer-attach) {
   flex-basis: 100%;
 }
 .dm-panel {
