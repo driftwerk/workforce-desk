@@ -463,7 +463,7 @@ function ServiceChoice({
       </div>
       {picked.length >= 2 && def && (
         <div className="small muted conn-pick-default">
-          Default when it can’t tell:{" "}
+          When a request doesn’t say which, {agent.name} uses{" "}
           {changing ? (
             <select
               className="ability-select"

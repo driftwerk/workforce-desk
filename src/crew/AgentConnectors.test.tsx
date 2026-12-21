@@ -209,6 +209,7 @@ it("shows several FreeAgent connections by company, with the default to change",
   expect(within(fa).getByText("Acme Ltd")).toBeTruthy();
   expect(within(fa).getByText("Globex Trading")).toBeTruthy();
   expect(within(fa).getByText("Acme", { selector: ".conn-pick-default-name" })).toBeTruthy();
+  expect(within(fa).getByText(/When a request doesn’t say which, Allan uses/)).toBeTruthy();
   fireEvent.click(within(fa).getByRole("button", { name: "change" }));
   await act(async () => {
     fireEvent.change(within(fa).getByLabelText("FreeAgent default"), { target: { value: "all~~globex" } });
