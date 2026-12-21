@@ -16,8 +16,8 @@ const { useDesk } = await import("../hub/store");
 const { useHost } = await import("../shell/host");
 const { alarmsFrom, LATE_MS, MISSED_MS, resetAlarms, useAlarms } = await import("../alarms/store");
 const { notifying } = await import("../alarms/alarm");
-const { raise } = await import("../alarms/store");
-const { answer, closeShown, noticesMoved, resetNotices, useNotices } = await import("./sync");
+const { raise, snooze } = await import("../alarms/store");
+const { answer, noticesMoved, resetNotices, useNotices } = await import("./sync");
 
 const NOW = Date.parse("2026-12-18T14:00:00Z");
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
@@ -138,16 +138,34 @@ describe("a reminder kept in History", () => {
     mark: { delivery: "reminder", alarm: { name, ...(row ? { notice: row } : {}) } },
   });
 
-  it("tells its hub when it is dismissed, and closes when dismissed on the other computer", async () => {
+  it("tells its hub when it is dismissed, and closes when answered on the other computer", async () => {
     hub.notices.push(notice("r1", NOW, { kind: "reminder" }), notice("r2", NOW, { kind: "reminder" }));
     alarmsFrom("dw", "ada", [rang("stretch", "r1"), rang("water", "r2")], NOW);
+    await settled();
     const ringing = useAlarms.getState().ringing;
     expect(ringing.map((r) => r.historyRow?.id).sort()).toEqual(["r1", "r2"]);
     answer(ringing.find((r) => r.historyRow?.id === "r1")!.id, "dismissed");
     await settled();
     expect(hub.notices[0]).toMatchObject({ state: "dismissed", acted_on: "Desk Mac" });
     hub.act("r2", "opened", "Studio Mac");
-    closeShown("dw", "r2");
+    noticesMoved(dw);
+    await settled();
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("closes while snoozed once deleted on the other computer, and never rings here once answered there", async () => {
+    hub.notices.push(notice("r1", NOW, { kind: "reminder" }), notice("r2", NOW, { kind: "reminder" }));
+    alarmsFrom("dw", "ada", [rang("stretch", "r1")], NOW);
+    await settled();
+    snooze(useAlarms.getState().ringing[0]!.id, NOW);
+    expect(useAlarms.getState().snoozed).toHaveLength(1);
+    hub.removed.add("r1");
+    noticesMoved(dw);
+    await settled();
+    expect(useAlarms.getState().snoozed).toEqual([]);
+    hub.act("r2", "dismissed", "Studio Mac");
+    alarmsFrom("dw", "ada", [rang("water", "r2")], NOW);
+    await settled();
     expect(useAlarms.getState().ringing).toEqual([]);
   });
 

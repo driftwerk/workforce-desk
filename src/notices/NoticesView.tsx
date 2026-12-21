@@ -334,7 +334,7 @@ function History({
             Mark all seen
           </button>
           {clearable.length > 0 && (
-            <button type="button" className="link small" onClick={() => setClearing(true)} disabled={!rows.length}>
+            <button type="button" className="link small" onClick={() => setClearing(true)} disabled={show === "all" && !rows.length}>
               Clear all
             </button>
           )}

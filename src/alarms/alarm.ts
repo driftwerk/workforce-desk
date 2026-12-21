@@ -179,6 +179,10 @@ export interface Ringing extends Shown {
   trial?: boolean;
 }
 
+/** The row of your History pop-up `r` is: a notification's, or a
+ *  reminder's its hub kept; never a trial's. */
+export const rowOf = (r: Ringing): HistoryRow | undefined => (r.trial ? undefined : (r.notice ?? r.historyRow));
+
 const oneOf = <T extends string>(all: readonly T[], v: unknown): T | undefined => all.find((x) => x === v);
 
 const toneOf = (v: unknown): AlarmTone | undefined => oneOf(TONES, v) ?? (typeof v === "string" ? TONE_WAS[v] : undefined);

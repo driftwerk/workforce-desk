@@ -7,7 +7,7 @@ import { historyOf } from "../notices/api";
 import { useDesk } from "../hub/store";
 import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
-import { keptRinging, notifying, ringing, snoozeMs, snoozesLeft, type Ringing } from "./alarm";
+import { keptRinging, notifying, ringing, rowOf, snoozeMs, snoozesLeft, type Ringing } from "./alarm";
 
 // What rings on Desk, newest first, and what is snoozed, kept on this
 // computer so both outlast Desk quitting. Only the main window rings.
@@ -63,6 +63,12 @@ const rung = new Map<string, number>();
 const store = (key: string, list: readonly unknown[]) => (list.length ? deskState.set(key, list) : deskState.remove(key));
 /** Keeps what is snoozed on this computer: a trial never outlasts Desk. */
 const keep = (snoozed: readonly Snoozed[]) => store(SNOOZED_KEY, snoozed.filter((s) => !s.alarm.trial));
+
+/** What rings here, and what waits out its snooze. */
+export const pending = (): Ringing[] => {
+  const { ringing: all, snoozed } = useAlarms.getState();
+  return [...all, ...snoozed.map((s) => s.alarm)];
+};
 
 /** Rings `r`, unless it already is. */
 export function raise(r: Ringing): void {
@@ -180,7 +186,8 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
     } else {
       const historyRow = alarm?.notice ? { hubId, id: alarm.notice } : undefined;
       const r = alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, hub, agentKey: key, text: textOf(m), alarm, historyRow }, now);
-      if (r) raise(r);
+      if (r?.historyRow) heard.push(r);
+      else if (r) raise(r);
     }
   }
   if (away.length) markAway(away, now);
@@ -195,14 +202,14 @@ const markAway = (away: readonly Away[], now: number): void =>
     return fresh.length ? { away: [...s.away, ...fresh].filter((a) => now - a.sentAt <= KEPT_MS) } : s;
   });
 
-/** Asks hub `hubId` how its notifications stand, those just `heard` and
- *  those popped up already: rings each heard one nobody has answered or
- *  seen yet, and closes each shown one answered here or elsewhere since.
- *  Every heard one rings when it can't say, so none is lost to a hub that
- *  didn't answer. */
+/** Asks hub `hubId` how the rows of your History it pops up stand, those
+ *  just `heard` and those ringing or snoozed already: rings each heard one
+ *  nobody has answered or seen yet, and closes each shown one answered,
+ *  seen or deleted here or elsewhere since. Every heard one rings when it
+ *  can't say, so none is lost to a hub that didn't answer. */
 export async function settleNotices(hubId: string, heard: readonly Ringing[] = []): Promise<void> {
-  const shown = useAlarms.getState().ringing.filter((r) => r.notice?.hubId === hubId && !r.trial);
-  const ids = [...heard, ...shown].flatMap((r) => r.notice?.id ?? []);
+  const shown = pending().filter((r) => rowOf(r)?.hubId === hubId);
+  const ids = [...heard, ...shown].flatMap((r) => rowOf(r)?.id ?? []);
   if (!ids.length) return;
   const hub = useChat.getState().hubs.find((h) => h.id === hubId);
   const stands = hub
@@ -213,7 +220,7 @@ export async function settleNotices(hubId: string, heard: readonly Ringing[] = [
           (e: unknown) => (console.warn(`couldn’t read how your notifications on ${hub.label} stand:`, e), null),
         )
     : null;
-  const unanswered = (r: Ringing) => !stands || stands.get(r.notice?.id ?? "") === "unseen";
+  const unanswered = (r: Ringing) => !stands || stands.get(rowOf(r)?.id ?? "") === "unseen";
   shown.filter((r) => !unanswered(r)).forEach((r) => dismiss(r.id));
   heard.filter(unanswered).forEach(raise);
 }
