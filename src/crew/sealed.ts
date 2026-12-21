@@ -1,12 +1,6 @@
 import { hubCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 
-// What an agent keeps sealed to you on its hub (DW-965): things from your
-// bank, and what you asked be kept between you or it judged sensitive.
-// Sealed, it comes back only in your own conversation with that agent; here
-// you see all of it, yours alone, and forget what you choose. A hub that
-// keeps it says `desk.sealed` on its link.
-
 /** What a hub that keeps sealed memory says on its link. */
 export const SEALED_FEATURE = "desk.sealed";
 
@@ -19,29 +13,29 @@ export interface SealedItem {
   kept_at: string;
 }
 
+/** What an agent keeps sealed to you, newest first, and whether it keeps
+ *  as much as it may. */
+export interface SealedList {
+  items: SealedItem[];
+  full: boolean;
+}
+
 const SCOPE_NAMES: Record<string, string> = {
   bank: "Bank",
   private: "Private",
 };
 
 /** A scope in words. */
-export const scopeName = (scope: string): string =>
-  SCOPE_NAMES[scope] ?? scope.charAt(0).toUpperCase() + scope.slice(1);
+export const scopeName = (scope: string): string => SCOPE_NAMES[scope] ?? scope.charAt(0).toUpperCase() + scope.slice(1);
 
-const path = (agent: string): string =>
-  `/api/desk/agents/${encodeURIComponent(agent)}/sealed`;
+const path = (agent: string): string => `/api/desk/agents/${encodeURIComponent(agent)}/sealed`;
 
 /** What `agent` keeps sealed to you on `hub`. */
 export const sealedOf = (hub: HubRef, agent: string) => ({
-  /** Everything, newest first. */
-  list: async (): Promise<SealedItem[]> =>
-    (await hubCall<{ items: SealedItem[] }>(hub, "GET", path(agent))).items,
-  /** Forgets one. */
+  list: (): Promise<SealedList> => hubCall<SealedList>(hub, "GET", path(agent)),
   forget: async (id: string): Promise<void> => {
     await hubCall(hub, "DELETE", `${path(agent)}/${encodeURIComponent(id)}`);
   },
   /** Forgets all of it: how many went. */
-  forgetAll: async (): Promise<number> =>
-    (await hubCall<{ forgotten: number }>(hub, "DELETE", path(agent)))
-      .forgotten,
+  forgetAll: async (): Promise<number> => (await hubCall<{ forgotten: number }>(hub, "DELETE", path(agent))).forgotten,
 });

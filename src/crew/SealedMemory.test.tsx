@@ -14,14 +14,19 @@ const hub = vi.hoisted(() => ({
   items: [] as SealedItem[],
   calls: [] as { method: string; path: string }[],
   refuse: false,
+  missing: false,
+  full: false,
 }));
-vi.mock("../hub/client", async (original) => ({
-  ...(await original<typeof import("../hub/client")>()),
+vi.mock("../hub/client", async (original) => {
+  const actual = await original<typeof import("../hub/client")>();
+  return {
+  ...actual,
   hubCall: vi.fn(async (_hub: unknown, method: string, path: string) => {
     hub.calls.push({ method, path });
+    if (hub.missing) throw new actual.HubError(404, "Not Found");
     if (hub.refuse) throw new Error("The hub couldn’t read that.");
     const id = path.split("/sealed/")[1];
-    if (method === "GET") return { items: hub.items };
+    if (method === "GET") return { items: hub.items, full: hub.full };
     if (id) {
       hub.items = hub.items.filter((i) => i.id !== decodeURIComponent(id));
       return { forgotten: 1 };
@@ -30,7 +35,8 @@ vi.mock("../hub/client", async (original) => ({
     hub.items = [];
     return { forgotten };
   }),
-}));
+  };
+});
 
 const { useChat } = await import("../chat/store");
 const { SealedMemory } = await import("./SealedMemory");
@@ -63,6 +69,8 @@ beforeEach(() => {
     ],
     calls: [],
     refuse: false,
+    missing: false,
+    full: false,
   });
   useChat.setState({ hubFeatures: { dw: new Set(["desk.sealed"]) } });
 });
@@ -76,8 +84,8 @@ describe("SealedMemory", () => {
     expect(
       within(list).getByText("Rent leaves NatWest on the 3rd"),
     ).toBeTruthy();
-    expect(within(list).getByText("Bank")).toBeTruthy();
-    expect(within(list).getByText("Private")).toBeTruthy();
+    expect(within(list).getByText(/^Bank · /)).toBeTruthy();
+    expect(within(list).getByText(/^Private · /)).toBeTruthy();
     expect(hub.calls).toEqual([
       { method: "GET", path: "/api/desk/agents/kat/sealed" },
     ]);
@@ -116,10 +124,37 @@ describe("SealedMemory", () => {
     expect(screen.queryByRole("button", { name: "Forget all" })).toBeNull();
   });
 
-  it("says why when the hub can't be read", async () => {
+  it("says why when the hub can't be read, and reads again when asked", async () => {
     hub.refuse = true;
     await shown();
     expect(screen.getByRole("alert").textContent).toContain("couldn’t read");
+    hub.refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await settled();
+    expect(screen.getByText("Rent leaves NatWest on the 3rd")).toBeTruthy();
+  });
+
+  it("says when the hub doesn't keep sealed memory yet", async () => {
+    hub.missing = true;
+    await shown();
+    expect(screen.getByRole("status").textContent).toContain("doesn’t keep sealed memory yet");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("tells you when the agent keeps as much sealed as it may", async () => {
+    hub.full = true;
+    await shown();
+    expect(screen.getByText(/keeps as much sealed with you as they may/)).toBeTruthy();
+  });
+
+  it("forgets an item once however often it is pressed", async () => {
+    await shown();
+    const button = screen.getByRole("button", { name: "Forget: Rent leaves NatWest on the 3rd" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await settled();
+    expect(hub.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("isn't shown for a hub that keeps nothing sealed", async () => {
