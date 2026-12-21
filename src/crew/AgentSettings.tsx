@@ -32,6 +32,8 @@ import { OverseesTheCrew } from "./OverseesTheCrew";
 import { MailSorting, useMailSorting } from "./MailSorting";
 import { reachesEmail } from "./sortRules";
 import { WhatTheySee } from "./WhatTheySee";
+import { SealedMemory } from "./SealedMemory";
+import { SEALED_FEATURE } from "./sealed";
 import { ActsOnItsOwn } from "./ActsOnItsOwn";
 import { VoiceCard, VoiceDialog } from "./VoiceDialog";
 import { VoiceSpeed } from "./VoiceSpeed";
@@ -68,6 +70,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const detached = useDesk((s) => s.detached);
   const inSight = !useOutOfSight();
   const speaks = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
+  const seals = useChat((s) => s.hubFeatures[agent.hubId]?.has(SEALED_FEATURE) ?? false);
   const notifies = useChat((s) => s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE) ?? false);
   // A boss that runs as one conversation, here or on a hub you're paired
   // with, has its updates where its hub answers for them.
@@ -76,7 +79,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   return (
     <div className="agent-page">
       <div className="agent-settings">
-        {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} notices={!detached && notifies} />}
+        {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} notices={!detached && notifies} sealed={seals} />}
         {local && <ChangedElsewhere agent={agent} />}
         <About key={agentKey(agent)} agent={agent} hub={hub} local={local} />
         {hub && !hub.machine && <ActsOnItsOwn agent={agent} hub={hub} />}
@@ -89,6 +92,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         {local && <HowTheyRemember agent={agent} ago={ago} />}
         {local && <HowTheyWork agent={agent} />}
         <WhatTheySee agent={agent} hub={hub} />
+        <SealedMemory agent={agent} hub={hub} />
         <MailSorting agent={agent} mail={mail} />
         {local && (
           <CheckingIn
@@ -124,16 +128,17 @@ const SECTIONS: { id: string; name: string }[] = [
   { id: "remember", name: "How they remember" },
   { id: "work", name: "How they work" },
   { id: "sees", name: "What they see" },
+  { id: "sealed", name: "Sealed memory" },
   { id: "mail", name: "Mail sorting" },
   { id: "checkin", name: "Checking in" },
   { id: "tune", name: "Fine-tuning" },
 ];
 
 /** Links to each section of a long Settings tab. */
-function SectionLinks({ mail, spoken, alarms, notices }: { mail: boolean; spoken: boolean; alarms: boolean; notices: boolean }) {
+function SectionLinks({ mail, spoken, alarms, notices, sealed }: { mail: boolean; spoken: boolean; alarms: boolean; notices: boolean; sealed: boolean }) {
   return (
     <nav className="section-links" aria-label="Sections">
-      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (spoken || s.id !== "spoken") && (alarms || s.id !== "alarms") && (notices || s.id !== "notices")).map((s) => (
+      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (spoken || s.id !== "spoken") && (alarms || s.id !== "alarms") && (notices || s.id !== "notices") && (sealed || s.id !== "sealed")).map((s) => (
         <a
           key={s.id}
           href={`#${s.id}`}
