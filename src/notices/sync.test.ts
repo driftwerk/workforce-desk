@@ -83,6 +83,17 @@ describe("two computers", () => {
     expect(shown()).toEqual([]);
   });
 
+  it("closes here what was deleted from History on the other, and never pops up what was deleted before it was drained", async () => {
+    await drained("n1", NOW - 60_000);
+    hub.removed.add("n1");
+    noticesMoved(dw);
+    await settled();
+    expect(shown()).toEqual([]);
+    resetAlarms();
+    await drained("n1", NOW - 60_000);
+    expect(shown()).toEqual([]);
+  });
+
   it("leaves what is unanswered showing on both", async () => {
     await drained("n1", NOW - 60_000);
     noticesMoved(dw);

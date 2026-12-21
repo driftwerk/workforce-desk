@@ -125,10 +125,10 @@ export const describeAgent = (a: Agent, hubLabel: string): string => {
 export const agentKey = (a: Pick<Agent, "hubId" | "id">): string => `${a.hubId}/${a.id}`;
 
 /** The hub an agent on `hubId` is on, by name, where it isn't plain which:
- *  a hub elsewhere, while you have more than one. */
+ *  a workspace elsewhere, while you have more than one. */
 export const hubShown = (hubs: readonly HubAccount[], hubId: string): string | undefined => {
   const hub = hubs.find((h) => h.id === hubId);
-  return hub && !hub.local && hubs.length > 1 ? hub.label : undefined;
+  return hub && !hub.local && !hub.machine && workspaces(hubs).length > 1 ? hub.label : undefined;
 };
 
 /** Who sent something, as a pop-up or system notification names them: the
