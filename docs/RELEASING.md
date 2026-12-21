@@ -226,15 +226,15 @@ tested by `test_nightly.py`):
    going.
 2. Reads the last nightly's feed: its version and the Desk commit and hub
    ref it was built from (`desk_commit`, `hub_ref` in the feed).
-3. On a scheduled run only (or a manual one with **bump_hub**): finds the
-   newest commit on the hub's main whose **PR Check** passed. (Otherwise the
-   hub comes in through `hub.ref` pull requests, whose CI passed.) If
+3. On a manual run with **bump_hub** only: finds the newest commit on the
+   hub's main whose **PR Check** passed. (Otherwise the hub comes in through
+   [Hub follow](#hub-follow)'s pull requests, whose merge starts a nightly.) If
    it is ahead of `hub.ref`, it commits the bump (`Desk ships hub <sha>:
    …`, the hub commits listed) on a branch `nightly/hub-…`, runs Desk's CI
    there, and the Linux backend's smoke test (`backend.yml`), as a person's
    `hub.ref` pull request would (`workflow_dispatch`: a push with the job's
    token starts none), and fast-forwards `main` to it once both pass. If `main`
-   moved meanwhile (it does, most days) the bump is made again on the new
+   moved meanwhile the bump is made again on the new
    `main`, twice at most; after that it is left for the next night, never the
    night itself. `main`'s ruleset only forbids
    force-pushes and deletion, so the bot can push; if it ever requires pull
@@ -346,6 +346,44 @@ branch, and publishes nothing. What it would have published, `latest.json`
 and the notes, is the run's `stable-dry-run` artifact. A run that isn't on
 `main` must be a dry run.
 
+## Hub follow
+
+`hub.ref` follows the hub that Driftwerk runs, so each nightly carries the
+newest hub that passed the hub's CI and is live. `.github/workflows/hub-follow.yml`
+runs hourly (and from the Actions tab, with **dry_run** to only say what it
+would do); its logic is `.github/scripts/hub_follow.py`, tested by
+`test_hub_follow.py`, which a pull request changing either runs. Each pass:
+
+1. Reads `driftwerk/infra`'s `workforce/hub.image`
+   (`<image>:sha-<hub commit>`), which infra moves only to green, published
+   hub merges and Driftwerk deploys.
+2. With no pull request open on the `hub-follow` branch, opens one moving
+   `hub.ref` to that commit when it is strictly ahead of `hub.ref` on the hub
+   (never behind or beside it). Its commit changes `hub.ref` alone (`Desk
+   ships hub <sha>: the hub Driftwerk runs`), and its description lists the
+   hub pull requests merged in between (the hub's first-parent line).
+3. Squash-merges an open one once every Desk check passed at its exact head
+   (each workflow's newest run there, `ci.yml` and `backend.yml` among them),
+   pinned to that head (`--match-head-commit`), and deletes the branch. The
+   merge's push to `main` starts Desk's CI there and a nightly.
+4. Leaves one whose checks are running. One whose checks failed takes a newer
+   pin when there is one (a new commit on the branch: never a force-push);
+   otherwise it stays open and is reported once per head, on the pull request
+   and in an issue labelled `hub-follow`, which closes once `hub.ref` has
+   caught up or a bump merged. A required check that hasn't started an hour
+   after the commit counts as failed, and so does a pull request someone
+   pushed more than `hub.ref` to.
+5. Closes one cut from a `main` whose `hub.ref` has moved since (a person's
+   bump), or whose hub the pin no longer leads on from (Driftwerk went back),
+   and decides afresh.
+
+It needs `HUB_FOLLOW_TOKEN` (below): `driftwerk/infra` is private, and a pull
+request opened or merged with the job's own token starts no workflow, so
+Desk's CI would never run on it nor the nightly after it. Until the secret is
+set, each run skips with a notice. A person can still bump `hub.ref` by hand
+([Bumping the hub](#bumping-the-hub)); the follower closes its own pull
+request once `main` has moved past it.
+
 ## Secrets and variables
 
 The Apple secret names are the same ones the Unison editor's release uses, so
@@ -360,6 +398,7 @@ you can add the same values here.
 | `APPLE_TEAM_ID` | your Apple Developer Team ID |
 | `TAURI_SIGNING_PRIVATE_KEY` | the contents of `~/.tauri/desk-updater.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the contents of `~/.tauri/desk-updater.key.password` |
+| `HUB_FOLLOW_TOKEN` | [Hub follow](#hub-follow)'s token: fine-grained, for `driftwerk/infra` (Contents: read) and this repo (Contents and Pull requests: read and write) |
 | `HUB_REPO_TOKEN` | optional: only if `driftwerk/workforce` is ever private — a token that can read it (fine-grained, Contents: read) |
 | `RELEASES_TOKEN` | *(optional)* a token that can write releases to `RELEASES_REPO` when it isn't this repo |
 | `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID` | *(only with `WINDOWS_SIGNING`)* the Azure app that may sign with Trusted Signing |
@@ -384,8 +423,9 @@ the next version by hand.
 
 ## Bumping the hub
 
-`hub.ref` holds one full commit SHA of `driftwerk/workforce`. To ship a newer
-hub:
+`hub.ref` holds one full commit SHA of `driftwerk/workforce`, which
+[Hub follow](#hub-follow) keeps on the hub Driftwerk runs. To ship another
+hub sooner:
 
 ```sh
 git -C ../workforce-public-desk log -1 --format=%H   # the commit you want; push it first

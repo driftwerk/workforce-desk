@@ -67,6 +67,11 @@ class Report(unittest.TestCase):
         _, body = self.report(PLAN="failure", BUILD="skipped", VERSION="")
         self.assertIn("Stable planning didn't finish (planning failure, build skipped)", body)
 
+    def test_a_failed_run_with_no_feed_says_it_failed(self):
+        calls, body = self.report(PLAN="failure", BUILD="", VERSION="", FEED="", NAME="Hub follow", ATTENTION="Look.")
+        self.assertTrue(calls[-1].startswith("issue create"))
+        self.assertTrue(body.startswith("Hub follow failed: see the run. Look."))
+
     def test_attention_opens_one_with_what_to_look_at(self):
         _, body = self.report(BUILD="skipped", VERSION="", ATTENTION="No stable release this week: CI red.")
         self.assertTrue(body.startswith("No stable release this week: CI red."))

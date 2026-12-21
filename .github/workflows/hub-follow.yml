@@ -1,0 +1,110 @@
+name: Hub follow
+run-name: Hub follow${{ inputs.dry_run && ' (dry run)' || '' }}
+
+# Keeps hub.ref on the hub Driftwerk runs: driftwerk/infra's
+# workforce/hub.image, which moves only to green, published hub merges.
+# Hourly, when that hub is strictly ahead of hub.ref, it opens one pull
+# request (branch hub-follow) moving hub.ref to it, and merges it once every
+# Desk check passed on its exact head; the merge's push starts the nightly. A
+# red one stays open and is reported (issue labelled hub-follow), and takes a
+# newer hub when there is one. The pull request is opened, pushed to and
+# merged with HUB_FOLLOW_TOKEN, so Desk's CI runs on it; without that secret
+# the run skips with a notice. Its logic is .github/scripts/hub_follow.py.
+# See docs/RELEASING.md, "Hub follow".
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Decide and say what it would do, changing nothing"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/scripts/hub_follow.py
+      - .github/scripts/test_hub_follow.py
+      - .github/scripts/nightly.py
+      - .github/scripts/report-issue.sh
+      - .github/scripts/test_report_issue.py
+      - .github/workflows/hub-follow.yml
+
+permissions: {}
+
+concurrency:
+  group: hub-follow-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check the follower
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: |
+          python3 .github/scripts/test_hub_follow.py
+          python3 .github/scripts/test_report_issue.py
+
+  follow:
+    name: Follow the hub Driftwerk runs
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      attention: ${{ steps.follow.outputs.attention }}
+      again: ${{ steps.follow.outputs.again }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.HUB_FOLLOW_TOKEN || github.token }}
+
+      - name: Check the follower
+        run: |
+          python3 .github/scripts/test_hub_follow.py
+          python3 .github/scripts/test_report_issue.py
+
+      - name: Follow
+        id: follow
+        env:
+          GH_TOKEN: ${{ secrets.HUB_FOLLOW_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: python3 .github/scripts/hub_follow.py
+
+  # One issue while a hub.ref bump is red or the follower fails; closed once
+  # hub.ref has caught up or a bump merged. A dry run only says what it would do.
+  report:
+    name: Report
+    needs: follow
+    if: always() && needs.follow.result != 'skipped' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Open, comment on or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: hub-follow
+          TITLE: Hub follow needs attention
+          ABOUT: Moving hub.ref to the hub Driftwerk runs (hub-follow.yml)
+          NAME: Hub follow
+          PLAN: ${{ needs.follow.result }}
+          ATTENTION: ${{ needs.follow.outputs.attention }}
+          AGAIN: ${{ needs.follow.outputs.again }}
+        run: .github/scripts/report-issue.sh

@@ -6,7 +6,7 @@ In order:
   2. Reads the last nightly from the nightly feed (latest-nightly.json on the
      `nightly` release): its version, and the Desk commit and hub ref it was built from.
      A scheduled try after tonight's nightly is out skips.
-  3. On a scheduled night (BUMP_HUB, nightly.yml), finds the newest hub commit
+  3. With BUMP_HUB (a manual run's bump_hub, nightly.yml), finds the newest hub commit
      (driftwerk/workforce main) whose checks (pr-check.yml) passed. When it is ahead of
      hub.ref, the bump is committed on a branch, Desk's CI is
      run on it (workflow_dispatch: pushes made with the job's token start no workflow),
@@ -461,9 +461,9 @@ def plan():
     hub_now = open("hub.ref").read().strip()
     if not SHA.match(hub_now):
         raise RuntimeError(f"hub.ref isn't a commit: {hub_now!r}")
-    # The hub comes into hub.ref through pull requests whose CI passed; the night's own
-    # bump, which waits for Desk's CI on it, is the scheduled fallback's only (BUMP_HUB).
-    candidate = hub_green() if os.environ.get("BUMP_HUB", "true") == "true" else None
+    # The hub comes into hub.ref through Hub follow's pull requests (hub_follow.py); the
+    # night's own bump, which waits for Desk's CI on it, is a manual run's only (BUMP_HUB).
+    candidate = hub_green() if os.environ.get("BUMP_HUB") == "true" else None
     ahead, hub_commits = False, []
     if candidate and candidate != hub_now:
         status, hub_commits = hub_compare(hub_now, candidate)
