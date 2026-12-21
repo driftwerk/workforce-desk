@@ -333,7 +333,7 @@ function History({
           <button type="button" className="link small" onClick={markAllSeen} disabled={!waiting}>
             Mark all seen
           </button>
-          {clearable.length > 0 && (
+          {from && clearable.length > 0 && (
             <button type="button" className="link small" onClick={() => setClearing(true)} disabled={show === "all" && !rows.length}>
               Clear all
             </button>
@@ -417,10 +417,10 @@ function History({
       <p className="small faint">
         Kept for 30 days. One sent while Desk was closed for more than a day shows here as missed, and doesn’t pop up when you come back. Deleting one takes it out of your History only: the agent still knows what it sent.
       </p>
-      {clearing && (
+      {clearing && from && (
         <Confirm title="Clear your History?" action="Clear all" onConfirm={clearAll} onClose={() => setClearing(false)}>
           <p>
-            {from ? `Every notification and reminder from ${from}` : "Every notification and reminder, from every agent,"} is deleted from your History. The agents still know what they sent, and nothing else changes.
+            Every notification and reminder from {from} is deleted from your History. {from} still knows what it sent, and nothing else changes.
           </p>
         </Confirm>
       )}

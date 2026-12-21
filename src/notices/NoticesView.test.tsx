@@ -137,19 +137,22 @@ describe("Notifications history", () => {
     expect(titles()).toEqual(["Built"]);
   });
 
-  it("clears every one on the hubs that let you, once you say so", async () => {
-    here.notices.push(notice("a", NOW - HOUR, { title: "Merged" }));
+  it("clears only the agent you choose, once you say so, and never every agent at once", async () => {
+    here.notices.push(notice("a", NOW - HOUR, { title: "Merged" }), notice("b", NOW - 2 * HOUR, { agent_id: "bob", title: "Bob's" }));
     there.notices.push(notice("c", NOW - HOUR, { agent_id: "scout", title: "Rolled back" }));
     await shown();
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Whose" }), { target: { value: "dw/ada" } });
+    await settled();
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     const ask = screen.getByRole("dialog", { name: "Clear your History?" });
-    expect(ask.textContent).toContain("from every agent");
+    expect(ask.textContent).toContain("Every notification and reminder from Ada");
     expect(here.removed.size).toBe(0);
     await act(async () => fireEvent.click(within(ask).getByRole("button", { name: "Clear all" })));
     await settled();
-    expect(here.calls.find((c) => c.path === "/api/desk/notices/clear")!.body).toEqual({});
+    expect(here.calls.find((c) => c.path === "/api/desk/notices/clear")!.body).toEqual({ agent: "ada" });
     expect(there.calls.some((c) => c.path === "/api/desk/notices/clear")).toBe(false);
-    expect(titles()).toEqual(["Rolled back"]);
+    expect(here.listed.map((n) => n.id)).toEqual(["b"]);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

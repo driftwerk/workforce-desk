@@ -186,8 +186,7 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
     } else {
       const historyRow = alarm?.notice ? { hubId, id: alarm.notice } : undefined;
       const r = alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, hub, agentKey: key, text: textOf(m), alarm, historyRow }, now);
-      if (r?.historyRow) heard.push(r);
-      else if (r) raise(r);
+      if (r) raise(r);
     }
   }
   if (away.length) markAway(away, now);
