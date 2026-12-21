@@ -124,6 +124,15 @@ export interface DeskAlarm {
   repeat_minutes?: number;
   snooze_minutes?: number;
   snoozes?: number;
+  /** A reminder's row in its person's History on the hub that fired it. */
+  notice?: string;
+}
+
+/** A row of your History on a hub: what you do with what it pops up is
+ *  told there. */
+export interface HistoryRow {
+  hubId: string;
+  id: string;
 }
 
 /** How a ringing alarm shows and sounds. */
@@ -153,6 +162,10 @@ export interface Ringing extends Shown {
   notice?: RingingNotice;
   /** Who it's from, by name. */
   agent: string;
+  /** Their hub, by name, where it isn't plain which (`hubShown`). */
+  hub?: string;
+  /** A reminder's row in your History, told what you do with it. */
+  historyRow?: HistoryRow;
   /** The agent's key, whose voice says it. */
   agentKey: string;
   name: string;
@@ -165,6 +178,10 @@ export interface Ringing extends Shown {
   /** One rung to try the agent's settings: its snooze lasts seconds. */
   trial?: boolean;
 }
+
+/** The row of your History pop-up `r` is: a notification's, or a
+ *  reminder's its hub kept; never a trial's. */
+export const rowOf = (r: Ringing): HistoryRow | undefined => (r.trial ? undefined : (r.notice ?? r.historyRow));
 
 const oneOf = <T extends string>(all: readonly T[], v: unknown): T | undefined => all.find((x) => x === v);
 
@@ -265,12 +282,13 @@ export const spoken = (says: AlarmSays, title: string, note: string, words?: str
 };
 
 /** A firing of `kind` that the hub marked `alarm`, delivered by the agent
- *  `agentKey` (called `agent`) saying `text`: ringing as the agent's own
- *  way (`agentAlarms`) and the job's set, from `now`. Null when it
+ *  `agentKey` (called `agent`, on `hub`) saying `text`, kept in your
+ *  History as `historyRow` when it is a reminder: ringing as the agent's
+ *  own way (`agentAlarms`) and the job's set, from `now`. Null when it
  *  doesn't ring. */
 export const ringing = (
   agentAlarms: Readonly<Record<string, AgentAlarm>>,
-  firing: { id: string; kind: DeliveryKind | undefined; agent: string; agentKey: string; text: string; alarm: DeskAlarm },
+  firing: { id: string; kind: DeliveryKind | undefined; agent: string; hub?: string; agentKey: string; text: string; alarm: DeskAlarm; historyRow?: HistoryRow },
   now: number,
 ): Ringing | null => {
   const { kind, alarm } = firing;
@@ -283,6 +301,8 @@ export const ringing = (
     id: firing.id,
     kind,
     agent: firing.agent,
+    ...(firing.hub ? { hub: firing.hub } : {}),
+    ...(firing.historyRow ? { historyRow: firing.historyRow } : {}),
     agentKey: firing.agentKey,
     name: alarm.name,
     text: firing.text,
@@ -326,7 +346,7 @@ export const openOf = (v: unknown): NoticeOpen | undefined => {
  *  when it doesn't pop up. */
 export const notifying = (
   { system: _system, ...way }: AgentNotice,
-  firing: { id: string; hubId: string; agentId: string; agent: string; agentKey: string; messageId: string; notification: DeskNotification; sentAt: number },
+  firing: { id: string; hubId: string; agentId: string; agent: string; hub?: string; agentKey: string; messageId: string; notification: DeskNotification; sentAt: number },
   now: number,
   late = false,
 ): Ringing | null => {
@@ -341,6 +361,7 @@ export const notifying = (
     id: firing.id,
     kind: "notification",
     agent: firing.agent,
+    ...(firing.hub ? { hub: firing.hub } : {}),
     agentKey: firing.agentKey,
     name: n.title,
     text: body,
@@ -379,6 +400,12 @@ const keptNotice = (v: unknown): RingingNotice | null => {
   };
 };
 
+/** A row of History, as Desk kept it; null when it is none. */
+const keptRow = (v: unknown): HistoryRow | null => {
+  const r = v as Partial<HistoryRow> | null;
+  return typeof r === "object" && r !== null && typeof r.hubId === "string" && typeof r.id === "string" ? { hubId: r.hubId, id: r.id } : null;
+};
+
 /** A length of minutes, as a button says it. */
 export const minutesLabel = (minutes: number): string =>
   minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;
@@ -409,8 +436,10 @@ export const keptRinging = (v: unknown): Ringing | null => {
   const sounded = oneOf(POSITIONS, kept.position) && oneOf(SOUNDS, kept.sound) && toneOf(kept.tone);
   if (!named || !counted || !sounded) return null;
   const { ring: _ring, says: _says, ...shown } = settle(knownAlarm(kept));
-  const { notice: _notice, ...rest } = kept as unknown as Ringing;
-  if (kept.kind === "reminder" || kept.kind === "job") return { ...rest, ...shown };
+  const { notice: _notice, hub: _hub, historyRow: _row, ...unchecked } = kept as unknown as Ringing;
+  const row = keptRow(kept.historyRow);
+  const rest = { ...unchecked, ...(typeof kept.hub === "string" ? { hub: kept.hub } : {}) };
+  if (kept.kind === "reminder" || kept.kind === "job") return { ...rest, ...shown, ...(row ? { historyRow: row } : {}) };
   const notice = kept.kind === "notification" ? keptNotice(kept.notice) : null;
   return notice && { ...rest, ...shown, notice };
 };

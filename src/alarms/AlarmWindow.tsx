@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { sender } from "../chat/types";
 import { clock } from "../floor/time";
 import { thisWindow } from "../grids/windows";
 import { subscribe } from "../platform";
@@ -49,7 +50,8 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
   const note = noteOf(r);
   const sounding = !notice.late && now < soundsUntil(r) + MISSED_AFTER_MS;
   const url = notice.open && "url" in notice.open ? notice.open.url : null;
-  const said = `${r.agent} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : "notification"}`;
+  const from = sender(r.agent, r.hub);
+  const said = `${from} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : "notification"}`;
   const look = `pop ${r.size}${notice.late ? " missed" : ""}${notice.important ? " important" : ""}`;
   const important = notice.important && <span className="chip warn">Important</span>;
   const compact = r.size === "compact";
@@ -65,7 +67,7 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
   );
   if (compact)
     return (
-      <article className={look} aria-label={`${r.agent}: ${title}`}>
+      <article className={look} aria-label={`${from}: ${title}`}>
         <span className={sounding ? "ringing" : ""}>
           <Mark name={r.agent} size="sm" />
         </span>
@@ -80,7 +82,7 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
       </article>
     );
   return (
-    <article className={look} aria-label={`${r.agent}: ${title}`}>
+    <article className={look} aria-label={`${from}: ${title}`}>
       <div className="pop-head">
         <span className={`pop-icon${sounding ? " ringing" : ""}`} aria-hidden>
           {notice.late ? "🔕︎" : "🔔︎"}
@@ -117,7 +119,8 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
   const title = titleOf(r);
   const note = noteOf(r);
   const snoozes = snoozesLeft(r);
-  const label = `${r.agent}: ${title}`;
+  const from = sender(r.agent, r.hub);
+  const label = `${from}: ${title}`;
   const dismiss = (
     <button type="button" className="btn btn-signal" onClick={act(r.id, "dismiss")} aria-label={r.size === "compact" ? "Dismiss" : undefined}>
       {r.size === "compact" ? "✕" : "Dismiss"}
@@ -143,7 +146,7 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
         <div className="pop-body">
           <b className="pop-line">{title}</b>
           <span className="tiny faint">
-            {r.agent} · {state === "missed" ? `missed · ${clock(r.at)}` : r.snoozes === 0 ? kind : snoozes ? `${snoozes} snooze${snoozes === 1 ? "" : "s"} left` : "no snoozes left"}
+            {from} · {state === "missed" ? `missed · ${clock(r.at)}` : r.snoozes === 0 ? kind : snoozes ? `${snoozes} snooze${snoozes === 1 ? "" : "s"} left` : "no snoozes left"}
           </span>
         </div>
         {snooze}
@@ -164,7 +167,7 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
         <div className="pop-body">
           <span className="pop-who">
             <Mark name={r.agent} size="xs" />
-            {r.agent} · {state === "missed" ? `missed · ${clock(r.at)}` : kind}
+            {from} · {state === "missed" ? `missed · ${clock(r.at)}` : kind}
             {state !== "missed" && r.snoozed > 0 && ` · snoozed ${times(r.snoozed)}`}
           </span>
           <div className="pop-title">{title}</div>

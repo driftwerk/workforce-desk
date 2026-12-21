@@ -25,6 +25,8 @@ import { useAgentBrain } from "../crew/agentBrain";
 import { AgentConnectors } from "../crew/AgentConnectors";
 import { AgentFiles, discardDrafts, saveDraft } from "../crew/AgentFiles";
 import { AgentSettings } from "../crew/AgentSettings";
+import { NOTICES_FEATURE } from "../notices/api";
+import { AgentHistory } from "../notices/NoticesView";
 import { brainLine } from "../crew/brain";
 import { dirtyFiles, useDrafts } from "../crew/files";
 import { useProviders } from "../providers/store";
@@ -164,6 +166,7 @@ type Tab = AgentTab;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "chat", label: "Chat" },
+  { id: "notices", label: "Notifications" },
   { id: "settings", label: "Settings" },
   { id: "access", label: "This computer" },
   { id: "connectors", label: "Connectors" },
@@ -198,6 +201,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   );
   const hub = hubs.find((h) => h.id === agent?.hubId);
   const local = hub?.local ?? false;
+  // Its notifications and reminders have a tab where its hub keeps them.
+  const notifies = useChat((s) => !!agent && !!s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE));
   const desk = useDesk((s) => s.hub);
   const drafts = useDrafts((s) => s.drafts);
   const { brain, provider } = useAgentBrain(agent, local);
@@ -295,7 +300,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     if (activeAgent) leaveAround(activeAgent);
     stay.toLatest();
   }, [activeAgent, leaveAround, stay.toLatest]);
-  const tab: Tab = inPane || overGroup ? "chat" : (activeAgent && tabs[activeAgent]) || "chat";
+  const picked: Tab = inPane || overGroup ? "chat" : (activeAgent && tabs[activeAgent]) || "chat";
+  const tab: Tab = picked === "notices" && !notifies ? "chat" : picked;
   // The conversation is read while it's on screen, wherever this shows:
   // through the newest of the hub's copies of what the agent said, or the
   // newest its hub counts unread, whichever is later.
@@ -418,7 +424,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const unsaved = dirtyFiles(drafts, activeAgent);
   const go = (next: Tab) => setAgentTab(activeAgent, next);
   const choose = (next: Tab) => (tab === "files" && next !== "files" && unsaved.length > 0 ? setLeaving(next) : go(next));
-  const shownTabs = overGroup ? [] : local ? TABS : TABS.filter((t) => t.id !== "files" && t.id !== "access" && t.id !== "connectors");
+  const shownTabs = overGroup
+    ? []
+    : TABS.filter((t) => (local || (t.id !== "files" && t.id !== "access" && t.id !== "connectors")) && (notifies || t.id !== "notices"));
   // What the hub reports stands in until the providers list says more; your
   // own route, where your turns take it, is what they run on.
   const brainSubtitle =
@@ -541,7 +549,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // going as a message, nor a boss's working notes and notices.
   const arrived = stay.away ? shown.filter((m) => forYou(m, conversation) && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
 
-  const chat = tab !== "settings" && !((tab === "files" || tab === "access" || tab === "connectors") && local);
+  const chat = tab !== "settings" && tab !== "notices" && !((tab === "files" || tab === "access" || tab === "connectors") && local);
   return (
     <Root
       ref={(el: HTMLElement | null) => {
@@ -607,7 +615,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
           {overseeing && updatesHere && tab === "chat" && !searching && <ShowUpdates agent={agentKey(agent)} focus={updatesFocus} />}
         </header>
       )}
-      {tab === "settings" ? (
+      {tab === "notices" ? (
+        <div className="agent-panel" role="tabpanel" id="agent-tab-panel" aria-labelledby="agent-tab-notices">
+          <AgentHistory agent={agent} />
+        </div>
+      ) : tab === "settings" ? (
         <div className="agent-panel" role="tabpanel" id="agent-tab-panel" aria-labelledby="agent-tab-settings">
           <AgentSettings agent={agent} hub={hub} onOpenFiles={() => go("files")} />
         </div>

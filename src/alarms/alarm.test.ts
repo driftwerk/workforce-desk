@@ -180,6 +180,13 @@ describe("an alarm kept ringing", () => {
   it("is nothing when it is not one", () => {
     expect([keptRinging(null), keptRinging({ ...r, kind: "update" }), keptRinging({ ...r, at: "now" }), keptRinging({ ...r, position: "middle" })]).toEqual([null, null, null, null]);
   });
+  it("keeps its hub's name and its row in History, and drops either when it is not one", () => {
+    const kept = ringing({}, { ...firing("dw/ada"), hub: "PW", historyRow: { hubId: "pw", id: "r1" } }, 1_000)!;
+    expect(kept).toMatchObject({ hub: "PW", historyRow: { hubId: "pw", id: "r1" } });
+    expect(keptRinging(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    const { hub: _hub, historyRow: _row, ...bare } = kept;
+    expect(keptRinging({ ...kept, hub: 7, historyRow: { hubId: "pw" } })).toEqual(bare);
+  });
 });
 
 describe("how a notification rings", () => {

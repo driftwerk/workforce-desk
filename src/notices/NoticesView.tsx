@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { openNotice } from "../alarms/open";
 import { MISSED_MS, sentAway, useAlarms } from "../alarms/store";
 import { useChat } from "../chat/store";
-import { agentKey, type HubAccount } from "../chat/types";
+import { agentKey, hubShown, sender, type Agent, type HubAccount } from "../chat/types";
 import { clock, dayClock, dayName } from "../floor/time";
+import { HubError } from "../hub/client";
 import "../styles/notices.css";
+import { openTarget } from "../shell/navigate";
+import { requestFocus } from "../shell/focus";
+import { useUi } from "../shell/ui";
+import { Confirm } from "../ui/Confirm";
 import { AgentMark } from "../ui/Mark";
 import { plainError } from "../ui/plainError";
-import { historyOf, PAGE_MAX, unseen, type Before, type Condition, type Notice, type NoticePromise, type Show } from "./api";
+import { HISTORY_FEATURE, historyOf, kindOf, PAGE_MAX, unseen, type Before, type Condition, type Notice, type NoticePromise, type Show } from "./api";
 import { actOn, closeShown, noticeHubs, noticesMoved, useNotices, type Whose } from "./sync";
 
 /** How many of a hub's notifications a page reads at first. */
@@ -48,6 +53,7 @@ export const chipsOf = (n: Notice, now: number, away: boolean): Chip[] => {
               ? { text: away ? "Missed · Desk was closed" : "Missed", tone: null }
               : { text: "Unseen", tone: "sig" };
   return [
+    ...(kindOf(n) === "reminder" ? [{ text: "Reminder", tone: null }] : []),
     ...(n.importance === "important" ? [{ text: "Important", tone: "warn" as const }] : []),
     ...(n.held ? [{ text: HELD[n.held], tone: null }] : []),
     ...(done ? [done] : []),
@@ -68,12 +74,13 @@ export const waitsOn = ({ prs, ci, ticket, job, check }: Condition): string => {
   return "something it checks";
 };
 
-/** One hub's history as read: its notifications, newest first, and
- *  whether it has older ones. */
+/** One hub's history as read: its notifications, newest first, whether
+ *  it has older ones, and how many of those it holds wait for you. */
 interface Read {
   hub: HubAccount;
   notices: Notice[];
   more: boolean;
+  unseen: number;
 }
 
 /** A notification on its hub. */
@@ -87,7 +94,7 @@ const sentAt = (n: Notice): number => Date.parse(n.created_at);
 /** The rows `reads` show, newest first across every hub: only as far back
  *  as every hub that has older ones has been read, so none of those can
  *  belong between them. */
-export const merged = (reads: readonly Read[]): Row[] => {
+export const merged = (reads: readonly Omit<Read, "unseen">[]): Row[] => {
   const reachedBy = reads.filter((r) => r.more && r.notices.length).map((r) => sentAt(r.notices.at(-1)!));
   const back = reachedBy.length ? Math.max(...reachedBy) : -Infinity;
   return reads
@@ -109,7 +116,7 @@ function useHistory(hubs: readonly HubAccount[], show: Show, whose: Whose, moved
   const pageOf = (hub: HubAccount, limit: number, after?: Notice): Promise<Read> =>
     historyOf(hub)
       .page({ show, agent: whose?.agentId, before: before(after), limit })
-      .then((p) => ({ hub, notices: p.notices, more: p.notices.length === limit }));
+      .then((p) => ({ hub, notices: p.notices, more: p.notices.length === limit, unseen: p.unseen }));
   const settle = (n: number, asks: Promise<Read>[], keep: (got: Read[]) => Read[]) =>
     void Promise.allSettled(asks).then((got) => {
       if (n !== asked.current) return;
@@ -171,26 +178,28 @@ function usePromises(hubs: readonly HubAccount[], moved: number) {
   return { promises, problem, cancel };
 }
 
-/** An agent's name and key on `hub`, as Desk knows them. */
-const useAgentNames = (): ((hub: HubAccount, id: string) => { key: string; name: string }) => {
+/** An agent on `hub` as Desk knows it: its key, its name, and whether it
+ *  is in your roster to talk to. */
+const useAgentNames = (): ((hubId: string, id: string) => { key: string; name: string; known: boolean }) => {
   const roster = useChat((s) => s.roster);
-  return (hub, id) => {
-    const agent = roster.find((a) => a.hubId === hub.id && a.id === id);
-    return agent ? { key: agentKey(agent), name: agent.name } : { key: `${hub.id}/${id}`, name: id };
+  return (hubId, id) => {
+    const agent = roster.find((a) => a.hubId === hubId && a.id === id);
+    return agent ? { key: agentKey(agent), name: agent.name, known: true } : { key: `${hubId}/${id}`, name: id, known: false };
   };
 };
 
-function Waiting({ hubs, moved }: { hubs: readonly HubAccount[]; moved: number }) {
+function Waiting({ hubs, whose, moved }: { hubs: readonly HubAccount[]; whose: Whose; moved: number }) {
   const { promises, problem, cancel } = usePromises(hubs, moved);
   const named = useAgentNames();
   if (!promises) return null;
+  const theirs = promises.filter(({ hub, promise }) => !whose || (hub.id === whose.hubId && promise.agent_id === whose.agentId));
   return (
     <section className="notices-waiting" aria-labelledby="notices-waiting-head">
       <h2 id="notices-waiting-head">Waiting to tell you</h2>
-      {promises.length ? (
+      {theirs.length ? (
         <ul className="notices-list">
-          {promises.map(({ hub, promise: p }) => {
-            const agent = named(hub, p.agent_id);
+          {theirs.map(({ hub, promise: p }) => {
+            const agent = named(hub.id, p.agent_id);
             return (
               <li key={`${hub.id}/${p.id}`} className="notice-row">
                 <AgentMark agent={agent.key} name={agent.name} size="sm" />
@@ -223,27 +232,84 @@ function Waiting({ hubs, moved }: { hubs: readonly HubAccount[]; moved: number }
   );
 }
 
-/** Opens `n` from History, where it says, and tells its hub. */
+/** Opens `n` from History as its pop-up's Open did, and tells its hub. */
 const open = (hub: HubAccount, n: Notice, key: string): void => {
   openNotice({ agentKey: key, ...(n.message_id ? { messageId: n.message_id } : {}), ...(n.open ? { open: n.open } : {}) });
   closeShown(hub.id, n.id);
   if (n.state === "unseen" || n.state === "seen") actOn(hub.id, n.id, "opened");
 };
 
-/** Your notifications from every agent on every hub, newest first: what
- *  became of each, filtered as you choose, each to Open; and what agents
- *  wait to tell you. */
-export function NoticesView() {
+/** What you're given to send the agent that sent `n`, to ask about it:
+ *  `n` quoted, with when it came, for your question after it. */
+export const askAbout = (n: Notice): string =>
+  [
+    `About the ${kindOf(n)} you sent me ${dayClock(n.created_at)}:`,
+    ...[n.title, n.body]
+      .filter(Boolean)
+      .flatMap((t) => t.split("\n"))
+      .map((line) => `> ${line}`),
+    "",
+    "",
+  ].join("\n");
+
+/** Opens your conversation with agent `key`, `n` quoted in what you type,
+ *  for you to ask about it and send. Nothing is sent. */
+const ask = (key: string, n: Notice): void => {
+  useUi.getState().setAgentTab(key, "chat");
+  openTarget({ kind: "agent", key });
+  requestFocus(`agent:${key}`, askAbout(n));
+};
+
+/** Deletes `n` from your History on `hub`, closing its pop-up here, and
+ *  `says` why when it can't; one already gone (deleted on another
+ *  computer) is as good as deleted. */
+const remove = (hub: HubAccount, n: Notice, says: (why: string | null) => void): void => {
+  says(null);
+  closeShown(hub.id, n.id);
+  void historyOf(hub)
+    .remove(n.id)
+    .catch((e: unknown) => {
+      if (!(e instanceof HubError && e.status === 404)) throw e;
+    })
+    .then(
+      () => noticesMoved(hub),
+      (e: unknown) => says(plainError(e)),
+    );
+};
+
+/** Your History on `hubs`, `whose` only when named, as `show` asks: each
+ *  row's agent, time and words, what became of it, and Open, Ask and
+ *  Delete; what agents wait to tell you; and Clear all. `named` shows each
+ *  row's agent by name, where rows of several agents mix. */
+function History({
+  title,
+  show,
+  onShow,
+  whose,
+  named: byName,
+  chooser,
+}: {
+  title: string;
+  show: Show;
+  onShow: (show: Show) => void;
+  whose: Whose;
+  named: boolean;
+  chooser?: ReactNode;
+}) {
   const hubs = useChat(useShallow(noticeHubs));
-  const { show, whose, moved } = useNotices(useShallow((s) => ({ show: s.show, whose: s.whose, moved: s.moved })));
-  const waiting = useNotices((s) => hubs.reduce((n, h) => n + (s.unseen[h.id] ?? 0), 0));
-  const roster = useChat((s) => s.roster);
+  const deletes = useChat((s) => s.hubFeatures);
+  const moved = useNotices((s) => s.moved);
   const away = useAlarms((s) => s.away);
   const named = useAgentNames();
   const { reads, problem, older, scope } = useHistory(hubs, show, whose, moved);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
   const [now] = useState(Date.now);
   const rows = useMemo(() => merged(reads ?? []), [reads]);
-  const agents = roster.filter((a) => hubs.some((h) => h.id === a.hubId));
+  const waiting = (reads ?? []).reduce((n, r) => n + r.unseen, 0);
+  const deletable = (hub: HubAccount) => !!deletes[hub.id]?.has(HISTORY_FEATURE);
+  const clearable = scope.filter(deletable);
+  const from = whose && named(whose.hubId, whose.agentId).name;
   const markAllSeen = () =>
     scope.forEach(
       (hub) =>
@@ -252,61 +318,62 @@ export function NoticesView() {
           .then(() => noticesMoved(hub))
           .catch((e: unknown) => console.warn(`couldn’t mark your notifications on ${hub.label} seen:`, e)),
     );
+  const clearAll = async () => {
+    const done = await Promise.allSettled(clearable.map((hub) => historyOf(hub).clear(whose?.agentId).then(() => hub)));
+    done.forEach((d) => d.status === "fulfilled" && noticesMoved(d.value));
+    const failure = done.find((d) => d.status === "rejected");
+    if (failure) throw failure.reason;
+  };
   return (
-    <main className="notices" aria-label="Notifications">
+    <>
       <header className="notices-head">
-        <h1>Notifications</h1>
+        <h1>{title}</h1>
         {waiting > 0 && <span className="chip sig">{waiting} unseen</span>}
-        <button type="button" className="link small notices-seen" onClick={markAllSeen} disabled={!waiting}>
-          Mark all seen
-        </button>
+        <span className="notices-head-acts">
+          <button type="button" className="link small" onClick={markAllSeen} disabled={!waiting}>
+            Mark all seen
+          </button>
+          {from && clearable.length > 0 && (
+            <button type="button" className="link small" onClick={() => setClearing(true)} disabled={show === "all" && !rows.length}>
+              Clear all
+            </button>
+          )}
+        </span>
       </header>
       <div className="notices-bar">
         <div className="notices-filters" role="radiogroup" aria-label="Show">
           {SHOWS.map(([s, label]) => (
-            <button key={s} type="button" role="radio" aria-checked={show === s} className={`chip-btn${show === s ? " on" : ""}`} onClick={() => useNotices.setState({ show: s })}>
+            <button key={s} type="button" role="radio" aria-checked={show === s} className={`chip-btn${show === s ? " on" : ""}`} onClick={() => onShow(s)}>
               {label}
             </button>
           ))}
         </div>
-        <select
-          aria-label="Whose"
-          value={whose ? `${whose.hubId}/${whose.agentId}` : ""}
-          onChange={(e) => {
-            const agent = agents.find((a) => `${a.hubId}/${a.id}` === e.target.value);
-            useNotices.setState({ whose: agent ? { hubId: agent.hubId, agentId: agent.id } : null });
-          }}
-        >
-          <option value="">Every agent</option>
-          {agents.map((a) => (
-            <option key={`${a.hubId}/${a.id}`} value={`${a.hubId}/${a.id}`}>
-              {a.name}
-            </option>
-          ))}
-        </select>
+        {chooser}
       </div>
-      <Waiting hubs={hubs} moved={moved} />
-      {problem && (
-        <p className="small notices-problem" role="alert">
-          {problem}
+      <Waiting hubs={scope} whose={whose} moved={moved} />
+      {[problem, failed].filter(Boolean).map((p) => (
+        <p key={p} className="small notices-problem" role="alert">
+          {p}
         </p>
-      )}
+      ))}
       {!reads ? (
         <p className="small faint">Reading your notifications…</p>
       ) : rows.length ? (
         <ul className="notices-list" aria-label="History">
           {rows.map(({ hub, notice: n }, i) => {
             const day = dayName(n.created_at, now);
-            const agent = named(hub, n.agent_id);
+            const agent = named(hub.id, n.agent_id);
+            const who = sender(agent.name, hubShown(hubs, hub.id));
             return [
               (i === 0 || dayName(rows[i - 1]!.notice.created_at, now) !== day) && (
                 <li key={`day:${day}`} className="notices-day" aria-hidden>
                   {day}
                 </li>
               ),
-              <li key={`${hub.id}/${n.id}`} className={`notice-row${unseen(n) ? " unseen" : ""}${n.held ? " held" : ""}`} aria-label={`${agent.name}: ${n.title}`}>
+              <li key={`${hub.id}/${n.id}`} className={`notice-row${unseen(n) ? " unseen" : ""}${n.held ? " held" : ""}`} aria-label={`${who}: ${n.title}`}>
                 <AgentMark agent={agent.key} name={agent.name} size="sm" />
                 <div className="notice-text">
+                  {byName && <span className="notice-from">{who}</span>}
                   <b className="notice-title">{n.title}</b>
                   {n.body && <span className="notice-body">{n.body}</span>}
                   <span className="notice-chips">
@@ -318,15 +385,29 @@ export function NoticesView() {
                   </span>
                 </div>
                 <span className="notice-when">{clock(n.created_at)}</span>
-                <button type="button" className="btn notice-act" onClick={() => open(hub, n, agent.key)} aria-label={`Open: ${n.title}`}>
-                  Open
-                </button>
+                <span className="notice-acts">
+                  {agent.known && (
+                    <button type="button" className="btn btn-ghost notice-act" onClick={() => ask(agent.key, n)} aria-label={`Ask ${agent.name} about: ${n.title}`}>
+                      Ask {agent.name}
+                    </button>
+                  )}
+                  <button type="button" className="btn notice-act" onClick={() => open(hub, n, agent.key)} aria-label={`Open: ${n.title}`}>
+                    Open
+                  </button>
+                  {deletable(hub) && (
+                    <button type="button" className="icon-btn-sm notice-delete" onClick={() => remove(hub, n, setFailed)} aria-label={`Delete: ${n.title}`} title="Delete from History">
+                      <svg width="11" height="11" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                        <path d="M3 3l8 8M11 3l-8 8" />
+                      </svg>
+                    </button>
+                  )}
+                </span>
               </li>,
             ];
           })}
         </ul>
       ) : (
-        <p className="small faint">{show === "all" ? "No notifications yet. When an agent notifies you, it shows here too." : "None to show here."}</p>
+        <p className="small faint">{show === "all" ? "Nothing yet. When an agent notifies you, or a reminder goes off, it shows here too." : "None to show here."}</p>
       )}
       {reads?.some((r) => r.more) && (
         <button type="button" className="btn notices-older" onClick={older}>
@@ -334,8 +415,64 @@ export function NoticesView() {
         </button>
       )}
       <p className="small faint">
-        Kept for 30 days. One sent while Desk was closed for more than a day shows here as missed, and doesn’t pop up when you come back.
+        Kept for 30 days. One sent while Desk was closed for more than a day shows here as missed, and doesn’t pop up when you come back. Deleting one takes it out of your History only: the agent still knows what it sent.
       </p>
+      {clearing && from && (
+        <Confirm title="Clear your History?" action="Clear all" onConfirm={clearAll} onClose={() => setClearing(false)}>
+          <p>
+            Every notification and reminder from {from} is deleted from your History. {from} still knows what it sent, and nothing else changes.
+          </p>
+        </Confirm>
+      )}
+    </>
+  );
+}
+
+/** Your notifications and reminders from every agent on every hub, newest
+ *  first, or one agent's as you choose. */
+export function NoticesView() {
+  const hubs = useChat(useShallow(noticeHubs));
+  const roster = useChat((s) => s.roster);
+  const { show, whose } = useNotices(useShallow((s) => ({ show: s.show, whose: s.whose })));
+  const agents = roster.filter((a) => hubs.some((h) => h.id === a.hubId));
+  return (
+    <main className="notices" aria-label="Notifications">
+      <History
+        title="Notifications"
+        show={show}
+        onShow={(s) => useNotices.setState({ show: s })}
+        whose={whose}
+        named
+        chooser={
+          <select
+            aria-label="Whose"
+            value={whose ? `${whose.hubId}/${whose.agentId}` : ""}
+            onChange={(e) => {
+              const agent = agents.find((a) => `${a.hubId}/${a.id}` === e.target.value);
+              useNotices.setState({ whose: agent ? { hubId: agent.hubId, agentId: agent.id } : null });
+            }}
+          >
+            <option value="">Every agent</option>
+            {agents.map((a) => (
+              <option key={`${a.hubId}/${a.id}`} value={`${a.hubId}/${a.id}`}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        }
+      />
     </main>
+  );
+}
+
+/** `agent`'s notifications and reminders, newest first: its tab beside its
+ *  conversation. */
+export function AgentHistory({ agent }: { agent: Agent }) {
+  const [show, setShow] = useState<Show>("all");
+  const whose = useMemo(() => ({ hubId: agent.hubId, agentId: agent.id }), [agent.hubId, agent.id]);
+  return (
+    <div className="notices" aria-label={`${agent.name}’s notifications and reminders`}>
+      <History title="Notifications and reminders" show={show} onShow={setShow} whose={whose} named={false} />
+    </div>
   );
 }

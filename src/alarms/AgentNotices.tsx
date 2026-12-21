@@ -7,10 +7,11 @@ import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
 import { historyOf, MAX_IMPORTANT_PER_HOUR, MAX_PER_HOUR, noticesOf, NOTICES_FEATURE, type NoticePrefs, type QuietHours } from "../notices/api";
-import { showHistory, useNotices } from "../notices/sync";
+import { useNotices } from "../notices/sync";
 import { useOverview } from "../overview/store";
 import { setAgentNotice, useSettings } from "../settings/store";
 import { notify } from "../shell/notify";
+import { useUi } from "../shell/ui";
 import "../styles/alarms.css";
 import "../styles/settings.css";
 import { plainError } from "../ui/plainError";
@@ -215,11 +216,11 @@ function useAgentUnseen(agent: Agent): number | null {
   return count;
 }
 
-/** Opens History at `agent`'s notifications, saying how many wait. */
+/** Opens `agent`'s Notifications tab, saying how many wait. */
 function SeeHistory({ agent }: { agent: Agent }) {
   const count = useAgentUnseen(agent);
   return (
-    <button type="button" className="link small notice-history" onClick={() => showHistory({ hubId: agent.hubId, agentId: agent.id })}>
+    <button type="button" className="link small notice-history" onClick={() => useUi.getState().setAgentTab(agentKey(agent), "notices")}>
       See history{count ? ` · ${count} unseen` : ""}
     </button>
   );

@@ -16,6 +16,7 @@ import { SessionCard } from "../session/SessionCard";
 import { useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
 import { AgentPanel, openAgentBeside, useAgentPanel } from "./AgentPanel";
+import { DirectMessage } from "./Rooms";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
@@ -282,5 +283,23 @@ describe("an agent's Settings from the sidebar", () => {
     expect(useDesk.getState().view).toBe("rooms");
     expect(useChat.getState().activeAgent).toBe("local/scout");
     expect(useUi.getState().agentTabs["local/scout"]).toBe("settings");
+  });
+});
+
+describe("an agent's Notifications tab", () => {
+  const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent);
+
+  it("shows beside its conversation where its hub keeps notifications, on another hub too, and goes when it doesn't", () => {
+    useChat.setState({ activeAgent: "remote/ada", hubFeatures: { remote: new Set(["desk.notices"]) } });
+    useUi.setState({ agentTabs: { "remote/ada": "notices" } });
+    const { unmount } = render(<DirectMessage />);
+    expect(tabs()).toEqual(["Chat", "Notifications", "Settings"]);
+    expect(screen.getByRole("tab", { name: "Notifications" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("heading", { name: "Notifications and reminders" })).toBeTruthy();
+    unmount();
+    act(() => useChat.setState({ hubFeatures: {} }));
+    render(<DirectMessage />);
+    expect(tabs()).toEqual(["Chat", "Settings"]);
+    expect(screen.getByRole("tab", { name: "Chat" }).getAttribute("aria-selected")).toBe("true");
   });
 });

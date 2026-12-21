@@ -16,7 +16,7 @@ const { useDesk } = await import("../hub/store");
 const { useHost } = await import("../shell/host");
 const { alarmsFrom, LATE_MS, MISSED_MS, resetAlarms, useAlarms } = await import("../alarms/store");
 const { notifying } = await import("../alarms/alarm");
-const { raise } = await import("../alarms/store");
+const { raise, snooze } = await import("../alarms/store");
 const { answer, noticesMoved, resetNotices, useNotices } = await import("./sync");
 
 const NOW = Date.parse("2026-12-18T14:00:00Z");
@@ -83,6 +83,17 @@ describe("two computers", () => {
     expect(shown()).toEqual([]);
   });
 
+  it("closes here what was deleted from History on the other, and never pops up what was deleted before it was drained", async () => {
+    await drained("n1", NOW - 60_000);
+    hub.removed.add("n1");
+    noticesMoved(dw);
+    await settled();
+    expect(shown()).toEqual([]);
+    resetAlarms();
+    await drained("n1", NOW - 60_000);
+    expect(shown()).toEqual([]);
+  });
+
   it("leaves what is unanswered showing on both", async () => {
     await drained("n1", NOW - 60_000);
     noticesMoved(dw);
@@ -114,6 +125,55 @@ describe("a notification Desk hears of late", () => {
     await drained("n1", NOW - 60_000);
     await drained("n1", NOW - 60_000);
     expect(shown()).toHaveLength(1);
+  });
+});
+
+describe("a reminder kept in History", () => {
+  /** The message reminder `name` rang with, its hub keeping it as `row`. */
+  const rang = (name: string, row?: string): HubMessage => ({
+    id: `m-${name}`,
+    from: "assistant",
+    text: `\u{1f514} Reminder: ${name}`,
+    at: new Date(NOW).toISOString(),
+    mark: { delivery: "reminder", alarm: { name, ...(row ? { notice: row } : {}) } },
+  });
+
+  it("tells its hub when it is dismissed, and closes when answered on the other computer", async () => {
+    hub.notices.push(notice("r1", NOW, { kind: "reminder" }), notice("r2", NOW, { kind: "reminder" }));
+    alarmsFrom("dw", "ada", [rang("stretch", "r1"), rang("water", "r2")], NOW);
+    await settled();
+    const ringing = useAlarms.getState().ringing;
+    expect(ringing.map((r) => r.historyRow?.id).sort()).toEqual(["r1", "r2"]);
+    answer(ringing.find((r) => r.historyRow?.id === "r1")!.id, "dismissed");
+    await settled();
+    expect(hub.notices[0]).toMatchObject({ state: "dismissed", acted_on: "Desk Mac" });
+    hub.act("r2", "opened", "Studio Mac");
+    noticesMoved(dw);
+    await settled();
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("closes while snoozed once deleted on the other computer, and never rings here once answered there", async () => {
+    hub.notices.push(notice("r1", NOW, { kind: "reminder" }), notice("r2", NOW, { kind: "reminder" }));
+    alarmsFrom("dw", "ada", [rang("stretch", "r1")], NOW);
+    await settled();
+    snooze(useAlarms.getState().ringing[0]!.id, NOW);
+    expect(useAlarms.getState().snoozed).toHaveLength(1);
+    hub.removed.add("r1");
+    noticesMoved(dw);
+    await settled();
+    expect(useAlarms.getState().snoozed).toEqual([]);
+    hub.act("r2", "dismissed", "Studio Mac");
+    alarmsFrom("dw", "ada", [rang("water", "r2")], NOW);
+    await settled();
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("is told nowhere when its hub kept none", async () => {
+    alarmsFrom("dw", "ada", [rang("stretch")], NOW);
+    answer(useAlarms.getState().ringing[0]!.id, "dismissed");
+    await settled();
+    expect(hub.calls).toEqual([]);
   });
 });
 

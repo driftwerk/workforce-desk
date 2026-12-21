@@ -1,5 +1,5 @@
 import { useChat } from "../chat/store";
-import type { DeliveryKind } from "../chat/types";
+import { hubShown, sender, type DeliveryKind } from "../chat/types";
 import { shownState } from "../floor/background";
 import { useDesk, type EngineEvent } from "../hub/store";
 import type { Room, RoomMessage, SessionState, Urgency } from "../hub/types";
@@ -75,7 +75,9 @@ export const firstLine = (text: string): string => text.split("\n").find((l) => 
 const delivered = (room: Room | undefined, m: RoomMessage) => {
   if (!room || !m.delivery) return;
   const [hub, agent] = m.author.split("/");
-  const who = useChat.getState().roster.find((a) => a.hubId === hub && a.id === agent)?.name ?? agent ?? m.author;
+  const { roster, hubs } = useChat.getState();
+  const named = roster.find((a) => a.hubId === hub && a.id === agent)?.name ?? agent ?? m.author;
+  const who = hub ? sender(named, hubShown(hubs, hub)) : named;
   notifyPlace({
     place: m.threadId ? { kind: "thread", room: room.id, thread: m.threadId } : { kind: "room", room: room.id },
     urgency: m.delivery === "notice" ? "new" : "forYou",

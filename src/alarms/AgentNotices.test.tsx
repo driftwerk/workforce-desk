@@ -52,7 +52,7 @@ const { useOverview } = await import("../overview/store");
 const { notify } = await import("../shell/notify");
 const { AgentNotices, withPatch } = await import("./AgentNotices");
 const { resetAlarms, useAlarms } = await import("./store");
-const { useNotices } = await import("../notices/sync");
+const { useUi } = await import("../shell/ui");
 
 const ada = { hubId: "dw", id: "ada", name: "Ada" } as Agent;
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
@@ -190,11 +190,10 @@ describe("an agent's Notifications settings", () => {
 });
 
 describe("its history", () => {
-  it("says how many of the agent's wait for you, and opens History at theirs", async () => {
+  it("says how many of the agent's wait for you, and opens its Notifications tab", async () => {
     hub.waiting = [{}, {}];
     await shown();
     fireEvent.click(screen.getByRole("button", { name: "See history · 2 unseen" }));
-    expect(useDesk.getState().view).toBe("notices");
-    expect(useNotices.getState().whose).toEqual({ hubId: "dw", agentId: "ada" });
+    expect(useUi.getState().agentTabs["dw/ada"]).toBe("notices");
   });
 });

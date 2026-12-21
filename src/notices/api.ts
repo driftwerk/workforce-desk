@@ -11,6 +11,10 @@ import type { HubRef } from "../hub/net";
 /** What a hub that keeps notifications says on its link. */
 export const NOTICES_FEATURE = "desk.notices";
 
+/** What a hub whose History holds the reminders that fired, and lets you
+ *  delete from it, says on its link. */
+export const HISTORY_FEATURE = "desk.notices.history";
+
 /** Quiet hours in the person's own time, `HH:MM:SS`: from is in them,
  *  until isn't, and they may run over midnight. */
 export interface QuietHours {
@@ -62,10 +66,16 @@ export type NoticeAction = "opened" | "dismissed" | "seen";
 /** Which of your notifications a history page holds. */
 export type Show = "all" | "unseen" | "important" | "held";
 
+/** What a row of your History is: a notification an agent sent, or a
+ *  reminder that fired. */
+export type NoticeKind = "notification" | "reminder";
+
 /** One notification, as its hub's ledger keeps it. */
 export interface Notice {
   id: string;
   agent_id: string;
+  /** Unsaid by a hub whose History holds notifications alone. */
+  kind?: NoticeKind;
   title: string;
   body: string;
   open: NoticeOpen | null;
@@ -79,6 +89,9 @@ export interface Notice {
   message_id: string | null;
   created_at: string;
 }
+
+/** What `n` is. */
+export const kindOf = (n: Pick<Notice, "kind">): NoticeKind => n.kind ?? "notification";
 
 /** Whether `n` waits for you, as its hub counts it: nobody has seen or
  *  acted on it, and it was sent, or held only for your quiet hours. */
@@ -145,6 +158,10 @@ export const historyOf = (hub: HubRef) => ({
     (await hubCall<{ notice: Notice }>(hub, "POST", `/api/desk/notices/${encodeURIComponent(id)}/act`, { action, ...(computer ? { computer } : {}) })).notice,
   /** Marks all of yours (`agent`'s, when named) seen. */
   seenAll: (agent?: string): Promise<unknown> => hubCall(hub, "POST", "/api/desk/notices/seen", agent ? { agent } : {}),
+  /** Deletes `id` from your History: the agent still knows it sent it. */
+  remove: (id: string): Promise<unknown> => hubCall(hub, "DELETE", `/api/desk/notices/${encodeURIComponent(id)}`),
+  /** Deletes all of yours (`agent`'s, when named) from your History. */
+  clear: (agent?: string): Promise<unknown> => hubCall(hub, "POST", "/api/desk/notices/clear", agent ? { agent } : {}),
   /** What its agents promised to tell you; null where the hub makes no
    *  promises. */
   promises: (): Promise<NoticePromise[] | null> =>
