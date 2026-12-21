@@ -51,6 +51,7 @@ jobs:
           sparse-checkout: .github/scripts
       - run: |
           python3 .github/scripts/test_hub_follow.py
+          python3 .github/scripts/test_nightly.py
           python3 .github/scripts/test_report_issue.py
 
   follow:
