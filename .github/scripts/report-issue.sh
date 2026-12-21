@@ -11,6 +11,7 @@
 #                        a run that publishes nothing (hub-follow.yml)
 #   PLAN, BUILD          the plan and build jobs' results
 #   VERSION, ATTENTION, AGAIN  the plan's outputs
+#   ONCE                 true: what the open issue already says last isn't said again
 
 set -euo pipefail
 
@@ -44,6 +45,11 @@ if [ "$state" = ok ]; then
     if [ -n "$existing" ]; then
         gh issue close "$existing" --comment "The next run went well: $run"
     fi
+    exit 0
+fi
+
+if [ -n "$existing" ] && [ "${ONCE:-}" = true ] &&
+    [ "$(gh issue view "$existing" --json body,comments --jq '((.comments | last | .body) // .body) | split("\n")[0]')" = "$what" ]; then
     exit 0
 fi
 

@@ -14,6 +14,7 @@ GH = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$CALLS"
 case "$1 $2" in
   "issue list") printf '%s' "$EXISTING" ;;
+  "issue view") printf '%s\n' "$SAID" ;;
   "issue create"|"issue comment") shift 2; while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cat "$2" >> "$BODIES"; shift; done ;;
 esac
 """
@@ -25,7 +26,7 @@ printf '%s' "$FED"
 
 
 class Report(unittest.TestCase):
-    def report(self, existing="", fed="", **env):
+    def report(self, existing="", fed="", said="", **env):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
             for name, body in (("gh", GH), ("curl", CURL)):
@@ -33,7 +34,7 @@ class Report(unittest.TestCase):
                 (d / name).chmod(0o755)
             base = {
                 "PATH": f"{d}:{os.environ['PATH']}", "CALLS": str(d / "calls"), "BODIES": str(d / "bodies"),
-                "EXISTING": existing, "FED": fed,
+                "EXISTING": existing, "FED": fed, "SAID": said,
                 "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7",
                 "LABEL": "stable", "TITLE": "Weekly stable release needs attention",
                 "ABOUT": "The weekly stable release (weekly-stable.yml)", "NAME": "Stable",
@@ -71,6 +72,17 @@ class Report(unittest.TestCase):
         calls, body = self.report(PLAN="failure", BUILD="", VERSION="", FEED="", NAME="Hub follow", ATTENTION="Look.")
         self.assertTrue(calls[-1].startswith("issue create"))
         self.assertTrue(body.startswith("Hub follow failed: see the run. Look."))
+
+    def test_once_says_a_failure_the_issue_already_says_last_only_once(self):
+        hub = dict(PLAN="failure", BUILD="", VERSION="", FEED="", NAME="Hub follow", ATTENTION="Bad credentials.")
+        said = "Hub follow failed: see the run. Bad credentials."
+        calls, _ = self.report(existing="12", said=said, ONCE="true", **hub)
+        self.assertFalse([c for c in calls if c.startswith("issue comment")])
+        calls, body = self.report(existing="12", said="Hub follow failed: see the run. Other.", ONCE="true", **hub)
+        self.assertTrue(calls[-1].startswith("issue comment 12"))
+        self.assertTrue(body.startswith(said))
+        calls, _ = self.report(existing="12", said=said, **hub)
+        self.assertTrue(calls[-1].startswith("issue comment 12"))
 
     def test_attention_opens_one_with_what_to_look_at(self):
         _, body = self.report(BUILD="skipped", VERSION="", ATTENTION="No stable release this week: CI red.")

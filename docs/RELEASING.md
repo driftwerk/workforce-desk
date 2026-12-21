@@ -350,8 +350,8 @@ and the notes, is the run's `stable-dry-run` artifact. A run that isn't on
 
 `hub.ref` follows the hub that Driftwerk runs, so each nightly carries the
 newest hub that passed the hub's CI and is live. `.github/workflows/hub-follow.yml`
-runs hourly (and from the Actions tab, with **dry_run** to only say what it
-would do); its logic is `.github/scripts/hub_follow.py`, tested by
+runs hourly, as soon as its pull request's checks finish, and from the Actions
+tab (with **dry_run** to only say what it would do); its logic is `.github/scripts/hub_follow.py`, tested by
 `test_hub_follow.py`, which a pull request changing either runs. Each pass:
 
 1. Reads `driftwerk/infra`'s `workforce/hub.image`
@@ -361,7 +361,10 @@ would do); its logic is `.github/scripts/hub_follow.py`, tested by
    `hub.ref` to that commit when it is strictly ahead of `hub.ref` on the hub
    (never behind or beside it). Its commit changes `hub.ref` alone (`Desk
    ships hub <sha>: the hub Driftwerk runs`), and its description lists the
-   hub pull requests merged in between (the hub's first-parent line).
+   hub pull requests merged in between (the hub's first-parent line). A
+   pin beside `hub.ref` (neither ahead nor behind) is reported instead. When
+   a person closed the last one, none is opened for that same hub: reopening
+   it resumes it, and a newer pin opens one again.
 3. Squash-merges an open one once every Desk check passed at its exact head
    (each workflow's newest run there, `ci.yml` and `backend.yml` among them),
    pinned to that head (`--match-head-commit`), and deletes the branch. The
@@ -370,7 +373,8 @@ would do); its logic is `.github/scripts/hub_follow.py`, tested by
    pin when there is one (a new commit on the branch: never a force-push);
    otherwise it stays open and is reported once per head, on the pull request
    and in an issue labelled `hub-follow`, which closes once `hub.ref` has
-   caught up or a bump merged. A required check that hasn't started an hour
+   caught up or a bump merged. A failed run (an expired token, say) is said
+   there too, each failure once. A required check that hasn't started an hour
    after the commit counts as failed, and so does a pull request someone
    pushed more than `hub.ref` to.
 5. Closes one cut from a `main` whose `hub.ref` has moved since (a person's
@@ -398,7 +402,7 @@ you can add the same values here.
 | `APPLE_TEAM_ID` | your Apple Developer Team ID |
 | `TAURI_SIGNING_PRIVATE_KEY` | the contents of `~/.tauri/desk-updater.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the contents of `~/.tauri/desk-updater.key.password` |
-| `HUB_FOLLOW_TOKEN` | [Hub follow](#hub-follow)'s token: fine-grained, for `driftwerk/infra` (Contents: read) and this repo (Contents and Pull requests: read and write) |
+| `HUB_FOLLOW_TOKEN` | [Hub follow](#hub-follow)'s token: fine-grained, owned by `driftwerk`, for `driftwerk/infra` (Contents: read) and this repo (Contents and Pull requests: read and write; Actions: read) |
 | `HUB_REPO_TOKEN` | optional: only if `driftwerk/workforce` is ever private — a token that can read it (fine-grained, Contents: read) |
 | `RELEASES_TOKEN` | *(optional)* a token that can write releases to `RELEASES_REPO` when it isn't this repo |
 | `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID` | *(only with `WINDOWS_SIGNING`)* the Azure app that may sign with Trusted Signing |

@@ -1,20 +1,18 @@
 name: Hub follow
 run-name: Hub follow${{ inputs.dry_run && ' (dry run)' || '' }}
 
-# Keeps hub.ref on the hub Driftwerk runs: driftwerk/infra's
-# workforce/hub.image, which moves only to green, published hub merges.
-# Hourly, when that hub is strictly ahead of hub.ref, it opens one pull
-# request (branch hub-follow) moving hub.ref to it, and merges it once every
-# Desk check passed on its exact head; the merge's push starts the nightly. A
-# red one stays open and is reported (issue labelled hub-follow), and takes a
-# newer hub when there is one. The pull request is opened, pushed to and
-# merged with HUB_FOLLOW_TOKEN, so Desk's CI runs on it; without that secret
-# the run skips with a notice. Its logic is .github/scripts/hub_follow.py.
-# See docs/RELEASING.md, "Hub follow".
+# Keeps hub.ref on the hub Driftwerk runs, through one pull request that
+# merges itself once Desk's checks pass: .github/scripts/hub_follow.py, and
+# docs/RELEASING.md, "Hub follow".
 
 on:
   schedule:
     - cron: "17 * * * *"
+  # Its pull request's checks finishing: merged as soon as they pass.
+  workflow_run:
+    workflows: [CI, Linux backend]
+    types: [completed]
+    branches: [hub-follow]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -56,7 +54,9 @@ jobs:
 
   follow:
     name: Follow the hub Driftwerk runs
-    if: github.event_name != 'pull_request'
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -73,6 +73,7 @@ jobs:
       - name: Check the follower
         run: |
           python3 .github/scripts/test_hub_follow.py
+          python3 .github/scripts/test_nightly.py
           python3 .github/scripts/test_report_issue.py
 
       - name: Follow
@@ -82,8 +83,8 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: python3 .github/scripts/hub_follow.py
 
-  # One issue while a hub.ref bump is red or the follower fails; closed once
-  # hub.ref has caught up or a bump merged. A dry run only says what it would do.
+  # One issue while a hub.ref bump is red or the follower fails, each failure
+  # said once; closed once hub.ref has caught up or a bump merged.
   report:
     name: Report
     needs: follow
@@ -108,4 +109,5 @@ jobs:
           PLAN: ${{ needs.follow.result }}
           ATTENTION: ${{ needs.follow.outputs.attention }}
           AGAIN: ${{ needs.follow.outputs.again }}
+          ONCE: "true"
         run: .github/scripts/report-issue.sh

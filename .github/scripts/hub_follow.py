@@ -10,7 +10,8 @@ In order:
      - a pull request cut from a main whose hub.ref has moved since is closed, and the
        rest is decided as if there were none;
      - with none, one is opened when the pin is strictly ahead of hub.ref on the hub
-       (never behind or beside it), listing the hub pull requests merged in between;
+       (never behind or beside it, a pin beside it reported), listing the hub pull requests
+       merged in between, unless a person closed the last one, for this same pin;
      - one whose checks all passed at its exact head is squash-merged, pinned to that head;
      - one whose checks failed takes the pin when the pin moved ahead of it (a new commit
        on the branch, never a force-push), and is otherwise reported once per head: a
@@ -20,11 +21,13 @@ In order:
   The pull request is opened, pushed to and merged with HUB_FOLLOW_TOKEN, so Desk's CI runs
   on it, and on main and the nightly after it merges (the job's own token starts no workflow).
 
-Writes `attention` and `again` to $GITHUB_OUTPUT for report-issue.sh, and what it did to the
-job summary. A dry run (DRY_RUN) decides and says what it would do, changing nothing.
+Writes `attention` and `again` to $GITHUB_OUTPUT for report-issue.sh (a failure's reason as
+attention too), and what it did to the job summary. A dry run (DRY_RUN) decides and says what
+it would do, changing nothing.
 """
 
 import base64
+import functools
 import os
 import pathlib
 import re
@@ -52,6 +55,11 @@ BOT = ("-c", "user.name=github-actions[bot]",
 class Checks(NamedTuple):
     state: str
     detail: str
+
+
+class Held(NamedTuple):
+    number: int
+    target: str
 
 
 class Pull(NamedTuple):
@@ -95,6 +103,7 @@ class Wait(NamedTuple):
 
 class Idle(NamedTuple):
     why: str
+    look: bool = False
 
 
 # ── Pure parts (test_hub_follow.py) ────────────────────────────────────────
@@ -104,7 +113,7 @@ def pinned(image):
     """The hub commit an image reference `<image>:sha-<commit>` names."""
     m = PIN.match(image.strip())
     if not m:
-        raise RuntimeError(f"{INFRA_REPO} {PIN_FILE} doesn't name a hub commit: {image.strip()!r}")
+        raise RuntimeError(f"{INFRA_REPO} {PIN_FILE} doesn't name a hub commit as <image>:sha-<commit>")
     return m.group(1)
 
 
@@ -113,12 +122,12 @@ def workflow(r):
 
 
 def verdict(runs, committed, now):
-    """Desk's checks at a pull request's head, from its workflow runs (each workflow's newest
-    counts): red when one ended other than passed, or a required one hadn't started an hour
-    after the head was committed; green when every one passed, the required ones among them."""
-    newest = {}
-    for r in sorted(runs, key=lambda r: (r.get("created_at", ""), r.get("id", 0))):
-        newest[workflow(r)] = r
+    """Desk's checks at a pull request's head, from its pull request's workflow runs (each
+    workflow's newest counts): red when one ended other than passed, or a required one hadn't
+    started an hour after the head was committed; green when every one passed, the required
+    ones among them."""
+    newest = {workflow(r): r for r in sorted((r for r in runs if r.get("event") == "pull_request"),
+                                             key=lambda r: (r.get("created_at", ""), r.get("id", 0)))}
     failed = [f"{name} ended {r['conclusion']}: {r['html_url']}" for name, r in sorted(newest.items())
               if r["status"] == "completed" and r["conclusion"] not in PASSED]
     if failed:
@@ -132,22 +141,27 @@ def verdict(runs, committed, now):
     return Checks("green", ", ".join(f"{name} passed" for name in sorted(newest)))
 
 
-def decide(current, pin, pull, status: Callable[[str, str], str]):
+def decide(current, pin, pull, held, status: Callable[[str, str], str]):
     """What this pass does, as steps, the last of which says how it ends. `current` is main's
-    hub.ref, `pin` the hub Driftwerk runs, `pull` the open pull request or None, and
-    `status(base, head)` how `head` stands to `base` on the hub ("ahead", "behind", ...)."""
+    hub.ref, `pin` the hub Driftwerk runs, `pull` the open pull request or None, `held` the
+    last one if a person closed it, or None, and `status(base, head)` how `head` stands to
+    `base` on the hub ("ahead", "behind", ...)."""
     if pull and pull.base != current:
         why = f"hub.ref on main moved to {short(current)} since this pull request was cut from {short(pull.base)}"
-        return (Close(pull, why),) + decide(current, pin, None, status)
+        return (Close(pull, why),) + decide(current, pin, None, held, status)
     if not pull:
         stands = status(current, pin)
-        if stands == "ahead":
-            return (Open(pin),)
-        return (Idle(f"the hub Driftwerk runs, {short(pin)}, isn't ahead of hub.ref {short(current)}: {stands}"),)
+        if stands != "ahead":
+            why = f"the hub Driftwerk runs, {short(pin)}, isn't ahead of hub.ref {short(current)}: {stands}"
+            return (Idle(why, look=stands == "diverged"),)
+        if held and held.target == pin:
+            return (Idle(f"#{held.number}, moving hub.ref to {short(pin)}, was closed by hand: reopen it "
+                         "to take that hub, or a newer one opens again"),)
+        return (Open(pin),)
     moved = pin != pull.target
     if moved and status(pull.target, pin) != "ahead":
         why = f"Driftwerk runs hub {short(pin)}, which doesn't lead on from this pull request's {short(pull.target)}"
-        return (Close(pull, why),) + decide(current, pin, None, status)
+        return (Close(pull, why),) + decide(current, pin, None, held, status)
     if not pull.only_hub:
         return report_once(pull, "it changes more than hub.ref, so it isn't merged by itself")
     if pull.checks.state == "green":
@@ -169,6 +183,8 @@ def outcome(steps):
     last = steps[-1]
     if isinstance(last, Report):
         return f"The hub.ref bump {last.pull.url} needs a look: {last.why}.", False
+    if isinstance(last, Idle) and last.look:
+        return f"hub.ref isn't moved: {last.why}.", False
     return "", isinstance(last, (Open, Update, Wait))
 
 
@@ -218,7 +234,8 @@ def body(current, target, line, run_url):
         f"https://github.com/{HUB_REPO}/compare/{current}...{target}\n\n"
         f"Hub pull requests merged in between:\n\n{listing(line)}\n\n"
         "It merges itself once every Desk check passes on its head; a red one stays open and "
-        f"is reported in the `{BRANCH}` issue.\n\nOpened by Hub follow: {run_url}\n"
+        f"is reported in the `{BRANCH}` issue. Closed by hand, it isn't opened again for this hub; "
+        f"reopening it resumes it.\n\nOpened by Hub follow: {run_url}\n"
     )
 
 
@@ -226,14 +243,22 @@ def marker(head):
     return f"<!-- hub-follow reported {head} -->"
 
 
+CLOSED = "<!-- hub-follow closed -->"
+
+
 # ── GitHub and git ─────────────────────────────────────────────────────────
 
 
+def file_at(repo, path, ref=None):
+    query = f"?ref={ref}" if ref else ""
+    return base64.b64decode(gh_api(f"repos/{repo}/contents/{path}{query}")["content"]).decode()
+
+
 def pin_now():
-    content = gh_api(f"repos/{INFRA_REPO}/contents/{PIN_FILE}")["content"]
-    return pinned(base64.b64decode(content).decode())
+    return pinned(file_at(INFRA_REPO, PIN_FILE))
 
 
+@functools.cache
 def compare(base, head):
     """How `head` stands to `base` on the hub, and every commit between them."""
     first = gh_api(f"repos/{HUB_REPO}/compare/{base}...{head}?per_page=100")
@@ -259,8 +284,25 @@ def hub_ref_at(rev):
     return ref
 
 
+def pulls(repo, state, per_page):
+    return gh_api(f"repos/{repo}/pulls?state={state}&head={repo.split('/')[0]}:{BRANCH}"
+                  f"&sort=created&direction=desc&per_page={per_page}") or []
+
+
+def comments(repo, number):
+    return [c.get("body") or "" for c in gh_api(f"repos/{repo}/issues/{number}/comments?per_page=100") or []]
+
+
+def held_pull(repo):
+    """The last pull request on the branch, when a person closed it unmerged."""
+    last = next(iter(pulls(repo, "closed", 1)), None)
+    if not last or last["merged_at"] or any(CLOSED in c for c in comments(repo, last["number"])):
+        return None
+    return Held(last["number"], file_at(repo, "hub.ref", last["head"]["sha"]).strip())
+
+
 def open_pull(repo, now):
-    found = gh_api(f"repos/{repo}/pulls?state=open&head={repo.split('/')[0]}:{BRANCH}&per_page=10")
+    found = pulls(repo, "open", 10)
     if not found:
         return None
     if len(found) > 1:
@@ -269,7 +311,6 @@ def open_pull(repo, now):
     head = pr["head"]["sha"]
     git("fetch", "-q", "origin", head)
     base = git("merge-base", "origin/main", head)
-    comments = gh_api(f"repos/{repo}/issues/{pr['number']}/comments?per_page=100") or []
     runs = gh_api(f"repos/{repo}/actions/runs?head_sha={head}&per_page=100")["workflow_runs"]
     return Pull(
         number=pr["number"],
@@ -279,7 +320,7 @@ def open_pull(repo, now):
         base=hub_ref_at(base),
         only_hub=only_hub_ref(git("diff", "--name-only", base, head).splitlines()),
         checks=verdict(runs, int(git("show", "-s", "--format=%ct", head)), now),
-        reported=any(marker(head) in (c.get("body") or "") for c in comments),
+        reported=any(marker(head) in c for c in comments(repo, pr["number"])),
     )
 
 
@@ -301,7 +342,7 @@ def delete_branch():
 def apply(step, repo, current, run_url):
     match step:
         case Close(pull, why):
-            run(["gh", "pr", "close", str(pull.number), "--repo", repo, "--comment", f"Closed: {why}."])
+            run(["gh", "pr", "close", str(pull.number), "--repo", repo, "--comment", f"Closed: {why}.\n\n{CLOSED}"])
             delete_branch()
         case Open(target):
             line = hub_line(current, target)
@@ -350,7 +391,7 @@ def follow():
     pin = pin_now()
     git("fetch", "-q", "origin", "main")
     current = hub_ref_at("origin/main")
-    steps = decide(current, pin, open_pull(repo, time.time()), status)
+    steps = decide(current, pin, open_pull(repo, time.time()), held_pull(repo), status)
     for step in steps:
         print(f"::notice::Hub follow: {'would ' if dry else ''}{describe(step)}")
         if not dry:
@@ -366,7 +407,12 @@ def main():
         print("::notice::Hub follow: skipped, HUB_FOLLOW_TOKEN isn't set (docs/RELEASING.md, \"Hub follow\")")
         output(attention="", again="true")
         return 0
-    follow()
+    try:
+        follow()
+    except RuntimeError as e:
+        print(f"::error::Hub follow: {e}")
+        output(attention=str(e), again="false")
+        return 1
     return 0
 
 
