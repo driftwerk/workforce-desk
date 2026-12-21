@@ -805,6 +805,16 @@ button.card-icon:hover:not(:disabled) {
   gap: 8px;
   align-items: center;
 }
+/* Sealed memory: the ability rows, as a list. */
+.sealed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sealed-content {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 .think-rows {
   border: 1px solid var(--border);
   border-radius: var(--radius);

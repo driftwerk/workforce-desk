@@ -28,7 +28,7 @@ const edited =
     return rules ? { rules: f(rules) } : l;
   };
 
-const unavailable = (e: unknown): boolean => e instanceof HubError && (e.status === 404 || e.status === 405);
+export const unavailable = (e: unknown): boolean => e instanceof HubError && (e.status === 404 || e.status === 405);
 
 /** Asks the agent, in their chat, to change `rule`: the request is typed
  *  for the person to finish and send. */
@@ -40,7 +40,7 @@ const askToChange = (agent: Agent, rule: SortRule): void => {
 
 /** What tells one hub from another for reading: a new token reads again,
  *  a new object for the same hub doesn't. */
-const hubKey = (hub: HubAccount | undefined): string | null => (hub ? `${hub.id}\n${hub.url}\n${hub.revision}` : null);
+export const hubKey = (hub: HubAccount | undefined): string | null => (hub ? `${hub.id}\n${hub.url}\n${hub.revision}` : null);
 
 /** The person's mail sorting rules on `hub`, read when `on` and read again
  *  whenever Desk comes back into view, as a rule changed in chat shows
