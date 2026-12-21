@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { textOf, type HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
-import { agentKey } from "../chat/types";
+import { agentKey, hubShown } from "../chat/types";
 import { sourceKey } from "../hubs/drain";
 import { historyOf } from "../notices/api";
 import { useDesk } from "../hub/store";
@@ -157,9 +157,11 @@ export function restoreAlarms(): () => void {
  *  sent while this Desk was away, which History says once it is missed. */
 export function alarmsFrom(hubId: string, agentId: string, messages: readonly HubMessage[], now = Date.now()): void {
   if (useDesk.getState().detached) return;
-  const agent = useChat.getState().roster.find((a) => a.hubId === hubId && a.id === agentId);
+  const { roster, hubs } = useChat.getState();
+  const agent = roster.find((a) => a.hubId === hubId && a.id === agentId);
   const key = agent ? agentKey(agent) : `${hubId}/${agentId}`;
   const name = agent?.name ?? agentId;
+  const hub = hubShown(hubs, hubId);
   const { agentAlarms, agentNotices } = useSettings.getState();
   for (const [id, at] of rung) if (now - at > MISSED_MS) rung.delete(id);
   const heard: Ringing[] = [];
@@ -173,10 +175,11 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
     if (!(alarm || notification) || rung.has(id) || !(age <= (notification ? MISSED_MS : LATE_MS))) continue;
     rung.set(id, at);
     if (notification) {
-      const r = notifying(agentNotices[key] ?? {}, { id, hubId, agentId, agent: name, agentKey: key, messageId: m.id, notification, sentAt: at }, now, age > LATE_MS);
+      const r = notifying(agentNotices[key] ?? {}, { id, hubId, agentId, agent: name, hub, agentKey: key, messageId: m.id, notification, sentAt: at }, now, age > LATE_MS);
       if (r) heard.push(r);
     } else {
-      const r = alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, agentKey: key, text: textOf(m), alarm }, now);
+      const historyRow = alarm?.notice ? { hubId, id: alarm.notice } : undefined;
+      const r = alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, hub, agentKey: key, text: textOf(m), alarm, historyRow }, now);
       if (r) raise(r);
     }
   }

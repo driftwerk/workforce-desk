@@ -4,14 +4,15 @@ import { focusMainWindow, invoke, subscribe } from "../platform";
 import { openAgent } from "../rooms/AgentPanel";
 import { useTheme } from "../theme/store";
 import type { Ringing } from "./alarm";
-import { answer } from "../notices/sync";
+import { answer, told } from "../notices/sync";
 import { openNotice } from "./open";
 import { conduct } from "./ring";
 import { restoreAlarms, snooze, useAlarms } from "./store";
 import { chooseScreens, onAlarmAction, onAlarmFit, onAlarmReady, plan, sendAlarmState, type AlarmAction, type AlarmFit, type Screens } from "./window";
 
 /** Opens what `r` is about: a notification where it says, which answers
- *  it; else its agent's conversation. */
+ *  it; else its agent's conversation, telling a reminder's hub it was
+ *  opened. */
 const open = (r: Ringing): void => {
   if (r.notice) {
     openNotice({ agentKey: r.agentKey, messageId: r.notice.messageId, open: r.notice.open });
@@ -19,6 +20,7 @@ const open = (r: Ringing): void => {
   }
   void focusMainWindow().catch(() => undefined);
   openAgent(r.agentKey);
+  told(r, "opened");
 };
 
 /** What each popup asks of its alarm. */

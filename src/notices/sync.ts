@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { HistoryRow, Ringing } from "../alarms/alarm";
 import { dismiss, settleNotices, useAlarms } from "../alarms/store";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
@@ -63,20 +64,33 @@ export function actOn(hubId: string, id: string, action: NoticeAction): void {
     .catch(warn(`tell ${hub.label} the notification was ${action}`));
 }
 
-/** Answers pop-up `id` here, and tells its hub when it is a notification
- *  (never a trial). */
+/** The row of your History pop-up `r` is: a notification's, or a
+ *  reminder's its hub kept; never a trial's. */
+const rowOf = (r: Ringing): HistoryRow | undefined => (r.trial ? undefined : (r.notice ?? r.historyRow));
+
+/** Tells the hub of pop-up `r`'s row in your History what you did with it. */
+export function told(r: Ringing, action: Exclude<NoticeAction, "seen">): void {
+  const row = rowOf(r);
+  if (row) actOn(row.hubId, row.id, action);
+}
+
+/** Answers pop-up `id` here, and tells its hub when it is a row of your
+ *  History. */
 export function answer(id: string, action: Exclude<NoticeAction, "seen">): void {
   const r = useAlarms.getState().ringing.find((x) => x.id === id);
   dismiss(id);
-  if (r?.notice && !r.trial) actOn(r.notice.hubId, r.notice.id, action);
+  if (r) told(r, action);
 }
 
-/** Closes the pop-up of hub `hubId`'s notification `id`, answered in
- *  History. */
+/** Closes the pop-up of hub `hubId`'s row `id` of your History, answered
+ *  there. */
 export const closeShown = (hubId: string, id: string): void =>
   useAlarms
     .getState()
-    .ringing.filter((r) => r.notice?.hubId === hubId && r.notice.id === id)
+    .ringing.filter((r) => {
+      const row = rowOf(r);
+      return row?.hubId === hubId && row.id === id;
+    })
     .forEach((r) => dismiss(r.id));
 
 /** Opens History at `whose`'s notifications. */

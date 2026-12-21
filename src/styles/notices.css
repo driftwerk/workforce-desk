@@ -1,5 +1,6 @@
-/* Notifications: your history of what agents notified you of, and what they
-   wait to tell you. */
+/* Notifications: your history of what agents notified you of and the
+   reminders that went off, and what they wait to tell you; in full, and as
+   one agent's tab. */
 
 .notices {
   height: 100%;
@@ -23,8 +24,11 @@
   font-size: 26px;
   letter-spacing: -0.02em;
 }
-.notices-seen {
+.notices-head-acts {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 .notices .chip.sig {
   border-color: transparent;
@@ -113,6 +117,11 @@
   flex-direction: column;
   gap: 2px;
 }
+.notice-from {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
 .notice-title {
   font-weight: 600;
   font-size: 15px;
@@ -142,10 +151,19 @@
   color: var(--faint);
   white-space: nowrap;
 }
+.notice-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .notice-act {
   flex: none;
   min-height: 32px;
   padding: 0 14px;
+}
+.notice-delete {
+  align-self: center;
 }
 .notices-older {
   align-self: center;

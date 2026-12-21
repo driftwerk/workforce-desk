@@ -17,7 +17,7 @@ const { useHost } = await import("../shell/host");
 const { alarmsFrom, LATE_MS, MISSED_MS, resetAlarms, useAlarms } = await import("../alarms/store");
 const { notifying } = await import("../alarms/alarm");
 const { raise } = await import("../alarms/store");
-const { answer, noticesMoved, resetNotices, useNotices } = await import("./sync");
+const { answer, closeShown, noticesMoved, resetNotices, useNotices } = await import("./sync");
 
 const NOW = Date.parse("2026-12-18T14:00:00Z");
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
@@ -114,6 +114,37 @@ describe("a notification Desk hears of late", () => {
     await drained("n1", NOW - 60_000);
     await drained("n1", NOW - 60_000);
     expect(shown()).toHaveLength(1);
+  });
+});
+
+describe("a reminder kept in History", () => {
+  /** The message reminder `name` rang with, its hub keeping it as `row`. */
+  const rang = (name: string, row?: string): HubMessage => ({
+    id: `m-${name}`,
+    from: "assistant",
+    text: `\u{1f514} Reminder: ${name}`,
+    at: new Date(NOW).toISOString(),
+    mark: { delivery: "reminder", alarm: { name, ...(row ? { notice: row } : {}) } },
+  });
+
+  it("tells its hub when it is dismissed, and closes when dismissed on the other computer", async () => {
+    hub.notices.push(notice("r1", NOW, { kind: "reminder" }), notice("r2", NOW, { kind: "reminder" }));
+    alarmsFrom("dw", "ada", [rang("stretch", "r1"), rang("water", "r2")], NOW);
+    const ringing = useAlarms.getState().ringing;
+    expect(ringing.map((r) => r.historyRow?.id).sort()).toEqual(["r1", "r2"]);
+    answer(ringing.find((r) => r.historyRow?.id === "r1")!.id, "dismissed");
+    await settled();
+    expect(hub.notices[0]).toMatchObject({ state: "dismissed", acted_on: "Desk Mac" });
+    hub.act("r2", "opened", "Studio Mac");
+    closeShown("dw", "r2");
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("is told nowhere when its hub kept none", async () => {
+    alarmsFrom("dw", "ada", [rang("stretch")], NOW);
+    answer(useAlarms.getState().ringing[0]!.id, "dismissed");
+    await settled();
+    expect(hub.calls).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@ import { textOf, type HubMessage } from "../chat/history";
 import { ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, splitKey, threadKey, threadParent } from "../chat/thread";
-import { agentKey, DESK_DM, FEATURES, type Agent, type HubAccount } from "../chat/types";
+import { agentKey, DESK_DM, FEATURES, hubShown, sender, type Agent, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
@@ -125,13 +125,13 @@ const alsoSystem = (key: string): boolean => useSettings.getState().agentNotices
 async function arrived(hub: HubAccount, d: Delivered) {
   await drainer.drain(hub, d.agentId, d.channel).catch(() => false);
   const said = drainer.said(hub.id, d.agentId, d.messageId);
-  const { roster } = useChat.getState();
+  const { roster, hubs } = useChat.getState();
   const agent = roster.find((a) => a.hubId === hub.id && a.id === d.agentId);
   if (d.channel === DESK_DM) void refreshDms(hub);
   const parent = threadParent(d.channel);
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);
-  const notice = deliveryNotice(hub, d, said, agent?.name ?? d.agentId);
+  const notice = deliveryNotice(hub, d, said, sender(agent?.name ?? d.agentId, hubShown(hubs, hub.id)));
   if (notice && (d.kind !== "notification" || alsoSystem(agent ? agentKey(agent) : `${hub.id}/${d.agentId}`))) notifyPlace(notice);
   if (d.kind === "notification" || ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
