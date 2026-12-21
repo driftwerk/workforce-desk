@@ -49,7 +49,7 @@ if [ "$state" = ok ]; then
 fi
 
 if [ -n "$existing" ] && [ "${ONCE:-}" = true ] &&
-    [ "$(gh issue view "$existing" --json body,comments --jq '((.comments | last | .body) // .body) | split("\n")[0]')" = "$what" ]; then
+    [ "$(gh issue view "$existing" --json body,comments --jq '((.comments | last | .body) // .body) | split("\n")[0] | rtrimstr("\r")')" = "$what" ]; then
     exit 0
 fi
 
