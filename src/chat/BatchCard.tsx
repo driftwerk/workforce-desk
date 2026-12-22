@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { decideApprovals, readBatch } from "../hubs/surface";
 import { useFloorRead } from "../floor/store";
+import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
 import "../styles/computer.css";
 import { Unconnected } from "./Approvals";
-import { cell, changes, folded, outcome, pending, sentence, summary, UNDO, type BatchRequest, type BatchView, type ViewField } from "./batch";
+import { cell, changes, folded, outcome, pending, sentence, summary, trusted, trustWords, UNDO, type BatchRequest, type BatchView, type ViewField } from "./batch";
 import { useChat } from "./store";
 import type { DeskBatch, HubAccount } from "./types";
 
@@ -164,8 +165,10 @@ function OneRequest({ request }: { request: BatchRequest }) {
 
 /** The card a batch of routed approvals is asked on: what the agent wants
  *  to do, in words, and each request it asked, to approve all, only those
- *  ticked, or deny all. Requests that join show as they come; answered here
- *  or anywhere else, it folds to one line of what became of them, said in
+ *  ticked, or deny all; where the hub says its action can be trusted, with
+ *  a tick box to not be asked about it again today. Requests that join show
+ *  as they come; answered here or anywhere else, it folds to one line of
+ *  what became of them, said in
  *  the one status line it keeps. Decided from its buttons, focus stays on
  *  them, and moves to that line once the card folds. */
 export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBatch; said: string }) {
@@ -174,6 +177,7 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
   const [{ view, gone, problem: unread }, reread] = useBatch(hub, batch);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [trustToday, setTrustToday] = useState(false);
   const [told, setTold] = useState<{ said: string; problem: string | null } | null>(null);
   const group = useRef<HTMLDivElement>(null);
   const result = useRef<HTMLSpanElement>(null);
@@ -191,12 +195,17 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
     if (!hub || !requests.length || deciding.current) return;
     deciding.current = true;
     setBusy(true);
+    const trust = approve && trustToday && view?.trustable ? { batch: batch.id, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } : undefined;
     const answered = await decideApprovals(
       hub,
       requests.map((r) => ({ request_id: r.request_id, choice: approve ? "allow_once" : "deny_once" })),
+      trust,
     ).then(
       (results) => outcome(results, approve),
-      (e: unknown) => ({ said: "", problem: plainError(e) }),
+      (e: unknown) => {
+        if (trust && e instanceof HubError && e.status === 403) setTrustToday(false);
+        return { said: "", problem: plainError(e) };
+      },
     );
     refocus.current = !!group.current?.contains(document.activeElement);
     await reread();
@@ -241,6 +250,12 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
             )}
             {view && (
               <span className="dm-action-buttons approval-buttons">
+                {view.trustable && (
+                  <label className="approval-trust small muted">
+                    <input type="checkbox" checked={trustToday} onChange={(e) => setTrustToday(e.target.checked)} />
+                    {trustWords(view)}
+                  </label>
+                )}
                 <button type="button" className="btn btn-ghost" aria-disabled={busy} onClick={() => void decide(waiting, false)}>
                   {alone ? "Deny" : "Deny all"}
                 </button>
@@ -264,7 +279,7 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
           </svg>
         )}
         <span ref={result} tabIndex={-1} role="status">
-          {done ? folded(view, me) : (told?.said ?? "")}
+          {done ? (trusted(view) ? `${folded(view, me)} ${view.agent.name} won’t ask again today for this.` : folded(view, me)) : (told?.said ?? "")}
         </span>
       </p>
       {problem && (
