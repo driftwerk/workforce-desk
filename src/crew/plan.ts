@@ -87,35 +87,37 @@ export const waves = (tickets: readonly PlanTicket[]): string[][] => {
 const startable = (t: PlanTicket, states: ReadonlyMap<string, TicketState>): boolean =>
   t.state === "todo" && !t.heldBack && !t.assigned && !t.starting && t.needs.every((n) => states.get(n) === "done");
 
+/** Where a ticket of a plan stands, as its progress counts it; null once
+ *  it is dropped, which counts nowhere. */
+export type Stand = "done" | "doing" | "review" | "ready" | "blocked" | "waiting";
+
+export const standOf = (t: PlanTicket, states: ReadonlyMap<string, TicketState>): Stand | null => {
+  switch (t.state) {
+    case "dropped":
+      return null;
+    case "done":
+    case "review":
+    case "doing":
+      return t.state;
+    case "todo":
+    case "backlog":
+      if (t.state === "todo" && (t.starting || t.assigned)) return "doing";
+      if (t.heldBack || t.needs.some((n) => states.get(n) === "dropped")) return "blocked";
+      return startable(t, states) ? "ready" : "waiting";
+  }
+};
+
 /** Where a plan's tickets stand. */
 export const progress = (tickets: readonly PlanTicket[]): BossPlanProgress => {
   const states = new Map(tickets.map((t) => [t.id, t.state]));
   const p: BossPlanProgress = { done: 0, doing: 0, review: 0, ready: 0, blocked: 0, waiting: 0, total: 0, next: [], holding: [] };
   const next: PlanTicket[] = [];
   for (const t of tickets) {
-    switch (t.state) {
-      case "dropped":
-        continue;
-      case "done":
-        p.done++;
-        break;
-      case "review":
-        p.review++;
-        break;
-      case "doing":
-        p.doing++;
-        break;
-      case "todo":
-      case "backlog":
-        if (t.state === "todo" && (t.starting || t.assigned)) p.doing++;
-        else if (t.heldBack || t.needs.some((n) => states.get(n) === "dropped")) p.blocked++;
-        else if (startable(t, states)) {
-          p.ready++;
-          next.push(t);
-        } else p.waiting++;
-        break;
-    }
+    const stand = standOf(t, states);
+    if (stand === null) continue;
+    p[stand]++;
     p.total++;
+    if (stand === "ready") next.push(t);
   }
   p.next = byRank(next).map(nameOf);
   p.holding = holding(tickets).map(nameOf);
@@ -269,6 +271,9 @@ export const full = (p: BossPlanProgress, cap: number | null): string | null => 
   return `holds ${held.length} of ${cap} ${cap === 1 ? "session" : "sessions"}: ${held.join(", ")}`;
 };
 
+/** "3 of 8 done · 3 running": how far a plan has got, in a list's line. */
+export const countsLine = (p: BossPlanProgress): string => [`${p.done} of ${p.total} done`, p.doing > 0 ? `${p.doing} running` : null].filter(Boolean).join(" · ");
+
 /** "3 of 8 done · 3 running · next ACM-16 when a slot frees", or, while it
  *  holds all it may run at once (`cap`), what holds them. */
 export const progressLine = (p: BossPlanProgress, cap: number | null = null): string => {
@@ -287,6 +292,72 @@ export const progressLine = (p: BossPlanProgress, cap: number | null = null): st
 /** The bar's segments, in order, with how many each is; none of none. */
 export const segments = (p: BossPlanProgress): { kind: "done" | "doing" | "review" | "ready" | "blocked" | "waiting"; n: number }[] =>
   (["done", "doing", "review", "ready", "blocked", "waiting"] as const).map((kind) => ({ kind, n: p[kind] })).filter((s) => s.n > 0);
+
+/** Whether plan `p` is finished or ended. */
+export const over = (p: Pick<BossPlan, "state">): boolean => p.state === "done" || p.state === "dropped";
+
+/** The groups a plan's tickets are shown in, in this order. */
+export const GROUPS = ["doing", "ready", "waiting", "done"] as const;
+export type GroupId = (typeof GROUPS)[number];
+
+const GROUP_OF: Record<Stand, GroupId> = { doing: "doing", review: "doing", ready: "ready", blocked: "waiting", waiting: "waiting", done: "done" };
+
+/** A plan's ticket in its group, with what it waits on or is at. */
+export interface GroupRow {
+  ticket: BossPlanTicket;
+  why: string | null;
+}
+
+/** Why `t` waits, or where it is at, in words: dropped, what holds it,
+ *  what it needs that isn't done, Backlog, review or starting. */
+const whyOf = (t: BossPlanTicket, rule: PlanTicket, stand: Stand | null, byId: ReadonlyMap<string, PlanTicket>): string | null => {
+  if (stand === null) return "dropped";
+  if (stand === "done") return null;
+  if (t.held) return `held: ${t.held}`;
+  if (rule.heldBack) return `needs you: ${rule.heldBack}`;
+  if (GROUP_OF[stand] === "waiting") {
+    const named = (ids: readonly string[]) => ids.map((n) => (byId.has(n) ? nameOf(byId.get(n)!) : "a ticket outside the plan")).join(", ");
+    const dropped = rule.needs.filter((n) => byId.get(n)?.state === "dropped");
+    if (dropped.length > 0) return `after ${named(dropped)} (dropped)`;
+    const unmet = rule.needs.filter((n) => byId.get(n)?.state !== "done");
+    if (unmet.length > 0) return `after ${named(unmet)}`;
+    return rule.state === "backlog" ? "in Backlog" : null;
+  }
+  if (stand === "review") return "in review";
+  return rule.starting ? "starting" : null;
+};
+
+/** A plan's tickets in Doing, Ready, Waiting and Done, each in the order
+ *  the plan runs them, as `progress` counts them, but for a dropped ticket:
+ *  it is in Done, said dropped, though `progress` counts it nowhere. */
+export const planGroups = (tickets: readonly BossPlanTicket[]): { id: GroupId; rows: GroupRow[] }[] => {
+  const rules = tickets.map(ruled);
+  const byId = new Map(rules.map((r) => [r.id, r] as const));
+  const states = new Map(rules.map((r) => [r.id, r.state] as const));
+  const ticketOf = new Map(tickets.map((t) => [t.id, t] as const));
+  const placed = waves(rules)
+    .flat()
+    .map((id) => {
+      const rule = byId.get(id)!;
+      const stand = standOf(rule, states);
+      const ticket = ticketOf.get(id)!;
+      return { group: stand === null ? "done" : GROUP_OF[stand], row: { ticket, why: whyOf(ticket, rule, stand, byId) } };
+    });
+  return GROUPS.map((id) => ({ id, rows: placed.filter((p) => p.group === id).map((p) => p.row) }));
+};
+
+/** What a plan's line in a list says it needs or why it is stopped, after
+ *  its counts; none while it just runs. */
+export const planNote = (p: BossPlan, now: BossPlanProgress): string | null => {
+  if (p.state === "proposed") return "Draft: waits for you to review it";
+  if (awaiting(p)) return "A change waits for you";
+  if (over(p)) return null;
+  if (p.state === "paused" && p.paused) return pausedLabel(p, "Paused", true);
+  if (p.held) return `New starts held: ${p.held}`;
+  const held = full(now, p.limit ?? p.parallel);
+  if (held) return held.charAt(0).toUpperCase() + held.slice(1);
+  return now.next.length > 0 ? `Next ${now.next.slice(0, 3).join(", ")} when a slot frees` : null;
+};
 
 /** The revision `n` of `p`, when it has it. */
 export const revisionOf = (p: Pick<BossPlanDetail, "revisions">, n: number): BossPlanRevision | undefined =>
