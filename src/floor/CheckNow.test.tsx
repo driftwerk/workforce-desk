@@ -135,6 +135,13 @@ describe("Check now", () => {
     expect(said[1]).toMatch(/^Desk couldn’t check the plans on Hub b just now: /);
   });
 
+  it("says the hubs need an update when none of them could check", async () => {
+    setUp({ local: { check: null }, b: { check: null } });
+    render(<CheckNow hubIds={["local", "b"]} />);
+    await press();
+    expect(lines().map(([text]) => text)).toEqual(["These hubs can’t check their plans yet: they need an update."]);
+  });
+
   it("drops what a hub paired again meanwhile answered", async () => {
     let answer!: (c: UsageChecks) => void;
     setUp({ local: { check: vi.fn(() => new Promise<UsageChecks>((r) => (answer = r))) } });

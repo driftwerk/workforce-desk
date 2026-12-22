@@ -30,26 +30,22 @@ const checkOn = async (hub: HubAccount): Promise<Found> => {
   return now?.url === hub.url && now.revision === hub.revision ? found : { kind: "moved" };
 };
 
-/** Each hub's checks as lines, of `kind` alone when given. A hub too old to
- *  check is said only when it is the one checked. */
+/** Each hub's checks as lines, of `kind` alone when given. Hubs too old to
+ *  check are said only when no hub could. */
 const linesOf = (results: readonly { hub: HubAccount; found: Found }[], kind: PlanKind | undefined): Line[] => {
   const one = results.length === 1;
-  const lines = results.flatMap(({ hub, found }): Line[] => {
-    switch (found.kind) {
-      case "checked":
-        return found.checks
-          .filter((c) => !kind || c.kind === kind)
-          .map((c, j) => ({ key: `${hub.id}/${j}`, text: c.said, tone: TONE[c.state] }));
-      case "older":
-        return one ? [{ key: `${hub.id}/older`, text: "This hub can’t check its plans yet: it needs an update.", tone: "muted" }] : [];
-      case "failed":
-        return [{ key: `${hub.id}/failed`, text: `Desk couldn’t check the plans${one ? "" : ` on ${hub.label}`} just now: ${found.why}`, tone: "state-blocked" }];
-      case "moved":
-        return [];
-    }
-  });
-  const quiet = results.every(({ found }) => found.kind === "checked");
-  return lines.length === 0 && quiet ? [{ key: "none", text: "There are no plans to check.", tone: "muted" }] : lines;
+  const lines = results.flatMap(({ hub, found }): Line[] =>
+    found.kind === "checked"
+      ? found.checks.filter((c) => !kind || c.kind === kind).map((c, j) => ({ key: `${hub.id}/${j}`, text: c.said, tone: TONE[c.state] }))
+      : found.kind === "failed"
+        ? [{ key: `${hub.id}/failed`, text: `Desk couldn’t check the plans${one ? "" : ` on ${hub.label}`} just now: ${found.why}`, tone: "state-blocked" }]
+        : [],
+  );
+  const any = (k: Found["kind"]) => results.some(({ found }) => found.kind === k);
+  if (lines.length > 0) return lines;
+  if (any("checked")) return [{ key: "none", text: "There are no plans to check.", tone: "muted" }];
+  if (any("older")) return [{ key: "older", text: one ? "This hub can’t check its plans yet: it needs an update." : "These hubs can’t check their plans yet: they need an update.", tone: "muted" }];
+  return [];
 };
 
 /** "Check now": every plan login on these hubs read at once, and what each
