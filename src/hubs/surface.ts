@@ -1,5 +1,6 @@
 import { absent } from "../chat/history";
-import type { HubAccount, PermissionChoice } from "../chat/types";
+import type { BatchView, DecisionResult, RequestState } from "../chat/batch";
+import type { DeskBatch, HubAccount, PermissionChoice } from "../chat/types";
 import type { ReadPoint } from "../hub/types";
 import { refusal } from "../hub/client";
 import { jsonBody, pairedHub } from "../hub/net";
@@ -76,6 +77,40 @@ export const decideApproval = async (hub: HubAccount, requestId: string, choice:
   const res = await call(hub, "POST", `/api/approvals/${encodeURIComponent(requestId)}/decision`, { choice });
   if (!res.ok) throw await refusal(res);
   return ((await res.json()) as { status: Decided }).status;
+};
+
+/** The card of `batch` as its hub reads it for you now; null where the hub
+ *  has no such batch for you (or no batches at all). */
+export const readBatch = async (hub: HubAccount, batch: DeskBatch): Promise<BatchView | null> => {
+  const query = `since=${encodeURIComponent(batch.since)}&card=${encodeURIComponent(batch.card)}`;
+  const res = await call(hub, "GET", `/api/approvals/batches/${encodeURIComponent(batch.id)}?${query}`);
+  if (absent(res)) return null;
+  if (!res.ok) throw await refusal(res);
+  return (await res.json()) as BatchView;
+};
+
+/** The most decisions a hub takes in one go. */
+const MOST_DECISIONS = 500;
+
+/** Decides several routed approvals at once, a part at a time (each part
+ *  resumes its runs once): how each came out, in the order asked. */
+export const decideApprovals = async (hub: HubAccount, decisions: readonly { request_id: string; choice: PermissionChoice }[]): Promise<DecisionResult[]> => {
+  const parts = Array.from({ length: Math.ceil(decisions.length / MOST_DECISIONS) }, (_, i) => decisions.slice(i * MOST_DECISIONS, (i + 1) * MOST_DECISIONS));
+  return parts.reduce<Promise<DecisionResult[]>>(async (before, part) => {
+    const done = await before;
+    const res = await call(hub, "POST", "/api/approvals/decisions", { decisions: part });
+    if (!res.ok) throw await refusal(res);
+    return [...done, ...((await res.json()) as { results: DecisionResult[] }).results];
+  }, Promise.resolve([]));
+};
+
+/** Where a routed approval stands now; null where the hub can't say (an
+ *  older one, or a request that isn't yours to read). */
+export const approvalState = async (hub: HubAccount, requestId: string): Promise<RequestState | null> => {
+  const res = await call(hub, "GET", `/api/approvals/${encodeURIComponent(requestId)}`);
+  if (absent(res)) return null;
+  if (!res.ok) throw await refusal(res);
+  return (await res.json()) as RequestState;
 };
 
 /** Unpairs this device from `hub`, so what it set up for rooms on this computer

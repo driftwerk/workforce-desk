@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../hubs/surface", () => ({ decideApproval: vi.fn() }));
+vi.mock("../hubs/surface", () => ({ decideApproval: vi.fn(), approvalState: vi.fn() }));
 
-const { decideApproval } = await import("../hubs/surface");
+const { approvalState, decideApproval } = await import("../hubs/surface");
+const { useFloor } = await import("../floor/store");
 const { useChat } = await import("./store");
 const { useUi } = await import("../shell/ui");
 const { PromptCard, RoutedApproval } = await import("./Approvals");
@@ -12,6 +13,8 @@ beforeEach(() => {
   localStorage.clear();
   useChat.setState({ hubs: [{ id: "dw", label: "Driftwerk", url: "https://dw.example", local: false, revision: "t" }] });
   vi.mocked(decideApproval).mockReset();
+  vi.mocked(approvalState).mockReset().mockResolvedValue({ request_id: "q1", status: "pending", resolved_by: null, resolved_at: null });
+  useChat.setState({ me: { dw: { id: "p1", name: null, picture: null } } });
 });
 afterEach(cleanup);
 
@@ -38,6 +41,44 @@ describe("an approval routed to a conversation", () => {
     expect(screen.getByText("Its workspace isn’t connected to Desk any more.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
     expect(opened).toHaveBeenCalledWith("hubs");
+  });
+
+  it("folds when it was answered elsewhere, read again when the hub says your floor changed", async () => {
+    render(<RoutedApproval hubId="dw" requestId="q1" />);
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toBe("Waiting for your answer");
+    vi.mocked(approvalState).mockResolvedValue({ request_id: "q1", status: "denied", resolved_by: "p2", resolved_at: "2026-12-22T06:29:00Z" });
+    await act(async () => useFloor.setState({ hubs: { dw: { state: "ready", floor: null, usage: null, offset: 0, stale: false, at: "2026-12-22T06:29:01Z" } } }));
+    expect(screen.getByRole("status").textContent).toBe("Answered elsewhere: denied.");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(approvalState).toHaveBeenCalledTimes(2);
+    await act(async () => useFloor.setState({ hubs: { dw: { state: "ready", floor: null, usage: null, offset: 0, stale: false, at: "2026-12-22T06:40:00Z" } } }));
+    expect(approvalState).toHaveBeenCalledTimes(2);
+  });
+
+  it("says you answered it from another computer, or that it lapsed", async () => {
+    vi.mocked(approvalState).mockResolvedValue({ request_id: "q1", status: "approved", resolved_by: "p1", resolved_at: "2026-12-22T06:29:00Z" });
+    render(<RoutedApproval hubId="dw" requestId="q1" />);
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toBe("You approved this.");
+    cleanup();
+    vi.mocked(approvalState).mockResolvedValue({ request_id: "q1", status: "expired", resolved_by: null, resolved_at: "2026-12-22T06:29:00Z" });
+    render(<RoutedApproval hubId="dw" requestId="q1" />);
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toBe("It lapsed before anyone answered.");
+  });
+
+  it("stays as it is with a hub too old to say where a request stands, or one that can't be reached", async () => {
+    vi.mocked(approvalState).mockResolvedValue(null);
+    render(<RoutedApproval hubId="dw" requestId="q1" />);
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toBe("Waiting for your answer");
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+    cleanup();
+    vi.mocked(approvalState).mockRejectedValue(new Error("offline"));
+    render(<RoutedApproval hubId="dw" requestId="q1" />);
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
   });
 
   it("alerts you when the answer didn't go through, and keeps its buttons", async () => {

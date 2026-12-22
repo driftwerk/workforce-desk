@@ -201,6 +201,42 @@ describe("what's delivered into a DM", () => {
     expect(screen.getByText("Approval")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
+
+  it("asks a batch of routed approvals on its card, in its live words, in place of the single card", async () => {
+    const view = {
+      agent: { id: "allan", name: "Allan" },
+      action: { one: "update an issue", many: "update {n} issues", service: "Linear" },
+      connection: null,
+      undo: "undoable",
+      from: null,
+      columns: ["Issue"],
+      requests: ["Flaky login test", "Slow search"].map((value, i) => ({
+        request_id: `q${i}`,
+        status: "pending",
+        fields: [{ label: "Issue", value, kind: "text" }],
+        reason: "",
+        created_at: "2026-10-28T09:00:00Z",
+        resolved_by: null,
+        resolved_at: null,
+      })),
+    };
+    const fetched: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        fetched.push(String(input));
+        return new Response(JSON.stringify(view), { headers: { "content-type": "application/json" } });
+      }),
+    );
+    const batch = { id: "b1", since: "2026-10-28T09:00:00Z", card: "h1" };
+    show(history({ messages: [{ ...msg("h1", "assistant", "Allan wants to update an issue in Linear.", "2026-10-28T09:00:00Z"), delivery: "approval", requestId: "q0", batch }] }));
+    expect(await screen.findByText("Allan wants to update 2 issues in Linear.")).toBeTruthy();
+    expect(screen.queryByText("Allan wants to update an issue in Linear.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve all 2" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(fetched.some((url) => url.includes("/api/approvals/batches/b1?since=") && url.includes("card=h1"))).toBe(true);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("pictures in a DM", () => {

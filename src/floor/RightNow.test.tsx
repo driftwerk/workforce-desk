@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
+import { FEATURES } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { HubError, type DeskHub } from "../hub/client";
 import type { Choice, Room, Session } from "../hub/types";
@@ -441,6 +442,64 @@ describe("Right now's needs, answered in place", () => {
     ]);
     render(<RightNow brief={null} />);
     expect(within(needRows()[0]!).getByText("slack.send would send to slack #ops. Even acting on its own, it asks first: it sends to someone new")).toBeTruthy();
+  });
+
+  describe("a batch of routed approvals", () => {
+    const books = need("batch:b1", agent("kat", "Kat"), {
+      kind: "approval",
+      ask: "explain 12 bank transactions in FreeAgent",
+      since: at(19),
+      place: { kind: "room", room: "r1", thread: null },
+      answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: Array.from({ length: 12 }, (_, i) => `r${i + 1}`) } },
+    });
+    const issue = need("routed:q1", agent("scout", "Scout"), {
+      kind: "approval",
+      ask: "update an issue in Linear: Issue: Flaky login test · State: Done",
+      since: at(4),
+      answer: { kind: "decide", at: { kind: "routed", requestId: "q1" } },
+    });
+
+    it("is one row in words, approved or denied all at once, and reviewed in its chat", async () => {
+      show([books]);
+      render(<RightNow brief={null} />);
+      const row = needRows()[0]!;
+      expect(row.textContent).toContain("Kat");
+      expect(row.textContent).toContain("wants to explain 12 bank transactions in FreeAgent");
+      expect(row.textContent).not.toMatch(/freeagent\.|batch:|b1/);
+      expect(actions(row)).toEqual([
+        "Review Kat’s requests in chat",
+        "Deny all “explain 12 bank transactions in FreeAgent” for Kat",
+        "Approve all 12 “explain 12 bank transactions in FreeAgent” for Kat",
+      ]);
+      fireEvent.click(within(row).getByRole("button", { name: "Review Kat’s requests in chat" }));
+      expect(openTarget).toHaveBeenLastCalledWith({ kind: "room", roomId: "r1", threadId: null }, { beside: true });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12 “explain 12 bank transactions in FreeAgent” for Kat" })));
+      expect(hubs.local!.decided).toEqual([{ at: { kind: "batch", batch: "b1", requestIds: Array.from({ length: 12 }, (_, i) => `r${i + 1}`) }, choice: "allow" }]);
+    });
+
+    it("denies all of it, and nothing anywhere approves every need at once", async () => {
+      show([books, issue]);
+      render(<RightNow brief={null} />);
+      expect(screen.queryByRole("button", { name: /^Approve all$|Approve everything|Approve all needs/ })).toBeNull();
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Deny all “explain 12 bank transactions in FreeAgent” for Kat" })));
+      expect(hubs.local!.decided).toEqual([{ at: { kind: "batch", batch: "b1", requestIds: expect.any(Array) }, choice: "deny" }]);
+    });
+
+    it("asks a lone request from a hub that batches them as Approve or Deny, in words", () => {
+      show([issue]);
+      useChat.setState({ hubFeatures: { local: new Set([FEATURES.approvalBatches]) } });
+      render(<RightNow brief={null} />);
+      const row = needRows()[0]!;
+      expect(row.textContent).toContain("wants to update an issue in Linear: Issue: Flaky login test · State: Done");
+      expect(row.textContent).not.toContain("linear.issue_update");
+      expect(within(row).getAllByRole("button").filter((b) => b.tabIndex !== -1).map((b) => b.textContent)).toEqual(["Review in chat", "Deny", "Approve"]);
+    });
+
+    it("leaves a need of a kind a newer hub answers unanswerable here", () => {
+      show([need("newer:1", agent("scout", "Scout"), { kind: "approval", ask: "Something new", answer: { kind: "decide", at: { kind: "other" } } })]);
+      render(<RightNow brief={null} />);
+      expect(within(needRows()[0]!).queryByRole("button", { name: /Allow|Approve|Deny/ })).toBeNull();
+    });
   });
 
   it("opens from the row's body, beside the Floor, and replies there too", () => {
