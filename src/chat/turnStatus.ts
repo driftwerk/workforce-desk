@@ -1,5 +1,5 @@
 import { elapsed } from "../rooms/progress";
-import { statusOf as lineOf, type ConversationState, type HeardProgress, type Turn, type Working } from "./conversation";
+import { statusOf as lineOf, type ConversationState, type HeardProgress, type OwnDoing, type Turn, type Working } from "./conversation";
 import { splitKey } from "./thread";
 import { toolNameOf } from "./toolLine";
 import type { PlanItem, ToolCall } from "./types";
@@ -47,6 +47,10 @@ export const MOVING: ReadonlySet<TurnStatus> = new Set(["starting", "thinking", 
  *  looks stuck. */
 export const STALL_MS = 180_000;
 
+/** How long a boss's turn its hub hears nothing of may go before it looks
+ *  stuck: its hub stops it and starts again not long after. */
+export const QUIET_STUCK_MS = 60_000;
+
 /** A turn the person paused: when it started, and when they paused it. */
 export interface PausedTurn {
   since: number;
@@ -62,6 +66,8 @@ export interface Live {
   turn?: Turn;
   prompts: number;
   paused?: PausedTurn;
+  /** What a boss's own turn that has said nothing for a while is doing. */
+  doing?: OwnDoing;
 }
 
 /** The turn a conversation's card is for: of the turns still going, the
@@ -100,6 +106,9 @@ export const turnStatus = (live: Live, now: number): TurnStatus => {
   if (w.phase === "writing") return "writing";
   const quiet = quietFor(live.turn?.progress, now);
   if (quiet !== null && quiet >= STALL_MS) return "stuck";
+  const d = live.doing;
+  if (d?.kind === "quiet" && now - d.since >= QUIET_STUCK_MS) return "stuck";
+  if (d) return d.kind === "tool" ? "working" : "thinking";
   return w.phase === "thinking" ? "thinking" : "working";
 };
 
@@ -193,6 +202,13 @@ const lastDone = (steps: readonly StepShown[], actions: readonly ActionShown[], 
   return w?.step ?? null;
 };
 
+/** What a boss's own turn is doing, in a few words, and for how long:
+ *  "Running crew.sessions · 2m 14s". */
+export const doingLine = (d: OwnDoing, now: number): string => {
+  const what = d.kind === "tool" ? `Running ${toolNameOf(d.tool)}` : d.kind === "thinking" ? "Thinking" : "No word from the model";
+  return `${what} · ${elapsed(now - d.since)}`;
+};
+
 /** "in about 3m", "in under a minute". */
 const inAbout = (ms: number): string => (ms < 60_000 ? "in under a minute" : `in about ${Math.round(ms / 60_000)}m`);
 
@@ -205,6 +221,12 @@ export const heartbeatOf = (
   now: number,
 ): { headline: string; detail: string | null } => {
   const quiet = quietFor(live.turn?.progress, now);
+  const d = live.doing;
+  if (d && (status === "stuck" || MOVING.has(status)))
+    return {
+      headline: doingLine(d, now),
+      detail: status === "stuck" ? "It stops and starts again by itself if it stays quiet" : null,
+    };
   switch (status) {
     case "stuck":
       return {
@@ -301,7 +323,9 @@ export const footerOf = (live: Live, count: number, now: number): string[] => {
 /** A conversation's turn as its card is drawn from, while one runs or
  *  waits on you or paused; null while it's idle. */
 export const liveOf = (c: ConversationState, paused?: PausedTurn): Live | null =>
-  c.working || paused || c.prompts.length ? { working: c.working, turn: currentTurn(c), prompts: c.prompts.length, paused } : null;
+  c.working || paused || c.prompts.length
+    ? { working: c.working, turn: currentTurn(c), prompts: c.prompts.length, paused, ...(c.ownDoing ? { doing: c.ownDoing } : {}) }
+    : null;
 
 /** What an agent is doing, for its row in the agent list: its turn's
  *  status while one runs, Queued while messages wait for it, nothing while

@@ -1055,7 +1055,14 @@ export type BossRuntime = "classic" | "conversation";
 /** What paused a boss's conversation: your Stop, Desk's global stop, its
  *  config, a spent plan, your plan limit, its budget, running far more than
  *  usual, or failing turns. */
-export type BossPauseWhy = "stop" | "global_stop" | "config" | "plan" | "limit" | "budget" | "runaway" | "failing";
+export type BossPauseWhy = "stop" | "global_stop" | "config" | "channels" | "plan" | "limit" | "budget" | "runaway" | "failing";
+
+/** What a boss's Resume did: the pauses it lifted, and why each that stays
+ *  paused does, in its hub's words. */
+export interface BossResumed {
+  lifted: BossPauseWhy[];
+  stays: string[];
+}
 
 /** One of your conversations with a boss, as its banner shows it. */
 export interface BossStanding {
@@ -1070,6 +1077,9 @@ export interface BossStanding {
   openWatches: number;
   /** The banner's words, in plain words and Desk's timezone. */
   said: string;
+  /** Whether Resume lifts its pause, or reads it again now; absent from an
+   *  older hub. */
+  resumable?: boolean;
 }
 
 /** A boss's conversations with you, and how it runs. */

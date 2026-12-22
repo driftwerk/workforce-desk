@@ -46,6 +46,8 @@ const shown: WorkChannel = {
   pr: null,
   state: "open",
   paused: null,
+  pausedSaid: null,
+  resumable: null,
   running: true,
   queued: false,
   sessions: [{ id: "s-1", name: "billing-export", state: "working" }],
@@ -150,15 +152,27 @@ describe("Changing a channel on its hub", () => {
     await stopChannel(hub, "allan", "c-1");
     expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/stop?scope=main", expect.anything());
     net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: "failing" }));
-    expect(await resumeChannel(hub, "allan", "c-1")).toBe("failing");
+    expect(await resumeChannel(hub, "allan", "c-1")).toEqual({ lifted: "failing", said: null });
     expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/resume?scope=main", expect.anything());
   });
 
-  it("says a Resume lifted nothing while everything is stopped or channels are off", async () => {
+  it("says a Resume lifted nothing, and why it stays paused where its hub says", async () => {
     net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: null }));
-    expect(await resumeChannel(hub, "allan", "c-1")).toBeNull();
-    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: "stop" }));
-    expect(await resumeChannel(hub, "allan", "c-1")).toBe("stop");
+    expect(await resumeChannel(hub, "allan", "c-1")).toEqual({ lifted: null, said: null });
+    const stays = "It stays paused until the setting that paused it changes back.";
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: null, said: stays }));
+    expect(await resumeChannel(hub, "allan", "c-1")).toEqual({ lifted: null, said: stays });
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: "runaway", said: null }));
+    expect(await resumeChannel(hub, "allan", "c-1")).toEqual({ lifted: "runaway", said: null });
+  });
+
+  it("reads why a channel is paused and whether Resume lifts it, where its hub says", async () => {
+    net.fetch.mockResolvedValue(
+      json({ conversations: [{ channels: [{ ...billing, paused: "runaway", paused_said: "Paused: I ran far more turns than usual.", resumable: true }, { ...billing, conversation: "c-2" }] }] }),
+    );
+    const [said, older] = (await fetchChannels(hub, "allan"))!;
+    expect([said!.paused, said!.pausedSaid, said!.resumable]).toEqual(["runaway", "Paused: I ran far more turns than usual.", true]);
+    expect([older!.pausedSaid, older!.resumable]).toEqual([null, null]);
   });
 
   it("throws what the hub refused with", async () => {
