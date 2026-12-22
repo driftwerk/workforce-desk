@@ -1721,10 +1721,15 @@ export type Place =
 export type DecideRef =
   | { kind: "session"; sessionId: string; approvalId: string }
   | { kind: "prompt"; agentId: string; sessionId: string; requestId: string }
-  | { kind: "routed"; requestId: string }
+  /** A routed approval; `chat` is the agent whose conversation its card is
+   *  in, when not the one that asked (an older hub never says); `from` is
+   *  the unattended work that asked it, in words ("the scheduled job
+   *  “Daily books”"). */
+  | { kind: "routed"; requestId: string; chat?: string; from?: string }
   /** A batch of routed approvals, by the requests of it the Floor shows:
-   *  the answer is given to each. */
-  | { kind: "batch"; batch: string; requestIds: string[] }
+   *  the answer is given to each. `chat` and `from` are as a routed
+   *  approval's. */
+  | { kind: "batch"; batch: string; requestIds: string[]; chat?: string; from?: string }
   /** A Codex session's request, with the answers Codex offers for it. */
   | { kind: "codex"; sessionId: string; approvalId: string; choices: Choice[] }
   /** What Desk's breaker holds (`session:<id>`, `agent:<id>`, `pool:desk`,

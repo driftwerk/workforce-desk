@@ -137,15 +137,25 @@ export const barsOf = (reading: PlanReading | null, now: number): Bar[] =>
         })
     : [];
 
-/** Each side's widgets, in order: an account with no reading, or every one
- *  of its limits left out, isn't shown. */
+/** A card standing in for a kind with none yet (`chatgpt@out`, `@none`)
+ *  is the kind's card on this computer once there is one, else its
+ *  agents' plan's. */
+const standingIn = (key: string, accounts: readonly Account[]): Account | undefined => {
+  const kind = /^(claude|chatgpt)@(?:out|none)$/.exec(key)?.[1];
+  return kind ? (accounts.find((x) => x.key === `${kind}@computer`) ?? accounts.find((x) => x.key === `${kind}@agents`)) : undefined;
+};
+
+/** Each side's widgets, in order: an account with no reading yet shows as
+ *  waiting for one (no bars); one with every limit it reports left out
+ *  isn't shown. */
 export const widgets = (ui: TopBarUi, accounts: readonly Account[], now: number): Record<Side, Widget[]> => {
   const out: Record<Side, Widget[]> = { left: [], right: [] };
   for (const item of ui.items) {
-    const a = accounts.find((x) => x.key === item.key);
+    const a = accounts.find((x) => x.key === item.key) ?? standingIn(item.key, accounts);
     if (!a) continue;
-    const bars = barsOf(a.reading, now).filter((b) => !item.hidden.includes(b.minutes));
-    if (bars.length > 0) out[item.side].push({ key: a.key, name: a.name, sub: a.sub, bars });
+    const all = barsOf(a.reading, now);
+    const bars = all.filter((b) => !item.hidden.includes(b.minutes));
+    if (bars.length > 0 || all.length === 0) out[item.side].push({ key: a.key, name: a.name, sub: a.sub, bars });
   }
   return out;
 };
