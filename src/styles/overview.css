@@ -797,6 +797,12 @@ button.fsec-tile-head {
 .approval-buttons {
   justify-content: flex-end;
 }
+.approval-trust {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 280px;
+}
 .approval-folded {
   align-items: center;
   gap: 8px;

@@ -495,6 +495,21 @@ describe("Right now's needs, answered in place", () => {
       expect(within(row).getAllByRole("button").filter((b) => b.tabIndex !== -1).map((b) => b.textContent)).toEqual(["Review in chat", "Deny", "Approve"]);
     });
 
+    it("says the unattended work it came from, beside where it is", () => {
+      show([
+        need("batch:b1", agent("kat", "Kat"), {
+          kind: "approval",
+          ask: "explain 12 bank transactions in FreeAgent",
+          since: at(19),
+          answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["r1", "r2"], chat: "desk", from: "the scheduled job “Daily books”" } },
+        }),
+        issue,
+      ]);
+      render(<RightNow brief={null} />);
+      expect(within(needRows()[0]!).getByText("From the scheduled job “Daily books”").className).toBe("floor-need-why faint small");
+      expect(needRows()[1]!.textContent).not.toContain("From ");
+    });
+
     it("leaves a need of a kind a newer hub answers unanswerable here", () => {
       show([need("newer:1", agent("scout", "Scout"), { kind: "approval", ask: "Something new", answer: { kind: "decide", at: { kind: "other" } } })]);
       render(<RightNow brief={null} />);

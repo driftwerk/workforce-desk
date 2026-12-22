@@ -42,6 +42,8 @@ import { SwitchRow } from "../ui/SwitchRow";
 import { LEARN_LANGUAGES, type LearnLanguage } from "../voice/api";
 import { AgentAlarms } from "../alarms/AgentAlarms";
 import { AgentNotices } from "../alarms/AgentNotices";
+import { ApprovalsPlace } from "./ApprovalsPlace";
+import { APPROVALS_PLACE_FEATURE } from "../hub/asks";
 import { NOTICES_FEATURE } from "../notices/api";
 import { setHearsMore, setLearning } from "../voice/useVoice";
 import { SPEECH_FEATURE } from "../voice/updates";
@@ -72,6 +74,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   const speaks = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
   const seals = useChat((s) => s.hubFeatures[agent.hubId]?.has(SEALED_FEATURE) ?? false);
   const notifies = useChat((s) => s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE) ?? false);
+  const places = useChat((s) => s.hubFeatures[agent.hubId]?.has(APPROVALS_PLACE_FEATURE) ?? false);
   // A boss that runs as one conversation, here or on a hub you're paired
   // with, has its updates where its hub answers for them.
   const conversation = conversing(useBossState(agentKey(agent), hub, agent.id, inSight, null));
@@ -79,7 +82,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
   return (
     <div className="agent-page">
       <div className="agent-settings">
-        {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} notices={!detached && notifies} sealed={seals} />}
+        {local && <SectionLinks mail={mail.load !== "missing"} spoken={speaks} alarms={!detached} notices={!detached && notifies} approvals={!!hub && !hub.machine && places} sealed={seals} />}
         {local && <ChangedElsewhere agent={agent} />}
         <About key={agentKey(agent)} agent={agent} hub={hub} local={local} />
         {hub && !hub.machine && <ActsOnItsOwn agent={agent} hub={hub} />}
@@ -89,6 +92,7 @@ export function AgentSettings({ agent, hub, onOpenFiles }: { agent: Agent; hub: 
         <Replying agent={agent} updates={updates} />
         <AgentAlarms agent={agent} />
         <AgentNotices agent={agent} />
+        {hub && !hub.machine && <ApprovalsPlace agent={agent} hub={hub} />}
         {local && <HowTheyRemember agent={agent} ago={ago} />}
         {local && <HowTheyWork agent={agent} />}
         <WhatTheySee agent={agent} hub={hub} />
@@ -125,6 +129,7 @@ const SECTIONS: { id: string; name: string }[] = [
   { id: "spoken", name: "Spoken updates" },
   { id: "alarms", name: "Reminders" },
   { id: "notices", name: "Notifications" },
+  { id: "approvals", name: "Approvals" },
   { id: "remember", name: "How they remember" },
   { id: "work", name: "How they work" },
   { id: "sees", name: "What they see" },
@@ -135,10 +140,10 @@ const SECTIONS: { id: string; name: string }[] = [
 ];
 
 /** Links to each section of a long Settings tab. */
-function SectionLinks({ mail, spoken, alarms, notices, sealed }: { mail: boolean; spoken: boolean; alarms: boolean; notices: boolean; sealed: boolean }) {
+function SectionLinks({ mail, spoken, alarms, notices, approvals, sealed }: { mail: boolean; spoken: boolean; alarms: boolean; notices: boolean; approvals: boolean; sealed: boolean }) {
   return (
     <nav className="section-links" aria-label="Sections">
-      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (spoken || s.id !== "spoken") && (alarms || s.id !== "alarms") && (notices || s.id !== "notices") && (sealed || s.id !== "sealed")).map((s) => (
+      {SECTIONS.filter((s) => (mail || s.id !== "mail") && (spoken || s.id !== "spoken") && (alarms || s.id !== "alarms") && (notices || s.id !== "notices") && (approvals || s.id !== "approvals") && (sealed || s.id !== "sealed")).map((s) => (
         <a
           key={s.id}
           href={`#${s.id}`}

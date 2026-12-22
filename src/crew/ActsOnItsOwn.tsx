@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useChat } from "../chat/store";
 import type { Agent, HubAccount } from "../chat/types";
-import { HubError } from "../hub/client";
-import { plainError } from "../ui/plainError";
 import { unticked } from "../ui/plain";
-import { ACTS_ON_ITS_OWN_FEATURE, actsOnItsOwn, ranOnItsOwn, setActsOnItsOwn, type Asks, type ActsOnItsOwn as Answer, type RanOnItsOwn } from "../hub/asks";
+import { SegRadios } from "../ui/Segmented";
+import { ACTS_ON_ITS_OWN_FEATURE, ranOnItsOwn, setActsOnItsOwn, type Asks, type RanOnItsOwn } from "../hub/asks";
+import { unread, useSentinelSwitch } from "./sentinelSwitch";
 import { whenText } from "../computer/access";
 import "../styles/computer.css";
 
-const CHOICES: { asks: Asks; label: string }[] = [
-  { asks: "dangerous", label: "Acts on its own" },
-  { asks: "risky", label: "Asks first" },
+const CHOICES: readonly (readonly [Asks, string])[] = [
+  ["dangerous", "Acts on its own"],
+  ["risky", "Asks first"],
 ];
-
-/** A refusal of the switch in the person's words. */
-const said = (e: unknown): string => (e instanceof HubError && (e.status === 401 || e.status === 403) ? "Only its owner or an admin can change this." : plainError(e));
 
 /** Whether `hub` says it shows the switch to everyone its agent is listed
  *  to, so that its 404 means the agent isn't shown to you. */
@@ -29,41 +26,12 @@ const unshown = (agent: Agent, hub: HubAccount, offered: boolean): string =>
       ? "This version of Desk can’t do that yet. Update Desk to use it."
       : `${agent.name}’s hub needs an update to show this here.`;
 
-/** Why reading from the hub failed: it answered 404, or why. */
-const unread = (e: unknown): { state: "unshown" } | { state: "failed"; problem: string } =>
-  e instanceof HubError && e.status === 404 ? { state: "unshown" } : { state: "failed", problem: plainError(e) };
-
-/** What the agent's hub said: its answer, 404 (`unshown`), or why it
- *  couldn't be read. */
-type Read = { state: "reading" } | { state: "read"; answer: Answer } | { state: "unshown" } | { state: "failed"; problem: string };
-
 /** Whether `agent` acts on its own or asks you first, on its own hub: what
  *  it still asks about either way, and the rules someone set that make it
  *  ask. */
 export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) {
   const offered = useOffered(hub);
-  const [read, setRead] = useState<Read>({ state: "reading" });
-  const [saving, setSaving] = useState<Asks | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const shownFor = useRef(0);
-
-  const load = useCallback(async () => {
-    const shown = shownFor.current;
-    const next: Read = await actsOnItsOwn(hub, agent.id).then(
-      (answer): Read => ({ state: "read", answer }),
-      (e): Read => unread(e),
-    );
-    if (shown === shownFor.current) setRead(next);
-  }, [hub, agent.id]);
-
-  useEffect(() => {
-    setRead({ state: "reading" });
-    setProblem(null);
-    void load();
-    return () => {
-      shownFor.current++;
-    };
-  }, [load]);
+  const { read, load, saving, problem, change } = useSentinelSwitch(hub, agent.id);
 
   if (read.state !== "read") {
     return (
@@ -83,31 +51,15 @@ export function ActsOnItsOwn({ agent, hub }: { agent: Agent; hub: HubAccount }) 
   }
   const { answer } = read;
 
-  const choose = async (asks: Asks) => {
-    if (saving || asks === answer.asks) return;
-    const shown = shownFor.current;
-    setSaving(asks);
-    setProblem(null);
-    try {
-      await setActsOnItsOwn(hub, agent.id, asks);
-      if (shown === shownFor.current) setRead({ state: "read", answer: { ...answer, asks } });
-    } catch (e) {
-      if (shown === shownFor.current) setProblem(said(e));
-    }
-    if (shown === shownFor.current) setSaving(null);
+  const choose = (asks: Asks) => {
+    if (asks !== answer.asks) void change({ asks }, () => setActsOnItsOwn(hub, agent.id, asks));
   };
 
   return (
     <section id="own" className="agent-section" aria-labelledby="own-head">
       <div className="ability-head">
         <h2 id="own-head">Acts on its own</h2>
-        <div className="seg" role="radiogroup" aria-label={`Whether ${agent.name} acts on its own`}>
-          {CHOICES.map((c) => (
-            <button key={c.asks} type="button" role="radio" aria-checked={answer.asks === c.asks} disabled={!!saving || !answer.canChange} onClick={() => void choose(c.asks)}>
-              {c.label}
-            </button>
-          ))}
-        </div>
+        <SegRadios label={`Whether ${agent.name} acts on its own`} options={CHOICES} value={answer.asks} disabled={saving || !answer.canChange} onPick={choose} />
       </div>
       <div className="ability-card">
         <div className="ability-row">

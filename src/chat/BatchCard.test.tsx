@@ -9,6 +9,7 @@ const { useChat } = await import("./store");
 const { useFloor } = await import("../floor/store");
 const { useUi } = await import("../shell/ui");
 const { BatchCard } = await import("./BatchCard");
+const { HubError } = await import("../hub/client");
 
 const batch = { id: "b1", since: "2026-12-22T06:10:00Z", card: "c1" };
 const ME = "p1";
@@ -39,6 +40,8 @@ const books = (requests: BatchRequest[]): BatchView => ({
   from: "the scheduled job “Daily books”",
   columns: ["Date", "On the bank statement", "Amount", "Explained as"],
   requests,
+  trustable: false,
+  trusted_until: null,
 });
 
 const twelve = (over: (i: number) => Partial<BatchRequest> = () => ({})) =>
@@ -61,6 +64,8 @@ const show = async (view: BatchView | null) => {
 const card = () => screen.getByRole("group", { name: "Kat’s requests" });
 const bodyRows = () => within(card()).getAllByRole("row").slice(1);
 const sent = () => vi.mocked(decideApprovals).mock.calls.map(([, decisions]) => decisions);
+const trustSent = () => vi.mocked(decideApprovals).mock.calls.map(([, , trust]) => trust);
+const TRUST = "Don’t ask again today when Kat wants to explain bank transactions in FreeAgent";
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 beforeEach(() => {
@@ -197,6 +202,8 @@ describe("a batch's card", () => {
       from: null,
       columns: ["Issue", "State"],
       requests: [request("q1", [{ label: "Issue", value: "Flaky login test", kind: "text" }, { label: "State", value: "Done", kind: "tag" }], { reason: "" })],
+      trustable: false,
+      trusted_until: null,
     });
     const one = screen.getByRole("group", { name: "Scout’s requests" });
     expect(one.textContent).toContain("Scout wants to update an issue in Linear.");
@@ -219,6 +226,8 @@ describe("a batch's card", () => {
       from: "the monitor “Nightly release”",
       columns: ["Command", "Folder"],
       requests: [request("q1", [{ label: "Command", value: command, kind: "full" }, { label: "Folder", value: "~/code/acme-web", kind: "text" }])],
+      trustable: false,
+      trusted_until: null,
     });
     const one = screen.getByRole("group", { name: "Scout’s requests" });
     expect(one.textContent).toContain("Scout wants to run a command.");
@@ -235,6 +244,57 @@ describe("a batch's card", () => {
     await show(null);
     expect(screen.getByRole("group", { name: "Approval" }).textContent).toContain("Nothing here waits on you.");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("offers no trust for the day where the action can't be trusted", async () => {
+    await show(twelve());
+    expect(screen.queryByRole("checkbox", { name: TRUST })).toBeNull();
+    vi.mocked(decideApprovals).mockResolvedValue([]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12" })));
+    expect(trustSent()).toEqual([undefined]);
+  });
+
+  it("offers to not ask again today, unticked, and trusts only when ticked and approving", async () => {
+    await show({ ...twelve(), trustable: true });
+    const box = screen.getByRole("checkbox", { name: TRUST }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    vi.mocked(decideApprovals).mockResolvedValue([]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve selected (12)" })));
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Deny all" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12" })));
+    expect(trustSent()).toEqual([undefined, undefined, { batch: "b1", time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }]);
+  });
+
+  it("unticks the trust for the day when the hub refuses it, having decided nothing", async () => {
+    await show({ ...twelve(), trustable: true });
+    const box = screen.getByRole("checkbox", { name: TRUST }) as HTMLInputElement;
+    fireEvent.click(box);
+    vi.mocked(decideApprovals).mockRejectedValue(new HubError(403, "this action can't be trusted for the day"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12" })));
+    expect(box.checked).toBe(false);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve all 12" })).toBeTruthy();
+  });
+
+  it("shows what didn't go through after it folds: decided, but not trusted for the day", async () => {
+    await show({ ...twelve(), trustable: true });
+    fireEvent.click(screen.getByRole("checkbox", { name: TRUST }));
+    vi.mocked(decideApprovals).mockRejectedValue(new HubError(500, "the decisions were recorded, but not the trust for today; retry it"));
+    vi.mocked(readBatch).mockResolvedValue({ ...twelve(() => resolved("approved")), trustable: true });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12" })));
+    expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}.`);
+    expect(screen.getByRole("alert")).toBeTruthy();
+  });
+
+  it("says in its folded line that the agent won't ask again today, while it is trusted", async () => {
+    const answered = twelve(() => resolved("approved"));
+    await show({ ...answered, trustable: true, trusted_until: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}. Kat won’t ask again today for this.`);
+    cleanup();
+    await show({ ...answered, trustable: true, trusted_until: "2026-12-21T00:00:00Z" });
+    expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}.`);
   });
 
   it("approves selected rows answered elsewhere meanwhile as answered already, and keeps focus on its buttons", async () => {
