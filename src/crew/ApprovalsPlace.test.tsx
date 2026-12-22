@@ -47,12 +47,12 @@ describe("Where an agent's jobs and monitors ask you", () => {
     offered();
     hubSays.get = { asks: "dangerous", can_change: true, never: [] };
     render(<ApprovalsPlace agent={scout} hub={hub} />);
-    await waitFor(() => expect(choice("Your boss's chat").getAttribute("aria-checked")).toBe("true"));
-    expect(screen.getByText(/appears in your boss's chat/)).toBeTruthy();
-    fireEvent.click(choice("This agent's chat"));
-    await waitFor(() => expect(choice("This agent's chat").getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect(choice("Your boss’s chat").getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByText(/appears in your boss’s chat/)).toBeTruthy();
+    fireEvent.click(choice("This agent’s chat"));
+    await waitFor(() => expect(choice("This agent’s chat").getAttribute("aria-checked")).toBe("true"));
     expect(asked.find((a) => a.method === "PUT")).toEqual({ method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks_in: "agent" }) });
-    expect(screen.getByText(/appears in Scout's chat/)).toBeTruthy();
+    expect(screen.getByText(/appears in Scout’s chat/)).toBeTruthy();
   });
 
   it("keeps what stands and says why when the hub refuses", async () => {
@@ -60,17 +60,30 @@ describe("Where an agent's jobs and monitors ask you", () => {
     hubSays.get = { asks: "dangerous", asks_in: "agent", can_change: true, never: [] };
     hubSays.put = 403;
     render(<ApprovalsPlace agent={scout} hub={hub} />);
-    await waitFor(() => expect(choice("This agent's chat").getAttribute("aria-checked")).toBe("true"));
-    fireEvent.click(choice("Your boss's chat"));
+    await waitFor(() => expect(choice("This agent’s chat").getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(choice("Your boss’s chat"));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Only its owner or an admin can change this.");
-    expect(choice("This agent's chat").getAttribute("aria-checked")).toBe("true");
+    expect(choice("This agent’s chat").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("is one stop in the tab order, moved between its choices with the arrow keys", async () => {
+    offered();
+    hubSays.get = { asks: "dangerous", asks_in: "boss", can_change: true, never: [] };
+    render(<ApprovalsPlace agent={scout} hub={hub} />);
+    await waitFor(() => expect(choice("Your boss’s chat").getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByRole("radiogroup", { name: "Where Scout’s jobs and monitors ask you" })).toBeTruthy();
+    expect([choice("Your boss’s chat").tabIndex, choice("This agent’s chat").tabIndex]).toEqual([0, -1]);
+    fireEvent.keyDown(choice("Your boss’s chat"), { key: "ArrowRight" });
+    await waitFor(() => expect(choice("This agent’s chat").getAttribute("aria-checked")).toBe("true"));
+    expect([choice("Your boss’s chat").tabIndex, choice("This agent’s chat").tabIndex]).toEqual([-1, 0]);
+    expect(asked.filter((a) => a.method === "PUT")).toEqual([{ method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks_in: "agent" }) }]);
   });
 
   it("is shown but can't be changed by someone it is only listed to", async () => {
     offered();
     hubSays.get = { asks: "dangerous", asks_in: "boss", can_change: false, never: [] };
     render(<ApprovalsPlace agent={scout} hub={hub} />);
-    await waitFor(() => expect((choice("Your boss's chat") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect((choice("Your boss’s chat") as HTMLButtonElement).disabled).toBe(true));
     expect(screen.getByText("Only its owner or an admin can change this.")).toBeTruthy();
   });
 });
