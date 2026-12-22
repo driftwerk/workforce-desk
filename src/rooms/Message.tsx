@@ -3,6 +3,7 @@ import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
 import { memo, useMemo, type ReactNode } from "react";
 import { Attachments, type FileHome } from "../attachments/Attachments";
 import { RoutedApproval } from "../chat/Approvals";
+import { BatchCard } from "../chat/BatchCard";
 import { saveMadeFile } from "../attachments/save";
 import { linkParts, openLink } from "../shell/links";
 import { DESK_RICH_HOST } from "../shell/richHost";
@@ -191,6 +192,8 @@ export const Message = memo(function Message({
   const question = boss && !fromExtras && message.delivery === "question" && !!message.desk?.questions?.length;
   const unboxed = boss && overseerPost(message.desk, message.delivery);
   const note = boss && !!message.note;
+  // A batch's card says what the agent wants in its own live words.
+  const batchCard = message.delivery === "approval" && origin && message.batch ? { hubId: origin.hub, batch: message.batch } : null;
   return (
     <>
     {boss && message.desk?.away && <AwayDivider away={message.desk.away} />}
@@ -239,7 +242,7 @@ export const Message = memo(function Message({
           <RichHostProvider host={host}>
             <QuestionBody content={message.content} />
           </RichHostProvider>
-        ) : !message.content.trim() || cardText ? null : message.status === "error" && message.superseded ? (
+        ) : !message.content.trim() || cardText || batchCard ? null : message.status === "error" && message.superseded ? (
           <details className="msg-steps">
             <summary className="small">Didn’t finish · answered below</summary>
             <TurnError raw={message.content} />
@@ -298,8 +301,10 @@ export const Message = memo(function Message({
           </p>
         )}
         {message.role === "assistant" && message.desk && <DeskActions extras={message.desk} text={cardText ? message.content : undefined} inline={unboxed} />}
-        {message.delivery === "approval" && message.requestId && origin && (
-          <RoutedApproval hubId={origin.hub} requestId={message.requestId} />
+        {batchCard ? (
+          <BatchCard {...batchCard} said={message.content} />
+        ) : (
+          message.delivery === "approval" && message.requestId && origin && <RoutedApproval hubId={origin.hub} requestId={message.requestId} />
         )}
       </div>
     </article>
