@@ -78,6 +78,7 @@ import { LifecycleDialogs } from "../session/LifecycleDialogs";
 import { Sidebar } from "./Sidebar";
 import { NoticesView } from "../notices/NoticesView";
 import { NeedsView } from "../needs/NeedsView";
+import { CalendarsView } from "../calendars/CalendarsView";
 import { setSectionOpen } from "./SideSection";
 import { useUi, type SettingsSection } from "./ui";
 import { requestFocus } from "./focus";
@@ -514,6 +515,8 @@ export function App() {
                     <NoticesView />
                   ) : view === "needs" ? (
                     <NeedsView />
+                  ) : view === "calendars" ? (
+                    <CalendarsView />
                   ) : (
                     <Rooms />
                   )}

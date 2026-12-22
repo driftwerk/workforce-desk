@@ -11,6 +11,8 @@ import { NOTICES_FEATURE } from "../notices/api";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
 import { needsMoved } from "../needs/store";
+import { CALENDARS_FEATURE } from "../calendars/api";
+import { calendarsMoved } from "../calendars/store";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -192,7 +194,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   } else if (what === "notices") {
     noticesMoved(hub);
     void needsMoved(hub);
-  }
+  } else if (what === "calendars") void calendarsMoved(hub);
   else readFloor([hub.id]);
 }
 
@@ -227,6 +229,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         void catchUp(hub, link);
         if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
         if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
+        if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
         if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
       },
       delivered: (d) => void handled(hub, d),
