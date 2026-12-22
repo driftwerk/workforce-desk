@@ -9,6 +9,8 @@ import { deskState } from "../restore/boot";
 import { useSettings } from "../settings/store";
 import { NOTICES_FEATURE } from "../notices/api";
 import { noticesMoved } from "../notices/sync";
+import { NEEDS_FEATURE } from "../needs/api";
+import { needsMoved } from "../needs/store";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -187,7 +189,10 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
       void chat.loadChannels(key);
       if (parent && chat.histories[threadKey(key, parent)]) void chat.refreshHistory(threadKey(key, parent));
     }
-  } else if (what === "notices") noticesMoved(hub);
+  } else if (what === "notices") {
+    noticesMoved(hub);
+    void needsMoved(hub);
+  }
   else readFloor([hub.id]);
 }
 
@@ -221,6 +226,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         void hubBack(hub);
         void catchUp(hub, link);
         if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
+        if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
         if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
       },
       delivered: (d) => void handled(hub, d),

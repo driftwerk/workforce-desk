@@ -13,7 +13,7 @@ import { useUi } from "../shell/ui";
 import { Confirm } from "../ui/Confirm";
 import { AgentMark } from "../ui/Mark";
 import { plainError } from "../ui/plainError";
-import { HISTORY_FEATURE, historyOf, kindOf, PAGE_MAX, unseen, type Before, type Condition, type Notice, type NoticePromise, type Show } from "./api";
+import { HISTORY_FEATURE, historyOf, KIND_WORD, kindOf, PAGE_MAX, unseen, type Before, type Condition, type Notice, type NoticePromise, type Show } from "./api";
 import { actOn, closeShown, noticeHubs, noticesMoved, useNotices, type Whose } from "./sync";
 
 /** How many of a hub's notifications a page reads at first. */
@@ -54,6 +54,7 @@ export const chipsOf = (n: Notice, now: number, away: boolean): Chip[] => {
               : { text: "Unseen", tone: "sig" };
   return [
     ...(kindOf(n) === "reminder" ? [{ text: "Reminder", tone: null }] : []),
+    ...(kindOf(n) === "needs_you" ? [{ text: "Needs you", tone: "warn" as const }] : []),
     ...(n.importance === "important" ? [{ text: "Important", tone: "warn" as const }] : []),
     ...(n.held ? [{ text: HELD[n.held], tone: null }] : []),
     ...(done ? [done] : []),
@@ -234,7 +235,12 @@ function Waiting({ hubs, whose, moved }: { hubs: readonly HubAccount[]; whose: W
 
 /** Opens `n` from History as its pop-up's Open did, and tells its hub. */
 const open = (hub: HubAccount, n: Notice, key: string): void => {
-  openNotice({ agentKey: key, ...(n.message_id ? { messageId: n.message_id } : {}), ...(n.open ? { open: n.open } : {}) });
+  openNotice({
+    agentKey: key,
+    ...(n.message_id ? { messageId: n.message_id } : {}),
+    ...(n.open ? { open: n.open } : {}),
+    ...(n.item ? { needs: { hubId: hub.id, id: n.item } } : {}),
+  });
   closeShown(hub.id, n.id);
   if (n.state === "unseen" || n.state === "seen") actOn(hub.id, n.id, "opened");
 };
@@ -243,7 +249,7 @@ const open = (hub: HubAccount, n: Notice, key: string): void => {
  *  `n` quoted, with when it came, for your question after it. */
 export const askAbout = (n: Notice): string =>
   [
-    `About the ${kindOf(n)} you sent me ${dayClock(n.created_at)}:`,
+    `About the ${KIND_WORD[kindOf(n)]} you sent me ${dayClock(n.created_at)}:`,
     ...[n.title, n.body]
       .filter(Boolean)
       .flatMap((t) => t.split("\n"))
