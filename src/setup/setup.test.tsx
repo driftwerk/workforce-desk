@@ -282,7 +282,10 @@ describe("keeping the setup's progress", () => {
 
 describe("Settings search", () => {
   it("finds a section by its name, then by what's in it", () => {
-    expect(searchSections("")).toHaveLength(17);
+    expect(searchSections("")).toHaveLength(18);
+    expect(searchSections("needs you")[0]).toBe("needs");
+    expect(searchSections("newsletters")).toEqual([]);
+    expect(searchSections("roundup")).toContain("needs");
     expect(searchSections("plans")[0]).toBe("plans");
     expect(searchSections("calls")[0]).toBe("voices");
     expect(searchSections("machines")[0]).toBe("machines");

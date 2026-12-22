@@ -1227,6 +1227,8 @@ export interface DeskExtras {
   directives?: { bossScope: string };
   /** The one line an update adds on the directives still open. */
   directivesOpen?: DirectivesOpen;
+  /** A morning roundup's items of your Needs you list, in its order. */
+  needsList?: string[];
 }
 
 /** What an update says of the directives still open. */
