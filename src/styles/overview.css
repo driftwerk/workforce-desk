@@ -719,6 +719,92 @@ button.fsec-tile-head {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* A batch of routed approvals: what the agent wants, its requests as one
+   table, and its answers; folded to one line once none waits. */
+.approval-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.approval-card {
+  flex-direction: column;
+  min-width: 0;
+}
+.approval-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.approval-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.approval-table th {
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 500;
+  color: var(--faint);
+  border-bottom: 1px solid var(--border);
+}
+.approval-table td {
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.approval-table .approval-tick {
+  width: 1%;
+  white-space: nowrap;
+}
+.approval-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.approval-table th.approval-amount {
+  text-align: right;
+}
+.approval-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+  font-size: 12px;
+}
+.approval-row-off td {
+  color: var(--faint);
+}
+.approval-row-off .approval-tag {
+  opacity: 0.6;
+}
+.approval-more {
+  align-self: flex-start;
+}
+.approval-one {
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.approval-one-whole {
+  flex-basis: 100%;
+}
+.approval-buttons {
+  justify-content: flex-end;
+}
+.approval-folded {
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.approval-told {
+  margin: 0;
+}
 .dm-suggestion {
   flex-direction: column;
 }

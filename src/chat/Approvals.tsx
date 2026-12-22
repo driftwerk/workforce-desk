@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { decideApproval, type Decided } from "../hubs/surface";
+import { approvalState, decideApproval, type Decided } from "../hubs/surface";
+import { useFloorRead } from "../floor/store";
+import type { RequestState } from "./batch";
 import { plainError } from "../ui/plainError";
 import "../styles/computer.css";
 import type { Prompt } from "./conversation";
@@ -254,12 +256,41 @@ const DECIDED: Record<Decided, string> = {
   already_resolved: "Already answered.",
 };
 
+/** What became of a routed request answered or lapsed, from where it stands
+ *  on its hub; null while it waits. */
+const stood = (state: RequestState | null, me: string): string | null => {
+  if (!state || state.status === "pending") return null;
+  if (state.status === "expired") return "It lapsed before anyone answered.";
+  return state.resolved_by === me ? DECIDED[state.status] : `Answered elsewhere: ${state.status}.`;
+};
+
+/** A card whose workspace Desk no longer reaches: said, with the way back. */
+export function Unconnected() {
+  return (
+    <>
+      <span className="small muted">Its workspace isn’t connected to Desk any more.</span>
+      <span>
+        <button type="button" className="btn btn-sm" onClick={() => openSettingsAt("hubs")}>
+          Reconnect
+        </button>
+      </span>
+    </>
+  );
+}
+
 /** An approval a scheduled run or workflow is waiting on, delivered to the
- *  conversation it was set up in: decided here on its hub. Decided from
+ *  conversation it was set up in: decided here on its hub. Where it stands
+ *  is read again whenever the hub says your floor changed, so one answered
+ *  elsewhere folds (a hub too old to say leaves it as it is). Decided from
  *  its buttons, focus moves to what became of it. */
 export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId: string }) {
   const hub = useChat((s) => s.hubs.find((h) => h.id === hubId));
+  const me = useChat((s) => s.me[hubId]?.id ?? "");
+  const moved = useFloorRead(hubId);
   const [decided, setDecided] = useState<Decided | null>(null);
+  /** Where it stands on its hub: unread yet, or null where the hub can't say. */
+  const [state, setState] = useState<RequestState | null | undefined>(undefined);
+  const open = state === undefined || state?.status === "pending";
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const group = useRef<HTMLDivElement>(null);
@@ -268,6 +299,16 @@ export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId:
   useEffect(() => {
     if (decided && refocus.current) result.current?.focus();
   }, [decided]);
+  useEffect(() => {
+    if (!hub || decided || !open) return;
+    let shown = true;
+    approvalState(hub, requestId)
+      .then((s) => shown && setState(s))
+      .catch(() => {});
+    return () => {
+      shown = false;
+    };
+  }, [hub, requestId, decided, open, moved]);
   const decide = async (choice: PermissionChoice) => {
     if (!hub) return;
     refocus.current = !!group.current?.contains(document.activeElement);
@@ -280,17 +321,15 @@ export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId:
     }
     setBusy(false);
   };
+  const ended = decided ? DECIDED[decided] : stood(state ?? null, me);
   return (
     <div ref={group} className="dm-action dm-approval" role="group" aria-label="Approval">
       <span className="dm-action-text">
-        <span ref={result} tabIndex={-1} className={`small ${decided === "approved" ? "state-done" : decided ? "faint" : "muted"}`} role="status">
-          {decided ? DECIDED[decided] : hub ? "Waiting for your answer" : "Its workspace isn’t connected to Desk any more."}
-        </span>
-        {!decided && !hub && (
-          <span>
-            <button type="button" className="btn btn-sm" onClick={() => openSettingsAt("hubs")}>
-              Reconnect
-            </button>
+        {!ended && !hub ? (
+          <Unconnected />
+        ) : (
+          <span ref={result} tabIndex={-1} className={`small ${(decided ?? state?.status) === "approved" ? "state-done" : ended ? "faint" : "muted"}`} role="status">
+            {ended ?? "Waiting for your answer"}
           </span>
         )}
         {problem && (
@@ -299,7 +338,7 @@ export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId:
           </span>
         )}
       </span>
-      {!decided && hub && (
+      {!ended && hub && (
         <span className="dm-action-buttons">
           <button type="button" className="btn btn-approve" disabled={busy} onClick={() => void decide("allow_once")}>
             Approve

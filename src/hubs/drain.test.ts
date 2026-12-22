@@ -111,6 +111,14 @@ describe("draining a conversation", () => {
     expect(cursors.get(key)).toBe("d1");
   });
 
+  it("carries the batch an approval's card asks, with the request that opened it", async () => {
+    const batch = { id: "b1", since: "2026-12-22T06:10:00Z", card: "c1" };
+    const { d, posted, replied } = drainer([said("c1", { room: MINE, delivery: "approval", request_id: "r1", batch }, "agent", "Kat wants to explain a bank transaction in FreeAgent.")]);
+    await d.drain(hub, "allan", channel);
+    expect(posted).toEqual([expect.objectContaining({ delivery: "approval", requestId: "r1", batch, hop: 0, source: "dw/allan/c1" })]);
+    expect(replied).toEqual([]);
+  });
+
   it("hands on what an agent posted itself, at its hand-off, as it does an answer", async () => {
     const asked: unknown[] = [];
     const { d, posted, replied } = drainer([said("n1", { room: MINE, delivery: "notice" }, "agent", "@scout can you see this one?")], {

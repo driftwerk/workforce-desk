@@ -103,7 +103,10 @@ function Group({ side, items, percent, now }: { side: Side; items: Widget[]; per
   );
 }
 
+const NO_READING = "no reading yet";
+
 function Bars({ w, percent }: { w: Widget; percent: boolean }) {
+  if (w.bars.length === 0) return <span className="tb-usage-none">{NO_READING}</span>;
   return (
     <span className="tb-usage-bars">
       {w.bars.map((b) => (
@@ -131,13 +134,14 @@ function Details({ w, now }: { w: Widget; now: number }) {
           {capitalised(barLine(b, now))}
         </span>
       ))}
+      {w.bars.length === 0 && <span className="small">{capitalised(NO_READING)}: it shows after this plan next answers, for a session or an agent.</span>}
     </div>
   );
 }
 
 function UsageWidget({ w, percent, now, hidden }: { w: Widget; percent: boolean; now: number; hidden: boolean }) {
   const [from, setFrom] = useState<HTMLElement | null>(null);
-  const spoken = `${w.name}: ${w.bars.map((b) => barLine(b, now)).join("; ")}`;
+  const spoken = `${w.name}: ${w.bars.length === 0 ? NO_READING : w.bars.map((b) => barLine(b, now)).join("; ")}`;
   return (
     <>
       <button
