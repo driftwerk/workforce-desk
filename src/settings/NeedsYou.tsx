@@ -54,6 +54,7 @@ export function NeedsYou() {
 function HubSources({ hub, named }: { hub: HubAccount; named: boolean }) {
   const [sources, setSources] = useState<SourceSetting[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ from: NeedsFrom; why: string } | null>(null);
   const [saving, setSaving] = useState<NeedsFrom | null>(null);
 
   const load = useCallback(async () => {
@@ -71,9 +72,9 @@ function HubSources({ hub, named }: { hub: HubAccount; named: boolean }) {
     try {
       const now = await sourcesOf(hub).set(from, c);
       setSources((s) => s?.map((x) => (x.from === from ? now : x)) ?? null);
-      setProblem(null);
+      setRefused(null);
     } catch (e) {
-      setProblem(plainError(e));
+      setRefused({ from, why: plainError(e) });
     } finally {
       setSaving(null);
     }
@@ -90,19 +91,38 @@ function HubSources({ hub, named }: { hub: HubAccount; named: boolean }) {
       {sources === null ? (
         !problem && <p className="faint small">Loading…</p>
       ) : (
-        sources.map((s) => <SourceRow key={s.from} source={s} saving={saving === s.from} onChange={(c) => void change(s.from, c)} />)
+        <div className="prov-list">
+          {sources.map((s) => (
+            <SourceRow
+              key={s.from}
+              source={s}
+              saving={saving === s.from}
+              refused={refused?.from === s.from ? refused.why : null}
+              onChange={(c) => void change(s.from, c)}
+            />
+          ))}
+        </div>
       )}
     </section>
   );
 }
 
-/** One source: its switch, then how loudly and which of its items. */
-function SourceRow({ source, saving, onChange }: { source: SourceSetting; saving: boolean; onChange: (c: SourceChange) => void }) {
+/** What a source that makes no items yet says under its name. */
+export const NOT_YET = "Desk doesn't collect from here yet; a later version will.";
+
+/** One source: its switch, then how loudly and which of its items, and
+ *  what the hub refused of its last change. */
+function SourceRow({ source, saving, refused, onChange }: { source: SourceSetting; saving: boolean; refused: string | null; onChange: (c: SourceChange) => void }) {
   const words = SOURCE_WORDS[source.from];
-  const sub = source.live ? words.what : `${words.what} Items from here arrive with the next update.`;
+  const sub = source.live ? words.what : `${words.what} ${NOT_YET}`;
   return (
     <div className="needs-source">
       <SwitchRow label={words.name} sub={sub} on={source.enabled} saving={saving} onChange={(enabled) => onChange({ enabled })} />
+      {refused && (
+        <p className="small state-blocked needs-source-refused" role="alert">
+          {refused}
+        </p>
+      )}
       {source.enabled && (
         <div className="needs-source-scope">
           <div className="seg" role="radiogroup" aria-label={`How ${words.name.toLowerCase()} reach you`}>

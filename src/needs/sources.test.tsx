@@ -51,7 +51,7 @@ const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { NEEDS_FEATURE, NEEDS_SOURCES_FEATURE } = await import("./api");
 const { needsMoved, resetNeeds, useNeedsYou } = await import("./store");
-const { NeedsYou, namesOf } = await import("../settings/NeedsYou");
+const { NeedsYou, NOT_YET, namesOf } = await import("../settings/NeedsYou");
 const { NeedsRoundup, readRoundup } = await import("./NeedsRoundup");
 const { NeedsSection } = await import("./NeedsSection");
 const { OverseerBody, overseerShown } = await import("../rooms/Overseer");
@@ -87,12 +87,12 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("Settings → Needs you", () => {
-  it("shows each source, says which arrive with the next update, and keeps a switch", async () => {
+  it("shows each source, says which Desk doesn't collect from yet, and keeps a switch", async () => {
     render(<NeedsYou />);
     await settled();
     expect(screen.getByRole("switch", { name: /Sessions/ }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText(/Only mail that asks something of you, never newsletters or receipts\. Items from here arrive with the next update\./)).toBeTruthy();
-    expect(screen.queryByText(/Questions your sessions ask.*next update/)).toBeNull();
+    expect(screen.getByText(`Only mail that asks something of you, never newsletters or receipts. ${NOT_YET}`)).toBeTruthy();
+    expect(screen.queryByText(/Questions your sessions ask.*later version/)).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: /Email/ }));
     await settled();
     expect(hub.calls.at(-1)).toEqual({ method: "PUT", path: "/api/desk/needs-you/sources/email", body: { enabled: false } });
@@ -117,6 +117,22 @@ describe("Settings → Needs you", () => {
     const calls = hub.calls.length;
     fireEvent.blur(from);
     expect(hub.calls.length).toBe(calls);
+  });
+
+  it("says a refused change beside its source, which stays as it was", async () => {
+    render(<NeedsYou />);
+    await settled();
+    const answer = hub.answer.bind(hub);
+    hub.answer = (method, path, body) => {
+      if (method === "PUT") throw new HubError(400, "Desk couldn't keep that just now; try again in a moment.");
+      return answer(method, path, body);
+    };
+    fireEvent.click(screen.getByRole("switch", { name: /Email/ }));
+    await settled();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("couldn't keep that");
+    expect(alert.closest(".needs-source")?.textContent).toContain("Email");
+    expect(screen.getByRole("switch", { name: /Email/ }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("says what the hub refused, and that no workspace keeps a list when none does", async () => {
@@ -161,7 +177,7 @@ describe("the morning roundup", () => {
     render(<OverseerBody extras={{ needsList: ["a", "b", "gone"] }} content={ROUNDUP} />);
     expect(screen.getByText("Good morning. 2 things need you today, 1 of them is holding up work.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reply to the auditors" }).className).toContain("settled");
-    expect((screen.getByRole("button", { name: "" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Erase the staging records a?" }));
     expect(useNeedsYou.getState().picked).toEqual({ hubId: "dw", id: "a" });
     expect(useDesk.getState().view).toBe("needs");

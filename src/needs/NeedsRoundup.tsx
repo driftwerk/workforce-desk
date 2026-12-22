@@ -28,11 +28,13 @@ const heldOf = (items: Record<string, Held["need"][]>, id: string): Held | null 
 };
 
 /** A boss's morning roundup in its DM: the headline, then a row per item
- *  that opens it in Needs you (struck through once settled), then what was
- *  done without you. */
+ *  that opens it in Needs you (struck through once settled; one neither
+ *  read here nor written by the hub is left out), then what was done
+ *  without you. */
 export function NeedsRoundup({ content, ids }: { content: string; ids: string[] }) {
   const items = useNeedsYou((s) => s.items);
-  const { headline, lines, rest } = readRoundup(content, ids);
+  const { headline, rest, ...read } = readRoundup(content, ids);
+  const lines = read.lines.filter(({ id, text }) => text || heldOf(items, id));
   return (
     <div className="msg-text overseer needs-roundup">
       <p className="needs-roundup-head">
