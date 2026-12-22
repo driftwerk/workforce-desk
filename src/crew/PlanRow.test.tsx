@@ -13,7 +13,7 @@ describe("a plan in a line", () => {
       paused: "plan_limit",
       pausedWhy: "by plan limit until Fri 09:00: your weekly ChatGPT plan is at 88%, over your 80% limit",
     });
-    render(<PlanRow plan={hub.summary()} onToggle={() => {}} />);
+    render(<PlanRow plan={hub.summary()} onOpen={() => {}} />);
     const row = screen.getByRole("group", { name: /^Plan: / });
     expect(row.querySelector(".chip")?.getAttribute("title")).toBe(
       "Paused by plan limit until Fri 09:00: your weekly ChatGPT plan is at 88%, over your 80% limit",

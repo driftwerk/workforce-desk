@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BossPlanTicket, PlannedTicket } from "../hub/types";
-import { ticket } from "./planTesting";
+import { PlanHub, ticket } from "./planTesting";
 import progressCases from "./fixtures/plan/progress.json";
 import wavesCases from "./fixtures/plan/waves.json";
 import {
@@ -21,6 +21,9 @@ import {
   liveCard,
   isCardText,
   pausedLabel,
+  planGroups,
+  planNote,
+  standOf,
   type PlanTicket,
 } from "./plan";
 
@@ -209,5 +212,105 @@ describe("the plan card's header, as the hub writes it", async () => {
     expect(isCardText("Sarah moved the plan forward a day, as you asked.")).toBe(false);
     expect(isCardText("Sarah changed the plan: Moved “A” after “B”")).toBe(true);
     expect(isCardText("Sarah proposes a change to the plan: Added “C”")).toBe(true);
+  });
+});
+
+describe("where a plan's tickets stand, in its board's Plans panel", () => {
+  const states = (tickets: readonly PlanTicket[]) => new Map(tickets.map((t) => [t.id, t.state]));
+  const rule = (id: string, over: Partial<PlanTicket> = {}): PlanTicket => ({ id, key: id.toUpperCase(), state: "todo", rank: 0, needs: [], ...over });
+
+  it("stands each ticket as its progress counts it", () => {
+    const all = [
+      rule("a", { state: "done" }),
+      rule("b", { state: "review" }),
+      rule("c", { state: "doing" }),
+      rule("d", { assigned: true }),
+      rule("e", { starting: true }),
+      rule("f", { heldBack: "its session ended as it started" }),
+      rule("g", { state: "dropped" }),
+      rule("h", { needs: ["g"] }),
+      rule("i", { needs: ["a"] }),
+      rule("j", { needs: ["c"] }),
+      rule("k", { state: "backlog" }),
+    ];
+    expect(all.map((t) => standOf(t, states(all)))).toEqual(["done", "review", "doing", "doing", "doing", "blocked", null, "blocked", "ready", "waiting", "waiting"]);
+  });
+
+  const plan = (n: number, title: string, over: Partial<BossPlanTicket> = {}) => ticket(n, title, { state: "todo", ...over });
+
+  it("groups them into Doing, Ready, Waiting and Done in the order the plan runs them, saying what each waits on, a dropped one in Done", () => {
+    const groups = planGroups([
+      plan(5, "Test", { needs: ["t3", "t4"] }),
+      plan(1, "Store", { state: "done" }),
+      plan(2, "Endpoint", { state: "review", assignee: { kind: "session", id: "s2", name: "ACM-2" } }),
+      plan(3, "Page", { needs: ["t1"] }),
+      plan(4, "Admin", { starting: true }),
+      plan(6, "Docs", { heldBack: "its session ended as it started" }),
+      plan(7, "Old", { state: "dropped" }),
+      plan(8, "After old", { needs: ["t7"] }),
+      plan(9, "Later", { state: "backlog" }),
+      plan(10, "Switch on", { held: "Desk's breaker is open" }),
+      plan(11, "Outside", { needs: ["elsewhere"] }),
+    ]);
+    const shown = groups.map((g) => [g.id, g.rows.map((r) => [r.ticket.key, r.why])]);
+    expect(shown).toEqual([
+      [
+        "doing",
+        [
+          ["ACM-2", "in review"],
+          ["ACM-4", "starting"],
+        ],
+      ],
+      [
+        "ready",
+        [
+          ["ACM-10", "held: Desk's breaker is open"],
+          ["ACM-3", null],
+        ],
+      ],
+      [
+        "waiting",
+        [
+          ["ACM-6", "needs you: its session ended as it started"],
+          ["ACM-9", "in Backlog"],
+          ["ACM-11", "after a ticket outside the plan"],
+          ["ACM-8", "after ACM-7 (dropped)"],
+          ["ACM-5", "after ACM-3, ACM-4"],
+        ],
+      ],
+      [
+        "done",
+        [
+          ["ACM-1", null],
+          ["ACM-7", "dropped"],
+        ],
+      ],
+    ]);
+  });
+
+  it("counts in its groups what its progress counts, and a dropped ticket in Done", () => {
+    const hub = new PlanHub();
+    hub.approve(1);
+    hub.plan.tickets[3]!.state = "dropped";
+    const groups = planGroups(hub.plan.tickets);
+    const now = progress(hub.plan.tickets.map(ruled));
+    expect(groups.map((g) => g.rows.length)).toEqual([now.doing + now.review, now.ready, now.waiting + now.blocked, now.done + 1]);
+    expect(groups.find((g) => g.id === "done")!.rows.map((r) => [r.ticket.key, r.why])).toEqual([["ACM-23", "dropped"]]);
+    expect(groups.find((g) => g.id === "waiting")!.rows.map((r) => r.why)).toEqual(["after ACM-20"]);
+  });
+
+  it("notes, after a plan's counts, what it needs or why it is stopped", () => {
+    const hub = new PlanHub();
+    const p = () => hub.summary();
+    const idle = progress([]);
+    expect(planNote(p(), idle)).toBe("Draft: waits for you to review it");
+    hub.approve(1);
+    expect(planNote(p(), idle)).toBeNull();
+    expect(planNote(p(), { ...idle, next: ["ACM-1", "ACM-2", "ACM-3", "ACM-4"] })).toBe("Next ACM-1, ACM-2, ACM-3 when a slot frees");
+    expect(planNote({ ...p(), limit: 2 }, { ...idle, holding: ["ACM-1", "ACM-2"], next: ["ACM-3"] })).toBe("Holds 2 of 2 sessions: ACM-1, ACM-2");
+    expect(planNote({ ...p(), held: "Desk's breaker is open" }, idle)).toBe("New starts held: Desk's breaker is open");
+    expect(planNote({ ...p(), state: "paused", paused: "person" }, idle)).toBe("Paused: you paused it");
+    expect(planNote({ ...p(), revision: 2 }, idle)).toBe("A change waits for you");
+    expect(planNote({ ...p(), state: "done" }, idle)).toBeNull();
   });
 });
