@@ -7,18 +7,15 @@ import { SideSection } from "../shell/SideSection";
 import { Badge, needsYou } from "../ui/Badge";
 import type { Need } from "./api";
 import { allNeeds, needsHubs, openNeed, readAllNeeds, READ_EVERY_MS, useNeedsYou, type Held } from "./store";
+import { backAt, KIND_LABEL } from "./words";
 import "../styles/needs.css";
 
-/** What a row says under its title: who it is from, what waits, and how
- *  long it has. */
+/** What a row says under its title: who it is from, what waits on it or
+ *  what it is, and how long it has waited. */
 export const rowMeta = (need: Need, now: number): string =>
   [
     need.source,
-    need.state === "snoozed" && need.snoozedUntil
-      ? `until ${new Date(need.snoozedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-      : need.blocking
-        ? "work waits"
-        : "follow-up",
+    need.state === "snoozed" && need.snoozedUntil ? `until ${backAt(need.snoozedUntil)}` : need.blocking ? "a session waits" : KIND_LABEL[need.kind],
     agoText(need.since, now).replace(/ ago$/, ""),
   ]
     .filter(Boolean)

@@ -43,9 +43,8 @@
   gap: 12px;
 }
 .need-channel {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 18px;
+  font-weight: 600;
+  font-size: 15px;
   color: var(--text);
 }
 .need-no-chat {
@@ -54,15 +53,23 @@
 .need-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--card-fill);
+  overflow: hidden;
 }
-.need-card.blocking {
-  border-color: var(--blocked);
-  box-shadow: inset 3px 0 0 var(--blocked);
+.need-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px 14px;
+}
+.need-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
 }
 .need-card-top {
   display: flex;
@@ -92,9 +99,8 @@
   min-width: 0;
 }
 .need-suggests {
-  flex: none;
   color: var(--done);
-  font-weight: 600;
+  font-weight: 500;
 }
 .need-other {
   width: 100%;
@@ -103,19 +109,25 @@
 .need-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--raised);
 }
-.need-actions-end {
+.need-answer {
   margin-left: auto;
-  display: flex;
-  gap: 8px;
+}
+.need-said {
+  flex-basis: 100%;
+  margin: 0;
 }
 .need-folded {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 14px 20px;
   background: var(--raised);
 }
 .need-tick {

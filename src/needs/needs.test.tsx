@@ -47,6 +47,7 @@ const { actOnNeed, allNeeds, needsMoved, openNeed, resetNeeds, useNeedsYou } = a
 const { DecisionCard, answerOf } = await import("./NeedsView");
 const { NeedsSection, rowMeta } = await import("./NeedsSection");
 const { notifying } = await import("../alarms/alarm");
+const { chipsOf } = await import("../notices/NoticesView");
 
 const NOW = Date.parse("2026-12-22T09:00:00Z");
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
@@ -115,9 +116,9 @@ describe("the list", () => {
     expect(useNeedsYou.getState().items.dw?.[1]?.state).toBe("resolved");
   });
 
-  it("says who it is from, what waits and for how long", () => {
-    expect(rowMeta(need("a"), NOW)).toBe("acme-web · work waits · 3 hours");
-    expect(rowMeta(need("b", { blocking: false, source: undefined }), NOW)).toBe("follow-up · 3 hours");
+  it("says who it is from, what waits or what it is, and for how long", () => {
+    expect(rowMeta(need("a"), NOW)).toBe("acme-web · a session waits · 3 hours");
+    expect(rowMeta(need("b", { blocking: false, kind: "followup", source: undefined }), NOW)).toBe("Follow-up · 3 hours");
   });
 
   it("opens an item in Needs you", () => {
@@ -201,6 +202,19 @@ describe("the card", () => {
     expect(screen.getByRole("alert").textContent).toContain("already settled");
   });
 
+  it("folds once settled, with Undo only where it can be taken back", async () => {
+    await shown(need("a", { state: "resolved", result: "The session went ahead without your answer.", undo: false }));
+    expect(screen.getByText("The session went ahead without your answer.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
+    cleanup();
+    await shown(need("b", { state: "dismissed", result: "Marked as not needed. Desk stopped tracking it.", undo: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(posted()).toEqual({ act: "undo" });
+    expect(screen.getByRole("button", { name: "Answer" })).toBeTruthy();
+  });
+
   it("is marked done when it is something only you can do", async () => {
     await shown(need("a", { kind: "followup", blocking: false, choices: [], forYou: true }));
     expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
@@ -223,6 +237,29 @@ describe("the popup", () => {
       notification: { id: "n1", title: "Erase the staging records?", importance: "important" as const, needs: "a" },
     };
     expect(notifying({}, firing, NOW)?.notice).toMatchObject({ needs: "a", important: true });
+    expect(notifying({}, { ...firing, notification: { ...firing.notification, needs_kind: "decision" } }, NOW)?.notice?.needsKind).toBe("decision");
+    expect(notifying({}, { ...firing, notification: { ...firing.notification, needs_kind: "gossip" } }, NOW)?.notice?.needsKind).toBeUndefined();
     expect(notifying({}, { ...firing, notification: { id: "n2", title: "Merged" } }, NOW)?.notice?.needs).toBeUndefined();
+  });
+
+  it("is marked as Needs you in History", () => {
+    const row = {
+      id: "n1",
+      agent_id: "desk",
+      kind: "needs_you" as const,
+      title: "Erase the staging records?",
+      body: "",
+      open: null,
+      importance: "normal" as const,
+      held: null,
+      state: "dismissed" as const,
+      acted_at: null,
+      acted_on: "Desk",
+      session_id: null,
+      message_id: "m1",
+      created_at: new Date(NOW).toISOString(),
+      item: "a",
+    };
+    expect(chipsOf(row, NOW, false).map((c) => c.text)).toEqual(["Needs you", "Dismissed on Desk"]);
   });
 });

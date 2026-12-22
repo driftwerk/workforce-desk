@@ -6,8 +6,9 @@ import type { Agent, HubAccount } from "../chat/types";
 import { DmThreadBody } from "../rooms/DmThread";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
-import type { Need, NeedAct, NeedKind, Snooze } from "./api";
+import type { Need, NeedAct, Snooze } from "./api";
 import { actOnNeed, allNeeds, needsHubs, pickedNeed, useNeedsYou, type Held } from "./store";
+import { backAt, KIND_LABEL } from "./words";
 import "../styles/needs.css";
 
 // Needs you: the item you picked, as its own channel. On top its card
@@ -15,22 +16,11 @@ import "../styles/needs.css";
 // settle it), under it its chat with Desk, the thread on its card in your
 // DM, to talk it through.
 
-export const KIND_LABEL: Record<NeedKind, string> = {
-  decision: "Decision",
-  approval: "Approval",
-  followup: "Follow-up",
-  promise: "Your promise",
-  stalled: "Left unfinished",
-  email: "Email",
-};
-
 const SNOOZES: { until: Snooze; label: string }[] = [
   { until: "hour", label: "1 hour" },
   { until: "tomorrow", label: "Until tomorrow" },
   { until: "week", label: "Next week" },
 ];
-
-const clock = (iso: string): string => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
 /** The answer the form gives: what you wrote, else the choice you picked. */
 export const answerOf = (picked: string | null, typed: string): string | null => typed.trim() || picked;
@@ -56,7 +46,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
     setBusy(false);
   };
   const said = problem && (
-    <p className="small state-blocked" role="alert">
+    <p className="small state-blocked need-said" role="alert">
       {problem}
     </p>
   );
@@ -81,62 +71,71 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const suggested = need.choices.some((c) => c.suggested);
   const menu: MenuEntry[] = SNOOZES.map(({ until, label }) => ({ kind: "item", label, disabled: busy, onSelect: () => void run({ act: "snooze", until }) }));
   return (
-    <section className={`need-card${need.blocking ? " blocking" : ""}`} aria-label={need.title}>
-      <div className="need-card-top">
-        <span className={`status-chip tone-${need.blocking ? "blocked" : "signal"}`}>{KIND_LABEL[need.kind]}</span>
-        <span className="small muted">
-          Waiting {agoText(need.since).replace(/ ago$/, "")}
-          {need.holdingUp && <> · {need.holdingUp}</>}
-        </span>
-      </div>
-      <h1 className="need-title display-lg">{need.title}</h1>
-      <div className="need-cols">
-        <div>
-          <div className="sec-label">What it is</div>
-          <p className="need-text">{need.what}</p>
+    <section className="need-card" aria-label={need.title}>
+      <div className="need-card-body">
+        <div className="need-card-top">
+          <span className={`status-chip tone-${need.blocking ? "blocked" : "signal"}`}>{KIND_LABEL[need.kind]}</span>
+          <span className="small muted">
+            Waiting {agoText(need.since).replace(/ ago$/, "")}
+            {need.holdingUp && <> · {need.holdingUp}</>}
+          </span>
         </div>
-        {need.why && (
+        <h1 className="need-title display-md">{need.title}</h1>
+        <div className="need-cols">
           <div>
-            <div className="sec-label">Why it needs you</div>
-            <p className="need-text">{need.why}</p>
+            <div className="sec-label">What it is</div>
+            <p className="need-text">{need.what}</p>
           </div>
-        )}
+          {need.why && (
+            <div>
+              <div className="sec-label">Why it needs you</div>
+              <p className="need-text">{need.why}</p>
+            </div>
+          )}
+        </div>
       </div>
       {need.state === "snoozed" ? (
         <div className="need-actions">
-          <span className="small muted">Snoozed until {need.snoozedUntil ? clock(need.snoozedUntil) : "later"}</span>
+          <span className="small muted">Snoozed until {need.snoozedUntil ? backAt(need.snoozedUntil) : "later"}</span>
           <button type="button" className="btn btn-signal" disabled={busy} onClick={() => void run({ act: "wake" })}>
             Wake it now
           </button>
+          {said}
         </div>
       ) : (
         <>
-          {need.choices.length > 0 && (
-            <div className="move-opts" role="radiogroup" aria-label="Your answer">
-              {need.choices.map((c) => (
-                <label key={c.label} className="move-opt">
-                  <input type="radio" name={`need-${need.id}`} checked={picked === c.label && !typed.trim()} disabled={busy} onChange={() => setPicked(c.label)} />
-                  <span className="need-opt">
-                    <b>{c.label}</b>
-                    {c.then && <span className="small muted">{c.then}</span>}
-                  </span>
-                  {c.suggested && <span className="need-suggests tiny">Desk suggests</span>}
-                </label>
-              ))}
+          {(need.choices.length > 0 || !need.forYou) && (
+            <div className="need-form">
+              {need.choices.length > 0 && (
+                <div className="move-opts" role="radiogroup" aria-label="Your answer">
+                  {need.choices.map((c) => (
+                    <label key={c.label} className="move-opt">
+                      <input type="radio" name={`need-${need.id}`} checked={picked === c.label && !typed.trim()} disabled={busy} onChange={() => setPicked(c.label)} />
+                      <span className="need-opt">
+                        <b>
+                          {c.label}
+                          {c.suggested && <span className="need-suggests tiny"> Desk suggests</span>}
+                        </b>
+                        {c.then && <span className="small muted">{c.then}</span>}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {!need.forYou && (
+                <input
+                  className="need-other"
+                  placeholder={need.choices.length ? "Or say something else…" : "Your answer…"}
+                  aria-label="Your own answer"
+                  value={typed}
+                  disabled={busy}
+                  onChange={(e) => setTyped(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && answer) void run({ act: "answer", answer });
+                  }}
+                />
+              )}
             </div>
-          )}
-          {!need.forYou && (
-            <input
-              className="need-other"
-              placeholder={need.choices.length ? "Or say something else…" : "Your answer…"}
-              aria-label="Your own answer"
-              value={typed}
-              disabled={busy}
-              onChange={(e) => setTyped(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && answer) void run({ act: "answer", answer });
-              }}
-            />
           )}
           <div className="need-actions">
             <button
@@ -154,29 +153,27 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
               Snooze ▾
             </button>
             {snoozeAt && <Menu label="Snooze" at={snoozeAt} entries={menu} onClose={() => setSnoozeAt(null)} />}
-            <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void run({ act: "dismiss" })}>
+            <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "dismiss" })}>
               Not needed any more
             </button>
-            <span className="need-actions-end">
-              {suggested && !need.forYou && (
-                <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "delegate" })}>
-                  You decide, Desk
-                </button>
-              )}
-              {need.forYou ? (
-                <button type="button" className={`btn ${need.blocking ? "btn-blocked" : "btn-signal"}`} disabled={busy} onClick={() => void run({ act: "done" })}>
-                  Done
-                </button>
-              ) : (
-                <button type="button" className={`btn ${need.blocking ? "btn-blocked" : "btn-signal"}`} disabled={busy || !answer} onClick={() => answer && void run({ act: "answer", answer })}>
-                  Answer
-                </button>
-              )}
-            </span>
+            {suggested && !need.forYou && (
+              <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "delegate" })}>
+                You decide, Desk
+              </button>
+            )}
+            {need.forYou ? (
+              <button type="button" className="btn btn-signal need-answer" disabled={busy} onClick={() => void run({ act: "done" })}>
+                Done
+              </button>
+            ) : (
+              <button type="button" className="btn btn-signal need-answer" disabled={busy || !answer} onClick={() => answer && void run({ act: "answer", answer })}>
+                Answer
+              </button>
+            )}
+            {said}
           </div>
         </>
       )}
-      {said}
     </section>
   );
 }
@@ -212,13 +209,13 @@ function Item({ held, agent, hub }: { held: Held; agent: Agent | undefined; hub:
 }
 
 /** Needs you, in the main area: the item picked in the sidebar, else the
- *  first that waits on you. */
+ *  first that waits on you or is snoozed. */
 export function NeedsView() {
   const hubs = useChat(useShallow(needsHubs));
   const items = useNeedsYou((s) => s.items);
   const chosen = useNeedsYou((s) => s.picked);
   const picked = pickedNeed({ items, picked: chosen });
-  const first = allNeeds(items).find((h) => hubs.some((x) => x.id === h.hubId));
+  const first = allNeeds(items).find((h) => hubs.some((x) => x.id === h.hubId) && (h.need.state === "open" || h.need.state === "snoozed"));
   const held = picked ?? first ?? null;
   const agent = useChat((s) => (held ? s.roster.find((a) => a.hubId === held.hubId && a.id === held.need.boss) : undefined));
   const hub = hubs.find((h) => h.id === held?.hubId);
