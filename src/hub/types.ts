@@ -1,4 +1,4 @@
-import type { Attachment, DeliveryKind } from "../chat/types";
+import type { Attachment, DeliveryKind, DeskBatch } from "../chat/types";
 import type { Layout } from "../groups/model";
 
 export type Engine = "claude" | "codex" | "gemini" | "copilot" | "opencode" | "cursor" | "devin" | "custom";
@@ -346,6 +346,8 @@ export interface RoomMessage {
   /** The routed approval an `approval` delivery asks you to decide, on
    *  the hub of its author. */
   requestId?: string;
+  /** The batch of routed approvals its card asks, on the hub of its author. */
+  batch?: DeskBatch;
   /** On a main-timeline message, how many replies its thread has, and
    *  when the last came; absent from a hub that doesn't count them. */
   replyCount?: number;
@@ -409,6 +411,7 @@ export interface NewRoomMessage {
   source?: string;
   delivery?: DeliveryKind;
   requestId?: string;
+  batch?: DeskBatch;
   inReplyTo?: string;
   steps?: Step[];
   /** A thread reply of yours, also posted to the room's timeline. */
@@ -1719,6 +1722,9 @@ export type DecideRef =
   | { kind: "session"; sessionId: string; approvalId: string }
   | { kind: "prompt"; agentId: string; sessionId: string; requestId: string }
   | { kind: "routed"; requestId: string }
+  /** A batch of routed approvals, by the requests of it the Floor shows:
+   *  the answer is given to each. */
+  | { kind: "batch"; batch: string; requestIds: string[] }
   /** A Codex session's request, with the answers Codex offers for it. */
   | { kind: "codex"; sessionId: string; approvalId: string; choices: Choice[] }
   /** What Desk's breaker holds (`session:<id>`, `agent:<id>`, `pool:desk`,
@@ -1734,7 +1740,10 @@ export type DecideRef =
   /** Whether an agent elsewhere (`<hub>/<agent>`) may hand the person's
    *  boss requests, asked when it first did: allow lets it and passes on
    *  what it held, deny keeps it off. Only the person answers it. */
-  | { kind: "hand"; agent: string };
+  | { kind: "hand"; agent: string }
+  /** A need a newer hub answers in a way Desk doesn't know: shown, with
+   *  nothing to answer it by here. */
+  | { kind: "other" };
 
 /** An answer to a need: Codex's requests take the last two as well. */
 export type Choice = "allow" | "deny" | "allow_for_session" | "cancel";

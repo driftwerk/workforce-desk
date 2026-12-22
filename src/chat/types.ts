@@ -174,6 +174,8 @@ export interface ChatMessage {
   delivery?: DeliveryKind;
   /** The routed approval it asks you to decide. */
   requestId?: string;
+  /** The batch of routed approvals its card asks, read live from its hub. */
+  batch?: DeskBatch;
   /** Its files. */
   attachments?: Attachment[];
   /** The kept message it goes before: a live message the hub has passed
@@ -301,6 +303,10 @@ export const FEATURES = {
    *  tells the agent in its own words. A hub without it is told them as a
    *  line of the room's, from Desk. */
   roster: "desk.roster",
+  /** Routed approvals are asked a batch to a card, read live and decided
+   *  together; the Floor shows each batch as one need, its ask the action
+   *  in words. */
+  approvalBatches: "desk.approval_batches",
 } as const;
 
 export type DeliveryKind =
@@ -330,6 +336,14 @@ export type DeskPlace =
   | { kind: "room"; room: string; name: string; thread?: string }
   | { kind: "call" }
   | { kind: "legacy_room"; slug: string };
+
+/** A batch of routed approvals as one card asks it: the batch, since when
+ *  the card stands, and the card's own message. */
+export interface DeskBatch {
+  id: string;
+  since: string;
+  card: string;
+}
 
 export type DeskSpeaker = { kind: "person" } | { kind: "agent"; name: string };
 
@@ -393,6 +407,8 @@ export interface DeskMark {
   speaker?: DeskSpeaker;
   delivery?: DeliveryKind;
   request_id?: string;
+  /** The batch of routed approvals the message asks. */
+  batch?: DeskBatch;
   /** The room message the turn was asked with, which this answers. */
   in_reply_to?: string;
   /** The tools the turn ran. */

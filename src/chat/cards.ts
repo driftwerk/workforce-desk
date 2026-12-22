@@ -39,6 +39,7 @@ export const carriesCard = (m: ChatMessage): boolean =>
   leavesCards(m) ||
   (m.role === "assistant" &&
     (!!m.requestId ||
+      !!m.batch ||
       !!m.desk?.plan ||
       [m.desk?.approvals, m.desk?.suggestions, m.desk?.questions].some((cards) => !!cards?.length) ||
       ASKS.test(m.content)));

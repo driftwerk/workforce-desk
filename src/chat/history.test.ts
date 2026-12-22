@@ -154,11 +154,13 @@ describe("reading a DM's history", () => {
 
   it("reads where a message was delivered, its files (as the hub's own, whatever they claim), and a room's page after a message", async () => {
     const file = { artifact_id: "art_1", media_type: "application/pdf", filename: "q3.pdf", size: 9, thumbnail_url: null };
+    const batch = { id: "b1", since: "2026-12-22T06:10:00Z", card: "h4" };
     answer(() =>
       json({
         messages: [
           { id: "h1", from: "agent", text: "🔔 Reminder: stand-up", mark: { delivery: "reminder" } },
           { id: "h2", from: "agent", text: "", mark: { delivery: "approval", request_id: "q1" } },
+          { id: "h4", from: "agent", text: "", mark: { delivery: "approval", request_id: "q2", batch } },
           { id: "file:art_1", from: "agent", text: "", attachments: [{ ...file, hub: "local", agent: "overseer" }] },
           { id: "h3", from: "agent", text: "" },
         ],
@@ -166,10 +168,11 @@ describe("reading a DM's history", () => {
       }),
     );
     const page = await fetchHistory(hub, "scout");
-    expect(page!.messages.map((m) => [m.id, m.delivery, m.requestId, m.attachments])).toEqual([
-      ["h1", "reminder", undefined, undefined],
-      ["h2", "approval", "q1", undefined],
-      ["file:art_1", undefined, undefined, [file]],
+    expect(page!.messages.map((m) => [m.id, m.delivery, m.requestId, m.batch, m.attachments])).toEqual([
+      ["h1", "reminder", undefined, undefined, undefined],
+      ["h2", "approval", "q1", undefined, undefined],
+      ["h4", "approval", "q2", batch, undefined],
+      ["file:art_1", undefined, undefined, undefined, [file]],
     ]);
     answer(() => json({ messages: [], more: false }));
     await readConversation(hub, "scout", { channel: "desk:6f1c", after: "m4" });
