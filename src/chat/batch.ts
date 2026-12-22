@@ -1,3 +1,5 @@
+import { clock } from "../floor/time";
+
 /** How a value is shown: `full` is never cut (a command, whole). */
 export type FieldKind = "text" | "mono" | "amount" | "date" | "tag" | "full" | "ref";
 
@@ -94,8 +96,6 @@ export const summary = (fields: readonly ViewField[]): string => fields.map((f) 
 
 const listed = (parts: readonly string[]): string =>
   parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-
-const clock = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** What became of a card none of whose requests is pending any more, as
  *  its folded line says it: "You approved 10 and denied 2 at 06:29." Said

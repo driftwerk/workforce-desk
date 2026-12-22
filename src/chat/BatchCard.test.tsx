@@ -150,6 +150,9 @@ describe("a batch's card", () => {
     await floorMoved("2026-12-22T06:29:01Z");
     expect(screen.getByRole("status").textContent).toBe(`9 approved and 3 denied at ${clock("2026-12-22T06:29:00Z")}.`);
     expect(screen.queryByRole("button")).toBeNull();
+    expect(readBatch).toHaveBeenCalledTimes(2);
+    await floorMoved("2026-12-22T06:40:00Z");
+    expect(readBatch).toHaveBeenCalledTimes(2);
   });
 
   it("shows a request that joins, ticked, keeping what you unticked", async () => {

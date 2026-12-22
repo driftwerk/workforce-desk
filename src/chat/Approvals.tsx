@@ -288,7 +288,9 @@ export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId:
   const me = useChat((s) => s.me[hubId]?.id ?? "");
   const moved = useFloorRead(hubId);
   const [decided, setDecided] = useState<Decided | null>(null);
-  const [state, setState] = useState<RequestState | null>(null);
+  /** Where it stands on its hub: unread yet, or null where the hub can't say. */
+  const [state, setState] = useState<RequestState | null | undefined>(undefined);
+  const open = state === undefined || state?.status === "pending";
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const group = useRef<HTMLDivElement>(null);
@@ -298,7 +300,7 @@ export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId:
     if (decided && refocus.current) result.current?.focus();
   }, [decided]);
   useEffect(() => {
-    if (!hub || decided) return;
+    if (!hub || decided || !open) return;
     let shown = true;
     approvalState(hub, requestId)
       .then((s) => shown && setState(s))
@@ -306,7 +308,7 @@ export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId:
     return () => {
       shown = false;
     };
-  }, [hub, requestId, decided, moved]);
+  }, [hub, requestId, decided, open, moved]);
   const decide = async (choice: PermissionChoice) => {
     if (!hub) return;
     refocus.current = !!group.current?.contains(document.activeElement);
@@ -319,7 +321,7 @@ export function RoutedApproval({ hubId, requestId }: { hubId: string; requestId:
     }
     setBusy(false);
   };
-  const ended = decided ? DECIDED[decided] : stood(state, me);
+  const ended = decided ? DECIDED[decided] : stood(state ?? null, me);
   return (
     <div ref={group} className="dm-action dm-approval" role="group" aria-label="Approval">
       <span className="dm-action-text">

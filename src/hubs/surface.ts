@@ -92,18 +92,16 @@ export const readBatch = async (hub: HubAccount, batch: DeskBatch): Promise<Batc
 /** The most decisions a hub takes in one go. */
 const MOST_DECISIONS = 500;
 
-/** Decides several routed approvals at once: how each came out, in the
- *  order asked. */
+/** Decides several routed approvals at once, a part at a time (each part
+ *  resumes its runs once): how each came out, in the order asked. */
 export const decideApprovals = async (hub: HubAccount, decisions: readonly { request_id: string; choice: PermissionChoice }[]): Promise<DecisionResult[]> => {
   const parts = Array.from({ length: Math.ceil(decisions.length / MOST_DECISIONS) }, (_, i) => decisions.slice(i * MOST_DECISIONS, (i + 1) * MOST_DECISIONS));
-  const answered = await Promise.all(
-    parts.map(async (part) => {
-      const res = await call(hub, "POST", "/api/approvals/decisions", { decisions: part });
-      if (!res.ok) throw await refusal(res);
-      return ((await res.json()) as { results: DecisionResult[] }).results;
-    }),
-  );
-  return answered.flat();
+  return parts.reduce<Promise<DecisionResult[]>>(async (before, part) => {
+    const done = await before;
+    const res = await call(hub, "POST", "/api/approvals/decisions", { decisions: part });
+    if (!res.ok) throw await refusal(res);
+    return [...done, ...((await res.json()) as { results: DecisionResult[] }).results];
+  }, Promise.resolve([]));
 };
 
 /** Where a routed approval stands now; null where the hub can't say (an

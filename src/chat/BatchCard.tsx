@@ -22,25 +22,32 @@ const RESOLVED: Record<Exclude<BatchRequest["status"], "pending">, string> = {
 type Read = { view: BatchView | null; gone: boolean; problem: string | null };
 
 /** The card of `batch` on `hub`, read now and again whenever the hub says
- *  your floor changed (a request joined, or one was answered anywhere), and
- *  when `reread` is called; only the latest read is kept. */
+ *  your floor changed (a request joined, or one was answered anywhere)
+ *  while any of it waits, and when `reread` is called; only the latest read
+ *  is kept. */
 const useBatch = (hub: HubAccount | undefined, batch: DeskBatch): [Read, () => Promise<void>] => {
   const moved = useFloorRead(hub?.id ?? "");
   const [read, setRead] = useState<Read>({ view: null, gone: false, problem: null });
   const latest = useRef(0);
+  const settled = useRef(false);
   const { id, since, card } = batch;
   const reread = useCallback(async () => {
     if (!hub) return;
     const nth = ++latest.current;
     try {
       const view = await readBatch(hub, { id, since, card });
-      if (nth === latest.current) setRead({ view, gone: !view, problem: null });
+      if (nth !== latest.current) return;
+      settled.current = !view || pending(view).length === 0;
+      setRead({ view, gone: !view, problem: null });
     } catch (e) {
       if (nth === latest.current) setRead((was) => ({ ...was, problem: plainError(e) }));
     }
   }, [hub, id, since, card]);
   useEffect(() => {
-    void reread();
+    settled.current = false;
+  }, [reread]);
+  useEffect(() => {
+    if (!settled.current) void reread();
   }, [reread, moved]);
   return [read, reread];
 };

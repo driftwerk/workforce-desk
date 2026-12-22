@@ -52,6 +52,8 @@ describe("an approval routed to a conversation", () => {
     expect(screen.getByRole("status").textContent).toBe("Answered elsewhere: denied.");
     expect(screen.queryByRole("button")).toBeNull();
     expect(approvalState).toHaveBeenCalledTimes(2);
+    await act(async () => useFloor.setState({ hubs: { dw: { state: "ready", floor: null, usage: null, offset: 0, stale: false, at: "2026-12-22T06:40:00Z" } } }));
+    expect(approvalState).toHaveBeenCalledTimes(2);
   });
 
   it("says you answered it from another computer, or that it lapsed", async () => {
