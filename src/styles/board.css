@@ -736,57 +736,311 @@ button.ticket-chip:hover {
   text-decoration: underline;
 }
 
-/* The board's plans, under its header as its sync is: a line each (goal,
-   standing, progress, Pause or Resume), the one shown with its whole card
-   under it, in a scroll of its own so the columns stay in sight. */
-.board-plans {
+/* The board's body: its columns, and its Plans panel on their right
+   (DW-971). The columns' stage is their container, so they share the width
+   the panel leaves them. The panel narrows to 300px as the body does (a
+   ticket's panel opening beside the board, say), and only on a body too
+   narrow for it and a column does it lie over them, at 300px. */
+.board-body {
+  container: board-body / inline-size;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.board-stage {
+  container-type: inline-size;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 28px;
-  border-bottom: 1px solid var(--border);
+}
+.plans-panel {
   flex: none;
-  max-height: 65vh;
-  overflow-y: auto;
-  /* A shadow at an edge with more to scroll to, so a card's foot (its
-     Approve) is never out of sight unsaid. */
-  background:
-    linear-gradient(var(--bg) 30%, transparent) center top,
-    linear-gradient(transparent, var(--bg) 70%) center bottom,
-    radial-gradient(farthest-side at 50% 0, var(--lift), transparent) center top,
-    radial-gradient(farthest-side at 50% 100%, var(--lift), transparent) center bottom;
-  background-repeat: no-repeat;
-  background-size: 100% 28px, 100% 28px, 100% 10px, 100% 10px;
-  background-attachment: local, local, scroll, scroll;
-}
-/* Finished plans are shown on asking: the chip says how many. */
-.board-plans-filter {
+  width: clamp(300px, 36cqw, 400px);
+  max-width: 100%;
+  min-height: 0;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  outline: none;
 }
-.board-plans > .plan-row-open {
-  margin: 0 -10px;
-  padding: 0 10px;
-  border-radius: var(--radius);
+.plans-panel:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+@container board-body (max-width: 639px) {
+  .plans-panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 5;
+    box-shadow: -18px 0 40px var(--shadow-soft);
+  }
+}
+.pp-gap {
+  flex: 1;
+}
+.pp-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.pp-none {
+  margin: 12px 18px;
+}
+
+/* No plan chosen: the board's plans, a card each, the finished folded. */
+.pp-list-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.pp-list-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.pp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.pp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pp-card:hover {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
+}
+.pp-card:focus-visible,
+.pp-finished-line:focus-visible,
+.pp-tk-open:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.pp-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pp-card-goal {
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.pp-card-bar {
+  height: 5px;
+}
+.pp-show-finished,
+.pp-show-done {
+  align-self: flex-start;
+  font-weight: 600;
+  color: var(--signal-soft-text);
+}
+.pp-show-finished:hover,
+.pp-show-done:hover {
+  color: var(--text);
+}
+.pp-finished {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.pp-finished-line {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.pp-finished-line:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.pp-finished-goal {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A plan chosen: its card, laid out down the panel; its head stays, its
+   tickets scroll, and its foot (Approve, Drop's choice) stays in sight. */
+.plancard-panel {
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.plancard-panel > .pc-head {
+  padding: 14px 18px 10px;
+  border-bottom: 0;
+}
+.plancard-panel .pc-title {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.plancard-panel > .pc-progress {
+  padding: 0 18px 4px;
+}
+.plancard-panel > .pc-foot {
+  flex: none;
+  border-top: 1px solid var(--border);
+}
+.plans-panel > .pc-notice {
+  margin: 14px 18px;
+}
+.pp-back {
+  font-weight: 600;
+  color: var(--signal-soft-text);
+}
+.pp-back:hover {
+  color: var(--text);
+}
+.pp-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 18px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.pp-hide-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.pp-hide-done input {
+  margin: 0;
+  accent-color: var(--signal);
+}
+.pp-groups {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0 12px;
+}
+.pp-groups > .pp-show-done {
+  margin: 8px 18px 0;
+}
+.pp-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 18px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.pp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.pp-dot-doing {
+  background: var(--working);
+}
+.pp-dot-ready {
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+}
+.pp-dot-waiting {
+  background: var(--blocked);
+}
+.pp-dot-done {
+  background: var(--done);
+}
+.pp-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pp-tk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: 0 12px 0 10px;
+}
+.pp-tk-done {
+  opacity: 0.6;
+}
+.pp-tk-open {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pp-tk-open:hover {
   background: var(--raised);
 }
-.board-plan-card {
-  padding: 6px 0 8px;
+.pp-tk-open .pc-key {
+  flex: none;
+  width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.board-plan-card .plancard {
-  max-width: 900px;
-  /* Not clipped: its foot sticks to the band's bottom (below). */
-  overflow: visible;
+.pp-tk-title {
+  min-width: 0;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
-/* However long the plan, its foot (counts, Drop, Edit, Pause, Approve and
-   start) stays in sight at the band's bottom while its tickets scroll. */
-.board-plan-card .pc-foot {
-  position: sticky;
-  bottom: -8px;
-  z-index: 1;
-  background: var(--raised);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  box-shadow: 0 -6px 12px -8px var(--lift);
+.pp-why {
+  color: var(--muted);
+}
+.pp-tk-waiting .pp-why {
+  color: var(--blocked);
+}
+.pp-tk-more {
+  margin-top: 4px;
+}
+.pp-tk-facts {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 8px 8px 82px;
+}
+.pp-tk-facts .pc-tk-run {
+  justify-content: flex-start;
 }
 
 /* ── Sync with Linear or Jira ───────────────────────────────────────────── */
@@ -969,8 +1223,7 @@ button.ticket-chip:hover {
     margin-inline: 16px;
     padding-inline: 12px;
   }
-  .board-sync,
-  .board-plans {
+  .board-sync {
     margin-inline: 0;
     padding-inline: 16px;
   }

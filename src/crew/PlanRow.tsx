@@ -1,17 +1,17 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useBoard } from "../board/store";
 import { MoreIcon, below } from "../groups/rows";
 import { useDesk } from "../hub/store";
-import type { BossPlan } from "../hub/types";
+import type { BossPlan, BossPlanProgress } from "../hub/types";
 import { Confirm } from "../ui/Confirm";
-import { Menu } from "../ui/Menu";
+import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
-import { liveTickets, pausedLabel, progress, resumable, ruled, segments, standing } from "./plan";
+import { countsLine, liveTickets, over, pausedLabel, progress, resumable, ruled, segments, standing } from "./plan";
 import { usePlans } from "./planStore";
 
-/** Opens plan `p` on its board, in Desk's main area: its card above the
- *  columns, its tickets alone in them. (Never in a grid's pane, whose board
- *  has no header to show the plan in.) */
+/** Opens plan `p` on its board, in Desk's main area: its tickets alone in
+ *  the columns, and the plan in the board's Plans panel. (Never in a grid's
+ *  pane, whose board has no Plans panel.) */
 export const openPlanOnBoard = (p: Pick<BossPlan, "id" | "board">): void => {
   const board = useBoard.getState();
   board.show(p.board);
@@ -19,22 +19,38 @@ export const openPlanOnBoard = (p: Pick<BossPlan, "id" | "board">): void => {
   useDesk.getState().setView("board");
 };
 
-/** A plan in a line: its goal, where it stands, how far it has got,
- *  Pause or Resume, and its menu (End plan, or Remove once over). With `open`, its goal opens and closes its whole card
- *  (the board's); without, Open on board does `onToggle` (Settings). */
-export function PlanRow({ plan, open, onToggle, controls }: { plan: BossPlan; open?: boolean; onToggle: () => void; controls?: string }) {
-  const detail = usePlans((s) => s.details[plan.id]);
-  const refusal = usePlans((s) => s.refusals[plan.id]);
+/** Where plan `p`'s tickets stand, as its card counts them: the board's
+ *  tickets as they now are, else what the hub last said of it. */
+export const usePlanProgress = (p: BossPlan): BossPlanProgress => {
+  const detail = usePlans((s) => s.details[p.id]);
   const board = useBoard((s) => s.tickets);
+  return useMemo(() => (detail ? progress(liveTickets(detail, board).map(ruled)) : p.progress), [detail, board, p.progress]);
+};
+
+/** A plan's progress as a bar: a segment per standing, sized by its count. */
+export function PlanBar({ now, className, title }: { now: BossPlanProgress; className?: string; title?: string }) {
+  const parts = segments(now);
+  return (
+    <span className={className ? `pc-segbar ${className}` : "pc-segbar"} role="img" title={title} aria-label={parts.map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
+      {parts.map((s) => (
+        <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
+      ))}
+    </span>
+  );
+}
+
+/** A plan in a line, on its boss's Settings: its goal, where it stands,
+ *  how far it has got, Open on board (`onOpen`), Pause or Resume, and its
+ *  menu (End plan, or Remove once over). */
+export function PlanRow({ plan, onOpen }: { plan: BossPlan; onOpen: () => void }) {
+  const refusal = usePlans((s) => s.refusals[plan.id]);
   const [asking, setAsking] = useState<"pause" | "resume" | "remove" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const said = useId();
-  // As its card counts it: the board's tickets as they now are, else what
-  // the hub last said of it.
-  const now = useMemo(() => (detail ? progress(liveTickets(detail, board).map(ruled)) : plan.progress), [detail, board, plan.progress]);
+  const now = usePlanProgress(plan);
   const stand = standing(plan);
   const paused = plan.state === "paused" && plan.paused ? pausedLabel(plan, "Paused", true) : null;
-  const line = [`${now.done} of ${now.total} done`, now.doing > 0 ? `${now.doing} running` : null].filter(Boolean).join(" · ");
+  const line = countsLine(now);
 
   const run = async (what: "pause" | "resume" | "remove") => {
     if (asking) return;
@@ -51,43 +67,18 @@ export function PlanRow({ plan, open, onToggle, controls }: { plan: BossPlan; op
     }
   };
   const busy = asking !== null;
-  // The open card says the hub's refusal itself.
-  const told = (open ? null : refusal?.text) ?? problem;
+  const told = refusal?.text ?? problem;
   return (
-    <div className={open ? "plan-row plan-row-open" : "plan-row"} role="group" aria-label={`Plan: ${plan.goal}`} aria-describedby={told ? said : undefined}>
-      {open === undefined ? (
-        <span className="plan-row-goal">{plan.goal}</span>
-      ) : (
-        <button
-          type="button"
-          className="plan-row-toggle"
-          aria-expanded={open}
-          aria-controls={open ? controls : undefined}
-          title={open ? "Hide the plan" : "Show the whole plan"}
-          onClick={onToggle}
-        >
-          <span className={`grp-chevron ${open ? "open" : ""}`} aria-hidden="true">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M3 2l4 3-4 3" />
-            </svg>
-          </span>
-          <span className="plan-row-goal">{plan.goal}</span>
-        </button>
-      )}
+    <div className="plan-row" role="group" aria-label={`Plan: ${plan.goal}`} aria-describedby={told ? said : undefined}>
+      <span className="plan-row-goal">{plan.goal}</span>
       <span className={`chip pc-chip-${stand.look}`} title={paused ?? undefined}>
         {stand.text}
       </span>
-      <span className="pc-segbar plan-row-bar" role="img" title={line} aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
-        {segments(now).map((s) => (
-          <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
-        ))}
-      </span>
+      <PlanBar now={now} className="plan-row-bar" title={line} />
       <span className="muted small plan-row-line">{line}</span>
-      {open === undefined && (
-        <button type="button" className="link small plan-row-board" onClick={onToggle}>
-          Open on board
-        </button>
-      )}
+      <button type="button" className="link small plan-row-board" onClick={onOpen}>
+        Open on board
+      </button>
       {/* Kept as wide with no button, so each line's count lines up. */}
       <span className="plan-row-act">
         {plan.state === "running" && (
@@ -101,7 +92,7 @@ export function PlanRow({ plan, open, onToggle, controls }: { plan: BossPlan; op
           </button>
         )}
       </span>
-      <PlanRowMenu plan={plan} busy={busy} onRemove={() => void run("remove")} />
+      <PlanMenu plan={plan} busy={busy} onRemove={() => void run("remove")} />
       {told && (
         <span id={said} className="small state-blocked plan-row-said" role="alert">
           {told}
@@ -111,14 +102,24 @@ export function PlanRow({ plan, open, onToggle, controls }: { plan: BossPlan; op
   );
 }
 
-/** A plan line's ⋯: End plan (asked first) while it runs or is paused,
- *  Remove once it is finished or ended. Nothing while it is proposed. */
-function PlanRowMenu({ plan, busy, onRemove }: { plan: BossPlan; busy: boolean; onRemove: () => void }) {
+/** A plan's ⋯: End plan (asked first) while it runs or is paused, Remove
+ *  once it is finished or ended, and, with `onDrop`, Drop while it isn't
+ *  over. Nothing when it has none of them. */
+export function PlanMenu({ plan, busy, onRemove, onDrop }: { plan: BossPlan; busy: boolean; onRemove: () => void; onDrop?: () => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [ending, setEnding] = useState(false);
   const going = plan.state === "running" || plan.state === "paused";
-  const over = plan.state === "done" || plan.state === "dropped";
-  if (!going && !over) return null;
+  const ended = over(plan);
+  const entries: (MenuEntry & { kind: "item" })[] = [
+    ...(going ? [{ kind: "item" as const, label: "End plan…", detail: "Stops it here; its tickets stay as they are", onSelect: () => setEnding(true) }] : []),
+    ...(onDrop && !ended ? [{ kind: "item" as const, label: "Drop…", detail: "Ends it and drops its tickets not done", onSelect: onDrop }] : []),
+    ...(ended ? [{ kind: "item" as const, label: "Remove", detail: "Takes it off the board; its tickets stay", onSelect: onRemove }] : []),
+  ];
+  // Finished meanwhile: there is nothing to end.
+  useEffect(() => {
+    if (!going) setEnding(false);
+  }, [going]);
+  if (entries.length === 0) return null;
   return (
     <>
       <button
@@ -127,24 +128,13 @@ function PlanRowMenu({ plan, busy, onRemove }: { plan: BossPlan; busy: boolean; 
         aria-label={`More for the plan: ${plan.goal}`}
         aria-haspopup="menu"
         aria-disabled={busy || undefined}
-        title={going ? "End plan" : "Remove from the board"}
+        title={entries.map((e) => e.label.replace(/…$/, "")).join(", ")}
         onClick={(e) => !busy && setAt(below(e.currentTarget))}
       >
         <MoreIcon />
       </button>
-      {at && (
-        <Menu
-          label="Plan"
-          at={at}
-          onClose={() => setAt(null)}
-          entries={[
-            going
-              ? { kind: "item", label: "End plan…", detail: "Stops it here; its tickets stay as they are", onSelect: () => setEnding(true) }
-              : { kind: "item", label: "Remove", detail: "Takes it off the board; its tickets stay", onSelect: onRemove },
-          ]}
-        />
-      )}
-      {ending && (
+      {at && <Menu label="Plan" at={at} onClose={() => setAt(null)} entries={entries} />}
+      {ending && going && (
         <Confirm title="End this plan?" action="End plan" onConfirm={() => usePlans.getState().end(plan.id)} onClose={() => setEnding(false)}>
           <p>
             “{plan.goal}” stops: its boss starts no more of its tickets and stops watching it. Its tickets stay where they are on the board, and any session on one is left to you. You can remove it from the board once it has ended.
@@ -163,7 +153,7 @@ export function BossPlans({ boss, name }: { boss: string; name: string }) {
   const plans = useMemo(
     () =>
       Object.values(all)
-        .filter((p) => p.boss === boss && p.state !== "done" && p.state !== "dropped")
+        .filter((p) => p.boss === boss && !over(p))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [all, boss],
   );
@@ -174,7 +164,7 @@ export function BossPlans({ boss, name }: { boss: string; name: string }) {
       <span className="small muted">What {name} is running on the board. Each plan's whole card is on its board.</span>
       <div className="plan-rows">
         {plans.map((p) => (
-          <PlanRow key={p.id} plan={p} onToggle={() => openPlanOnBoard(p)} />
+          <PlanRow key={p.id} plan={p} onOpen={() => openPlanOnBoard(p)} />
         ))}
       </div>
     </section>

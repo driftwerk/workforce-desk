@@ -5,6 +5,7 @@ import { openAgent } from "../rooms/AgentPanel";
 import { useTheme } from "../theme/store";
 import type { Ringing } from "./alarm";
 import { answer, told } from "../notices/sync";
+import { actOnNeed } from "../needs/store";
 import { openNotice } from "./open";
 import { conduct } from "./ring";
 import { restoreAlarms, snooze, useAlarms } from "./store";
@@ -15,7 +16,8 @@ import { chooseScreens, onAlarmAction, onAlarmFit, onAlarmReady, plan, sendAlarm
  *  opened. */
 const open = (r: Ringing): void => {
   if (r.notice) {
-    openNotice({ agentKey: r.agentKey, messageId: r.notice.messageId, open: r.notice.open });
+    const { hubId, needs } = r.notice;
+    openNotice({ agentKey: r.agentKey, messageId: r.notice.messageId, open: r.notice.open, ...(needs ? { needs: { hubId, id: needs } } : {}) });
     return answer(r.id, "opened");
   }
   void focusMainWindow().catch(() => undefined);
@@ -25,12 +27,15 @@ const open = (r: Ringing): void => {
 
 /** What each popup asks of its alarm. */
 const asked = ({ id, act }: AlarmAction): void => {
-  if (act === "snooze") snooze(id);
-  else if (act === "dismiss") answer(id, "dismissed");
-  else {
-    const r = useAlarms.getState().ringing.find((x) => x.id === id);
-    if (r) open(r);
-  }
+  if (act === "snooze") return snooze(id);
+  if (act === "dismiss") return answer(id, "dismissed");
+  const r = useAlarms.getState().ringing.find((x) => x.id === id);
+  if (!r) return;
+  if (act === "open") return open(r);
+  const notice = r.notice;
+  if (!notice?.needs) return;
+  answer(id, "dismissed");
+  actOnNeed(notice.hubId, notice.needs, { act: "snooze", until: "hour" }).catch((e: unknown) => useDesk.getState().fail(e, { what: "snoozing what needs you" }));
 };
 
 /** Alarms, from the main window: what rang and was snoozed taken up again,

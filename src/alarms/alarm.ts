@@ -1,4 +1,6 @@
 import type { DeliveryKind, DeskNotification, NoticeOpen } from "../chat/types";
+import type { NeedKind } from "../needs/api";
+import { needKindOf } from "../needs/words";
 import { firstLine } from "../unread/notices";
 import { speakable } from "../voice/speakable";
 
@@ -150,6 +152,9 @@ export interface RingingNotice {
   important: boolean;
   sentAt: number;
   late: boolean;
+  /** The item of your Needs you list it pops up, and what kind it is. */
+  needs?: string;
+  needsKind?: NeedKind;
 }
 
 /** A reminder, job or notification ringing: what it says, where and how,
@@ -377,8 +382,16 @@ export const notifying = (
       important: n.importance === "important",
       sentAt: firing.sentAt,
       late,
+      ...needsOf(n.needs, n.needs_kind),
     },
   };
+};
+
+/** The item a notification pops up, and its kind, when it names one. */
+const needsOf = (needs: unknown, kind: unknown): Pick<RingingNotice, "needs" | "needsKind"> => {
+  if (typeof needs !== "string" || !needs) return {};
+  const k = needKindOf(kind);
+  return { needs, ...(k ? { needsKind: k } : {}) };
 };
 
 /** A notification's own, as Desk kept it; null when it is none. */
@@ -397,6 +410,7 @@ const keptNotice = (v: unknown): RingingNotice | null => {
     important: n.important === true,
     sentAt: n.sentAt,
     late: n.late === true,
+    ...needsOf(n.needs, n.needsKind),
   };
 };
 

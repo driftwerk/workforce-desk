@@ -2096,7 +2096,7 @@ button.card-icon:hover:not(:disabled) {
   color: var(--text);
 }
 
-/* A plan in a line (the board's plans, a boss's Settings): goal, standing,
+/* A plan in a line (a boss's Settings): goal, standing,
    a short bar, how far it has got, Pause or Resume. Wraps when narrow. */
 .plan-row {
   display: flex;
@@ -2105,27 +2105,6 @@ button.card-icon:hover:not(:disabled) {
   gap: 6px 12px;
   min-height: 38px;
   font-size: 13px;
-}
-.plan-row-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 220px;
-  min-width: 0;
-  padding: 4px 6px;
-  margin-left: -6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-}
-.plan-row-toggle:hover {
-  background: var(--raised);
-}
-.plan-row-toggle:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .plan-row > .plan-row-goal {
   flex: 1 1 220px;
@@ -2159,11 +2138,8 @@ button.card-icon:hover:not(:disabled) {
   display: flex;
   justify-content: flex-end;
 }
-/* A narrow board: the goal on a line of its own, the rest under it. */
+/* A narrow board: the count shrinks before it wraps. */
 @container (max-width: 560px) {
-  .plan-row-toggle {
-    flex-basis: 100%;
-  }
   .plan-row-line {
     min-width: 0;
     flex: 1 1 0;

@@ -1,4 +1,4 @@
-// A sidebar section (Grids, Rooms, Boards, Groups, Recently ended): its name
+// A sidebar section (Needs you, Grids, Rooms, Boards, Groups, Recently ended): its name
 // with a chevron that opens and closes it, its "+" where things are made in it, and what it lists. Closed, its header shows
 // what's for you inside, so nothing is hidden silently. Whether each is
 // closed is remembered in this browser's storage.
@@ -9,7 +9,7 @@ import type { Badge } from "../unread/badges";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Marks } from "../unread/Marks";
 
-export type SectionId = "grids" | "rooms" | "boards" | "groups" | "ended";
+export type SectionId = "needs" | "grids" | "rooms" | "boards" | "groups" | "ended";
 
 export const SECTIONS_KEY = "desk.sidebar.closed";
 

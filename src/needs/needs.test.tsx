@@ -1,0 +1,265 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HubAccount } from "../chat/types";
+import { HubError } from "../hub/client";
+import type { Need, NeedAct } from "./api";
+
+vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
+
+/** A hub's Needs you list for tests, answering its two routes as the hub
+ *  does: an act on a settled item is refused with a 409. */
+class NeedsHub {
+  items: Need[] = [];
+  calls: { method: string; path: string; body?: unknown }[] = [];
+  answer(method: string, path: string, body?: unknown): unknown {
+    this.calls.push({ method, path, body });
+    if (method === "GET" && path === "/api/desk/needs-you") return { items: this.items };
+    const [, id, act] = /^\/api\/desk\/needs-you\/([^/]+)\/(\w+)$/.exec(path) ?? [];
+    const item = this.items.find((x) => x.id === id);
+    if (!item) throw new HubError(404, "That item is gone.");
+    if (act !== "wake" && act !== "undo" && item.state !== "open") throw new HubError(409, "That was already settled.");
+    const b = (body ?? {}) as { answer?: string };
+    const next: Partial<Need> =
+      act === "answer"
+        ? { state: "answered", result: `You answered: ${b.answer}`, undo: true }
+        : act === "snooze"
+          ? { state: "snoozed", snoozedUntil: "2026-12-22T10:00:00Z" }
+          : act === "dismiss"
+            ? { state: "dismissed", result: "Marked as not needed. Desk stopped tracking it.", undo: true }
+            : act === "delegate"
+              ? { state: "delegated", result: "You left it to Desk: it went with “Dublin”.", undo: true }
+              : { state: "open", result: undefined, snoozedUntil: undefined, undo: false };
+    Object.assign(item, next);
+    return { item: { ...item } };
+  }
+}
+
+const hubs = vi.hoisted(() => new Map<string, NeedsHub>());
+vi.mock("../hub/client", async (original) => ({
+  ...(await original<typeof import("../hub/client")>()),
+  hubCall: vi.fn(async (hub: { id: string }, method: string, path: string, body?: unknown) => hubs.get(hub.id)!.answer(method, path, body)),
+}));
+
+const { useChat } = await import("../chat/store");
+const { useDesk } = await import("../hub/store");
+const { NEEDS_FEATURE } = await import("./api");
+const { actOnNeed, allNeeds, needsMoved, openNeed, resetNeeds, useNeedsYou } = await import("./store");
+const { DecisionCard, answerOf } = await import("./NeedsView");
+const { NeedsSection, rowMeta } = await import("./NeedsSection");
+const { notifying } = await import("../alarms/alarm");
+const { chipsOf } = await import("../notices/NoticesView");
+
+const NOW = Date.parse("2026-12-22T09:00:00Z");
+const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
+let hub: NeedsHub;
+const settled = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+
+const need = (id: string, over: Partial<Need> = {}): Need => ({
+  id,
+  boss: "desk",
+  kind: "decision",
+  state: "open",
+  blocking: true,
+  title: `Erase the staging records ${id}?`,
+  what: "acme-web asks: “May I erase the staging records?”",
+  why: "It can't be undone.",
+  holdingUp: "acme-web waits on your answer.",
+  source: "acme-web",
+  since: new Date(NOW - 3 * 3_600_000).toISOString(),
+  choices: [
+    { label: "Erase them", then: "acme-web erases them now.", suggested: false },
+    { label: "Keep them", suggested: true },
+  ],
+  forYou: false,
+  undo: false,
+  anchor: `m-${id}`,
+  channel: `needs-you-erase-${id}`,
+  ...over,
+});
+
+beforeEach(() => {
+  hub = new NeedsHub();
+  hubs.set("dw", hub);
+  resetNeeds();
+  useChat.setState({ hubs: [dw], hubFeatures: { dw: new Set([NEEDS_FEATURE]) } });
+  useDesk.setState({ view: "rooms" });
+});
+
+afterEach(() => cleanup());
+
+describe("the list", () => {
+  it("puts what holds up work first, then follow-ups, snoozed and settled last, each hub's order kept", () => {
+    const items = {
+      dw: [need("a", { state: "answered" }), need("b", { blocking: false }), need("c"), need("d", { state: "snoozed" }), need("e")],
+    };
+    expect(allNeeds(items).map((h) => h.need.id)).toEqual(["c", "e", "b", "d", "a"]);
+  });
+
+  it("is read from a hub that keeps one, and never from one that doesn't", async () => {
+    hub.items = [need("a")];
+    await needsMoved(dw);
+    expect(useNeedsYou.getState().items.dw?.map((x) => x.id)).toEqual(["a"]);
+    useChat.setState({ hubFeatures: { dw: new Set() } });
+    hub.calls = [];
+    await needsMoved(dw);
+    expect(hub.calls).toEqual([]);
+  });
+
+  it("keeps what an act answers in place, and reads its hub again when it was settled elsewhere", async () => {
+    hub.items = [need("a"), need("b")];
+    await needsMoved(dw);
+    await actOnNeed("dw", "a", { act: "answer", answer: "Keep them" });
+    expect(useNeedsYou.getState().items.dw?.[0]).toMatchObject({ state: "answered", result: "You answered: Keep them" });
+    expect(hub.calls.at(-1)).toEqual({ method: "POST", path: "/api/desk/needs-you/a/answer", body: { answer: "Keep them" } });
+    hub.items[1]!.state = "resolved";
+    await expect(actOnNeed("dw", "b", { act: "dismiss" })).rejects.toThrow("already settled");
+    expect(useNeedsYou.getState().items.dw?.[1]?.state).toBe("resolved");
+  });
+
+  it("says who it is from, what waits or what it is, and for how long", () => {
+    expect(rowMeta(need("a"), NOW)).toBe("acme-web · a session waits · 3 hours");
+    expect(rowMeta(need("b", { blocking: false, kind: "followup", source: undefined }), NOW)).toBe("Follow-up · 3 hours");
+  });
+
+  it("opens an item in Needs you", () => {
+    openNeed("dw", "a");
+    expect(useDesk.getState().view).toBe("needs");
+    expect(useNeedsYou.getState().picked).toEqual({ hubId: "dw", id: "a" });
+  });
+});
+
+describe("the sidebar", () => {
+  it("groups what waits, folds the snoozed, and opens a row's item", async () => {
+    hub.items = [need("a"), need("b", { blocking: false, title: "Reply to the auditors" }), need("c", { state: "snoozed", title: "Rename the service" })];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    expect(screen.getByRole("list", { name: "Blocking work" }).textContent).toContain("Erase the staging records a?");
+    expect(screen.getByRole("list", { name: "Follow-ups" }).textContent).toContain("Reply to the auditors");
+    expect(screen.queryByText("Rename the service")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 snoozed" }));
+    expect(screen.getByText("Rename the service")).toBeTruthy();
+    fireEvent.click(screen.getByText("Reply to the auditors"));
+    expect(useNeedsYou.getState().picked).toEqual({ hubId: "dw", id: "b" });
+  });
+
+  it("is hidden while nothing waits", async () => {
+    hub.items = [need("a", { state: "answered" })];
+    await needsMoved(dw);
+    const { container } = render(<NeedsSection />);
+    expect(container.textContent).toBe("");
+  });
+});
+
+describe("the card", () => {
+  const shown = async (n: Need) => {
+    hub.items = [n];
+    await needsMoved(dw);
+    const Live = () => <DecisionCard hubId="dw" need={useNeedsYou((s) => s.items.dw![0]!)} />;
+    render(<Live />);
+  };
+  const posted = (): NeedAct | undefined => {
+    const call = hub.calls.findLast((c) => c.method === "POST");
+    if (!call) return undefined;
+    const name = call.path.split("/").at(-1)!;
+    return { act: name, ...(call.body as object) } as NeedAct;
+  };
+
+  it("answers with the suggestion picked, or what you wrote over it", async () => {
+    expect(answerOf("Keep them", "  ")).toBe("Keep them");
+    expect(answerOf("Keep them", "Erase half")).toBe("Erase half");
+    await shown(need("a"));
+    expect(screen.getByText("Desk suggests")).toBeTruthy();
+    expect(screen.getByText("acme-web erases them now.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Your own answer"), { target: { value: "Erase only last week's" } });
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    await settled();
+    expect(posted()).toEqual({ act: "answer", answer: "Erase only last week's" });
+    expect(screen.getByText("You answered: Erase only last week's")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(screen.getByRole("button", { name: "Answer" })).toBeTruthy();
+  });
+
+  it("snoozes from its menu and wakes again", async () => {
+    await shown(need("a"));
+    fireEvent.click(screen.getByRole("button", { name: "Snooze ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Until tomorrow/ }));
+    await settled();
+    expect(posted()).toEqual({ act: "snooze", until: "tomorrow" });
+    fireEvent.click(screen.getByRole("button", { name: "Wake it now" }));
+    await settled();
+    expect(posted()).toEqual({ act: "wake" });
+  });
+
+  it("leaves it to Desk only when Desk suggests something, and says what the hub refused", async () => {
+    await shown(need("a", { choices: [{ label: "Erase them", suggested: false }] }));
+    expect(screen.queryByRole("button", { name: "You decide, Desk" })).toBeNull();
+    cleanup();
+    await shown(need("b"));
+    hub.items[0]!.state = "resolved";
+    fireEvent.click(screen.getByRole("button", { name: "You decide, Desk" }));
+    await settled();
+    expect(screen.getByRole("alert").textContent).toContain("already settled");
+  });
+
+  it("folds once settled, with Undo only where it can be taken back", async () => {
+    await shown(need("a", { state: "resolved", result: "The session went ahead without your answer.", undo: false }));
+    expect(screen.getByText("The session went ahead without your answer.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
+    cleanup();
+    await shown(need("b", { state: "dismissed", result: "Marked as not needed. Desk stopped tracking it.", undo: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(posted()).toEqual({ act: "undo" });
+    expect(screen.getByRole("button", { name: "Answer" })).toBeTruthy();
+  });
+
+  it("is marked done when it is something only you can do", async () => {
+    await shown(need("a", { kind: "followup", blocking: false, choices: [], forYou: true }));
+    expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await settled();
+    expect(posted()).toEqual({ act: "done" });
+  });
+});
+
+describe("the popup", () => {
+  it("carries the item it pops up", () => {
+    const firing = {
+      id: "dw/desk/m1",
+      hubId: "dw",
+      agentId: "desk",
+      agent: "Desk",
+      agentKey: "dw/desk",
+      messageId: "m1",
+      sentAt: NOW,
+      notification: { id: "n1", title: "Erase the staging records?", importance: "important" as const, needs: "a" },
+    };
+    expect(notifying({}, firing, NOW)?.notice).toMatchObject({ needs: "a", important: true });
+    expect(notifying({}, { ...firing, notification: { ...firing.notification, needs_kind: "decision" } }, NOW)?.notice?.needsKind).toBe("decision");
+    expect(notifying({}, { ...firing, notification: { ...firing.notification, needs_kind: "gossip" } }, NOW)?.notice?.needsKind).toBeUndefined();
+    expect(notifying({}, { ...firing, notification: { id: "n2", title: "Merged" } }, NOW)?.notice?.needs).toBeUndefined();
+  });
+
+  it("is marked as Needs you in History", () => {
+    const row = {
+      id: "n1",
+      agent_id: "desk",
+      kind: "needs_you" as const,
+      title: "Erase the staging records?",
+      body: "",
+      open: null,
+      importance: "normal" as const,
+      held: null,
+      state: "dismissed" as const,
+      acted_at: null,
+      acted_on: "Desk",
+      session_id: null,
+      message_id: "m1",
+      created_at: new Date(NOW).toISOString(),
+      item: "a",
+    };
+    expect(chipsOf(row, NOW, false).map((c) => c.text)).toEqual(["Needs you", "Dismissed on Desk"]);
+  });
+});
