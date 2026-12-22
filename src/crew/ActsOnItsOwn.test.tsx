@@ -57,6 +57,7 @@ describe("Whether an agent acts on its own", () => {
       canChange: true,
       never: NEVER,
       stillAskedBy: [{ by: "policy", name: "No deploys", tool: "exec.run" }],
+      asksIn: null,
     });
     expect(asked).toEqual([{ hub: "acme", method: "GET", path: "/api/agents/a%20b/sentinel-asks", body: null }]);
   });
