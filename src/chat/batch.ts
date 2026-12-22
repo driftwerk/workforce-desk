@@ -81,24 +81,15 @@ export const sentence = (action: ActionWords, n: number): string => {
   return action.service ? `${counted} in ${action.service}` : counted;
 };
 
-/** `verb` as the agent does it: "explain" is "explains", "copy" is
- *  "copies", "fetch" is "fetches". */
-const thirdPerson = (verb: string): string => {
-  if (/(s|sh|ch|x|z|o)$/.test(verb)) return `${verb}es`;
-  if (/[^aeiou]y$/.test(verb)) return `${verb.slice(0, -1)}ies`;
-  return `${verb}s`;
-};
-
-/** The action as the agent does it, uncounted, in its service: "explains
- *  bank transactions in FreeAgent". */
-export const done = (action: ActionWords): string => {
-  const [verb = "", ...rest] = action.many.replace(/\{n\}\s*/g, "").trim().split(/\s+/);
-  const said = [thirdPerson(verb), ...rest].join(" ");
+/** The action uncounted, in its service: "explain bank transactions in
+ *  FreeAgent". */
+const uncounted = (action: ActionWords): string => {
+  const said = action.many.replace(/\{n\}\s*/g, "").trim();
   return action.service ? `${said} in ${action.service}` : said;
 };
 
 /** The tick box that trusts the batch's agent for the day, in words. */
-export const trustWords = (view: Pick<BatchView, "agent" | "action">): string => `Don’t ask again today when ${view.agent.name} ${done(view.action)}`;
+export const trustWords = (view: Pick<BatchView, "agent" | "action">): string => `Don’t ask again today when ${view.agent.name} wants to ${uncounted(view.action)}`;
 
 /** Whether you trust the batch's agent with it at `now`. */
 export const trusted = (view: Pick<BatchView, "trusted_until">, now: number = Date.now()): boolean =>

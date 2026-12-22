@@ -1,20 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { done, trusted, trustWords } from "./batch";
+import { trusted, trustWords } from "./batch";
 
-describe("an action as the agent does it", () => {
-  it("is said in the third person, uncounted, in its service", () => {
-    expect(done({ one: "explain a bank transaction", many: "explain {n} bank transactions", service: "FreeAgent" })).toBe("explains bank transactions in FreeAgent");
-    expect(done({ one: "copy a page", many: "copy {n} pages", service: "" })).toBe("copies pages");
-    expect(done({ one: "fetch a report", many: "fetch {n} reports", service: "Ledger" })).toBe("fetches reports in Ledger");
-    expect(done({ one: "add a contact", many: "add {n} contacts", service: "HubSpot" })).toBe("adds contacts in HubSpot");
-    expect(done({ one: "change an explanation", many: "change {n} bank transactions’ explanations", service: "FreeAgent" })).toBe(
-      "changes bank transactions’ explanations in FreeAgent",
+const kat = { id: "kat", name: "Kat" };
+
+describe("trusting an agent for the day", () => {
+  it("names the agent and its action, uncounted, in the tick box that trusts it", () => {
+    expect(trustWords({ agent: kat, action: { one: "explain a bank transaction", many: "explain {n} bank transactions", service: "FreeAgent" } })).toBe(
+      "Don’t ask again today when Kat wants to explain bank transactions in FreeAgent",
     );
-  });
-
-  it("names the agent in the tick box that trusts it for the day", () => {
-    expect(trustWords({ agent: { id: "kat", name: "Kat" }, action: { one: "explain a bank transaction", many: "explain {n} bank transactions", service: "FreeAgent" } })).toBe(
-      "Don’t ask again today when Kat explains bank transactions in FreeAgent",
+    expect(trustWords({ agent: kat, action: { one: "move a card", many: "move {n} cards to Done", service: "" } })).toBe("Don’t ask again today when Kat wants to move cards to Done");
+    expect(trustWords({ agent: kat, action: { one: "change an explanation", many: "change {n} bank transactions’ explanations", service: "FreeAgent" } })).toBe(
+      "Don’t ask again today when Kat wants to change bank transactions’ explanations in FreeAgent",
     );
   });
 
