@@ -7,7 +7,7 @@ import { ApprovalsPlace } from "./ApprovalsPlace";
 import { APPROVALS_PLACE_FEATURE } from "../hub/asks";
 
 const asked = vi.hoisted(() => [] as { method: string; path: string; body: string | null }[]);
-const hubSays = vi.hoisted(() => ({ get: {} as unknown, put: 204 }));
+const hubSays = vi.hoisted(() => ({ get: {} as unknown, put: 204, status: 200 }));
 vi.mock("../hub/net", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hub/net")>()),
   pairedHub: () => ({
@@ -16,7 +16,7 @@ vi.mock("../hub/net", async (importOriginal) => ({
       if (method === "PUT") {
         return hubSays.put === 204 ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ error: "no" }), { status: hubSays.put });
       }
-      return new Response(JSON.stringify(hubSays.get), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify(hubSays.get), { status: hubSays.status, headers: { "content-type": "application/json" } });
     },
     socket: () => {
       throw new Error("no sockets here");
@@ -27,7 +27,7 @@ vi.mock("../hub/net", async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   asked.length = 0;
-  Object.assign(hubSays, { get: {}, put: 204 });
+  Object.assign(hubSays, { get: {}, put: 204, status: 200 });
   useChat.setState({ hubFeatures: {} });
 });
 
@@ -77,6 +77,14 @@ describe("Where an agent's jobs and monitors ask you", () => {
     await waitFor(() => expect(choice("This agent’s chat").getAttribute("aria-checked")).toBe("true"));
     expect([choice("Your boss’s chat").tabIndex, choice("This agent’s chat").tabIndex]).toEqual([-1, 0]);
     expect(asked.filter((a) => a.method === "PUT")).toEqual([{ method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks_in: "agent" }) }]);
+  });
+
+  it("says so for an agent its hub doesn't share with you", async () => {
+    offered();
+    hubSays.status = 404;
+    render(<ApprovalsPlace agent={scout} hub={hub} />);
+    expect(await screen.findByText("Scout isn’t shared with you on its hub.")).toBeTruthy();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
   });
 
   it("is shown but can't be changed by someone it is only listed to", async () => {

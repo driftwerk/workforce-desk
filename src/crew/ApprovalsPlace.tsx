@@ -22,7 +22,7 @@ export function ApprovalsPlace({ agent, hub }: { agent: Agent; hub: HubAccount }
   const offered = useChat((s) => s.hubFeatures[hub.id]?.has(APPROVALS_PLACE_FEATURE) ?? false);
   const { read, load, saving, problem, change } = useSentinelSwitch(hub, agent.id, offered);
 
-  if (!offered || read.state === "unshown") return null;
+  if (!offered) return null;
   const answer = read.state === "read" ? read.answer : null;
   const asksIn = answer?.asksIn ?? "boss";
   const choose = (next: AsksIn) => {
@@ -44,6 +44,7 @@ export function ApprovalsPlace({ agent, hub }: { agent: Agent; hub: HubAccount }
         )}
       </div>
       {read.state === "reading" && <p className="small faint">Reading…</p>}
+      {read.state === "unshown" && <p className="small faint">{agent.name} isn’t shared with you on its hub.</p>}
       {read.state === "failed" && (
         <p className="small state-blocked" role="alert">
           {read.problem}{" "}
