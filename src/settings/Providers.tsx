@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { CopyDetails, ProblemNote } from "../ui/ProblemNote";
 import { useChat } from "../chat/store";
 import { brainOn, newAgentBrain } from "../crew/brain";
-import { PLAN_OF, type Provider, type ProviderGroup } from "../hub/providers";
+import { PLAN_OF, servingWords, type Provider, type ProviderGroup } from "../hub/providers";
+import { dayClock } from "../floor/time";
 import { useDesk } from "../hub/store";
 import { BrainDialog } from "../providers/BrainDialog";
 import { ConnectForm } from "../providers/ConnectForm";
@@ -232,6 +233,8 @@ function ProviderRow({ provider, usedBy }: { provider: Provider; usedBy: string[
     }
   })();
 
+  const serving = servingWords(provider.serving, (iso) => dayClock(iso));
+
   return (
     <div className="prov-row">
       <span className="prov-text">
@@ -242,11 +245,14 @@ function ProviderRow({ provider, usedBy }: { provider: Provider; usedBy: string[
         <span className={login.failed || problem ? "state-blocked" : undefined} role={problem ? "alert" : undefined}>
           {problem ??
             status ??
-            (provider.connected && (
+            (provider.connected ? (
               <>
                 <span className="state-on">Connected</span>
                 {usedBy.length > 0 && ` · used by ${names(usedBy)}`}
+                {serving && ` · ${serving}`}
               </>
+            ) : (
+              serving && usedBy.length > 0 && `Used by ${names(usedBy)} · ${serving}`
             ))}
           <CopyDetails text={problem} />
           {provider.connect.kind === "login" && <ReopenLink login={login} />}

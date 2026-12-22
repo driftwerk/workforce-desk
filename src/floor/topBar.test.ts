@@ -119,7 +119,7 @@ describe("widgets", () => {
     expect(out.left.map((w) => w.bars[0]?.level)).toEqual(["full", "high"]);
   });
 
-  it("leaves out the limits the person hid, and an account with none left or no reading", () => {
+  it("leaves out the limits the person hid and an account with none left, and shows one with no reading yet as waiting", () => {
     const none: Account = { key: "none", name: "none", sub: "", reading: null };
     const out = widgets(
       ui([
@@ -131,7 +131,15 @@ describe("widgets", () => {
       [account("a", [[300, 50], [10_080, 20]]), account("b", [[10_080, 20]]), none],
       NOW,
     );
-    expect(out.left.map((w) => [w.key, w.bars.map((b) => b.minutes)])).toEqual([["a", [10_080]]]);
+    expect(out.left.map((w) => [w.key, w.bars.map((b) => b.minutes)])).toEqual([
+      ["a", [10_080]],
+      ["none", []],
+    ]);
+  });
+
+  it("shows the card that took the place of a stand-in the person put there", () => {
+    const out = widgets(ui([{ key: "chatgpt@out", side: "left", hidden: [] }]), [account("claude@agents", [[300, 5]]), account("chatgpt@agents", [[300, 40]])], NOW);
+    expect(out.left.map((w) => [w.key, w.bars.map((b) => b.used)])).toEqual([["chatgpt@agents", [40]]]);
   });
 
   it("counts a reading from before its limit reset as nothing used", () => {
