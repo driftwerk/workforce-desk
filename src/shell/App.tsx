@@ -77,6 +77,7 @@ import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
 import { Sidebar } from "./Sidebar";
 import { NoticesView } from "../notices/NoticesView";
+import { NeedsView } from "../needs/NeedsView";
 import { setSectionOpen } from "./SideSection";
 import { useUi, type SettingsSection } from "./ui";
 import { requestFocus } from "./focus";
@@ -511,6 +512,8 @@ export function App() {
                     <Board chrome={BOARD_CHROME} />
                   ) : view === "notices" ? (
                     <NoticesView />
+                  ) : view === "needs" ? (
+                    <NeedsView />
                   ) : (
                     <Rooms />
                   )}
