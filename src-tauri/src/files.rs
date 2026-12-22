@@ -626,7 +626,7 @@ mod tests {
         let documents = paths
             .hub_data()
             .join("agents")
-            .join("kat")
+            .join("robin")
             .join("documents");
         std::fs::create_dir_all(&documents).unwrap();
         let outside = dir.path().join("elsewhere");
@@ -651,7 +651,7 @@ mod tests {
     fn only_an_agents_documents_folder_is_opened() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let agent = paths.hub_data().join("agents").join("kat");
+        let agent = paths.hub_data().join("agents").join("robin");
         let documents = agent.join("documents");
         std::fs::create_dir_all(&documents).unwrap();
         let sibling = agent.join("memory");
@@ -677,7 +677,7 @@ mod tests {
     fn a_link_out_of_the_documents_folder_is_not_followed() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let agent = paths.hub_data().join("agents").join("kat");
+        let agent = paths.hub_data().join("agents").join("robin");
         std::fs::create_dir_all(&agent).unwrap();
         let outside = dir.path().join("elsewhere");
         std::fs::create_dir_all(&outside).unwrap();

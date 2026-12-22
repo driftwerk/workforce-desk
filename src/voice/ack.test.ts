@@ -55,7 +55,7 @@ describe("the line said at once to a spoken request", () => {
     "What did you say?",
     "Hey, are you okay?",
     "Hello Desk.",
-    "Thanks Kat, that's all.",
+    "Thanks Robin, that's all.",
     "Okay, sounds good.",
     "Yes please.",
     "No, stop.",

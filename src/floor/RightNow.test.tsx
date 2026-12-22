@@ -445,7 +445,7 @@ describe("Right now's needs, answered in place", () => {
   });
 
   describe("a batch of routed approvals", () => {
-    const books = need("batch:b1", agent("kat", "Kat"), {
+    const books = need("batch:b1", agent("robin", "Robin"), {
       kind: "approval",
       ask: "explain 12 bank transactions in FreeAgent",
       since: at(19),
@@ -463,17 +463,17 @@ describe("Right now's needs, answered in place", () => {
       show([books]);
       render(<RightNow brief={null} />);
       const row = needRows()[0]!;
-      expect(row.textContent).toContain("Kat");
+      expect(row.textContent).toContain("Robin");
       expect(row.textContent).toContain("wants to explain 12 bank transactions in FreeAgent");
       expect(row.textContent).not.toMatch(/freeagent\.|batch:|b1/);
       expect(actions(row)).toEqual([
-        "Review Kat’s requests in chat",
-        "Deny all “explain 12 bank transactions in FreeAgent” for Kat",
-        "Approve all 12 “explain 12 bank transactions in FreeAgent” for Kat",
+        "Review Robin’s requests in chat",
+        "Deny all “explain 12 bank transactions in FreeAgent” for Robin",
+        "Approve all 12 “explain 12 bank transactions in FreeAgent” for Robin",
       ]);
-      fireEvent.click(within(row).getByRole("button", { name: "Review Kat’s requests in chat" }));
+      fireEvent.click(within(row).getByRole("button", { name: "Review Robin’s requests in chat" }));
       expect(openTarget).toHaveBeenLastCalledWith({ kind: "room", roomId: "r1", threadId: null }, { beside: true });
-      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12 “explain 12 bank transactions in FreeAgent” for Kat" })));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12 “explain 12 bank transactions in FreeAgent” for Robin" })));
       expect(hubs.local!.decided).toEqual([{ at: { kind: "batch", batch: "b1", requestIds: Array.from({ length: 12 }, (_, i) => `r${i + 1}`) }, choice: "allow" }]);
     });
 
@@ -481,7 +481,7 @@ describe("Right now's needs, answered in place", () => {
       show([books, issue]);
       render(<RightNow brief={null} />);
       expect(screen.queryByRole("button", { name: /^Approve all$|Approve everything|Approve all needs/ })).toBeNull();
-      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Deny all “explain 12 bank transactions in FreeAgent” for Kat" })));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Deny all “explain 12 bank transactions in FreeAgent” for Robin" })));
       expect(hubs.local!.decided).toEqual([{ at: { kind: "batch", batch: "b1", requestIds: expect.any(Array) }, choice: "deny" }]);
     });
 
@@ -497,7 +497,7 @@ describe("Right now's needs, answered in place", () => {
 
     it("says the unattended work it came from, beside where it is", () => {
       show([
-        need("batch:b1", agent("kat", "Kat"), {
+        need("batch:b1", agent("robin", "Robin"), {
           kind: "approval",
           ask: "explain 12 bank transactions in FreeAgent",
           since: at(19),

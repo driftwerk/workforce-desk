@@ -199,18 +199,18 @@ describe("voice following the microphone", () => {
 describe("voice after a rename", () => {
   it("wakes on the old name while no one has it, and the old name reaches the agent", () => {
     rememberFormerNames();
-    const kat = { hubId: "local", id: "atlas", name: "Kat", model: null, provider: null, isDefault: false };
+    const robin = { hubId: "local", id: "atlas", name: "Robin", model: null, provider: null, isDefault: false };
     const send = vi.fn(() => true);
     useSettings.setState({ formerNames: { [key]: ["Atlas"] } });
-    useChat.setState({ roster: [kat], activeAgent: null, openDm: vi.fn(), watchDm: vi.fn(), send });
+    useChat.setState({ roster: [robin], activeAgent: null, openDm: vi.fn(), watchDm: vi.fn(), send });
     const { unmount } = renderHook(() => useVoice(false));
-    expect(calls("voice_set_roster").at(-1)).toEqual({ roster: [{ name: "Kat" }, { name: "Atlas" }] });
+    expect(calls("voice_set_roster").at(-1)).toEqual({ roster: [{ name: "Robin" }, { name: "Atlas" }] });
     const turns = new Turns();
     turns.heard({ agent: "Atlas", text: "what failed overnight?" });
     expect(send).toHaveBeenCalledWith(key, "what failed overnight?", expect.anything());
     turns.stop();
-    act(() => useChat.setState({ roster: [kat, { ...kat, id: "scout", name: "Atlas" }] }));
-    expect(calls("voice_set_roster").at(-1)).toEqual({ roster: [{ name: "Kat" }, { name: "Atlas" }] });
+    act(() => useChat.setState({ roster: [robin, { ...robin, id: "scout", name: "Atlas" }] }));
+    expect(calls("voice_set_roster").at(-1)).toEqual({ roster: [{ name: "Robin" }, { name: "Atlas" }] });
     const again = new Turns();
     again.heard({ agent: "Atlas", text: "and now?" });
     expect(send).toHaveBeenLastCalledWith("local/scout", "and now?", expect.anything());
