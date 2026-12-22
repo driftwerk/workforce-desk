@@ -80,8 +80,18 @@ export const thinkingLine = (step: string | undefined): string =>
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** Why a paused channel waits, in plain words. */
-const pausedLine = (why: string): string =>
-  why === "stop" || why === "global_stop" ? "stopped" : why === "failing" ? "paused · its turns kept failing" : why === "channels" ? "paused while channels are off" : why === "plan" ? "paused at your plan's limit" : "paused";
+const PAUSED_LINES: Record<string, string> = {
+  stop: "stopped",
+  global_stop: "stopped",
+  failing: "paused · its turns kept failing",
+  channels: "paused while channels are off",
+  plan: "paused at your plan's limit",
+  limit: "paused at your limit",
+  budget: "paused · its budget is spent",
+  runaway: "paused · it ran far more turns than usual",
+};
+
+const pausedLine = (why: string): string => PAUSED_LINES[why] ?? "paused";
 
 /** The later of two read points, either of which may be missing. */
 const laterOf = (a: ReadPoint | null | undefined, b: ReadPoint | null | undefined): ReadPoint | null =>

@@ -615,6 +615,10 @@ export interface PromptOptions {
 
 export type PermissionChoice = "allow_once" | "deny_once" | "allow_always" | "deny_always" | "allow_session" | "allow_in_folder";
 
+/** What a boss's turn that has said nothing for a while is doing, as its
+ *  hub says: running a tool, its model at work, or nothing heard of it. */
+export type TurnDoing = { kind: "tool"; tool: string; since: string } | { kind: "thinking"; since: string } | { kind: "quiet"; since: string };
+
 /** What the hub's `/ws` and hub link send (the subset Desk renders). */
 export interface ServerMessage {
   type: string;
@@ -642,6 +646,9 @@ export interface ServerMessage {
   /** On a boss's own turn's `turn_alive`: the thread of the DM it answers
    *  you in. */
   thread?: string;
+  /** On a boss's own turn's `turn_alive`, once it has said nothing for a
+   *  while: what it is doing, and since when. */
+  doing?: TurnDoing;
   /** On `image`. */
   attachments?: FrameAttachment[];
   /** On `permission_prompt`. */
