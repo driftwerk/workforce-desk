@@ -15,6 +15,14 @@ export const ACTS_ON_ITS_OWN_FEATURE = "desk.acts_on_its_own";
 /** `dangerous`: it acts on its own; `risky`: it asks first. */
 export type Asks = "dangerous" | "risky";
 
+/** What a hub that keeps where an agent's jobs and monitors ask you
+ *  (`[sentinel] asks_in`) declares. */
+export const APPROVALS_PLACE_FEATURE = "desk.approvals_place";
+
+/** Where what its jobs and monitors ask you appears: your boss's chat, or
+ *  the agent's own. */
+export type AsksIn = "boss" | "agent";
+
 /** A rule a person set that makes the agent ask before a tool either way. */
 export interface StillAsked {
   by: "policy" | "rule";
@@ -31,6 +39,9 @@ export interface ActsOnItsOwn {
   never: string[];
   /** Empty for anyone who may not flip it. */
   stillAskedBy: StillAsked[];
+  /** Where its jobs' and monitors' asks go; null from a hub that doesn't
+   *  say. */
+  asksIn: AsksIn | null;
 }
 
 const path = (agent: string) => `/api/agents/${encodeURIComponent(agent)}/sentinel-asks`;
@@ -50,20 +61,28 @@ const stillAsked = (x: unknown): StillAsked[] =>
 export async function actsOnItsOwn(hub: HubRef, agent: string): Promise<ActsOnItsOwn> {
   const res = await pairedHub(hub).fetch("GET", path(agent));
   if (!res.ok) throw await refusal(res);
-  const body = (await res.json()) as { asks?: unknown; can_change?: unknown; never?: unknown; still_asked_by?: unknown };
+  const body = (await res.json()) as { asks?: unknown; can_change?: unknown; never?: unknown; still_asked_by?: unknown; asks_in?: unknown };
   return {
     asks: body.asks === "risky" ? "risky" : "dangerous",
     canChange: body.can_change !== false,
     never: strings(body.never),
     stillAskedBy: stillAsked(body.still_asked_by),
+    asksIn: body.asks_in === "boss" || body.asks_in === "agent" ? body.asks_in : null,
   };
 }
 
-/** Flips `agent`'s switch on `hub` to `asks`. */
-export async function setActsOnItsOwn(hub: HubRef, agent: string, asks: Asks): Promise<void> {
-  const res = await pairedHub(hub).fetch("PUT", path(agent), jsonBody({ asks }));
+/** Changes on `hub` what `change` names of `agent`'s switch: whether it
+ *  acts on its own, where its jobs and monitors ask you, or both. */
+async function change(hub: HubRef, agent: string, change: { asks?: Asks; asks_in?: AsksIn }): Promise<void> {
+  const res = await pairedHub(hub).fetch("PUT", path(agent), jsonBody(change));
   if (!res.ok) throw await refusal(res);
 }
+
+/** Flips `agent`'s switch on `hub` to `asks`. */
+export const setActsOnItsOwn = (hub: HubRef, agent: string, asks: Asks): Promise<void> => change(hub, agent, { asks });
+
+/** Sends what `agent`'s jobs and monitors ask you to `asksIn` on `hub`. */
+export const setAsksIn = (hub: HubRef, agent: string, asksIn: AsksIn): Promise<void> => change(hub, agent, { asks_in: asksIn });
 
 /** A call the agent made on its own that one asking first would have asked
  *  you about: what ran, when, why it would have asked, and what the turn
