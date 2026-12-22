@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Room } from "../hub/types";
+import type { DecideRef, Room } from "../hub/types";
 import { placeLabel, targetOf } from "./target";
 import { agent, session } from "./testing";
 
@@ -27,6 +27,20 @@ describe("where a need or a turn opens", () => {
     });
     expect(placeLabel({ kind: "room", room: "r1", thread: null }, rooms)).toBe("in Launch");
     expect(placeLabel({ kind: "room", room: "elsewhere", thread: null }, rooms)).toBe("in a room on another computer");
+  });
+
+  it("opens a routed approval in the conversation its card is in: the boss's when the hub says so, else the agent's that asked", () => {
+    const routed = (at: DecideRef) => ({
+      hubId: "b",
+      local: false,
+      who: agent("scout"),
+      place: { kind: "dm" } as const,
+      answer: { kind: "decide" as const, at },
+    });
+    expect(targetOf(routed({ kind: "routed", requestId: "r1", chat: "boss" }), rooms)).toEqual({ kind: "agent", key: "b/boss" });
+    expect(targetOf(routed({ kind: "batch", batch: "b1", requestIds: ["r1", "r2"], chat: "boss" }), rooms)).toEqual({ kind: "agent", key: "b/boss" });
+    expect(targetOf(routed({ kind: "routed", requestId: "r1" }), rooms)).toEqual({ kind: "agent", key: "b/scout" });
+    expect(targetOf(routed({ kind: "batch", batch: "b1", requestIds: ["r1"] }), rooms)).toEqual({ kind: "agent", key: "b/scout" });
   });
 
   it("opens Slack where the turn was", () => {
