@@ -150,6 +150,8 @@ export interface RingingNotice {
   important: boolean;
   sentAt: number;
   late: boolean;
+  /** The item of your Needs you list it pops up. */
+  needs?: string;
 }
 
 /** A reminder, job or notification ringing: what it says, where and how,
@@ -377,6 +379,7 @@ export const notifying = (
       important: n.importance === "important",
       sentAt: firing.sentAt,
       late,
+      ...(typeof n.needs === "string" && n.needs ? { needs: n.needs } : {}),
     },
   };
 };
@@ -397,6 +400,7 @@ const keptNotice = (v: unknown): RingingNotice | null => {
     important: n.important === true,
     sentAt: n.sentAt,
     late: n.late === true,
+    ...(typeof n.needs === "string" && n.needs ? { needs: n.needs } : {}),
   };
 };
 

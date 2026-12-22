@@ -51,13 +51,18 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
   const sounding = !notice.late && now < soundsUntil(r) + MISSED_AFTER_MS;
   const url = notice.open && "url" in notice.open ? notice.open.url : null;
   const from = sender(r.agent, r.hub);
-  const said = `${from} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : "notification"}`;
+  const said = `${from} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : notice.needs ? "Needs you" : "notification"}`;
   const look = `pop ${r.size}${notice.late ? " missed" : ""}${notice.important ? " important" : ""}`;
   const important = notice.important && <span className="chip warn">Important</span>;
   const compact = r.size === "compact";
   const open = (
     <button type="button" className={`btn ${notice.important ? "btn-blocked" : "btn-signal"}`} onClick={act(r.id, "open")} title={url ?? undefined}>
-      Open
+      {notice.needs ? "Answer" : "Open"}
+    </button>
+  );
+  const later = notice.needs && (
+    <button type="button" className="btn" onClick={act(r.id, "snooze_item")}>
+      Snooze 1 hr
     </button>
   );
   const dismiss = (
@@ -106,6 +111,7 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
       )}
       <div className="pop-actions">
         {open}
+        {later}
         {dismiss}
       </div>
     </article>

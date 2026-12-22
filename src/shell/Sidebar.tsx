@@ -39,6 +39,7 @@ import { NEW_CREW_LINE, NEW_SESSION_LINE } from "./newLines";
 import { JumpKey } from "./JumpKey";
 import { DeskVersion } from "./DeskVersion";
 import { NoticesRow } from "../notices/NoticesRow";
+import { NeedsSection } from "../needs/NeedsSection";
 
 /** The Unread page's row: everything new for you, each item once; with
  *  nothing to show it goes, but while the page is open. */
@@ -260,6 +261,7 @@ export function Sidebar({
       </div>
       <div className="side-mid">
         <div ref={middle} className="side-scroll">
+          <NeedsSection />
           <GridsSection />
           <SideSection id="rooms" label="Rooms" newLabel="New room" onNew={onNewRoom} badge={roomsBadge}>
             <span id={roomHint} className="sr-only">

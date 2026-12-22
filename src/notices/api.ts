@@ -66,9 +66,12 @@ export type NoticeAction = "opened" | "dismissed" | "seen";
 /** Which of your notifications a history page holds. */
 export type Show = "all" | "unseen" | "important" | "held";
 
-/** What a row of your History is: a notification an agent sent, or a
- *  reminder that fired. */
-export type NoticeKind = "notification" | "reminder";
+/** What a row of your History is: a notification an agent sent, a
+ *  reminder that fired, or an item of your Needs you list popping up. */
+export type NoticeKind = "notification" | "reminder" | "needs_you";
+
+/** What each kind is called in a sentence. */
+export const KIND_WORD: Record<NoticeKind, string> = { notification: "notification", reminder: "reminder", needs_you: "question" };
 
 /** One notification, as its hub's ledger keeps it. */
 export interface Notice {
@@ -88,6 +91,8 @@ export interface Notice {
   session_id: string | null;
   message_id: string | null;
   created_at: string;
+  /** The item of your Needs you list it popped up. */
+  item?: string;
 }
 
 /** What `n` is. */

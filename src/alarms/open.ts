@@ -6,6 +6,7 @@ import { openAgent } from "../rooms/AgentPanel";
 import { openLink } from "../shell/links";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
+import { openNeed } from "../needs/store";
 import { webAddress } from "./alarm";
 
 /** A notification, as far as opening it goes: the agent that sent it, the
@@ -15,6 +16,8 @@ export interface Openable {
   agentKey: string;
   messageId?: string;
   open?: NoticeOpen;
+  /** The item of your Needs you list it pops up, and the hub keeping it. */
+  needs?: { hubId: string; id: string };
 }
 
 /** Where `n`'s Open goes, as this computer can take you: its web address,
@@ -28,10 +31,15 @@ export const openingOf = (n: Openable): NoticeOpen | { agent: string } => {
   return { agent: n.agentKey };
 };
 
-/** Opens `n`: its web address as a chat's links open, else Desk's main window
- *  at its session, its room, or its message in the agent's conversation.
+/** Opens `n`: the item of your Needs you list it pops up, its web address
+ *  as a chat's links open, else Desk's main window at its session, its
+ *  room, or its message in the agent's conversation.
  *  It never runs or approves anything. */
 export function openNotice(n: Openable): void {
+  if (n.needs) {
+    void focusMainWindow().catch(() => undefined);
+    return openNeed(n.needs.hubId, n.needs.id);
+  }
   const to = openingOf(n);
   if ("url" in to) return openLink(to.url);
   void focusMainWindow().catch(() => undefined);

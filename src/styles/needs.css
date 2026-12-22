@@ -1,0 +1,132 @@
+/* Needs you: what waits on the person, in the sidebar and as its own
+   channel, its card over its chat with Desk. */
+
+.needs-section .need-group {
+  padding: 6px 12px 2px;
+}
+.need-row {
+  align-items: flex-start;
+}
+.need-row > .dot {
+  margin-top: 6px;
+}
+.need-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.need-row-text .gi-name {
+  max-width: 100%;
+}
+.need-row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.need-snoozed-fold {
+  margin: 4px 12px;
+}
+
+.needs-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.needs-empty {
+  padding: 32px 28px;
+  gap: 8px;
+}
+.need-head {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.need-channel {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--text);
+}
+.need-no-chat {
+  padding: 0 28px;
+}
+.need-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card-fill);
+}
+.need-card.blocking {
+  border-color: var(--blocked);
+  box-shadow: inset 3px 0 0 var(--blocked);
+}
+.need-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.need-title {
+  margin: 0;
+  color: var(--text);
+}
+.need-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+.need-text {
+  margin: 4px 0 0;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.need-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.need-suggests {
+  flex: none;
+  color: var(--done);
+  font-weight: 600;
+}
+.need-other {
+  width: 100%;
+  box-sizing: border-box;
+}
+.need-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.need-actions-end {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+.need-folded {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--raised);
+}
+.need-tick {
+  color: var(--done);
+  font-weight: 700;
+}
+.need-result {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
+.need-result b {
+  color: var(--text);
+}

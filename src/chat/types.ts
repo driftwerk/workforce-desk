@@ -474,6 +474,8 @@ export interface DeskNotification {
   body?: string;
   open?: NoticeOpen;
   importance?: Importance;
+  /** The item of your Needs you list it pops up. */
+  needs?: string;
 }
 
 /** What a live turn is doing, as a snapshot says. */
