@@ -467,12 +467,12 @@ describe("Right now's needs, answered in place", () => {
       expect(row.textContent).toContain("wants to explain 12 bank transactions in FreeAgent");
       expect(row.textContent).not.toMatch(/freeagent\.|batch:|b1/);
       expect(actions(row)).toEqual([
-        "Approve all 12 “explain 12 bank transactions in FreeAgent” for Kat",
-        "Deny all “explain 12 bank transactions in FreeAgent” for Kat",
         "Review Kat’s requests in chat",
+        "Deny all “explain 12 bank transactions in FreeAgent” for Kat",
+        "Approve all 12 “explain 12 bank transactions in FreeAgent” for Kat",
       ]);
       fireEvent.click(within(row).getByRole("button", { name: "Review Kat’s requests in chat" }));
-      expect(openTarget).toHaveBeenLastCalledWith({ kind: "room", roomId: "r1", threadId: null }, { beside: true, reply: false });
+      expect(openTarget).toHaveBeenLastCalledWith({ kind: "room", roomId: "r1", threadId: null }, { beside: true });
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12 “explain 12 bank transactions in FreeAgent” for Kat" })));
       expect(hubs.local!.decided).toEqual([{ at: { kind: "batch", batch: "b1", requestIds: Array.from({ length: 12 }, (_, i) => `r${i + 1}`) }, choice: "allow" }]);
     });
@@ -492,7 +492,7 @@ describe("Right now's needs, answered in place", () => {
       const row = needRows()[0]!;
       expect(row.textContent).toContain("wants to update an issue in Linear: Issue: Flaky login test · State: Done");
       expect(row.textContent).not.toContain("linear.issue_update");
-      expect(within(row).getAllByRole("button").filter((b) => b.tabIndex !== -1).map((b) => b.textContent)).toEqual(["Approve", "Deny", "Review in chat"]);
+      expect(within(row).getAllByRole("button").filter((b) => b.tabIndex !== -1).map((b) => b.textContent)).toEqual(["Review in chat", "Deny", "Approve"]);
     });
 
     it("leaves a need of a kind a newer hub answers unanswerable here", () => {

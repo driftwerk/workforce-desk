@@ -9,7 +9,7 @@ import { useChat } from "./store";
 import type { DeskBatch, HubAccount } from "./types";
 
 /** How many of a card's requests show before "Show n more". */
-export const SHOWN = 6;
+const SHOWN = 6;
 
 const RESOLVED: Record<Exclude<BatchRequest["status"], "pending">, string> = {
   approved: "Approved",
@@ -71,7 +71,7 @@ function Value({ field }: { field: ViewField }) {
 
 /** The requests of a card as one table, a tick box each while it waits:
  *  every card's table. Unticked and answered rows are dimmed. */
-export function ApprovalTable({
+function ApprovalTable({
   view,
   unticked,
   onTick,
@@ -165,8 +165,9 @@ function OneRequest({ request }: { request: BatchRequest }) {
 /** The card a batch of routed approvals is asked on: what the agent wants
  *  to do, in words, and each request it asked, to approve all, only those
  *  ticked, or deny all. Requests that join show as they come; answered here
- *  or anywhere else, it folds to one line of what became of them. Decided
- *  from its buttons, focus moves to what became of it. */
+ *  or anywhere else, it folds to one line of what became of them, said in
+ *  the one status line it keeps. Decided from its buttons, focus stays on
+ *  them, and moves to that line once the card folds. */
 export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBatch; said: string }) {
   const hub = useChat((s) => s.hubs.find((h) => h.id === hubId));
   const me = useChat((s) => s.me[hubId]?.id ?? "");
@@ -176,19 +177,19 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
   const [told, setTold] = useState<{ said: string; problem: string | null } | null>(null);
   const group = useRef<HTMLDivElement>(null);
   const result = useRef<HTMLSpanElement>(null);
+  const deciding = useRef(false);
   const refocus = useRef(false);
   const waiting = view ? pending(view) : [];
   const done = !!view && waiting.length === 0;
   useEffect(() => {
-    if (!told || !refocus.current) return;
+    if (done && refocus.current) result.current?.focus();
     refocus.current = false;
-    result.current?.focus();
-  }, [told]);
+  }, [done, told]);
   const tick = (ids: readonly string[], on: boolean) =>
     setUnticked((was) => new Set(on ? [...was].filter((id) => !ids.includes(id)) : [...was, ...ids]));
   const decide = async (requests: readonly BatchRequest[], approve: boolean) => {
-    if (!hub || !requests.length) return;
-    refocus.current = !!group.current?.contains(document.activeElement);
+    if (!hub || !requests.length || deciding.current) return;
+    deciding.current = true;
     setBusy(true);
     const answered = await decideApprovals(
       hub,
@@ -197,7 +198,9 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
       (results) => outcome(results, approve),
       (e: unknown) => ({ said: "", problem: plainError(e) }),
     );
+    refocus.current = !!group.current?.contains(document.activeElement);
     await reread();
+    deciding.current = false;
     setBusy(false);
     setTold(answered);
   };
@@ -213,61 +216,69 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
       {from && <p className="small muted">{from}</p>}
       {!hub ? (
         <Unconnected />
-      ) : done ? (
-        <p className="dm-action approval-folded small">
+      ) : (
+        !done && (
+          <div className="dm-action approval-card">
+            {view && (
+              <div className="approval-head small">
+                <span className="muted">
+                  {[changes(view), `new requests from ${view.agent.name} join this card`].filter(Boolean).join(" · ")}
+                  {careful && <span className="state-blocked"> · {careful}</span>}
+                </span>
+                {!alone && (
+                  <span className="faint">
+                    {selected.length} of {waiting.length} selected
+                  </span>
+                )}
+              </div>
+            )}
+            {!view ? (
+              <span className="small muted">{gone ? "Nothing here waits on you." : unread ? "Its requests couldn’t be read." : "Reading its requests…"}</span>
+            ) : alone ? (
+              <OneRequest request={view.requests[0]!} />
+            ) : (
+              <ApprovalTable view={view} unticked={unticked} onTick={tick} />
+            )}
+            {view && (
+              <span className="dm-action-buttons approval-buttons">
+                <button type="button" className="btn btn-ghost" aria-disabled={busy} onClick={() => void decide(waiting, false)}>
+                  {alone ? "Deny" : "Deny all"}
+                </button>
+                {!alone && (
+                  <button type="button" className="btn" aria-disabled={busy || !selected.length} onClick={() => void decide(selected, true)}>
+                    Approve selected ({selected.length})
+                  </button>
+                )}
+                <button type="button" className={careful ? "btn" : "btn btn-approve"} aria-disabled={busy} onClick={() => void decide(waiting, true)}>
+                  {alone ? "Approve" : `Approve all ${waiting.length}`}
+                </button>
+              </span>
+            )}
+          </div>
+        )
+      )}
+      <p className={done ? "dm-action approval-folded small" : "approval-told small muted"}>
+        {done && (
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="state-done">
             <path d="M3 8.5l3.2 3L13 5" />
           </svg>
-          <span ref={result} tabIndex={-1} role="status">
-            {folded(view, me)}
-          </span>
-        </p>
-      ) : (
-        <div className="dm-action approval-card">
-          {view && (
-            <div className="approval-head small">
-              <span className="muted">
-                {[changes(view), `new requests from ${view.agent.name} join this card`].filter(Boolean).join(" · ")}
-                {careful && <span className="state-blocked"> · {careful}</span>}
-              </span>
-              {!alone && (
-                <span className="faint">
-                  {selected.length} of {waiting.length} selected
-                </span>
-              )}
-            </div>
-          )}
-          {!view ? (
-            <span className="small muted">{gone ? "Nothing here waits on you." : "Reading its requests…"}</span>
-          ) : alone ? (
-            <OneRequest request={view.requests[0]!} />
-          ) : (
-            <ApprovalTable view={view} unticked={unticked} onTick={tick} />
-          )}
-          <span ref={result} tabIndex={-1} className="small muted" role="status">
-            {told?.said ?? ""}
-          </span>
-          {problem && (
-            <span className="small state-blocked" role="alert">
-              {problem}
-            </span>
-          )}
-          {view && waiting.length > 0 && (
-            <span className="dm-action-buttons approval-buttons">
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void decide(waiting, false)}>
-                {alone ? "Deny" : "Deny all"}
+        )}
+        <span ref={result} tabIndex={-1} role="status">
+          {done ? folded(view, me) : (told?.said ?? "")}
+        </span>
+      </p>
+      {problem && (
+        <span className="small state-blocked" role="alert">
+          {problem}
+          {problem === unread && (
+            <>
+              {" "}
+              <button type="button" className="link small" onClick={() => void reread()}>
+                Try again
               </button>
-              {!alone && (
-                <button type="button" className="btn" disabled={busy || !selected.length} onClick={() => void decide(selected, true)}>
-                  Approve selected ({selected.length})
-                </button>
-              )}
-              <button type="button" className={careful ? "btn" : "btn btn-approve"} disabled={busy} onClick={() => void decide(waiting, true)}>
-                {alone ? "Approve" : `Approve all ${waiting.length}`}
-              </button>
-            </span>
+            </>
           )}
-        </div>
+        </span>
       )}
     </div>
   );
