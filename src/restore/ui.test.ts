@@ -92,6 +92,8 @@ describe("ui.main", () => {
     expect(sanitize(saved)).toEqual(saved);
     expect(sanitize({ ...saved, inbox: true }).inbox).toBe(true);
     expect(sanitize({ ...saved, view: "needs" }).view).toBe("needs");
+    expect(sanitize({ ...saved, view: "library" }).view).toBe("library");
+    expect(sanitize({ ...saved, view: "dashboard" }).view).toBe(DEFAULT_UI.view);
     const { inbox: _older, channels: _none, ...fromOlderDesk } = saved;
     expect(sanitize(fromOlderDesk).inbox).toBe(false);
     expect(sanitize(fromOlderDesk).channels).toEqual({});

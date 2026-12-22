@@ -29,6 +29,18 @@ vi.mock("../floor/store", () => ({
   ask: (hubIds: readonly string[]) => void floor.asked.push([...hubIds]),
 }));
 
+const library = vi.hoisted(() => [] as string[]);
+vi.mock("../library/store", () => ({
+  readLibrary: (h: HubAccount) => void library.push(`read ${h.id}`),
+  libraryGone: (id: string) => void library.push(`gone ${id}`),
+}));
+vi.mock("../library/feeds", () => ({
+  readWatched: (id: string) => void library.push(`feeds ${id}`),
+  feedsBack: (id: string) => void library.push(`back ${id}`),
+  feedsUnreachable: (id: string) => void library.push(`unreachable ${id}`),
+  feedsGone: (id: string) => void library.push(`feeds gone ${id}`),
+}));
+
 const { HubLink, LINK_PATH } = await import("./link");
 const { CATCH_UP_RETRY_MS, followHubs, sinceOf, SINCE_MARGIN_MS } = await import("./follow");
 const { useChat } = await import("../chat/store");
@@ -55,6 +67,7 @@ beforeEach(() => {
   floor.heard.length = 0;
   floor.unheard.length = 0;
   floor.asked.length = 0;
+  library.length = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (u: URL | string) => {
@@ -233,10 +246,12 @@ describe("a hub link", () => {
     s.receive({ type: "usage_changed" });
     s.receive({ type: "floor_changed" });
     s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
+    s.receive({ type: "library_changed" });
     expect(changed.mock.calls).toEqual([
       ["usage", null],
       ["floor", null],
       ["channels", { agentId: "allan", channel: "desk:thread:row-1" }],
+      ["library", null],
     ]);
     s.drop();
     expect(closed).toHaveBeenCalledTimes(1);
@@ -321,5 +336,26 @@ describe("notifications across Desks", () => {
     s.receive({ type: "notices_changed" });
     await vi.waitFor(() => expect(useNotices.getState().moved).toBe(2));
     expect(floor.asked).toEqual([]);
+  });
+});
+
+describe("the Library across Desks", () => {
+  it("reads the Library and the feeds on screen on hello and on each signal, not the floor, and marks the feeds unreachable while the link is down", async () => {
+    const s = await link();
+    s.receive({ type: "hello", features: [] });
+    expect(library).toEqual([]);
+    s.receive({ type: "hello", features: ["desk.library"] });
+    expect(library).toEqual(["read dw", "back dw"]);
+    s.receive({ type: "library_changed" });
+    expect(library.slice(2)).toEqual(["read dw", "feeds dw"]);
+    expect(floor.asked).toEqual([]);
+    s.drop();
+    expect(library.at(-1)).toBe("unreachable dw");
+  });
+
+  it("forgets a hub's Library and feeds once the hub is no longer followed", async () => {
+    await link();
+    followHubs([]);
+    expect(library).toEqual(["gone dw", "feeds gone dw"]);
   });
 });

@@ -11,6 +11,9 @@ import { NOTICES_FEATURE } from "../notices/api";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
 import { needsMoved } from "../needs/store";
+import { LIBRARY_FEATURE } from "../library/api";
+import { feedsBack, feedsGone, feedsUnreachable, readWatched } from "../library/feeds";
+import { libraryGone, readLibrary } from "../library/store";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -25,7 +28,8 @@ import { activeConversations } from "./surface";
 // On every `hello` (a link opened, or opened again) each conversation that
 // changed since Desk last looked is drained, and the floor read; on every
 // delivery, its own conversation is, and you're told of it as its kind
-// deserves; on every floor or usage signal, the hub's floor is read.
+// deserves; on every floor or usage signal, the hub's floor is read; on
+// every Library signal, its Library and the feeds on screen are.
 
 /** How far before Desk last looked it looks again: the hub's clock and
  *  this computer's need not agree. */
@@ -192,8 +196,10 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   } else if (what === "notices") {
     noticesMoved(hub);
     void needsMoved(hub);
-  }
-  else readFloor([hub.id]);
+  } else if (what === "library") {
+    void readLibrary(hub);
+    void readWatched(hub.id);
+  } else readFloor([hub.id]);
 }
 
 const links = new Map<string, HubLink>();
@@ -205,6 +211,8 @@ const unfollow = (id: string) => {
   links.get(id)?.close();
   links.delete(id);
   stopRetrying(id);
+  libraryGone(id);
+  feedsGone(id);
 };
 
 /** Keeps a link open to each of `hubs`, and none to any other. */
@@ -228,12 +236,17 @@ export function followHubs(hubs: readonly HubAccount[]) {
         if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
         if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
         if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
+        if (features.has(LIBRARY_FEATURE)) {
+          void readLibrary(hub);
+          void feedsBack(hub.id);
+        }
       },
       delivered: (d) => void handled(hub, d),
       changed: (what, at) => changedOn(hub, what, at),
       closed: () => {
         stopRetrying(hub.id);
         floorUnheard(hub.id);
+        feedsUnreachable(hub.id);
       },
       unavailable: () => {
         unfollow(hub.id);

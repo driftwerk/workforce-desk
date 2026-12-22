@@ -40,6 +40,7 @@ import { JumpKey } from "./JumpKey";
 import { DeskVersion } from "./DeskVersion";
 import { NoticesRow } from "../notices/NoticesRow";
 import { NeedsSection } from "../needs/NeedsSection";
+import { LibraryRow } from "../library/LibraryRow";
 
 /** The Unread page's row: everything new for you, each item once; with
  *  nothing to show it goes, but while the page is open. */
@@ -344,6 +345,7 @@ export function Sidebar({
           </SideSection>
           {deletingRoom && roomsById[deletingRoom] && <DeleteRoom room={roomsById[deletingRoom]!} onClose={() => setDeletingRoom(null)} />}
           <BoardsSection />
+          <LibraryRow />
           <SidebarGroups onNewSession={onNewSession} />
           <EndedSection />
           {view === "grids" && (

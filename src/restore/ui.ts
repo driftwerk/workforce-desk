@@ -1,4 +1,4 @@
-// `ui.main`: what the main window shows — Floor or Rooms, the room or DM
+// `ui.main`: what the main window shows — the Floor, Rooms or another view, the room or DM
 // that's open, the session card, the DM beside the Floor, the right-hand
 // panels' widths and the one focused, whether the Floor's Activity list is
 // open or docked, the settings page and its section, each boss's open work
@@ -8,7 +8,7 @@
 
 import { useChat } from "../chat/store";
 import { useGrids } from "../grids/store";
-import { useDesk, type View } from "../hub/store";
+import { useDesk, VIEWS, type View } from "../hub/store";
 import { isPanelKind, MAX_KEPT, MIN_WIDTH, type PanelKind } from "../panels/layout";
 import { SETTINGS_SECTIONS, useUi, type AgentTab, type Anchor, type PanelFocus, type SettingsSection } from "../shell/ui";
 import type { Restorable } from "./boot";
@@ -91,7 +91,7 @@ export const sanitize = (raw: unknown): MainUi => {
       : {};
   return {
     v: 1,
-    view: o.view === "rooms" || o.view === "floor" || o.view === "grids" || o.view === "board" || o.view === "notices" || o.view === "needs" ? o.view : DEFAULT_UI.view,
+    view: VIEWS.find((v) => v === o.view) ?? DEFAULT_UI.view,
     room: text(o.room),
     dm: text(o.dm),
     session: text(o.session),

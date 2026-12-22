@@ -11,8 +11,10 @@ import { byTime, later } from "../rooms/time";
 import { afterPage, inWindow, isLive, ofPlace, placeKey, shown, type PageDir, type PlaceKey, type Window } from "../rooms/window";
 import type { DeskEvent, Room, RoomMessage, Session } from "./types";
 
-/** The main window's views: the Floor, Rooms, and Grids. */
-export type View = "rooms" | "floor" | "grids" | "board" | "notices" | "needs";
+/** The main window's views: the Floor, Rooms, Grids, a board,
+ *  Notifications, Needs you and the Library. */
+export const VIEWS = ["rooms", "floor", "grids", "board", "notices", "needs", "library"] as const;
+export type View = (typeof VIEWS)[number];
 
 /** One engine the page talks to: this computer's (`local`) or a machine's. Each
  *  runs its own sessions, boss, board, lines, budgets and breaker. */
