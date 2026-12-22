@@ -4,7 +4,7 @@ import { useFloorRead } from "../floor/store";
 import { plainError } from "../ui/plainError";
 import "../styles/computer.css";
 import { Unconnected } from "./Approvals";
-import { cell, changes, folded, outcome, pending, sentence, summary, UNDO, type BatchRequest, type BatchView, type ViewField } from "./batch";
+import { cell, changes, folded, outcome, pending, sentence, summary, trusted, trustWords, UNDO, type BatchRequest, type BatchView, type ViewField } from "./batch";
 import { useChat } from "./store";
 import type { DeskBatch, HubAccount } from "./types";
 
@@ -164,15 +164,17 @@ function OneRequest({ request }: { request: BatchRequest }) {
 
 /** The card a batch of routed approvals is asked on: what the agent wants
  *  to do, in words, and each request it asked, to approve all, only those
- *  ticked, or deny all. Requests that join show as they come; answered here
- *  or anywhere else, it folds to one line of what became of them. Decided
- *  from its buttons, focus moves to what became of it. */
+ *  ticked, or deny all; where its action can be undone, with a tick box to
+ *  not be asked about it again today. Requests that join show as they come;
+ *  answered here or anywhere else, it folds to one line of what became of
+ *  them. Decided from its buttons, focus moves to what became of it. */
 export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBatch; said: string }) {
   const hub = useChat((s) => s.hubs.find((h) => h.id === hubId));
   const me = useChat((s) => s.me[hubId]?.id ?? "");
   const [{ view, gone, problem: unread }, reread] = useBatch(hub, batch);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [trustToday, setTrustToday] = useState(false);
   const [told, setTold] = useState<{ said: string; problem: string | null } | null>(null);
   const group = useRef<HTMLDivElement>(null);
   const result = useRef<HTMLSpanElement>(null);
@@ -190,9 +192,11 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
     if (!hub || !requests.length) return;
     refocus.current = !!group.current?.contains(document.activeElement);
     setBusy(true);
+    const trust = approve && trustToday && view?.trustable ? { batch: batch.id, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } : undefined;
     const answered = await decideApprovals(
       hub,
       requests.map((r) => ({ request_id: r.request_id, choice: approve ? "allow_once" : "deny_once" })),
+      trust,
     ).then(
       (results) => outcome(results, approve),
       (e: unknown) => ({ said: "", problem: plainError(e) }),
@@ -219,7 +223,7 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
             <path d="M3 8.5l3.2 3L13 5" />
           </svg>
           <span ref={result} tabIndex={-1} role="status">
-            {folded(view, me)}
+            {trusted(view) ? `${folded(view, me)} ${view.agent.name} won’t ask again today for this.` : folded(view, me)}
           </span>
         </p>
       ) : (
@@ -251,6 +255,12 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
             <span className="small state-blocked" role="alert">
               {problem}
             </span>
+          )}
+          {view?.trustable && waiting.length > 0 && (
+            <label className="approval-trust small muted">
+              <input type="checkbox" checked={trustToday} disabled={busy} onChange={(e) => setTrustToday(e.target.checked)} />
+              {trustWords(view)}
+            </label>
           )}
           {view && waiting.length > 0 && (
             <span className="dm-action-buttons approval-buttons">
