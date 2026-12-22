@@ -1,10 +1,15 @@
-import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { PlanCard } from "../crew/PlanCard";
-import { liveTickets, over, planNote, progress, ruled, segments, standing } from "../crew/plan";
+import { countsLine, over, planNote, standing } from "../crew/plan";
+import { PlanBar, usePlanProgress } from "../crew/PlanRow";
 import { usePlans } from "../crew/planStore";
 import type { BossPlan } from "../hub/types";
 import { useBoard } from "./store";
 import { hidesDone, setBoardView, useBoardView } from "./views";
+
+/** A key pressed in a field that takes text is the field's. */
+const inField = (target: EventTarget | null): boolean =>
+  target instanceof Element && !!target.closest('input:not([type="checkbox"]):not([type="radio"]), textarea, select');
 
 /** A finished plan's date, as its line in the list says it. */
 const finishedOn = (at: string): string => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -15,7 +20,8 @@ const finishedOn = (at: string): string => new Date(at).toLocaleDateString(undef
  *  folded behind Show n finished plans (`finished`, the board's, which reads
  *  them in full only once asked), and New plan (`onNew`; refused with
  *  `newWhy` when none can be made). `overlay`: it lies over the columns, and
- *  Escape closes it. */
+ *  Escape closes it (`onClose`). Focus lost with what it showed comes back to
+ *  it. */
 export function PlansPanel({
   id,
   board,
@@ -26,7 +32,6 @@ export function PlansPanel({
   onNew,
   newWhy,
   overlay,
-  focus,
   onClose,
 }: {
   id: string;
@@ -38,8 +43,6 @@ export function PlansPanel({
   onNew: () => void;
   newWhy: string | null;
   overlay: boolean;
-  /** Focus moves into it as it opens. */
-  focus: boolean;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -52,17 +55,20 @@ export function PlansPanel({
   useEffect(() => {
     if (ended.length === 0) onFinished(false);
   }, [ended.length, onFinished]);
+  const openId = open?.id ?? null;
+  const was = useRef(openId);
   useEffect(() => {
-    if (focus) ref.current?.focus();
-  }, [focus]);
+    if (was.current === openId) return;
+    was.current = openId;
+    if (document.activeElement === document.body) ref.current?.focus();
+  }, [openId]);
   const onKeyDown = (e: KeyboardEvent) => {
-    if (!overlay || e.key !== "Escape" || e.defaultPrevented) return;
-    if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select")) return;
+    if (!overlay || e.key !== "Escape" || e.defaultPrevented || inField(e.target)) return;
     e.preventDefault();
     onClose();
   };
   return (
-    <aside id={id} ref={ref} tabIndex={-1} className={overlay ? "plans-panel plans-panel-over" : "plans-panel"} aria-label="Plans" onKeyDown={onKeyDown}>
+    <aside id={id} ref={ref} tabIndex={-1} className="plans-panel" aria-label="Plans" onKeyDown={onKeyDown}>
       {open ? (
         <PlanCard
           key={open.id}
@@ -116,28 +122,34 @@ export function PlansPanel({
 }
 
 /** A plan going, as a card in the list: where it stands, its goal, how far
- *  it has got, and what it needs or why it is paused. Choosing it shows it. */
+ *  it has got, and what it needs, why it is paused, or the hub's refusal.
+ *  Choosing it shows it. */
 function PlanListCard({ plan, onPick }: { plan: BossPlan; onPick: () => void }) {
-  const detail = usePlans((s) => s.details[plan.id]);
-  const tickets = useBoard((s) => s.tickets);
-  const now = useMemo(() => (detail ? progress(liveTickets(detail, tickets).map(ruled)) : plan.progress), [detail, tickets, plan.progress]);
+  const refusal = usePlans((s) => s.refusals[plan.id]);
+  const said = useId();
+  const now = usePlanProgress(plan);
   const stand = standing(plan);
   const note = planNote(plan, now);
-  const counts = [`${now.done} of ${now.total} done`, now.doing > 0 ? `${now.doing} running` : null].filter(Boolean).join(" · ");
+  const described = [`${said}-top`, note && `${said}-note`, refusal && `${said}-refusal`].filter(Boolean).join(" ");
   return (
-    <button type="button" className="pp-card" aria-label={`Plan: ${plan.goal}`} onClick={onPick}>
-      <span className="pp-card-top">
+    <button type="button" className="pp-card" aria-label={`Plan: ${plan.goal}`} aria-describedby={described} onClick={onPick}>
+      <span id={`${said}-top`} className="pp-card-top">
         <span className={`chip pc-chip-${stand.look}`}>{stand.text}</span>
         <span className="pp-gap" />
-        <span className="small muted">{counts}</span>
+        <span className="small muted">{countsLine(now)}</span>
       </span>
       <span className="pp-card-goal">{plan.goal}</span>
-      <span className="pc-segbar pp-card-bar" role="img" aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
-        {segments(now).map((s) => (
-          <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
-        ))}
-      </span>
-      {note && <span className="small muted">{note}</span>}
+      <PlanBar now={now} className="pp-card-bar" />
+      {note && (
+        <span id={`${said}-note`} className="small muted">
+          {note}
+        </span>
+      )}
+      {refusal && (
+        <span id={`${said}-refusal`} className="small state-blocked">
+          {refusal.text}
+        </span>
+      )}
     </button>
   );
 }

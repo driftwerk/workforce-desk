@@ -1,12 +1,12 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useBoard } from "../board/store";
 import { MoreIcon, below } from "../groups/rows";
 import { useDesk } from "../hub/store";
-import type { BossPlan } from "../hub/types";
+import type { BossPlan, BossPlanProgress } from "../hub/types";
 import { Confirm } from "../ui/Confirm";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
-import { liveTickets, over, pausedLabel, progress, resumable, ruled, segments, standing } from "./plan";
+import { countsLine, liveTickets, over, pausedLabel, progress, resumable, ruled, segments, standing } from "./plan";
 import { usePlans } from "./planStore";
 
 /** Opens plan `p` on its board, in Desk's main area: its tickets alone in
@@ -19,22 +19,38 @@ export const openPlanOnBoard = (p: Pick<BossPlan, "id" | "board">): void => {
   useDesk.getState().setView("board");
 };
 
+/** Where plan `p`'s tickets stand, as its card counts them: the board's
+ *  tickets as they now are, else what the hub last said of it. */
+export const usePlanProgress = (p: BossPlan): BossPlanProgress => {
+  const detail = usePlans((s) => s.details[p.id]);
+  const board = useBoard((s) => s.tickets);
+  return useMemo(() => (detail ? progress(liveTickets(detail, board).map(ruled)) : p.progress), [detail, board, p.progress]);
+};
+
+/** A plan's progress as a bar: a segment per standing, sized by its count. */
+export function PlanBar({ now, className, title }: { now: BossPlanProgress; className?: string; title?: string }) {
+  const parts = segments(now);
+  return (
+    <span className={className ? `pc-segbar ${className}` : "pc-segbar"} role="img" title={title} aria-label={parts.map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
+      {parts.map((s) => (
+        <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
+      ))}
+    </span>
+  );
+}
+
 /** A plan in a line, on its boss's Settings: its goal, where it stands,
  *  how far it has got, Open on board (`onOpen`), Pause or Resume, and its
  *  menu (End plan, or Remove once over). */
 export function PlanRow({ plan, onOpen }: { plan: BossPlan; onOpen: () => void }) {
-  const detail = usePlans((s) => s.details[plan.id]);
   const refusal = usePlans((s) => s.refusals[plan.id]);
-  const board = useBoard((s) => s.tickets);
   const [asking, setAsking] = useState<"pause" | "resume" | "remove" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const said = useId();
-  // As its card counts it: the board's tickets as they now are, else what
-  // the hub last said of it.
-  const now = useMemo(() => (detail ? progress(liveTickets(detail, board).map(ruled)) : plan.progress), [detail, board, plan.progress]);
+  const now = usePlanProgress(plan);
   const stand = standing(plan);
   const paused = plan.state === "paused" && plan.paused ? pausedLabel(plan, "Paused", true) : null;
-  const line = [`${now.done} of ${now.total} done`, now.doing > 0 ? `${now.doing} running` : null].filter(Boolean).join(" · ");
+  const line = countsLine(now);
 
   const run = async (what: "pause" | "resume" | "remove") => {
     if (asking) return;
@@ -58,11 +74,7 @@ export function PlanRow({ plan, onOpen }: { plan: BossPlan; onOpen: () => void }
       <span className={`chip pc-chip-${stand.look}`} title={paused ?? undefined}>
         {stand.text}
       </span>
-      <span className="pc-segbar plan-row-bar" role="img" title={line} aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
-        {segments(now).map((s) => (
-          <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
-        ))}
-      </span>
+      <PlanBar now={now} className="plan-row-bar" title={line} />
       <span className="muted small plan-row-line">{line}</span>
       <button type="button" className="link small plan-row-board" onClick={onOpen}>
         Open on board
@@ -98,11 +110,15 @@ export function PlanMenu({ plan, busy, onRemove, onDrop }: { plan: BossPlan; bus
   const [ending, setEnding] = useState(false);
   const going = plan.state === "running" || plan.state === "paused";
   const ended = over(plan);
-  const entries: MenuEntry[] = [
+  const entries: (MenuEntry & { kind: "item" })[] = [
     ...(going ? [{ kind: "item" as const, label: "End plan…", detail: "Stops it here; its tickets stay as they are", onSelect: () => setEnding(true) }] : []),
     ...(onDrop && !ended ? [{ kind: "item" as const, label: "Drop…", detail: "Ends it and drops its tickets not done", onSelect: onDrop }] : []),
     ...(ended ? [{ kind: "item" as const, label: "Remove", detail: "Takes it off the board; its tickets stay", onSelect: onRemove }] : []),
   ];
+  // Finished meanwhile: there is nothing to end.
+  useEffect(() => {
+    if (!going) setEnding(false);
+  }, [going]);
   if (entries.length === 0) return null;
   return (
     <>
@@ -112,13 +128,12 @@ export function PlanMenu({ plan, busy, onRemove, onDrop }: { plan: BossPlan; bus
         aria-label={`More for the plan: ${plan.goal}`}
         aria-haspopup="menu"
         aria-disabled={busy || undefined}
-        title={entries.map((e) => (e.kind === "item" ? e.label.replace(/…$/, "") : "")).join(", ")}
+        title={entries.map((e) => e.label.replace(/…$/, "")).join(", ")}
         onClick={(e) => !busy && setAt(below(e.currentTarget))}
       >
         <MoreIcon />
       </button>
       {at && <Menu label="Plan" at={at} onClose={() => setAt(null)} entries={entries} />}
-      {/* Finished meanwhile: there is nothing to end. */}
       {ending && going && (
         <Confirm title="End this plan?" action="End plan" onConfirm={() => usePlans.getState().end(plan.id)} onClose={() => setEnding(false)}>
           <p>

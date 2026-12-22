@@ -15,6 +15,7 @@ On a board, `BoardPlans` draws a line per plan above the columns and, for the pl
 - Hide done is on by default; with done tickets hidden, "Show n done" brings them back.
 - Open/closed and Hide done are remembered per board.
 - Narrow board: the panel overlays the columns.
+- A ticket's panel opening beside the board never fights the Plans panel: the two are side by side (the ticket's is a Stage column outside the board), and the Plans panel narrows to make room before it ever overlays.
 
 ## Data: nothing new from the hub
 
@@ -35,7 +36,7 @@ The Plan select's "Every plan" option reads **Plan: all**, as the mockup's chip 
 `BoardView` gains `plans?: boolean` (panel open) and `hideDone?: boolean`. `readView` keeps them only when they are booleans, as it keeps the other fields only when valid. They live under `ui.boardViews` in the restore store with the board's order and filters, so they are per board and survive restarts.
 
 Defaults, as pure helpers in `views.ts`:
-- `plansOpen(view, going)` is `view.plans ?? going`. A board with a plan going opens with the panel. A board with none going (no plans, or only finished ones) starts closed, so it isn't 400px narrower for nothing. Once the person toggles it, their choice holds.
+- `plansOpen(view, going, overlay)` is `view.plans ?? (going && !overlay)`. A board with a plan going opens with the panel, if it fits beside the columns. A board with none going (no plans, or only finished ones) starts closed, so it isn't narrower for nothing, and a board too narrow for it never has its columns covered unasked. Once the person toggles it, or chooses a plan, their choice holds.
 - `hidesDone(view)` is `view.hideDone ?? true`.
 
 ### 3. One classifier: `standOf` in `crew/plan.ts`
@@ -46,7 +47,7 @@ Defaults, as pure helpers in `views.ts`:
 - **Doing**: `doing` and `review` (plus To do being started or assigned, which `standOf` already counts as doing).
 - **Ready**: startable.
 - **Waiting**: `waiting` and `blocked`.
-- **Done**: done. Dropped tickets are left out, as `progress` leaves them out.
+- **Done**: done, and dropped (said "dropped"), so a dropped ticket stays reachable as on the card's waves. `progress` counts a dropped ticket nowhere; every other group matches its counts.
 
 Rows go in wave order (`waves(...).flat()`), so each group reads in the order the plan runs. `why`, first match wins:
 - "held: …" (the breaker's `held`)
@@ -84,7 +85,7 @@ With `panel` set, `WholePlan` keeps every part it has and changes only its layou
 - `shown` in `plans`: `<PlanCard mentioned panel>`, with `onBack: () => showPlan(null)`, and hide-done read from and written to the board's view.
 - Otherwise the list: a header (title, counts, New plan, disabled with `newWhy` when no plan can be made, as the menu's Make a plan… is), cards for the plans not over, "Show n finished plans" (`finished` and `onFinished`, still `Board`'s state, which drives the lazy full read of finished plans), and the finished lines. With no plans: "No plans on this board yet."
 
-A list card's counts and bar come from the live tickets when read (`progress(liveTickets(...).map(ruled))`), else the hub's `plan.progress`, as `PlanRow` counts them. Its note is a pure `planNote(plan, progress)` in `crew/plan.ts`, first match wins:
+A list card's counts and bar come from `usePlanProgress` (the live tickets when read, else the hub's `plan.progress`), shared with `PlanRow`, as are `PlanBar` (the segment bar, also the card's) and `countsLine`. Under its note it says the hub's refusal, as the old plan line did. Its name is "Plan: goal", described by its standing, counts, note and refusal. Its note is a pure `planNote(plan, progress)` in `crew/plan.ts`, first match wins:
 - a draft: "Draft: waits for you to review it"
 - a change waiting: "A change waits for you"
 - paused: `pausedLabel(p, "Paused", true)`
@@ -99,7 +100,10 @@ A list card's counts and bar come from the live tickets when read (`progress(liv
 
 - The header gets the Plans toggle (`chip-btn`, `aria-pressed`, `aria-controls`) after the Plan select, shown on every main board (not in a grid's pane). The panel is where New plan lives, so the toggle shows even with no plans. Make a plan… stays in the board menu.
 - Under the header, the sync bar, the left shelf and the pick bar stay full width. Then `.board-body` (a row, `position: relative`, `container: board-body / inline-size`) holds `.board-stage` (`container-type: inline-size`, flex 1) with the columns, and the panel. `.board-cols` sizes its columns from `100cqw`, so the stage being the container sizes them to the space left beside the panel.
-- Overlay: below `PANEL_OVERLAY_PX` (900px) of body width, the panel is absolute over the columns' right edge with the theme's `--shadow-soft`. A test reads board.css to keep the query and the constant in step. A container query does the layout. A width hook (`useNarrow`, generalised to take its width) tells the code it overlays. Then Escape (not already handled, and not from a field) closes it and returns focus to the toggle, and opening it moves focus to the panel.
+- Docked, the panel is `clamp(300px, 36cqw, 400px)` of the body: 400px on a wide board, narrowing to 300px as the body does (a ticket's panel opening beside the board, a smaller window), so the columns keep room.
+- Overlay: below `PANEL_OVERLAY_PX` (640px) of body width, too narrow for 300px of panel and a column, the panel is 400px, absolute over the columns' right edge with the theme's `--shadow-soft`. A test reads board.css to keep the query and the constant in step. A container query does the layout. A width hook (`useNarrow`, generalised to take its width, measured before paint) tells the code it overlays. Then Escape (not already handled, and not from a text field) closes it and returns focus to the toggle, and opening it from the toggle moves focus to the panel, once.
+- Focus: what the panel shows changing (a card chosen, ‹ All plans, the plan removed) with focus lost brings focus back to the panel; Show n done moves it to the Done heading.
+- A ticket opened from the panel on another board (one the plan took on) shows that board with the plan still chosen there.
 - Grid panes get no panel, as today.
 
 ### 7. Styles

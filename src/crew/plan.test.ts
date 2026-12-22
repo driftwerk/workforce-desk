@@ -238,7 +238,7 @@ describe("where a plan's tickets stand, in its board's Plans panel", () => {
 
   const plan = (n: number, title: string, over: Partial<BossPlanTicket> = {}) => ticket(n, title, { state: "todo", ...over });
 
-  it("groups them into Doing, Ready, Waiting and Done in the order the plan runs them, saying what each waits on", () => {
+  it("groups them into Doing, Ready, Waiting and Done in the order the plan runs them, saying what each waits on, a dropped one in Done", () => {
     const groups = planGroups([
       plan(5, "Test", { needs: ["t3", "t4"] }),
       plan(1, "Store", { state: "done" }),
@@ -278,7 +278,13 @@ describe("where a plan's tickets stand, in its board's Plans panel", () => {
           ["ACM-5", "after ACM-3, ACM-4"],
         ],
       ],
-      ["done", [["ACM-1", null]]],
+      [
+        "done",
+        [
+          ["ACM-1", null],
+          ["ACM-7", "dropped"],
+        ],
+      ],
     ]);
   });
 

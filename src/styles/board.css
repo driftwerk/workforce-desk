@@ -738,7 +738,9 @@ button.ticket-chip:hover {
 
 /* The board's body: its columns, and its Plans panel on their right
    (DW-971). The columns' stage is their container, so they share the width
-   the panel leaves them; on a narrow body the panel lies over them. */
+   the panel leaves them. The panel narrows to 300px as the body does (a
+   ticket's panel opening beside the board, say), and only on a body too
+   narrow for it and a column does it lie over them. */
 .board-body {
   container: board-body / inline-size;
   position: relative;
@@ -756,7 +758,7 @@ button.ticket-chip:hover {
 }
 .plans-panel {
   flex: none;
-  width: 400px;
+  width: clamp(300px, 36cqw, 400px);
   max-width: 100%;
   min-height: 0;
   display: flex;
@@ -768,8 +770,9 @@ button.ticket-chip:hover {
 .plans-panel:focus-visible {
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
-@container board-body (max-width: 899px) {
+@container board-body (max-width: 639px) {
   .plans-panel {
+    width: 400px;
     position: absolute;
     inset: 0 0 0 auto;
     z-index: 5;

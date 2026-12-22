@@ -268,6 +268,30 @@ describe("the board's plan filter", () => {
 });
 
 describe("a plan's place on its board: the Plans panel", () => {
+  // The board's body as wide as `bodyWide` says, measured as a browser would.
+  let bodyWide = 1400;
+  const rect = Element.prototype.getBoundingClientRect;
+  beforeEach(() => {
+    bodyWide = 1400;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly told: () => void) {}
+        observe() {
+          this.told();
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.classList.contains("board-body") ? new DOMRect(0, 0, bodyWide, 800) : rect.call(this);
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(Element.prototype.getBoundingClientRect).mockRestore();
+  });
   const onBoard = async () => {
     disconnect = useDesk.getState().connect(hub);
     await act(async () => {
@@ -376,17 +400,55 @@ describe("a plan's place on its board: the Plans panel", () => {
     expect(useBoard.getState().open).toBeNull();
   });
 
-  it("lies over the columns on a narrow board, and Escape closes it", async () => {
+  it("sits beside the columns on a wide board, where Escape leaves it and opening it leaves focus be", async () => {
     await onBoard();
     render(<Board />);
     await waitFor(listCard);
-    expect(panel()!.classList.contains("plans-panel-over")).toBe(true);
+    fireEvent.keyDown(panel()!, { key: "Escape" });
+    expect(panel()).toBeTruthy();
     fireEvent.click(toggle());
+    toggle().focus();
+    fireEvent.click(toggle());
+    expect(panel()).toBeTruthy();
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  it("waits to be opened on a narrow board, then lies over the columns, and Escape closes it", async () => {
+    bodyWide = PANEL_OVERLAY_PX - 1;
+    await onBoard();
+    render(<Board />);
+    await waitFor(() => expect(select()).toBeTruthy());
+    expect(panel()).toBeNull();
     fireEvent.click(toggle());
     expect(document.activeElement).toBe(panel());
-    fireEvent.keyDown(panel()!, { key: "Escape" });
+    await waitFor(listCard);
+    fireEvent.keyDown(inPanel().getByRole("button", { name: "New plan" }), { key: "Escape" });
     expect(panel()).toBeNull();
     expect(document.activeElement).toBe(toggle());
+    // Closed, a plan chosen elsewhere opens it without taking focus.
+    select().focus();
+    fireEvent.change(select(), { target: { value: PLAN } });
+    await waitFor(() => expect(whole()).toBeTruthy());
+    expect(document.activeElement).toBe(select());
+  });
+
+  it("keeps focus in the panel as a card, All plans and Show n done change what it shows", async () => {
+    hub.plans.approve(1);
+    Object.assign(hub.plans.plan.tickets[0]!, { state: "done", assignee: null });
+    await onBoard();
+    render(<Board />);
+    const first = await waitFor(listCard);
+    first.focus();
+    fireEvent.click(first);
+    await waitFor(() => expect(whole()).toBeTruthy());
+    expect(document.activeElement).toBe(panel());
+    within(whole()!).getByRole("button", { name: "Show 1 done" }).focus();
+    fireEvent.click(within(whole()!).getByRole("button", { name: "Show 1 done" }));
+    expect(document.activeElement).toBe(within(whole()!).getByRole("heading", { name: "Done · 1" }));
+    const back = within(whole()!).getByRole("button", { name: "All plans" });
+    back.focus();
+    fireEvent.click(back);
+    expect(document.activeElement).toBe(panel());
   });
 
   it("pauses and resumes", async () => {
@@ -513,7 +575,7 @@ describe("the Plans panel's narrow board, in board.css", () => {
     const cwd = (globalThis as unknown as { process: { cwd: () => string } }).process.cwd();
     const css = fs.readFileSync(`${cwd}/src/styles/board.css`, "utf8");
     const block = css.match(new RegExp(`@container board-body \\(max-width: ${PANEL_OVERLAY_PX - 1}px\\) \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? "";
-    expect(block).toMatch(/\.plans-panel \{\s*position: absolute;/);
+    expect(block).toMatch(/\.plans-panel \{[^}]*position: absolute;/);
   });
 });
 

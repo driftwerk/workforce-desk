@@ -271,6 +271,9 @@ export const full = (p: BossPlanProgress, cap: number | null): string | null => 
   return `holds ${held.length} of ${cap} ${cap === 1 ? "session" : "sessions"}: ${held.join(", ")}`;
 };
 
+/** "3 of 8 done · 3 running": how far a plan has got, in a list's line. */
+export const countsLine = (p: BossPlanProgress): string => [`${p.done} of ${p.total} done`, p.doing > 0 ? `${p.doing} running` : null].filter(Boolean).join(" · ");
+
 /** "3 of 8 done · 3 running · next ACM-16 when a slot frees", or, while it
  *  holds all it may run at once (`cap`), what holds them. */
 export const progressLine = (p: BossPlanProgress, cap: number | null = null): string => {
@@ -305,9 +308,10 @@ export interface GroupRow {
   why: string | null;
 }
 
-/** Why `t` waits, or where it is at, in words: what holds it, what it
- *  needs that isn't done, Backlog, review or starting. */
-const whyOf = (t: BossPlanTicket, rule: PlanTicket, stand: Stand, byId: ReadonlyMap<string, PlanTicket>): string | null => {
+/** Why `t` waits, or where it is at, in words: dropped, what holds it,
+ *  what it needs that isn't done, Backlog, review or starting. */
+const whyOf = (t: BossPlanTicket, rule: PlanTicket, stand: Stand | null, byId: ReadonlyMap<string, PlanTicket>): string | null => {
+  if (stand === null) return "dropped";
   if (stand === "done") return null;
   if (t.held) return `held: ${t.held}`;
   if (rule.heldBack) return `needs you: ${rule.heldBack}`;
@@ -324,8 +328,8 @@ const whyOf = (t: BossPlanTicket, rule: PlanTicket, stand: Stand, byId: Readonly
 };
 
 /** A plan's tickets in Doing, Ready, Waiting and Done, each in the order
- *  the plan runs them, as `progress` counts them: a dropped ticket is in
- *  none. */
+ *  the plan runs them, as `progress` counts them, but for a dropped ticket:
+ *  it is in Done, said dropped, though `progress` counts it nowhere. */
 export const planGroups = (tickets: readonly BossPlanTicket[]): { id: GroupId; rows: GroupRow[] }[] => {
   const rules = tickets.map(ruled);
   const byId = new Map(rules.map((r) => [r.id, r] as const));
@@ -333,10 +337,11 @@ export const planGroups = (tickets: readonly BossPlanTicket[]): { id: GroupId; r
   const ticketOf = new Map(tickets.map((t) => [t.id, t] as const));
   const placed = waves(rules)
     .flat()
-    .flatMap((id) => {
+    .map((id) => {
       const rule = byId.get(id)!;
       const stand = standOf(rule, states);
-      return stand === null ? [] : [{ group: GROUP_OF[stand], row: { ticket: ticketOf.get(id)!, why: whyOf(ticketOf.get(id)!, rule, stand, byId) } }];
+      const ticket = ticketOf.get(id)!;
+      return { group: stand === null ? "done" : GROUP_OF[stand], row: { ticket, why: whyOf(ticket, rule, stand, byId) } };
     });
   return GROUPS.map((id) => ({ id, rows: placed.filter((p) => p.group === id).map((p) => p.row) }));
 };

@@ -9,13 +9,13 @@ import { useBoard } from "./store";
 const plan = (id: string, over: Partial<BossPlan>): BossPlan => ({ ...new PlanHub().summary(), id, state: "running", approvedRevision: 1, ...over });
 
 const shown = (plans: BossPlan[], over: Partial<Parameters<typeof PlansPanel>[0]> = {}) => {
-  const props = { id: "plans", board: BOARD, plans, shown: null, finished: false, onFinished: vi.fn(), onNew: vi.fn(), newWhy: null, overlay: false, focus: false, onClose: vi.fn(), ...over };
+  const props = { id: "plans", board: BOARD, plans, shown: null, finished: false, onFinished: vi.fn(), onNew: vi.fn(), newWhy: null, overlay: false, onClose: vi.fn(), ...over };
   render(<PlansPanel {...props} />);
   return props;
 };
 
 beforeEach(() => {
-  usePlans.setState({ plans: {}, details: {} });
+  usePlans.setState({ plans: {}, details: {}, refusals: {} });
   useBoard.setState({ tickets: {}, plan: null });
 });
 afterEach(cleanup);
@@ -54,6 +54,17 @@ describe("a board's Plans panel, with no plan chosen", () => {
     expect(screen.getByRole("button", { name: `Agency queues: Done, ${day(done.updatedAt)}` })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: `Old idea: Dropped, ${day(ended.updatedAt)}` }));
     expect(useBoard.getState().plan).toBe("p3");
+  });
+
+  it("describes each card by where it stands, what it needs, and the hub's refusal", () => {
+    usePlans.setState({ refusals: { p1: { text: "The hub refused to pause it" } } });
+    shown([plan("p1", { goal: "Refunds", state: "paused", paused: "person" })]);
+    const card = screen.getByRole("button", { name: "Plan: Refunds" });
+    const described = card
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)!.textContent);
+    expect(described).toEqual(["Paused0 of 4 done", "Paused: you paused it", "The hub refused to pause it"]);
   });
 
   it("turns finished plans off again once none is left", () => {

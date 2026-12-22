@@ -25,8 +25,9 @@ export interface BoardView {
 }
 
 /** Whether board `view`'s Plans panel is open: as the person left it, else
- *  open while the board has a plan going. */
-export const plansOpen = (view: BoardView, going: boolean): boolean => view.plans ?? going;
+ *  open while the board has a plan going and room beside its columns (it
+ *  never covers them unasked, as it would `overlay`). */
+export const plansOpen = (view: BoardView, going: boolean, overlay: boolean): boolean => view.plans ?? (going && !overlay);
 
 /** Whether board `view`'s Plans panel hides done tickets: unless the person
  *  shows them. */

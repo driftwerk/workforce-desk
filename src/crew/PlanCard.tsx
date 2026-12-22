@@ -50,9 +50,9 @@ import {
   type GroupId,
   type PlanChanges,
 } from "./plan";
-import { usePlans } from "./planStore";
+import { plansOn, usePlans } from "./planStore";
 import { PlanGroup } from "./PlanGroup";
-import { openPlanOnBoard, PlanMenu } from "./PlanRow";
+import { openPlanOnBoard, PlanBar, PlanMenu } from "./PlanRow";
 import { Answers } from "../rooms/Answers";
 
 /** The engines a plan's ticket may run on, as the hub reads this computer:
@@ -477,13 +477,7 @@ function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: Boss
     </div>
   );
 
-  const bar = (
-    <div className="pc-segbar" role="img" aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
-      {segments(now).map((s) => (
-        <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
-      ))}
-    </div>
-  );
+  const bar = <PlanBar now={now} />;
   const progressShown = (
     <div className="pc-progress">
       {panel && bar}
@@ -1016,11 +1010,19 @@ function PlanTicketGroups({
   const done = groups.find((g) => g.id === "done")?.rows.length ?? 0;
   const shown = groups.filter((g) => g.rows.length > 0 && !(hideDone && g.id === "done"));
   const toggle = (id: string) => setExpanded((was) => (was.has(id) ? new Set([...was].filter((x) => x !== id)) : new Set([...was, id])));
+  // Show n done leaves with the done tickets' coming: focus goes to them.
+  const showingDone = useRef(false);
+  const doneHead = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!showingDone.current || hideDone) return;
+    showingDone.current = false;
+    doneHead.current?.focus();
+  }, [hideDone]);
   return (
     <>
       {shown.map((g) => (
         <section key={g.id} className="pp-group" aria-labelledby={`${ids}-${g.id}`}>
-          <h4 id={`${ids}-${g.id}`} className="pp-group-head">
+          <h4 id={`${ids}-${g.id}`} ref={g.id === "done" ? doneHead : undefined} tabIndex={g.id === "done" ? -1 : undefined} className="pp-group-head">
             <i className={`pp-dot pp-dot-${g.id}`} aria-hidden="true" />
             {GROUP_TITLE[g.id]} · {g.rows.length}
           </h4>
@@ -1064,9 +1066,16 @@ function PlanTicketGroups({
           </ul>
         </section>
       ))}
-      {tickets.length === 0 && <p className="small muted pp-none">No tickets in this plan yet.</p>}
+      {groups.every((g) => g.rows.length === 0) && <p className="small muted pp-none">No tickets in this plan yet.</p>}
       {hideDone && done > 0 && (
-        <button type="button" className="link small pp-show-done" onClick={() => onHideDone(false)}>
+        <button
+          type="button"
+          className="link small pp-show-done"
+          onClick={() => {
+            showingDone.current = true;
+            onHideDone(false);
+          }}
+        >
           Show {done} done
         </button>
       )}
@@ -1075,10 +1084,14 @@ function PlanTicketGroups({
 }
 
 /** Opens a plan's ticket on its own board, the board shown if it's on
- *  another. */
+ *  another, with the plan it shows still shown there. */
 const openOnItsBoard = (t: Pick<BossPlanTicket, "id" | "board">): void => {
   const board = useBoard.getState();
-  if (shownBoard(board)?.id !== t.board) board.show(t.board);
+  if (shownBoard(board)?.id !== t.board) {
+    const { plans, details } = usePlans.getState();
+    board.show(t.board);
+    if (plansOn(plans, t.board, details).some((p) => p.id === board.plan)) board.showPlan(board.plan);
+  }
   board.openTicket(t.id);
   useDesk.getState().setView("board");
 };

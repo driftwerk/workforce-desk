@@ -1,5 +1,5 @@
 import { DragDropProvider, DragOverlay, useDraggable, useDroppable } from "@dnd-kit/react";
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent } from "react";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { useBoss } from "../crew/chargeStore";
@@ -87,14 +87,15 @@ export const columnDroppedOn = (id: string): TicketState | null => (id.startsWit
 export const NARROW_PX = 520;
 
 /** Below this width (px) of a board's body, its Plans panel lies over the
- *  columns (kept in step with board.css's `board-body` container query). */
-export const PANEL_OVERLAY_PX = 900;
+ *  columns (kept in step with board.css's `board-body` container query);
+ *  above it, the panel narrows to leave the columns room. */
+export const PANEL_OVERLAY_PX = 640;
 
 /** Whether `el` is under `px` wide, as it resizes; while it can't be
  *  measured (no ResizeObserver), it's taken as narrow. */
 const useNarrow = (el: HTMLElement | null, px = NARROW_PX): boolean => {
   const [narrow, setNarrow] = useState(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!el || typeof ResizeObserver === "undefined") return;
     const measure = () => setNarrow(el.getBoundingClientRect().width < px);
     measure();
@@ -282,18 +283,23 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
   // The Plans panel, open or closed as the person left it on this board. A
   // plan chosen (here, from a ticket's chip, or the DM's Open on board)
   // opens it and keeps it open, so what filters the board stays in sight.
-  const panelOpen = !pane && !!board && plansOpen(view, plans.some((p) => !over(p)));
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const overlay = useNarrow(bodyEl, PANEL_OVERLAY_PX);
+  const panelOpen = !pane && !!board && plansOpen(view, plans.some((p) => !over(p)), overlay);
   const setPanel = (on: boolean) => board && setBoardView(board.id, { plans: on });
   useEffect(() => {
     if (plan && board && view.plans !== true) setBoardView(board.id, { plans: true });
   }, [plan, board?.id]);
-  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
-  const overlay = useNarrow(bodyEl, PANEL_OVERLAY_PX);
-  const [focusPanel, setFocusPanel] = useState(false);
   const plansButton = useRef<HTMLButtonElement>(null);
   const panelId = `${uid}-plans`;
+  // Opened from its button over the columns, focus moves into it.
+  const focusOnOpen = useRef(false);
+  useEffect(() => {
+    if (panelOpen && focusOnOpen.current) document.getElementById(panelId)?.focus();
+    focusOnOpen.current = false;
+  }, [panelOpen, panelId]);
   const togglePanel = () => {
-    setFocusPanel(!panelOpen && overlay);
+    focusOnOpen.current = !panelOpen && overlay;
     setPanel(!panelOpen);
   };
   const closePanel = () => {
@@ -643,7 +649,6 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
             onNew={() => setPicking(true)}
             newWhy={planWhy}
             overlay={overlay}
-            focus={focusPanel}
             onClose={closePanel}
           />
         )}
