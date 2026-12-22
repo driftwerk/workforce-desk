@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { useBoss } from "../crew/chargeStore";
+import { over } from "../crew/plan";
 import { plansOn, usePlans } from "../crew/planStore";
 import { useLocalAgent } from "../overview/people";
 import { useOverview } from "../overview/store";
@@ -18,7 +19,7 @@ import { useMinute } from "../floor/RightNow";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { leftFilterOf, syncStatus, targetWords } from "../hub/boardSync";
 import { BoardDialog } from "./BoardDialogs";
-import { BoardPlans, over } from "./BoardPlans";
+import { PlansPanel } from "./PlansPanel";
 import { LeftFilterShelf, SyncBar } from "./SyncBar";
 import { hubNameOf, localSync, syncChoices, useSyncHubs, type SyncChoice } from "./syncStore";
 import {
@@ -52,7 +53,7 @@ import { shownBoard, useBoard } from "./store";
 import { TicketCard } from "./TicketCard";
 import { FACETS, facetChoices, pointsOf, type FacetId, type Facets } from "./facets";
 import { OrderChip, sortedSaid } from "./OrderChip";
-import { setBoardView, useBoardView } from "./views";
+import { plansOpen, setBoardView, useBoardView } from "./views";
 import type { TicketMove } from "../hub/types";
 import { PLAN_MAX, adoptable, bossOfBoard, handover, pickedSaid, planAsk, whyNotAdoptable } from "./planFrom";
 
@@ -85,18 +86,22 @@ export const columnDroppedOn = (id: string): TicketState | null => (id.startsWit
  *  step with grids.css's container query, by grids/kinds.test.tsx). */
 export const NARROW_PX = 520;
 
-/** Whether `el` is under NARROW_PX wide, as it resizes; while it can't be
+/** Below this width (px) of a board's body, its Plans panel lies over the
+ *  columns (kept in step with board.css's `board-body` container query). */
+export const PANEL_OVERLAY_PX = 900;
+
+/** Whether `el` is under `px` wide, as it resizes; while it can't be
  *  measured (no ResizeObserver), it's taken as narrow. */
-const useNarrow = (el: HTMLElement | null): boolean => {
+const useNarrow = (el: HTMLElement | null, px = NARROW_PX): boolean => {
   const [narrow, setNarrow] = useState(true);
   useEffect(() => {
     if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => setNarrow(el.getBoundingClientRect().width < NARROW_PX);
+    const measure = () => setNarrow(el.getBoundingClientRect().width < px);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [el]);
+  }, [el, px]);
   return narrow;
 };
 
@@ -246,7 +251,7 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
   const details = usePlans((s) => s.details);
   // A plan shows on its own board, and on any board whose tickets it took
   // on: every plan going is read in full, to know which those are, and a
-  // finished or ended one while Finished is pressed or it is shown.
+  // finished or ended one once its panel shows the finished, or it is shown.
   const plans = useMemo(() => (board ? plansOn(plansAll, board.id, details) : []), [plansAll, board, details]);
   const [finished, setFinished] = useState(false);
   const planShown = useBoard((s) => s.plan);
@@ -274,6 +279,27 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
     () => ({ of: new Map([...ticketPlans].map(([t, p]) => [t, { id: p, goal: planNames.get(p) ?? "" }])), show: pane ? null : setPlan }),
     [ticketPlans, planNames, pane, setPlan],
   );
+  // The Plans panel, open or closed as the person left it on this board. A
+  // plan chosen (here, from a ticket's chip, or the DM's Open on board)
+  // opens it, so what filters the board is in sight.
+  const panelOpen = !pane && !!board && plansOpen(view, plans.length > 0);
+  const setPanel = (on: boolean) => board && setBoardView(board.id, { plans: on });
+  useEffect(() => {
+    if (plan && board && !plansOpen(view, true)) setBoardView(board.id, { plans: true });
+  }, [plan, board?.id]);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const overlay = useNarrow(bodyEl, PANEL_OVERLAY_PX);
+  const [focusPanel, setFocusPanel] = useState(false);
+  const plansButton = useRef<HTMLButtonElement>(null);
+  const panelId = `${uid}-plans`;
+  const togglePanel = () => {
+    setFocusPanel(!panelOpen && overlay);
+    setPanel(!panelOpen);
+  };
+  const closePanel = () => {
+    setPanel(false);
+    plansButton.current?.focus();
+  };
   // Who the person is on the board's Jira, Linear or GitHub, for Mine.
   const me = board?.sync?.me ?? null;
   // A synced board's own filters (epic, type, sprint; cycle, project,
@@ -533,7 +559,7 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
         {board.sync && <FacetChips system={board.sync.system} tickets={onBoard} facets={facets} onChange={setFacet} />}
         {kept.length > 0 && (
           <select className="pc-engine board-plan" aria-label="Plan" value={plan ?? ""} onChange={(e) => setPlan(e.target.value || null)}>
-            <option value="">Every plan</option>
+            <option value="">Plan: all</option>
             {kept.map((p) => (
               <option key={p.id} value={p.id}>
                 Plan: {p.goal}
@@ -541,6 +567,17 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
             ))}
           </select>
         )}
+        <button
+          ref={plansButton}
+          type="button"
+          className="chip-btn"
+          aria-pressed={panelOpen}
+          aria-controls={panelOpen ? panelId : undefined}
+          title={panelOpen ? "Hide the board's plans" : "Show the board's plans"}
+          onClick={togglePanel}
+        >
+          Plans
+        </button>
         <OrderChip order={order} system={board.sync?.system ?? null} ordering={ordering} upstream={upstream} onChange={(o) => setBoardView(board.id, { order: o })} />
         <label className="sr-only" htmlFor={searchId}>
           Search tickets
@@ -575,7 +612,6 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
         />
       )}
       <LeftFilterShelf key={`left:${board.id}`} board={board} tickets={left} />
-      {!pane && <BoardPlans plans={plans} shown={plan} finished={finished} onFinished={setFinished} />}
       {picks?.shown && (
         <PickBar
           picked={picked.size}
@@ -594,7 +630,24 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
           onPlan={makePlan}
         />
       )}
-      {columnsShown}
+      <div ref={setBodyEl} className="board-body">
+        <div className="board-stage">{columnsShown}</div>
+        {panelOpen && (
+          <PlansPanel
+            id={panelId}
+            board={board.id}
+            plans={plans}
+            shown={plan}
+            finished={finished}
+            onFinished={setFinished}
+            onNew={() => setPicking(true)}
+            newWhy={planWhy}
+            overlay={overlay}
+            focus={focusPanel}
+            onClose={closePanel}
+          />
+        )}
+      </div>
       {live}
       {menu && (
         <Menu

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useBoard } from "../board/store";
+import { shownBoard, useBoard } from "../board/store";
 import { useChat } from "../chat/store";
 import { invoke } from "@tauri-apps/api/core";
 import { DeskHub } from "../hub/client";
@@ -614,7 +614,7 @@ describe("tickets a plan took on from a board", () => {
     expect(within(c).getByText("from the Acme board")).toBeTruthy();
     fireEvent.click(own);
     expect(useBoard.getState().open).toBe("t20");
-    expect(useBoard.getState().shown).toBe("board-acme");
+    expect(shownBoard(useBoard.getState())?.id).toBe("board-acme");
     expect(useDesk.getState().view).toBe("board");
   });
 

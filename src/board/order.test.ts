@@ -8,7 +8,7 @@ import { DeskStateStore, stable, type LocalState, type StateEntry } from "../res
 import { anchored, byHand, columns, createdOf, defaultOrder, hasUpstreamOrder, orderOn, ordersFor, sortedLanding, sourceSortOf, type BoardOrder } from "./board";
 import { orderChipSays, orderSays, sortedSaid } from "./OrderChip";
 import { ticket } from "./testing";
-import { BOARD_VIEWS_KEY, boardViews, readViews, setBoardView, useBoardViews } from "./views";
+import { BOARD_VIEWS_KEY, boardViews, hidesDone, plansOpen, readViews, setBoardView, useBoardViews } from "./views";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
@@ -221,6 +221,26 @@ describe("each board's view", () => {
     boardViews.write({ views: { x: { order: 12 } } });
     expect(useBoardViews.getState().views).toEqual({});
     expect(orderOn(useBoardViews.getState().views.x?.order, false)).toBe("newest");
+  });
+});
+
+describe("a board's Plans panel, as the person left it", () => {
+  it("keeps whether it is open and hides done tickets, each board its own", () => {
+    useBoardViews.setState({ views: {} });
+    setBoardView("b-plt", { plans: false });
+    setBoardView("b-vel", { hideDone: false, order: "oldest" });
+    expect(readViews({ views: useBoardViews.getState().views })).toEqual({ "b-plt": { plans: false }, "b-vel": { hideDone: false, order: "oldest" } });
+    expect(readViews({ views: { a: { plans: "yes", hideDone: 0 }, b: { plans: true, hideDone: true } } })).toEqual({ b: { plans: true, hideDone: true } });
+    useBoardViews.setState({ views: {} });
+  });
+
+  it("is open while the board has plans, and hides done tickets, until the person says otherwise", () => {
+    expect(plansOpen({}, true)).toBe(true);
+    expect(plansOpen({}, false)).toBe(false);
+    expect(plansOpen({ plans: false }, true)).toBe(false);
+    expect(plansOpen({ plans: true }, false)).toBe(true);
+    expect(hidesDone({})).toBe(true);
+    expect(hidesDone({ hideDone: false })).toBe(false);
   });
 });
 

@@ -1,5 +1,6 @@
 // How each board was last shown: its order, its quick filter (Everyone,
-// Mine …) and a synced board's own filters (epic, type, sprint …). Kept
+// Mine …), a synced board's own filters (epic, type, sprint …), and its
+// Plans panel (open or closed, done tickets hidden or not). Kept
 // under `ui.boardViews` in Desk's restore store, so switching boards or
 // restarting Desk shows each as the person left it. What's saved is read
 // warily: a value that isn't one Desk knows is left out, and the board's
@@ -17,7 +18,19 @@ export interface BoardView {
   order?: BoardOrder;
   filter?: BoardFilter;
   facets?: Facets;
+  /** Its Plans panel is open. */
+  plans?: boolean;
+  /** Its Plans panel hides a plan's done tickets. */
+  hideDone?: boolean;
 }
+
+/** Whether board `view`'s Plans panel is open: as the person left it, else
+ *  open while the board has plans. */
+export const plansOpen = (view: BoardView, hasPlans: boolean): boolean => view.plans ?? hasPlans;
+
+/** Whether board `view`'s Plans panel hides done tickets: unless the person
+ *  shows them. */
+export const hidesDone = (view: BoardView): boolean => view.hideDone ?? true;
 
 export const useBoardViews = create<{ views: Record<string, BoardView> }>(() => ({ views: {} }));
 
@@ -45,6 +58,8 @@ const readView = (v: unknown): BoardView | null => {
   if (isFilter(o.filter)) view.filter = o.filter;
   const facets = readFacets(o.facets);
   if (facets) view.facets = facets;
+  if (typeof o.plans === "boolean") view.plans = o.plans;
+  if (typeof o.hideDone === "boolean") view.hideDone = o.hideDone;
   return Object.keys(view).length ? view : null;
 };
 

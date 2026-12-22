@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useBoard } from "../board/store";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { shownBoard, useBoard } from "../board/store";
 import { ENGINE_TITLE, modelTitle } from "../engines/engines";
 import { ModelSelect } from "../engines/ModelSelect";
 import { LOCAL, useMachines } from "../machines/engines";
@@ -30,8 +30,10 @@ import {
   liveCard,
   liveTickets,
   needChoices,
+  over,
   ownWorktrees,
   pausedLabel,
+  planGroups,
   progress,
   progressLine,
   resumable,
@@ -45,11 +47,12 @@ import {
   withDefault,
   withoutTicket,
   working,
+  type GroupId,
   type PlanChanges,
 } from "./plan";
 import { usePlans } from "./planStore";
 import { PlanGroup } from "./PlanGroup";
-import { openPlanOnBoard } from "./PlanRow";
+import { openPlanOnBoard, PlanMenu } from "./PlanRow";
 import { Answers } from "../rooms/Answers";
 
 /** The engines a plan's ticket may run on, as the hub reads this computer:
@@ -120,14 +123,24 @@ function EngineSelect({ value, choices, label, disabled, onChange }: { value: En
   );
 }
 
+/** A plan's card in its board's Plans panel: back to the list, and whether
+ *  its done tickets are hidden. */
+export interface PlanPanel {
+  onBack: () => void;
+  hideDone: boolean;
+  onHideDone: (on: boolean) => void;
+}
+
 /** A boss's plan as its DM shows it: posted by the boss when it proposed or
  *  changed it. The newest card posted for a plan shows it whole (its goal,
  *  waves, each ticket's engine and folder, where it stands, and what the
  *  person may do with it); older ones say only what that revision changed.
- *  `onBoard`: the plan's lasting card on its board, always whole, and no
- *  card of the DM's (so it never makes theirs older). */
-export function PlanCard({ mentioned, text, onBoard = false }: { mentioned: { id: string; revision: number }; text?: string; onBoard?: boolean }) {
+ *  `panel`: the plan in its board's Plans panel, always whole, its tickets
+ *  grouped by where they stand, and no card of the DM's (so it never makes
+ *  theirs older). */
+export function PlanCard({ mentioned, text, panel }: { mentioned: { id: string; revision: number }; text?: string; panel?: PlanPanel }) {
   const { id } = mentioned;
+  const onBoard = !!panel;
   const supported = usePlans((s) => s.supported);
   const detail = usePlans((s) => s.details[id]);
   const summary = usePlans((s) => s.plans[id]);
@@ -143,6 +156,7 @@ export function PlanCard({ mentioned, text, onBoard = false }: { mentioned: { id
   if (!detail) {
     return (
       <div className="dm-action pc-notice" role="group" aria-label="Plan">
+        {panel && <PanelBack onBack={panel.onBack} />}
         <span className="dm-action-text">
           {text && <span className="pc-fallback">{text}</span>}
           <span className="small faint">{supported === false ? "This version of Desk can't show plans yet: update Desk to approve it here." : unread ? `Desk couldn't read this plan: ${unread}` : "Reading the plan…"}</span>
@@ -152,7 +166,15 @@ export function PlanCard({ mentioned, text, onBoard = false }: { mentioned: { id
   }
   const plan = { ...detail, ...(summary && summary.updatedAt >= detail.updatedAt ? summary : {}) };
   if (!onBoard && !liveCard(posted ?? [], mentioned.revision)) return <RevisionNotice detail={detail} plan={plan} revision={mentioned.revision} text={text} />;
-  return <WholePlan detail={detail} plan={plan} onBoard={onBoard} />;
+  return <WholePlan detail={detail} plan={plan} panel={panel} />;
+}
+
+function PanelBack({ onBack }: { onBack: () => void }) {
+  return (
+    <button type="button" className="link small pp-back" onClick={onBack}>
+      <span aria-hidden="true">‹ </span>All plans
+    </button>
+  );
 }
 
 /** An older card of a plan: what that revision changed, by whom. */
@@ -171,7 +193,7 @@ function RevisionNotice({ detail, plan, revision, text }: { detail: BossPlanDeta
   );
 }
 
-type Asking = null | "approve" | "turnDown" | "continue" | "pause" | "resume" | "drop" | "save" | "engine" | "model";
+type Asking = null | "approve" | "turnDown" | "continue" | "pause" | "resume" | "drop" | "remove" | "save" | "engine" | "model";
 
 /** The name of the machine a ticket runs on (null: this computer). */
 const useMachineName = (): ((machine: string | null | undefined) => string) => {
@@ -190,7 +212,7 @@ const folderOn = async (folder: string, machine: string | null): Promise<string>
   return home ? onMachine(under, home) : "";
 };
 
-function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: BossPlan; onBoard: boolean }) {
+function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: BossPlan; panel?: PlanPanel }) {
   const board = useBoard((s) => s.tickets);
   const boardName = useBoard((s) => s.boards[plan.board]?.name);
   const boss = useLocalAgent(plan.boss)?.name || plan.bossName || "The boss";
@@ -241,7 +263,7 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
   // Its budget and Approve: seen too, so the cap is never approved unseen.
   const footRef = useRef<HTMLDivElement>(null);
   // The Floor's Look scrolls to the DM's card, never the board's.
-  const looking = usePlans((s) => !!s.looking[plan.id]) && !onBoard;
+  const looking = usePlans((s) => !!s.looking[plan.id]) && !panel;
   useEffect(() => {
     const el = changeRef.current ?? ticketsRef.current;
     const foot = footRef.current;
@@ -272,7 +294,7 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
     parts.forEach((p) => io.observe(p));
     return () => io.disconnect();
   }, [stale, plan.id, detail.revision, looking, !!change]);
-  const ended = plan.state === "done" || plan.state === "dropped";
+  const ended = over(plan);
   // The newest revision's tickets: an edit is made from them, so a change
   // the boss proposes is never lost by one.
   const newest = revisionOf(detail, detail.revision)?.snapshot.tickets;
@@ -364,33 +386,128 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
   const drop = async (sessions: OnPlanDrop) => {
     if (await run("drop", () => store.drop(plan.id, sessions))) setDropping(null);
   };
+  const remove = () => void run("remove", () => store.remove(plan.id));
 
   const busy = asking !== null;
   const sessionsRun = working(tickets);
-  return (
-    <article className="plancard" aria-label={`Plan: ${plan.goal}`}>
-      <div className="pc-head">
-        <div className="pc-row">
-          <h4 className="pc-title">{plan.goal}</h4>
-          <span className={`chip pc-chip-${stand.look}`}>{plan.state === "paused" && plan.paused ? pausedLabel(plan) : stand.text}</span>
-          <span className="chip" title={stale ? `Revision ${plan.revision} is being read` : undefined}>
-            rev {detail.revision}
-          </span>
-        </div>
-        <div className="pc-meta">
-          <span className="muted small">
-            {[boardName ? `Board: ${boardName}` : null, `${boss}'s plan`].filter(Boolean).join(" · ")}
-          </span>
-          <PlanGroup plan={plan} />
-          {/* A dropped plan is on no board's list of plans. */}
-          {!onBoard && plan.state !== "dropped" && (
-            <button type="button" className="link small pc-open-board" onClick={() => openPlanOnBoard(plan)}>
-              Open on board
-            </button>
-          )}
-        </div>
-      </div>
+  const askDrop = () => !busy && setDropping(sessionsRun ? "ask" : "stop");
+  const pausedNote = plan.state === "paused" && !!plan.paused && !resumable(plan.paused);
+  const limitAsk = plan.state === "paused" && plan.paused === "plan_limit" && plan.ask ? plan.ask : null;
+  const decides = plan.state === "proposed" || pausedNote || !!limitAsk || failing || waitsOnYou;
+  const footShown = !ended && (!panel || !!dropping || !!problem || (!editing && decides));
+  const factsOf = (t: BossPlanTicket): TicketFactsProps => ({
+    t,
+    heldBack: byId.get(t.id)?.heldBack ?? null,
+    all: tickets,
+    own: own.has(t.id),
+    choices: plan.state === "proposed" && !started(t) ? choices : null,
+    disabled: busy,
+    onEngine: (e) => setEngine(t.id, e),
+    onModel: (m) => setModel(t.id, m),
+  });
 
+  const pill = <span className={`chip pc-chip-${stand.look}`}>{plan.state === "paused" && plan.paused ? pausedLabel(plan) : stand.text}</span>;
+  const rev = (
+    <span className="chip" title={stale ? `Revision ${plan.revision} is being read` : undefined}>
+      rev {detail.revision}
+    </span>
+  );
+  const meta = (
+    <>
+      <span className="muted small">{[boardName ? `Board: ${boardName}` : null, `${boss}'s plan`].filter(Boolean).join(" · ")}</span>
+      <PlanGroup plan={plan} />
+      {/* A dropped plan is on no board's list of plans. */}
+      {!panel && plan.state !== "dropped" && (
+        <button type="button" className="link small pc-open-board" onClick={() => openPlanOnBoard(plan)}>
+          Open on board
+        </button>
+      )}
+    </>
+  );
+  const pauseResume = (
+    <>
+      {plan.state === "running" && (
+        <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => !busy && void run("pause", () => store.pause(plan.id))}>
+          {asking === "pause" ? "Pausing…" : "Pause"}
+        </button>
+      )}
+      {plan.state === "paused" && resumable(plan.paused) && (
+        <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => !busy && void run("resume", () => store.resume(plan.id))}>
+          {asking === "resume" ? "Resuming…" : "Resume"}
+        </button>
+      )}
+    </>
+  );
+  const edit = (
+    <button
+      type="button"
+      className="btn"
+      disabled={!!change}
+      aria-disabled={busy || undefined}
+      title={change ? `Approve or turn down ${boss}'s change first` : undefined}
+      onClick={() => !busy && setEditing(draft())}
+    >
+      Edit
+    </button>
+  );
+  const line = [progressLine(now, plan.limit ?? plan.parallel), panel && plan.parallel !== null ? `up to ${plan.parallel} at once` : null].filter(Boolean).join(" · ");
+
+  const head = panel ? (
+    <div className="pc-head">
+      <div className="pc-row">
+        <PanelBack onBack={panel.onBack} />
+        <span className="pp-gap" />
+        {pill}
+        <PlanMenu plan={plan} busy={busy} onRemove={remove} onDrop={askDrop} />
+      </div>
+      <h3 className="pc-title">{plan.goal}</h3>
+      <div className="pc-meta">
+        {meta}
+        {rev}
+      </div>
+    </div>
+  ) : (
+    <div className="pc-head">
+      <div className="pc-row">
+        <h4 className="pc-title">{plan.goal}</h4>
+        {pill}
+        {rev}
+      </div>
+      <div className="pc-meta">{meta}</div>
+    </div>
+  );
+
+  const progressShown = (
+    <div className="pc-progress">
+      <span className="muted small">
+        {line}
+        {plan.state === "paused" && plan.paused && <span className="pc-paused"> · {pausedLabel(plan, "new starts paused")}</span>}
+      </span>
+      {detail.spend && (
+        <span className="muted small">
+          Spent {standingText(detail.spend)}
+          {detail.spend.shared ? ", shared by the plan's sessions" : ""}
+        </span>
+      )}
+      {panel && plan.budget && <span className="muted small">Cap {budgetText(plan.budget)}</span>}
+      <div className="pc-segbar" role="img" aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
+        {segments(now).map((s) => (
+          <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
+        ))}
+      </div>
+      <div className="pc-legend">
+        {segments(now).map((s) => (
+          <span key={s.kind}>
+            <i className={`pc-s-${s.kind}`} />
+            {s.n} {s.kind}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+
+  const body = (
+    <>
       {refusal && (
         <div className="pc-notice-line" role="alert">
           <span>{refusal.text}</span>
@@ -426,33 +543,7 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
         </div>
       )}
 
-      {(plan.state === "running" || plan.state === "paused" || plan.state === "done") && (
-        <div className="pc-progress">
-          <span className="muted small">
-            {progressLine(now, plan.limit ?? plan.parallel)}
-            {plan.state === "paused" && plan.paused && <span className="pc-paused"> · {pausedLabel(plan, "new starts paused")}</span>}
-          </span>
-          {detail.spend && (
-            <span className="muted small">
-              Spent {standingText(detail.spend)}
-              {detail.spend.shared ? ", shared by the plan's sessions" : ""}
-            </span>
-          )}
-          <div className="pc-segbar" role="img" aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
-            {segments(now).map((s) => (
-              <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
-            ))}
-          </div>
-          <div className="pc-legend">
-            {segments(now).map((s) => (
-              <span key={s.kind}>
-                <i className={`pc-s-${s.kind}`} />
-                {s.n} {s.kind}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+      {!panel && (plan.state === "running" || plan.state === "paused" || plan.state === "done") && progressShown}
 
       {/* A draft: nothing runs until the person approves it. Where every
           ticket runs, and with what, is theirs to say first. */}
@@ -476,47 +567,64 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
           onCancel={() => setEditing(null)}
           onSave={(t) => void save(t)}
         />
+      ) : panel ? (
+        <div ref={ticketsRef} className="pp-groups">
+          <PlanTicketGroups tickets={tickets} hideDone={panel.hideDone} onHideDone={panel.onHideDone} factsOf={factsOf} />
+        </div>
       ) : (
         <div ref={ticketsRef} className="pc-waves">
-        {shownWaves.map((wave, i) => {
-          const title = waveTitle(i, shownWaves, byId);
-          return (
-            <div key={i} className="pc-wave">
-              <div className="pc-wave-label">
-                {title.label}
-                {title.note && <span className="pc-wave-note"> · {title.note}</span>}
+          {shownWaves.map((wave, i) => {
+            const title = waveTitle(i, shownWaves, byId);
+            return (
+              <div key={i} className="pc-wave">
+                <div className="pc-wave-label">
+                  {title.label}
+                  {title.note && <span className="pc-wave-note"> · {title.note}</span>}
+                </div>
+                {wave.map((tid) => {
+                  const t = tickets.find((x) => x.id === tid);
+                  return t ? <TicketRow key={tid} {...factsOf(t)} /> : null;
+                })}
               </div>
-              {wave.map((tid) => {
-                const t = tickets.find((x) => x.id === tid);
-                return t ? (
-                  <TicketRow
-                    key={tid}
-                    t={t}
-                    heldBack={byId.get(tid)?.heldBack ?? null}
-                    all={tickets}
-                    own={own.has(tid)}
-                    choices={plan.state === "proposed" && !started(t) ? choices : null}
-                    disabled={busy}
-                    onEngine={(e) => setEngine(t.id, e)}
-                    onModel={(m) => setModel(t.id, m)}
-                  />
-                ) : null;
-              })}
-            </div>
-          );
-        })}
+            );
+          })}
         </div>
       )}
+    </>
+  );
 
-      {!ended && (
+  return (
+    <article className={panel ? "plancard plancard-panel" : "plancard"} aria-label={`Plan: ${plan.goal}`}>
+      {head}
+      {panel && progressShown}
+      {panel && !editing && (
+        <div className="pp-actions">
+          {!ended && !dropping && (
+            <>
+              {pauseResume}
+              {edit}
+            </>
+          )}
+          <span className="pp-gap" />
+          <label className="pp-hide-done small">
+            <input type="checkbox" checked={panel.hideDone} onChange={(e) => panel.onHideDone(e.target.checked)} />
+            Hide done
+          </label>
+        </div>
+      )}
+      {panel ? <div className="pp-scroll">{body}</div> : body}
+
+      {footShown && (
         <div ref={footRef} className="pc-foot">
-          <div className="pc-facts">
-            <span className="chip">
-              {now.total} ticket{now.total === 1 ? "" : "s"}
-            </span>
-            {plan.parallel !== null && <span className="chip">up to {plan.parallel} at once</span>}
-            {plan.budget && <span className="chip">cap {budgetText(plan.budget)}</span>}
-          </div>
+          {!panel && (
+            <div className="pc-facts">
+              <span className="chip">
+                {now.total} ticket{now.total === 1 ? "" : "s"}
+              </span>
+              {plan.parallel !== null && <span className="chip">up to {plan.parallel} at once</span>}
+              {plan.budget && <span className="chip">cap {budgetText(plan.budget)}</span>}
+            </div>
+          )}
           {dropping ? (
             <div className="pc-drop" role="group" aria-label="Drop the plan">
               {sessionsRun ? (
@@ -550,50 +658,39 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
               </span>
             </div>
           ) : (
-            !editing && (
+            !editing &&
+            (!panel || decides) && (
               <div className="pc-actions">
                 {plan.state === "proposed" && (
                   <span className="pc-note">
                     {boss} answers routine questions and approvals for these sessions. Force-pushes, deletes outside the folder and sends to people come to you.
                   </span>
                 )}
-                {plan.state === "paused" && plan.paused && !resumable(plan.paused) && (
+                {pausedNote && (
                   <span className="pc-note">
                     {pausedLabel(plan, "Paused", true)}.{failing ? " Continue tries again." : " It goes on by itself once that's past."}
                   </span>
                 )}
-                {plan.state === "paused" && plan.paused === "plan_limit" && plan.ask && (
+                {limitAsk && (
                   <Answers
-                    id={plan.ask.itemId}
+                    id={limitAsk.itemId}
                     label={`your plan limit for ${plan.goal}`}
-                    options={plan.ask.options ?? []}
-                    recommendation={plan.ask.recommendation}
-                    parked={plan.ask.parked}
+                    options={limitAsk.options ?? []}
+                    recommendation={limitAsk.recommendation}
+                    parked={limitAsk.parked}
                   />
                 )}
-                <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => !busy && setDropping(sessionsRun ? "ask" : "stop")}>
-                  Drop
-                </button>
-                {change && <span className="pc-note">Approve or turn down {boss}'s change first, then edit the plan.</span>}
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={!!change}
-                  aria-disabled={busy || undefined}
-                  title={change ? `Approve or turn down ${boss}'s change first` : undefined}
-                  onClick={() => !busy && setEditing(draft())}
-                >
-                  Edit
-                </button>
-                {plan.state === "running" && (
-                  <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => !busy && void run("pause", () => store.pause(plan.id))}>
-                    {asking === "pause" ? "Pausing…" : "Pause"}
+                {!panel && (
+                  <button type="button" className="btn" aria-disabled={busy || undefined} onClick={askDrop}>
+                    Drop
                   </button>
                 )}
-                {plan.state === "paused" && resumable(plan.paused) && (
-                  <button type="button" className="btn" aria-disabled={busy || undefined} onClick={() => !busy && void run("resume", () => store.resume(plan.id))}>
-                    {asking === "resume" ? "Resuming…" : "Resume"}
-                  </button>
+                {change && <span className="pc-note">Approve or turn down {boss}'s change first, then edit the plan.</span>}
+                {!panel && (
+                  <>
+                    {edit}
+                    {pauseResume}
+                  </>
                 )}
                 {failing && !waitsOnYou && (
                   <button type="button" className="btn btn-signal" aria-disabled={busy || undefined} onClick={() => !busy && goOn()}>
@@ -658,9 +755,6 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
               </div>
             )
           )}
-          <span className="sr-only" role="status">
-            {asking ? BUSY[asking] : ""}
-          </span>
           {problem && (
             <span className="small state-blocked" role="alert">
               {problem}
@@ -668,6 +762,14 @@ function WholePlan({ detail, plan, onBoard }: { detail: BossPlanDetail; plan: Bo
           )}
         </div>
       )}
+      {ended && problem && (
+        <div className="pc-notice-line" role="alert">
+          <span>{problem}</span>
+        </div>
+      )}
+      <span className="sr-only" role="status">
+        {asking ? BUSY[asking] : ""}
+      </span>
     </article>
   );
 }
@@ -686,6 +788,7 @@ const BUSY: Record<Exclude<Asking, null>, string> = {
   pause: "Pausing…",
   resume: "Resuming…",
   drop: "Dropping…",
+  remove: "Removing…",
   save: "Saving…",
   engine: "Saving the engine…",
   model: "Saving the model…",
@@ -807,20 +910,7 @@ const STATE_WORD: Partial<Record<BossPlanTicket["state"], { word: string; look: 
   dropped: { word: "Dropped", look: "faint" },
 };
 
-/** One ticket of a wave: its key and title, its engine and model
- *  (pickers while the plan waits to be approved and it hasn't started),
- *  the machine it runs on when not this computer, its folder, what it
- *  needs, and where it stands. */
-function TicketRow({
-  t,
-  heldBack,
-  all,
-  own,
-  choices,
-  disabled,
-  onEngine,
-  onModel,
-}: {
+interface TicketFactsProps {
   t: BossPlanTicket;
   /** Why it waits in To do for the person, as the plan's rules read it. */
   heldBack: string | null;
@@ -830,15 +920,31 @@ function TicketRow({
   disabled: boolean;
   onEngine: (e: Engine) => void;
   onModel: (m: string | null) => void;
-}) {
+}
+
+/** One ticket of a wave: its key and title, then its facts. */
+function TicketRow(props: TicketFactsProps) {
+  const { t } = props;
+  return (
+    <div className="pc-tk">
+      {t.adopted ? <AdoptedKey t={t} /> : <span className="pc-key">{t.key ?? "·"}</span>}
+      <span className="pc-t">{t.title}</span>
+      <TicketFacts {...props} />
+    </div>
+  );
+}
+
+/** What a plan's ticket runs with and where it stands: its engine and
+ *  model (pickers while the plan waits to be approved and it hasn't
+ *  started), the machine it runs on when not this computer, its folder,
+ *  what it needs, and what it starts with. */
+function TicketFacts({ t, heldBack, all, own, choices, disabled, onEngine, onModel }: TicketFactsProps) {
   const machineName = useMachineName();
   const needs = t.needs.map((n) => all.find((x) => x.id === n)?.key).filter(Boolean);
   const state = STATE_WORD[t.state];
   const who = t.key ?? t.title;
   return (
-    <div className="pc-tk">
-      {t.adopted ? <AdoptedKey t={t} /> : <span className="pc-key">{t.key ?? "·"}</span>}
-      <span className="pc-t">{t.title}</span>
+    <>
       <span className="pc-tk-run">
         {t.machine && (
           <span className="chip pc-machine" title={`Runs on ${machineName(t.machine)}`}>
@@ -879,9 +985,99 @@ function TicketRow({
           <span className="pc-body">{t.body}</span>
         </details>
       )}
-    </div>
+    </>
   );
 }
+
+const GROUP_TITLE: Record<GroupId, string> = { doing: "Doing", ready: "Ready", waiting: "Waiting", done: "Done" };
+
+/** A plan's tickets in its board's Plans panel, grouped into Doing, Ready,
+ *  Waiting and Done: each a line (its key, title and what it waits on)
+ *  that opens it, and expands to its facts. With `hideDone`, Done is left
+ *  out, and Show n done brings it back. */
+function PlanTicketGroups({
+  tickets,
+  hideDone,
+  onHideDone,
+  factsOf,
+}: {
+  tickets: readonly BossPlanTicket[];
+  hideDone: boolean;
+  onHideDone: (on: boolean) => void;
+  factsOf: (t: BossPlanTicket) => TicketFactsProps;
+}) {
+  const ids = useId();
+  const groups = useMemo(() => planGroups(tickets), [tickets]);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const done = groups.find((g) => g.id === "done")?.rows.length ?? 0;
+  const shown = groups.filter((g) => g.rows.length > 0 && !(hideDone && g.id === "done"));
+  const toggle = (id: string) => setExpanded((was) => (was.has(id) ? new Set([...was].filter((x) => x !== id)) : new Set([...was, id])));
+  return (
+    <>
+      {shown.map((g) => (
+        <section key={g.id} className="pp-group" aria-labelledby={`${ids}-${g.id}`}>
+          <h4 id={`${ids}-${g.id}`} className="pp-group-head">
+            <i className={`pp-dot pp-dot-${g.id}`} aria-hidden="true" />
+            {GROUP_TITLE[g.id]} · {g.rows.length}
+          </h4>
+          <ul className="pp-rows">
+            {g.rows.map(({ ticket: t, why }) => {
+              const open = expanded.has(t.id);
+              const facts = `${ids}-${t.id}`;
+              const name = t.key ?? t.title;
+              return (
+                <li key={t.id} className={`pp-tk pp-tk-${g.id}`}>
+                  <button type="button" className="pp-tk-open" title={`Open ${name}`} onClick={() => openOnItsBoard(t)}>
+                    <span className="pc-key">{t.key ?? "·"}</span>
+                    <span className="pp-tk-title">
+                      {t.title}
+                      {why && <span className="pp-why"> · {why}</span>}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn-sm pp-tk-more"
+                    aria-expanded={open}
+                    aria-controls={open ? facts : undefined}
+                    aria-label={`Details of ${name}`}
+                    onClick={() => toggle(t.id)}
+                  >
+                    <span className={`grp-chevron ${open ? "open" : ""}`} aria-hidden="true">
+                      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <path d="M3 2l4 3-4 3" />
+                      </svg>
+                    </span>
+                  </button>
+                  {open && (
+                    <div id={facts} className="pp-tk-facts">
+                      {t.adopted && <AdoptedKey t={t} />}
+                      <TicketFacts {...factsOf(t)} />
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      {tickets.length === 0 && <p className="small muted pp-none">No tickets in this plan yet.</p>}
+      {hideDone && done > 0 && (
+        <button type="button" className="link small pp-show-done" onClick={() => onHideDone(false)}>
+          Show {done} done
+        </button>
+      )}
+    </>
+  );
+}
+
+/** Opens a plan's ticket on its own board, the board shown if it's on
+ *  another. */
+const openOnItsBoard = (t: Pick<BossPlanTicket, "id" | "board">): void => {
+  const board = useBoard.getState();
+  if (shownBoard(board)?.id !== t.board) board.show(t.board);
+  board.openTicket(t.id);
+  useDesk.getState().setView("board");
+};
 
 /** Where a ticket the plan took on is: its issue on Jira, Linear or GitHub
  *  when it's synced, else the ticket on its board. */
@@ -903,10 +1099,7 @@ function AdoptedKey({ t }: { t: BossPlanTicket }) {
       aria-label={`Open ${key} ${there}: ${t.title}`}
       onClick={() => {
         if (url) return void openUrl(url);
-        const board = useBoard.getState();
-        board.show(t.board);
-        board.openTicket(t.id);
-        useDesk.getState().setView("board");
+        openOnItsBoard(t);
       }}
     >
       {key}
