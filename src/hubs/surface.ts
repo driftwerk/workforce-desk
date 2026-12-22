@@ -1,5 +1,5 @@
 import { absent } from "../chat/history";
-import type { BatchView, DecisionResult, RequestState } from "../chat/batch";
+import type { BatchView, DecisionResult, RequestState, TrustToday } from "../chat/batch";
 import type { DeskBatch, HubAccount, PermissionChoice } from "../chat/types";
 import type { ReadPoint } from "../hub/types";
 import { refusal } from "../hub/client";
@@ -93,12 +93,17 @@ export const readBatch = async (hub: HubAccount, batch: DeskBatch): Promise<Batc
 const MOST_DECISIONS = 500;
 
 /** Decides several routed approvals at once, a part at a time (each part
- *  resumes its runs once): how each came out, in the order asked. */
-export const decideApprovals = async (hub: HubAccount, decisions: readonly { request_id: string; choice: PermissionChoice }[]): Promise<DecisionResult[]> => {
+ *  resumes its runs once), trusting the batch's agent for the day with the
+ *  first part when `trust` says so: how each came out, in the order asked. */
+export const decideApprovals = async (
+  hub: HubAccount,
+  decisions: readonly { request_id: string; choice: PermissionChoice }[],
+  trust?: TrustToday,
+): Promise<DecisionResult[]> => {
   const parts = Array.from({ length: Math.ceil(decisions.length / MOST_DECISIONS) }, (_, i) => decisions.slice(i * MOST_DECISIONS, (i + 1) * MOST_DECISIONS));
-  return parts.reduce<Promise<DecisionResult[]>>(async (before, part) => {
+  return parts.reduce<Promise<DecisionResult[]>>(async (before, part, i) => {
     const done = await before;
-    const res = await call(hub, "POST", "/api/approvals/decisions", { decisions: part });
+    const res = await call(hub, "POST", "/api/approvals/decisions", i === 0 && trust ? { decisions: part, trust_today: trust } : { decisions: part });
     if (!res.ok) throw await refusal(res);
     return [...done, ...((await res.json()) as { results: DecisionResult[] }).results];
   }, Promise.resolve([]));

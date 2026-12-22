@@ -48,6 +48,8 @@ const channel = (over: Partial<WorkChannel> = {}): WorkChannel => ({
   pr: null,
   state: "open",
   paused: null,
+  pausedSaid: null,
+  resumable: null,
   running: false,
   queued: false,
   sessions: [],
@@ -190,6 +192,26 @@ describe("a channel's header", () => {
     await opened(channel({ paused: "global_stop" }), resumes);
     fireEvent.click(within(head()).getByRole("button", { name: "More for #Billing export" }));
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Archive"]);
+  });
+
+  it("says why it is paused, offers Resume where its hub says Resume lifts it, and says why it stays when it does", async () => {
+    const resumes = [FEATURES.stream, FEATURES.clientIds, FEATURES.workChannels, FEATURES.channelResume];
+    const said = "Paused: I ran far more turns than usual. Say \"go on\", or resume, to let me continue.";
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: "runaway", said: null }));
+    await opened(channel({ paused: "runaway", pausedSaid: said, resumable: true }), resumes);
+    const note = within(head()).getByRole("status", { name: "#Billing export is paused" });
+    expect(note.textContent).toContain(said);
+    await act(async () => void fireEvent.click(within(note).getByRole("button", { name: "Resume" })));
+    expect(posted().at(-1)).toEqual(["/api/desk/conversations/allan/channels/c-1/resume?scope=main", "{}"]);
+    expect(within(head()).queryByRole("alert")).toBeNull();
+    const stays = "It stays paused: this hub can't weigh its limits just now.";
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: null, said: stays }));
+    await act(async () => void fireEvent.click(within(note).getByRole("button", { name: "Resume" })));
+    expect(within(head()).getByRole("alert").textContent).toBe(stays);
+    cleanup();
+    await opened(channel({ paused: "channels", pausedSaid: "Paused: work channels are off.", resumable: false }), resumes);
+    const held = within(head()).getByRole("status", { name: "#Billing export is paused" });
+    expect(within(held).queryByRole("button", { name: "Resume" })).toBeNull();
   });
 
   it("says what the hub refused", async () => {

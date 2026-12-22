@@ -134,6 +134,8 @@ const channel = {
   pr: null,
   state: "open" as const,
   paused: null,
+  pausedSaid: null,
+  resumable: null,
   running: false,
   queued: false,
   sessions: [],

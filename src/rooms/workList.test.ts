@@ -12,6 +12,8 @@ const channel = (anchor: string, over: Partial<WorkChannel> = {}): WorkChannel =
   pr: null,
   state: "open",
   paused: null,
+  pausedSaid: null,
+  resumable: null,
   running: false,
   queued: false,
   sessions: [],
@@ -118,7 +120,8 @@ describe("a channel's row", () => {
     expect(rowOf(channel("a", { paused: "global_stop" }), idle).line).toBe("stopped");
     expect(rowOf(channel("a", { paused: "channels" }), idle).line).toBe("paused while channels are off");
     expect(rowOf(channel("a", { paused: "plan" }), idle).line).toBe("paused at your plan's limit");
-    expect(rowOf(channel("a", { paused: "budget" }), idle).line).toBe("paused");
+    expect(rowOf(channel("a", { paused: "runaway" }), idle).line).toBe("paused · it ran far more turns than usual");
+    expect(rowOf(channel("a", { paused: "budget" }), idle).line).toBe("paused · its budget is spent");
     expect(rowOf(channel("a", { paused: "failing" }), idle).line).toBe("paused · its turns kept failing");
     expect(rowOf(channel("a", { state: "done", doneEvidence: "PR #676 merged" }), idle)).toMatchObject({ line: "PR #676 merged", tone: "done" });
     expect(rowOf(channel("a", { state: "done" }), idle).line).toBe("done");

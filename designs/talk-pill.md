@@ -1,6 +1,6 @@
 # Talk across views: the header pill
 
-You start talking with Kat in her DM, then open the Floor, a grid or a board. The conversation should keep going until you press End, use the Talk here shortcut, or a microphone problem stops it. While it's live, a pill in the title strip says who you're talking to and what's happening.
+You start talking with Robin in her DM, then open the Floor, a grid or a board. The conversation should keep going until you press End, use the Talk here shortcut, or a microphone problem stops it. While it's live, a pill in the title strip says who you're talking to and what's happening.
 
 ## Why it ends today
 
@@ -107,7 +107,7 @@ The pill appends "· m:ss" to "Listening".
 - Mounted once in App, in a new title strip slot. It renders nothing where voice doesn't run here (`useVoiceStore.here`) and when `talkView` is null.
 - It finds the agent's name from the roster (`useAgentName`, shared with VoicePill) and uses its key as a fallback, so a live microphone is never hidden.
 
-**The full pill** is a `role="group"` labelled "Talking with Kat". Left to right:
+**The full pill** is a `role="group"` labelled "Talking with Robin". Left to right:
 
 1. **Name button.** `AgentMark` (xs) and the name. It opens the agent's DM: close Settings, then `openTarget({kind: "agent"})`.
 2. **Status button.** The meter (live tone only) and the line, with `<Elapsed since>` while listening. `aria-haspopup="dialog"` and `aria-expanded`. Clicking it opens the popover, or unmutes when muted ("tap to talk").
@@ -120,12 +120,12 @@ For the problem state there's no Mute, and End becomes Dismiss.
 
 A visually hidden `<span role="status" aria-live="polite">` says the line without the elapsed time, so screen readers aren't told every second.
 
-**The dot.** When the talking agent's DM is shown in the window, the pill shrinks to a single 26px button containing a dot in the tone's colour. It opens the same popover. Its label is "Talking with Kat: conversation controls".
+**The dot.** When the talking agent's DM is shown in the window, the pill shrinks to a single 26px button containing a dot in the tone's colour. It opens the same popover. Its label is "Talking with Robin: conversation controls".
 
 **The popover** (`Popover`, centred under the whole pill via its new `anchor`, following it as the pill's width changes; focus goes back to the button that opened it):
 
-- **Head.** The agent's mark (md), "Talking with Kat", "Started in the DM · m:ss" or "Moved from Ash · m:ss", and an "Open DM" link.
-- **Last exchange.** "You · …" and "Kat · …", or "Nothing said yet". It reads `conversations[talk]` with a selector that returns the two strings, inside the popover only, so streaming re-renders only the open popover.
+- **Head.** The agent's mark (md), "Talking with Robin", "Started in the DM · m:ss" or "Moved from Ash · m:ss", and an "Open DM" link.
+- **Last exchange.** "You · …" and "Robin · …", or "Nothing said yet". It reads `conversations[talk]` with a selector that returns the two strings, inside the popover only, so streaming re-renders only the open popover.
 - **Problem.** `ProblemNote` with `permissionProblem` and a "Try again" button (`toggleTalk(agent)`). `useRecheckOnFocus("microphone")` retries once access is granted.
 - **Buttons.** Mute or Unmute (`.btn`), Hold to talk (`.btn`, the shared hold handlers), End (`.btn-signal`). All 44px tall.
 - **Choices.** `MenuRows` over `useTalkEntries`.
@@ -170,9 +170,9 @@ A visually hidden `<span role="status" aria-live="polite">` says the line withou
 
 ### VoicePill
 
-VoicePill is about voice by name. While a conversation is live, `pillView` no longer says "Kat has the mic", because the header pill says that. It now says:
+VoicePill is about voice by name. While a conversation is live, `pillView` no longer says "Robin has the mic", because the header pill says that. It now says:
 
-- "Voice by name is paused" / "While you talk with Kat", if voice by name is on.
+- "Voice by name is paused" / "While you talk with Robin", if voice by name is on.
 - Its normal off state, if it's off.
 
 A hold without a talk still shows as today, because the header pill only shows talks.
@@ -198,7 +198,7 @@ The popover is portaled to `body` and anchored under the pill. Nothing below it 
 
 **The meter** is five 2px bars in `--signal`, scaled by a `--level` custom property set on its element. The pulse respects `prefers-reduced-motion`.
 
-**The popover** is `.popover.talk-pop`, 380px wide. The exchange box and the popover's plain buttons use `--surface`, with `--radius-sm`. The muted pill greys the agent's mark. "You ·" is `--faint` and "Kat ·" is `--signal-soft-text`. The buttons are `.btn` and `.btn-signal` at `min-height: 44px`, and the rows are 44px tall.
+**The popover** is `.popover.talk-pop`, 380px wide. The exchange box and the popover's plain buttons use `--surface`, with `--radius-sm`. The muted pill greys the agent's mark. "You ·" is `--faint` and "Robin ·" is `--signal-soft-text`. The buttons are `.btn` and `.btn-signal` at `min-height: 44px`, and the rows are 44px tall.
 
 ## Tests
 

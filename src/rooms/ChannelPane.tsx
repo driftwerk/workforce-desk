@@ -34,13 +34,19 @@ const DONE = stated("Mark done", "done");
 const REOPEN = stated("Reopen", "open");
 const ARCHIVE = stated("Archive", "archived");
 const STOP: Act = { label: "Stop this channel", run: stopChannel };
-/** What a Resume that lifted nothing says. */
+/** What a Resume that lifted nothing says, where its hub doesn't say why. */
 export const STAYS_PAUSED = "It stays paused while everything is stopped or work channels are off.";
 
 const RESUME: Act = {
   label: "Resume",
-  run: async (hub, agent, conversation) => ((await resumeChannel(hub, agent, conversation)) ? undefined : STAYS_PAUSED),
+  run: async (hub, agent, conversation) => {
+    const { lifted, said } = await resumeChannel(hub, agent, conversation);
+    return lifted ? undefined : (said ?? STAYS_PAUSED);
+  },
 };
+
+/** Whether Resume lifts what paused channel `c`. */
+export const resumesChannel = (c: WorkChannel): boolean => liftsPause(c.paused, c.resumable);
 
 /** The facts of `c`'s work its hub says: its ticket, the sessions at it,
  *  its PR and when it opened. */
@@ -106,7 +112,7 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
   };
   const menu: MenuEntry[] = [
     ...((thinking || c.queued) && !c.paused ? [STOP] : []),
-    ...(liftsPause(c.paused) && resumes ? [RESUME] : []),
+    ...(resumesChannel(c) && resumes ? [RESUME] : []),
     ...(c.state !== "archived" ? [ARCHIVE] : []),
   ].map((a) => ({ kind: "item", label: a.label, disabled: busy, onSelect: () => void act(a) }));
   const head = (
@@ -159,6 +165,17 @@ export function ChannelPane({ base, agent, hub, c }: { base: string; agent: Agen
           </span>
         </div>
         <Facts c={c} />
+        {c.paused && c.state === "open" && (
+          <p className="channel-done small" role="status" aria-label={`#${title} is paused`}>
+            <span className="dot dot-blocked" aria-hidden="true" />
+            <span>{c.pausedSaid ?? "Paused."}</span>
+            {resumesChannel(c) && resumes && (
+              <button type="button" className="link small" disabled={busy} onClick={() => void act(RESUME)}>
+                Resume
+              </button>
+            )}
+          </p>
+        )}
         {problem && (
           <p className="small state-blocked" role="alert">
             {problem}

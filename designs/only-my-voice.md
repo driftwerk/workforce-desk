@@ -153,7 +153,7 @@ CAM++ is the only candidate under the 30 ms bound, and from 1.5 s up it is at le
 
 **Touchpoints in `speech.rs`:**
 
-- `Sound::Name` is held as pending, with its sample position, instead of calling `wake` at once. When the segment holding it ends, it is applied only if that segment verifies. Someone else saying "Kat" neither wakes Desk nor shows "heard Kat".
+- `Sound::Name` is held as pending, with its sample position, instead of calling `wake` at once. When the segment holding it ends, it is applied only if that segment verifies. Someone else saying "Robin" neither wakes Desk nor shows "heard Robin".
 - `weigh` and `segment` over playback: a barge-in needs the judged audio to verify as the person, so someone else talking over Desk doesn't stop it.
 - `finish_segment`: verification runs before transcription. An ignored segment is never transcribed, and emits `Heard::Ignored`.
 - `finish_push_to_talk` and `finish_capture`: the person's intent is known. They get extraction (phase 3) but are never rejected.

@@ -118,11 +118,17 @@ describe("where a boss's conversation stands", () => {
     expect(shownStanding(undefined)).toBeNull();
   });
 
-  it("is resumed only from your Stop or failing turns", () => {
+  it("is resumed, on an older hub, only from your Stop or failing turns", () => {
     expect(resumable(paused("stop", ""))).toBe(true);
     expect(resumable(paused("failing", ""))).toBe(true);
     for (const why of ["global_stop", "config", "plan", "limit", "budget", "runaway"]) expect(resumable(paused(why, ""))).toBe(false);
     expect(resumable(standing({ doing: "running" }))).toBe(false);
+  });
+
+  it("is resumed from each pause its hub says Resume lifts", () => {
+    expect(resumable({ ...paused("runaway", ""), resumable: true })).toBe(true);
+    expect(resumable({ ...paused("channels", ""), resumable: false })).toBe(false);
+    expect(resumable({ ...standing({ doing: "running" }), resumable: true })).toBe(false);
   });
 });
 
@@ -140,10 +146,10 @@ describe("reading it from the boss's hub", () => {
     const state = conversation(paused("stop", "Paused: you stopped me."));
     const fetch = serve(
       () => json({ agent: "allan", ...state }),
-      () => json({ resumed: [{ scope: "main", why: "stop" }] }),
+      () => json({ resumed: [{ scope: "main", why: "stop" }], stays: [{ scope: "g-1", said: "It stays paused until the setting that paused it changes back." }] }),
     );
     expect(await bossOf(HUB, "allan").state()).toEqual({ agent: "allan", ...state });
-    expect(await bossOf(HUB, "allan").resume()).toEqual(["stop"]);
+    expect(await bossOf(HUB, "allan").resume()).toEqual({ lifted: ["stop"], stays: ["It stays paused until the setting that paused it changes back."] });
     expect(posts(fetch)).toEqual(["/api/desk/boss/allan/resume"]);
   });
 

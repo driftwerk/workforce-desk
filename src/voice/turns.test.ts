@@ -708,7 +708,7 @@ describe("the engine that says a DM's answer", () => {
 describe("spoken turns by name, through the chat store", () => {
   const local: HubAccount = { id: "local", label: "This computer", url: "http://127.0.0.1:9", local: true, revision: "t" };
   const desk: Agent = { ...atlas, id: "desk", name: "Desk" };
-  const kat: Agent = { ...atlas, id: "kat", name: "Kat" };
+  const robin: Agent = { ...atlas, id: "robin", name: "Robin" };
   const features = [FEATURES.place, FEATURES.stream, FEATURES.queue, FEATURES.clientIds];
 
   const connect = async (id: string) => {
@@ -724,22 +724,22 @@ describe("spoken turns by name, through the chat store", () => {
     vi.stubGlobal("WebSocket", FakeSocket);
     FakeSocket.reset();
     setDevToken("local", "tok");
-    useSettings.setState({ agentVoices: { "local/kat": { provider: "fish_audio", model: "s2.1-pro", voice: "v" } } });
-    useChat.setState({ hubs: [local], roster: [desk, kat], conversations: {}, openDm: realChat.openDm, watchDm: realChat.watchDm, send: realChat.send });
+    useSettings.setState({ agentVoices: { "local/robin": { provider: "fish_audio", model: "s2.1-pro", voice: "v" } } });
+    useChat.setState({ hubs: [local], roster: [desk, robin], conversations: {}, openDm: realChat.openDm, watchDm: realChat.watchDm, send: realChat.send });
     turns = fresh();
   });
   afterEach(() => {
-    ["local/desk", "local/kat"].forEach((k) => useChat.getState().forget(k));
+    ["local/desk", "local/robin"].forEach((k) => useChat.getState().forget(k));
     vi.unstubAllGlobals();
   });
 
   it("reach the named agent's DM, in its voice", async () => {
-    turns.heard({ agent: "Kat", text: "How are you?" });
-    const socket = await connect("kat");
+    turns.heard({ agent: "Robin", text: "How are you?" });
+    const socket = await connect("robin");
     expect(socket.chats.map((c) => [c.content, (c.desk as { voice?: unknown }).voice])).toEqual([
       ["How are you?", { reply: "spoken", speech: { provider: "fish_audio", model: "s2.1-pro" } }],
     ]);
-    expect(useChat.getState().activeAgent).toBe("local/kat");
+    expect(useChat.getState().activeAgent).toBe("local/robin");
   });
 
   it("reach the named agent, not the one a spoken conversation just ended with", async () => {
@@ -748,19 +748,19 @@ describe("spoken turns by name, through the chat store", () => {
     const deskSocket = await connect("desk");
     endConversation("local/desk");
     expect(owner()).toBeNull();
-    turns.heard({ agent: "Kat", text: "How are you?" });
-    const katSocket = await connect("kat");
-    expect(katSocket.chats.map((c) => c.content)).toEqual(["How are you?"]);
+    turns.heard({ agent: "Robin", text: "How are you?" });
+    const robinSocket = await connect("robin");
+    expect(robinSocket.chats.map((c) => c.content)).toEqual(["How are you?"]);
     expect(deskSocket.chats.map((c) => c.content)).toEqual(["Keep me informed"]);
   });
 
   it.each([
-    ["a name is heard", (t: Turns) => t.status({ state: "heard-name", agent: "Kat" })],
+    ["a name is heard", (t: Turns) => t.status({ state: "heard-name", agent: "Robin" })],
     ["something is transcribed", (t: Turns) => t.status({ state: "transcribing" })],
     ["voice is turned off", (t: Turns) => t.status({ state: "off" })],
-    ["something is said to an agent", (t: Turns) => t.heard({ agent: "Kat", text: "How are you?" })],
+    ["something is said to an agent", (t: Turns) => t.heard({ agent: "Robin", text: "How are you?" })],
   ])("say why what was heard went nowhere until %s", (_, next) => {
-    useVoiceStore.setState({ notice: "Heard “Kat”, but couldn’t make out what was said." });
+    useVoiceStore.setState({ notice: "Heard “Robin”, but couldn’t make out what was said." });
     turns.status({ state: "listening", conversation: null });
     turns.status({ state: "speaking" });
     expect(useVoiceStore.getState().notice).not.toBeNull();
