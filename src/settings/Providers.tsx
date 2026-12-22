@@ -233,7 +233,7 @@ function ProviderRow({ provider, usedBy }: { provider: Provider; usedBy: string[
     }
   })();
 
-  const serving = servingWords(provider.serving, (iso) => dayClock(iso));
+  const serving = servingWords(provider.serving, dayClock);
 
   return (
     <div className="prov-row">

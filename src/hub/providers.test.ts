@@ -15,6 +15,6 @@ describe("servingWords", () => {
   });
 
   it("says when no login can serve", () => {
-    expect(servingWords({ ownFullUntil: "Thu 16:00", noneUntil: "Wed 07:00" }, when)).toBe("every login is at its limit until Wed 07:00");
+    expect(servingWords({ ownFullUntil: "Thu 16:00", noneUntil: "Wed 07:00" }, when)).toBe("no login of it can take calls until Wed 07:00");
   });
 });

@@ -138,10 +138,11 @@ export const barsOf = (reading: PlanReading | null, now: number): Bar[] =>
     : [];
 
 /** A card standing in for a kind with none yet (`chatgpt@out`, `@none`)
- *  is the kind's card on this computer once there is one. */
+ *  is the kind's card on this computer once there is one, else its
+ *  agents' plan's. */
 const standingIn = (key: string, accounts: readonly Account[]): Account | undefined => {
   const kind = /^(claude|chatgpt)@(?:out|none)$/.exec(key)?.[1];
-  return kind ? accounts.find((x) => x.key === `${kind}@computer` || x.key === `${kind}@agents`) : undefined;
+  return kind ? (accounts.find((x) => x.key === `${kind}@computer`) ?? accounts.find((x) => x.key === `${kind}@agents`)) : undefined;
 };
 
 /** Each side's widgets, in order: an account with no reading yet shows as

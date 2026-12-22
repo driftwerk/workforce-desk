@@ -74,7 +74,8 @@ export interface ProviderServing {
   on?: string | null;
   /** The plan's own sign-in is at its limit until then. */
   ownFullUntil?: string | null;
-  /** No login of the plan can serve until then. */
+  /** No login of the plan can serve until then: each is at its limit, or
+   *  one with room couldn't be read just now. */
   noneUntil?: string | null;
 }
 
@@ -82,7 +83,7 @@ export interface ProviderServing {
  *  its own sign-in serves as usual. */
 export const servingWords = (serving: ProviderServing | undefined, when: (iso: string) => string): string | null => {
   if (!serving) return null;
-  if (serving.noneUntil) return `every login is at its limit until ${when(serving.noneUntil)}`;
+  if (serving.noneUntil) return `no login of it can take calls until ${when(serving.noneUntil)}`;
   const full = serving.ownFullUntil ? `its sign-in is at its limit until ${when(serving.ownFullUntil)}` : null;
   const on = serving.on ? `running on ${serving.on}` : null;
   return [full, on].filter(Boolean).join(", so ") || null;

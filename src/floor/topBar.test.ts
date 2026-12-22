@@ -140,6 +140,8 @@ describe("widgets", () => {
   it("shows the card that took the place of a stand-in the person put there", () => {
     const out = widgets(ui([{ key: "chatgpt@out", side: "left", hidden: [] }]), [account("claude@agents", [[300, 5]]), account("chatgpt@agents", [[300, 40]])], NOW);
     expect(out.left.map((w) => [w.key, w.bars.map((b) => b.used)])).toEqual([["chatgpt@agents", [40]]]);
+    const both = widgets(ui([{ key: "chatgpt@out", side: "left", hidden: [] }]), [account("chatgpt@agents", [[300, 40]]), account("chatgpt@computer", [[300, 10]])], NOW);
+    expect(both.left.map((w) => w.key)).toEqual(["chatgpt@computer"]);
   });
 
   it("counts a reading from before its limit reset as nothing used", () => {
