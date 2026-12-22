@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Board } from "../board/BoardView";
+import { Board, PANEL_OVERLAY_PX } from "../board/BoardView";
 import { useBoard } from "../board/store";
 import { setBoardView, useBoardViews } from "../board/views";
 import { useChat } from "../chat/store";
@@ -449,10 +449,9 @@ describe("a plan's place on its board: the Plans panel", () => {
     await waitFor(() => expect(whole()).toBeNull());
     expect(hub.plans.removed).toBe(true);
     expect(usePlans.getState().plans[PLAN]).toBeUndefined();
-    // No plans left: the panel closes, unless the person opened it, and its button stays.
-    expect(panel()).toBeNull();
+    // No plans left: the panel the plan was chosen in stays open, saying so.
     expect(screen.queryByRole("combobox", { name: "Plan" })).toBeNull();
-    fireEvent.click(toggle());
+    expect(useBoardViews.getState().views[BOARD]?.plans).toBe(true);
     expect(inPanel().getByText("No plans on this board yet. New plan picks tickets for its boss to plan.")).toBeTruthy();
     expect(inPanel().getByText("0 active · 0 finished")).toBeTruthy();
   });
@@ -477,6 +476,10 @@ describe("a plan's place on its board: the Plans panel", () => {
     hub.plans.plan.state = "done";
     await onBoard();
     render(<Board />);
+    // No plan going: the panel waits to be opened.
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Plan" })).toBeTruthy());
+    expect(panel()).toBeNull();
+    fireEvent.click(toggle());
     const read = () => hub.plans.requests.filter((r) => r.route === `GET /api/desk/plans/${PLAN}`).length;
     const finished = await waitFor(() => inPanel().getByRole("button", { name: "Show 1 finished plan" }));
     expect(read()).toBe(0);
@@ -501,6 +504,16 @@ describe("a plan's place on its board: the Plans panel", () => {
     expect(useBoardViews.getState().views[BOARD]?.plans).toBe(true);
     // The DM's card is still the plan's whole card, not an older revision's notice.
     for (const c of screen.getAllByRole("article", { name: /^Plan: / })) expect(within(c).getByRole("button", { name: /^Approve and start/ })).toBeTruthy();
+  });
+});
+
+describe("the Plans panel's narrow board, in board.css", () => {
+  it("lies over the columns below the width the board measures", async () => {
+    const fs = (await import("node:fs" as string)) as { readFileSync: (path: string, enc: "utf8") => string };
+    const cwd = (globalThis as unknown as { process: { cwd: () => string } }).process.cwd();
+    const css = fs.readFileSync(`${cwd}/src/styles/board.css`, "utf8");
+    const block = css.match(new RegExp(`@container board-body \\(max-width: ${PANEL_OVERLAY_PX - 1}px\\) \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? "";
+    expect(block).toMatch(/\.plans-panel \{\s*position: absolute;/);
   });
 });
 

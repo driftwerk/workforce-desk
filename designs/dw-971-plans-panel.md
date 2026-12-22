@@ -26,7 +26,7 @@ The hub already sends all of it. `BossPlanDetail.tickets` carries each ticket's 
 
 The board's shown plan is already `useBoard.plan`. The Plan `<select>`, a card's plan chip and `openPlanOnBoard` (DM card, Settings) all write it. The panel reads and writes the same field: a card calls `showPlan(id)` and "‹ All plans" calls `showPlan(null)`. The Plan filter and the panel can't disagree, because there is one state.
 
-A plan can get selected while the panel is closed (from the select, a chip, the DM's "Open on board"). The board would then filter with nothing saying why. So one effect in `Board` opens the panel for that board whenever `plan` changes to a plan. The person may close it again, and it stays closed while that plan stays selected.
+A plan can get selected while the panel is closed (from the select, a chip, the DM's "Open on board"). The board would then filter with nothing saying why. So one effect in `Board` opens the panel for that board, and pins it open (`plans: true`), whenever `plan` changes to a plan. Pinning means the panel doesn't close under the person when the plan they're looking at ends. They may close it again, and it stays closed while that plan stays selected.
 
 The Plan select's "Every plan" option reads **Plan: all**, as the mockup's chip does.
 
@@ -35,7 +35,7 @@ The Plan select's "Every plan" option reads **Plan: all**, as the mockup's chip 
 `BoardView` gains `plans?: boolean` (panel open) and `hideDone?: boolean`. `readView` keeps them only when they are booleans, as it keeps the other fields only when valid. They live under `ui.boardViews` in the restore store with the board's order and filters, so they are per board and survive restarts.
 
 Defaults, as pure helpers in `views.ts`:
-- `plansOpen(view, hasPlans)` is `view.plans ?? hasPlans`. A board with plans opens with the panel; a board without starts closed, so it isn't 400px narrower for nothing. Once the person toggles it, their choice holds.
+- `plansOpen(view, going)` is `view.plans ?? going`. A board with a plan going opens with the panel. A board with none going (no plans, or only finished ones) starts closed, so it isn't 400px narrower for nothing. Once the person toggles it, their choice holds.
 - `hidesDone(view)` is `view.hideDone ?? true`.
 
 ### 3. One classifier: `standOf` in `crew/plan.ts`
@@ -67,7 +67,7 @@ interface PlanPanel { onBack: () => void; hideDone: boolean; onHideDone: (on: bo
 ```
 
 With `panel` set, `WholePlan` keeps every part it has and changes only its layout:
-- **Head.** "‹ All plans" (`onBack`), the pill, and a ⋯ `PlanMenu` holding End plan…, Drop…, and Remove (once over). Then the goal, a meta line (board · boss's plan, `PlanGroup` with Change group, the `rev n` chip), the bar, `progressLine` plus "up to n at once", spend, the cap, and a row with Pause/Resume, Edit, and the Hide done checkbox. Pause/Resume, Edit and Drop are one JSX value each, placed in the head (panel) or the foot (DM card).
+- **Head.** "‹ All plans" (`onBack`), the pill, and a ⋯ `PlanMenu` holding End plan…, Drop…, and Remove (once over). Then the goal, a meta line (board · boss's plan, `PlanGroup` with Change group, the `rev n` chip), the bar, `progressLine` plus "up to n at once", spend, the cap, the legend, and a row with Pause/Resume, Edit, and the Hide done checkbox. Pause/Resume, Edit and Drop are one JSX value each, placed in the head (panel) or the foot (DM card).
 - **Body (scrolls).** Notices, a draft's defaults, then the editor or `PlanTicketGroups`.
 - **Foot (sticks to the bottom).** Only while it has something to say: the drop choice, the paused note, Answers, Continue, Turn down, the cap, Approve, or a problem. It stays observed by the "seen" tracker, as today.
 - The not-yet-read state shows "‹ All plans" too, so the panel is never a dead end.
@@ -99,7 +99,7 @@ A list card's counts and bar come from the live tickets when read (`progress(liv
 
 - The header gets the Plans toggle (`chip-btn`, `aria-pressed`, `aria-controls`) after the Plan select, shown on every main board (not in a grid's pane). The panel is where New plan lives, so the toggle shows even with no plans. Make a plan… stays in the board menu.
 - Under the header, the sync bar, the left shelf and the pick bar stay full width. Then `.board-body` (a row, `position: relative`, `container: board-body / inline-size`) holds `.board-stage` (`container-type: inline-size`, flex 1) with the columns, and the panel. `.board-cols` sizes its columns from `100cqw`, so the stage being the container sizes them to the space left beside the panel.
-- Overlay: below `PANEL_OVERLAY_PX` (900px) of body width, the panel is absolute over the columns' right edge with the theme's `--shadow`. A container query does the layout. A width hook (`useNarrow`, generalised to take its width) tells the code it overlays. Then Escape (not already handled, and not from a field) closes it and returns focus to the toggle, and opening it moves focus to the panel.
+- Overlay: below `PANEL_OVERLAY_PX` (900px) of body width, the panel is absolute over the columns' right edge with the theme's `--shadow-soft`. A test reads board.css to keep the query and the constant in step. A container query does the layout. A width hook (`useNarrow`, generalised to take its width) tells the code it overlays. Then Escape (not already handled, and not from a field) closes it and returns focus to the toggle, and opening it moves focus to the panel.
 - Grid panes get no panel, as today.
 
 ### 7. Styles
@@ -132,6 +132,7 @@ All in `board.css`, all tokens: `--surface`, `--raised`, `--border`, `--text`, `
 - `board/order.test.ts` (views):
   - `plans`/`hideDone` read back; garbled values dropped.
   - `plansOpen` and `hidesDone` defaults.
+- `board/PlansPanel.test.tsx`: New plan, or why not; the list's cards and notes; finished plans folded, with their dates; Show finished turned off once none is left.
 - `crew/plans.e2e.test.tsx`, "a plan's place on its board", rewritten against the panel, keeping each behaviour it covered:
   - The list state: card, counts, note, New plan.
   - Selecting a card sets the Plan select, and "‹ All plans" clears it. The select picks the plan in the panel. A ticket chip selects it.

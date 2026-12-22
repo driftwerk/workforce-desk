@@ -281,11 +281,11 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
   );
   // The Plans panel, open or closed as the person left it on this board. A
   // plan chosen (here, from a ticket's chip, or the DM's Open on board)
-  // opens it, so what filters the board is in sight.
-  const panelOpen = !pane && !!board && plansOpen(view, plans.length > 0);
+  // opens it and keeps it open, so what filters the board stays in sight.
+  const panelOpen = !pane && !!board && plansOpen(view, plans.some((p) => !over(p)));
   const setPanel = (on: boolean) => board && setBoardView(board.id, { plans: on });
   useEffect(() => {
-    if (plan && board && !plansOpen(view, true)) setBoardView(board.id, { plans: true });
+    if (plan && board && view.plans !== true) setBoardView(board.id, { plans: true });
   }, [plan, board?.id]);
   const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
   const overlay = useNarrow(bodyEl, PANEL_OVERLAY_PX);

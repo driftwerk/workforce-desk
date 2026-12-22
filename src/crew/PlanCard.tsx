@@ -477,8 +477,16 @@ function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: Boss
     </div>
   );
 
+  const bar = (
+    <div className="pc-segbar" role="img" aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
+      {segments(now).map((s) => (
+        <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
+      ))}
+    </div>
+  );
   const progressShown = (
     <div className="pc-progress">
+      {panel && bar}
       <span className="muted small">
         {line}
         {plan.state === "paused" && plan.paused && <span className="pc-paused"> · {pausedLabel(plan, "new starts paused")}</span>}
@@ -490,11 +498,7 @@ function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: Boss
         </span>
       )}
       {panel && plan.budget && <span className="muted small">Cap {budgetText(plan.budget)}</span>}
-      <div className="pc-segbar" role="img" aria-label={segments(now).map((s) => `${s.n} ${s.kind}`).join(", ") || "nothing yet"}>
-        {segments(now).map((s) => (
-          <i key={s.kind} className={`pc-s-${s.kind}`} style={{ flex: s.n }} />
-        ))}
-      </div>
+      {!panel && bar}
       <div className="pc-legend">
         {segments(now).map((s) => (
           <span key={s.kind}>

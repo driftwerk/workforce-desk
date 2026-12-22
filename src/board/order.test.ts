@@ -234,7 +234,7 @@ describe("a board's Plans panel, as the person left it", () => {
     useBoardViews.setState({ views: {} });
   });
 
-  it("is open while the board has plans, and hides done tickets, until the person says otherwise", () => {
+  it("is open while the board has a plan going, and hides done tickets, until the person says otherwise", () => {
     expect(plansOpen({}, true)).toBe(true);
     expect(plansOpen({}, false)).toBe(false);
     expect(plansOpen({ plans: false }, true)).toBe(false);
