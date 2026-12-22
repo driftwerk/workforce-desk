@@ -5,6 +5,7 @@ import { thisWindow } from "../grids/windows";
 import { subscribe } from "../platform";
 import "../styles/alarms.css";
 import { useToldTheme } from "../theme/told";
+import { KIND_LABEL } from "../needs/words";
 import { Mark } from "../ui/Mark";
 import { minutesLabel, noteOf, snoozesLeft, soundsUntil, titleOf, TONE_LABEL, type Ringing, type RingingNotice } from "./alarm";
 import { alarmReady, askAlarm, cardsOf, EDGE, fitsOf, onAlarmState, tellCards, tellFit, type AlarmAction } from "./window";
@@ -43,21 +44,31 @@ export const addressOf = (url: string): string => url.trim().replace(/^https:\/\
 export const soundOnce = (r: Ringing): string =>
   r.sound === "silent" ? "Silent" : `${r.sound === "voice" ? `${r.agent} says it` : TONE_LABEL[r.tone].name} · once`;
 
-/** An agent's notification: Open (where it says) and Dismiss, no snooze.
- *  It sounds once, then waits silent; one that arrived late shows missed. */
+/** An agent's notification: Open (where it says) and Dismiss, no snooze;
+ *  for an item of your Needs you list, Answer, Snooze 1 hr (the item) and
+ *  Dismiss (the popup), with its kind. It sounds once, then waits silent; one that arrived late shows missed. */
 function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotice; now: number }) {
   const title = titleOf(r);
   const note = noteOf(r);
   const sounding = !notice.late && now < soundsUntil(r) + MISSED_AFTER_MS;
   const url = notice.open && "url" in notice.open ? notice.open.url : null;
   const from = sender(r.agent, r.hub);
-  const said = `${from} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : "notification"}`;
+  const said = `${from} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : notice.needs ? "Needs you" : "notification"}`;
   const look = `pop ${r.size}${notice.late ? " missed" : ""}${notice.important ? " important" : ""}`;
-  const important = notice.important && <span className="chip warn">Important</span>;
+  const important = notice.needsKind ? (
+    <span className={`chip${notice.important ? " warn" : ""}`}>{KIND_LABEL[notice.needsKind]}</span>
+  ) : (
+    notice.important && <span className="chip warn">Important</span>
+  );
   const compact = r.size === "compact";
   const open = (
     <button type="button" className={`btn ${notice.important ? "btn-blocked" : "btn-signal"}`} onClick={act(r.id, "open")} title={url ?? undefined}>
-      Open
+      {notice.needs ? "Answer" : "Open"}
+    </button>
+  );
+  const later = notice.needs && (
+    <button type="button" className="btn" onClick={act(r.id, "snooze_item")}>
+      Snooze 1 hr
     </button>
   );
   const dismiss = (
@@ -106,6 +117,7 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
       )}
       <div className="pop-actions">
         {open}
+        {later}
         {dismiss}
       </div>
     </article>
