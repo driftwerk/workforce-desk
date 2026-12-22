@@ -79,6 +79,12 @@ const approvalsOf = (need: Pick<FloorNeed, "answer">, batches: boolean): number 
   return at.kind === "routed" && batches ? 1 : null;
 };
 
+/** The unattended work a routed approval's need came from, in words. */
+const fromOf = (need: Pick<FloorNeed, "answer">): string | null => {
+  const at = need.answer.kind === "decide" ? need.answer.at : null;
+  return (at?.kind === "routed" || at?.kind === "batch") && at.from ? at.from : null;
+};
+
 /** A need's answers in the order its buttons show them: routed approvals
  *  deny before they approve, as their cards in chat do. */
 const inOrder = (choices: Choice[], approvals: number | null): Choice[] => (approvals === null ? choices : [...choices].reverse());
@@ -219,6 +225,7 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
         {need.chose && <span className="faint"> It chose: {need.chose}</span>}
         {where && <span className="faint"> · {where}</span>}
         {asking?.asked && <span className="faint"> · {asking.asked.why}</span>}
+        {fromOf(need) && <span className="floor-need-why faint small">From {fromOf(need)}</span>}
         {need.why && <span className="floor-need-why faint small">{unticked(need.why)}</span>}
         {planBudget && <span className="floor-need-why faint small">Capped at {budgetText(planBudget)}.</span>}
       </FloorRow>

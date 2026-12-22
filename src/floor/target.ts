@@ -21,11 +21,20 @@ export const besideOf = (item: OnHub): Target | null => {
   }
 };
 
+/** A routed approval's need as the agent whose conversation holds its card
+ *  (the person's boss's, when the hub says so), else as it is. */
+const heldBy = <T extends OnHub & Pick<Need, "who"> & Partial<Pick<Need, "answer">>>(item: T): T => {
+  const at = item.answer?.kind === "decide" ? item.answer.at : null;
+  const chat = at?.kind === "routed" || at?.kind === "batch" ? at.chat : undefined;
+  return chat ? { ...item, who: { ...item.who, id: chat } } : item;
+};
+
 /** Where an item opens: one of this computer's sessions in its pane or card
  *  (another hub's opens nowhere here); a room (or its thread) this computer
- *  has; Slack where the turn was; else the agent's DM. */
-export const targetOf = (item: OnHub & Pick<Need, "who" | "place">, rooms: Readonly<Record<string, Room>>): Target | null => {
-  const dm = besideOf(item);
+ *  has; Slack where the turn was; else the DM of the agent whose
+ *  conversation it is in. */
+export const targetOf = (item: OnHub & Pick<Need, "who" | "place"> & Partial<Pick<Need, "answer">>, rooms: Readonly<Record<string, Room>>): Target | null => {
+  const dm = besideOf(heldBy(item));
   if (item.who.kind === "session" || !dm) return dm;
   switch (item.place.kind) {
     case "room":
