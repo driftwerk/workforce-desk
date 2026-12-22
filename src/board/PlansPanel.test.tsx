@@ -64,7 +64,7 @@ describe("a board's Plans panel, with no plan chosen", () => {
       .getAttribute("aria-describedby")!
       .split(" ")
       .map((id) => document.getElementById(id)!.textContent);
-    expect(described).toEqual(["Paused0 of 4 done", "Paused: you paused it", "The hub refused to pause it"]);
+    expect(described).toEqual(["Paused", "0 of 4 done", "Paused: you paused it", "The hub refused to pause it"]);
   });
 
   it("turns finished plans off again once none is left", () => {

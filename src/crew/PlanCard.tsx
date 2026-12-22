@@ -1007,7 +1007,10 @@ function PlanTicketGroups({
   const ids = useId();
   const groups = useMemo(() => planGroups(tickets), [tickets]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const done = groups.find((g) => g.id === "done")?.rows.length ?? 0;
+  const finished = groups.find((g) => g.id === "done")?.rows ?? [];
+  const dropped = finished.filter((r) => r.ticket.state === "dropped").length;
+  const done = finished.length - dropped;
+  const doneWords = [done > 0 ? `${done} done` : null, dropped > 0 ? `${dropped} dropped` : null].filter(Boolean).join(", ");
   const shown = groups.filter((g) => g.rows.length > 0 && !(hideDone && g.id === "done"));
   const toggle = (id: string) => setExpanded((was) => (was.has(id) ? new Set([...was].filter((x) => x !== id)) : new Set([...was, id])));
   // Show n done leaves with the done tickets' coming: focus goes to them.
@@ -1024,7 +1027,8 @@ function PlanTicketGroups({
         <section key={g.id} className="pp-group" aria-labelledby={`${ids}-${g.id}`}>
           <h4 id={`${ids}-${g.id}`} ref={g.id === "done" ? doneHead : undefined} tabIndex={g.id === "done" ? -1 : undefined} className="pp-group-head">
             <i className={`pp-dot pp-dot-${g.id}`} aria-hidden="true" />
-            {GROUP_TITLE[g.id]} · {g.rows.length}
+            {GROUP_TITLE[g.id]} · {g.id === "done" ? done : g.rows.length}
+            {g.id === "done" && dropped > 0 && ` · ${dropped} dropped`}
           </h4>
           <ul className="pp-rows">
             {g.rows.map(({ ticket: t, why }) => {
@@ -1067,7 +1071,7 @@ function PlanTicketGroups({
         </section>
       ))}
       {groups.every((g) => g.rows.length === 0) && <p className="small muted pp-none">No tickets in this plan yet.</p>}
-      {hideDone && done > 0 && (
+      {hideDone && finished.length > 0 && (
         <button
           type="button"
           className="link small pp-show-done"
@@ -1076,7 +1080,7 @@ function PlanTicketGroups({
             onHideDone(false);
           }}
         >
-          Show {done} done
+          Show {doneWords}
         </button>
       )}
     </>

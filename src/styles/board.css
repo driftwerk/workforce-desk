@@ -740,7 +740,7 @@ button.ticket-chip:hover {
    (DW-971). The columns' stage is their container, so they share the width
    the panel leaves them. The panel narrows to 300px as the body does (a
    ticket's panel opening beside the board, say), and only on a body too
-   narrow for it and a column does it lie over them. */
+   narrow for it and a column does it lie over them, at 300px. */
 .board-body {
   container: board-body / inline-size;
   position: relative;
@@ -772,7 +772,6 @@ button.ticket-chip:hover {
 }
 @container board-body (max-width: 639px) {
   .plans-panel {
-    width: 400px;
     position: absolute;
     inset: 0 0 0 auto;
     z-index: 5;

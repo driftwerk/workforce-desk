@@ -288,13 +288,15 @@ describe("where a plan's tickets stand, in its board's Plans panel", () => {
     ]);
   });
 
-  it("counts in its groups what its progress counts", () => {
+  it("counts in its groups what its progress counts, and a dropped ticket in Done", () => {
     const hub = new PlanHub();
     hub.approve(1);
+    hub.plan.tickets[3]!.state = "dropped";
     const groups = planGroups(hub.plan.tickets);
     const now = progress(hub.plan.tickets.map(ruled));
-    expect(groups.map((g) => g.rows.length)).toEqual([now.doing + now.review, now.ready, now.waiting + now.blocked, now.done]);
-    expect(groups.find((g) => g.id === "waiting")!.rows.map((r) => r.why)).toEqual(["after ACM-20", "after ACM-21, ACM-22"]);
+    expect(groups.map((g) => g.rows.length)).toEqual([now.doing + now.review, now.ready, now.waiting + now.blocked, now.done + 1]);
+    expect(groups.find((g) => g.id === "done")!.rows.map((r) => [r.ticket.key, r.why])).toEqual([["ACM-23", "dropped"]]);
+    expect(groups.find((g) => g.id === "waiting")!.rows.map((r) => r.why)).toEqual(["after ACM-20"]);
   });
 
   it("notes, after a plan's counts, what it needs or why it is stopped", () => {

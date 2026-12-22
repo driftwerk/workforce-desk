@@ -130,13 +130,17 @@ function PlanListCard({ plan, onPick }: { plan: BossPlan; onPick: () => void }) 
   const now = usePlanProgress(plan);
   const stand = standing(plan);
   const note = planNote(plan, now);
-  const described = [`${said}-top`, note && `${said}-note`, refusal && `${said}-refusal`].filter(Boolean).join(" ");
+  const described = [`${said}-stand`, `${said}-counts`, note && `${said}-note`, refusal && `${said}-refusal`].filter(Boolean).join(" ");
   return (
     <button type="button" className="pp-card" aria-label={`Plan: ${plan.goal}`} aria-describedby={described} onClick={onPick}>
-      <span id={`${said}-top`} className="pp-card-top">
-        <span className={`chip pc-chip-${stand.look}`}>{stand.text}</span>
+      <span className="pp-card-top">
+        <span id={`${said}-stand`} className={`chip pc-chip-${stand.look}`}>
+          {stand.text}
+        </span>
         <span className="pp-gap" />
-        <span className="small muted">{countsLine(now)}</span>
+        <span id={`${said}-counts`} className="small muted">
+          {countsLine(now)}
+        </span>
       </span>
       <span className="pp-card-goal">{plan.goal}</span>
       <PlanBar now={now} className="pp-card-bar" />

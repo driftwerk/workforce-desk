@@ -374,6 +374,16 @@ describe("a plan's place on its board: the Plans panel", () => {
     expect(within(facts).getByText("~/code/acme-admin")).toBeTruthy();
   });
 
+  it("keeps a dropped ticket in Done, counted apart from the done ones", async () => {
+    hub.plans.approve(1);
+    Object.assign(hub.plans.plan.tickets[0]!, { state: "done", assignee: null });
+    hub.plans.plan.tickets[3]!.state = "dropped";
+    const card = await chosen();
+    fireEvent.click(card.getByRole("button", { name: "Show 1 done, 1 dropped" }));
+    const done = within(card.getByRole("region", { name: "Done · 1 · 1 dropped" }));
+    expect(done.getByTitle("Open ACM-23").textContent).toContain("· dropped");
+  });
+
   it("opens and closes from the Plans button, remembered for the board, and opens when a plan is chosen", async () => {
     await onBoard();
     render(<Board />);

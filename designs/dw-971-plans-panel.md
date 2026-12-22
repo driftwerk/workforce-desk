@@ -47,7 +47,7 @@ Defaults, as pure helpers in `views.ts`:
 - **Doing**: `doing` and `review` (plus To do being started or assigned, which `standOf` already counts as doing).
 - **Ready**: startable.
 - **Waiting**: `waiting` and `blocked`.
-- **Done**: done, and dropped (said "dropped"), so a dropped ticket stays reachable as on the card's waves. `progress` counts a dropped ticket nowhere; every other group matches its counts.
+- **Done**: done, and dropped (said "dropped"), so a dropped ticket stays reachable as on the card's waves. `progress` counts a dropped ticket nowhere, so Done's heading and Show link count them apart ("Done · 2 · 1 dropped", "Show 2 done, 1 dropped"); every other group matches its counts.
 
 Rows go in wave order (`waves(...).flat()`), so each group reads in the order the plan runs. `why`, first match wins:
 - "held: …" (the breaker's `held`)
@@ -101,7 +101,7 @@ A list card's counts and bar come from `usePlanProgress` (the live tickets when 
 - The header gets the Plans toggle (`chip-btn`, `aria-pressed`, `aria-controls`) after the Plan select, shown on every main board (not in a grid's pane). The panel is where New plan lives, so the toggle shows even with no plans. Make a plan… stays in the board menu.
 - Under the header, the sync bar, the left shelf and the pick bar stay full width. Then `.board-body` (a row, `position: relative`, `container: board-body / inline-size`) holds `.board-stage` (`container-type: inline-size`, flex 1) with the columns, and the panel. `.board-cols` sizes its columns from `100cqw`, so the stage being the container sizes them to the space left beside the panel.
 - Docked, the panel is `clamp(300px, 36cqw, 400px)` of the body: 400px on a wide board, narrowing to 300px as the body does (a ticket's panel opening beside the board, a smaller window), so the columns keep room.
-- Overlay: below `PANEL_OVERLAY_PX` (640px) of body width, too narrow for 300px of panel and a column, the panel is 400px, absolute over the columns' right edge with the theme's `--shadow-soft`. A test reads board.css to keep the query and the constant in step. A container query does the layout. A width hook (`useNarrow`, generalised to take its width, measured before paint) tells the code it overlays. Then Escape (not already handled, and not from a text field) closes it and returns focus to the toggle, and opening it from the toggle moves focus to the panel, once.
+- Overlay: below `PANEL_OVERLAY_PX` (640px) of body width, too narrow for 300px of panel and a column, the panel (300px) is absolute over the columns' right edge with the theme's `--shadow-soft`. A test reads board.css to keep the query and the constant in step. A container query does the layout. A width hook (`useNarrow`, generalised to take its width, measured before paint) tells the code it overlays. Then Escape (not already handled, and not from a text field) closes it and returns focus to the toggle, and opening it from the toggle moves focus to the panel, once.
 - Focus: what the panel shows changing (a card chosen, ‹ All plans, the plan removed) with focus lost brings focus back to the panel; Show n done moves it to the Done heading.
 - A ticket opened from the panel on another board (one the plan took on) shows that board with the plan still chosen there.
 - Grid panes get no panel, as today.
