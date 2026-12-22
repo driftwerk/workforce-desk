@@ -192,7 +192,6 @@ export const Message = memo(function Message({
   const question = boss && !fromExtras && message.delivery === "question" && !!message.desk?.questions?.length;
   const unboxed = boss && overseerPost(message.desk, message.delivery);
   const note = boss && !!message.note;
-  // A batch's card says what the agent wants in its own live words.
   const batchCard = message.delivery === "approval" && origin && message.batch ? { hubId: origin.hub, batch: message.batch } : null;
   return (
     <>

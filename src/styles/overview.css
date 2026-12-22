@@ -808,6 +808,9 @@ button.fsec-tile-head {
   gap: 8px;
   margin: 0;
 }
+.approval-told {
+  margin: 0;
+}
 .dm-suggestion {
   flex-direction: column;
 }

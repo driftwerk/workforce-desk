@@ -79,6 +79,10 @@ const approvalsOf = (need: Pick<FloorNeed, "answer">, batches: boolean): number 
   return at.kind === "routed" && batches ? 1 : null;
 };
 
+/** A need's answers in the order its buttons show them: routed approvals
+ *  deny before they approve, as their cards in chat do. */
+const inOrder = (choices: Choice[], approvals: number | null): Choice[] => (approvals === null ? choices : [...choices].reverse());
+
 /** Routed approvals are approved or denied, all of a batch at once. */
 const approvalWords = (n: number) => ({
   allow: { word: n === 1 ? "Approve" : `Approve all ${n}`, busy: "Approving…", done: "Approved" },
@@ -222,7 +226,19 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
       <OptionChips options={need.options} className="floor-need-options" />
       {actions && (
         <span className="floor-need-buttons">
-          {(decides ? choicesOf(need, ask) : []).map((choice) => {
+          {target && approvals !== null && (
+            <button
+              type="button"
+              className="btn"
+              aria-label={`Review ${name}’s requests in chat`}
+              disabled={need.stale || !!deciding}
+              title={stale}
+              onClick={() => openTarget(target, { beside: true })}
+            >
+              Review in chat
+            </button>
+          )}
+          {(decides ? inOrder(choicesOf(need, ask), approvals) : []).map((choice) => {
               const words = wordsOf(need, choice, ask, approvals);
               const word = deciding === choice ? words.busy : words.word;
               return (
@@ -293,18 +309,12 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
             </button>
           )}
           {plan && !decides && <span className="small faint">Look at it first</span>}
-          {!line && target && (
+          {!line && target && approvals === null && (
             <button
               type="button"
               className="btn"
               aria-label={
-                plan
-                  ? `${PLAN[ask].open}: ${name}'s plan`
-                  : approvals !== null
-                    ? `Review ${name}’s requests in chat`
-                    : need.answer.kind === "terminal"
-                      ? `Open ${name} to answer in the terminal`
-                      : `Open ${name}`
+                plan ? `${PLAN[ask].open}: ${name}'s plan` : need.answer.kind === "terminal" ? `Open ${name} to answer in the terminal` : `Open ${name}`
               }
               disabled={need.stale || !!deciding}
               title={need.answer.kind === "terminal" ? "Answer in the terminal" : stale}
@@ -314,7 +324,7 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
                 openTarget(target, { beside: true, reply: need.answer.kind === "terminal" });
               }}
             >
-              {plan ? PLAN[ask].open : approvals !== null ? "Review in chat" : "Open"}
+              {plan ? PLAN[ask].open : "Open"}
             </button>
           )}
           {asking && (

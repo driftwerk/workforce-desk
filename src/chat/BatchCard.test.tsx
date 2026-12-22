@@ -9,6 +9,7 @@ const { useChat } = await import("./store");
 const { useFloor } = await import("../floor/store");
 const { useUi } = await import("../shell/ui");
 const { BatchCard } = await import("./BatchCard");
+const { HubError } = await import("../hub/client");
 
 const batch = { id: "b1", since: "2026-12-22T06:10:00Z", card: "c1" };
 const ME = "p1";
@@ -64,7 +65,7 @@ const card = () => screen.getByRole("group", { name: "Kat’s requests" });
 const bodyRows = () => within(card()).getAllByRole("row").slice(1);
 const sent = () => vi.mocked(decideApprovals).mock.calls.map(([, decisions]) => decisions);
 const trustSent = () => vi.mocked(decideApprovals).mock.calls.map(([, , trust]) => trust);
-const TRUST = "Don’t ask again today when Kat explains bank transactions in FreeAgent";
+const TRUST = "Don’t ask again today when Kat wants to explain bank transactions in FreeAgent";
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 beforeEach(() => {
@@ -110,7 +111,7 @@ describe("a batch's card", () => {
     vi.mocked(readBatch).mockResolvedValue(twelve((i) => (i === 2 || i === 4 ? {} : resolved("approved"))));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve selected (10)" })));
     expect(sent()).toEqual([ticked.map((request_id) => ({ request_id, choice: "allow_once" }))]);
-    expect(card().textContent).toContain("You approved 10.");
+    expect(screen.getByRole("status").textContent).toBe("You approved 10.");
     expect(card().textContent).toContain("0 of 2 selected");
     expect(screen.getByRole("button", { name: "Approve all 2" })).toBeTruthy();
   });
@@ -120,7 +121,7 @@ describe("a batch's card", () => {
     const all = screen.getByRole("checkbox", { name: "Select all" });
     fireEvent.click(all);
     expect(card().textContent).toContain("0 of 12 selected");
-    expect(screen.getByRole("button", { name: "Approve selected (0)" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Approve selected (0)" }).getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(all);
     expect(card().textContent).toContain("12 of 12 selected");
   });
@@ -180,7 +181,7 @@ describe("a batch's card", () => {
       ...results(Array.from({ length: 8 }, (_, i) => `r${i + 5}`), "approved"),
     ]);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12" })));
-    expect(card().textContent).toContain("You approved 8. 2 were answered already.");
+    expect(screen.getByRole("status").textContent).toBe("You approved 8. 2 were answered already.");
     expect(screen.getByRole("alert").textContent).toBe("2 couldn’t be answered: it isn’t yours to answer; the hub couldn’t record it, so try again.");
   });
 
@@ -189,7 +190,7 @@ describe("a batch's card", () => {
     vi.mocked(decideApprovals).mockRejectedValue(new Error("Desk said no."));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Deny all" })));
     expect(screen.getByRole("alert").textContent).toBe("Desk said no.");
-    expect(screen.getByRole("button", { name: "Deny all" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Deny all" }).getAttribute("aria-disabled")).toBe("false");
   });
 
   it("shows a single request as one line, to approve or deny", async () => {
@@ -266,6 +267,27 @@ describe("a batch's card", () => {
     expect(trustSent()).toEqual([undefined, undefined, { batch: "b1", time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }]);
   });
 
+  it("unticks the trust for the day when the hub refuses it, having decided nothing", async () => {
+    await show({ ...twelve(), trustable: true });
+    const box = screen.getByRole("checkbox", { name: TRUST }) as HTMLInputElement;
+    fireEvent.click(box);
+    vi.mocked(decideApprovals).mockRejectedValue(new HubError(403, "this action can't be trusted for the day"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12" })));
+    expect(box.checked).toBe(false);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve all 12" })).toBeTruthy();
+  });
+
+  it("shows what didn't go through after it folds: decided, but not trusted for the day", async () => {
+    await show({ ...twelve(), trustable: true });
+    fireEvent.click(screen.getByRole("checkbox", { name: TRUST }));
+    vi.mocked(decideApprovals).mockRejectedValue(new HubError(500, "the decisions were recorded, but not the trust for today; retry it"));
+    vi.mocked(readBatch).mockResolvedValue({ ...twelve(() => resolved("approved")), trustable: true });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve all 12" })));
+    expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}.`);
+    expect(screen.getByRole("alert")).toBeTruthy();
+  });
+
   it("says in its folded line that the agent won't ask again today, while it is trusted", async () => {
     const answered = twelve(() => resolved("approved"));
     await show({ ...answered, trustable: true, trusted_until: new Date(Date.now() + 3_600_000).toISOString() });
@@ -273,6 +295,57 @@ describe("a batch's card", () => {
     cleanup();
     await show({ ...answered, trustable: true, trusted_until: "2026-12-21T00:00:00Z" });
     expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}.`);
+  });
+
+  it("approves selected rows answered elsewhere meanwhile as answered already, and keeps focus on its buttons", async () => {
+    await show(twelve());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Select Date: 1 Dec 2026/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Select Date: 2 Dec 2026/ }));
+    vi.mocked(decideApprovals).mockResolvedValue([{ request_id: "r1", status: "approved" }, { request_id: "r2", status: "already_resolved" }]);
+    vi.mocked(readBatch).mockResolvedValue(twelve((i) => (i === 1 ? resolved("approved") : i === 2 ? resolved("denied", "p2") : {})));
+    const approve = screen.getByRole("button", { name: "Approve selected (2)" });
+    approve.focus();
+    await act(async () => fireEvent.click(approve));
+    expect(screen.getByRole("status").textContent).toBe("You approved 1. 1 was answered already.");
+    expect(card().textContent).toContain("0 of 10 selected");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Approve selected (0)" }));
+  });
+
+  it("sends a decision once however quickly it's pressed again", async () => {
+    await show(twelve());
+    let answer = (_: DecisionResult[]) => {};
+    vi.mocked(decideApprovals).mockReturnValue(new Promise((done) => (answer = done)));
+    const approve = screen.getByRole("button", { name: "Approve all 12" });
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+    fireEvent.click(screen.getByRole("button", { name: "Deny all" }));
+    expect(approve.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => answer(results([], "approved")));
+    expect(decideApprovals).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the fold in the status line it always had, when answered elsewhere", async () => {
+    await show(twelve());
+    const status = screen.getByRole("status");
+    vi.mocked(readBatch).mockResolvedValue(twelve(() => resolved("denied", "p2")));
+    await floorMoved("2026-12-22T06:29:01Z");
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe(`12 denied at ${clock("2026-12-22T06:29:00Z")}.`);
+  });
+
+  it("says when its requests couldn't be read, and reads them again on Try again", async () => {
+    vi.mocked(readBatch).mockRejectedValue(new Error("The hub didn’t answer."));
+    render(<BatchCard hubId="dw" batch={batch} said="Kat wants to explain a bank transaction in FreeAgent." />);
+    await act(async () => {});
+    const group = screen.getByRole("group", { name: "Approval" });
+    expect(group.textContent).toContain("Its requests couldn’t be read.");
+    expect(group.textContent).not.toContain("Reading its requests…");
+    expect(screen.getByRole("alert").textContent).toContain("Try again");
+    vi.mocked(readBatch).mockResolvedValue(twelve());
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve all 12" })).toBeTruthy();
   });
 
   it("offers Reconnect when its workspace isn't connected any more", () => {
