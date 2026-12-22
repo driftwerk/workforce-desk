@@ -166,7 +166,7 @@ describe("the plan cards", () => {
   it("wait for a first reading on a plan signed in", () => {
     show(usage({}));
     render(<PlanCards />);
-    expect(within(card("ChatGPT on this computer usage")).getByText("No reading yet. It shows after Codex next answers on this plan.")).toBeTruthy();
+    expect(within(card("ChatGPT on this computer usage")).getByText("No reading yet. It shows after Codex or an agent next answers on this plan.")).toBeTruthy();
   });
 
   it("offer sign-in on this computer when no plan of a kind is, and nothing for a remote hub", async () => {

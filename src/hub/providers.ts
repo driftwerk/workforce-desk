@@ -63,7 +63,31 @@ export interface Provider {
   /** Empty: the provider has no effort setting. */
   efforts: string[];
   defaultEffort?: string | null;
+  /** For a plan: which login the agents' calls on it run on now. */
+  serving?: ProviderServing;
 }
+
+/** Which login a plan's calls for the agents run on now: its own sign-in,
+ *  else the next of the person's accounts in Engines with room. */
+export interface ProviderServing {
+  /** The person's account serving now, when it isn't the plan's own sign-in. */
+  on?: string | null;
+  /** The plan's own sign-in is at its limit until then. */
+  ownFullUntil?: string | null;
+  /** No login of the plan can serve until then: each is at its limit, or
+   *  one with room couldn't be read just now. */
+  noneUntil?: string | null;
+}
+
+/** What the plan's row says of `serving`, in the person's words; null when
+ *  its own sign-in serves as usual. */
+export const servingWords = (serving: ProviderServing | undefined, when: (iso: string) => string): string | null => {
+  if (!serving) return null;
+  if (serving.noneUntil) return `no login of it can take calls until ${when(serving.noneUntil)}`;
+  const full = serving.ownFullUntil ? `its sign-in is at its limit until ${when(serving.ownFullUntil)}` : null;
+  const on = serving.on ? `running on ${serving.on}` : null;
+  return [full, on].filter(Boolean).join(", so ") || null;
+};
 
 export const GROUPS: { id: ProviderGroup; label: string }[] = [
   { id: "plan", label: "Your plans" },

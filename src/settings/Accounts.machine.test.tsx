@@ -47,7 +47,7 @@ const account = (id: string, name: string, more: Partial<EngineAccount> = {}): E
   ...more,
 });
 
-const reset = { accounts: [], store: null, signIns: {}, supported: null, needs: [], problems: [], autoSwitch: false, leftInTerminals: [] };
+const reset = { accounts: [], store: null, signIns: {}, supported: null, needs: [], problems: [], autoSwitch: true, leftInTerminals: [] };
 
 beforeEach(() => {
   useHost.setState({ ...DEFAULT_HOST, platform: "macos" });
@@ -147,13 +147,14 @@ it("switches devbox's sessions to another of its accounts by hand, which becomes
   expect(devbox.updateAccount).toHaveBeenCalledWith("d-p", { isDefault: true });
 });
 
-it("turns auto-switch on devbox, not on this Mac, and removes an account from devbox alone", async () => {
+it("turns auto-switch off on devbox, not on this Mac, and removes an account from devbox alone", async () => {
   const { devbox, local } = setUp([account("d-w", "Work", { isDefault: true }), account("d-p", "Personal")]);
   render(<Accounts engine={claude} machine="devbox" name="devbox" native={fakeNative().native} canAdd={false} />);
   await act(async () => {});
   await act(async () => fireEvent.click(screen.getByRole("switch", { name: /Switch automatically/ })));
-  expect(devbox.setAutoSwitch).toHaveBeenCalledWith(true);
-  expect(accountsOn("devbox").getState().autoSwitch).toBe(true);
+  expect(devbox.setAutoSwitch).toHaveBeenCalledWith(false);
+  expect(accountsOn("devbox").getState().autoSwitch).toBe(false);
+  expect(useAccounts.getState().autoSwitch).toBe(true);
   fireEvent.click(screen.getAllByRole("button", { name: "Remove…" })[1]!);
   expect(screen.getByText(/Desk forgets its sign-in there; this computer’s own copy stays/)).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove account" })));
@@ -163,11 +164,11 @@ it("turns auto-switch on devbox, not on this Mac, and removes an account from de
 
 it("keeps each engine's accounts apart: devbox's events never reach this Mac's, nor this Mac's devbox's", () => {
   useAccounts.setState({ accounts: [account("m-w", "Work")] });
-  announce(stampEvent({ type: "accounts", accounts: [account("d-x", "Spare")], autoSwitch: true } as never, "devbox"));
+  announce(stampEvent({ type: "accounts", accounts: [account("d-x", "Spare")], autoSwitch: false } as never, "devbox"));
   expect(useAccounts.getState().accounts.map((a) => a.name)).toEqual(["Work"]);
-  expect(useAccounts.getState().autoSwitch).toBe(false);
+  expect(useAccounts.getState().autoSwitch).toBe(true);
   expect(accountsOn("devbox").getState().accounts.map((a) => a.name)).toEqual(["Spare"]);
-  expect(accountsOn("devbox").getState().autoSwitch).toBe(true);
+  expect(accountsOn("devbox").getState().autoSwitch).toBe(false);
   announce({ type: "accounts", accounts: [account("m-p", "Personal")] } as never);
   expect(accountsOn("devbox").getState().accounts.map((a) => a.name)).toEqual(["Spare"]);
   expect(useAccounts.getState().accounts.map((a) => a.name)).toEqual(["Personal"]);
