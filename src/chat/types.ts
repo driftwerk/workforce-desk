@@ -615,11 +615,11 @@ export interface PromptOptions {
 
 export type PermissionChoice = "allow_once" | "deny_once" | "allow_always" | "deny_always" | "allow_session" | "allow_in_folder";
 
-/** What the hub's `/ws` and hub link send (the subset Desk renders). */
 /** What a boss's turn that has said nothing for a while is doing, as its
  *  hub says: running a tool, its model at work, or nothing heard of it. */
 export type TurnDoing = { kind: "tool"; tool: string; since: string } | { kind: "thinking"; since: string } | { kind: "quiet"; since: string };
 
+/** What the hub's `/ws` and hub link send (the subset Desk renders). */
 export interface ServerMessage {
   type: string;
   content?: string;

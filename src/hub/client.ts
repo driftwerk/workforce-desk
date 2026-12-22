@@ -492,8 +492,8 @@ export const bossOf = (hub: HubRef, agent: string, scope?: string) => {
         () => null,
         (e: unknown) => (noRoute(e) ? "older" : e instanceof HubError && e.status === 404 && e.message === "no_conversations" ? "unopened" : null),
       ),
-    /** Lifts your Stop, and a pause for failing turns, from each of them:
-     *  why each it lifted was paused. */
+    /** Lifts each pause of theirs Resume may lift: why each it lifted was
+     *  paused, and why each that stays paused does. */
     resume: async (): Promise<BossResumed> => {
       const r = await hubCall<{ resumed?: { why: BossPauseWhy }[]; stays?: { said?: string }[] }>(hub, "POST", `${path}/resume${of}`);
       return {
