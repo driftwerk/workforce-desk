@@ -170,7 +170,7 @@ const makeStore = (machine: MachineId) =>
   create<AccountsState>((set) => ({
     accounts: [],
     needs: [],
-    autoSwitch: false,
+    autoSwitch: true,
     leftInTerminals: [],
     problems: [],
     store: null,
@@ -196,7 +196,7 @@ const makeStore = (machine: MachineId) =>
           supported: true,
           accounts: info.accounts,
           needs: info.needs ?? [],
-          autoSwitch: info.autoSwitch ?? false,
+          autoSwitch: info.autoSwitch ?? true,
           problems: info.problems ?? [],
           ownPlanKey: info.ownPlanKey ?? null,
           store: info.store,

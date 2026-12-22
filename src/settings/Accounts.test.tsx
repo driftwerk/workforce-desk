@@ -263,16 +263,16 @@ it("says when this Desk keeps no accounts, and shows nothing for a hub without t
   expect(screen.queryByText("Accounts")).toBeNull();
 });
 
-it("switches automatically only once the person turns it on", async () => {
+it("switches automatically unless the person turns it off", async () => {
   const setAutoSwitch = vi.fn(async () => undefined);
   withHub({ setAutoSwitch }, [account("a-w", "Work", { isDefault: true })]);
   render(<Accounts engine={claude} />);
   await act(async () => {});
   const toggle = screen.getByRole("switch", { name: /Switch automatically when an account hits its limit/ });
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
-  await act(async () => fireEvent.click(toggle));
-  expect(setAutoSwitch).toHaveBeenCalledWith(true);
   expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => fireEvent.click(toggle));
+  expect(setAutoSwitch).toHaveBeenCalledWith(false);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
 });
 
 it("says when a sign-in can't be used, in plain words, until the person says OK", async () => {

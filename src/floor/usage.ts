@@ -61,18 +61,21 @@ const NOBODY: Owner = { hub: null, computer: false };
  *  - one for each of the person's accounts (`mine`), whichever login of it
  *    reported, the freshest shown, or waiting for a first reading; and this
  *    computer's own sign-in's;
+ *  - the local hub's own calls on a login none of the accounts is are the
+ *    agents' plan (`<kind>@agents`), its login now shown; on the account a
+ *    CLI here signs in to, they join this computer's card;
  *  - a remote hub's reading of no plan of the person's is that hub's own
  *    plan, one card a login (of those that name no account, only the one
  *    heard from last: the hub's login now, not the ones it held before);
  *  - this computer's reading of another sign-in of its CLIs is "on this
  *    computer"; one that names no account joins this computer's sign-in's
- *    card, else has none; the local hub's own calls on a login none of the
- *    accounts is known to be never have one;
+ *    card, else has none;
  *  - a kind with no card has one while some login of it is signed in, or on
  *    this computer while none is. */
 export const plans = (sources: readonly PlanSource[], mine: Mine = { accounts: [], own: null }): PlanCard[] => {
   const seen: Seen[] = sources.flatMap((s) => s.usage.readings.map((r) => ({ reading: shifted(r, s.offset), where: whereOf(s), source: s })));
   const known = new Set([...mine.accounts, ...(mine.own ? [mine.own] : [])]);
+  const here = new Set(seen.filter((x) => x.source.local && x.reading.where !== "hub" && x.reading.account).map((x) => `${x.reading.kind}:${x.reading.account}`));
   const groups = new Map<string, Seen[]>();
   const owners = new Map<string, Owner>();
   const put = (key: string, x: Seen, owner: Owner) => {
@@ -84,7 +87,7 @@ export const plans = (sources: readonly PlanSource[], mine: Mine = { accounts: [
     const key = account ? `${kind}:${account}` : null;
     if (key && known.has(key)) put(key, x, NOBODY);
     else if (!x.source.local) put(`${kind}@${x.source.hubId}:${account ?? x.reading.login ?? ""}`, x, { hub: x.source.label, computer: false });
-    else if (x.reading.where === "hub") continue;
+    else if (x.reading.where === "hub") put(key && here.has(key) ? `${kind}@computer` : `${kind}@agents`, x, { hub: null, computer: true });
     else if (account) put(`${kind}@computer`, x, { hub: null, computer: true });
   }
   // This computer's readings that name no account: its own sign-in's,

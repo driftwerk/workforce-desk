@@ -66,9 +66,9 @@ describe("plan cards", () => {
     expect(guessed.filter((c) => c.kind === "claude").map((c) => [c.key, c.reading!.observedAt])).toEqual([["claude:acct-1", at(1)]]);
   });
 
-  it("never make a card of the local hub's own calls on a login none of the accounts is", () => {
+  it("make one card of the local hub's own calls on a login none of the accounts is: the agents' plan, its login now", () => {
     // Its install login's readings, several logins over time; its agents'
-    // ChatGPT logins: none of them the person's.
+    // ChatGPT logins: none of them the person's accounts.
     const cards = plans(
       [
         source("local", {
@@ -82,8 +82,27 @@ describe("plan cards", () => {
       ],
       mine(["claude:gmail"]),
     );
-    expect(cards.map((c) => c.key)).toEqual(["claude:gmail", "chatgpt@out"]);
-    expect(cards[0]!.reading!.observedAt).toBe(at(1));
+    expect(cards.map((c) => [c.key, c.reading?.observedAt, c.computer])).toEqual([
+      ["claude:gmail", at(1), false],
+      ["claude@agents", at(1), true],
+      ["chatgpt@agents", at(1), true],
+    ]);
+    expect(cards[1]!.reading!.windows).toEqual([five(100, 10)]);
+  });
+
+  it("put the agents' calls on the account a CLI here signs in to on this computer's card", () => {
+    const cards = plans(
+      [
+        source("local", {
+          readings: [
+            reading({ kind: "chatgpt", account: "team", observedAt: at(20) }),
+            reading({ kind: "chatgpt", account: "team", where: "hub", observedAt: at(2) }),
+          ],
+        }),
+      ],
+      mine([]),
+    );
+    expect(cards.filter((c) => c.kind === "chatgpt").map((c) => [c.key, c.reading?.observedAt])).toEqual([["chatgpt@computer", at(2)]]);
   });
 
   it("say a reading of this computer's other sign-in is on this computer", () => {
