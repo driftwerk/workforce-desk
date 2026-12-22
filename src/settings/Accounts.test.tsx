@@ -1,9 +1,12 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAccounts } from "../engines/accounts";
 import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
-import type { AccountSignIn, EngineAccount, EngineInfo } from "../hub/types";
+import type { AccountSignIn, EngineAccount, EngineInfo, UsageChecks } from "../hub/types";
+import { useChat } from "../chat/store";
+import { SETTLE_MS } from "../floor/store";
+import { fakeFetch, fakeHub, hub as floorHub } from "../floor/testing";
 import { Accounts } from "./Accounts";
 import { accountsOn } from "../engines/accounts";
 import { useProviders } from "../providers/store";
@@ -329,4 +332,42 @@ it("shows whose each account is, and a refused one with why and a way to sign in
   // Its re-check, 12:00 on 11/15, is past: the next call is it.
   expect(screen.getByText(/Refused: its organisation has turned off Claude Code access\. Desk tries it again with its next call\./)).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(1);
+});
+
+it("checks the Claude accounts now, saying it is checking, then what each came to", async () => {
+  let answer!: (c: UsageChecks) => void;
+  const local = fakeHub({ check: vi.fn(() => new Promise<UsageChecks>((r) => (answer = r))) });
+  vi.stubGlobal("fetch", fakeFetch({ local }));
+  useChat.setState({ hubs: [floorHub("local")] });
+  withHub({}, [account("a-w", "Work"), account("a-p", "Personal")]);
+  render(<Accounts engine={claude} />);
+  await act(async () => {});
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Check now" })));
+  expect(local.check).toHaveBeenCalledOnce();
+  expect((screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () =>
+    answer({
+      checks: [
+        { kind: "claude", name: "Work", state: "room", said: "Work has room: 5-hour 12%, weekly 40%", windows: [], until: null },
+        { kind: "claude", name: "Personal", state: "full", said: "Personal is full until 18:00", windows: [], until: "2026-11-03T18:00:00Z" },
+        { kind: "chatgpt", name: "This Mac’s Codex", state: "room", said: "This Mac’s Codex has room", windows: [], until: null },
+      ],
+    }),
+  );
+  const found = within(screen.getByRole("status", { name: "What the check found" }));
+  expect(found.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Work has room: 5-hour 12%, weekly 40%", "Personal is full until 18:00"]);
+  expect(found.getByText("Personal is full until 18:00").className).toContain("state-blocked");
+  // The usage shown is read again once things settle, still from the fake hub.
+  await act(() => new Promise((r) => setTimeout(r, SETTLE_MS + 10)));
+  vi.unstubAllGlobals();
+  useChat.setState({ hubs: [] });
+});
+
+it("offers no Check now before an account is added", async () => {
+  useChat.setState({ hubs: [floorHub("local")] });
+  withHub({});
+  render(<Accounts engine={claude} />);
+  await act(async () => {});
+  expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+  useChat.setState({ hubs: [] });
 });

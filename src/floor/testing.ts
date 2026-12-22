@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { HubAccount } from "../chat/types";
-import type { FloorView, Need, UsageView, Who, Work } from "../hub/types";
+import type { FloorView, Need, UsageChecks, UsageView, Who, Work } from "../hub/types";
 import type { HubFloor } from "./store";
 
 export const NOW = Date.parse("2026-10-29T16:42:00Z");
@@ -83,6 +83,9 @@ export interface FakeHub {
   /** Each floor read's `day`. */
   days: string[];
   decided: { at: unknown; choice: string }[];
+  /** Check now's answer: a rejection answers 500 with its message; null
+   *  is a hub without the route. */
+  check: (() => Promise<UsageChecks>) | null;
 }
 
 export const fakeHub = (over: Partial<FakeHub> = {}): FakeHub => ({
@@ -92,6 +95,7 @@ export const fakeHub = (over: Partial<FakeHub> = {}): FakeHub => ({
   decide: () => 204,
   days: [],
   decided: [],
+  check: null,
   ...over,
 });
 
@@ -110,6 +114,13 @@ export const fakeFetch = (hubs: Record<string, FakeHub>) =>
     }
     if (route === "GET /api/desk/usage")
       return h.usage ? json({ ...h.usage, asOf: new Date().toISOString() }) : new Response("Not Found", { status: 404 });
+    if (route === "POST /api/desk/usage/check")
+      return h.check
+        ? h.check().then(
+            (answer) => json(answer),
+            (e: unknown) => json({ error: e instanceof Error ? e.message : String(e) }, 500),
+          )
+        : new Response("Not Found", { status: 404 });
     if (route === "POST /api/desk/needs/decide") {
       const body = JSON.parse(String(init?.body)) as { at: unknown; choice: string };
       h.decided.push(body);
