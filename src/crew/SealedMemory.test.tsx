@@ -42,7 +42,7 @@ const { useChat } = await import("../chat/store");
 const { SealedMemory } = await import("./SealedMemory");
 const { scopeName } = await import("./sealed");
 
-const kat = { hubId: "dw", id: "kat", name: "Kat" } as Agent;
+const robin = { hubId: "dw", id: "robin", name: "Robin" } as Agent;
 const dw = {
   id: "dw",
   url: "http://dw",
@@ -57,7 +57,7 @@ const item = (id: string, content: string, scopes: string[]): SealedItem => ({
 });
 const settled = () => act(async () => undefined);
 const shown = async () => {
-  render(<SealedMemory agent={kat} hub={dw} />);
+  render(<SealedMemory agent={robin} hub={dw} />);
   await settled();
 };
 
@@ -80,14 +80,14 @@ afterEach(cleanup);
 describe("SealedMemory", () => {
   it("lists what the agent keeps sealed, with what each is sealed to", async () => {
     await shown();
-    const list = screen.getByRole("list", { name: "What Kat keeps sealed" });
+    const list = screen.getByRole("list", { name: "What Robin keeps sealed" });
     expect(
       within(list).getByText("Rent leaves NatWest on the 3rd"),
     ).toBeTruthy();
     expect(within(list).getByText(/^Bank · /)).toBeTruthy();
     expect(within(list).getByText(/^Private · /)).toBeTruthy();
     expect(hub.calls).toEqual([
-      { method: "GET", path: "/api/desk/agents/kat/sealed" },
+      { method: "GET", path: "/api/desk/agents/robin/sealed" },
     ]);
   });
 
@@ -101,7 +101,7 @@ describe("SealedMemory", () => {
     await settled();
     expect(hub.calls.at(-1)).toEqual({
       method: "DELETE",
-      path: "/api/desk/agents/kat/sealed/sealed-1",
+      path: "/api/desk/agents/robin/sealed/sealed-1",
     });
     expect(screen.queryByText("Rent leaves NatWest on the 3rd")).toBeNull();
     expect(
@@ -118,7 +118,7 @@ describe("SealedMemory", () => {
     await settled();
     expect(hub.calls.at(-1)).toEqual({
       method: "DELETE",
-      path: "/api/desk/agents/kat/sealed",
+      path: "/api/desk/agents/robin/sealed",
     });
     expect(screen.getByText("Nothing sealed yet.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Forget all" })).toBeNull();

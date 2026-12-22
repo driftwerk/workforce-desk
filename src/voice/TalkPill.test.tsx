@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(()
 vi.mock("../shell/navigate", () => ({ openTarget: vi.fn() }));
 
 const agent = (id: string, name: string, hubId = "local"): Agent => ({ hubId, id, name, model: null, provider: null, isDefault: false });
-const key = "local/kat";
+const key = "local/robin";
 const calls = (command: string) => vi.mocked(invoke).mock.calls.filter(([c]) => c === command).map(([, args]) => args);
 
 beforeEach(() => {
@@ -34,13 +34,13 @@ beforeEach(() => {
       { id: "local", label: "This computer", url: "", local: true, revision: "" },
       { id: "office", label: "Office", url: "", local: false, revision: "" },
     ],
-    roster: [agent("kat", "Kat"), agent("ash", "Ash"), agent("ash", "Ash", "office")],
+    roster: [agent("robin", "Robin"), agent("ash", "Ash"), agent("ash", "Ash", "office")],
     conversations: {},
   });
 });
 afterEach(cleanup);
 
-const pill = () => screen.getByRole("group", { name: "Talking with Kat" });
+const pill = () => screen.getByRole("group", { name: "Talking with Robin" });
 const status = () => screen.getByRole("button", { name: /Listening|Thinking|Speaking|Muted|Microphone|Paused|Transcribing/ });
 
 function Dm({ agent }: { agent: string }) {
@@ -69,9 +69,9 @@ describe("the title bar's pill", () => {
   it("says who you're talking with and what's happening, from every view", () => {
     act(() => toggleTalk(key));
     render(<TalkPill />);
-    expect(within(pill()).getByText("Kat")).toBeTruthy();
+    expect(within(pill()).getByText("Robin")).toBeTruthy();
     expect(status().textContent).toMatch(/^Listening · 0:0\d$/);
-    expect(screen.getByRole("status").textContent).toBe("Kat: Listening");
+    expect(screen.getByRole("status").textContent).toBe("Robin: Listening");
     act(() => useVoiceStore.setState({ waiting: { [key]: true } }));
     expect(status().textContent).toBe("Thinking…");
     act(() => useVoiceStore.setState({ waiting: {}, status: { state: "speaking" }, speakingFor: key }));
@@ -85,7 +85,7 @@ describe("the title bar's pill", () => {
       useUi.getState().openSettings("profile");
     });
     render(<TalkPill />);
-    fireEvent.click(screen.getByRole("button", { name: "Open Kat’s DM" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Robin’s DM" }));
     expect(useUi.getState().settings).toBeNull();
     expect(openTarget).toHaveBeenCalledWith({ kind: "agent", key });
   });
@@ -117,9 +117,9 @@ describe("the title bar's pill", () => {
         <Dm agent={key} />
       </>,
     );
-    expect(screen.queryByRole("group", { name: "Talking with Kat" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Talking with Kat: conversation controls" }));
-    expect(screen.getByRole("dialog", { name: "Talking with Kat" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Talking with Robin" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Talking with Robin: conversation controls" }));
+    expect(screen.getByRole("dialog", { name: "Talking with Robin" })).toBeTruthy();
     rerender(
       <>
         <TalkPill />
@@ -134,8 +134,8 @@ describe("the title bar's pill", () => {
     render(<TalkPill />);
     fireEvent.click(screen.getByRole("button", { name: "Conversation options" }));
     const menu = screen.getByRole("menu");
-    expect(within(menu).getByRole("menuitemradio", { name: "Kat answers aloud" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(within(menu).getByText("Kat answers in writing"));
+    expect(within(menu).getByRole("menuitemradio", { name: "Robin answers aloud" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(menu).getByText("Robin answers in writing"));
     expect(useSettings.getState().writtenReplies).toEqual([key]);
   });
 });
@@ -143,7 +143,7 @@ describe("the title bar's pill", () => {
 describe("the pill's popover", () => {
   const open = () => {
     fireEvent.click(status());
-    return screen.getByRole("dialog", { name: "Talking with Kat" });
+    return screen.getByRole("dialog", { name: "Talking with Robin" });
   };
   const msg = (id: string, role: ChatMessage["role"], content: string): ChatMessage => ({ id, role, content, at: new Date().toISOString(), status: "complete", tools: [] });
 
@@ -153,7 +153,7 @@ describe("the pill's popover", () => {
     const from = status();
     const pop = open();
     expect(from.getAttribute("aria-expanded")).toBe("true");
-    expect(within(pop).getByText("Talking with Kat")).toBeTruthy();
+    expect(within(pop).getByText("Talking with Robin")).toBeTruthy();
     expect(within(pop).getByText(/^Started in the DM · 0:0\d$/)).toBeTruthy();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -180,7 +180,7 @@ describe("the pill's popover", () => {
     act(() => toggleTalk(key));
     render(<TalkPill />);
     const pop = open();
-    expect(within(pop).getByText("Nothing said yet: talk, and Kat hears it.")).toBeTruthy();
+    expect(within(pop).getByText("Nothing said yet: talk, and Robin hears it.")).toBeTruthy();
     act(() =>
       useChat.setState({
         conversations: {
