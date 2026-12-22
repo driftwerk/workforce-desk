@@ -347,6 +347,27 @@ describe("event details", () => {
     });
   });
 
+  it("delete a Desk calendar's event, and Undo puts it back", async () => {
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await settled();
+    expect(hub.calls.find((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/plans/events/Launch");
+    expect(screen.queryByRole("button", { name: /^Launch/ })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Deleted from Plans.");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(hub.calls.find((c) => c.method === "POST")?.body).toEqual({
+      title: "Launch",
+      when: { start: "2026-12-23T09:00:00Z", end: "2026-12-23T10:00:00Z" },
+      notes: "Ship it.",
+      busy: true,
+    });
+    expect(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("close with Escape", async () => {
     await shown();
     fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" }));
@@ -389,6 +410,10 @@ describe("a new event", () => {
     expect(screen.getByRole("dialog", { name: "New event" }).textContent).toContain("New event · Tue 22 Dec");
     expect((screen.getByLabelText("From time") as HTMLInputElement).value).toBe("10:00");
     expect(document.querySelector(".cal-ghost")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Focus" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "All day" }));
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Focus");
+    expect(screen.queryByLabelText("From time")).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.click(screen.getByRole("radio", { name: "Month" }));
     await settled();

@@ -172,5 +172,3 @@ export const calendarsOf = (hub: HubRef) => ({
     (await hubCall<{ view: SavedView }>(hub, "PATCH", at("views", id), body)).view,
   removeView: async (id: string): Promise<void> => void (await hubCall(hub, "DELETE", at("views", id))),
 });
-
-export type CalendarsApi = ReturnType<typeof calendarsOf>;

@@ -3,7 +3,7 @@ import { openUrl } from "../platform";
 import { writeToDesk } from "../ui/askDesk";
 import type { Calendar, Occurrence } from "./api";
 import { calColour } from "./colour";
-import { EventForm } from "./EventForm";
+import { EventForm, type Notice } from "./EventForm";
 import { draftOf, whenText } from "./layout";
 
 /** What an event's details say under it, when it has no notes: where a
@@ -18,11 +18,23 @@ export const askAbout = (o: Occurrence, calendar: Calendar | undefined, zone: st
 
 /** An event's details: its title, when, where it is from, its notes; Edit
  *  for a Desk calendar's own, and Ask Desk. */
-export function EventPopover({ occurrence: o, calendar, zone, onClose }: { occurrence: Occurrence; calendar: Calendar | undefined; zone: string; onClose: () => void }) {
+export function EventPopover({
+  occurrence: o,
+  calendar,
+  zone,
+  onDeleted,
+  onClose,
+}: {
+  occurrence: Occurrence;
+  calendar: Calendar | undefined;
+  zone: string;
+  onDeleted: (n: Notice) => void;
+  onClose: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const canEdit = !!calendar && calendar.source.kind === "desk" && calendar.writable && o.editable;
-  if (editing && calendar) return <EventForm zone={zone} writable={[calendar]} draft={draftOf(o.when, zone)} editing={{ occurrence: o, calendar }} onClose={onClose} />;
+  if (editing && calendar) return <EventForm zone={zone} writable={[calendar]} draft={draftOf(o.when, zone)} editing={{ occurrence: o, calendar }} onDeleted={onDeleted} onClose={onClose} />;
   const note = o.notes?.trim() || changesGo(calendar);
   return (
     <div className="cal-pop">

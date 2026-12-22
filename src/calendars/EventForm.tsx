@@ -6,7 +6,13 @@ import { calColour } from "./colour";
 import { dayName, isAllDay, whenOf, type Draft } from "./layout";
 import { createEvent, deleteEvent, openAdding, updateEvent } from "./store";
 
-type Stage = { kind: "form" } | { kind: "done"; said: string; undo: (() => Promise<void>) | null };
+/** What was just done, said in words, and how to take it back where it can be. */
+export interface Notice {
+  said: string;
+  undo: (() => Promise<void>) | null;
+}
+
+type Stage = { kind: "form" } | ({ kind: "done" } & Notice);
 
 /** A new event on a Desk calendar, or one being changed: its title, when
  *  it is and (new) which calendar. It saves straight away, and what was
@@ -17,6 +23,7 @@ export function EventForm({
   draft: first,
   editing,
   onDraft,
+  onDeleted,
   onClose,
 }: {
   zone: string;
@@ -25,6 +32,8 @@ export function EventForm({
   draft: Draft;
   editing?: { occurrence: Occurrence; calendar: Calendar };
   onDraft?: (d: Draft) => void;
+  /** An event deleted: said where it outlives the form, which goes with it. */
+  onDeleted?: (n: Notice) => void;
   onClose: () => void;
 }) {
   const id = useId();
@@ -110,16 +119,15 @@ export function EventForm({
       if (!editing) return;
       const { occurrence: o, calendar: c } = editing;
       await deleteEvent(o);
-      setStage({
-        kind: "done",
+      onDeleted?.({
         said: `Deleted from ${c.name}.`,
         undo: o.recurring
           ? null
           : async () => {
               await createEvent(c.id, { title: o.title, when: o.when, notes: o.notes, location: o.location, busy: o.busy });
-              onClose();
             },
       });
+      onClose();
     });
 
   return (

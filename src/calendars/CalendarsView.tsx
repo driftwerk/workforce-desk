@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useChat } from "../chat/store";
 import { useMinute } from "../floor/RightNow";
 import { Popover } from "../ui/Popover";
+import { plainError } from "../ui/plainError";
 import { SegRadios } from "../ui/Segmented";
 import type { Calendar, Occurrence } from "./api";
 import { AddCalendar } from "./AddCalendar";
 import { AgendaList } from "./AgendaList";
 import { CalendarList } from "./Aside";
-import { EventForm } from "./EventForm";
+import { EventForm, type Notice } from "./EventForm";
 import { EventPopover } from "./EventPopover";
 import { draftAt, rangeText, todayIn, wall, type Day, type Draft, type Mode } from "./layout";
 import { Chevron, MiniMonth } from "./MiniMonth";
@@ -41,6 +42,41 @@ const STEP_NAME: Record<Mode, string> = { day: "day", week: "week", month: "mont
 
 type Opened = { kind: "event"; occurrence: Occurrence; from: HTMLElement } | { kind: "new"; draft: Draft; from: HTMLElement | null };
 
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
+/** What was just done, beside the grid, with Undo where it can be taken back. */
+function NoticeLine({ notice, onChange }: { notice: Notice; onChange: (n: Notice | null) => void }) {
+  const { said, undo } = notice;
+  return (
+    <div className="cal-done cal-said" role="status">
+      <span>{said}</span>
+      {undo && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() =>
+            void undo().then(
+              () => onChange(null),
+              (e: unknown) => onChange({ said: plainError(e), undo: null }),
+            )
+          }
+        >
+          Undo
+        </button>
+      )}
+      <button type="button" className="icon-btn-sm" aria-label="Dismiss" onClick={() => onChange(null)}>
+        <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** "7 calendars from 4 places": the calendars ticked in a view, and how
@@ -73,22 +109,27 @@ export function CalendarsView() {
   const views = useCalendars((s) => s.views);
   const problem = useCalendars((s) => s.problem);
   const adding = useCalendars((s) => s.adding);
+  const known = useCalendars((s) => s.listed);
   const { days, key } = shownNow({ mode, anchor, open }, zone);
   const held = useCalendars((s) => s.windows[key]);
   const slots = useCalendars((s) => (free ? (s.slots[key] ?? null) : null));
   const [opened, setOpened] = useState<Opened | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [ghost, setGhost] = useState<HTMLElement | null>(null);
   const ghostRef = useCallback((el: HTMLElement | null) => setGhost(el), []);
 
-  const listed = useMemo(() => calendarsIn({ calendars: all, views, open }), [all, views, open]);
+  const inView = useMemo(() => calendarsIn({ calendars: all, views, open }), [all, views, open]);
   const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all]);
-  const occurrences = useMemo(() => shownOccurrences(held?.occurrences ?? [], listed), [held, listed]);
+  const occurrences = useMemo(() => shownOccurrences(held?.occurrences ?? [], inView), [held, inView]);
   const writable = all.filter((c) => c.writable && c.source.kind === "desk");
 
   useEffect(() => {
     if (hub) void readWindow();
   }, [hub, key]);
-  useEffect(() => setOpened(null), [key, mode]);
+  useEffect(() => {
+    setOpened(null);
+    setNotice(null);
+  }, [key, mode]);
   useEffect(() => {
     if (!hub) return;
     const read = () => {
@@ -120,9 +161,9 @@ export function CalendarsView() {
   const live = opened?.kind === "event" ? occurrences.find((o) => o.key === opened.occurrence.key) : undefined;
   const anchorEl = opened ? (opened.from ?? ghost) : null;
   const pop = !opened ? null : opened.kind === "new" ? (
-    <EventForm zone={zone} writable={writable} draft={opened.draft} onDraft={(draft) => (opened.from || draft.from === opened.draft.from) && setOpened({ ...opened, draft })} onClose={close} />
+    <EventForm zone={zone} writable={writable} draft={opened.draft} onDraft={(draft) => (opened.from || (draft.from === opened.draft.from && !draft.allDay)) && setOpened({ ...opened, draft })} onClose={close} />
   ) : (
-    live && <EventPopover occurrence={live} calendar={byId.get(live.calendar)} zone={zone} onClose={close} />
+    live && <EventPopover occurrence={live} calendar={byId.get(live.calendar)} zone={zone} onDeleted={setNotice} onClose={close} />
   );
   const grid = { days, occurrences, calendars: byId, zone, picked, onEvent };
 
@@ -130,14 +171,14 @@ export function CalendarsView() {
     <main className="calendars-view" aria-label="Calendars">
       <aside className="cal-aside" aria-label="Your calendars">
         <MiniMonth anchor={anchor} today={today} shown={days} onPick={goTo} />
-        <CalendarList calendars={listed} problems={held?.problems ?? []} everything={open === null} />
+        <CalendarList calendars={inView} problems={held?.problems ?? []} everything={open === null} />
       </aside>
       <section className="cal-main" aria-label={name}>
         <header className="cal-head">
           <div className="cal-head-title">
             <h1 className="display-md">{name}</h1>
             <span className="small faint">
-              {rangeText(mode, anchor, days)} · {countText(listed)}
+              {rangeText(mode, anchor, days)} · {known ? countText(inView) : "reading your calendars…"}
             </span>
           </div>
           <span className="cal-head-gap" />
@@ -169,6 +210,7 @@ export function CalendarsView() {
             {problem}
           </p>
         )}
+        {notice && <NoticeLine notice={notice} onChange={setNotice} />}
         {held?.cut && <p className="small faint cal-said">Some repeating events are left out here. Look at a shorter time to see them all.</p>}
         {free && slots?.length === 0 && <p className="small faint cal-said">No free hour in working hours on these days.</p>}
         {(mode === "day" || mode === "week") && (
@@ -192,9 +234,7 @@ export function CalendarsView() {
         <Popover label={opened.kind === "event" ? "Event details" : "New event"} from={anchorEl} onClose={close} className="cal-popover">
           {pop}
           <button type="button" className="icon-btn-sm cal-pop-close" aria-label="Close" onClick={close}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <CloseIcon />
           </button>
         </Popover>
       )}
