@@ -75,7 +75,9 @@ export const useTitle = (): ((c: AccountCard) => string) => {
     c.name ??
     (ownKey !== null && c.key === `claude:${ownKey}`
       ? (who ?? "This computer’s sign-in")
-      : c.state === "signed-out"
+      : c.key === `${c.kind}@agents`
+        ? `${NAME[c.kind]} plan · agents`
+        : c.state === "signed-out"
         ? `${NAME[c.kind]} on this computer · not signed in`
         : `${NAME[c.kind]} on this computer`);
 };
@@ -116,7 +118,7 @@ function Card({ card, title, now }: { card: AccountCard; title: string; now: num
       {card.state === "reading" && card.reading && w ? (
         <Window w={w} observedAt={card.reading.observedAt} asOf={asOf} now={now} />
       ) : card.state === "reading" ? null : card.state === "no-reading" ? (
-        <p className="muted small">No reading yet. It shows after {CLI_NAME[card.kind]} next answers on this plan.</p>
+        <p className="muted small">No reading yet. It shows after {CLI_NAME[card.kind]} or an agent next answers on this plan.</p>
       ) : (
         <SignIn kind={card.kind} />
       )}
@@ -186,7 +188,7 @@ function Place({ u, newest, read, now }: { u: UsedOn; newest: boolean; read: boo
 /** A card a hub's place can be said to be: an account's, wherever it is
  *  used, never one standing in until this computer reads (`@none`) or
  *  offering sign-in. */
-const pickable = (c: AccountCard): boolean => c.state !== "signed-out" && !c.key.endsWith("@none");
+const pickable = (c: AccountCard): boolean => c.state !== "signed-out" && !c.key.endsWith("@none") && !c.key.endsWith("@agents");
 
 /** A hub's places that haven't said which account they are, to say. */
 function NotMatched({ rows, cards, title, now }: { rows: Unmatched[]; cards: AccountCard[]; title: (c: AccountCard) => string; now: number }) {
