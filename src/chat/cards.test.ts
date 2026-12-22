@@ -33,6 +33,7 @@ describe("the cards a message carries", () => {
     expect(carriesCard(said({ desk: { approvals: [{ sessionId: "s1", approvalId: "ap1", summary: "Push" }] } }))).toBe(true);
     expect(carriesCard(said({ desk: { suggestions: [{ id: "c1", text: "Watch the deploy", state: "open" }] } }))).toBe(true);
     expect(carriesCard(said({ requestId: "r1", delivery: "approval" }))).toBe(true);
+    expect(carriesCard(said({ batch: { id: "b1", since: "2026-12-22T06:10:00Z", card: "c1" }, delivery: "approval" }))).toBe(true);
     expect(carriesCard(said({ content: "Which one?\n\n```wf-form\n{}\n```" }))).toBe(true);
     expect(carriesCard(said({ content: "```wf-learn\n{}\n```" }))).toBe(true);
   });

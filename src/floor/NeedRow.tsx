@@ -22,6 +22,8 @@ import { budgetText } from "../crew/plan";
 import type { PlanBudget } from "../hub/types";
 import { knowsOf, type KnowsRequest } from "../hub/knows";
 import { localAccount } from "../groups/move";
+import { useChat } from "../chat/store";
+import { FEATURES } from "../chat/types";
 
 /** Focus in a row that goes moves to the list it was in. */
 const useFocusKept = () => {
@@ -67,6 +69,26 @@ const handOf = (need: Pick<FloorNeed, "answer">): string | null =>
 const planOf = (need: Pick<FloorNeed, "answer">): string | null =>
   need.answer.kind === "decide" && need.answer.at.kind === "plan" ? need.answer.at.plan : null;
 
+/** How many routed approvals a need answers together: a batch's requests,
+ *  one for a routed request from a hub that asks them in batches, else
+ *  null (an older hub's routed need reads as it always did). */
+const approvalsOf = (need: Pick<FloorNeed, "answer">, batches: boolean): number | null => {
+  if (need.answer.kind !== "decide") return null;
+  const at = need.answer.at;
+  if (at.kind === "batch") return at.requestIds.length;
+  return at.kind === "routed" && batches ? 1 : null;
+};
+
+/** A need's answers in the order its buttons show them: routed approvals
+ *  deny before they approve, as their cards in chat do. */
+const inOrder = (choices: Choice[], approvals: number | null): Choice[] => (approvals === null ? choices : [...choices].reverse());
+
+/** Routed approvals are approved or denied, all of a batch at once. */
+const approvalWords = (n: number) => ({
+  allow: { word: n === 1 ? "Approve" : `Approve all ${n}`, busy: "Approving…", done: "Approved" },
+  deny: { word: n === 1 ? "Deny" : "Deny all", busy: "Denying…", done: "Denied" },
+});
+
 /** A plan is approved (and runs) from the Floor; looking at it, editing or
  *  dropping it is in its boss's DM. */
 const PLAN = {
@@ -80,9 +102,12 @@ const TURN_DOWN = { word: "Turn down", busy: "Turning it down…", done: "Turned
  *  or whether it goes on after its sessions kept failing to start. */
 type PlanAsk = keyof typeof PLAN;
 
-/** How a choice reads on `need` (`ask`: what a plan's need asks). */
-const wordsOf = (need: FloorNeed, choice: Choice, ask: PlanAsk = "proposed") =>
-  planOf(need) && choice === "allow"
+/** How a choice reads on `need` (`ask`: what a plan's need asks;
+ *  `approvals`: how many routed approvals it answers together). */
+const wordsOf = (need: FloorNeed, choice: Choice, ask: PlanAsk = "proposed", approvals: number | null = null) =>
+  approvals !== null && (choice === "allow" || choice === "deny")
+    ? approvalWords(approvals)[choice]
+    : planOf(need) && choice === "allow"
     ? PLAN[ask]
     : planOf(need) && choice === "deny"
       ? TURN_DOWN
@@ -101,6 +126,7 @@ const choicesOf = (need: FloorNeed, ask: PlanAsk = "proposed"): Choice[] => {
   // A change of scope is approved or turned down; a plan's own Deny only
   // leaves it be (Open in chat is the other answer, to drop or edit it).
   if (at.kind === "plan") return ask === "change" ? ["allow", "deny"] : ["allow"];
+  if (at.kind === "other") return [];
   if (at.kind !== "codex") return ["allow", "deny"];
   const order: Choice[] = ["allow", "allow_for_session", "deny", "cancel"];
   return order.filter((c) => at.choices.includes(c));
@@ -167,6 +193,8 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
   });
   const looked = usePlans((s) => (plan ? (s.seen[plan] ?? 0) >= revision : true));
   const decides = !plan || ask === "failing" || looked;
+  const batches = useChat((s) => !!s.hubFeatures[need.hubId]?.has(FEATURES.approvalBatches));
+  const approvals = approvalsOf(need, batches);
   const deciding = useFloor((s) => s.deciding[need.key]);
   const problem = useFloor((s) => s.problems[need.key]) ?? refused;
   const stale = useStaleNote(need);
@@ -187,7 +215,7 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
         onOpen={open}
         tabbed={!actions}
       >
-        {need.ask}
+        {approvals === null ? need.ask : `wants to ${need.ask}`}
         {need.chose && <span className="faint"> It chose: {need.chose}</span>}
         {where && <span className="faint"> · {where}</span>}
         {asking?.asked && <span className="faint"> · {asking.asked.why}</span>}
@@ -198,8 +226,20 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
       <OptionChips options={need.options} className="floor-need-options" />
       {actions && (
         <span className="floor-need-buttons">
-          {(decides ? choicesOf(need, ask) : []).map((choice) => {
-              const words = wordsOf(need, choice, ask);
+          {target && approvals !== null && (
+            <button
+              type="button"
+              className="btn"
+              aria-label={`Review ${name}’s requests in chat`}
+              disabled={need.stale || !!deciding}
+              title={stale}
+              onClick={() => openTarget(target, { beside: true })}
+            >
+              Review in chat
+            </button>
+          )}
+          {(decides ? inOrder(choicesOf(need, ask), approvals) : []).map((choice) => {
+              const words = wordsOf(need, choice, ask, approvals);
               const word = deciding === choice ? words.busy : words.word;
               return (
                 <button
@@ -269,7 +309,7 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
             </button>
           )}
           {plan && !decides && <span className="small faint">Look at it first</span>}
-          {!line && target && (
+          {!line && target && approvals === null && (
             <button
               type="button"
               className="btn"
@@ -304,7 +344,7 @@ export function NeedRow({ need, now, actions = false }: { need: FloorNeed; now: 
             </button>
           )}
           <span className="sr-only" role="status">
-            {deciding ? wordsOf(need, deciding, ask).done : ""}
+            {deciding ? wordsOf(need, deciding, ask, approvals).done : ""}
           </span>
           {problem && (
             <span className="small state-blocked" role="alert">

@@ -43,6 +43,7 @@ export const asChat = (m: RoomMessage): ChatMessage => ({
   tools: [],
   ...(m.delivery ? { delivery: m.delivery } : {}),
   ...(m.requestId ? { requestId: m.requestId } : {}),
+  ...(m.batch ? { batch: m.batch } : {}),
   ...(m.attachments?.length ? { attachments: m.attachments } : {}),
 });
 

@@ -320,6 +320,10 @@ export const useFloorTick = (on: boolean): void => {
   }, [on]);
 };
 
+/** When `hubId`'s floor was last read: again whenever its link says the
+ *  floor changed, so what waits on you there may have moved. */
+export const useFloorRead = (hubId: string): string | null => useFloor((s) => s.hubs[hubId]?.at ?? null);
+
 /** Whether this computer's hub has a floor: with an older one, the Floor
  *  and Activity stay as they were. */
 export const useLocalFloor = (): boolean => {
