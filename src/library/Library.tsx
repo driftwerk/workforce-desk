@@ -99,9 +99,9 @@ export function Library() {
   const reading = hubs.some((h) => !items[h.id] && !failed[h.id]);
   const allFailed = hubs.length > 0 && hubs.every((h) => failed[h.id]);
   return (
-    <main className="library" aria-label="Library">
+    <main className="screen" aria-label="Library">
       <div className="lib-main">
-        <header className="lib-head">
+        <header className="screen-head lib-head">
           <div className="lib-title-row">
             <h1 className="display-lg">Library</h1>
             <span className="lib-gap" />

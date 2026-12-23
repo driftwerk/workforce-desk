@@ -28,6 +28,26 @@
   min-height: 0;
   display: flex;
 }
+/* A screen in the main area, as the Library or a dashboard: it fills the area across, and its
+   header starts below the top bar, clear of the plans' meters. */
+.screen {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.screen-head {
+  padding: calc(var(--title-h) + 2px) 28px 14px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+/* A screen's side column, scrolling on its own. The top bar's height is a
+   border, not padding: a border stays put while what's in it scrolls. */
+.screen-side {
+  overflow-y: auto;
+  box-sizing: border-box;
+  border-top: calc(var(--title-h) + 2px) solid transparent;
+}
 
 /* Out of sight but still laid out and mounted: the main area behind a
    focused panel, and the panels folded into tabs. */
