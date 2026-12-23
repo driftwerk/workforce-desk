@@ -85,7 +85,10 @@ impl<S: Store> Calendars<S> {
                 }
                 now
             }
-            other => other,
+            other => {
+                tracing::info!(access = ?other, "Desk wasn't asked again to see this Mac's calendars");
+                other
+            }
         }
     }
 
@@ -136,21 +139,44 @@ pub type Native = event_kit::EventKit;
 #[cfg(not(target_os = "macos"))]
 pub type Native = Absent;
 
+/// What the page is told, with Desk's access, once the Mac's calendars
+/// (or Desk's access to them) changed and settled: it reads them again.
+pub const CHANGED: &str = "mac-calendars-changed";
+
 /// Starts the Mac's calendars' courier while Desk is open, each change
-/// EventKit says told to it.
+/// EventKit says told to it and to the page.
 #[cfg(target_os = "macos")]
 pub fn start(app: tauri::AppHandle) -> Calendars<Native> {
-    let changed = Arc::new(Notify::new());
-    let told = Arc::clone(&changed);
-    let store = Arc::new(event_kit::EventKit::new(move || told.notify_one()));
+    use tauri::Emitter;
+    let (changed, page) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (hub_told, page_told) = (Arc::clone(&changed), Arc::clone(&page));
+    let store = Arc::new(event_kit::EventKit::new(move || {
+        hub_told.notify_one();
+        page_told.notify_one();
+    }));
     let (stop, stopped) = watch::channel(false);
+    let pace = courier::Pace::default();
+    let shown = app.clone();
+    tauri::async_runtime::spawn(courier::on_settled(
+        page,
+        stopped.clone(),
+        pace.settle,
+        move || {
+            let access = system_access();
+            tracing::info!(access = ?access, "this Mac's calendars changed");
+            if let Err(e) = shown.emit(CHANGED, access) {
+                tracing::warn!(error = %e, "the page couldn't be told this Mac's calendars changed");
+            }
+            std::future::ready(())
+        },
+    ));
     tauri::async_runtime::spawn(courier::run(
         Arc::new(Desk(app)),
         Arc::clone(&store),
         Arc::clone(&changed),
         chrono::Local,
         stopped,
-        courier::Pace::default(),
+        pace,
     ));
     Calendars {
         store,

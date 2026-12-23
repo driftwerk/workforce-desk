@@ -30,6 +30,22 @@ pub enum Access {
     Unsupported,
 }
 
+/// Desk's access as the system says it, or granted once the person
+/// `allowed` it while the system still says they were never asked.
+pub fn answered(system: Access, allowed: bool) -> Access {
+    match system {
+        Access::NotAsked if allowed => Access::Granted,
+        other => other,
+    }
+}
+
+/// Whether a store made under `made_under` is made again now Desk's access
+/// is `now`: one made before Desk was allowed (here, or in System
+/// Settings) may keep showing no calendars.
+pub fn remade(made_under: Access, now: Access) -> bool {
+    now == Access::Granted && made_under != Access::Granted
+}
+
 /// What kind of account a calendar is kept in, as the hub groups them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -388,6 +404,18 @@ pub enum Op {
     },
     Save(SaveCall),
     Remove(RemoveCall),
+}
+
+impl Op {
+    /// The call's name, as the hub says it.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Calendars => "calendars",
+            Self::Events { .. } => "events",
+            Self::Save(_) => "save",
+            Self::Remove(_) => "remove",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

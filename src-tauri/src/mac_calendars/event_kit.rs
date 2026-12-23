@@ -3,6 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 
 use block2::RcBlock;
@@ -24,7 +25,8 @@ use tokio::sync::oneshot;
 use super::Store;
 use super::protocol::{
     ACCESS_OFF, Access, Attendee, Calendar, CalendarType, Existing, Found, Kind, NO_CALENDAR,
-    NO_EVENT, READ_ONLY, Remove, Response, Save, SourceType, Span, Times, email_of, hex,
+    NO_EVENT, READ_ONLY, Remove, Response, Save, SourceType, Span, Times, answered, email_of, hex,
+    remade,
 };
 
 const UNREACHED: &str = "Desk couldn't reach this Mac's calendars.";
@@ -36,17 +38,24 @@ pub struct EventKit {
     jobs: mpsc::Sender<Job>,
 }
 
+/// Whether the person let Desk see their events while it runs, as
+/// EventKit's answer to the question said: the system's own status may say
+/// they were never asked for a while after.
+static ALLOWED: AtomicBool = AtomicBool::new(false);
+
 /// Whether Desk may see the Mac's events: write-only access (macOS 14)
 /// lets it see none.
 pub fn status() -> Access {
     // SAFETY: a class method that only reads Desk's authorization.
-    match unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) } {
+    let said = unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) };
+    let system = match said {
         EKAuthorizationStatus::FullAccess => Access::Granted,
         EKAuthorizationStatus::WriteOnly => Access::WriteOnly,
         EKAuthorizationStatus::NotDetermined => Access::NotAsked,
         EKAuthorizationStatus::Restricted => Access::Restricted,
         _ => Access::Denied,
-    }
+    };
+    answered(system, ALLOWED.load(Ordering::Acquire))
 }
 
 impl EventKit {
@@ -102,14 +111,18 @@ fn serve(jobs: &mpsc::Receiver<Job>, changed: impl Fn() + Send + Sync + 'static)
             &told,
         )
     };
-    // SAFETY: a new store, which never asks the person anything.
-    let made = || unsafe { EKEventStore::new() };
+    // SAFETY: a new store, which never asks the person anything, its
+    // accounts read again where they may be out of date.
+    let made = || unsafe {
+        let store = EKEventStore::new();
+        store.refreshSourcesIfNecessary();
+        store
+    };
     let (mut store, mut made_under) = (made(), status());
     for job in jobs {
-        // A store made before Desk was allowed (here, or in System
-        // Settings) may keep showing no calendars.
         let now = status();
-        if now == Access::Granted && made_under != Access::Granted {
+        if remade(made_under, now) {
+            tracing::info!(was = ?made_under, "the Mac's calendars are read afresh now Desk may see them");
             store = made();
         }
         made_under = now;
@@ -117,6 +130,13 @@ fn serve(jobs: &mpsc::Receiver<Job>, changed: impl Fn() + Send + Sync + 'static)
             tracing::warn!("a call on the Mac's calendars failed");
         }
     }
+}
+
+/// What EventKit said when the person answered: whether they allowed it,
+/// and its error's domain and code.
+struct Said {
+    granted: bool,
+    error: Option<(String, isize)>,
 }
 
 /// Whether this Mac asks for full access to events (macOS 14 and later).
@@ -422,29 +442,60 @@ impl Store for EventKit {
     }
 
     async fn request(&self) -> Access {
-        let (tx, rx) = oneshot::channel::<()>();
+        let (tx, rx) = oneshot::channel::<Said>();
         let asked = self
             .run(move |store| {
                 let tx = Mutex::new(Some(tx));
                 let done: RcBlock<dyn Fn(Bool, *mut NSError)> =
-                    RcBlock::new(move |_: Bool, _: *mut NSError| {
+                    RcBlock::new(move |granted: Bool, error: *mut NSError| {
+                        if granted.as_bool() {
+                            ALLOWED.store(true, Ordering::Release);
+                        }
+                        // SAFETY: EventKit's error, when there is one, lives
+                        // while its completion runs.
+                        let error =
+                            unsafe { error.as_ref() }.map(|e| (e.domain().to_string(), e.code()));
                         if let Some(tx) = tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                            let _ = tx.send(());
+                            let _ = tx.send(Said {
+                                granted: granted.as_bool(),
+                                error,
+                            });
                         }
                     });
                 ask_for_events(store, &done);
             })
             .await;
-        if asked.is_ok() {
-            let _ = rx.await;
+        match asked {
+            Ok(()) => match rx.await {
+                Ok(Said { granted, error }) => tracing::info!(
+                    granted,
+                    error_domain = error.as_ref().map(|(d, _)| d.as_str()),
+                    error_code = error.as_ref().map(|(_, c)| *c),
+                    access = ?status(),
+                    "the person answered whether Desk may see this Mac's calendars"
+                ),
+                Err(_) => tracing::warn!("EventKit never answered Desk's calendar question"),
+            },
+            Err(why) => tracing::warn!(why, "Desk couldn't ask to see this Mac's calendars"),
         }
         status()
     }
 
     async fn calendars(&self) -> Result<Vec<Calendar>, String> {
         self.run(|store| {
-            // SAFETY: the store's event calendars, on its thread.
-            let calendars = unsafe { store.calendarsForEntityType(EKEntityType::Event) };
+            // SAFETY: the store's accounts and event calendars, on its
+            // thread.
+            let (sources, calendars) = unsafe {
+                (
+                    store.sources().count(),
+                    store.calendarsForEntityType(EKEntityType::Event),
+                )
+            };
+            tracing::info!(
+                sources,
+                calendars = calendars.count(),
+                "this Mac's calendars were read"
+            );
             still_allowed(calendars.iter().map(|c| calendar_of(&c)).collect())
         })
         .await?

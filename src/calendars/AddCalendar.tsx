@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useChat } from "../chat/store";
 import { connectionsOf, type ConnectionsApi, type Connector } from "../hub/connections";
 import { AppSignIn } from "../settings/Connections";
@@ -21,6 +21,7 @@ import {
   icloudAccounts,
   macAccess,
   macCalendars,
+  onMacChanged,
   removeCalendar,
   useCalendars,
   type Pane,
@@ -239,49 +240,57 @@ const bySource = (calendars: readonly MacCalendar[]): [string, MacCalendar[]][] 
 
 const MAC_OFF = "Calendar access is off for Desk. Turn it on in System Settings › Privacy & Security › Calendars.";
 const MAC_WRITE_ONLY = "Desk may only add events on this computer, not see them. Choose Full Access for Desk in System Settings › Privacy & Security › Calendars.";
-const MAC_RESTRICTED = "This computer’s settings don’t let apps see calendars; whoever manages it can change that.";
+const MAC_RESTRICTED = "This computer’s settings don’t let apps see calendars; whoever manages it can change that in System Settings › Privacy & Security › Calendars.";
+const MAC_NONE = "Desk can see this computer’s calendars, but its Calendar app has none. Add an account in the Calendar app, then check again.";
+
+/** Why Desk can't see the computer's calendars, for each access the
+ *  system settings can change. */
+const MAC_SETTINGS: Partial<Record<ThisMac, string>> = { denied: MAC_OFF, writeOnly: MAC_WRITE_ONLY, restricted: MAC_RESTRICTED };
+
+/** What the pane shows of the computer's own calendars. */
+type MacShown =
+  | { kind: "checking" }
+  | { kind: "off"; access: Exclude<ThisMac, "granted"> }
+  | { kind: "listed"; calendars: MacCalendar[] }
+  | { kind: "unread"; said: string };
+
+/** What Desk may see now: its calendars, as Desk carries them for the hub
+ *  (whose word on the access wins), once it may. */
+const macShown = async (access: ThisMac): Promise<MacShown> => {
+  if (access !== "granted") return { kind: "off", access };
+  const listing = await macCalendars();
+  return listing.access === "granted" ? { kind: "listed", calendars: listing.calendars } : { kind: "off", access: listing.access };
+};
 
 function MacPane() {
-  const [access, setAccess] = useState<ThisMac | null>(null);
-  const [calendars, setCalendars] = useState<MacCalendar[] | null>(null);
-  const [unread, setUnread] = useState<string | null>(null);
+  const [shown, setShown] = useState<MacShown>({ kind: "checking" });
+  const latest = useRef(0);
   const { busy, said, run } = useRun();
-  const read = useCallback(async () => {
-    try {
-      setCalendars((await macCalendars()).calendars);
-      setUnread(null);
-    } catch (e) {
-      setCalendars([]);
-      setUnread(plainError(e));
-    }
+  const show = useCallback(async (access: Promise<ThisMac>): Promise<MacShown> => {
+    const mine = ++latest.current;
+    const now = await access.then(macShown).catch((e: unknown): MacShown => ({ kind: "unread", said: plainError(e) }));
+    if (mine === latest.current) setShown(now);
+    return now;
   }, []);
-  const check = useCallback(async () => {
-    const now = await macAccess();
-    setAccess(now);
-    if (now === "granted") await read();
-    return now === "granted";
-  }, [read]);
+  const check = useCallback(() => show(macAccess()), [show]);
   useEffect(() => {
     void check();
+    return onMacChanged(() => void check());
   }, [check]);
-  useRecheckOnFocus("calendars", access !== null && access !== "granted", () => undefined, check);
-  const allow = () =>
-    run(async () => {
-      const now = await allowMac();
-      setAccess(now);
-      if (now === "granted") await read();
-    });
+  useRecheckOnFocus("calendars", shown.kind === "off" && !busy, () => undefined, async () => (await check()).kind === "listed");
+  const allow = () => run(() => show(allowMac()));
   const toggle = (c: MacCalendar) =>
     run(async () => {
       await toggled(c, { mac: { calendar: c.id, name: c.name, colour: c.colour } });
-      await read();
+      await check();
     });
+  const settings = shown.kind === "off" ? MAC_SETTINGS[shown.access] : undefined;
   return (
     <div className="cal-pane">
       <b className="cal-pane-head">Calendars on this computer</b>
       <span className="small muted">Everything the computer’s Calendar app has: iCloud, Google, Exchange and subscriptions. Changes Desk makes to them ask you first.</span>
-      {access === null && <span className="small faint">Checking whether Desk may see them…</span>}
-      {access === "notAsked" && (
+      {shown.kind === "checking" && <span className="small faint">Checking whether Desk may see them…</span>}
+      {shown.kind === "off" && shown.access === "notAsked" && (
         <div className="cal-pane-foot">
           <button type="button" className="btn btn-signal" disabled={busy} onClick={() => void allow()}>
             Allow Desk to see your calendars
@@ -289,9 +298,9 @@ function MacPane() {
           <span className="small faint">macOS asks you once.</span>
         </div>
       )}
-      {(access === "denied" || access === "writeOnly") && (
+      {settings && (
         <>
-          <Said said={access === "denied" ? MAC_OFF : MAC_WRITE_ONLY} />
+          <Said said={settings} />
           <div className="cal-pane-foot">
             <button type="button" className="btn" onClick={() => void openPane("calendars")}>
               Open System Settings
@@ -299,14 +308,19 @@ function MacPane() {
           </div>
         </>
       )}
-      {access === "restricted" && <Said said={MAC_RESTRICTED} />}
-      {access === "unsupported" && <span className="small faint">Desk can’t see this computer’s own calendars.</span>}
-      {access === "granted" && calendars === null && <span className="small faint">Reading this computer’s calendars…</span>}
-      {access === "granted" && <Said said={unread} />}
-      {access === "granted" && calendars?.length === 0 && !unread && <span className="small faint">This computer’s Calendar app has no calendars yet.</span>}
-      {access === "granted" &&
-        calendars &&
-        bySource(calendars).map(([source, cals]) => (
+      {shown.kind === "off" && shown.access === "unsupported" && <span className="small faint">Desk can’t see this computer’s own calendars.</span>}
+      {(shown.kind === "unread" || (shown.kind === "listed" && shown.calendars.length === 0)) && (
+        <>
+          {shown.kind === "unread" ? <Said said={shown.said} /> : <span className="small faint">{MAC_NONE}</span>}
+          <div className="cal-pane-foot">
+            <button type="button" className="btn" disabled={busy} onClick={() => void run(check)}>
+              {shown.kind === "unread" ? "Try again" : "Check again"}
+            </button>
+          </div>
+        </>
+      )}
+      {shown.kind === "listed" &&
+        bySource(shown.calendars).map(([source, cals]) => (
           <section key={source} className="cal-account" aria-label={source}>
             <div className="cal-account-head">
               <b>{source}</b>
@@ -314,7 +328,7 @@ function MacPane() {
             <Toggles calendars={cals} busy={busy} onToggle={(c) => void toggle(c)} />
           </section>
         ))}
-      {access === "granted" && !!calendars?.length && <span className="small faint">Already connected Google or iCloud directly? Desk shows each event once.</span>}
+      {shown.kind === "listed" && shown.calendars.length > 0 && <span className="small faint">Already connected Google or iCloud directly? Desk shows each event once.</span>}
       <Said said={said} />
     </div>
   );

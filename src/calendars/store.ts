@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
-import { invoke } from "../platform";
+import { invoke, listen, subscribe } from "../platform";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import { plainError } from "../ui/plainError";
@@ -266,6 +266,10 @@ export const allowMac = (): Promise<ThisMac> => invoke<ThisMac>("calendar_allow"
 
 /** The computer's own calendars, as Desk carries them for the hub. */
 export const macCalendars = (): Promise<MacListing> => api().mac();
+
+/** Runs `f` each time Desk's native side says the computer's own calendars,
+ *  or Desk's access to them, changed; the cleanup stops it. */
+export const onMacChanged = (f: () => void): (() => void) => subscribe(listen<ThisMac>("mac-calendars-changed", f));
 
 /** Every Apple ID you connected, and its calendars. */
 export const icloudAccounts = (): Promise<ICloud> => api().icloud();
