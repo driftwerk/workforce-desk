@@ -341,7 +341,7 @@ describe("clearing finished sessions", () => {
     hub.clearFinished.mockImplementation((c: { dryRun?: boolean }) => Promise.resolve({ removed: c.dryRun ? 3 : 3, transcripts: 0 }));
   });
 
-  it("counts and clears every machine's too, and names one that doesn't answer", async () => {
+  it("counts and clears every machine's too, and names one that doesn't answer or hasn't loaded", async () => {
     const devbox = { clearFinished: vi.fn(() => Promise.resolve({ removed: 4, transcripts: 0 })) };
     const away = { clearFinished: vi.fn(() => Promise.reject(new Error("not connected"))) };
     const loading = { clearFinished: vi.fn(() => Promise.resolve({ removed: 9, transcripts: 0 })) };
@@ -351,11 +351,11 @@ describe("clearing finished sessions", () => {
     act(() => askLifecycle({ kind: "clear" }));
     const dialog = screen.getByRole("dialog");
     const go = await within(dialog).findByRole("button", { name: "Clear 7 sessions" });
-    expect(dialog.textContent).toContain("studio couldn't be read");
+    expect(dialog.textContent).toContain("studio, spare couldn't be read, so none there are counted.");
     expect(devbox.clearFinished).toHaveBeenCalledWith({ olderThanDays: 7, dryRun: true, transcripts: false });
     expect(loading.clearFinished).not.toHaveBeenCalled();
     fireEvent.click(go);
-    await within(dialog).findByText("Cleared 7; studio couldn't be reached, so none there were cleared.");
+    await within(dialog).findByText("Cleared 7; studio, spare couldn't be reached, so none there were cleared.");
     expect(devbox.clearFinished).toHaveBeenCalledWith({ olderThanDays: 7, dryRun: false, transcripts: false });
     expect(hub.clearFinished).toHaveBeenCalledWith({ olderThanDays: 7, dryRun: false, transcripts: false });
     useDesk.setState({ engines: {} });

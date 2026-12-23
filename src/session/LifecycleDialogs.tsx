@@ -78,7 +78,7 @@ const MAX_DAYS = 36500;
  *  saying how many that is. */
 export function ClearFinished({ onClose }: { onClose: () => void }) {
   const [days, setDays] = useState(DEFAULT_DAYS);
-  const [count, setCount] = useState<Cleared | null>(null);
+  const [cleared, setCleared] = useState<Cleared | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState(false);
   const daysId = useId();
@@ -86,10 +86,10 @@ export function ClearFinished({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!valid) return;
     let current = true;
-    setCount(null);
+    setCleared(null);
     const t = setTimeout(() => {
       clearFinished(days, true)
-        .then((c) => current && (setCount(c), setProblem(null)))
+        .then((c) => current && (setCleared(c), setProblem(null)))
         .catch((e) => current && setProblem(plainError(e)));
     }, 200);
     return () => {
@@ -97,9 +97,9 @@ export function ClearFinished({ onClose }: { onClose: () => void }) {
       clearTimeout(t);
     };
   }, [days, valid]);
-  const n = count?.removed ?? null;
+  const n = cleared?.removed ?? null;
   const label = n === null ? "Clear" : `Clear ${n} session${n === 1 ? "" : "s"}`;
-  const unread = count?.unreached.length ? ` ${count.unreached.join(", ")} couldn't be read, so none there are counted.` : "";
+  const unread = cleared?.unreached.length ? ` ${cleared.unreached.join(", ")} couldn't be read, so none there are counted.` : "";
   return (
     <Confirm
       title="Clear finished sessions?"

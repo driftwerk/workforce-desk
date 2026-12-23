@@ -164,17 +164,20 @@ export interface Cleared {
 
 /** Removes every session finished more than `days` ago, on this computer
  *  and on each machine whose engine has said what it has, or only counts
- *  them: all at once, one that doesn't answer said by name, never holding
- *  up the rest. */
+ *  them: all at once, never holding up the rest. One that doesn't answer,
+ *  or hasn't said what it has yet, is said by name. */
 export async function clearFinished(days: number, dryRun: boolean, transcripts = false): Promise<Cleared> {
   const { engines } = useDesk.getState();
-  const machines = [LOCAL, ...Object.keys(engines).filter((m) => m !== LOCAL && engines[m]?.loaded)];
+  const others = Object.keys(engines).filter((m) => m !== LOCAL);
+  const machines = [LOCAL, ...others.filter((m) => engines[m]?.loaded)];
+  const loading = others.filter((m) => !engines[m]?.loaded).map(machineName);
   const tried = await Promise.allSettled(machines.map(async (m) => hubOf(m).clearFinished({ olderThanDays: days, dryRun, transcripts })));
-  return tried.reduce<Cleared>(
+  const done = tried.reduce<Cleared>(
     (c, r, i) =>
       r.status === "fulfilled"
         ? { ...c, removed: c.removed + r.value.removed }
         : { ...c, unreached: [...c.unreached, machines[i] === LOCAL ? "this computer" : machineName(machines[i]!)] },
     { removed: 0, unreached: [] },
   );
+  return { ...done, unreached: [...done.unreached, ...loading] };
 }
