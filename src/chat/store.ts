@@ -648,6 +648,9 @@ const ensure = (key: string): boolean => {
     if ((rejoined && everConnected) || (c.resyncs ?? 0) !== (was?.resyncs ?? 0)) {
       void useChat.getState().refreshHistory(key);
       if (!parent) void useChat.getState().loadThreads(key);
+    } else if ((c.pushed ?? 0) !== (was?.pushed ?? 0)) {
+      // A pushed message's cards and buttons are in the hub's copy only.
+      void useChat.getState().refreshHistory(key);
     }
     if (rejoined) everConnected = true;
     settleEdits(key, c);

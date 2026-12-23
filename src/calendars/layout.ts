@@ -335,3 +335,40 @@ export const whenOf = (d: Draft, zone: string, eventZone?: string): { when: When
   if (end <= start) return { said: "It has to end after it starts." };
   return { when: { start: new Date(start).toISOString(), end: new Date(end).toISOString(), zone: eventZone ?? zone } };
 };
+
+/** What an event dragged on the grid snaps to, in minutes, and the shortest
+ *  it is made by dragging its end. */
+export const SNAP = 15;
+export const snapped = (minutes: number): number => Math.round(minutes / SNAP) * SNAP || 0;
+
+/** Which part of an event is dragged: all of it, or its end. */
+export type Edge = "move" | "end";
+
+/** `when` dragged `days` and `minutes` on the viewer's clock: moved whole,
+ *  keeping how long it is, or (`end`) made longer or shorter, never less
+ *  than {@link SNAP} minutes or a day. All-day events move by days only. */
+export const shifted = (when: When, days: number, minutes: number, zone: string, edge: Edge = "move"): When => {
+  if (isAllDay(when)) {
+    if (edge === "move") return { date: addDays(when.date, days), until: addDays(when.until, days) };
+    const until = addDays(when.until, days);
+    return { ...when, until: until > when.date ? until : addDays(when.date, 1) };
+  }
+  const { start, end } = spanOf(when);
+  const moved = (ms: number): number => {
+    const w = wall(ms, zone);
+    const total = w.minutes + minutes;
+    const over = Math.floor(total / DAY_MINUTES);
+    return instantOf(addDays(w.day, days + over), total - over * DAY_MINUTES, zone);
+  };
+  const from = edge === "move" ? moved(start) : start;
+  const to = edge === "move" ? from + (end - start) : Math.max(moved(end), start + SNAP * 60_000);
+  return { ...when, start: new Date(from).toISOString(), end: new Date(to).toISOString() };
+};
+
+/** Whether `a` and `b` are the same time, however each is written: a
+ *  time with no zone is the same in any. */
+export const sameWhen = (a: When, b: When): boolean => {
+  if (isAllDay(a) || isAllDay(b)) return isAllDay(a) && isAllDay(b) && a.date === b.date && a.until === b.until;
+  const [x, y] = [spanOf(a), spanOf(b)];
+  return x.start === y.start && x.end === y.end && (!a.zone || !b.zone || a.zone === b.zone);
+};
