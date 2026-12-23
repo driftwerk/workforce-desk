@@ -6,7 +6,7 @@ import { useDesk } from "../hub/store";
 import { useSettings } from "../settings/store";
 import { shortcutLabel } from "../shortcuts/keys";
 import { useGridDrag } from "./drag";
-import { laidOut, PRESETS, presetOf, splitterKey, splitterRange, splitters, STEPS, type Preset, type PresetId, type Splitter, sessionKeyIn, terminalKeyIn } from "./engine";
+import { laidOut, PRESETS, presetOf, splitterKey, splitterRange, splitters, STEPS, type Pane, type Rect, type Splitter, sessionKeyIn, terminalKeyIn } from "./engine";
 import { GridPane, PaneDragChip, ParkedTray } from "./Pane";
 import { dismissUndo, dragSplitter, filledPane, layOut, newTerminal, renameGrid, toggleFill, undoFor, undoLayout, unfill, useGrids } from "./store";
 import { useAppShortcut } from "../shortcuts/manager";
@@ -15,7 +15,7 @@ import { trackedIn } from "./terminals";
 import type { Grid } from "./model";
 
 /** A preset drawn small: its places as cells. */
-export function PresetIcon({ preset, size = "sm" }: { preset: Preset; size?: "sm" | "lg" }) {
+export function PresetIcon({ preset, size = "sm" }: { preset: { rects: readonly Rect[] }; size?: "sm" | "lg" }) {
   return (
     <span className={`gpreset gpreset-${size}`} aria-hidden="true">
       {preset.rects.map((r, i) => (
@@ -25,21 +25,30 @@ export function PresetIcon({ preset, size = "sm" }: { preset: Preset; size?: "sm
   );
 }
 
-/** The layouts, as a radio group: the one the grid is now is checked. */
-export function PresetPicker({ grid }: { grid: Grid }) {
-  const now = presetOf(grid.panes);
-  const pick = (id: PresetId) => layOut(grid.id, id);
+/** Layouts as a radio group, the arrows moving through them: the one laid
+ *  out now (`now`) is checked. */
+export function PresetRadios<P extends { id: string; name: string; rects: readonly Rect[] }>({
+  presets,
+  now,
+  onPick,
+  className = "",
+}: {
+  presets: readonly P[];
+  now: string | null;
+  onPick: (preset: P) => void;
+  className?: string;
+}) {
   const onKey = (e: KeyboardEvent, i: number) => {
     const by = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!by) return;
     e.preventDefault();
-    const next = PRESETS[(i + by + PRESETS.length) % PRESETS.length]!;
-    pick(next.id);
-    (e.currentTarget.parentElement?.children[PRESETS.indexOf(next)] as HTMLElement | undefined)?.focus();
+    const at = (i + by + presets.length) % presets.length;
+    onPick(presets[at]!);
+    (e.currentTarget.parentElement?.children[at] as HTMLElement | undefined)?.focus();
   };
   return (
-    <div className="gpresets" role="radiogroup" aria-label="Layout">
-      {PRESETS.map((p, i) => (
+    <div className={`gpresets ${className}`.trim()} role="radiogroup" aria-label="Layout">
+      {presets.map((p, i) => (
         <button
           key={p.id}
           type="button"
@@ -48,7 +57,7 @@ export function PresetPicker({ grid }: { grid: Grid }) {
           aria-label={p.name}
           title={p.name}
           tabIndex={now === p.id || (!now && i === 0) ? 0 : -1}
-          onClick={() => pick(p.id)}
+          onClick={() => onPick(p)}
           onKeyDown={(e) => onKey(e, i)}
         >
           <PresetIcon preset={p} />
@@ -56,6 +65,11 @@ export function PresetPicker({ grid }: { grid: Grid }) {
       ))}
     </div>
   );
+}
+
+/** The grid's layouts: the one the grid is now is checked. */
+export function PresetPicker({ grid }: { grid: Grid }) {
+  return <PresetRadios presets={PRESETS} now={presetOf(grid.panes)} onPick={(p) => layOut(grid.id, p.id)} />;
 }
 
 /** What a grid's panes are doing: how many are working, and need you.
@@ -171,7 +185,7 @@ export function GridCanvas({ grid }: { grid: Grid }) {
   const focus = useGrids((s) => s.focus[grid.id]);
   const filled = useGrids((s) => filledPane(s, grid.id));
   // Layouts to drop on are for what comes from the sidebar; a pane moves.
-  const dragging = useGridDrag((s) => s.item !== null && !s.item.from);
+  const dragging = useGridDrag((s) => s.item !== null && !s.item.from && s.item.content.kind !== "library");
   const area = useRef<HTMLDivElement>(null);
   const shown = laidOut(grid.panes).length;
   const alone = shown === 1;
@@ -190,7 +204,9 @@ export function GridCanvas({ grid }: { grid: Grid }) {
             />
           ))}
           {!filled &&
-            splitters(grid.panes).map((s) => <SplitterHandle key={splitterKey(s)} grid={grid} splitter={s} area={area} />)}
+            splitters(grid.panes).map((s) => (
+              <SplitterHandle key={splitterKey(s)} panes={grid.panes} splitter={s} area={area} label="Resize panes" onMove={(to) => dragSplitter(grid.id, s, to)} />
+            ))}
         </div>
         {dragging && <PresetStrip gridId={grid.id} />}
       </div>
@@ -201,9 +217,21 @@ export function GridCanvas({ grid }: { grid: Grid }) {
 }
 
 /** A shared edge between panes: drag it (or focus it and use the arrows) to
- *  move it a twelfth at a time. */
-function SplitterHandle({ grid, splitter: s, area }: { grid: Grid; splitter: Splitter; area: React.RefObject<HTMLDivElement | null> }) {
-  const [lo, hi] = splitterRange(grid.panes, s);
+ *  move it a twelfth at a time, to a line or by a step. */
+export function SplitterHandle({
+  panes,
+  splitter: s,
+  area,
+  label,
+  onMove,
+}: {
+  panes: readonly Pane[];
+  splitter: Splitter;
+  area: React.RefObject<HTMLDivElement | null>;
+  label: string;
+  onMove: (to: { at: number } | { by: number }) => void;
+}) {
+  const [lo, hi] = splitterRange(panes, s);
   const vertical = s.axis === "x";
   const at = (s.at / STEPS) * 100;
   const from = (s.from / STEPS) * 100;
@@ -221,7 +249,7 @@ function SplitterHandle({ grid, splitter: s, area }: { grid: Grid; splitter: Spl
     if (!r) return;
     const f = vertical ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
     const to = Math.round(f * STEPS);
-    if (to !== s.at) dragSplitter(grid.id, s, { at: to });
+    if (to !== s.at) onMove({ at: to });
   };
   return (
     <div
@@ -232,7 +260,7 @@ function SplitterHandle({ grid, splitter: s, area }: { grid: Grid; splitter: Spl
       aria-valuemin={lo}
       aria-valuemax={hi}
       aria-valuenow={s.at}
-      aria-label="Resize panes"
+      aria-label={label}
       tabIndex={0}
       onPointerDown={(e) => {
         e.preventDefault();
@@ -251,7 +279,7 @@ function SplitterHandle({ grid, splitter: s, area }: { grid: Grid; splitter: Spl
         const fwd = vertical ? "ArrowRight" : "ArrowDown";
         if (e.key !== back && e.key !== fwd) return;
         e.preventDefault();
-        dragSplitter(grid.id, s, { by: e.key === fwd ? 1 : -1 });
+        onMove({ by: e.key === fwd ? 1 : -1 });
       }}
     />
   );

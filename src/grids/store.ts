@@ -13,14 +13,13 @@ import {
   blank,
   close,
   findContent,
-  findSplitter,
   laidOut,
   movePaneTo,
-  moveSplitter,
   place,
   presetById,
   reading,
   replace,
+  shiftSplitter,
   split,
   swapIn,
   unpark,
@@ -509,11 +508,7 @@ export const movePane = (from: string, pane: string, to: string): void => {
 
 /** Moves splitter `s` (as the panes are now) to line `at`, or by `by` steps. */
 export const dragSplitter = (gridId: string, s: Splitter, to: { at: number } | { by: number }): void =>
-  void changePanes(gridId, (panes) => {
-    const live = findSplitter(panes, s);
-    if (!live) return null;
-    return moveSplitter(panes, live, "at" in to ? to.at : live.at + to.by);
-  });
+  void changePanes(gridId, (panes) => shiftSplitter(panes, s, to));
 
 /** A new terminal in grid `gridId`, on `machine` (this computer when
  *  none): in the focused pane if it's empty, else the first empty pane,

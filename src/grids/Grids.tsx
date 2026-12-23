@@ -31,7 +31,7 @@ export function GridsMain() {
   const ready = useGrids((s) => s.ready);
   const grid = useGrids(shownGrid);
   const none = useGrids((s) => !s.order.some((id) => s.grids[id]));
-  const dragging = useGridDrag((s) => !!s.item && !s.item.from);
+  const dragging = useGridDrag((s) => !!s.item && !s.item.from && s.item.content.kind !== "library");
   const over = useGridDrag((s) => s.over?.kind === "new");
   const counts = useGridCounts(grid);
   // Behind a focused side panel, the grid doesn't take keys.
