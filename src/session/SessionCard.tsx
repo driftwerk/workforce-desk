@@ -87,6 +87,7 @@ export function SessionCard({ session }: { session: Session }) {
         <BreakerBanner sessionId={key} />
         <DriverBar session={session} />
         <DepsNote session={session} />
+        <UntrustedNote session={session} />
         <SessionBody session={session} />
       </div>
       <Approval session={session} />
@@ -114,6 +115,17 @@ export function DepsNote({ session }: { session: Session }) {
       ) : (
         <span className="muted">Desk didn't install its dependencies: {deps.why}.</span>
       )}
+    </div>
+  );
+}
+
+/** While it starts in a folder its CLI doesn't trust yet: that you'll
+ *  approve it in its terminal. */
+export function UntrustedNote({ session }: { session: Pick<Session, "untrusted"> }) {
+  if (!session.untrusted) return null;
+  return (
+    <div className="session-note small" role="status">
+      <span className="muted">{session.untrusted}</span>
     </div>
   );
 }
