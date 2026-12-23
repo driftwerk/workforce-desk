@@ -14,12 +14,13 @@
 //! removed), runs each against the store, and posts its answer for that
 //! call alone (`POST /api/desk/calendars/mac/relay/{id}`). It tells the hub
 //! the calendars changed (`POST /api/desk/calendars/mac/changed`) once
-//! they settle after EventKit says so, when Desk is first allowed, and
-//! each time the hub is reached again while Desk may see them.
+//! they settle after EventKit says so, when Desk is allowed, and, while
+//! Desk may see them, when it starts and each time the hub is reached
+//! again.
 //!
-//! These routes are on none of the lists the page's requests are checked
-//! against (see [`crate::broker::routes::relay_local`]). Off a Mac nothing
-//! starts and nothing asks.
+//! These routes are the native side's alone ([`crate::broker::routes::relay_local`]),
+//! refused for the page on every hub. Off a Mac nothing starts and nothing
+//! asks.
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 

@@ -218,7 +218,7 @@ mod shapes {
         let when = When::of(&times, &new_york());
         assert_eq!(
             serde_json::to_value(&when).unwrap(),
-            json!({"start": "2026-12-22T11:00:00+00:00", "end": "2026-12-22T12:30:00+00:00", "zone": "Europe/London"})
+            json!({"start": "2026-12-22T11:00:00Z", "end": "2026-12-22T12:30:00Z", "zone": "Europe/London"})
         );
         assert_eq!(when.times(&new_york()).unwrap(), times);
         let floating = Times {
@@ -332,14 +332,14 @@ mod shapes {
             json!([
                 {"id": "standup", "uid": "standup@example.org", "occurrence": "2026-12-22T11:00:00Z",
                  "title": "standup",
-                 "when": {"start": "2026-12-22T11:00:00+00:00", "end": "2026-12-22T12:00:00+00:00", "zone": "Europe/London"},
+                 "when": {"start": "2026-12-22T11:00:00Z", "end": "2026-12-22T12:00:00Z", "zone": "Europe/London"},
                  "location": "Room 2", "busy": true,
                  "attendees": [{"email": "ada@example.org", "name": "Ada", "response": "needsAction"}]},
                 {"id": "free", "uid": "free@example.org", "title": "free",
-                 "when": {"start": "2026-12-22T11:00:00+00:00", "end": "2026-12-22T12:00:00+00:00", "zone": "Europe/London"},
+                 "when": {"start": "2026-12-22T11:00:00Z", "end": "2026-12-22T12:00:00Z", "zone": "Europe/London"},
                  "busy": false},
                 {"id": "no", "uid": "no@example.org", "title": "no",
-                 "when": {"start": "2026-12-22T11:00:00+00:00", "end": "2026-12-22T12:00:00+00:00", "zone": "Europe/London"},
+                 "when": {"start": "2026-12-22T11:00:00Z", "end": "2026-12-22T12:00:00Z", "zone": "Europe/London"},
                  "busy": false},
             ])
         );

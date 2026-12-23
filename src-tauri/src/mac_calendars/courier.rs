@@ -172,9 +172,9 @@ async fn tell<E: Ends>(
 }
 
 /// Carries the hub's calls to `store`, and tells it of each change
-/// `changed` is told of, until `stop`. Each time the hub is reached again
-/// after it wasn't, while Desk may see the calendars, it is told they
-/// changed: it reads them again.
+/// `changed` is told of, until `stop`. While Desk may see the calendars,
+/// the hub is told they changed when the courier starts and each time the
+/// hub is reached again after it wasn't: it reads them again.
 pub async fn run<E: Ends, S: Store, Z: TimeZone + Send + Sync + 'static>(
     ends: Arc<E>,
     store: Arc<S>,
@@ -192,7 +192,10 @@ pub async fn run<E: Ends, S: Store, Z: TimeZone + Send + Sync + 'static>(
         pace,
     ));
     let mut backoff = timing.backoff;
-    let mut linked = false;
+    if store.access() == Access::Granted {
+        changed.notify_one();
+    }
+    let mut current = true;
     loop {
         if *stop.borrow() {
             return;
@@ -206,7 +209,7 @@ pub async fn run<E: Ends, S: Store, Z: TimeZone + Send + Sync + 'static>(
             Ok(l) => l,
             Err(why) => {
                 tracing::debug!(why = %why, "the Mac's calendar calls couldn't be taken");
-                linked = false;
+                current = false;
                 tokio::select! {
                     _ = stop.changed() => return,
                     () = tokio::time::sleep(backoff) => {}
@@ -216,10 +219,10 @@ pub async fn run<E: Ends, S: Store, Z: TimeZone + Send + Sync + 'static>(
             }
         };
         backoff = timing.backoff;
-        if !linked && store.access() == Access::Granted {
+        if !current && store.access() == Access::Granted {
             changed.notify_one();
         }
-        linked = true;
+        current = true;
         if listed.is_empty() && polled.elapsed() < timing.quick_poll {
             tokio::select! {
                 _ = stop.changed() => return,

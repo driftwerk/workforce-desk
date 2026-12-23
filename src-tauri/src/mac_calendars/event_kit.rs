@@ -29,7 +29,7 @@ use super::protocol::{
 
 const UNREACHED: &str = "Desk couldn't reach this Mac's calendars.";
 
-type Job = Box<dyn FnOnce(&mut Retained<EKEventStore>) + Send>;
+type Job = Box<dyn FnOnce(&EKEventStore) + Send>;
 
 /// The Mac's event store, on its own thread.
 pub struct EventKit {
@@ -65,7 +65,7 @@ impl EventKit {
     /// `job` run on the store's thread: what it returns.
     async fn run<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut Retained<EKEventStore>) -> T + Send + 'static,
+        job: impl FnOnce(&EKEventStore) -> T + Send + 'static,
     ) -> Result<T, String> {
         let (tx, rx) = oneshot::channel();
         self.jobs
@@ -93,9 +93,17 @@ fn serve(jobs: &mpsc::Receiver<Job>, changed: impl Fn() + Send + Sync + 'static)
         )
     };
     // SAFETY: a new store, which never asks the person anything.
-    let mut store = unsafe { EKEventStore::new() };
+    let made = || unsafe { EKEventStore::new() };
+    let (mut store, mut made_under) = (made(), status());
     for job in jobs {
-        if catch_unwind(AssertUnwindSafe(|| autoreleasepool(|_| job(&mut store)))).is_err() {
+        // A store made before Desk was allowed (here, or in System
+        // Settings) may keep showing no calendars.
+        let now = status();
+        if now == Access::Granted && made_under != Access::Granted {
+            store = made();
+        }
+        made_under = now;
+        if catch_unwind(AssertUnwindSafe(|| autoreleasepool(|_| job(&store)))).is_err() {
             tracing::warn!("a call on the Mac's calendars failed");
         }
     }
@@ -418,12 +426,8 @@ impl Store for EventKit {
                 ask_for_events(store, &done);
             })
             .await;
-        if asked.is_ok() && rx.await.is_ok() && status() == Access::Granted {
-            // A store made before Desk was allowed may keep showing none.
-            // SAFETY: a new store, now that Desk may see the calendars.
-            let _ = self
-                .run(|store| *store = unsafe { EKEventStore::new() })
-                .await;
+        if asked.is_ok() {
+            let _ = rx.await;
         }
         status()
     }
