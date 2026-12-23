@@ -164,6 +164,8 @@
     "allow-dropped-files",
     "allow-privacy-open",
     "allow-privacy-check",
+    "allow-calendar-access",
+    "allow-calendar-allow",
     "allow-dropped-file-read",
     "allow-terminal-drop",
     "allow-terminal-drop-cancel",

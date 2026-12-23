@@ -65,6 +65,7 @@ export function EventPopover({
           {calendar && <> · {calendar.where}</>}
         </span>
       </div>
+      {o.also && <span className="small muted">{o.also}</span>}
       {o.location && <span className="small">{o.location}</span>}
       {note && <span className="small faint cal-pop-note">{note}</span>}
       {!!o.attendees?.length && (

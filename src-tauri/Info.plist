@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Desk shows your calendars beside your other ones, and adds events when you say so.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Desk shows your calendars beside your other ones, and adds events when you say so.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Desk listens for your agents' names and for push-to-talk, and transcribes what you say to them on this Mac.</string>
 </dict>
