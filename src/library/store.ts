@@ -3,7 +3,8 @@ import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
-import { LIBRARY_FEATURE, libraryOf, type Acted, type Click, type Item, type ItemKind, type LibraryQuery, type Undone } from "./api";
+import { LIBRARY_FEATURE, libraryOf, type Acted, type Click, type Item, type ItemDetail, type ItemKind, type LibraryQuery, type Undone } from "./api";
+import { UNLINKED_HUB } from "./words";
 
 // Your Library across your hubs: read from each hub that keeps one when its
 // link opens, when it says your Library changed, when the query changes and
@@ -41,6 +42,10 @@ export const useLibrary = create<Library>(EMPTY);
 /** Your hubs that keep a Library. */
 export const libraryHubs = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount[] =>
   s.hubs.filter((h) => s.hubFeatures[h.id]?.has(LIBRARY_FEATURE));
+
+/** What hub `id` is called: its label, or what a hub Desk no longer has
+ *  is called. */
+export const hubNamed = (hubs: readonly HubAccount[], id: string): string => hubs.find((h) => h.id === id)?.label ?? UNLINKED_HUB;
 
 const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs.find((h) => h.id === hubId);
 
@@ -127,6 +132,39 @@ export function openLibrary(kind?: ItemKind): void {
   if (kind) showKind(kind);
   useUi.getState().closeSettings();
   useDesk.getState().setView("library");
+}
+
+const heldItem = (id: string, hubId: string | undefined): Held | undefined =>
+  allItems(useLibrary.getState().items).find((h) => h.item.id === id && (hubId === undefined || h.hubId === hubId));
+
+/** Opens the Library at item `id`, of hub `hubId` or else of whichever of
+ *  your hubs keeps it: the whole Library is read again when it isn't among
+ *  what's listed. */
+export async function openLibraryItem(id: string, hubId?: string): Promise<void> {
+  if (!heldItem(id, hubId)) await setLibraryQuery({ status: null, q: "" });
+  const held = heldItem(id, hubId);
+  if (held) pickItem({ hubId: held.hubId, id });
+  openLibrary();
+  if (!held) useDesk.getState().fail("That isn’t in your Library on any hub Desk is linked to.");
+}
+
+/** Your own hub, when it keeps a Library: where copies go. */
+export const ownLibraryHub = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount | undefined =>
+  libraryHubs(s).find((h) => h.local);
+
+/** Copies the item `detail` names, shown on hub `hubId` as `spec`, into
+ *  your Library on your own hub as a draft whose feeds stay linked to
+ *  `hubId`'s; what the hub said of it. */
+export async function copyToLibrary(hubId: string, detail: ItemDetail, spec: unknown): Promise<string> {
+  const own = ownLibraryHub(useChat.getState());
+  if (!own) throw new Error("Your own hub doesn’t keep a Library yet.");
+  const feeds = detail.entry.wired.flatMap((w) => (w.kind === "feed" && w.name !== null ? [{ id: w.id, name: w.name }] : []));
+  try {
+    const { said } = await libraryOf(own).copy({ hub: hubId, name: detail.entry.name, description: detail.entry.description, spec, feeds });
+    return said;
+  } finally {
+    await readLibrary(own);
+  }
 }
 
 /** Does `act` on hub `hubId`, then reads its Library again; the hub's

@@ -4,7 +4,6 @@ import {
   RichHostProvider,
   validateApp,
   WfWidget,
-  widgetFeeds,
   type AppAction,
   type AppSpec,
   type Cell,
@@ -19,9 +18,10 @@ import { DESK_RICH_HOST } from "../shell/richHost";
 import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
 import { APPS_FEATURE } from "./api";
-import { useWatchedFeeds } from "./feeds";
+import { linksOf, useFeeds } from "./feeds";
 import { actOn, openedApp, openLibrary, undoClick, useLibrary, type Held } from "./store";
-import { changeAsk, feedLine, sourceOf, statusOf } from "./words";
+import { useWidgetFeeds } from "./WidgetCard";
+import { changeAsk, sourceOf, statusOf } from "./words";
 import "../styles/library.css";
 
 // An app: its widget drawn from its feeds' latest data, its table parts'
@@ -101,13 +101,10 @@ function AppHead({ hubId, held: { item } }: { hubId: string; held: Held }) {
 
 function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSpec }) {
   const { item } = held;
-  const ids = useMemo(() => widgetFeeds(spec), [spec]);
-  const { feeds, unreachable } = useWatchedFeeds(hubId, ids);
+  const links = useMemo(() => linksOf(item), [item]);
+  const { frames, lines, stale } = useWidgetFeeds(hubId, spec, links);
   const runs = useChat((s) => !!s.hubFeatures[hubId]?.has(APPS_FEATURE));
-  const frames = useMemo(
-    () => Object.fromEntries(ids.map((id) => [id, feeds[id]?.frame ?? undefined])) as Record<string, FeedFrame | undefined>,
-    [ids, feeds],
-  );
+  const unreachable = useFeeds((s) => !!s.unreachable[hubId]);
   const [picked, setPicked] = useState<Record<number, ReadonlySet<number>>>({});
   const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,7 +152,7 @@ function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSp
   const picks = spec.actions.reduce<Record<number, Picking>>((byPart, a) => {
     if (a.part === undefined) return byPart;
     const part = a.part - 1;
-    const had = byPart[part] ?? { picked: picked[part] ?? new Set<number>(), disabled: off };
+    const had: Picking = byPart[part] ?? { picked: picked[part] ?? new Set<number>(), disabled: off };
     const next: Picking =
       a.for === "picked"
         ? { ...had, onPick: (rows) => setPicked((p) => ({ ...p, [part]: rows })) }
@@ -176,13 +173,12 @@ function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSp
       return true;
     },
   };
-  const lines = [...new Set(ids.map((id) => feedLine(feeds[id], unreachable)).filter((l): l is string => !!l))];
 
   return (
     <div className="lib-app">
       <AppHead hubId={hubId} held={held} />
       <div className="lib-app-body">
-        <section className={`lib-app-card${unreachable ? " lib-stale" : ""}`} aria-label={spec.title ?? item.name}>
+        <section className={`lib-app-card${stale ? " lib-stale" : ""}`} aria-label={spec.title ?? item.name}>
           {spec.title && <b className="lib-widget-title">{spec.title}</b>}
           <WfWidget spec={spec} frames={frames} picks={picks} />
           {lines.map((l) => (

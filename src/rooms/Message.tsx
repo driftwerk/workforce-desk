@@ -29,6 +29,7 @@ import { SetupCards, setupsSince } from "../chat/SetupCard";
 import { lonelySpan, proposalsMade, setupsStarted, type CardsAt } from "../chat/cards";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 import { WorkingNote } from "./BossConversation";
+import { LIBRARY_DIRECTIVES, libraryDirective } from "../library/Inline";
 
 /** What a delivered message is badged as, for the kinds that are shown. */
 export const DELIVERY_BADGES: Partial<Record<DeliveryKind, string>> = {
@@ -166,15 +167,17 @@ export const Message = memo(function Message({
 } & CardsAt) {
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
+  // A Library item an agent shows is its own hub's: the conversation's.
   const host = useMemo<RichHost>(
     () => ({
       ...DESK_RICH_HOST,
       ...learnHost(fileHub, origin?.agent),
+      ...(origin && { directive: libraryDirective(origin.hub), directiveNames: LIBRARY_DIRECTIVES }),
       answered,
       saveFile: saveMadeFile,
       submitForm: async (summary, values) => onSubmitForm(summary, values),
     }),
-    [onSubmitForm, answered, fileHub, origin?.agent],
+    [onSubmitForm, answered, fileHub, origin?.hub, origin?.agent],
   );
   const setups = message.role === "assistant" ? Math.max(setupsStarted(steps), setupsStarted(message.tools)) : 0;
   const proposals = message.role === "assistant" ? Math.max(proposalsMade(steps), proposalsMade(message.tools)) : 0;

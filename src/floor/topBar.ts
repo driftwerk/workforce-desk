@@ -30,7 +30,19 @@ export interface TopBarUi {
 
 const EMPTY: TopBarUi = { items: [], percent: true };
 
-/** What was kept, as far as it can be read: anything else is dropped. */
+/** This computer's card of a kind, under each key it has: read, waiting
+ *  for a reading, or signed out. */
+const HERE = /^(claude|chatgpt)@(?:computer|none|out)$/;
+
+/** The card a key holds a place for: this computer's of its kind is one,
+ *  whichever key it has now. */
+const slotOf = (key: string): string => {
+  const kind = HERE.exec(key)?.[1];
+  return kind ? `${kind}@computer` : key;
+};
+
+/** What was kept, as far as it can be read: anything else is dropped, and
+ *  of two for one card, the second. */
 export const sanitize = (raw: unknown): TopBarUi => {
   if (!raw || typeof raw !== "object") return EMPTY;
   const r = raw as Record<string, unknown>;
@@ -38,8 +50,10 @@ export const sanitize = (raw: unknown): TopBarUi => {
   const items: TopBarItem[] = Array.isArray(r.items)
     ? r.items.flatMap((i: unknown) => {
         const x = i as Record<string, unknown> | null;
-        if (!x || typeof x.key !== "string" || seen.has(x.key)) return [];
-        seen.add(x.key);
+        if (!x || typeof x.key !== "string") return [];
+        const slot = slotOf(x.key);
+        if (seen.has(slot)) return [];
+        seen.add(slot);
         const hidden = Array.isArray(x.hidden) ? x.hidden.filter((m): m is number => typeof m === "number" && Number.isFinite(m)) : [];
         return [{ key: x.key, side: x.side === "right" ? "right" : "left", hidden }];
       })
@@ -65,27 +79,37 @@ export const useTopBarUi = (store: DeskStateStore = deskState): TopBarUi =>
 
 const each = (t: TopBarUi, key: string, f: (i: TopBarItem) => TopBarItem): TopBarUi => ({ ...t, items: t.items.map((i) => (i.key === key ? f(i) : i)) });
 
-/** The account shows in the strip (last, on the left), or no longer does. */
-export const showInTopBar = (key: string, on: boolean, store?: DeskStateStore) =>
+/** Whether `item` puts the card `key` in the strip: it holds that card's
+ *  place, or stands for it now. */
+const holds = (item: TopBarItem, key: string, accounts: readonly Account[]): boolean =>
+  slotOf(item.key) === slotOf(key) || accountOf(item.key, accounts)?.key === key;
+
+/** The card shows in the strip (last, on the left), or no longer does,
+ *  whichever of its keys put it there. */
+export const showInTopBar = (key: string, on: boolean, accounts: readonly Account[], store?: DeskStateStore) =>
   write(
     (t) => ({
       ...t,
-      items: on ? (t.items.some((i) => i.key === key) ? t.items : [...t.items, { key, side: "left", hidden: [] }]) : t.items.filter((i) => i.key !== key),
+      items: on
+        ? t.items.some((i) => holds(i, key, accounts))
+          ? t.items
+          : [...t.items, { key, side: "left", hidden: [] }]
+        : t.items.filter((i) => !holds(i, key, accounts)),
     }),
     store,
   );
 
 export const setTopBarSide = (key: string, side: Side, store?: DeskStateStore) => write((t) => each(t, key, (i) => ({ ...i, side })), store);
 
-/** One place earlier (-1) or later (1) among the accounts shown. */
-export const moveInTopBar = (key: string, by: -1 | 1, store?: DeskStateStore) =>
+/** One place earlier (-1) or later (1) among the cards shown: it swaps
+ *  with its neighbour there, past any item whose card isn't. */
+export const moveInTopBar = (key: string, by: -1 | 1, accounts: readonly Account[], store?: DeskStateStore) =>
   write((t) => {
-    const i = t.items.findIndex((x) => x.key === key);
-    const j = i + by;
-    if (i < 0 || j < 0 || j >= t.items.length) return t;
-    const items = t.items.filter((_, n) => n !== i);
-    items.splice(j, 0, t.items[i] as TopBarItem);
-    return { ...t, items };
+    const order = placed(t, accounts).map((p) => p.item.key);
+    const other = order[order.indexOf(key) + by];
+    if (!order.includes(key) || other === undefined) return t;
+    const of = (k: string) => t.items.find((x) => x.key === k) as TopBarItem;
+    return { ...t, items: t.items.map((i) => (i.key === key ? of(other) : i.key === other ? of(key) : i)) };
   }, store);
 
 /** The limit `minutes` long shows on the account's widget, or doesn't. */
@@ -137,22 +161,34 @@ export const barsOf = (reading: PlanReading | null, now: number): Bar[] =>
         })
     : [];
 
-/** A card standing in for a kind with none yet (`chatgpt@out`, `@none`)
- *  is the kind's card on this computer once there is one, else its
- *  agents' plan's. */
-const standingIn = (key: string, accounts: readonly Account[]): Account | undefined => {
-  const kind = /^(claude|chatgpt)@(?:out|none)$/.exec(key)?.[1];
-  return kind ? (accounts.find((x) => x.key === `${kind}@computer`) ?? accounts.find((x) => x.key === `${kind}@agents`)) : undefined;
+/** The card an item stands for: its own; for this computer's card of a
+ *  kind, that card under whichever key it has now, else the kind's agents'
+ *  plan's. */
+export const accountOf = (key: string, accounts: readonly Account[]): Account | undefined => {
+  const kind = HERE.exec(key)?.[1];
+  return accounts.find((x) => slotOf(x.key) === slotOf(key)) ?? (kind ? accounts.find((x) => x.key === `${kind}@agents`) : undefined);
 };
+
+/** One item in the strip, on the card it stands for. */
+export interface Placed {
+  item: TopBarItem;
+  account: Account;
+}
+
+/** The items whose cards are on the board, in order: of two standing for
+ *  one card, the first. */
+export const placed = (ui: TopBarUi, accounts: readonly Account[]): Placed[] =>
+  ui.items.reduce<Placed[]>((out, item) => {
+    const account = accountOf(item.key, accounts);
+    return account && !out.some((p) => p.account.key === account.key) ? [...out, { item, account }] : out;
+  }, []);
 
 /** Each side's widgets, in order: an account with no reading yet shows as
  *  waiting for one (no bars); one with every limit it reports left out
  *  isn't shown. */
 export const widgets = (ui: TopBarUi, accounts: readonly Account[], now: number): Record<Side, Widget[]> => {
   const out: Record<Side, Widget[]> = { left: [], right: [] };
-  for (const item of ui.items) {
-    const a = accounts.find((x) => x.key === item.key) ?? standingIn(item.key, accounts);
-    if (!a) continue;
+  for (const { item, account: a } of placed(ui, accounts)) {
     const all = barsOf(a.reading, now);
     const bars = all.filter((b) => !item.hidden.includes(b.minutes));
     if (bars.length > 0 || all.length === 0) out[item.side].push({ key: a.key, name: a.name, sub: a.sub, bars });

@@ -1,27 +1,70 @@
-import { validateWidget, WfWidget, widgetFeeds, type FeedFrame } from "@workforce/rich";
-import { useMemo } from "react";
-import { useWatchedFeeds } from "./feeds";
-import { feedLine } from "./words";
+import { validateWidget, WfWidget, widgetFeeds, type FeedFrame, type WidgetSpec } from "@workforce/rich";
+import { useMemo, type ReactNode } from "react";
+import { useChat } from "../chat/store";
+import type { Link } from "./api";
+import { feedRefs, useFeedRefs } from "./feeds";
+import { hubNamed } from "./store";
+import { feedLine, UNLINKED_LINE } from "./words";
 
-/** A widget as a card: its title and the tools its data comes from, then
- *  its parts drawn from its feeds' latest data, watched while it's on
- *  screen, and a line on how that data stands. One that can't be shown
- *  says why. */
-export function WidgetCard({ hubId, spec, name, source }: { hubId: string; spec: unknown; name: string; source: string }) {
+const NO_LINKS: Readonly<Record<string, Link>> = {};
+
+/** The latest data of widget `spec`'s feeds on hub `hubId`, watched while
+ *  the caller is on screen, a linked feed of your own hub's (one of
+ *  `links`) read on the hub it links to; the lines on how that data
+ *  stands, and whether a hub it's read on is down or gone. */
+export function useWidgetFeeds(
+  hubId: string,
+  spec: WidgetSpec | null,
+  links: Readonly<Record<string, Link>>,
+): { frames: Record<string, FeedFrame | undefined>; lines: string[]; stale: boolean } {
+  const own = useChat((s) => !!s.hubs.find((h) => h.id === hubId)?.local);
+  const hubs = useChat((s) => s.hubs);
+  const refs = useMemo(() => feedRefs(hubId, own, spec ? widgetFeeds(spec) : [], links), [hubId, own, spec, links]);
+  const { feeds, unreachable, unlinked } = useFeedRefs(refs);
+  const frames = useMemo(() => Object.fromEntries(Object.keys(refs).map((id) => [id, feeds[id]?.frame ?? undefined])) as Record<string, FeedFrame | undefined>, [refs, feeds]);
+  const lines = [
+    ...new Set(
+      Object.entries(refs)
+        .map(([id, r]) => (unlinked.includes(r.hubId) ? UNLINKED_LINE : feedLine(feeds[id], unreachable.includes(r.hubId) ? hubNamed(hubs, r.hubId) : null)))
+        .filter((l): l is string => !!l),
+    ),
+  ];
+  return { frames, lines, stale: unreachable.length > 0 || unlinked.length > 0 };
+}
+
+/** A widget as a card: its title, the tools its data comes from and any
+ *  `badge`, then its parts drawn from its feeds' latest data, watched while
+ *  it's on screen, and a line on how that data stands, then `children`. A
+ *  linked feed of your own hub's (one of `links`) is read on the hub it
+ *  links to. One that can't be shown says why. */
+export function WidgetCard({
+  hubId,
+  spec,
+  name,
+  source,
+  links = NO_LINKS,
+  badge,
+  className = "",
+  children,
+}: {
+  hubId: string;
+  spec: unknown;
+  name: string;
+  source: string;
+  links?: Readonly<Record<string, Link>>;
+  badge?: ReactNode;
+  className?: string;
+  children?: ReactNode;
+}) {
   const valid = useMemo(() => validateWidget(spec), [spec]);
-  const ids = useMemo(() => (valid.ok ? widgetFeeds(valid.spec) : []), [valid]);
-  const { feeds, unreachable } = useWatchedFeeds(hubId, ids);
-  const frames = useMemo(
-    () => Object.fromEntries(ids.map((id) => [id, feeds[id]?.frame ?? undefined])) as Record<string, FeedFrame | undefined>,
-    [ids, feeds],
-  );
-  const lines = [...new Set(ids.map((id) => feedLine(feeds[id], unreachable)).filter((l): l is string => !!l))];
+  const { frames, lines, stale } = useWidgetFeeds(hubId, valid.ok ? valid.spec : null, links);
   const title = (valid.ok && valid.spec.title) || name;
   return (
-    <section className={`lib-widget${unreachable ? " lib-stale" : ""}`} aria-label={title}>
+    <section className={`lib-widget${stale ? " lib-stale" : ""}${className ? ` ${className}` : ""}`} aria-label={title}>
       <header className="lib-widget-head">
         <b className="lib-widget-title">{title}</b>
         {source && <span className="lib-source">{source}</span>}
+        {badge}
       </header>
       {valid.ok ? <WfWidget spec={valid.spec} frames={frames} /> : <p className="small state-blocked">This widget can’t be shown: {valid.error}</p>}
       {lines.map((l) => (
@@ -29,6 +72,7 @@ export function WidgetCard({ hubId, spec, name, source }: { hubId: string; spec:
           {l}
         </p>
       ))}
+      {children}
     </section>
   );
 }

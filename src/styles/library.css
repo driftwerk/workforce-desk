@@ -318,6 +318,26 @@
   color: var(--muted);
 }
 
+/* A widget or an app shown in a conversation. */
+.lib-inline {
+  max-width: 720px;
+  margin: 8px 0;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.lib-inline-draft {
+  border-style: dashed;
+  border-color: var(--signal);
+}
+.lib-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lib-inline-note {
+  color: var(--muted);
+}
+
 /* An app in the main area: its header, its widget with the action bar
    under it, the form an action asks, and what the last click said. */
 .lib-app {
