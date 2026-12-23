@@ -14,6 +14,7 @@ const WORDS: Record<SettingsSection, string> = {
   engines: "claude code codex devin gemini cursor engines cli install sign in accounts",
   sessions: "sessions terminals worktrees",
   memory: "memory remember notes recall",
+  needs: "needs you sources email slack calendar tickets promises popups roundup morning loud quiet",
   budgets: "budget spend money cost limit",
   plans: "plan plans usage limit weekly account accounts hidden not matched hub top bar title bar strip widget percentage",
   voices: "voice voices speech tts calls talk microphone push to talk wake tuple elevenlabs fish talking head face avatar vrm model anime",

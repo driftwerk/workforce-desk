@@ -129,6 +129,21 @@ describe("a conversation boss's settings", () => {
     expect(changed(BALANCED, { set: { stopped: "ask" } }).stopped).toBe("ask");
   });
 
+  it("read and write the morning roundup of what needs you as a time, or none", () => {
+    expect(readUpdates({}).cadence.needsYouRoundup).toBe("08:30");
+    expect(readUpdates({ needs_you_roundup: "9:05" }).cadence.needsYouRoundup).toBe("09:05");
+    expect(readUpdates({ needs_you_roundup: "" }).cadence.needsYouRoundup).toBeNull();
+    expect(readUpdates({ needs_you_roundup: "25:00" })).toEqual({
+      cadence: BALANCED,
+      problem: "The morning roundup of what needs you must be a time like 08:30, or empty for none.",
+    });
+    expect(wireOf({ set: { needsYouRoundup: "07:45" } })).toEqual({ needs_you_roundup: "07:45" });
+    expect(wireOf({ set: { needsYouRoundup: null } })).toEqual({ needs_you_roundup: "" });
+    expect(withCadence("", BALANCED)).not.toContain("needs_you_roundup");
+    expect(summaryOf(BALANCED, offeredBy(["needs_you_roundup"]))).toContainEqual({ label: "Morning roundup of what needs you:", text: "08:30" });
+    expect(summaryOf(BALANCED).some((l) => l.label.includes("morning roundup"))).toBe(false);
+  });
+
   it("read the work channels' settings as the hub does, and refuse in its words what it would", () => {
     expect(readUpdates({ channels: "off", pointers: "needs", move: "auto", max_parallel: 8 })).toEqual({
       cadence: { ...BALANCED, channels: "off", pointers: "needs", moves: "auto", maxParallel: 8 },

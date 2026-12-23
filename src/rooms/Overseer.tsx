@@ -23,6 +23,7 @@ import type {
 import type { DeliveryKind } from "../chat/types";
 import { openLink } from "../shell/links";
 import { plainError } from "../ui/plainError";
+import { NeedsRoundup } from "../needs/NeedsRoundup";
 import { Brief } from "./Brief";
 import { RoundupBody, SaidList } from "./Said";
 import { ClosedLines } from "./Closed";
@@ -60,7 +61,7 @@ import { settledAlready, useCards } from "./cards";
  *  markdown: an update, something it asks of you, or a decision of its
  *  own. */
 export const overseerShown = (extras: DeskExtras | undefined): boolean =>
-  !!extras && (!!extras.update || !!extras.away || !!extras.item || !!extras.decisions?.length || !!extras.directives);
+  !!extras && (!!extras.update || !!extras.away || !!extras.item || !!extras.decisions?.length || !!extras.directives || !!extras.needsList?.length);
 
 /** Whether the boss's message is one of what the chat shows unboxed: an
  *  update, a decision, or something it asks of you (its own, or a
@@ -90,6 +91,7 @@ export function OverseerBody({
 }) {
   if (extras.away) return <CatchUp away={extras.away} update={extras.update ?? {}} />;
   if (extras.directives) return <DirectivesCard boss={extras.directives.bossScope} message={message} />;
+  if (extras.needsList?.length) return <NeedsRoundup content={content} ids={extras.needsList} />;
   if (extras.update) return <Update update={extras.update} open={extras.directivesOpen} at={message?.at} boss={boss} bossChat={bossChat} />;
   if (extras.item?.forYou) return <ForYouPost item={extras.item} content={content} />;
   if (extras.item) return <NeedsYouPost item={extras.item} content={content} />;
