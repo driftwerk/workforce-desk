@@ -113,9 +113,10 @@ export const publishItem = (hubId: string, id: string): Promise<void> => acting(
 /** Takes item `id` back to a draft: only its owner sees it. */
 export const backToDraft = (hubId: string, id: string): Promise<void> => acting(hubId, (api) => api.publish(id, true));
 
-/** Deletes item `id`; its details close. */
+/** Deletes item `id`, taking it off the dashboards that show it; its
+ *  details close. */
 export async function removeItem(hubId: string, id: string): Promise<void> {
-  await acting(hubId, (api) => api.remove(id));
+  await acting(hubId, (api) => api.remove(id, true));
   useLibrary.setState((s) => (s.picked?.hubId === hubId && s.picked.id === id ? { picked: null } : s));
 }
 

@@ -1,13 +1,13 @@
 import { validateWidget, WfWidget, widgetFeeds, type FeedFrame } from "@workforce/rich";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useWatchedFeeds } from "./feeds";
 import { feedLine } from "./words";
 
 /** A widget as a card: its title and the tools its data comes from, then
  *  its parts drawn from its feeds' latest data, watched while it's on
  *  screen, and a line on how that data stands. One that can't be shown
- *  says why. */
-export function WidgetCard({ hubId, spec, name, source }: { hubId: string; spec: unknown; name: string; source: string }) {
+ *  says why. `marks` go beside its title. */
+export function WidgetCard({ hubId, spec, name, source, marks }: { hubId: string; spec: unknown; name: string; source: string; marks?: ReactNode }) {
   const valid = useMemo(() => validateWidget(spec), [spec]);
   const ids = useMemo(() => (valid.ok ? widgetFeeds(valid.spec) : []), [valid]);
   const { feeds, unreachable } = useWatchedFeeds(hubId, ids);
@@ -21,6 +21,7 @@ export function WidgetCard({ hubId, spec, name, source }: { hubId: string; spec:
     <section className={`lib-widget${unreachable ? " lib-stale" : ""}`} aria-label={title}>
       <header className="lib-widget-head">
         <b className="lib-widget-title">{title}</b>
+        {marks}
         {source && <span className="lib-source">{source}</span>}
       </header>
       {valid.ok ? <WfWidget spec={valid.spec} frames={frames} /> : <p className="small state-blocked">This widget can’t be shown: {valid.error}</p>}

@@ -7,6 +7,7 @@
 // reopen on nothing.
 
 import { useChat } from "../chat/store";
+import { useDashboards } from "../dashboards/store";
 import { useGrids } from "../grids/store";
 import { useDesk, VIEWS, type View } from "../hub/store";
 import { isPanelKind, MAX_KEPT, MIN_WIDTH, type PanelKind } from "../panels/layout";
@@ -48,6 +49,8 @@ export interface MainUi {
   activity: boolean;
   /** Rooms shows the Unread page; absent from an older Desk's. */
   inbox?: boolean;
+  /** The dashboard open; absent from an older Desk's. */
+  dashboard?: string | null;
 }
 
 export const DEFAULT_UI: MainUi = {
@@ -69,6 +72,7 @@ export const DEFAULT_UI: MainUi = {
   panelFocus: null,
   activity: true,
   inbox: false,
+  dashboard: null,
 };
 
 const TABS: readonly string[] = ["chat", "notices", "settings", "access", "connectors", "files"];
@@ -120,6 +124,7 @@ export const sanitize = (raw: unknown): MainUi => {
     panelFocus: focusOf(o.panelFocus),
     activity: o.activity !== false,
     inbox: o.inbox === true,
+    dashboard: text(o.dashboard),
   };
 };
 
@@ -146,6 +151,7 @@ export const capture = (): MainUi => {
     panelFocus: ui.panelFocus,
     activity: ui.activityOpen,
     inbox: desk.inbox,
+    dashboard: useDashboards.getState().open,
   };
 };
 
@@ -154,6 +160,7 @@ export const capture = (): MainUi => {
 export const apply = (ui: MainUi): void => {
   useDesk.setState({ view: ui.view, activeRoom: ui.room, openId: ui.session, inbox: ui.inbox ?? false });
   useGrids.setState({ active: ui.grid });
+  useDashboards.setState({ open: ui.dashboard ?? null });
   useChat.setState({ activeAgent: ui.dm, panelAgent: ui.panelAgent });
   useUi.setState({
     settings: ui.settings,
@@ -176,7 +183,7 @@ export const mainUi: Restorable = {
   read: capture,
   write: (v) => apply(sanitize(v)),
   subscribe: (onChange) => {
-    const stops = [useDesk.subscribe(onChange), useChat.subscribe(onChange), useUi.subscribe(onChange), useGrids.subscribe(onChange)];
+    const stops = [useDesk.subscribe(onChange), useChat.subscribe(onChange), useUi.subscribe(onChange), useGrids.subscribe(onChange), useDashboards.subscribe(onChange)];
     return () => stops.forEach((s) => s());
   },
 };

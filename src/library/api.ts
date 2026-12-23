@@ -23,10 +23,10 @@ export type Wire =
   | { kind: "tool"; tool: string; refresh: Refresh }
   | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string };
 
-/** An item that uses another. */
+/** An item, or one of the reader's dashboards, that uses another. */
 export interface UsedBy {
   id: string;
-  kind: ItemKind;
+  kind: ItemKind | "dashboard";
   name: string;
 }
 
@@ -56,6 +56,13 @@ export interface ItemDetail {
   spec: unknown;
   draft: unknown;
   data: FeedFrame | null;
+}
+
+/** One version of an item, and its spec. */
+export interface ItemVersion {
+  id: string;
+  version: number;
+  spec: unknown;
 }
 
 /** A feed's data as a read returns it: `same` when it matches the
@@ -99,7 +106,11 @@ export const libraryOf = (hub: HubRef) => ({
   /** Publishes the latest version of item `id`, or takes it back to a
    *  draft. */
   publish: (id: string, draft: boolean): Promise<unknown> => hubCall(hub, "POST", `${itemPath(id)}/publish`, draft ? { draft: true } : {}),
-  remove: (id: string): Promise<unknown> => hubCall(hub, "DELETE", itemPath(id)),
+  /** Deletes item `id`; one a dashboard shows only when `force`. */
+  remove: (id: string, force: boolean): Promise<unknown> => hubCall(hub, "DELETE", `${itemPath(id)}${force ? "?force=true" : ""}`),
+  /** Version `version` of item `id`: any of its owner's, else a published
+   *  one. */
+  version: (id: string, version: number): Promise<ItemVersion> => hubCall<ItemVersion>(hub, "GET", `${itemPath(id)}/versions/${version}`),
   /** Reads feeds and watches them for two minutes: only those whose data
    *  differs from the fingerprint sent come with a frame. */
   readFeeds: (feeds: { id: string; fingerprint?: string }[]): Promise<FeedsRead> => hubCall<FeedsRead>(hub, "POST", "/api/desk/library/feeds/read", { feeds }),

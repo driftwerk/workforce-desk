@@ -16,6 +16,7 @@ import { calendarsMoved } from "../calendars/store";
 import { LIBRARY_FEATURE } from "../library/api";
 import { feedsBack, feedsGone, feedsUnreachable, readWatched } from "../library/feeds";
 import { libraryGone, readLibrary } from "../library/store";
+import { dashboardsMoved } from "../dashboards/store";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -202,6 +203,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   else if (what === "library") {
     void readLibrary(hub);
     void readWatched(hub.id);
+    void dashboardsMoved(hub);
   } else readFloor([hub.id]);
 }
 
@@ -243,6 +245,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         if (features.has(LIBRARY_FEATURE)) {
           void readLibrary(hub);
           void feedsBack(hub.id);
+          void dashboardsMoved(hub);
         }
       },
       delivered: (d) => void handled(hub, d),
