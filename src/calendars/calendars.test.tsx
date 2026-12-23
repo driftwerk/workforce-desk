@@ -231,8 +231,11 @@ describe("the store", () => {
     expect(store.useCalendars.getState().problem).toBeNull();
   });
 
-  it("keeps the events read when free time can't be found, and says why", async () => {
+  it("keeps the events read when free time can't be found, says why, and draws no old free time", async () => {
+    hub.slots = [{ start: "2026-12-22T14:00:00Z", end: "2026-12-22T15:00:00Z" }];
     store.useCalendars.setState({ free: true });
+    await store.readWindow();
+    expect(Object.values(store.useCalendars.getState().slots)[0]).toHaveLength(1);
     const answer = hub.answer.bind(hub);
     vi.spyOn(hub, "answer").mockImplementation((method, path, body) => {
       if (path.endsWith("/free")) throw new HubError(400, "Ask for at least 15 minutes.");
@@ -242,6 +245,7 @@ describe("the store", () => {
     const s = store.useCalendars.getState();
     expect(Object.values(s.windows)[0]?.occurrences).toHaveLength(3);
     expect(s.problem).toBe("Ask for at least 15 minutes.");
+    expect(s.slots).toEqual({});
   });
 
   it("groups calendars under where they come from, and counts them", () => {
@@ -330,6 +334,31 @@ describe("the view", () => {
     await settled();
     expect(hub.calls.map((c) => c.path.split("?")[0]).sort()).toEqual(["/api/desk/calendars", "/api/desk/calendars/events"]);
     expect(screen.getByText("21–27 Dec 2026 · 3 calendars from 3 places")).toBeTruthy();
+  });
+
+  it("reads again every minute and on focus while open, and not once closed", async () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<CalendarsView />);
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      const paths = () => hub.calls.map((c) => c.path.split("?")[0]);
+      hub.calls = [];
+      await act(async () => vi.advanceTimersByTimeAsync(store.READ_EVERY_MS));
+      expect(paths().sort()).toEqual(["/api/desk/calendars", "/api/desk/calendars/events"]);
+      hub.calls = [];
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(paths().sort()).toEqual(["/api/desk/calendars", "/api/desk/calendars/events"]);
+      view.unmount();
+      hub.calls = [];
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(store.READ_EVERY_MS * 2);
+      expect(hub.calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("moves round the aside's month with the arrow keys, one Tab stop for its days", async () => {
@@ -448,6 +477,17 @@ describe("event details", () => {
     await settled();
     expect(hub.calls.findLast((c) => c.method === "PATCH")?.body).toMatchObject({ title: "Launch party", revision: 2 });
     expect(screen.queryByRole("dialog", { name: "Event details" })).toBeNull();
+  });
+
+  it("show an event changed elsewhere as it is now while it is being changed", async () => {
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Launch day" } });
+    Object.assign(hub.events.find((o) => o.id === "Launch")!, { revision: 2, title: "Launch party" });
+    await act(() => store.readWindow());
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Launch party");
+    expect(screen.getByRole("alert").textContent).toBe("It changed meanwhile; here it is now.");
   });
 
   it("say so when the event went meanwhile", async () => {

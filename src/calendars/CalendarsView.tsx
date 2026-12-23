@@ -98,7 +98,9 @@ const newAt = (days: readonly Day[], anchor: Day, today: Day, now: number, zone:
 
 /** Calendars, in the main area: the view open (Everything or a saved one)
  *  as a day, week, month or agenda, with the aside's month and calendars,
- *  free time, event details and new events. */
+ *  free time, event details and new events. A new event started on an
+ *  empty slot is anchored on its ghost, which follows the draft only while
+ *  it stays a timed event on that day. */
 export function CalendarsView() {
   const hub = useChat((s) => calendarsHub(s)?.id);
   const zone = viewerZone();
@@ -163,8 +165,6 @@ export function CalendarsView() {
   const onSlot = (day: Day, minutes: number | null, from: HTMLElement | null) => openPop({ kind: "new", draft: draftAt(day, minutes), from });
   const live = opened?.kind === "event" ? occurrences.find((o) => o.key === opened.occurrence.key) : undefined;
   const anchorEl = opened ? (opened.from ?? ghost) : null;
-  // A new event started on an empty slot is anchored on its ghost, which
-  // follows the draft only while it stays a timed event on that day.
   const followDraft = (draft: Draft) => {
     if (opened?.kind !== "new" || (!opened.from && (draft.allDay || draft.from !== opened.draft.from))) return;
     setOpened({ ...opened, draft });

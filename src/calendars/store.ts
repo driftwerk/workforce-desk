@@ -88,11 +88,15 @@ export const shownNow = (s: Pick<CalendarsState, "mode" | "anchor" | "open">, zo
   return { days, ask: { ...window, zone, ...(s.open ? { view: s.open } : {}) }, key: `${s.open ?? ""}|${window.from}|${window.to}|${zone}` };
 };
 
-const keep = <T>(all: Record<string, T>, key: string, value: T): Record<string, T> => {
-  const { [key]: _was, ...rest } = all;
-  const kept = Object.entries(rest).slice(-(KEPT_WINDOWS - 1));
-  return { ...Object.fromEntries(kept), [key]: value };
+const without = <T>(all: Record<string, T>, key: string): Record<string, T> => {
+  const { [key]: _gone, ...rest } = all;
+  return rest;
 };
+
+const keep = <T>(all: Record<string, T>, key: string, value: T): Record<string, T> => ({
+  ...Object.fromEntries(Object.entries(without(all, key)).slice(-(KEPT_WINDOWS - 1))),
+  [key]: value,
+});
 
 /** The calendars a view shows: Everything's every calendar, a saved
  *  view's own. */
@@ -140,7 +144,7 @@ export async function readWindow(): Promise<void> {
     if (latest.get(key) !== read) return;
     useCalendars.setState((now) => ({
       windows: keep(now.windows, key, window),
-      ...(Array.isArray(slots) ? { slots: keep(now.slots, key, slots) } : {}),
+      ...(slots === null ? {} : { slots: Array.isArray(slots) ? keep(now.slots, key, slots) : without(now.slots, key) }),
       ...(stillShown() ? { problem: typeof slots === "string" ? slots : null } : {}),
     }));
   } catch (e) {

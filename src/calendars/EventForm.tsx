@@ -47,6 +47,7 @@ export function EventForm({
     setRevision(editing.occurrence.revision);
     setTitle(editing.occurrence.title);
     setDraftState(draftOf(editing.occurrence.when, zone));
+    if (!busy) say("It changed meanwhile; here it is now.");
   }
   const setDraft = (d: Draft) => {
     setDraftState(d);
