@@ -95,8 +95,10 @@ impl<S: Store> Calendars<S> {
 
 /// No calendars: off a Mac there is no store, so nothing is ever made of
 /// this.
+#[cfg(not(target_os = "macos"))]
 pub enum Absent {}
 
+#[cfg(not(target_os = "macos"))]
 impl Store for Absent {
     fn access(&self) -> Access {
         match *self {}
