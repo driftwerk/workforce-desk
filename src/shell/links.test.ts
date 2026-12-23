@@ -6,8 +6,9 @@ vi.mock("./navigate", () => ({ openTarget: vi.fn() }));
 const { openUrl } = await import("../platform");
 const { openTarget } = await import("./navigate");
 const { useDesk } = await import("../hub/store");
-const { deskLink, linkParts, openLink, parseDeskLink, parseSetupLink, parseTicketLink, ticketLink } = await import("./links");
+const { deskLink, linkParts, openLink, parseDeskLink, parseLibraryLink, parseSetupLink, parseTicketLink, ticketLink } = await import("./links");
 const { useBoard } = await import("../board/store");
+const { useLibrary } = await import("../library/store");
 
 const ROOM = "6f1c2a4e-0b7d-4c55-9a51-3d2e8f9b1c07";
 const MSG = "11111111-2222-4333-8444-555555555555";
@@ -37,6 +38,16 @@ describe("desk links", () => {
     // No card for it on screen: it has ended.
     openLink(`desk://setup/${id}`);
     expect(useDesk.getState().error).toBeTruthy();
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it("name a Library item, and open the Library at it", async () => {
+    expect(parseLibraryLink(`desk://library/${MSG.toUpperCase()}`)).toBe(MSG);
+    expect(parseLibraryLink("desk://library/nope")).toBeNull();
+    useLibrary.setState({ items: { dw: [{ id: MSG } as never] } });
+    openLink(`desk://library/${MSG}`);
+    await vi.waitFor(() => expect(useDesk.getState().view).toBe("library"));
+    expect(useLibrary.getState().picked).toEqual({ hubId: "dw", id: MSG });
     expect(openUrl).not.toHaveBeenCalled();
   });
 

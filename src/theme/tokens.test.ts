@@ -49,6 +49,8 @@ describe("themes", () => {
     const vars = cssVariables(derive(NIGHT));
     expect(vars["--signal-soft-text"]).toBe("#DFFF7A");
     expect(vars["--rich-accent"]).toBe("#D4FF3A");
+    const { colors } = derive(NIGHT);
+    expect([vars["--rich-good"], vars["--rich-warn"], vars["--rich-bad"]]).toEqual([colors.done, colors.working, colors.blocked]);
     expect(vars["--radius"]).toBe("14px");
   });
 

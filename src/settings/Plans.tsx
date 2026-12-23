@@ -1,7 +1,7 @@
 import { forgetPlace, usePlansUi } from "../floor/planLinks";
 import { windowLabel } from "../floor/PlanCards";
 import { useTopBarAccounts } from "../floor/TopBarUsage";
-import { barsOf, moveInTopBar, setTopBarPercent, setTopBarSide, showInTopBar, showLimit, useTopBarUi, type Side } from "../floor/topBar";
+import { barsOf, moveInTopBar, placed, setTopBarPercent, setTopBarSide, showInTopBar, showLimit, useTopBarUi, type Side } from "../floor/topBar";
 import { SwitchRow } from "../ui/SwitchRow";
 
 /** The Plans board's hidden places ("Don't ask"), to bring back. */
@@ -42,11 +42,8 @@ export function Plans() {
 function TopBar() {
   const ui = useTopBarUi();
   const { accounts, now } = useTopBarAccounts();
-  const shown = ui.items.flatMap((i) => {
-    const a = accounts.find((x) => x.key === i.key);
-    return a ? [{ a, item: i }] : [];
-  });
-  const rest = accounts.filter((a) => !ui.items.some((i) => i.key === a.key)).map((a) => ({ a, item: null }));
+  const shown = placed(ui, accounts);
+  const rest = accounts.filter((a) => !shown.some((p) => p.account.key === a.key)).map((account) => ({ account, item: null }));
   const rows = [...shown, ...rest];
   return (
     <section className="prov-section" aria-label="Top bar">
@@ -59,7 +56,7 @@ function TopBar() {
         <p className="faint small">No plans yet. They show here once Desk has read one.</p>
       ) : (
         <div className="hub-list">
-          {rows.map(({ a, item }) => {
+          {rows.map(({ account: a, item }) => {
             const bars = barsOf(a.reading, now);
             const at = item ? shown.findIndex((x) => x.item === item) : -1;
             return (
@@ -77,7 +74,7 @@ function TopBar() {
                         {bars.map((b) => {
                           const on = !item.hidden.includes(b.minutes);
                           return (
-                            <button key={b.minutes} type="button" className={`chip-btn${on ? " on" : ""}`} aria-pressed={on} onClick={() => showLimit(a.key, b.minutes, !on)}>
+                            <button key={b.minutes} type="button" className={`chip-btn${on ? " on" : ""}`} aria-pressed={on} onClick={() => showLimit(item.key, b.minutes, !on)}>
                               {windowLabel(b.minutes)}
                             </button>
                           );
@@ -86,23 +83,23 @@ function TopBar() {
                     )}
                     <div className="seg" role="radiogroup" aria-label={`Side for ${a.name}`}>
                       {(["left", "right"] as Side[]).map((side) => (
-                        <button key={side} type="button" role="radio" aria-checked={item.side === side} onClick={() => setTopBarSide(a.key, side)}>
+                        <button key={side} type="button" role="radio" aria-checked={item.side === side} onClick={() => setTopBarSide(item.key, side)}>
                           {side === "left" ? "Left" : "Right"}
                         </button>
                       ))}
                     </div>
                     <span className="topbar-move">
-                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} earlier`} disabled={at <= 0} onClick={() => moveInTopBar(a.key, -1)}>
+                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} earlier`} disabled={at <= 0} onClick={() => moveInTopBar(item.key, -1, accounts)}>
                         ↑
                       </button>
-                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} later`} disabled={at === shown.length - 1} onClick={() => moveInTopBar(a.key, 1)}>
+                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} later`} disabled={at === shown.length - 1} onClick={() => moveInTopBar(item.key, 1, accounts)}>
                         ↓
                       </button>
                     </span>
                   </>
                 )}
                 <label className="topbar-show">
-                  <input type="checkbox" checked={!!item} onChange={(e) => showInTopBar(a.key, e.target.checked)} />
+                  <input type="checkbox" checked={!!item} onChange={(e) => showInTopBar(a.key, e.target.checked, accounts)} />
                   Show
                 </label>
               </div>
