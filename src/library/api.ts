@@ -89,13 +89,15 @@ export interface Copy {
 
 
 /** A feed's data as a read returns it: `same` when it matches the
- *  fingerprint sent, and then without its frame. */
+ *  fingerprint sent, and then without its frame. `grant` names the helper
+ *  whose OK it waits for, which only you, its owner, can give. */
 export interface FeedRead {
   id: string;
   frame: FeedFrame | null;
   rows: number;
   fingerprint: string | null;
   error: string | null;
+  grant?: string | null;
   fetched_at: string | null;
   refreshing: boolean;
   sealed: boolean;
@@ -106,6 +108,16 @@ export interface FeedRead {
 export interface FeedsRead {
   feeds: FeedRead[];
   missing: string[];
+}
+
+/** A helper's ask to use its tools, raised from a feed waiting for it:
+ *  the request to decide, its question and what it may do, a line each,
+ *  and whether you may allow it for everyone. */
+export interface GrantAsk {
+  request_id: string;
+  question: string;
+  lines: string[];
+  everyone: boolean;
 }
 
 /** What the list is narrowed to: a status and words to search for. */
@@ -133,6 +145,9 @@ export const libraryOf = (hub: HubRef) => ({
   publish: (id: string, draft: boolean): Promise<unknown> => hubCall(hub, "POST", `${itemPath(id)}/publish`, draft ? { draft: true } : {}),
   /** Deletes item `id`; one a dashboard shows only when `force`. */
   remove: (id: string, force: boolean): Promise<unknown> => hubCall(hub, "DELETE", `${itemPath(id)}${force ? "?force=true" : ""}`),
+  /** The ask of the helper your feed `id` waits for, raised or the one
+   *  already waiting; null once the helper may use its tools. */
+  allow: async (id: string): Promise<GrantAsk | null> => (await hubCall<{ ask: GrantAsk | null }>(hub, "POST", `${itemPath(id)}/allow`, {})).ask,
   /** Reads feeds and watches them for two minutes: only those whose data
    *  differs from the fingerprint sent come with a frame. */
   readFeeds: (feeds: { id: string; fingerprint?: string }[]): Promise<FeedsRead> => hubCall<FeedsRead>(hub, "POST", "/api/desk/library/feeds/read", { feeds }),
