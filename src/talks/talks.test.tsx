@@ -14,6 +14,7 @@ class TalksHub {
   gone: GrantView[] = [];
   settings: TalkSettings = { stopAfterMinutes: 30, tellOnStart: true, showInChat: true, ownHubsFree: false, ownHubs: [] };
   linked = true;
+  late = false;
   calls: { method: string; path: string; body?: unknown }[] = [];
 
   add(talk: Talk, messages: TalkMessage[] = []) {
@@ -30,7 +31,8 @@ class TalksHub {
     if (grant) {
       const [, id, restore] = grant;
       if (restore) {
-        const was = this.gone.find((g) => g.id === id)!;
+        const was = this.gone.find((g) => g.id === id);
+        if (!was || this.late) throw new HubError(404, "unknown");
         this.grants = [was, ...this.grants];
         return { grant: was };
       }
@@ -48,6 +50,7 @@ class TalksHub {
       if (b.choice !== "no" && !this.linked) throw new HubError(409, "hub_not_linked");
       held.talk = b.choice === "no" ? { ...held.talk, state: "declined" } : { ...held.talk, state: "open", scope: b.choice === "once" ? "once" : b.until ? "until" : "always", until: b.until ?? null };
     }
+    if ((act === "say" || act === "stop") && held.talk.state !== "open") throw new HubError(409, "settled");
     if (act === "say") {
       const message: TalkMessage = { seq: held.messages.length + 1, speaker: "person", text: b.text!, passing: "queued", at: "2026-12-23T10:20:00Z" };
       held.messages.push(message);
@@ -75,7 +78,7 @@ const { useDesk } = await import("../hub/store");
 const { useSyncHubs } = await import("../board/syncStore");
 const { useUi } = await import("../shell/ui");
 const { TALKS_FEATURE } = await import("./api");
-const { closeTalk, decideTalk, resetTalks, talksMoved, useTalks } = await import("./store");
+const { closeTalk, decideTalk, resetTalks, stepIn, stopTalk, talksMoved, useTalks } = await import("./store");
 const { TalkRow } = await import("./TalkCard");
 const { TalkPanel } = await import("./TalkPanel");
 const { NeedsSection } = await import("../needs/NeedsSection");
@@ -181,6 +184,28 @@ describe("following talks", () => {
     await talksMoved(home);
     await expect(decideTalk({ hubId: "home", id: "t1" }, "once")).rejects.toThrow("Desk isn’t paired with elsewhere");
     expect(minted).not.toHaveBeenCalled();
+  });
+
+  it("says in words when the other hub still isn't linked after linking it", async () => {
+    hub.add(talk("t1"));
+    hub.linked = false;
+    minted.mockResolvedValue({ kind: "kept", offers: null });
+    await talksMoved(home);
+    await expect(decideTalk({ hubId: "home", id: "t1" }, "once")).rejects.toThrow("Desk couldn’t link that workspace just now. Try again.");
+  });
+
+  it("reads a talk that stopped by itself again when you stop it, never failing", async () => {
+    hub.add(talk("t1", { state: "open", scope: "once" }));
+    await talksMoved(home);
+    hub.talks.get("t1")!.talk = { ...hub.talks.get("t1")!.talk, state: "stopped", why: "time" };
+    await stopTalk({ hubId: "home", id: "t1" });
+    expect(useTalks.getState().lists.home?.[0]).toMatchObject({ state: "stopped", why: "time" });
+  });
+
+  it("says what you wrote wasn't sent when they had stopped talking", async () => {
+    hub.add(talk("t1", { state: "stopped", why: "revoked", scope: "always" }));
+    await expect(stepIn({ hubId: "home", id: "t1" }, "Carry on")).rejects.toThrow("They had stopped talking, so that wasn’t sent.");
+    expect(useTalks.getState().lists.home?.[0]?.state).toBe("stopped");
   });
 
   it("reads a request answered elsewhere again instead of failing", async () => {
@@ -346,6 +371,19 @@ describe("Settings → Agents", () => {
     await settledDown();
     expect(hub.calls.some((c) => c.method === "POST" && c.path === "/api/desk/agent-grants/g1/restore")).toBe(true);
     expect(screen.getByText("Always")).toBeTruthy();
+  });
+
+  it("says when it is too late to take a revoke back, and lets the pair go", async () => {
+    hub.grants = [grant("g1")];
+    render(<Agents />);
+    await settledDown();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke Desk and Quill" }));
+    await settledDown();
+    hub.late = true;
+    fireEvent.click(screen.getByRole("button", { name: "Undo revoking Desk and Quill" }));
+    await settledDown();
+    expect(screen.getByRole("alert").textContent).toBe("Too late to undo: allow the pair again when its agent next asks.");
+    expect(screen.queryByRole("button", { name: "Undo revoking Desk and Quill" })).toBeNull();
   });
 
   it("keeps your settings, your own machines' hubs with them", async () => {

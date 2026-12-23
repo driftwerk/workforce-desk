@@ -1,16 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useSyncHubs } from "../board/syncStore";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { syncHubId } from "../hub/boardSync";
 import { talksOf, type GrantView, type TalkSettings } from "../talks/api";
-import { keepsTalks, useTalks } from "../talks/store";
+import { inWords, keepsTalks, useTalks } from "../talks/store";
+import { HubError } from "../hub/client";
 import { PairMarks } from "../talks/TalkCard";
 import { lastTalked, namesOf, scopeWords, type Names } from "../talks/words";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
 import "../styles/talks.css";
+
+/** How long a revoke can be taken back, as the hub allows. */
+export const UNDO_FOR_MS = 10 * 60_000;
 
 /** How long a talk runs before it stops by itself, when you turn that on. */
 export const STOP_AFTER = 30;
@@ -97,10 +101,21 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
       setGrants(listed);
       useTalks.setState((s) => ({ settings: { ...s.settings, [hub.id]: rules } }));
     } catch (e) {
-      setProblem(plainError(e));
+      setProblem(plainError(inWords(e)));
     }
   }, [hub]);
   useEffect(() => void load(), [load, moved]);
+
+  const undoing = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = undoing.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  const forget = (id: string) => {
+    clearTimeout(undoing.current.get(id));
+    undoing.current.delete(id);
+    setRevoked(({ [id]: _was, ...rest }) => rest);
+  };
 
   const change = async (id: string, go: () => Promise<void>) => {
     setBusy(id);
@@ -109,7 +124,7 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
       await go();
       await load();
     } catch (e) {
-      setProblem(plainError(e));
+      setProblem(plainError(inWords(e)));
     }
     setBusy(null);
   };
@@ -117,12 +132,22 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
     change(g.id, async () => {
       await api.revoke(g.id);
       setRevoked((r) => ({ ...r, [g.id]: g }));
+      undoing.current.set(
+        g.id,
+        setTimeout(() => forget(g.id), UNDO_FOR_MS),
+      );
       setSaid("Revoked. Any conversation that pair had open has stopped, and next time they will have to ask you again.");
     });
   const undo = (g: GrantView) =>
     change(g.id, async () => {
-      await api.restore(g.id);
-      setRevoked(({ [g.id]: _was, ...rest }) => rest);
+      try {
+        await api.restore(g.id);
+      } catch (e) {
+        if (!(e instanceof HubError && e.status === 404)) throw e;
+        forget(g.id);
+        throw new Error("Too late to undo: allow the pair again when its agent next asks.");
+      }
+      forget(g.id);
       setSaid(`${g.scope === "once" ? "Put back" : "Allowed again"}. The conversations it stopped stay stopped.`);
     });
 
@@ -198,7 +223,7 @@ function TalkRules({ hub, settings }: { hub: HubAccount; settings: TalkSettings 
       const now = await talksOf(hub).putSettings({ ...settings, ...change, ownHubs: ownHubsOf(hubs) });
       useTalks.setState((s) => ({ settings: { ...s.settings, [hub.id]: now } }));
     } catch (e) {
-      setProblem(plainError(e));
+      setProblem(plainError(inWords(e)));
     }
     setSaving(false);
   };

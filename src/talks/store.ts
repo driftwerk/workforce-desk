@@ -115,6 +115,31 @@ const known = (ref: TalkRef): Talk | undefined => useTalks.getState().threads[ta
 
 const NOT_LINKED = "hub_not_linked";
 
+/** The hub's codes for a talk or grant, in words. */
+const REFUSED: Record<string, string> = {
+  [NOT_LINKED]: "Desk couldn’t link that workspace just now. Try again.",
+  unknown: "That isn’t there any more.",
+  no_talks: "This workspace’s hub doesn’t keep talks between agents.",
+};
+
+/** `e` as you read it: a hub's code in words, anything else as it is. */
+export const inWords = (e: unknown): unknown => (e instanceof HubError && REFUSED[e.message] ? new Error(REFUSED[e.message]) : e);
+
+/** Whether `e` says the talk had already moved on (stopped, ended or
+ *  answered elsewhere): it is read again, not refused. */
+const movedOn = (e: unknown): boolean => e instanceof HubError && e.status === 409 && e.message === "settled";
+
+/** Runs `change` on `hub`'s talks: one that had moved on reads them again
+ *  instead, and a refusal is thrown in words. */
+async function changing(hub: HubAccount, change: () => Promise<void>): Promise<void> {
+  try {
+    await change();
+  } catch (e) {
+    if (movedOn(e)) return void (await talksMoved(hub));
+    throw inWords(e);
+  }
+}
+
 /** Links the hub `talk`'s other agent is on to this computer's hub `local`,
  *  through the hub Desk is paired to there, as board sync links one. */
 async function linkFor(local: HubAccount, talk: Talk): Promise<void> {
@@ -132,23 +157,23 @@ async function linkFor(local: HubAccount, talk: Talk): Promise<void> {
  *  isn't yet. One answered elsewhere already is read again, not refused. */
 export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): Promise<void> {
   const hub = needHub(ref.hubId);
-  const api = talksOf(hub);
-  const decide = () => api.decide(ref.id, choice, until);
-  try {
-    kept(hub.id, await decide());
-  } catch (e) {
-    if (!(e instanceof HubError && e.status === 409)) throw e;
-    const talk = known(ref);
-    if (e.message !== NOT_LINKED || !talk) return void (await talksMoved(hub));
-    await linkFor(hub, talk);
-    kept(hub.id, await decide());
-  }
+  const decide = async () => kept(hub.id, await talksOf(hub).decide(ref.id, choice, until));
+  await changing(hub, async () => {
+    try {
+      await decide();
+    } catch (e) {
+      const talk = known(ref);
+      if (!(e instanceof HubError && e.status === 409 && e.message === NOT_LINKED && talk)) throw e;
+      await linkFor(hub, talk);
+      await decide();
+    }
+  });
 }
 
 /** `act` on talk `ref`, its answer put in place. */
-const acting = async (ref: TalkRef, act: (api: ReturnType<typeof talksOf>) => Promise<Talk>): Promise<void> => {
+const acting = (ref: TalkRef, act: (api: ReturnType<typeof talksOf>) => Promise<Talk>): Promise<void> => {
   const hub = needHub(ref.hubId);
-  kept(hub.id, await act(talksOf(hub)));
+  return changing(hub, async () => kept(hub.id, await act(talksOf(hub))));
 };
 
 export const stopTalk = (ref: TalkRef): Promise<void> => acting(ref, (api) => api.stop(ref.id));
@@ -157,7 +182,14 @@ export const resumeTalk = (ref: TalkRef): Promise<void> => acting(ref, (api) => 
 
 /** You step into talk `ref` with `text`: kept as yours, then read again. */
 export async function stepIn(ref: TalkRef, text: string): Promise<void> {
-  await talksOf(needHub(ref.hubId)).say(ref.id, text);
+  const hub = needHub(ref.hubId);
+  try {
+    await talksOf(hub).say(ref.id, text);
+  } catch (e) {
+    if (!movedOn(e)) throw inWords(e);
+    await talksMoved(hub);
+    throw new Error("They had stopped talking, so that wasn’t sent.");
+  }
   await readThread(ref);
 }
 
