@@ -24,7 +24,9 @@ import "../styles/connections.css";
 import { askAgent, askDeskTo } from "../ui/askDesk";
 import { ApproveAgain } from "../connections/ApproveAgain";
 import { AppForm, message, SAVED_WHERE, useFlow, useSetUpAgent, WaitingFor } from "../connections/flow";
+import { slackOf, type SlackApi } from "../hub/slack";
 import { CopyOffers } from "./CopyOffers";
+import { SlackReading } from "./SlackReading";
 
 
 /** `text` ending as a sentence does. */
@@ -135,6 +137,12 @@ const localApi = (): ConnectionsApi | null => {
   return hub ? connectionsOf(hub) : null;
 };
 
+/** What agents read of the person's Slack on the local hub. */
+const localSlack = (): SlackApi | null => {
+  const hub = useChat.getState().hubs.find((h) => h.local);
+  return hub ? slackOf(hub) : null;
+};
+
 /** The agents on this computer, for "Just one agent". */
 const useLocalAgents = (): { id: string; name: string }[] => {
   const hub = useChat((s) => s.hubs.find((h) => h.local));
@@ -157,13 +165,16 @@ const askDesk = (c: Connector | null): boolean => {
  *  person's agents or just one; each agent uses the ones picked for it. */
 export function Connections({
   api: given,
+  slack: givenSlack,
   ask = askDesk,
 }: {
   api?: ConnectionsApi;
+  slack?: SlackApi;
   /** Hands setting a service up to Desk's agent; false when there's none. */
   ask?: (c: Connector | null) => boolean;
 } = {}) {
   const [api] = useState<ConnectionsApi | null>(() => given ?? localApi());
+  const [slack] = useState<SlackApi | null>(() => givenSlack ?? localSlack());
   const [list, setList] = useState<Connector[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
@@ -249,6 +260,7 @@ export function Connections({
               key={c.id}
               api={api}
               connector={c}
+              slack={c.id === "slack" ? slack : null}
               open={i === list.findIndex((x) => x.connections.length >= 2)}
               reload={load}
               onNotice={setNotice}
@@ -267,6 +279,7 @@ export function Connections({
 function ServiceCard({
   api,
   connector: c,
+  slack,
   open: startOpen,
   reload,
   onNotice,
@@ -274,6 +287,8 @@ function ServiceCard({
 }: {
   api: ConnectionsApi;
   connector: Connector;
+  /** What agents read of Slack, under its workspaces. */
+  slack: SlackApi | null;
   /** Open at first: the first service of several connections. */
   open: boolean;
   reload: () => Promise<void>;
@@ -369,6 +384,7 @@ function ServiceCard({
               ))}
             </div>
           )}
+          {slack && count > 0 && <SlackReading api={slack} signedIn={count} />}
           {adding && (
             <AddConnection
               api={api}

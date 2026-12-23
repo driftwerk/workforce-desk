@@ -9,7 +9,7 @@ import type { HubRef } from "./net";
 
 /** How a connector is signed in to: its fields, GitHub's device sign-in
  *  (or a token in the fields), or a sign-in on the person's own app at the
- *  service (Google, FreeAgent). */
+ *  service (Google, FreeAgent, Slack). */
 export type SignIn = "fields" | "github" | "app";
 
 /** The person's own app at a service: `ready` (a sign-in can start),
@@ -358,7 +358,7 @@ export const forAll = (c: Connector): Connection[] => c.connections.filter((x) =
 export const agentOnly = (c: Connector): Connection[] => c.connections.filter((x) => x.level === "agent");
 
 /** The services an agent can set up itself, in Desk's own browser. */
-export const SET_UP_BY_AGENT = new Set(["jira", "linear", "datadog", "metabase", "github", "google", "freeagent", "bank"]);
+export const SET_UP_BY_AGENT = new Set(["jira", "linear", "datadog", "metabase", "github", "google", "freeagent", "slack", "bank"]);
 
 /** The app's own words at a service: what its identifier and secret are
  *  called there, and what its sign-in page asks of the person. */
@@ -370,6 +370,7 @@ export interface AppWords {
 
 const APP_WORDS: Record<string, AppWords> = {
   freeagent: { id: "OAuth identifier", secret: "OAuth secret", signInNote: "Choose the business on FreeAgent’s page." },
+  slack: { id: "Client ID", secret: "Client Secret", signInNote: "Choose the workspace on Slack’s page, then Allow." },
 };
 
 export const appWords = (service: string): AppWords => APP_WORDS[service] ?? { id: "Client ID", secret: "Client secret", signInNote: null };

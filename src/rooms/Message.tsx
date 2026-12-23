@@ -10,6 +10,7 @@ import { DESK_RICH_HOST } from "../shell/richHost";
 import { useChat } from "../chat/store";
 import { CardsOn } from "./cards";
 import { learnHost } from "./learnHost";
+import { CONVERSATION_DIRECTIVES, conversationDirective } from "./directives";
 import type { Relayed } from "../chat/relayed";
 import type { ChatMessage, DeliveryKind } from "../chat/types";
 import { DeskActions } from "../overview/DeskActions";
@@ -29,7 +30,6 @@ import { SetupCards, setupsSince } from "../chat/SetupCard";
 import { lonelySpan, proposalsMade, setupsStarted, type CardsAt } from "../chat/cards";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 import { WorkingNote } from "./BossConversation";
-import { LIBRARY_DIRECTIVES, libraryDirective } from "../library/Inline";
 
 /** What a delivered message is badged as, for the kinds that are shown. */
 export const DELIVERY_BADGES: Partial<Record<DeliveryKind, string>> = {
@@ -171,12 +171,13 @@ export const Message = memo(function Message({
 } & CardsAt) {
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
-  // A Library item an agent shows is its own hub's: the conversation's.
+  // A Library item an agent shows, or a Slack message it quotes, is its
+  // own hub's: the conversation's.
   const host = useMemo<RichHost>(
     () => ({
       ...DESK_RICH_HOST,
       ...learnHost(fileHub, origin?.agent),
-      ...(origin && { directive: libraryDirective(origin.hub), directiveNames: LIBRARY_DIRECTIVES }),
+      ...(origin && { directive: conversationDirective(origin.hub), directiveNames: CONVERSATION_DIRECTIVES }),
       answered,
       saveFile: saveMadeFile,
       submitForm: async (summary, values) => onSubmitForm(summary, values),
