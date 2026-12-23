@@ -288,14 +288,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     [history?.messages, history?.loadedAt, liveShown, around, byClientIds, starting, aside],
   );
   const drawer = useStepsDrawer();
-  const slot = useTurnSlot(isRunning(convo) && !answeringIn(convo), timeline.shown.findLast((m) => m.role === "user")?.id ?? null);
-  const listRef = useCallback(
-    (el: HTMLDivElement | null) => {
-      slot.list(el);
-      stay.list(el);
-    },
-    [slot.list, stay.list],
-  );
+  const slot = useTurnSlot(isRunning(convo) && !answeringIn(convo), timeline.shown.findLast((m) => m.role === "user")?.id ?? null, stay);
   const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
   const scrollerRef = useCallback(
     (el: HTMLDivElement | null) => {
@@ -405,7 +398,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const editGivenBack = useStable((why: string, restored: boolean) =>
     setEditNote(`${agent?.name}’s hub didn’t take your edit${why ? ` (${why})` : ""}.${restored ? " Your words are back in the box." : ""}`),
   );
-  const openSteps = useCallback((id: string, from: HTMLElement) => drawer.open({ kind: "message", id }, from), [drawer.open]);
   const threadStarted = useStable((id: string) => {
     latest();
     // Beside the DM in Rooms; a pane or the side panel stays as it is, its
@@ -666,7 +658,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                 if (e.currentTarget.scrollTop < 80 && history?.earlier === "idle") earlier();
               }}
             >
-              <div ref={listRef} className="dm-list">
+              <div ref={slot.list} className="dm-list">
                 {history?.more && (
                   <div className="history-note">
                     {history.earlier === "failed" ? (
@@ -752,7 +744,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                             asked={askedBy(shown, m, i)}
                             done={convo.done?.[m.id]}
                             latest={i === shown.length - 1 && !convo.working}
-                            onSteps={openSteps}
+                            stepsOpen={drawer.shows === m.id}
+                            onSteps={drawer.openMessage}
                           />
                         )}
                         {!editing && deleting !== m.id && m.startsThread && !overGroup && (
@@ -829,6 +822,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                 chatKey={activeAgent}
                 name={agent.name}
                 target={drawer.target}
+                opened={drawer.opened}
                 convo={convo}
                 tools={pending?.tools}
                 shown={shown}
@@ -853,6 +847,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             elsewhere={answersIn}
             last={lastTurn(shown, convo.done)}
             open={drawer.target?.kind === "live"}
+            shows={drawer.shows}
             onOpen={drawer.open}
           />
           {editNote && (
@@ -930,7 +925,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
 
 /** Back to the newest message from further up: how many the agent has said
  *  since, once it has said any. */
-function JumpPill({ arrived, onClick }: { arrived: number; onClick: () => void }) {
+export function JumpPill({ arrived, onClick }: { arrived: number; onClick: () => void }) {
   return (
     <button
       type="button"

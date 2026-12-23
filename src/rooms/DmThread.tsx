@@ -21,7 +21,7 @@ import { PendingSetups } from "../chat/SetupCard";
 import { relayedOf } from "../chat/relayed";
 import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
 import { sendWithFiles, unreachable } from "../attachments/send";
-import { DmMessage } from "./Rooms";
+import { DmMessage, JumpPill } from "./Rooms";
 import { repliesText } from "./ThreadBar";
 import { dayClock } from "../floor/time";
 import { AgentMark, YouMark } from "../ui/Mark";
@@ -206,6 +206,7 @@ const ThreadComposer = memo(function ThreadComposer({
   files,
   channel,
   writing,
+  onSent,
 }: {
   keyOf: string;
   parent: string;
@@ -218,6 +219,8 @@ const ThreadComposer = memo(function ThreadComposer({
   /** What writing in the channel does besides, said in its box: reopens a
    *  done one, lifts a stop. */
   writing?: string;
+  /** What you wrote went, or waits in the queue: the thread shows its end. */
+  onSent: () => void;
 }) {
   const send = useChat((s) => s.send);
   const enqueue = useChat((s) => s.enqueue);
@@ -252,6 +255,7 @@ const ThreadComposer = memo(function ThreadComposer({
       else if (!send(keyOf, text)) return setProblem(unreachable(name));
       setDraft("");
       copied(text);
+      onSent();
       return;
     }
     setSending(true);
@@ -260,6 +264,7 @@ const ThreadComposer = memo(function ThreadComposer({
         setDraft("");
         files.sent(picked);
         copied(text);
+        onSent();
       })
       .catch((err: unknown) => files.setProblem(err instanceof Error ? err.message : String(err)))
       .finally(() => setSending(false));
@@ -410,15 +415,7 @@ export function DmThreadBody({
   // The opening row keeps the window it had; its replies may answer it.
   const cards = cardsAt(first ? [first, ...replies] : replies);
   const drawer = useStepsDrawer();
-  const slot = useTurnSlot(!!turn && isRunning(turn.convo), replies.findLast((m) => m.role === "user")?.id ?? null);
-  const listRef = useCallback(
-    (el: HTMLDivElement | null) => {
-      slot.list(el);
-      stay.list(el);
-    },
-    [slot.list, stay.list],
-  );
-  const openSteps = useCallback((id: string, from: HTMLElement) => drawer.open({ kind: "message", id }, from), [drawer.open]);
+  const slot = useTurnSlot(!!turn && isRunning(turn.convo), replies.findLast((m) => m.role === "user")?.id ?? null, stay);
   useLayoutEffect(() => {
     slot.fit();
     stay.keep();
@@ -440,7 +437,7 @@ export function DmThreadBody({
         {head}
         <div className="timeline">
           <div ref={paneRef} className="room-scroll dm-scroll">
-            <div ref={listRef} className="dm-list">
+            <div ref={slot.list} className="dm-list">
               {first && (
                 <div className="room-msg thread-first">
                   <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(first)} />
@@ -473,7 +470,7 @@ export function DmThreadBody({
                     <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(m)} {...cards.get(m.id)} />
                     <Reactions emoji={reactionsOn.get(m.id)} />
                     {m.role === "assistant" && (
-                      <TurnOutcome chatKey={key} message={m} asked={askedBy(replies, m, i)} done={turn?.convo.done?.[m.id]} latest={i === replies.length - 1 && !turn?.convo.working} onSteps={openSteps} />
+                      <TurnOutcome chatKey={key} message={m} asked={askedBy(replies, m, i)} done={turn?.convo.done?.[m.id]} latest={i === replies.length - 1 && !turn?.convo.working} stepsOpen={drawer.shows === m.id} onSteps={drawer.openMessage} />
                     )}
                   </div>
                 ),
@@ -488,11 +485,13 @@ export function DmThreadBody({
               {slot.held && <div ref={slot.spacer} className="turn-slot" aria-hidden="true" />}
             </div>
           </div>
+          {stay.away && <JumpPill arrived={0} onClick={stay.toLatest} />}
           {drawer.target && (
             <StepsDrawer
               chatKey={turn?.key ?? key}
               name={agent.name}
               target={drawer.target}
+              opened={drawer.opened}
               convo={turn?.convo}
               tools={working?.tools}
               shown={replies}
@@ -510,9 +509,10 @@ export function DmThreadBody({
           connected={!!convo?.connected}
           last={lastTurn(replies, turn?.convo.done)}
           open={drawer.target?.kind === "live"}
+          shows={drawer.shows}
           onOpen={drawer.open}
         />
-        <ThreadComposer keyOf={key} parent={parent} agent={agent} hub={hub} connected={!!convo?.connected} busy={isRunning(convo)} files={files} channel={channel} writing={writing} />
+        <ThreadComposer keyOf={key} parent={parent} agent={agent} hub={hub} connected={!!convo?.connected} busy={isRunning(convo)} files={files} channel={channel} writing={writing} onSent={stay.toLatest} />
         {drop.dragging && <DropOverlay to={channel ? `#${channel}` : "the thread"} />}
       </div>
       <CopyOnSelect el={paneEl} />

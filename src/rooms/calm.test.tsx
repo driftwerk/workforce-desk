@@ -173,7 +173,7 @@ describe("a DM while its agent works", () => {
     expect(within(now).getByText("fs.read: deploy.log")).toBeTruthy();
   });
 
-  it("shows today's card for those who choose everything, and no chip for those who choose quiet", async () => {
+  it("shows today's card for those who choose everything, and a chip taking no room for those who choose quiet", async () => {
     useSettings.setState({ chatActivity: "everything" });
     const s = await open();
     const ref = await working(s);
@@ -182,7 +182,34 @@ describe("a DM while its agent works", () => {
     expect(screen.queryByRole("article", { name: "Allan’s turn" })).toBeNull();
     expect(screen.getByRole("button", { name: /^Thought for/ })).toBeTruthy();
     act(() => useSettings.setState({ chatActivity: "quiet" }));
-    expect(screen.queryByRole("button", { name: /^Thought for/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Thought for/ }).classList.contains("thought-chip-quiet")).toBe(true);
     expect(within(line()).getByRole("button", { name: /^Last turn: Thought for/ })).toBeTruthy();
+  });
+
+  it("leaves the focus in the box when the drawer you used turns to the answer's steps", async () => {
+    const s = await open();
+    const ref = await working(s);
+    fireEvent.click(within(line()).getByRole("button", { name: /Details/ }));
+    fireEvent.pointerDown(screen.getByRole("dialog", { name: "What Allan is doing" }));
+    box().focus();
+    await answers(s, ref);
+    expect(screen.getByRole("dialog", { name: "What Allan did" })).toBeTruthy();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("stops the turn on Esc in the box, with its steps or its queue open", async () => {
+    const cancel = vi.fn();
+    const was = useChat.getState().cancel;
+    useChat.setState({ cancel });
+    const s = await open();
+    await working(s);
+    fireEvent.click(within(line()).getByRole("button", { name: /Details/ }));
+    fireEvent.change(box(), { target: { value: "and staging" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    fireEvent.click(within(line()).getByRole("button", { name: "1 queued" }));
+    box().focus();
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(cancel).toHaveBeenCalledWith("dw/allan");
+    useChat.setState({ cancel: was });
   });
 });

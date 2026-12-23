@@ -7,6 +7,8 @@ import { useDesk, type RoomDraft } from "../hub/store";
 import type { Room, RoomMessage, Unread } from "../hub/types";
 import { useOutOfSight } from "../panels/Stage";
 import { AT_NEWEST_PX, useAnchoredScroll, useFollowEnd } from "../restore/scroll";
+import { useTurnSlot } from "../restore/slot";
+import { draftOver } from "./progress";
 import { useUi } from "../shell/ui";
 import { inRoom } from "../unread/badges";
 import { placeKey as readKey, type Place } from "../unread/places";
@@ -237,6 +239,9 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
   // window takes the view to the end, wherever it was.
   const mine = live ? messages.findLast((m) => m.author === "you")?.id : undefined;
   const sentLast = useRef(mine);
+  // The answers on their way keep the room they've taken, and grow below
+  // what you're reading once they outgrow it.
+  const slot = useTurnSlot(live && here.some((d) => !draftOver(d)), mine ?? null, { list: followed.list, leaveEnd: () => setAtEnd(false) });
   useLayoutEffect(() => {
     if (mine === sentLast.current) return;
     sentLast.current = mine;
@@ -250,6 +255,7 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
   useLayoutEffect(() => {
     const el = scroller.current;
     const held = hold.current;
+    slot.fit();
     if (!held) followed.follow();
     else if (el && held.window !== window) {
       const row = held.row && rowOf(el, held.row.id);
@@ -451,7 +457,7 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
   return (
     <div className="timeline">
       <div ref={pane} className="room-scroll" onScroll={onScroll} onKeyDown={onKeyDown} onFocus={onFocus}>
-        <div ref={followed.list} className="room-list">
+        <div ref={slot.list} className="room-list">
           {parent && (
             <>
               {dayBefore(parent)}
@@ -543,6 +549,7 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
               </button>
             </div>
           )}
+          {slot.held && <div ref={slot.spacer} className="turn-slot" aria-hidden="true" />}
         </div>
       </div>
       {menu && (

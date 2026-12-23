@@ -4692,8 +4692,12 @@ button.activity-open:hover .activity-more {
 /* An answer's steps, folded into one chip under it. */
 .thought-chip {
   align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  block-size: 22px;
   margin-left: 48px;
-  padding: 2px 10px;
+  padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
@@ -4705,6 +4709,23 @@ button.activity-open:hover .activity-more {
 .thought-chip:hover {
   color: var(--text);
   border-color: var(--muted);
+}
+/* Its row, kept while the answer is written: the chip comes into it. */
+.thought-chip-held {
+  visibility: hidden;
+}
+/* A quiet chat's chip takes no room: it shows in the gap under its answer
+   while that is pointed at or focused. */
+.thought-chip-quiet {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  opacity: 0;
+  z-index: 1;
+}
+.room-msg:hover > .thought-chip-quiet,
+.room-msg:focus-within > .thought-chip-quiet {
+  opacity: 1;
 }
 /* The steps beside the chat, over it: opening them never narrows what
    you're reading. */

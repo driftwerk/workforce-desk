@@ -8,7 +8,6 @@ import { useTurnSlot } from "./slot";
 // under the other, the pane 800px tall and scrolled `scrolled` down.
 const PANE_PX = 800;
 let scrolled = 0;
-let sightChanged: () => void = () => {};
 
 const heightOf = (el: Element): number =>
   el.classList.contains("turn-slot") ? Number.parseFloat((el as HTMLElement).style.height) || 0 : Number((el as HTMLElement).dataset.h ?? 0);
@@ -26,23 +25,20 @@ function layout(this: Element): DOMRect {
 
 beforeEach(() => {
   scrolled = 0;
+  left.mockClear();
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(layout);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
     return this.classList.contains("room-scroll") ? PANE_PX : 0;
   });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("room-scroll") ? listHeight() : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("room-scroll") ? scrolled : 0;
+  });
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(on: () => void) {
-        sightChanged = on;
-      }
       observe() {}
       disconnect() {}
     },
@@ -56,9 +52,12 @@ afterEach(() => {
 
 type Row = { id: string; h: number };
 
+const left = vi.fn();
+const follower = { list: () => {}, leaveEnd: left };
+
 function Chat({ running, rows }: { running: boolean; rows: Row[] }) {
   const from = rows.findLast((r) => r.id.startsWith("u") || r.id.startsWith("k"))?.id ?? null;
-  const slot = useTurnSlot(running, from);
+  const slot = useTurnSlot(running, from, follower);
   useLayoutEffect(() => slot.fit());
   return (
     <div className="room-scroll">
@@ -74,8 +73,15 @@ function Chat({ running, rows }: { running: boolean; rows: Row[] }) {
   );
 }
 
+
 const spacer = () => document.querySelector<HTMLElement>(".turn-slot");
 const listHeight = () => document.querySelector(".dm-list")!.getBoundingClientRect().height;
+const atEnd = () => (scrolled = Math.max(0, listHeight() - PANE_PX));
+const scrollTo = (top: number) => {
+  scrolled = top;
+  act(() => void document.querySelector(".room-scroll")!.dispatchEvent(new Event("scroll")));
+};
+const earlier: Row = { id: "old", h: 2_000 };
 
 describe("the room a turn holds", () => {
   it("is there as the turn starts, so its first words move nothing", () => {
@@ -90,48 +96,64 @@ describe("the room a turn holds", () => {
     rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
     expect(spacer()!.style.height).toBe("300px");
     expect(listHeight()).toBe(tall);
-    rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "a1", h: 500 }]} />);
+  });
+
+  it("grows below what you're reading once the turn outgrows it: the chat leaves its end", () => {
+    const { rerender } = render(<Chat running rows={[earlier, { id: "u1", h: 60 }]} />);
+    expect(left).not.toHaveBeenCalled();
+    rerender(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 100 }]} />);
+    expect(left).not.toHaveBeenCalled();
+    rerender(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 500 }]} />);
+    expect(left).toHaveBeenCalledTimes(1);
     expect(spacer()!.style.height).toBe("0px");
-    expect(listHeight()).toBe(560);
   });
 
-  it("stays while it's in sight after the turn, and lets go once it's out of sight", () => {
-    const rows = [{ id: "u1", h: 60 }, { id: "a1", h: 120 }];
+  it("doesn't leave the end for a message you send into the turn, and stays as tall through it", () => {
     const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
-    rerender(<Chat running={false} rows={rows} />);
-    expect(spacer()!.style.height).toBe("300px");
-    scrolled = 2_000;
-    act(() => sightChanged());
-    expect(spacer()).toBeNull();
-    rerender(<Chat running={false} rows={rows} />);
-    expect(spacer()).toBeNull();
+    rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }, { id: "u2", h: 40 }]} />);
+    expect(left).not.toHaveBeenCalled();
+    expect(listHeight()).toBe(60 + 420 + 40 + RESERVE_PX);
   });
 
-  it("lets go at once of a turn that ends out of sight", () => {
-    const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
-    scrolled = 2_000;
-    rerender(<Chat running={false} rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
+  it("stays after the turn while letting go would move what's in sight, and lets go once it wouldn't", () => {
+    const { rerender } = render(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
+    atEnd();
+    rerender(<Chat running={false} rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 40 }]} />);
+    expect(spacer()!.style.height).toBe("380px");
+    scrollTo(scrolled - 100);
+    expect(spacer()).not.toBeNull();
+    scrollTo(scrolled - 300);
     expect(spacer()).toBeNull();
   });
 
-  it("starts again with the next turn", () => {
-    const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
-    rerender(<Chat running={false} rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
-    rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }, { id: "u2", h: 40 }]} />);
-    expect(spacer()!.style.height).toBe(`${RESERVE_PX}px`);
+  it("lets go at once where that moves nothing: a turn ending out of sight, or in a chat shorter than its pane", () => {
+    const { rerender, unmount } = render(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
+    rerender(<Chat running={false} rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
+    expect(spacer()).toBeNull();
+    unmount();
+    const short = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
+    short.rerender(<Chat running={false} rows={[{ id: "u1", h: 60 }, { id: "a1", h: 40 }]} />);
+    expect(spacer()).toBeNull();
+  });
+
+  it("is taken up by what you write next, and a turn starting over it never shortens the chat", () => {
+    const { rerender } = render(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "card", h: 900 }]} />);
+    atEnd();
+    rerender(<Chat running={false} rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 40 }]} />);
+    const tall = listHeight();
+    rerender(<Chat running={false} rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 40 }, { id: "u2", h: 60 }]} />);
+    expect(listHeight()).toBe(tall);
+    rerender(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 40 }, { id: "u2", h: 60 }]} />);
+    expect(listHeight()).toBe(tall);
+    expect(left).not.toHaveBeenCalled();
   });
 
   it("holds through your message becoming the hub's copy under another id", () => {
-    const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
-    rerender(<Chat running={false} rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
+    const { rerender } = render(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
+    atEnd();
+    rerender(<Chat running={false} rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
     expect(spacer()!.style.height).toBe("300px");
-    rerender(<Chat running={false} rows={[{ id: "k1", h: 60 }, { id: "a1", h: 120 }]} />);
+    rerender(<Chat running={false} rows={[earlier, { id: "k1", h: 60 }, { id: "a1", h: 120 }]} />);
     expect(spacer()!.style.height).toBe("300px");
-  });
-
-  it("holds through a message you send into the turn as it runs", () => {
-    const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
-    rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }, { id: "u2", h: 40 }]} />);
-    expect(listHeight()).toBe(60 + 420 + 40 + 420);
   });
 });

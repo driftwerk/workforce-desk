@@ -15,19 +15,25 @@ export type DrawerTarget = { kind: "live" } | { kind: "message"; id: string };
 
 /** A chat's drawer: what it shows, opened `from` a control that gets the
  *  focus back when it closes from inside, or the chat's box once that
- *  control has gone. */
+ *  control has gone; `shows` is the answer it's open on. `opened` counts
+ *  the times it was asked for, which take the focus to it; the drawer
+ *  turning to an answer by itself (`setTarget`) doesn't. */
 export function useStepsDrawer() {
   const [target, setTarget] = useState<DrawerTarget | null>(null);
+  const [opened, setOpened] = useState(0);
   const opener = useRef<HTMLElement | null>(null);
   const open = useCallback((next: DrawerTarget, from: HTMLElement) => {
     opener.current = from;
     setTarget(next);
+    setOpened((n) => n + 1);
   }, []);
+  const openMessage = useCallback((id: string, from: HTMLElement) => open({ kind: "message", id }, from), [open]);
   const close = useCallback((refocus: HTMLElement | null) => {
     setTarget(null);
     if (refocus) (opener.current?.isConnected ? opener.current : refocus).focus();
   }, []);
-  return { target, open, close, setTarget };
+  const shows = target?.kind === "message" ? target.id : undefined;
+  return { target, shows, opened, open, openMessage, close, setTarget };
 }
 
 /** The box a chat's drawer `el` is beside, to type in. */
@@ -35,7 +41,7 @@ const boxBeside = (el: HTMLElement | null): HTMLElement | null =>
   el?.closest(".thread-body, .room")?.querySelector<HTMLElement>("[data-composer] textarea") ?? null;
 
 /** What an answer's turn ran: as its hub kept it, else as it was heard. */
-const stepsShownOf = (m: ChatMessage) => (m.steps?.length ? stepsOf(m.steps) : toolSteps(m.tools, Date.now(), true));
+const stepsShownOf = (m: ChatMessage) => (m.steps?.length ? stepsOf(m.steps) : toolSteps(m.tools, 0, true));
 
 /** The steps of a chat's turn, beside it and over it: opening it never
  *  changes the chat's width, so nothing in it moves. The turn under way
@@ -45,6 +51,7 @@ export function StepsDrawer({
   chatKey,
   name,
   target,
+  opened,
   convo,
   tools,
   shown,
@@ -55,6 +62,8 @@ export function StepsDrawer({
   chatKey: string;
   name: string;
   target: DrawerTarget;
+  /** How many times it has been asked for: each takes the focus to it. */
+  opened: number;
   convo: ConversationState | undefined;
   tools?: ToolCall[];
   /** The chat's messages as shown: the answers a target can be. */
@@ -77,7 +86,7 @@ export function StepsDrawer({
   const gone = target.kind === "message" && !message;
   useEffect(() => {
     head.current?.focus();
-  }, [target.kind]);
+  }, [opened]);
   useEffect(() => {
     if (!ended && !gone) return;
     if (ended && used.current && answer && stepCount(answer)) onTarget({ kind: "message", id: answer.id });

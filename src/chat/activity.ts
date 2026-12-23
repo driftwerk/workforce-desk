@@ -1,4 +1,4 @@
-import { elapsed } from "../rooms/progress";
+import { elapsed, stepsLabel } from "../rooms/progress";
 import type { TurnDone } from "./conversation";
 import type { Queue } from "./queue";
 import type { ChatMessage } from "./types";
@@ -42,8 +42,6 @@ export const lineWords = (status: TurnStatus, live: Live, steps: readonly StepSh
 export const lineMeta = (live: Live, count: number, now: number): string =>
   [elapsed(turnClock(live, now)), count ? `Step ${count}` : null].filter(Boolean).join(" · ");
 
-const stepsWord = (n: number): string => `${n} step${n === 1 ? "" : "s"}`;
-
 /** How many steps an answer's turn ran: as its hub kept them, else as
  *  they were heard. */
 export const stepCount = (m: ChatMessage): number => m.steps?.length || m.tools.length;
@@ -51,8 +49,8 @@ export const stepCount = (m: ChatMessage): number => m.steps?.length || m.tools.
 /** The chip on an answer: what its turn took, as far as it's known. */
 export const thoughtLabel = (done: TurnDone | undefined, steps: number): string | null => {
   const n = Math.max(done?.steps ?? 0, steps);
-  if (done) return [`Thought for ${elapsed(done.ms)}`, n ? stepsWord(n) : null].filter(Boolean).join(" · ");
-  return n ? stepsWord(n) : null;
+  if (done) return [`Thought for ${elapsed(done.ms)}`, n ? stepsLabel(n) : null].filter(Boolean).join(" · ");
+  return n ? stepsLabel(n) : null;
 };
 
 /** The latest answer in `shown`, and its chip where it has one. */
@@ -71,9 +69,10 @@ export const queueLabel = (queue: Queue | undefined): string | null =>
 export const RESERVE_PX = 160;
 export const reserveFloor = (paneHeight: number): number => Math.min(RESERVE_PX, Math.round(paneHeight * 0.4));
 
-/** A turn's room once its tail measures `tail`: as tall as the most it has
- *  held, and the spacer that makes up the difference. */
-export const reserveOf = (reserved: number, tail: number): { reserved: number; pad: number } => {
-  const next = Math.max(reserved, tail);
-  return { reserved: next, pad: next - tail };
+/** A turn's room once what's above its spacer measures `content`: never
+ *  less than the `least` it has held, and the spacer that makes up the
+ *  difference. */
+export const roomOf = (least: number, content: number): { least: number; pad: number } => {
+  const next = Math.max(least, content);
+  return { least: next, pad: next - content };
 };

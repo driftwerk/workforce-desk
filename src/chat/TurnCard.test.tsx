@@ -123,10 +123,22 @@ describe("how a turn ended", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("shows no chip when chats are kept quiet", () => {
-    useSettings.setState({ chatActivity: "quiet" });
-    render(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3 }} latest onSteps={vi.fn()} />);
+  it("keeps the chip's row while the answer is written, so the chip moves nothing as it comes", () => {
+    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ status: "streaming" })} latest onSteps={vi.fn()} />);
+    const held = document.querySelector(".thought-chip-held")!;
+    expect(held.getAttribute("aria-hidden")).toBe("true");
     expect(screen.queryByRole("button")).toBeNull();
+    rerender(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3 }} latest onSteps={vi.fn()} />);
+    expect(document.querySelector(".thought-chip-held")).toBeNull();
+    expect(screen.getByRole("button", { name: "Thought for 1m 05s · 3 steps" }).className).toBe("thought-chip");
+  });
+
+  it("in a quiet chat, keeps no row for the chip, which shows over its answer pointed at or focused", () => {
+    useSettings.setState({ chatActivity: "quiet" });
+    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ status: "streaming" })} latest onSteps={vi.fn()} />);
+    expect(document.querySelector(".thought-chip")).toBeNull();
+    rerender(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3 }} latest onSteps={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Thought for 1m 05s · 3 steps" }).className).toBe("thought-chip thought-chip-quiet");
     useSettings.setState({ chatActivity: "normal" });
   });
 

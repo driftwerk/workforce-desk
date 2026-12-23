@@ -152,7 +152,8 @@ export const Message = memo(function Message({
   relayed?: Relayed | null;
   /** The tools an agent's turn ran for it, shown folded away. */
   steps?: readonly Step[];
-  /** Its steps open from the chip under it, so aren't folded in here. */
+  /** Its steps open from the chip under it, so neither they nor its tools
+   *  show in it. */
   stepsInChip?: boolean;
   /** A form in it was answered already: it stays locked. */
   answered?: boolean;
@@ -234,7 +235,7 @@ export const Message = memo(function Message({
           {message.edited && <span className="faint small msg-edited"> (edited)</span>}
           {chips}
         </span>
-        <ToolChips tools={message.tools} live={message.status === "streaming"} />
+        {!stepsInChip && <ToolChips tools={message.tools} live={message.status === "streaming"} />}
         {/* A plan card says all its own header does, and shows it while it can't;
             anything else the boss said with it (its closing summary) stays. */}
         {fromExtras && message.desk ? (

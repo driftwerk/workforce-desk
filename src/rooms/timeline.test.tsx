@@ -123,6 +123,14 @@ describe("a room's timeline", () => {
     expect(pane.scrollTop).toBe(300);
   });
 
+  it("holds room at the end for answers on their way, and lets it go once none is", () => {
+    useDesk.setState({ timelines: { r1: [msg("a", Date.now() - 1000, { author: "you" })] }, roomDrafts: { r1: [draft("Two")] } });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    expect(container.querySelector(".room-list > .turn-slot:last-child")).toBeTruthy();
+    act(() => useDesk.setState({ roomDrafts: { r1: [{ ...draft("Two"), state: "stopped" }] } }));
+    expect(container.querySelector(".turn-slot")).toBeNull();
+  });
+
   it("reads the earlier page near the top and keeps the reader where they were", async () => {
     const now = Date.now();
     const older = [msg("a", now - 5000), msg("b", now - 4000)];

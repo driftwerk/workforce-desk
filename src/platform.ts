@@ -1,4 +1,3 @@
-import type { ChatActivity } from "./settings/chatActivity";
 import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -7,6 +6,7 @@ import type { Attachment, HubAccount } from "./chat/types";
 import type { LearnLanguage } from "./voice/api";
 import type { AgentAlarm, AgentNotice } from "./alarms/alarm";
 import type { Spoken } from "./voice/updates";
+import type { ChatActivity } from "./settings/chatActivity";
 import type { BrainChoice } from "./crew/brain";
 import type { DeskGroup, Ungrouped } from "./groups/model";
 import type { HubConnection } from "./hub/client";

@@ -15,7 +15,7 @@ Mockups (approved): A one still activity line, B thinking folds into the reply, 
 - `DirectMessage` (`src/rooms/Rooms.tsx`): agent DMs, boss chats, a group's boss conversation, grid panes and the side panel (`inPane`).
 - `DmThreadBody` (`src/rooms/DmThread.tsx`): DM threads, and work channels through `ChannelPane`.
 
-Both have their own composer (`DmComposer`, `ThreadComposer`) with Stop, Queue and `QueuedMessages`. Rooms with several agents (`RoomView`) draw their own drafts and are not touched.
+Both have their own composer (`DmComposer`, `ThreadComposer`) with Stop, Queue and `QueuedMessages`. Rooms with several agents (`RoomView`) draw their own drafts in `Timeline`, whose `useFollowEnd` pins to the end on every change of height in the same way: a draft's progress growing, then the draft giving way to its posted message. They get the same reserved slot (C).
 
 ## Design
 
@@ -31,7 +31,7 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
 
 | Mode | While working | On answer |
 |---|---|---|
-| Quiet | the line only | nothing extra (Failed + Retry still shows) |
+| Quiet | the line only | nothing extra; the chip shows over the answer only while it's pointed at or focused, taking no room (Failed + Retry still shows) |
 | Normal | the line only | "Thought for 41s · 6 steps ›" chip |
 | Everything | the line, plus today's `TurnCard` in the chat inside the reserved slot | the chip |
 
@@ -44,7 +44,7 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
 - `stepCount(message)` counts the answer's steps: the hub's kept `steps`, else the `tools` heard live.
 - `lastTurn(shown, done)` gives the latest answer and its chip, for the idle line.
 - `queueLabel(queue)` gives "2 queued" or "1 waiting" (a paused queue).
-- `reserveFloor(paneHeight)` and `reserveOf(reserved, tail)` give the slot's least room and the next `{ reserved, pad }` (C).
+- `reserveFloor(paneHeight)` and `roomOf(least, content)` give the slot's least room and the next `{ least, pad }` (C).
 
 ### A. `ActivityLine` (`src/chat/ActivityLine.tsx`)
 
@@ -67,7 +67,7 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
   - `{ kind: "message", id }`: that answer's steps through the existing `Steps` (the hub's kept `steps`, else the tools heard live, through `toolSteps`, which `progressOf` now shares), and its `TurnDone` (time, steps, tokens, cost through `doneParts`) when known.
 - Escape and × close it. Focus moves to its heading when it opens. When it closes with focus inside, focus goes back to the control that opened it (taken from the click's `currentTarget`, since a clicked button doesn't take focus in WebKit), or to the chat's box once that control has gone.
 - A live drawer closes itself when the turn ends, unless you have used it since it opened (a pointer press or a key inside it). In that case it turns into the answer's steps.
-- `useStepsDrawer()` holds the target and the opener per view.
+- `useStepsDrawer()` holds the target, the opener and how many times it was asked for, per view. Only an ask moves the focus to the drawer: the drawer turning to the answer's steps by itself leaves the focus where it is (the box you went back to).
 
 ### TurnCard refactor
 
@@ -77,18 +77,19 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
 
 ### B. The chip
 
-`TurnOutcome` keeps Failed + Retry in every mode. Otherwise, outside Quiet, it shows the chip: a button "Thought for 41s · 6 steps ›" that opens the drawer on that message. `DmMessage` passes `stepsInChip` to `Message`, which then leaves out its "What X did" details (the steps still count its setups and proposals). The chip replaces both `TurnDoneLine` and those details, so there is one way to see them. `DmThreadBody` gets `TurnOutcome` too. `TurnDoneLine` becomes `doneParts`, in the drawer's footer.
+`TurnOutcome` keeps Failed + Retry in every mode. Otherwise it shows the chip: a button "Thought for 41s · 6 steps ›" that opens the drawer on that message. While the answer is written, an invisible chip holds its row, so the chip arriving moves nothing. In Quiet there is no row: the chip is laid over the gap under the answer, shown while the answer's row is pointed at or has the focus, so the steps of any answer can still be found. `DmMessage` passes `stepsInChip` to `Message`, which then leaves out its "What X did" details and its tool chips (the steps still count its setups and proposals): tool chips appearing above a streaming answer pushed its words down. The chip replaces `TurnDoneLine`, those details and the tool chips, so there is one way to see them. `DmThreadBody` gets `TurnOutcome` too. `TurnDoneLine` becomes `doneParts`, in the drawer's footer.
 
 ### C. The reserved slot: `useTurnSlot` (`src/restore/slot.ts`)
 
 The streaming answer renders inside the message list, so the slot is a spacer, not a wrapper:
 
-- The tail is the content after your last message (from its row's bottom to the spacer's top).
-- `reserved` starts at `floor` (160px, at most 40% of the pane) when a turn starts and only ratchets up to the tallest tail seen. `pad = reserved − tail` is written straight to the spacer's style. The list's height therefore never drops while the turn is engaged, and `useStayPut`'s write to the end is a no-op until the answer is taller than the slot.
-- The slot is engaged while the turn runs, and held afterwards until the spacer is out of sight (IntersectionObserver on the pane). At that point it is released (pad 0, unmounted) without anyone seeing.
-- The room starts again when a turn starts (the rising edge of `running`), not when the id of your last message changes. A kept copy taking your message's place under another id must not shrink it, and neither must a message you send into a running boss turn. The id only says where to measure from.
+- The room is the least the list stays as tall as. A spacer at the end makes the content up to it: `pad = least − content`, written straight to the spacer's style. `least` only ratchets up while the room is held, so the list never gets shorter.
+- It is set again (never lower) when a turn starts (the rising edge of `running`) and when your last message changes: at least the bottom of your last message plus `floor` (160px, at most 40% of the pane). A message you write while a room is still held takes up its space instead of adding to it, and a kept copy of your message under another id changes nothing.
+- While the turn runs and it outgrows the room, it grows below what you are reading: the hook calls its follower's `leaveEnd` (`useStayPut.leaveEnd` in DMs and threads, which holds what is in sight and shows "↓ Jump to latest"; `useFollowEnd.setAtEnd(false)` in rooms). Nothing follows the end, as mockup C says. Your own message, sent with the end in view, still shows: sending goes to the latest (the thread's composer now does too, and threads get the same pill).
+- The room is held while the turn runs, and after it until letting it go moves nothing: the place the pane is scrolled to is still there without it (it is out of sight below, the chat is shorter than its pane, or nothing is left of it). It is checked as the turn ends, as the chat changes and as the pane scrolls. A short answer at the end of a long chat keeps its room until you scroll up or write again.
 - A boss turn answering you in a thread holds no room in the DM.
-- Fitting runs before `stay.keep()` in the same layout effect, and on a ResizeObserver created before `useStayPut`'s, for heights no render changed (images, highlighting).
+- `fit` runs before `stay.keep()` (or `followed.follow()`) in the same layout effect, and on a ResizeObserver created before the follower's, for heights no render changed (images, highlighting).
+- Rooms: `Timeline` holds a room while any of its drafts is live, measured from your last message there.
 - Scrolled up, `useStayPut` already holds your place. The pill now reads "↓ N new" when something arrived and "↓ Jump to latest" otherwise.
 
 ### D. A still message box
@@ -96,13 +97,13 @@ The streaming answer renders inside the message list, so the slot is a spacer, n
 - Stop leaves both composers for the line. Esc in the box still stops.
 - The submit button has a fixed inline size (`.composer-send`) wide enough for Send, Queue, Reply and Sending…, so a label change never moves the textarea.
 - `QueuedMessages` leaves the form for the line's popover.
-- The box grows only with your own text, up to 6 lines, then scrolls inside.
+- The box grows only with your own text, up to its existing cap (200px), then scrolls inside.
 
 ## Edge cases
 
 - Reload mid-turn: the slot engages on the first render.
 - No user message in a thread yet: the tail is measured from the list's top.
-- A boss's long turn with working notes: the slot holds through it.
+- A boss's long turn with working notes: the slot holds through it, and through the notes folding into "N working notes · Show them" after it. The New divider is placed once, when the chat opens, so it never moves anything.
 - The drawer is open on an answer that an edit sets aside: it closes when the message is gone.
 - The line for a disconnected agent says "reconnecting…".
 - Panes in a narrow container: the line hides its meta below 520px and keeps 40px.
@@ -119,8 +120,10 @@ No todos or partial implementations. No comments that aren't absolutely needed. 
 - `calm.test.tsx` (DM):
   - The box's buttons and classes are identical idle and busy, with no Stop in the form and the queue outside the form.
   - Normal shows no turn card while working and shows the chip on the answer, which opens the drawer.
-  - Quiet shows no chip; Everything shows the card.
+  - Quiet shows its chip laid over the answer; Everything shows the card.
   - The pill reads "↓ 2 new".
-- `slot.test.ts`: the hook with ResizeObserver and IntersectionObserver stubbed. The pad keeps the total while the tail shrinks during a turn, is released once out of sight after the turn, and resets on a new message.
+- `slot.test.tsx`: the hook laid out by hand. The room is there as a turn starts, never shrinks while the turn runs, leaves the end once outgrown (not for your own message), stays after the turn while letting go would move what's in sight and lets go once it wouldn't, is taken up by what you write next without a new turn shortening the chat, and holds through a kept copy.
+- `timeline.test.tsx`: a room holds the slot while a draft is live and lets it go after.
+- `calm.test.tsx` also: the drawer turning to the answer leaves the focus in the box; Esc in the box stops the turn with the drawer and the queue open; Quiet's chip takes no room.
 - `Chat.test.tsx`: the three modes save, Normal is the default, and the boss link shows when there is an overseer.
 - Existing tests that looked for Stop, the queue in the composer, "Done ·" or the TurnCard in Normal move to the new homes.

@@ -1,25 +1,55 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { reserveFloor, reserveOf } from "../chat/activity";
-import { messageRow } from "./scroll";
+import { reserveFloor, roomOf } from "../chat/activity";
 
-/** Whether `el` is out of sight in `pane`. */
-const outOfSight = (el: HTMLElement, pane: HTMLElement): boolean => {
-  const r = el.getBoundingClientRect();
-  const p = pane.getBoundingClientRect();
-  return r.top >= p.bottom || r.bottom <= p.top;
+/** The row of message `id` in `pane`, a DM's or a room's. */
+const rowFor = (pane: HTMLElement, id: string): HTMLElement | null => {
+  const v = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&");
+  const el = pane.querySelector<HTMLElement>(`[data-message-id="${v}"], [data-row="${v}"]`);
+  return el?.closest<HTMLElement>(".room-msg") ?? el;
 };
 
-/** The room a chat holds for its turn: everything after your last message
- *  (`from`, the row it's measured from), made up to the tallest it has been
- *  by a spacer at the end of the list, so the list never gets shorter while
- *  the turn is held and the answer writes into room already there. A turn
- *  is held while it runs (`running`) and after, until its room is out of
- *  sight: then it lets go without anyone seeing. The next turn to start
- *  starts a new room; your message becoming the hub's copy doesn't.
+/** How much shorter `list` gets without its last child `spacer`, the gap
+ *  before it too. */
+const spanOf = (spacer: HTMLElement, list: HTMLElement): number => {
+  const before = spacer.previousElementSibling?.getBoundingClientRect().bottom ?? list.getBoundingClientRect().top;
+  return spacer.getBoundingClientRect().bottom - before;
+};
+
+/** Whether what `pane` holds getting `span` shorter at its end would move
+ *  nothing in sight: the place it's scrolled to is still there without it. */
+const freeToGo = (pane: HTMLElement, span: number): boolean => pane.scrollTop <= Math.max(0, pane.scrollHeight - span - pane.clientHeight) + 1;
+
+/** What follows a chat's end: what grows in it (`list`), and letting go of
+ *  the end with what's in sight held where it is (`leaveEnd`). */
+export interface EndFollower {
+  list: (el: HTMLElement | null) => void;
+  leaveEnd: () => void;
+}
+
+/** The room held for a turn: the least its list stays as tall as, set again
+ *  (never lower) as a turn starts and as your last message changes. */
+interface Room {
+  turn: number;
+  from: string | null;
+  anchored: boolean;
+  least: number;
+}
+const NO_ROOM: Room = { turn: -1, from: null, anchored: false, least: 0 };
+
+/** The room a chat holds for its turn, so nothing in sight moves while the
+ *  agent works. A spacer at the end of the list makes it up to the tallest
+ *  it has been, and at least to room for an answer under your last message
+ *  (`from`): the answer writes into room already there, and nothing giving
+ *  way to it shortens the chat. Once the turn outgrows that room, it grows
+ *  below what you're reading: the chat leaves its end (`follower`) and
+ *  keeps what's in sight. A turn is held while it runs (`running`) and
+ *  after, until letting go of its room moves nothing. What you write
+ *  meanwhile takes up the room still held.
  *
- *  `list` is what holds the messages, its spacer `spacer`, rendered while
- *  `held`; `fit` measures again, before anything follows the end. */
-export function useTurnSlot(running: boolean, from: string | null) {
+ *  `list` is what holds the messages, `spacer` the last thing in it,
+ *  rendered while `held`; `fit` measures again, before anything follows
+ *  the end. */
+export function useTurnSlot(running: boolean, from: string | null, follower: EndFollower) {
   const [kept, setKept] = useState(running);
   const [was, setWas] = useState(running);
   const [turn, setTurn] = useState(0);
@@ -28,77 +58,71 @@ export function useTurnSlot(running: boolean, from: string | null) {
     if (running) setTurn((n) => n + 1);
   }
   if (running && !kept) setKept(true);
-  const turnNow = useRef(turn);
-  turnNow.current = turn;
-  const runningNow = useRef(running);
-  runningNow.current = running;
-  const fromNow = useRef(from);
-  fromNow.current = from;
+  const now = useRef({ turn, running, from, follower });
+  now.current = { turn, running, from, follower };
   const box = useRef<HTMLElement | null>(null);
   const pad = useRef<HTMLElement | null>(null);
-  const room = useRef<{ turn: number; reserved: number }>({ turn: -1, reserved: 0 });
+  const room = useRef<Room>(NO_ROOM);
+
+  const letGo = useCallback(() => {
+    const el = pad.current;
+    const list = box.current;
+    const pane = list?.parentElement;
+    if (el && list && pane && !now.current.running && freeToGo(pane, spanOf(el, list))) setKept(false);
+  }, []);
 
   const fit = useCallback(() => {
     const list = box.current;
     const el = pad.current;
     if (!list || !el) return;
     const pane = list.parentElement ?? list;
-    const start = fromNow.current ? messageRow(pane, fromNow.current) : null;
-    const top = start ? (start.closest<HTMLElement>(".room-msg") ?? start).getBoundingClientRect().bottom : list.getBoundingClientRect().top;
-    const tail = Math.max(0, el.getBoundingClientRect().top - top);
-    if (room.current.turn !== turnNow.current || !room.current.reserved) room.current = { turn: turnNow.current, reserved: reserveFloor(pane.clientHeight) };
-    const next = reserveOf(room.current.reserved, tail);
-    room.current.reserved = next.reserved;
+    const top = list.getBoundingClientRect().top;
+    const content = el.getBoundingClientRect().top - top;
+    const { turn, running, from } = now.current;
+    const r = room.current;
+    const start = from ? rowFor(pane, from) : null;
+    const fresh = r.turn !== turn || r.from !== from || (!r.anchored && !!start);
+    const least = fresh ? Math.max(r.least, (start ? start.getBoundingClientRect().bottom - top : content) + reserveFloor(pane.clientHeight)) : r.least;
+    const next = roomOf(least, content);
+    if (running && !fresh && next.least > least) now.current.follower.leaveEnd();
+    room.current = { turn, from, anchored: !!start, least: next.least };
     el.style.height = `${next.pad}px`;
-  }, []);
+    if (!running) letGo();
+  }, [letGo]);
 
-  const letGo = useCallback(() => {
-    const el = pad.current;
-    const pane = el?.parentElement?.parentElement;
-    if (el && pane && !runningNow.current && outOfSight(el, pane)) setKept(false);
-  }, []);
-
-  const observer = useRef<ResizeObserver | null>(null);
+  const watching = useRef<(() => void) | null>(null);
   const list = useCallback(
     (el: HTMLElement | null) => {
-      observer.current?.disconnect();
-      observer.current = null;
+      watching.current?.();
+      watching.current = null;
       box.current = el;
-      if (!el || typeof ResizeObserver === "undefined") return;
-      observer.current = new ResizeObserver(fit);
-      observer.current.observe(el);
-    },
-    [fit],
-  );
-
-  const sight = useRef<IntersectionObserver | null>(null);
-  const spacer = useCallback(
-    (el: HTMLElement | null) => {
-      sight.current?.disconnect();
-      sight.current = null;
-      pad.current = el;
-      if (!el) {
-        room.current = { turn: -1, reserved: 0 };
-        return;
-      }
-      fit();
-      if (typeof IntersectionObserver === "undefined") return;
-      sight.current = new IntersectionObserver(letGo, { root: el.parentElement?.parentElement ?? null });
-      sight.current.observe(el);
+      const pane = el?.parentElement;
+      // Watched before what follows the end, so the room is fitted first.
+      const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+      if (el) observer?.observe(el);
+      pane?.addEventListener("scroll", letGo, { passive: true });
+      watching.current = () => {
+        observer?.disconnect();
+        pane?.removeEventListener("scroll", letGo);
+      };
+      now.current.follower.list(el);
     },
     [fit, letGo],
+  );
+
+  const spacer = useCallback(
+    (el: HTMLElement | null) => {
+      pad.current = el;
+      if (el) fit();
+      else room.current = NO_ROOM;
+    },
+    [fit],
   );
 
   useEffect(() => {
     if (!running) letGo();
   }, [running, letGo]);
-  useEffect(
-    () => () => {
-      observer.current?.disconnect();
-      sight.current?.disconnect();
-    },
-    [],
-  );
+  useEffect(() => () => watching.current?.(), []);
 
   return { list, spacer, fit, held: running || kept };
 }

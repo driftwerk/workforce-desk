@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { QueuedMessages } from "../rooms/QueuedMessages";
 import { lineMeta, lineWords, queueLabel } from "./activity";
 import type { ConversationState } from "./conversation";
@@ -55,6 +55,7 @@ export function ActivityLine({
   elsewhere,
   last,
   open,
+  shows,
   onOpen,
 }: {
   /** The conversation the turn runs in: where Pause and Stop reach it. */
@@ -71,6 +72,8 @@ export function ActivityLine({
   last?: { id: string; label: string } | null;
   /** The drawer is open on the turn under way. */
   open: boolean;
+  /** The answer the drawer is open on, if it is. */
+  shows?: string;
   onOpen: (target: DrawerTarget, from: HTMLElement) => void;
 }) {
   const paused = useChat((s) => s.paused[turnKey]);
@@ -116,7 +119,13 @@ export function ActivityLine({
             {words}
           </span>
           {last && !elsewhere && (
-            <button type="button" className="link small activity-last" aria-haspopup="dialog" onClick={(e) => onOpen({ kind: "message", id: last.id }, e.currentTarget)}>
+            <button
+              type="button"
+              className="link small activity-last"
+              aria-haspopup="dialog"
+              aria-expanded={shows === last.id}
+              onClick={(e) => onOpen({ kind: "message", id: last.id }, e.currentTarget)}
+            >
               Last turn: {last.label} ›
             </button>
           )}
@@ -150,6 +159,8 @@ export function ActivityLine({
 function QueuedOnLine({ queueKey, name, busy }: { queueKey: string; name: string; busy: boolean }) {
   const queue = useChat((s) => s.queues[queueKey]);
   const [open, setOpen] = useState(false);
+  const id = useId();
+  const opener = useRef<HTMLButtonElement>(null);
   const editing = !!queue?.editing;
   const label = queueLabel(queue);
   useEffect(() => {
@@ -161,17 +172,26 @@ function QueuedOnLine({ queueKey, name, busy }: { queueKey: string; name: string
   if (!label) return null;
   return (
     <span className="activity-queued">
-      <button type="button" className="chip activity-queued-btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button
+        ref={opener}
+        type="button"
+        className="chip activity-queued-btn"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
         {label}
       </button>
       {open && (
         <div
+          id={id}
           className="activity-queue"
           onKeyDown={(e) => {
             if (e.key !== "Escape" || e.defaultPrevented) return;
             e.preventDefault();
             e.stopPropagation();
             setOpen(false);
+            opener.current?.focus();
           }}
         >
           <QueuedMessages to={queueKey} name={name} busy={busy} />

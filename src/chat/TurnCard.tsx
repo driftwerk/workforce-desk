@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AgentMark } from "../ui/Mark";
-import { elapsed } from "../rooms/progress";
+import { elapsed, stepsLabel } from "../rooms/progress";
 import { useNow } from "./WorkingRow";
 import {
   agentStatus,
@@ -325,7 +325,7 @@ export function TurnCard({
 export const doneParts = (done: TurnDone): string[] =>
   [
     elapsed(done.ms),
-    done.steps ? `${done.steps} step${done.steps === 1 ? "" : "s"}` : null,
+    done.steps ? stepsLabel(done.steps) : null,
     done.tokens !== undefined ? `${shortCount(done.tokens)} tokens` : null,
     done.cost !== undefined ? dollars(done.cost) : null,
   ].filter((x): x is string => !!x);
@@ -377,14 +377,17 @@ export const askedBy = (shown: readonly ChatMessage[], m: ChatMessage, i: number
   shown.slice(0, i).findLast((x) => x.role === "user");
 
 /** Below an agent's answer, how its turn ended: Failed, with Retry on the
- *  latest, which asks what it answered again; or, unless chats are kept
- *  quiet, what it took, which opens its steps (`onSteps`). */
+ *  latest, which asks what it answered again; or what it took, which opens
+ *  its steps (`onSteps`). Its row is held while the answer is written, so
+ *  it moves nothing as it comes; a quiet chat shows it only over the
+ *  answer's row pointed at or focused, taking no room. */
 export function TurnOutcome({
   chatKey,
   message,
   asked,
   done,
   latest,
+  stepsOpen = false,
   onSteps,
 }: {
   chatKey: string;
@@ -392,6 +395,8 @@ export function TurnOutcome({
   asked?: ChatMessage;
   done?: TurnDone;
   latest: boolean;
+  /** Its steps are open beside the chat. */
+  stepsOpen?: boolean;
   onSteps: (id: string, from: HTMLElement) => void;
 }) {
   const quiet = useSettings((s) => s.chatActivity === "quiet");
@@ -410,10 +415,17 @@ export function TurnOutcome({
         )}
       </span>
     );
-  const label = quiet || message.status === "streaming" ? null : thoughtLabel(done, stepCount(message));
+  if (message.status === "streaming") return quiet ? null : <span className="thought-chip thought-chip-held" aria-hidden="true" />;
+  const label = thoughtLabel(done, stepCount(message));
   return (
     label && (
-      <button type="button" className="thought-chip" aria-haspopup="dialog" onClick={(e) => onSteps(message.id, e.currentTarget)}>
+      <button
+        type="button"
+        className={`thought-chip${quiet ? " thought-chip-quiet" : ""}`}
+        aria-haspopup="dialog"
+        aria-expanded={stepsOpen}
+        onClick={(e) => onSteps(message.id, e.currentTarget)}
+      >
         {label}
         <span aria-hidden="true"> ›</span>
       </button>

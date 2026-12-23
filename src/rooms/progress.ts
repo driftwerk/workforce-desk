@@ -31,7 +31,8 @@ export const elapsed = (ms: number): string => {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 };
 
-const count = (n: number) => `${n} step${n === 1 ? "" : "s"}`;
+/** "1 step", "6 steps". */
+export const stepsLabel = (n: number): string => `${n} step${n === 1 ? "" : "s"}`;
 
 /** Tool calls as steps, a running one timed to `now`, or unfinished once
  *  its turn is `over`. */
@@ -43,17 +44,20 @@ export const toolSteps = (tools: readonly ToolCall[], now: number, over: boolean
       t.startedAt === undefined ? null : t.done ? (t.endedAt === undefined ? null : (t.endedAt - t.startedAt) / 1000) : over ? null : (now - t.startedAt) / 1000,
   }));
 
-/** A draft's progress at `now`; `asked` when a Floor need placed in its
- *  thread names its member. */
 const OVER: Partial<Record<RoomDraft["state"], string>> = { failed: "Failed", interrupted: "Interrupted", stopped: "Stopped" };
 
+/** Whether a draft can't go on: failed, interrupted or stopped. */
+export const draftOver = (d: RoomDraft): boolean => !!OVER[d.state];
+
+/** A draft's progress at `now`; `asked` when a Floor need placed in its
+ *  thread names its member. */
 export const progressOf = (d: RoomDraft, now: number, asked = false): Progress => {
-  const over = d.state === "failed" || d.state === "interrupted" || d.state === "stopped";
+  const over = draftOver(d);
   // Asked but not yet answering: nothing has run, and no clock is started.
   const waitingTurn = d.state === "queued" || d.state === "connecting" || d.state === "busy";
   const waiting = !over && (d.prompts.length > 0 || asked);
   const steps = toolSteps(d.tools, now, over);
-  const counted = steps.length ? count(steps.length) : null;
+  const counted = steps.length ? stepsLabel(steps.length) : null;
   const [label, clock, steps_] = waiting
     ? ["Waiting on you", null, null]
     : over

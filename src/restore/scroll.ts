@@ -200,7 +200,7 @@ const firstInSight = (pane: HTMLElement): Anchor | null => {
 };
 
 /** The row of message `id` in `pane`. */
-export const messageRow = (pane: HTMLElement, id: string): HTMLElement | null =>
+const messageRow = (pane: HTMLElement, id: string): HTMLElement | null =>
   pane.querySelector<HTMLElement>(`[data-message-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&")}"]`);
 
 /** How far up you scroll to leave the newest message while it grows. */
@@ -299,6 +299,16 @@ export function useStayPut(place: string | null, settled: boolean) {
     if (place) useUi.getState().setAnchor(place, null);
   }, [keep, place]);
 
+  /** Stops following the newest message, if it was: what's in sight now
+   *  is held, and what grows below it grows out of sight. */
+  const leaveEnd = useCallback(() => {
+    const el = node.current;
+    if (!el || !atEnd.current) return;
+    atEnd.current = false;
+    held.current = firstInSight(el);
+    measure();
+  }, [measure]);
+
   /** Shows message `id` near the top, and holds it there. */
   const showAt = useCallback(
     (id: string, offset = 24) => {
@@ -383,5 +393,5 @@ export function useStayPut(place: string | null, settled: boolean) {
    *  during a render, it's what you've seen so far. */
   const following = useCallback(() => atEnd.current, []);
 
-  return { pane, list, keep, toLatest, showAt, away, following };
+  return { pane, list, keep, toLatest, showAt, leaveEnd, away, following };
 }

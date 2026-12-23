@@ -199,7 +199,6 @@ export const turnView = (live: Live, tools: readonly ToolCall[], now: number) =>
   return { status: turnStatus(live, now), steps, earlier, earlierMs, count: live.paused?.steps ?? earlier + steps.length };
 };
 
-
 /** The last thing it did, in a few words. */
 const lastDone = (steps: readonly StepShown[], actions: readonly ActionShown[], w: Working | null): string | null => {
   const action = actions.at(-1);

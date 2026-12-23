@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activityOf } from "../settings/chatActivity";
-import { lastTurn, lineMeta, lineWords, queueLabel, reserveFloor, reserveOf, RESERVE_PX, thoughtLabel } from "./activity";
+import { lastTurn, lineMeta, lineWords, queueLabel, reserveFloor, RESERVE_PX, roomOf, thoughtLabel } from "./activity";
 import type { Turn } from "./conversation";
 import { turnView, type Live } from "./turnStatus";
 import type { ChatMessage, TurnProgress } from "./types";
@@ -95,15 +95,15 @@ describe("what's queued, on the line", () => {
 });
 
 describe("the room a turn holds", () => {
-  it("never gets shorter while held, its spacer making up what the turn's tail lost", () => {
-    const start = reserveOf(reserveFloor(800), 0);
-    expect(start).toEqual({ reserved: RESERVE_PX, pad: RESERVE_PX });
-    const card = reserveOf(start.reserved, 420);
-    expect(card).toEqual({ reserved: 420, pad: 0 });
-    const answer = reserveOf(card.reserved, 120);
-    expect(answer).toEqual({ reserved: 420, pad: 300 });
-    expect(120 + answer.pad).toBe(card.reserved);
-    expect(reserveOf(answer.reserved, 600)).toEqual({ reserved: 600, pad: 0 });
+  it("never gets shorter while held, its spacer making up what the turn lost", () => {
+    const start = roomOf(reserveFloor(800), 0);
+    expect(start).toEqual({ least: RESERVE_PX, pad: RESERVE_PX });
+    const card = roomOf(start.least, 420);
+    expect(card).toEqual({ least: 420, pad: 0 });
+    const answer = roomOf(card.least, 120);
+    expect(answer).toEqual({ least: 420, pad: 300 });
+    expect(120 + answer.pad).toBe(card.least);
+    expect(roomOf(answer.least, 600)).toEqual({ least: 600, pad: 0 });
   });
 
   it("starts at most at 40% of a short pane", () => {
