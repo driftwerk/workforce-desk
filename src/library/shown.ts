@@ -13,11 +13,13 @@ import { libraryOf, type ItemDetail } from "./api";
 // screen. What was read last stays while the hub can't be reached.
 
 /** What Desk has of one item shown: what it read last, and why the last
- *  read failed. `gone` once the hub says there's no such item you can
- *  see. */
+ *  read failed: the hub couldn't be reached (`unreached`), it refused in
+ *  its words (`refused`), or it says there's no such item you can see
+ *  (`gone`). */
 export interface ShownState {
   detail: ItemDetail | null;
-  failed: string | null;
+  unreached: boolean;
+  refused: string | null;
   gone: boolean;
 }
 
@@ -36,7 +38,7 @@ const mounted = new Map<string, number>();
 const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs.find((h) => h.id === hubId);
 
 const kept = (key: string, change: (had: ShownState) => ShownState): void =>
-  useShown.setState((s) => ({ items: { ...s.items, [key]: change(s.items[key] ?? { detail: null, failed: null, gone: false }) } }));
+  useShown.setState((s) => ({ items: { ...s.items, [key]: change(s.items[key] ?? { detail: null, unreached: false, refused: null, gone: false }) } }));
 
 /** Reads the item `key` names from its hub; an answer for one since off
  *  screen, or from a hub since unpaired or paired again, is dropped. */
@@ -50,11 +52,12 @@ async function read(key: string): Promise<void> {
   };
   try {
     const detail = await libraryOf(hub).get(id, version);
-    if (same()) kept(key, () => ({ detail, failed: null, gone: false }));
+    if (same()) kept(key, () => ({ detail, unreached: false, refused: null, gone: false }));
   } catch (e) {
     if (!same()) return;
-    const gone = e instanceof HubError && e.status === 404;
-    kept(key, (had) => ({ detail: gone ? null : had.detail, failed: plainError(e), gone }));
+    const answered = e instanceof HubError;
+    const gone = answered && e.status === 404;
+    kept(key, (had) => ({ detail: gone ? null : had.detail, unreached: !answered, refused: answered && !gone ? plainError(e) : null, gone }));
   }
 }
 

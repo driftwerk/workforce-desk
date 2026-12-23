@@ -12,7 +12,7 @@ import { changeAsk, sourceOf, unreachableText, UNLINKED_HUB } from "./words";
 import "../styles/library.css";
 
 // A widget or an app an agent shows in its reply (`library.show`), drawn
-// live in the conversation. It's always the item of that name on the hub
+// live in the conversation. It's always the item of that id on the hub
 // the conversation is on, read there as you: a directive never names a
 // hub, and one that does is not believed, so a remote agent shows only its
 // own hub's items, fed by its own hub's feeds.
@@ -65,7 +65,8 @@ function InlineItem({ hubId, id, version, label }: { hubId: string; id: string; 
   if (detail?.entry.kind === "feed") return <Note label={label}>“{detail.entry.name}” is a feed, which a widget shows: it’s in the Library on {hub.label}.</Note>;
   if (detail) return <Shown hubId={hubId} hubLabel={hub.label} remote={!hub.local} copyable={!hub.local && !hub.machine} detail={detail} unreachable={unreachable} />;
   if (shown?.gone) return <Note label={label}>This isn’t in the Library on {hub.label} any more, or isn’t yours to see.</Note>;
-  if (unreachable || shown?.failed) return <Note label={label}>{unreachableText(hub.label)} It shows here once it’s back.</Note>;
+  if (unreachable || shown?.unreached) return <Note label={label}>{unreachableText(hub.label)} It shows here once it’s back.</Note>;
+  if (shown?.refused) return <Note label={label}>{shown.refused}</Note>;
   return <Note label={label}>Fetching…</Note>;
 }
 

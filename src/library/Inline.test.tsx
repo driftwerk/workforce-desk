@@ -54,10 +54,12 @@ class FakeHub {
   calls: { method: string; path: string; body?: unknown }[] = [];
   items: Item[] = [];
   down = false;
+  refuse: string | null = null;
   copied: Copy | null = null;
   answer(method: string, path: string, body?: unknown): unknown {
     this.calls.push({ method, path, body });
     if (this.down) throw new Error("couldn’t connect");
+    if (this.refuse) throw new HubError(400, this.refuse);
     const url = new URL(path, "http://hub");
     if (url.pathname === "/api/desk/library/feeds/read") {
       return { feeds: (body as { feeds: { id: string }[] }).feeds.map(({ id }) => ({ id, frame: FRAME, rows: 2, fingerprint: "fp", error: null, fetched_at: AT, refreshing: false, sealed: false })), missing: [] };
@@ -188,6 +190,13 @@ describe("a widget shown in a conversation", () => {
     shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
     await settled();
     expect(screen.getByText("Can’t reach the team hub right now. It shows here once it’s back.")).toBeTruthy();
+  });
+
+  it("says what its hub said when it refused to give it", async () => {
+    teamHub.refuse = "The Library can't be read just now.";
+    shown(team, `::widget[Hub release pipeline]{id=${WIDGET}}`);
+    expect(await screen.findByText("The Library can't be read just now.")).toBeTruthy();
+    expect(screen.queryByText(/Can’t reach/)).toBeNull();
   });
 
   it("isn't drawn when you may not see it there, and falls back to its name when it names no item", async () => {
