@@ -77,7 +77,7 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
 
 ### B. The chip
 
-`TurnOutcome` keeps Failed + Retry in every mode. Otherwise, outside Quiet, it shows `ThoughtChip`: a button "Thought for 41s · 6 steps ›" that opens the drawer on that message. `DmMessage` passes `stepsInChip` to `Message`, which then leaves out its "What X did" details (the steps still count its setups and proposals). The chip replaces both `TurnDoneLine` and those details, so there is one way to see them. `DmThreadBody` gets `TurnOutcome` too. `TurnDoneLine` becomes `doneParts`, in the drawer's footer.
+`TurnOutcome` keeps Failed + Retry in every mode. Otherwise, outside Quiet, it shows the chip: a button "Thought for 41s · 6 steps ›" that opens the drawer on that message. `DmMessage` passes `stepsInChip` to `Message`, which then leaves out its "What X did" details (the steps still count its setups and proposals). The chip replaces both `TurnDoneLine` and those details, so there is one way to see them. `DmThreadBody` gets `TurnOutcome` too. `TurnDoneLine` becomes `doneParts`, in the drawer's footer.
 
 ### C. The reserved slot: `useTurnSlot` (`src/restore/slot.ts`)
 
