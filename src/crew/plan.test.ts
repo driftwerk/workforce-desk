@@ -21,6 +21,7 @@ import {
   liveCard,
   isCardText,
   pausedLabel,
+  runsOtherwise,
   planGroups,
   planNote,
   standOf,
@@ -117,6 +118,15 @@ describe("the plan card's words", () => {
     expect(standing(running).text).toBe("Running");
     expect(standing({ ...running, revision: 2 })).toEqual({ text: "A change waits for you", look: "blocked" });
     expect(awaiting({ ...running, state: "dropped", revision: 2 })).toBe(false);
+  });
+
+  it("reads what a plan runs as changed when it starts, stops or a revision of it applies, and not otherwise", () => {
+    const running = { state: "running" as const, approvedRevision: 2, paused: null };
+    expect(runsOtherwise(undefined, running)).toBe(true);
+    expect(runsOtherwise(running, { ...running })).toBe(false);
+    expect(runsOtherwise(running, { ...running, approvedRevision: 3 })).toBe(true);
+    expect(runsOtherwise(running, { ...running, state: "paused", paused: "person" })).toBe(true);
+    expect(runsOtherwise({ ...running, state: "paused", paused: "person" }, running)).toBe(true);
   });
 
   it("says a plan-limit pause as a sentence until when, and every other with its reason after a colon", () => {

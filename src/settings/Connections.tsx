@@ -1014,7 +1014,7 @@ function DeviceSignIn({
 /** A sign-in on the person's own app at the service (Google, FreeAgent):
  *  the app first, once (made by the agent, or kept from the person), then
  *  the browser. */
-function AppSignIn({
+export function AppSignIn({
   api,
   connector: c,
   at,

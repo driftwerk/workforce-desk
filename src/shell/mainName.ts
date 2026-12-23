@@ -14,6 +14,7 @@ export function useMainName(): string {
   if (view === "board") return "Board";
   if (view === "notices") return "Notifications";
   if (view === "needs") return "Needs you";
+  if (view === "calendars") return "Calendars";
   if (view === "grids") return grid ?? "Grids";
   return room ?? agent ?? "Rooms";
 }
