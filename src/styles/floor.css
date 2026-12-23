@@ -188,6 +188,36 @@
 
 /* ── Plans ──────────────────────────────────────────────────────────────── */
 
+/* The board's head: its label, and "Check now" with what it found. */
+.plan-board-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.plan-board-head .usage-check {
+  margin-left: auto;
+  align-items: flex-end;
+  text-align: right;
+}
+.usage-check {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.usage-check-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.usage-check-lines:empty {
+  display: none;
+}
 .plan-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
