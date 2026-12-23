@@ -19,6 +19,7 @@ import { DESK_RICH_HOST } from "../shell/richHost";
 import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
 import { APPS_FEATURE } from "./api";
+import { GrantAllow } from "./GrantAllow";
 import { linksOf, useFeeds } from "./feeds";
 import { actOn, openedApp, openLibrary, undoClick, useLibrary, type Held } from "./store";
 import { useWidgetFeeds } from "./WidgetCard";
@@ -131,7 +132,7 @@ function AppHead({ held: { hubId, item } }: { held: Held }) {
 function Running({ held, spec }: { held: Held; spec: AppSpec }) {
   const { hubId, item } = held;
   const links = useMemo(() => linksOf(item), [item]);
-  const { frames, lines, stale } = useWidgetFeeds(hubId, spec, links);
+  const { frames, lines, stale, grants } = useWidgetFeeds(hubId, spec, links);
   const runs = useChat((s) => !!s.hubFeatures[hubId]?.has(APPS_FEATURE));
   const unreachable = useFeeds((s) => !!s.unreachable[hubId]);
   const [picks, setPicks] = useState<Record<number, Picks>>({});
@@ -216,6 +217,9 @@ function Running({ held, spec }: { held: Held; spec: AppSpec }) {
             <p key={l} className="small muted lib-feed-line">
               {l}
             </p>
+          ))}
+          {grants.map(([skill, r]) => (
+            <GrantAllow key={skill} hubId={r.hubId} feedId={r.feedId} skill={skill} />
           ))}
           <div className="lib-app-bar">
             <span className="small lib-app-said">{runs ? goAheadLine(published, pickedCount, lasting) : "This workspace can’t run apps’ actions yet."}</span>

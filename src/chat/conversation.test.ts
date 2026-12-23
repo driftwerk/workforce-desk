@@ -807,6 +807,20 @@ describe("a Desk connection's turns", () => {
     });
   });
 
+  it("counts each delivery pushed outside a turn, for its cards to be read from the hub's copy", () => {
+    const live = run([declared, stamp("typing")]);
+    const card = { plan: { id: "p1", revision: 2 } };
+    const s = reduce(reduce(live, { type: "message", content: "Suggested: start the fixes", id: "d1" }), {
+      type: "message",
+      content: "A plan to review",
+      id: "d2",
+      desk: card,
+    });
+    expect(s.pushed).toBe(2);
+    expect(s.messages.at(-1)).toMatchObject({ id: "d2", desk: card });
+    expect(reduce(s, stamp("stream_start")).pushed).toBe(2);
+  });
+
   it("puts a turn's files on its answer and its draft", () => {
     const file = {
       filename: "chart.png",

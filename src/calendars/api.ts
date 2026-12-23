@@ -1,3 +1,4 @@
+import type { DeskBatch } from "../chat/types";
 import { hubCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 
@@ -6,7 +7,9 @@ import type { HubRef } from "../hub/net";
 // by Desk), iCloud's by password and calendar links, each with its
 // colour slot and whether it is shown, and the saved views over them. A hub
 // that keeps them says `desk.calendars` on its link, and `calendars_changed`
-// whenever one of them, or an event on a Desk calendar, changes.
+// whenever one of them, or an event on a Desk calendar, changes. Changes
+// made on the screen go through `act`: at once on a Desk calendar, after
+// your go-ahead on a card on any other, each with Undo for a while.
 
 export const CALENDARS_FEATURE = "desk.calendars";
 
@@ -64,6 +67,8 @@ export interface Occurrence {
   calendar: string;
   id: string;
   occurrence?: string;
+  /** The series a connected calendar's occurrence is of. */
+  series?: string;
   title: string;
   when: When;
   location?: string;
@@ -202,6 +207,31 @@ export interface EventChange extends Partial<EventFields> {
   revision?: number;
 }
 
+export interface Which {
+  scope?: Scope;
+  occurrence?: string;
+  revision?: number;
+}
+
+/** A change made on the screen to an event of any calendar you can write to. */
+export type Act =
+  | { create: EventFields & { calendar: string } }
+  | { update: EventChange & { calendar: string; event: string; series?: string } }
+  | { delete: Which & { calendar: string; event: string; series?: string } };
+
+/** Made at once, with whether it can be taken back, or asked on a card first. */
+export type ActAnswer = { done: { act: string; undo: boolean } } | { asking: { act: string; batch: DeskBatch } };
+
+export type ActState = "asking" | "done" | "refused" | "failed" | "undone";
+
+export interface Acted {
+  id: string;
+  state: ActState;
+  said?: string | null;
+  /** Until when it can be taken back, while it can. */
+  undo_until?: string | null;
+}
+
 export type ViewFields = Pick<SavedView, "name" | "calendars">;
 
 const BASE = "/api/desk/calendars";
@@ -224,14 +254,9 @@ export const calendarsOf = (hub: HubRef) => ({
   disconnectIcloud: (account: string): Promise<ICloud> => hubCall<ICloud>(hub, "DELETE", `${at("icloud")}${query({ account })}`),
   events: ({ from, to, zone, view }: Ask): Promise<Window> => hubCall<Window>(hub, "GET", `${at("events")}${query({ from, to, zone, view })}`),
   free: async (body: FreeAsk): Promise<Slot[]> => (await hubCall<{ slots: Slot[] }>(hub, "POST", at("free"), body)).slots,
-  create: async (calendar: string, body: EventFields): Promise<Occurrence> =>
-    (await hubCall<{ occurrence: Occurrence }>(hub, "POST", at(calendar, "events"), body)).occurrence,
-  update: async (calendar: string, event: string, body: EventChange): Promise<Occurrence> =>
-    (await hubCall<{ occurrence: Occurrence }>(hub, "PATCH", at(calendar, "events", event), body)).occurrence,
-  delete: async (calendar: string, event: string, which: { scope?: Scope; occurrence?: string } = {}): Promise<void> =>
-    void (await hubCall(hub, "DELETE", `${at(calendar, "events", event)}${query(which)}`)),
-  restore: async (calendar: string, event: string, occurrence: string): Promise<Occurrence> =>
-    (await hubCall<{ occurrence: Occurrence }>(hub, "POST", at(calendar, "events", event, "restore"), { occurrence })).occurrence,
+  act: (body: Act): Promise<ActAnswer> => hubCall<ActAnswer>(hub, "POST", at("act"), body),
+  acted: async (id: string): Promise<Acted> => (await hubCall<{ act: Acted }>(hub, "GET", at("acts", id))).act,
+  undo: (id: string): Promise<ActAnswer> => hubCall<ActAnswer>(hub, "POST", at("acts", id, "undo")),
   addView: async (body: ViewFields): Promise<SavedView> => (await hubCall<{ view: SavedView }>(hub, "POST", at("views"), body)).view,
   changeView: async (id: string, body: ViewFields): Promise<SavedView> =>
     (await hubCall<{ view: SavedView }>(hub, "PATCH", at("views", id), body)).view,

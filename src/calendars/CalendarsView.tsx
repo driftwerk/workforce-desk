@@ -1,21 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
 import { useMinute } from "../floor/RightNow";
 import { Popover } from "../ui/Popover";
 import { plainError } from "../ui/plainError";
 import { SegRadios } from "../ui/Segmented";
-import type { Calendar, Occurrence } from "./api";
+import { changeable, updating, writableOf } from "./acting";
+import type { Calendar, Occurrence, Scope, When } from "./api";
 import { AddCalendar } from "./AddCalendar";
 import { AgendaList } from "./AgendaList";
 import { CalendarList } from "./Aside";
-import { EventForm, type Notice } from "./EventForm";
+import { placed, useDrag } from "./drag";
+import { EventForm } from "./EventForm";
 import { EventPopover } from "./EventPopover";
 import { draftAt, rangeText, todayIn, wall, type Day, type Draft, type Mode } from "./layout";
 import { Chevron, MiniMonth } from "./MiniMonth";
 import { MonthGrid } from "./MonthGrid";
+import { MoveChoice } from "./MoveChoice";
 import {
   calendarsHub,
   calendarsIn,
+  change,
   goBy,
   goTo,
   goToday,
@@ -24,11 +29,14 @@ import {
   readCalendars,
   readWindow,
   setMode,
+  setNotice,
   shownNow,
   shownOccurrences,
   toggleFree,
+  undoChange,
   useCalendars,
   viewerZone,
+  type Notice,
 } from "./store";
 import { WeekGrid } from "./WeekGrid";
 import "../styles/calendars.css";
@@ -41,7 +49,10 @@ const MODES: readonly (readonly [Mode, string])[] = [
 ];
 const STEP_NAME: Record<Mode, string> = { day: "day", week: "week", month: "month", agenda: "week" };
 
-type Opening = { kind: "event"; occurrence: Occurrence; from: HTMLElement } | { kind: "new"; draft: Draft; from: HTMLElement | null };
+type Opening =
+  | { kind: "event"; occurrence: Occurrence; from: HTMLElement }
+  | { kind: "new"; draft: Draft; from: HTMLElement | null }
+  | { kind: "move"; occurrence: Occurrence; when: When; from: HTMLElement };
 /** What the popover shows, numbered so each opening starts afresh. */
 type Opened = Opening & { n: number };
 
@@ -53,29 +64,38 @@ function CloseIcon() {
   );
 }
 
-/** What was just done, beside the grid, with Undo where it can be taken back. */
-function NoticeLine({ notice, onChange }: { notice: Notice; onChange: (n: Notice | null) => void }) {
-  const { said, undo } = notice;
+/** What was just done, beside the grid, with Undo where it can be taken
+ *  back, or the card asking your go-ahead for it. */
+function NoticeLine({ hub, notice }: { hub: string; notice: Notice }) {
+  const { said, undo, card } = notice;
+  const [undoing, setUndoing] = useState(false);
+  const takeBack = (id: string) => {
+    setUndoing(true);
+    undoChange(id)
+      .catch((e: unknown) => setNotice({ said: plainError(e), undo: null }))
+      .finally(() => setUndoing(false));
+  };
+  const dismiss = (
+    <button type="button" className="icon-btn-sm" aria-label="Dismiss" onClick={() => setNotice(null)}>
+      <CloseIcon />
+    </button>
+  );
+  if (card)
+    return (
+      <div className="cal-asking cal-said">
+        <BatchCard hubId={hub} batch={card} said={said} />
+        {dismiss}
+      </div>
+    );
   return (
     <div className="cal-done cal-said" role="status">
       <span>{said}</span>
       {undo && (
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() =>
-            void undo().then(
-              () => onChange(null),
-              (e: unknown) => onChange({ said: plainError(e), undo: null }),
-            )
-          }
-        >
+        <button type="button" className="btn btn-sm" disabled={undoing} onClick={() => takeBack(undo)}>
           Undo
         </button>
       )}
-      <button type="button" className="icon-btn-sm" aria-label="Dismiss" onClick={() => onChange(null)}>
-        <CloseIcon />
-      </button>
+      {dismiss}
     </div>
   );
 }
@@ -121,14 +141,19 @@ export function CalendarsView() {
   const [opened, setOpened] = useState<Opened | null>(null);
   const openings = useRef(0);
   const openPop = (o: Opening) => setOpened({ ...o, n: ++openings.current });
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const notice = useCalendars((s) => s.notice);
+  const moved = useCalendars((s) => s.moved);
   const [ghost, setGhost] = useState<HTMLElement | null>(null);
   const ghostRef = useCallback((el: HTMLElement | null) => setGhost(el), []);
 
   const inView = useMemo(() => calendarsIn({ calendars: all, views, open }), [all, views, open]);
   const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all]);
-  const occurrences = useMemo(() => shownOccurrences(held?.occurrences ?? [], inView), [held, inView]);
-  const writable = all.filter((c) => c.writable && c.source.kind === "desk");
+  const writable = writableOf(all);
+  const moveTo = (o: Occurrence, when: When, scope?: Scope) =>
+    void change(updating(o, { when }, scope), { key: o.key, when, done: `Moved ${o.title}.` }).catch((e: unknown) => setNotice({ said: plainError(e), undo: null }));
+  const { dragged, grab, nudge, isClick } = useDrag(zone, (o, when, from) => (o.recurring ? openPop({ kind: "move", occurrence: o, when, from }) : moveTo(o, when)));
+  const choosing = opened?.kind === "move" ? { key: opened.occurrence.key, when: opened.when } : null;
+  const occurrences = placed(shownOccurrences(held?.occurrences ?? [], inView), moved, dragged ?? choosing);
 
   useEffect(() => {
     if (hub) void readWindow();
@@ -151,7 +176,7 @@ export function CalendarsView() {
 
   if (!hub)
     return (
-      <main className="room calendars-view calendars-empty" aria-label="Calendars">
+      <main className="room room-empty" aria-label="Calendars">
         <h1 className="display-lg">Calendars</h1>
         <p className="muted">Calendars show once Desk’s own hub is running and up to date.</p>
       </main>
@@ -169,23 +194,36 @@ export function CalendarsView() {
     if (opened?.kind !== "new" || (!opened.from && (draft.allDay || draft.from !== opened.draft.from))) return;
     setOpened({ ...opened, draft });
   };
+  const moving = opened?.kind === "move" ? byId.get(opened.occurrence.calendar) : undefined;
   const pop = !opened ? null : opened.kind === "new" ? (
     <EventForm zone={zone} writable={writable} draft={opened.draft} onDraft={followDraft} onClose={close} />
+  ) : opened.kind === "move" ? (
+    moving && (
+      <MoveChoice
+        occurrence={opened.occurrence}
+        calendar={moving}
+        onPick={(scope) => {
+          moveTo(opened.occurrence, opened.when, scope);
+          close();
+        }}
+      />
+    )
   ) : live ? (
-    <EventPopover occurrence={live} calendar={byId.get(live.calendar)} zone={zone} onDeleted={setNotice} onClose={close} />
+    <EventPopover occurrence={live} calendar={byId.get(live.calendar)} zone={zone} onClose={close} />
   ) : (
     <p className="small muted cal-pop">This event isn’t here any more: it was moved or removed meanwhile.</p>
   );
-  const grid = { days, occurrences, calendars: byId, zone, picked, onEvent };
+  const movable = (o: Occurrence) => changeable(o, byId.get(o.calendar));
+  const grid = { days, occurrences, calendars: byId, zone, picked, onEvent, movable, grab, nudge, isClick, dragging: dragged?.key ?? null };
 
   return (
-    <main className="calendars-view" aria-label="Calendars">
-      <aside className="cal-aside" aria-label="Your calendars">
+    <main className="screen" aria-label="Calendars">
+      <aside className="screen-side cal-aside" aria-label="Your calendars">
         <MiniMonth anchor={anchor} today={today} shown={days} onPick={goTo} />
         <CalendarList calendars={inView} problems={held?.problems ?? []} everything={open === null} />
       </aside>
       <section className="cal-main" aria-label={name}>
-        <header className="cal-head">
+        <header className="screen-head cal-head">
           <div className="cal-head-title">
             <h1 className="display-md">{name}</h1>
             <span className="small faint">
@@ -221,7 +259,7 @@ export function CalendarsView() {
             {problem}
           </p>
         )}
-        {notice && <NoticeLine notice={notice} onChange={setNotice} />}
+        {notice && <NoticeLine hub={hub} notice={notice} />}
         {held?.cut && <p className="small faint cal-said">Some repeating events are left out here. Look at a shorter time to see them all.</p>}
         {free && slots?.length === 0 && <p className="small faint cal-said">No free hour in working hours on these days.</p>}
         {(mode === "day" || mode === "week") && (
@@ -244,7 +282,7 @@ export function CalendarsView() {
       {opened && anchorEl && (
         <Popover
           key={opened.n}
-          label={opened.kind === "event" ? "Event details" : "New event"}
+          label={opened.kind === "event" ? "Event details" : opened.kind === "move" ? "Move a repeating event" : "New event"}
           from={anchorEl}
           onClose={close}
           className="cal-popover"
