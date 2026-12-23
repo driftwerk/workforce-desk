@@ -329,7 +329,10 @@ fn span(span: Span) -> EKSpan {
 }
 
 fn failed(e: &NSError) -> String {
-    format!("This Mac's Calendar didn't do it: {}", e.localizedDescription())
+    format!(
+        "This Mac's Calendar didn't do it: {}",
+        e.localizedDescription()
+    )
 }
 
 /// When `event` is: a timed one's zone kept unless one is said.
@@ -418,7 +421,9 @@ impl Store for EventKit {
         if asked.is_ok() && rx.await.is_ok() && status() == Access::Granted {
             // A store made before Desk was allowed may keep showing none.
             // SAFETY: a new store, now that Desk may see the calendars.
-            let _ = self.run(|store| *store = unsafe { EKEventStore::new() }).await;
+            let _ = self
+                .run(|store| *store = unsafe { EKEventStore::new() })
+                .await;
         }
         status()
     }

@@ -55,7 +55,11 @@ impl Default for Pace {
 
 /// What `op` answers, run against `store`, an all-day event's dates on
 /// `local`'s clock.
-async fn answer<S: Store, Z: TimeZone + Sync>(store: &S, op: Op, local: &Z) -> Result<Value, String> {
+async fn answer<S: Store, Z: TimeZone + Sync>(
+    store: &S,
+    op: Op,
+    local: &Z,
+) -> Result<Value, String> {
     let access = store.access();
     match op {
         Op::Calendars => {
@@ -126,12 +130,24 @@ fn fitted(answer: Value) -> Value {
 }
 
 async fn post<E: Ends>(ends: &E, id: &str, answer: Value, timing: Timing) {
-    post_with(|b| ends.answer(id, b), id, &fitted(answer), timing, MAX_BODY).await;
+    post_with(
+        |b| ends.answer(id, b),
+        id,
+        &fitted(answer),
+        timing,
+        MAX_BODY,
+    )
+    .await;
 }
 
 /// Tells the hub the calendars changed once `changed` has been quiet for
 /// `pace.settle`, until `stop`.
-async fn tell<E: Ends>(ends: Arc<E>, changed: Arc<Notify>, mut stop: watch::Receiver<bool>, pace: Pace) {
+async fn tell<E: Ends>(
+    ends: Arc<E>,
+    changed: Arc<Notify>,
+    mut stop: watch::Receiver<bool>,
+    pace: Pace,
+) {
     loop {
         tokio::select! {
             _ = stop.changed() => return,
@@ -144,7 +160,14 @@ async fn tell<E: Ends>(ends: Arc<E>, changed: Arc<Notify>, mut stop: watch::Rece
                 () = tokio::time::sleep(pace.settle) => break,
             }
         }
-        post_with(|_| ends.changed(), "changed", &json!({}), pace.relay, MAX_BODY).await;
+        post_with(
+            |_| ends.changed(),
+            "changed",
+            &json!({}),
+            pace.relay,
+            MAX_BODY,
+        )
+        .await;
     }
 }
 

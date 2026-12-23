@@ -210,8 +210,13 @@ const MOST_POSTED: usize = 64 * 1024;
 
 impl courier::Ends for Desk {
     async fn take(&self) -> Result<Answer, Unanswered> {
-        self.send("GET", "/api/desk/calendars/mac/relay", None, courier::MOST_POLL)
-            .await
+        self.send(
+            "GET",
+            "/api/desk/calendars/mac/relay",
+            None,
+            courier::MOST_POLL,
+        )
+        .await
     }
 
     async fn answer(&self, id: &str, body: Vec<u8>) -> Result<Answer, Unanswered> {

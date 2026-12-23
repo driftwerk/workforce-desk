@@ -860,8 +860,13 @@ async fn post<E: Ends>(ends: &E, id: &str, answer: &Value, timing: Timing) {
 /// `answer` posted for call `id` by `send`: until it is taken, or no one
 /// waits for it, each post within `post_try` and all within `post_for`;
 /// never when it is over `most` bytes.
-pub(crate) async fn post_with<F, Fut>(send: F, id: &str, answer: &Value, timing: Timing, most: usize)
-where
+pub(crate) async fn post_with<F, Fut>(
+    send: F,
+    id: &str,
+    answer: &Value,
+    timing: Timing,
+    most: usize,
+) where
     F: Fn(Vec<u8>) -> Fut,
     Fut: Future<Output = Result<Answer, Unanswered>>,
 {

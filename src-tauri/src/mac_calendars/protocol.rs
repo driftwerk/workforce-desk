@@ -80,7 +80,9 @@ impl Kind {
             (CalendarType::Exchange, _) | (_, SourceType::Exchange) => Self::Exchange,
             (CalendarType::Local, _) | (_, SourceType::Local) => Self::Local,
             (_, SourceType::MobileMe) => Self::Icloud,
-            (CalendarType::CalDav, _) | (_, SourceType::CalDav) if title == "icloud" => Self::Icloud,
+            (CalendarType::CalDav, _) | (_, SourceType::CalDav) if title == "icloud" => {
+                Self::Icloud
+            }
             (CalendarType::CalDav, _) | (_, SourceType::CalDav) if google => Self::Google,
             (CalendarType::CalDav, _) | (_, SourceType::CalDav) => Self::Caldav,
             _ => Self::Other,
@@ -220,7 +222,9 @@ pub fn email_of(url: &str) -> Option<String> {
         return None;
     }
     let address = rest.split('?').next().unwrap_or_default();
-    let address = percent_encoding::percent_decode_str(address).decode_utf8().ok()?;
+    let address = percent_encoding::percent_decode_str(address)
+        .decode_utf8()
+        .ok()?;
     let address = address.trim();
     address.contains('@').then(|| address.to_string())
 }
@@ -312,9 +316,9 @@ impl Existing {
     /// Whether the event `id` read, of occurrence `occurrence`, is this one.
     pub fn is(&self, id: &str, occurrence: Option<DateTime<Utc>>) -> bool {
         id == self.id
-            && self.at.is_none_or(|at| {
-                occurrence.is_some_and(|o| (o - at).abs() < SAME_OCCURRENCE)
-            })
+            && self
+                .at
+                .is_none_or(|at| occurrence.is_some_and(|o| (o - at).abs() < SAME_OCCURRENCE))
     }
 
     /// The window its occurrence is looked for in.

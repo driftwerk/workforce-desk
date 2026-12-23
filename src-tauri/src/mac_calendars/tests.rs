@@ -66,6 +66,9 @@ fn work() -> Calendar {
     }
 }
 
+/// A calendar and the window of its events asked for.
+type Asked = (String, DateTime<Utc>, DateTime<Utc>);
+
 /// The Mac's calendars for tests: what the person said when asked, and
 /// what each call was given.
 struct Fake {
@@ -75,7 +78,7 @@ struct Fake {
     asked: Mutex<usize>,
     listed: Mutex<usize>,
     events: Vec<Found>,
-    windows: Mutex<Vec<(String, DateTime<Utc>, DateTime<Utc>)>>,
+    windows: Mutex<Vec<Asked>>,
     saved: Mutex<Vec<Save>>,
     removed: Mutex<Vec<Remove>>,
     fails: Option<&'static str>,
@@ -186,7 +189,10 @@ mod shapes {
         let event_kit = Times {
             all_day: true,
             start: ny.with_ymd_and_hms(2026, 12, 24, 0, 0, 0).unwrap().to_utc(),
-            end: ny.with_ymd_and_hms(2026, 12, 25, 23, 59, 59).unwrap().to_utc(),
+            end: ny
+                .with_ymd_and_hms(2026, 12, 25, 23, 59, 59)
+                .unwrap()
+                .to_utc(),
             zone: None,
         };
         let when = When::AllDay {
@@ -215,10 +221,11 @@ mod shapes {
             json!({"start": "2026-12-22T11:00:00+00:00", "end": "2026-12-22T12:30:00+00:00", "zone": "Europe/London"})
         );
         assert_eq!(when.times(&new_york()).unwrap(), times);
-        let floating = Times { zone: None, ..times };
-        assert!(
-            serde_json::to_value(When::of(&floating, &new_york())).unwrap()["zone"].is_null()
-        );
+        let floating = Times {
+            zone: None,
+            ..times
+        };
+        assert!(serde_json::to_value(When::of(&floating, &new_york())).unwrap()["zone"].is_null());
     }
 
     #[test]
@@ -713,7 +720,10 @@ mod relay {
         );
         assert_eq!(
             next(&mut r.answers).await,
-            Some((A.to_string(), json!({"error": "Desk couldn't read that call."})))
+            Some((
+                A.to_string(),
+                json!({"error": "Desk couldn't read that call."})
+            ))
         );
         assert_eq!(next(&mut r.answers).await, None);
         r.stop.send(true).unwrap();
@@ -790,7 +800,12 @@ mod relay {
         );
         let (id, body) = next(&mut r.answers).await.unwrap();
         assert_eq!(id, A);
-        assert!(body["error"].as_str().unwrap().contains("more than Desk can send"));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("more than Desk can send")
+        );
         r.stop.send(true).unwrap();
         r.done.await.unwrap();
     }
