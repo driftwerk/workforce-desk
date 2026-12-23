@@ -67,18 +67,14 @@ vi.mock("../hub/client", async (original) => ({
   ...(await original<typeof import("../hub/client")>()),
   hubCall: vi.fn(async (hub: { id: string }, method: string, path: string, body?: unknown) => hubs.get(hub.id)!.answer(method, path, body)),
 }));
-const minted = vi.hoisted(() => vi.fn());
-vi.mock("../hub/boardSync", async (original) => ({
-  ...(await original<typeof import("../hub/boardSync")>()),
-  mintSyncToken: minted,
-}));
+const minted = vi.fn();
 
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { useSyncHubs } = await import("../board/syncStore");
 const { useUi } = await import("../shell/ui");
 const { TALKS_FEATURE } = await import("./api");
-const { closeTalk, decideTalk, resetTalks, stepIn, stopTalk, talksMoved, useTalks } = await import("./store");
+const { closeTalk, decideTalk, linkWith, resetTalks, stepIn, stopTalk, talksMoved, useTalks } = await import("./store");
 const { TalkRow } = await import("./TalkCard");
 const { TalkPanel } = await import("./TalkPanel");
 const { NeedsSection } = await import("../needs/NeedsSection");
@@ -130,6 +126,7 @@ beforeEach(async () => {
   resetTalks();
   resetNeeds();
   minted.mockReset();
+  linkWith(minted);
   useChat.setState({ hubs: [home, far, box], roster, hubFeatures: { home: new Set([TALKS_FEATURE]) } });
   useSyncHubs.setState({ hubs: [{ id: "far", name: "Harbor", url: "https://far.example", hasToken: true }], load: async () => undefined });
   useDesk.setState({ view: "rooms" });

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { useSyncHubs } from "../board/syncStore";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
-import { mintSyncToken } from "../hub/boardSync";
+import type { Minted } from "../hub/boardSync";
 import { HubError } from "../hub/client";
 import { useUi } from "../shell/ui";
 import { TALKS_FEATURE, talksOf, type Choice, type Talk, type TalkMessage, type TalkSettings, type TalkView } from "./api";
@@ -140,6 +140,16 @@ async function changing(hub: HubAccount, change: () => Promise<void>): Promise<v
   }
 }
 
+/** How this window makes a token on a paired hub for this computer's hub:
+ *  the main window's alone, so a grid's window never mints. */
+type Mint = (remote: string, local: string, id: string, name: string) => Promise<Minted>;
+let mint: Mint | null = null;
+
+/** The main window says how it mints, as it opens. */
+export const linkWith = (m: Mint): void => {
+  mint = m;
+};
+
 /** Links the hub `talk`'s other agent is on to this computer's hub `local`,
  *  through the hub Desk is paired to there, as board sync links one. */
 async function linkFor(local: HubAccount, talk: Talk): Promise<void> {
@@ -147,7 +157,8 @@ async function linkFor(local: HubAccount, talk: Talk): Promise<void> {
   const there = pairedFor(talk.hub, hubs);
   const n = namesOf(talk, local.id, roster, hubs, useSyncHubs.getState().hubs);
   if (!local.local || !there) throw new Error(`Desk isn’t paired with ${n.hub}, so ${n.agent} can’t reach ${n.peer} there.`);
-  const minted = await mintSyncToken(there.id, local.id, talk.hub, there.label);
+  if (!mint) throw new Error(`Allow this from Desk’s main window: ${n.hub} is linked from there.`);
+  const minted = await mint(there.id, local.id, talk.hub, there.label);
   if (minted.kind === "notAllowed") throw new Error(`${there.label} didn’t let Desk link it: ${minted.error}`);
   if (minted.kind === "unavailable") throw new Error("Linking a workspace needs the Desk app.");
   await useSyncHubs.getState().load();

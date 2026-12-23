@@ -40,7 +40,8 @@ import { NewRoom } from "../rooms/NewRoom";
 import { Rooms } from "../rooms/Rooms";
 import { ThreadPanel, useOpenThread } from "../rooms/RoomView";
 import { DmThreadPanel, useOpenDmThread } from "../rooms/DmThread";
-import { useTalks } from "../talks/store";
+import { linkWith, useTalks } from "../talks/store";
+import { mintSyncToken } from "../hub/boardSync";
 import { TalkPanel } from "../talks/TalkPanel";
 import { agentKey } from "../chat/types";
 import { SearchPanel } from "../rooms/SearchPanel";
@@ -165,6 +166,7 @@ export function App() {
   useEffect(() => {
     prune(rooms, hubs);
   }, [rooms, hubs]);
+  useEffect(() => linkWith(mintSyncToken), []);
   const { readiness, retry: retryReady } = useDeskReady();
   const hubDown = readiness.kind !== "ready";
   // A grid's window asks for Settings here, the only window that has them.
