@@ -29,7 +29,7 @@ import { SetupCards, setupsSince } from "../chat/SetupCard";
 import { lonelySpan, proposalsMade, setupsStarted, type CardsAt } from "../chat/cards";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 import { WorkingNote } from "./BossConversation";
-import { LIBRARY_DIRECTIVES, libraryDirective } from "../library/Inline";
+import { MESSAGE_DIRECTIVES, messageDirective } from "./messageDirectives";
 
 /** What a delivered message is badged as, for the kinds that are shown. */
 export const DELIVERY_BADGES: Partial<Record<DeliveryKind, string>> = {
@@ -171,12 +171,13 @@ export const Message = memo(function Message({
 } & CardsAt) {
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
-  // A Library item an agent shows is its own hub's: the conversation's.
+  // A Library item an agent shows is its own hub's, the conversation's;
+  // free time it shows is read from your calendars on Desk's own hub.
   const host = useMemo<RichHost>(
     () => ({
       ...DESK_RICH_HOST,
       ...learnHost(fileHub, origin?.agent),
-      ...(origin && { directive: libraryDirective(origin.hub), directiveNames: LIBRARY_DIRECTIVES }),
+      ...(origin && { directive: messageDirective(origin.hub), directiveNames: MESSAGE_DIRECTIVES }),
       answered,
       saveFile: saveMadeFile,
       submitForm: async (summary, values) => onSubmitForm(summary, values),

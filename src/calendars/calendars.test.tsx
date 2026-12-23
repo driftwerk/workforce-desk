@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
-import type { Act, ActState, Calendar, GoogleAccount, ICloud, Listing, MacListing, Occurrence, SavedView, Slot } from "./api";
+import type { Act, ActState, Busy, Calendar, GoogleAccount, ICloud, Listing, MacListing, Occurrence, SavedView, Slot, Teammate } from "./api";
 import type { Pane } from "./store";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, setSoon: () => undefined, remove: () => undefined, watch: () => () => undefined } }));
@@ -50,6 +50,8 @@ class CalendarsHub {
   mac: MacListing = { access: "notAsked", calendars: [] };
   icloud: ICloud = { accounts: [] };
   slots: Slot[] = [];
+  busy: Busy[] = [];
+  teammates: Teammate[] = [];
   /** Whether where a change stands can't be read just now. */
   actsDown = false;
   calls: { method: string; path: string; body?: unknown }[] = [];
@@ -120,7 +122,7 @@ class CalendarsHub {
       return structuredClone(this.icloud);
     }
     if (a === "events") return { occurrences: structuredClone(this.events.filter((o) => this.calendars.find((x) => x.id === o.calendar)?.shown)), problems: [], cut: false };
-    if (a === "free") return { slots: this.slots };
+    if (a === "free") return structuredClone({ slots: this.slots, day_start: "09:00", day_end: "17:00", busy: this.busy, teammates: this.teammates, problems: [] });
     if (a === "act") return this.act(b_ as Act);
     if (a === "acts") {
       if (this.actsDown) throw new HubError(503, "The hub is busy.");
@@ -174,6 +176,8 @@ const { CalendarsSection } = await import("./CalendarsSection");
 const { CalendarsView, countText } = await import("./CalendarsView");
 const { grouped } = await import("./Aside");
 const { askAbout, webLink } = await import("./EventPopover");
+const { FreeCard } = await import("./FreeCard");
+const { messageDirective } = await import("../rooms/messageDirectives");
 
 const local = { id: "me", url: "http://me", label: "This computer", local: true } as HubAccount;
 const remote = { id: "dw", url: "http://dw", label: "DW", local: false } as HubAccount;
@@ -1057,5 +1061,142 @@ describe("adding a calendar", () => {
     act(() => store.openAdding("ics"));
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Add a calendar" }), { key: "Escape" });
     expect(store.useCalendars.getState().adding).toBeNull();
+  });
+});
+
+describe("free time shown in a conversation", () => {
+  const ME = "0b8f6d1e-2c3a-4b5d-8e9f-0a1b2c3d4e5f";
+  const card = {
+    from: "2026-12-24T00:00:00+00:00",
+    to: "2026-12-25T00:00:00+00:00",
+    zone: "Europe/London",
+    minutes: "60",
+    people: "sam@example.com",
+  };
+  const frees = () => hub.calls.filter((c) => c.path === "/api/desk/calendars/free");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-24T08:00:00Z"));
+    hub.calendars = [{ ...WORK, writable: true }, { ...PLANS }, { ...HOLIDAYS }];
+    hub.slots = [
+      { start: "2026-12-24T10:00:00Z", end: "2026-12-24T12:00:00Z" },
+      { start: "2026-12-24T15:00:00Z", end: "2026-12-24T16:00:00Z" },
+    ];
+    hub.busy = [{ start: "2026-12-24T09:00:00Z", end: "2026-12-24T10:00:00Z", title: "Standup", calendar: "work" }];
+    hub.teammates = [{ email: "sam@example.com", busy: [{ start: "2026-12-24T13:00:00Z", end: "2026-12-24T15:00:00Z" }] }];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const drawn = async (attributes: Record<string, string> = card) => {
+    render(<FreeCard attributes={attributes} label="Free time, Thursday 24 December" />);
+    await settled();
+    return screen.getByRole("region", { name: "Free time, Thursday 24 December" });
+  };
+
+  it("draws the day from your calendars and your teammates', with the times free for everyone", async () => {
+    const shownCard = await drawn();
+    expect(frees()[0]?.body).toEqual({
+      from: "2026-12-24T00:00:00.000Z",
+      to: "2026-12-25T00:00:00.000Z",
+      zone: "Europe/London",
+      weekends: false,
+      minutes: 60,
+      people: ["sam@example.com"],
+    });
+    expect(shownCard.textContent).toContain("Thu 24 December · 09:00–17:00");
+    expect(shownCard.textContent).not.toContain("times in");
+    expect(shownCard.querySelector(".cal-card-busy")?.getAttribute("title")).toBe("Standup · Work");
+    expect(shownCard.querySelector(".cal-card-busy.is-theirs")).toBeTruthy();
+    expect(within(shownCard).getByRole("button", { name: "Free for everyone, 10:00–12:00" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(shownCard).getByRole("button", { name: "Hold 10:00–11:00" })).toBeTruthy();
+    expect(within(shownCard).getByRole("combobox")).toHaveProperty("value", "work");
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Free for everyone, 15:00–16:00" }));
+    expect(within(shownCard).getByRole("button", { name: "Hold 15:00–16:00" })).toBeTruthy();
+  });
+
+  it("holds the time picked at once on a Desk calendar, with Undo", async () => {
+    const shownCard = await drawn({ ...card, people: "", calendar: `desk:${ME}`, title: "Focus" });
+    fireEvent.change(within(shownCard).getByRole("combobox"), { target: { value: "plans" } });
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Hold 10:00–11:00" }));
+    await settled();
+    expect(changes()[0]?.body).toEqual({
+      create: { calendar: "plans", when: { start: "2026-12-24T10:00:00Z", end: "2026-12-24T11:00:00.000Z", zone: "Europe/London" }, title: "Focus", hold: true },
+    });
+    expect(shownCard.querySelector(".cal-done")?.textContent).toContain("Held Thu 24 December, 10:00–11:00 on Plans.");
+    expect(hub.events.some((o) => o.title === "Focus")).toBe(true);
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(hub.events.some((o) => o.title === "Focus")).toBe(false);
+    expect(shownCard.querySelector(".cal-done")?.textContent).toContain("Taken back.");
+  });
+
+  it("asks before inviting from a Google calendar, and says so once you let it", async () => {
+    const shownCard = await drawn({ ...card, title: "Planning" });
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Send invite" }));
+    await settled();
+    expect(changes()[0]?.body).toMatchObject({ create: { calendar: "work", title: "Planning", invite: ["sam@example.com"] } });
+    expect(shownCard.querySelector(".cal-asking")?.textContent).toContain("Waiting for your go-ahead: invited sam@example.com");
+    hub.decide("act-1", true);
+    await act(() => store.calendarsMoved(local));
+    await settled();
+    expect(shownCard.querySelector(".cal-asking")).toBeNull();
+    expect(shownCard.querySelector(".cal-done")?.textContent).toContain("Invited sam@example.com to Thu 24 December, 10:00–11:00 on Work.");
+  });
+
+  it("invites only from a Google calendar", async () => {
+    const shownCard = await drawn();
+    fireEvent.change(within(shownCard).getByRole("combobox"), { target: { value: "plans" } });
+    expect(within(shownCard).getByRole("button", { name: "Send invite" })).toHaveProperty("disabled", true);
+    expect(shownCard.textContent).toContain("Invitations go from a Google calendar.");
+  });
+
+  it("reads again when your calendars change", async () => {
+    await drawn();
+    expect(frees()).toHaveLength(1);
+    hub.busy = [];
+    await act(() => store.calendarsMoved(local));
+    await settled();
+    expect(frees()).toHaveLength(2);
+    expect(document.querySelector(".cal-card-busy:not(.is-theirs)")).toBeNull();
+  });
+
+  it("says who Google can't see, and when there's no free time", async () => {
+    hub.slots = [];
+    hub.teammates = [{ email: "sam@example.com", busy: [], problem: "Google can't see when sam@example.com is busy, so they aren't counted." }];
+    const shownCard = await drawn();
+    expect(shownCard.textContent).toContain("No free time of 60 minutes for everyone then. Google can't see when sam@example.com is busy");
+    expect(within(shownCard).getByRole("button", { name: "Hold" })).toHaveProperty("disabled", true);
+  });
+
+  it("gives its times in the zone it asks for when that isn't yours", async () => {
+    const shownCard = await drawn({ ...card, zone: "America/New_York" });
+    expect(shownCard.textContent).toContain("times in America/New_York");
+  });
+
+  it("says what's wrong with a card it can't draw, and one for a day gone by", async () => {
+    render(<FreeCard attributes={{ ...card, zone: "Mars/Olympus" }} label="Free time" />);
+    expect(screen.getByRole("region", { name: "Free time" }).textContent).toBe("This free-time card can’t be drawn: “Mars/Olympus” isn’t a time zone Desk knows.");
+    cleanup();
+    vi.setSystemTime(new Date("2026-12-26T08:00:00Z"));
+    render(<FreeCard attributes={card} label="Free time" />);
+    expect(screen.getByRole("region", { name: "Free time" }).textContent).toBe("This was for Thu 24 December, which has passed.");
+    expect(frees()).toEqual([]);
+  });
+
+  it("opens Calendars on its week with Find a free time on", async () => {
+    useDesk.setState({ view: "home" } as never);
+    const shownCard = await drawn();
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Open in Calendars" }));
+    expect(useDesk.getState().view).toBe("calendars");
+    expect(store.useCalendars.getState()).toMatchObject({ anchor: "2026-12-24", mode: "week", free: true });
+  });
+
+  it("is drawn from an agent's reply, a Library item's directive left to Library", () => {
+    const draw = messageDirective("dw");
+    const leaf = (name: string) => ({ kind: "leaf", name, attributes: card, labelText: "Free time" }) as never;
+    render(<>{draw(leaf("calendar"))}</>);
+    expect(screen.getByRole("region", { name: "Free time" })).toBeTruthy();
+    expect(draw({ ...(leaf("calendar") as object), kind: "container" } as never)).toBeNull();
   });
 });
