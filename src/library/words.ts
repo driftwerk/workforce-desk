@@ -46,6 +46,7 @@ export interface WireRow {
 /** `w` as a row of Wired to. */
 export const wireRow = (w: Wire): WireRow => {
   if (w.kind === "tool") return { name: `Reads with ${w.tool}`, how: refreshText(w.refresh) };
+  if (w.kind === "action") return { name: `Action: ${w.label}`, how: [w.tool, w.undo ? `undone with ${w.undo}` : "can’t be undone"].join(" · ") };
   if (w.name === null) return { name: "A feed that was removed from the Library", how: "" };
   const feed = `Feed: ${w.name}`;
   return {
@@ -86,7 +87,7 @@ export const usedShort = (item: Pick<Item, "kind" | "used_by">): string =>
 /** The tools an item's data comes from, each once: "datadog.metrics_query
  *  + github.runs". */
 export const sourceOf = (wired: readonly Wire[]): string =>
-  [...new Set(wired.map((w) => w.tool).filter((t): t is string => !!t))].join(" + ");
+  [...new Set(wired.flatMap((w) => (w.kind !== "action" && w.tool ? [w.tool] : [])))].join(" + ");
 
 const sentence = (s: string): string => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 

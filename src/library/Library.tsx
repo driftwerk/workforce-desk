@@ -6,7 +6,7 @@ import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import type { ItemKind, ItemStatus } from "./api";
 import { LibraryCard } from "./Card";
 import { Details } from "./Details";
-import { allItems, libraryHubs, pickItem, readAllLibraries, setLibraryQuery, useLibrary, type Held } from "./store";
+import { allItems, libraryHubs, pickItem, readAllLibraries, setLibraryQuery, showKind, useLibrary, type Held } from "./store";
 import { makeAsk } from "./words";
 import "../styles/library.css";
 
@@ -75,7 +75,8 @@ export function Library() {
   const hubs = useChat(useShallow(libraryHubs));
   const allHubs = useChat((s) => s.hubs);
   const { items, failed, query, picked } = useLibrary(useShallow((s) => ({ items: s.items, failed: s.failed, query: s.query, picked: s.picked })));
-  const [kind, setKind] = useState<ItemKind>("widget");
+  const kind = useLibrary((s) => s.kind);
+  const setKind = showKind;
   const canAsk = useCanAskDesk();
   const tabsId = useId();
   const tabId = (k: ItemKind) => `${tabsId}-${k}`;

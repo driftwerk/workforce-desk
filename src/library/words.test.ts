@@ -47,6 +47,12 @@ describe("the Library's words", () => {
       how: "accounts.invoices · live, every 15 seconds",
     });
     expect(wireRow({ kind: "feed", id: "f1", name: null, tool: null, refresh: null })).toEqual({ name: "A feed that was removed from the Library", how: "" });
+    expect(wireRow({ kind: "action", name: "explain", label: "Explain", tool: "bank.explain", for: "picked", undo: "bank.unexplain" })).toEqual({
+      name: "Action: Explain",
+      how: "bank.explain · undone with bank.unexplain",
+    });
+    expect(wireRow({ kind: "action", name: "pay", label: "Pay", tool: "bank.pay", for: "row", undo: null }).how).toBe("bank.pay · can’t be undone");
+    expect(sourceOf([{ kind: "feed", id: "a", name: "A", tool: "x.y", refresh: null }, { kind: "action", name: "p", label: "P", tool: "bank.pay", for: "none", undo: null }])).toBe("x.y");
     expect(sourceOf([{ kind: "feed", id: "a", name: "A", tool: "x.y", refresh: null }, { kind: "feed", id: "b", name: "B", tool: "x.y", refresh: null }, { kind: "feed", id: "c", name: null, tool: null, refresh: null }])).toBe("x.y");
   });
 
