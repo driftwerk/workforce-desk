@@ -10,7 +10,7 @@ import type { HubRef } from "../hub/net";
 export const NEEDS_FEATURE = "desk.needs_you";
 
 /** What kind of thing waits on you. */
-export type NeedKind = "decision" | "approval" | "followup" | "promise" | "stalled" | "email";
+export type NeedKind = "decision" | "approval" | "followup" | "promise" | "stalled" | "email" | "message";
 
 /** Where it stands: waiting, put off, or settled and how. */
 export type NeedState = "open" | "snoozed" | "answered" | "dismissed" | "delegated" | "done" | "resolved";

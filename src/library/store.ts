@@ -1,0 +1,164 @@
+import { create } from "zustand";
+import { useChat } from "../chat/store";
+import type { HubAccount } from "../chat/types";
+import { useDesk } from "../hub/store";
+import { useUi } from "../shell/ui";
+import { LIBRARY_FEATURE, libraryOf, type Item, type ItemDetail, type LibraryQuery } from "./api";
+import { UNLINKED_HUB } from "./words";
+
+// Your Library across your hubs: read from each hub that keeps one when its
+// link opens, when it says your Library changed, when the query changes and
+// after you publish or delete. Each item remembers the hub it's on.
+
+/** One item, and the hub that keeps it. */
+export interface Held {
+  hubId: string;
+  item: Item;
+}
+
+/** The item open in the Library's details. */
+export interface Picked {
+  hubId: string;
+  id: string;
+}
+
+interface Library {
+  /** Each hub's items, in its own order. */
+  items: Record<string, Item[]>;
+  /** Hubs whose last read failed. */
+  failed: Record<string, true>;
+  query: LibraryQuery;
+  picked: Picked | null;
+}
+
+export const useLibrary = create<Library>(() => ({ items: {}, failed: {}, query: { status: null, q: "" }, picked: null }));
+
+/** Your hubs that keep a Library. */
+export const libraryHubs = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount[] =>
+  s.hubs.filter((h) => s.hubFeatures[h.id]?.has(LIBRARY_FEATURE));
+
+/** What hub `id` is called: its label, or what a hub Desk no longer has
+ *  is called. */
+export const hubNamed = (hubs: readonly HubAccount[], id: string): string => hubs.find((h) => h.id === id)?.label ?? UNLINKED_HUB;
+
+const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs.find((h) => h.id === hubId);
+
+const sameAccount = (a: HubAccount | undefined, b: HubAccount): boolean => !!a && a.url === b.url && a.revision === b.revision;
+
+const without = <V>(record: Record<string, V>, key: string): Record<string, V> => Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
+
+/** How many reads of each hub's Library have begun: only the latest one's
+ *  answer is kept. */
+const begun = new Map<string, number>();
+
+/** Reads `hub`'s Library again, as the query stands, when it keeps one. */
+export async function readLibrary(hub: HubAccount): Promise<void> {
+  if (!useChat.getState().hubFeatures[hub.id]?.has(LIBRARY_FEATURE)) return;
+  const nth = (begun.get(hub.id) ?? 0) + 1;
+  begun.set(hub.id, nth);
+  const latest = () => begun.get(hub.id) === nth && sameAccount(hubOf(hub.id), hub);
+  try {
+    const items = await libraryOf(hub).list(useLibrary.getState().query);
+    if (latest()) useLibrary.setState((s) => ({ items: { ...s.items, [hub.id]: items }, failed: without(s.failed, hub.id) }));
+  } catch (e) {
+    console.warn(`couldn’t read the Library on ${hub.label}:`, e);
+    if (latest()) useLibrary.setState((s) => ({ failed: { ...s.failed, [hub.id]: true } }));
+  }
+}
+
+/** Reads every hub's Library again. */
+export const readAllLibraries = (): Promise<void> => Promise.all(libraryHubs(useChat.getState()).map(readLibrary)).then(() => undefined);
+
+/** Narrows the list to `query`, read again from every hub. */
+export function setLibraryQuery(query: Partial<LibraryQuery>): Promise<void> {
+  useLibrary.setState((s) => ({ query: { ...s.query, ...query } }));
+  return readAllLibraries();
+}
+
+/** Hub `hubId` is no longer followed: its items go. */
+export const libraryGone = (hubId: string): void =>
+  useLibrary.setState((s) => ({
+    items: without(s.items, hubId),
+    failed: without(s.failed, hubId),
+    picked: s.picked?.hubId === hubId ? null : s.picked,
+  }));
+
+/** Every item across your hubs, each hub's order kept. */
+export const allItems = (items: Record<string, Item[]>): Held[] => Object.entries(items).flatMap(([hubId, list]) => list.map((item) => ({ hubId, item })));
+
+/** The item `picked`, as it stands. */
+export const pickedItem = (s: Pick<Library, "items" | "picked">): Held | null => {
+  const item = s.picked && s.items[s.picked.hubId]?.find((x) => x.id === s.picked!.id);
+  return item ? { hubId: s.picked!.hubId, item } : null;
+};
+
+export const pickItem = (picked: Picked | null): void => useLibrary.setState({ picked });
+
+/** Opens the Library. */
+export function openLibrary(): void {
+  useUi.getState().closeSettings();
+  useDesk.getState().setView("library");
+}
+
+const heldItem = (id: string, hubId: string | undefined): Held | undefined =>
+  allItems(useLibrary.getState().items).find((h) => h.item.id === id && (hubId === undefined || h.hubId === hubId));
+
+/** Opens the Library at item `id`, of hub `hubId` or else of whichever of
+ *  your hubs keeps it: the whole Library is read again when it isn't among
+ *  what's listed. */
+export async function openLibraryItem(id: string, hubId?: string): Promise<void> {
+  if (!heldItem(id, hubId)) await setLibraryQuery({ status: null, q: "" });
+  const held = heldItem(id, hubId);
+  if (held) pickItem({ hubId: held.hubId, id });
+  openLibrary();
+  if (!held) useDesk.getState().fail("That isn’t in your Library on any hub Desk is linked to.");
+}
+
+/** Your own hub, when it keeps a Library: where copies go. */
+export const ownLibraryHub = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount | undefined =>
+  libraryHubs(s).find((h) => h.local);
+
+/** Copies the item `detail` names, shown on hub `hubId` as `spec`, into
+ *  your Library on your own hub as a draft whose feeds stay linked to
+ *  `hubId`'s; what the hub said of it. */
+export async function copyToLibrary(hubId: string, detail: ItemDetail, spec: unknown): Promise<string> {
+  const own = ownLibraryHub(useChat.getState());
+  if (!own) throw new Error("Your own hub doesn’t keep a Library yet.");
+  const feeds = detail.entry.wired.flatMap((w) => (w.kind === "feed" && w.name !== null ? [{ id: w.id, name: w.name }] : []));
+  try {
+    const { said } = await libraryOf(own).copy({ hub: hubId, name: detail.entry.name, description: detail.entry.description, spec, feeds });
+    return said;
+  } finally {
+    await readLibrary(own);
+  }
+}
+
+/** Does `act` on hub `hubId`, then reads its Library again; the hub's
+ *  refusal is thrown in its words. */
+async function acting(hubId: string, act: (api: ReturnType<typeof libraryOf>) => Promise<unknown>): Promise<void> {
+  const hub = hubOf(hubId);
+  if (!hub) throw new Error("That workspace isn’t paired any more.");
+  try {
+    await act(libraryOf(hub));
+  } finally {
+    await readLibrary(hub);
+  }
+}
+
+/** Publishes the latest version of item `id`. */
+export const publishItem = (hubId: string, id: string): Promise<void> => acting(hubId, (api) => api.publish(id, false));
+
+/** Takes item `id` back to a draft: only its owner sees it. */
+export const backToDraft = (hubId: string, id: string): Promise<void> => acting(hubId, (api) => api.publish(id, true));
+
+/** Deletes item `id`; its details close. */
+export async function removeItem(hubId: string, id: string): Promise<void> {
+  await acting(hubId, (api) => api.remove(id));
+  useLibrary.setState((s) => (s.picked?.hubId === hubId && s.picked.id === id ? { picked: null } : s));
+}
+
+/** For a test: forget what was read. */
+export function resetLibrary(): void {
+  begun.clear();
+  useLibrary.setState({ items: {}, failed: {}, query: { status: null, q: "" }, picked: null });
+}
