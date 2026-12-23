@@ -10,6 +10,7 @@ const FEED: FeedState = {
   rows: 0,
   fingerprint: "fp",
   error: null,
+  grant: null,
   fetched_at: "2026-12-22T13:47:00Z",
   refreshing: false,
   sealed: false,

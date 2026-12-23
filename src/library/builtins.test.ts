@@ -9,6 +9,7 @@ const state = (frame: FeedState["frame"], over: Partial<FeedState> = {}): FeedSt
   rows: frame?.rows.length ?? 0,
   fingerprint: "fp",
   error: null,
+  grant: null,
   fetched_at: "2026-12-23T09:00:00Z",
   refreshing: false,
   sealed: false,

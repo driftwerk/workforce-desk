@@ -19,12 +19,14 @@ import { besideOf, composed, streamOf } from "./builtins";
 // and show them all.
 
 /** What Desk has of one feed's data. `missing` once the hub no longer
- *  has the feed; `movedBy`, what its hub says after which it's read again. */
+ *  has the feed; `grant` the helper whose OK, yours, it waits for;
+ *  `movedBy`, what its hub says after which it's read again. */
 export interface FeedState {
   frame: FeedFrame | null;
   rows: number;
   fingerprint: string | null;
   error: string | null;
+  grant: string | null;
   fetched_at: string | null;
   refreshing: boolean;
   sealed: boolean;
@@ -51,11 +53,12 @@ export const feedKey = (hubId: string, feedId: string): string => `${hubId}/${fe
 const watching = new Map<string, Map<string, number>>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
-const GONE: FeedState = { frame: null, rows: 0, fingerprint: null, error: null, fetched_at: null, refreshing: false, sealed: false, missing: true, movedBy: [] };
+const GONE: FeedState = { frame: null, rows: 0, fingerprint: null, error: null, grant: null, fetched_at: null, refreshing: false, sealed: false, missing: true, movedBy: [] };
 
 /** `got` over what Desk had: the same data keeps the frame it had. */
-const settled = (had: FeedState | undefined, { id: _id, same, frame, signals, ...got }: FeedRead): FeedState => ({
+const settled = (had: FeedState | undefined, { id: _id, same, frame, grant, signals, ...got }: FeedRead): FeedState => ({
   ...got,
+  grant: grant ?? null,
   frame: same ? (had?.frame ?? null) : frame,
   missing: false,
   movedBy: (signals ?? []).map(changedOf).filter((c): c is Changed => c !== undefined),
