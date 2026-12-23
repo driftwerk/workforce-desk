@@ -125,6 +125,7 @@ function WorkspaceReading({ api, workspace: ws, titled }: { api: SlackApi; works
           api={api}
           team={ws.team}
           chosen={reading.channels}
+          saving={saving}
           onPick={(c) => void keep({ ...reading, channels: [...reading.channels, c] })}
           onClose={() => setChoosing(false)}
         />
@@ -143,12 +144,15 @@ function ChannelPicker({
   api,
   team,
   chosen,
+  saving,
   onPick,
   onClose,
 }: {
   api: SlackApi;
   team: string;
   chosen: SlackChannel[];
+  /** A choice is being kept: the next waits for it. */
+  saving: boolean;
   onPick: (c: SlackChannel) => void;
   onClose: () => void;
 }) {
@@ -208,7 +212,7 @@ function ChannelPicker({
       <ul className="slack-picker-list" aria-label="Channels you’re in">
         {offered.map((c) => (
           <li key={c.id}>
-            <button type="button" className="slack-picker-item" onClick={() => onPick({ id: c.id, name: c.name })}>
+            <button type="button" className="slack-picker-item" disabled={saving} onClick={() => onPick({ id: c.id, name: c.name })}>
               #{c.name}
               {c.private && <span className="small faint"> · private</span>}
             </button>

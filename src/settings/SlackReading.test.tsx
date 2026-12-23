@@ -91,6 +91,38 @@ describe("what agents may read in Slack", () => {
     expect(slack.kept.at(-1)?.reading.channels).toEqual([{ id: "C0REL", name: "release" }]);
   });
 
+  it("keeps one channel at a time, so two quick picks keep both", async () => {
+    const slack = new FakeSlack([workspace()]);
+    slack.pages = [
+      {
+        channels: [
+          { id: "C0OPS", name: "ops", private: false },
+          { id: "C0REL", name: "release", private: false },
+        ],
+        nextCursor: null,
+      },
+    ];
+    let release: () => void = () => {};
+    const keep = slack.keepReading;
+    slack.keepReading = (team, reading) => new Promise((done) => (release = () => done(keep(team, reading))));
+    render(<SlackReading api={slack} signedIn={1} />);
+    await settled();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add channel" }));
+    await settled();
+    const offered = screen.getByRole("list", { name: "Channels you’re in" });
+    fireEvent.click(within(offered).getByRole("button", { name: "#ops" }));
+    expect((within(offered).getByRole("button", { name: "#release" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => release());
+    await settled();
+    fireEvent.click(within(offered).getByRole("button", { name: "#release" }));
+    await act(async () => release());
+    await settled();
+    expect(slack.kept.at(-1)?.reading.channels).toEqual([
+      { id: "C0OPS", name: "ops" },
+      { id: "C0REL", name: "release" },
+    ]);
+  });
+
   it("goes back when the hub couldn't keep it, and says why", async () => {
     const slack = new FakeSlack([workspace()]);
     slack.refuse = "Agents read at most 200 channels in a workspace.";
