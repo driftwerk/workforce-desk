@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { useAccounts } from "../engines/accounts";
-import type { PlanReading, UsageView } from "../hub/types";
+import type { PlanReading, UsageChecks, UsageView } from "../hub/types";
 import { startLogin } from "../platform";
 import { accountsOn } from "../engines/accounts";
 import type { EngineAccount } from "../hub/types";
@@ -11,7 +11,7 @@ import { Plans } from "../settings/Plans";
 import { PLANS_KEY } from "./planLinks";
 import { PlanCards } from "./PlanCards";
 import { useFloor } from "./store";
-import { NOW, at, hub, ready, view } from "./testing";
+import { NOW, at, fakeFetch, fakeHub, hub, ready, view } from "./testing";
 import { clock, dayClock } from "./time";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -355,5 +355,43 @@ describe("the plan cards, one per account", () => {
     render(<PlanCards />);
     act(() => void fireEvent.click(screen.getByRole("button", { name: "Show" })));
     expect(screen.getByRole("region", { name: "Not matched to an account yet" })).toBeTruthy();
+  });
+});
+
+describe("the plans board's Check now", () => {
+  afterEach(async () => {
+    await act(() => vi.runOnlyPendingTimersAsync());
+    vi.unstubAllGlobals();
+  });
+
+  it("checks every hub the board reads, says it is checking, then what each login came to", async () => {
+    let answer!: (c: UsageChecks) => void;
+    const local = fakeHub({ check: vi.fn(() => new Promise<UsageChecks>((r) => (answer = r))) });
+    const dw = fakeHub({ check: vi.fn(async () => ({ checks: [] })) });
+    vi.stubGlobal("fetch", fakeFetch({ local, dw }));
+    useChat.setState({ hubs: [hub("local"), hub("dw"), hub("quiet")] });
+    useFloor.setState({
+      hubs: {
+        local: ready(view(), { usage: usage({ readings: [reading([{ usedPercent: 38, resetsAt: later(300), minutes: 10_080 }])] }) }),
+        dw: ready(view(), { usage: usage({ logins: [] }) }),
+        quiet: ready(view()),
+      },
+    });
+    render(<PlanCards />);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Check now" })));
+    expect(local.check).toHaveBeenCalledOnce();
+    expect(dw.check).toHaveBeenCalledOnce();
+    expect((screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () =>
+      answer({
+        checks: [
+          { kind: "claude", name: "Work", state: "room", said: "Work has room: 5-hour 12%, weekly 40%", windows: [], until: null },
+          { kind: "chatgpt", name: "Team", state: "refused", said: "Team was turned away", windows: [], until: null },
+        ],
+      }),
+    );
+    const found = within(screen.getByRole("status", { name: "What the check found" }));
+    expect(found.getByText("Work has room: 5-hour 12%, weekly 40%").className).toContain("state-done");
+    expect(found.getByText("Team was turned away").className).toContain("state-blocked");
   });
 });
