@@ -14,6 +14,7 @@ pub enum Pane {
     Accessibility,
     FilesAndFolders,
     LoginItems,
+    Calendars,
 }
 
 /// Whether Desk has a permission, as far as the system tells.
@@ -46,6 +47,9 @@ pub fn address(pane: Pane, os: &str) -> Option<&'static str> {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
             }
             Pane::LoginItems => "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+            Pane::Calendars => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+            }
         }),
         // Windows has no Full Disk Access nor Accessibility permission:
         // its broad file system access and Accessibility settings are the
@@ -57,6 +61,7 @@ pub fn address(pane: Pane, os: &str) -> Option<&'static str> {
             Pane::Microphone => "ms-settings:privacy-microphone",
             Pane::Accessibility => "ms-settings:easeofaccess",
             Pane::LoginItems => "ms-settings:startupapps",
+            Pane::Calendars => "ms-settings:privacy-calendar",
         }),
         _ => None,
     }
@@ -70,6 +75,7 @@ fn named(pane: Pane) -> &'static str {
         Pane::Accessibility => "Accessibility",
         Pane::FilesAndFolders => "Files and Folders",
         Pane::LoginItems => "Login Items",
+        Pane::Calendars => "Calendars",
     }
 }
 
@@ -141,6 +147,7 @@ fn check(pane: Pane) -> Access {
             desk_voice::audio::MicAccess::Unknown => Access::Unknown,
         },
         Pane::Accessibility => accessibility(),
+        Pane::Calendars => crate::mac_calendars::system_access().into(),
         // What needs Full Disk Access is Desk's helper, which runs the
         // agents: the hub reads its access (`/api/desk/computer/disk-access`).
         // Files and Folders and Login Items say nothing to ask.
@@ -165,6 +172,18 @@ fn accessibility() -> Access {
 #[cfg(not(target_os = "macos"))]
 fn accessibility() -> Access {
     Access::Unknown
+}
+
+impl From<crate::mac_calendars::Access> for Access {
+    fn from(access: crate::mac_calendars::Access) -> Self {
+        use crate::mac_calendars::Access as Calendars;
+        match access {
+            Calendars::Granted => Self::Granted,
+            Calendars::WriteOnly | Calendars::Denied | Calendars::Restricted => Self::Denied,
+            Calendars::NotAsked => Self::NotAsked,
+            Calendars::Unsupported => Self::Unknown,
+        }
+    }
 }
 
 /// Whether `e` is macOS's privacy protection keeping Desk out: EPERM
@@ -205,6 +224,7 @@ mod tests {
                 "privacy-broadfilesystemaccess",
             ),
             (Pane::LoginItems, "LoginItems-Settings", "startupapps"),
+            (Pane::Calendars, "Privacy_Calendars", "privacy-calendar"),
         ] {
             let m = address(pane, "macos").unwrap();
             assert!(
@@ -223,6 +243,8 @@ mod tests {
         assert_eq!(pane, Pane::FullDiskAccess);
         let pane: Pane = serde_json::from_str("\"filesAndFolders\"").unwrap();
         assert_eq!(pane, Pane::FilesAndFolders);
+        let pane: Pane = serde_json::from_str("\"calendars\"").unwrap();
+        assert_eq!(pane, Pane::Calendars);
         assert_eq!(
             serde_json::to_string(&Access::NotAsked).unwrap(),
             "\"notAsked\""

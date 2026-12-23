@@ -5,5 +5,8 @@
   <!-- Voice: wake by name and push-to-talk use the microphone. -->
   <key>com.apple.security.device.audio-input</key>
   <true/>
+  <!-- Calendars: the calendars on this Mac, through EventKit. -->
+  <key>com.apple.security.personal-information.calendars</key>
+  <true/>
 </dict>
 </plist>

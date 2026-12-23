@@ -791,6 +791,9 @@ fn page_refused(method: &str, target: &str) -> bool {
             // A boss's relayed calls: the native side's alone, as any
             // method, on any hub (`crate::crew_relay`).
             | (_, ["api", "desk", "crew", "relay" | "served", ..])
+            // The calls on this Mac's calendars: the native side's alone
+            // (`crate::mac_calendars`).
+            | (_, ["api", "desk", "calendars", "mac", "relay" | "changed", ..])
             // What a local boss's machine grants say (`crate::local_bosses`).
             | (_, ["api", "desk", "machine-grants", ..])
             // The person's own keys, values and all: the native side hands
@@ -1600,6 +1603,35 @@ pub(crate) mod tests {
         }
         assert!(!page_refused("GET", "/api/desk/crew"));
         assert!(!page_refused("GET", "/api/desk/overview"));
+    }
+
+    /// The calls on this Mac's calendars are never the page's, on any hub,
+    /// however spelled; its calendars and iCloud's are.
+    #[test]
+    fn the_mac_s_calendar_calls_are_never_asked_of_a_workspace_for_the_page() {
+        for (method, target) in [
+            ("GET", "/api/desk/calendars/mac/relay"),
+            ("get", "/api/desk/calendars/mac/relay?token=x"),
+            (
+                "POST",
+                "/api/desk/calendars/mac/relay/0f0e0d0c-0b0a-4909-8807-060504030201",
+            ),
+            ("POST", "//api/Desk/Calendars/MAC/%72elay/x/"),
+            ("POST", "/api/desk/calendars/mac/changed"),
+            ("POST", "/api/desk/calendars/mac/%63hanged?x=1"),
+        ] {
+            assert!(page_refused(method, target), "{method} {target}");
+        }
+        for (method, target) in [
+            ("GET", "/api/desk/calendars"),
+            ("GET", "/api/desk/calendars/mac"),
+            ("POST", "/api/desk/calendars"),
+            ("GET", "/api/desk/calendars/icloud"),
+            ("POST", "/api/desk/calendars/icloud"),
+            ("DELETE", "/api/desk/calendars/icloud"),
+        ] {
+            assert!(!page_refused(method, target), "{method} {target}");
+        }
     }
 
     /// What a local boss's machine grants say is never the page's, on any
