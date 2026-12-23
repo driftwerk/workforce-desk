@@ -387,7 +387,11 @@ describe("a batch's card", () => {
     expect(within(card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["No", "Allow for everyone", "Allow"]);
     vi.mocked(decideApprovals).mockResolvedValue(results(["g1"], "approved"));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Allow for everyone" })));
-    expect(sent()).toEqual([[{ request_id: "g1", choice: "allow_always" }]]);
+    expect(sent()).toEqual([[{ request_id: "g1", choice: "allow_always" }]]);    cleanup();
+    const two = helper(false);
+    await show({ ...two, requests: [...two.requests, { ...two.requests[0]!, request_id: "g2", reason: "Robin made a helper, ci-board. Allow it?" }] });
+    expect(card().textContent).toContain("Robin wants to let 2 helpers use their tools.");
+    expect(card().textContent).not.toContain("Allow it?");
   });
 
   it("offers Reconnect when its workspace isn't connected any more", () => {

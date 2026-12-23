@@ -216,13 +216,13 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
     setTold(answered);
   };
   const grant = view?.grant;
+  const alone = view?.requests.length === 1;
   const [question, ...lines] = view?.requests[0]?.reason.trim().split("\n") ?? [];
-  const lead = view ? (grant && question ? question : `${view.agent.name} wants to ${sentence(view.action, view.requests.length)}.`) : said;
+  const lead = view ? (grant && alone && question ? question : `${view.agent.name} wants to ${sentence(view.action, view.requests.length)}.`) : said;
   const from = view && !grant && [view.from && `From ${view.from}.`, view.requests[0]?.reason.trim()].filter(Boolean).join(" ");
   const problem = told?.problem ?? unread;
   const careful = view ? UNDO[view.undo] : null;
   const selected = waiting.filter((r) => !unticked.has(r.request_id));
-  const alone = view?.requests.length === 1;
   return (
     <div ref={group} className="approval-batch" role="group" aria-label={view ? `${view.agent.name}’s requests` : "Approval"}>
       <p className="msg-text">{lead}</p>
