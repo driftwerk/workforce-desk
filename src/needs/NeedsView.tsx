@@ -3,9 +3,12 @@ import { useShallow } from "zustand/react/shallow";
 import { agoText } from "../board/ticketRich";
 import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
+import { useDesk } from "../hub/store";
+import type { Session } from "../hub/types";
 import type { Agent, HubAccount } from "../chat/types";
 import { PlanCard } from "../crew/PlanCard";
 import { DmThreadBody } from "../rooms/DmThread";
+import { openTarget } from "../shell/navigate";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import type { Need, NeedAct, Snooze } from "./api";
@@ -23,6 +26,10 @@ const SNOOZES: { until: Snooze; label: string }[] = [
   { until: "tomorrow", label: "Until tomorrow" },
   { until: "week", label: "Next week" },
 ];
+
+/** The key Desk knows session `id` by (see `keyOf`), when it knows it. */
+export const sessionKeyOf = (sessions: Record<string, Session>, id: string | undefined): string | null =>
+  (id && Object.entries(sessions).find(([, s]) => s.id === id)?.[0]) || null;
 
 /** The answer the form gives: what you wrote, else the choice you picked. */
 export const answerOf = (picked: string | null, typed: string): string | null => typed.trim() || picked;
@@ -48,6 +55,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [snoozeAt, setSnoozeAt] = useState<{ x: number; y: number } | null>(null);
   const snoozeBtn = useRef<HTMLButtonElement>(null);
+  const opens = useDesk((s) => sessionKeyOf(s.sessions, need.session));
   const run = async (act: NeedAct) => {
     setBusy(true);
     setProblem(null);
@@ -171,6 +179,11 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
               Snooze ▾
             </button>
             {snoozeAt && <Menu label="Snooze" at={snoozeAt} entries={menu} onClose={() => setSnoozeAt(null)} />}
+            {opens && (
+              <button type="button" className="btn" disabled={busy} onClick={() => openTarget({ kind: "session", sessionId: opens }, { reply: true })}>
+                Open
+              </button>
+            )}
             {!decidedOnly && (
               <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "dismiss" })}>
                 Not needed any more

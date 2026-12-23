@@ -4,7 +4,7 @@ import { useDesk, useHubOf } from "../hub/store";
 import type { Choice, Decision, Denied, Session } from "../hub/types";
 import { requestFocus } from "../shell/focus";
 import { OptionChips } from "../ui/OptionChips";
-import { isQuestion, terminalAsk } from "./pending";
+import { dialogStatus, isCliDialog, isQuestion, terminalAsk } from "./pending";
 import { handledText } from "../floor/background";
 
 /** "Bash(cargo test)" → "Bash". */
@@ -109,7 +109,7 @@ export function Approval({ session, compact = false }: { session: Session; compa
     return (
       <div className={compact ? "approval approval-compact" : "approval"}>
         <span className="approval-text">
-          <b>Needs you in the terminal</b>
+          <b>{isCliDialog(pending) ? dialogStatus(pending) : "Needs you in the terminal"}</b>
           <span>{terminalAsk(pending)}</span>
           {!compact && <OptionChips options={pending.options} />}
         </span>

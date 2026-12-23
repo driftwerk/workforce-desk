@@ -205,6 +205,10 @@ export interface Session {
   /** Its folder's dependencies, when Desk installs them as it starts;
    *  absent otherwise, and from older hubs. */
   deps?: Deps | null;
+  /** While it starts: that its CLI doesn't trust its folder yet, so you
+   *  approve it in its terminal, in words; absent otherwise, and from
+   *  older hubs. */
+  untrusted?: string;
   createdAt: string;
   updatedAt: string;
 }

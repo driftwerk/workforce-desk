@@ -51,7 +51,7 @@ vi.mock("../hub/client", async (original) => ({
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { NEEDS_FEATURE } = await import("./api");
-const { actOnNeed, allNeeds, needsMoved, openNeed, resetNeeds, useNeedsYou } = await import("./store");
+const { actOnNeed, allNeeds, dialogHeard, needsMoved, openNeed, resetNeeds, useNeedsYou } = await import("./store");
 const { DecisionCard, answerOf } = await import("./NeedsView");
 const { NeedsSection, rowMeta } = await import("./NeedsSection");
 const { notifying } = await import("../alarms/alarm");
@@ -124,6 +124,28 @@ describe("the list", () => {
     expect(useNeedsYou.getState().items.dw?.[1]?.state).toBe("resolved");
   });
 
+  it("is read at once when a session starts waiting on its CLI's own dialog, once a dialog, and again once it is gone", async () => {
+    const trust = { id: "p-1", tool: "Trust", detail: "/home/person/dev/infra", since: "", answerable: false };
+    const event = (pending: typeof trust | null) =>
+      ({ type: "session", session: { id: "s-9", state: pending ? "blocked" : "starting", pending } }) as unknown as Parameters<typeof dialogHeard>[0];
+    hub.items = [need("a", { session: "s-9" })];
+    dialogHeard(event(null));
+    dialogHeard(event({ ...trust, answerable: true, tool: "Bash" }));
+    await settled();
+    expect(hub.calls).toEqual([]);
+    dialogHeard(event(trust));
+    dialogHeard(event(trust));
+    await settled();
+    expect(hub.calls).toEqual([{ method: "GET", path: "/api/desk/needs-you", body: undefined }]);
+    expect(useNeedsYou.getState().items.dw?.map((x) => x.id)).toEqual(["a"]);
+    hub.items = [];
+    dialogHeard(event(null));
+    dialogHeard(event(null));
+    await settled();
+    expect(hub.calls).toHaveLength(2);
+    expect(useNeedsYou.getState().items.dw ?? []).toEqual([]);
+  });
+
   it("says who it is from, what waits or what it is, and for how long", () => {
     expect(rowMeta(need("a"), NOW)).toBe("acme-web · a session waits · 3 hours");
     expect(rowMeta(need("b", { blocking: false, kind: "followup", source: undefined }), NOW)).toBe("Follow-up · 3 hours");
@@ -189,6 +211,27 @@ describe("the card", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settled();
     expect(screen.getByRole("button", { name: "Answer" })).toBeTruthy();
+  });
+
+  it("opens the session a session's dialog holds, for you to answer it in its terminal", async () => {
+    const waiting = { id: "s-9", name: "infra-fix", state: "blocked" } as unknown as import("../hub/types").Session;
+    useDesk.setState({ sessions: { "s-9": waiting }, openId: null });
+    await shown(
+      need("a", {
+        kind: "followup",
+        title: "infra-fix is waiting for you to trust /home/person/dev/infra",
+        choices: [],
+        forYou: true,
+        session: "s-9",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(useDesk.getState().openId).toBe("s-9");
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    cleanup();
+    useDesk.setState({ sessions: {}, openId: null });
+    await shown(need("b", { session: "s-gone" }));
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
   });
 
   it("snoozes from its menu and wakes again", async () => {

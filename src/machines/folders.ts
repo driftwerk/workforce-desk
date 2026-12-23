@@ -21,6 +21,9 @@ export interface Folder {
 export interface FolderInfo {
   git?: boolean;
   remote?: string;
+  /** Claude Code doesn't trust it yet: a session there waits for you to
+   *  trust it, in its terminal. */
+  untrusted?: boolean;
 }
 
 /** What `fetch` (a hub's `GET /api/desk/folders?path=`) says of `path`. */
@@ -32,6 +35,7 @@ export const folderInfo = async (fetch: (path: string) => Promise<Response>, pat
     return {
       ...(typeof o.git === "boolean" ? { git: o.git } : {}),
       ...(typeof o.remote === "string" && o.remote ? { remote: o.remote } : {}),
+      ...(o.untrusted === true ? { untrusted: true } : {}),
     };
   } catch {
     return {};

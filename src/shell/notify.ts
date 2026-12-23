@@ -1,8 +1,15 @@
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { shownState, waitsOnYou } from "../floor/background";
 import { sessionName } from "../groups/names";
-import type { Session, SessionState } from "../hub/types";
-import { isQuestion, terminalAsk } from "../session/pending";
+import type { PendingApproval, Session, SessionState } from "../hub/types";
+import { isCliDialog, isQuestion, terminalAsk, TRUST_TOOL } from "../session/pending";
+
+/** What tells you a session waits on its CLI's own dialog before it starts:
+ *  "infra-fix is waiting for you to trust ~/dev/infra". */
+const dialogNotification = (name: string, p: PendingApproval): { title: string; body: string } =>
+  p.tool === TRUST_TOOL
+    ? { title: `${name} is waiting for you to trust ${p.detail}`, body: "Open it to answer in its terminal." }
+    : { title: `${name} is waiting for you in its terminal`, body: p.detail };
 
 /** The notification a state change deserves, if any: a session that starts
  *  needing you, or finishes (its background work too), while you're looking
@@ -17,6 +24,7 @@ export const notificationFor = (
   // What its boss has is the boss's to deal with: nothing tells the person.
   if (!waitsOnYou(s) && (state === "blocked" || state === "asking")) return null;
   const name = sessionName(key, s.name, s);
+  if (state === "blocked" && s.pending && isCliDialog(s.pending)) return dialogNotification(name, s.pending);
   if (state === "blocked")
     return {
       title: `${name} needs you`,
