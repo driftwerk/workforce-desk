@@ -2,10 +2,10 @@ import { useState } from "react";
 import { MoreIcon } from "../groups/rows";
 import { Confirm } from "../ui/Confirm";
 import { Menu } from "../ui/Menu";
-import { plainError } from "../ui/plainError";
 import { RenameField } from "../ui/RenameField";
 import { COLOURS, type Calendar, type Problem } from "./api";
 import { calColour } from "./colour";
+import { Said, useRun } from "./run";
 import { changeCalendar, openAdding, removeCalendar, saveView, setShown } from "./store";
 
 /** Calendars under their headings, in their order. */
@@ -20,26 +20,19 @@ export const grouped = (calendars: readonly Calendar[]): { group: string; calend
 function SaveView() {
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
-  const [said, setSaid] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, said, run } = useRun();
   if (!naming)
     return (
       <button type="button" className="link small cal-save-view" onClick={() => setNaming(true)}>
         Save the ticked ones as a view…
       </button>
     );
-  const save = async () => {
-    setBusy(true);
-    setSaid(null);
-    try {
+  const save = () =>
+    run(async () => {
       await saveView(name.trim());
       setNaming(false);
       setName("");
-    } catch (e) {
-      setSaid(plainError(e));
-    }
-    setBusy(false);
-  };
+    });
   return (
     <form
       className="cal-save-form"
@@ -65,11 +58,7 @@ function SaveView() {
       <button type="submit" className="btn btn-sm btn-signal" disabled={busy || !name.trim()}>
         Save
       </button>
-      {said && (
-        <p className="small state-blocked" role="alert">
-          {said}
-        </p>
-      )}
+      <Said said={said} />
     </form>
   );
 }
@@ -80,11 +69,7 @@ export function CalendarList({ calendars, problems, everything }: { calendars: r
   const [menu, setMenu] = useState<{ calendar: Calendar; at: { x: number; y: number }; from: HTMLElement } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Calendar | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
-  const run = (act: Promise<void>) => {
-    setSaid(null);
-    act.catch((e: unknown) => setSaid(plainError(e)));
-  };
+  const { said, run } = useRun();
   const problemOf = (c: Calendar): string | undefined => c.problem ?? problems.find((p) => p.calendar === c.id)?.said;
   return (
     <>
@@ -101,12 +86,12 @@ export function CalendarList({ calendars, problems, everything }: { calendars: r
                     mono={false}
                     onDone={(name) => {
                       setRenaming(null);
-                      if (name?.trim() && name.trim() !== c.name) run(changeCalendar(c.id, { name: name.trim() }));
+                      if (name?.trim() && name.trim() !== c.name) void run(() => changeCalendar(c.id, { name: name.trim() }));
                     }}
                   />
                 ) : (
                   <label className="cal-cal-label" data-off={!c.shown || undefined}>
-                    <input type="checkbox" checked={c.shown} aria-label={`Show ${c.name}`} onChange={(e) => run(setShown(c.id, e.target.checked))} />
+                    <input type="checkbox" checked={c.shown} aria-label={`Show ${c.name}`} onChange={(e) => void run(() => setShown(c.id, e.target.checked))} />
                     <span className="cal-dot" aria-hidden="true" />
                     <span className="cal-cal-name">{c.name}</span>
                     {!c.writable && <span className="tiny faint">read-only</span>}
@@ -130,11 +115,7 @@ export function CalendarList({ calendars, problems, everything }: { calendars: r
           ))}
         </section>
       ))}
-      {said && (
-        <p className="small state-blocked" role="alert">
-          {said}
-        </p>
-      )}
+      <Said said={said} />
       {everything && calendars.length > 0 && <SaveView />}
       <button type="button" className="cal-add" onClick={() => openAdding()}>
         + Add a calendar
@@ -153,7 +134,7 @@ export function CalendarList({ calendars, problems, everything }: { calendars: r
                 label: `Colour ${n}`,
                 radio: true,
                 checked: menu.calendar.colour === n,
-                onSelect: () => run(changeCalendar(menu.calendar.id, { colour: n })),
+                onSelect: () => void run(() => changeCalendar(menu.calendar.id, { colour: n })),
               })),
             },
             { kind: "separator" },

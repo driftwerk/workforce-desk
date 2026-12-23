@@ -7,6 +7,7 @@ import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
 import { COLOURS, type Colour, type GoogleAccount, type GoogleCalendar } from "./api";
 import { calColour } from "./colour";
+import { Said, useRun } from "./run";
 import { addCalendar, calendarsHub, closeAdding, googleAccounts, removeCalendar, useCalendars, type Pane } from "./store";
 
 const EVERY: readonly (readonly [number, string])[] = [
@@ -15,28 +16,6 @@ const EVERY: readonly (readonly [number, string])[] = [
   [900, "Every 15 minutes"],
 ];
 
-/** A pane's busy state and what went wrong, and how to run what it does. */
-const useRun = () => {
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
-  const run = async (act: () => Promise<void>) => {
-    setBusy(true);
-    setSaid(null);
-    try {
-      await act();
-    } catch (e) {
-      setSaid(plainError(e));
-    }
-    setBusy(false);
-  };
-  const shown = said && (
-    <p className="small state-blocked" role="alert">
-      {said}
-    </p>
-  );
-  return { busy, run, shown };
-};
-
 const connectedCount = (accounts: GoogleAccount[] | null): string =>
   accounts === null ? "Your Google accounts, as many as you have." : `${accounts.length} connected. Add as many accounts as you have.`;
 
@@ -44,7 +23,7 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
   const hub = useChat(calendarsHub);
   const [google, setGoogle] = useState<Connector | null>(null);
   const [connecting, setConnecting] = useState(false);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const connections = hub ? connectionsOf(hub) : null;
   const toggle = (account: GoogleAccount, c: GoogleCalendar) =>
     run(async () => {
@@ -64,13 +43,7 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
       <b className="cal-pane-head">Google accounts</b>
       <span className="small muted">One connection per Google account. Connect as many as you like; changes Desk makes to them ask you first.</span>
       {accounts === null && <span className="small faint">Reading your Google accounts…</span>}
-      {unread ? (
-        <p className="small state-blocked" role="alert">
-          {unread}
-        </p>
-      ) : (
-        accounts?.length === 0 && <span className="small faint">No Google account is connected yet.</span>
-      )}
+      {unread ? <Said said={unread} /> : accounts?.length === 0 && <span className="small faint">No Google account is connected yet.</span>}
       {accounts?.map((a) => (
         <section key={a.account} className="cal-account" aria-label={a.account}>
           <div className="cal-account-head">
@@ -97,7 +70,7 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
           </div>
         </section>
       ))}
-      {shown}
+      <Said said={said} />
       {connecting && google && connections ? (
         <AppSignIn
           api={connections}
@@ -125,7 +98,7 @@ function LinkPane({ onDone }: { onDone: () => void }) {
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [every, setEvery] = useState(3600);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const subscribe = () =>
     run(async () => {
       await addCalendar({ ics: { url: url.trim(), name: name.trim(), every_secs: every } });
@@ -141,7 +114,9 @@ function LinkPane({ onDone }: { onDone: () => void }) {
       }}
     >
       <b className="cal-pane-head">Calendar link (.ics)</b>
-      <span className="small muted">Paste a link to a public or shared calendar: holidays, a school term, a team’s rota. It’s read-only; Desk checks the link for changes.</span>
+      <span className="small muted">
+        Paste a link (https:// or webcal://) to a public or shared calendar: holidays, a school term, a team’s rota. It’s read-only; Desk checks the link for changes.
+      </span>
       <label className="field-stack">
         <span className="field-label">Link</span>
         <input type="url" placeholder="https://example.org/calendar.ics" value={url} disabled={busy} onChange={(e) => setUrl(e.target.value)} />
@@ -162,7 +137,7 @@ function LinkPane({ onDone }: { onDone: () => void }) {
           </select>
         </label>
       </div>
-      {shown}
+      <Said said={said} />
       <div className="cal-pane-foot">
         <button type="submit" className="btn btn-signal" disabled={busy || !url.trim() || !name.trim()}>
           Subscribe
@@ -175,7 +150,7 @@ function LinkPane({ onDone }: { onDone: () => void }) {
 function NewPane({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [colour, setColour] = useState<Colour>(1);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const create = () =>
     run(async () => {
       await addCalendar({ desk: { name: name.trim(), colour } });
@@ -217,7 +192,7 @@ function NewPane({ onDone }: { onDone: () => void }) {
         </div>
       </div>
       <span className="small faint">Only you can see it.</span>
-      {shown}
+      <Said said={said} />
       <div className="cal-pane-foot">
         <button type="submit" className="btn btn-signal" disabled={busy || !name.trim()}>
           Create calendar
@@ -332,11 +307,7 @@ export function AddCalendar({ pane }: { pane: Pane }) {
             Ask Desk
           </button>
         </form>
-        {problem && (
-          <p className="small state-blocked" role="alert">
-            {problem}
-          </p>
-        )}
+        <Said said={problem} />
       </footer>
     </Dialog>
   );

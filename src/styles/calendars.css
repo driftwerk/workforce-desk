@@ -1,6 +1,6 @@
 /* Calendars: the sidebar's views, the combined calendar with its aside, its
    day, week, month and agenda, event details, new events and the add
-   sheet. A calendar's colour slot arrives as --cal (a --rich-series-n). */
+   sheet. A calendar's colour slot arrives as --cal (a --series{n}). */
 
 .cal-row-add .gi-name {
   color: var(--faint);
@@ -241,9 +241,15 @@
   padding: 8px 20px 12px;
 }
 .cal-week-heads,
+.cal-week-allday,
+.cal-week-scroll {
+  scrollbar-gutter: stable;
+}
+.cal-week-heads,
 .cal-week-allday {
   display: flex;
   padding-left: var(--hours-w);
+  overflow-y: hidden;
 }
 .cal-week-head {
   flex: 1;
@@ -599,7 +605,6 @@
   flex: 1;
 }
 .cal-form-head {
-  order: -1;
   font-size: 14px;
 }
 .cal-form-title,

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { addMonths, dayNumber, daysShown, firstOfMonth, longDayName, monthName, type Day } from "./layout";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { addDays, addMonths, dayNumber, daysShown, firstOfMonth, longDayName, monthName, weekday, type Day } from "./layout";
 
 const INITIALS = ["M", "T", "W", "T", "F", "S", "S"];
 
@@ -11,12 +11,42 @@ export function Chevron({ back }: { back: boolean }) {
   );
 }
 
+/** How far a key moves the focused day. */
+const KEY_STEP: Record<string, (day: Day) => Day> = {
+  ArrowLeft: (d) => addDays(d, -1),
+  ArrowRight: (d) => addDays(d, 1),
+  ArrowUp: (d) => addDays(d, -7),
+  ArrowDown: (d) => addDays(d, 7),
+  Home: (d) => addDays(d, -weekday(d)),
+  End: (d) => addDays(d, 6 - weekday(d)),
+};
+
 /** The aside's month: today, and the days shown, marked; a day picked goes
- *  there. It follows the days shown until its own arrows move it. */
+ *  there. It follows the days shown until its own arrows move it. Its days
+ *  are one stop for Tab, and the arrow keys move between them. */
 export function MiniMonth({ anchor, today, shown, onPick }: { anchor: Day; today: Day; shown: readonly Day[]; onPick: (day: Day) => void }) {
   const [moved, setMoved] = useState<{ from: Day; month: Day } | null>(null);
+  const [cursor, setCursor] = useState<Day | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const focusing = useRef(false);
   const month = moved && moved.from === firstOfMonth(anchor) ? moved.month : firstOfMonth(anchor);
+  const days = daysShown("month", month);
   const move = (by: -1 | 1) => setMoved({ from: firstOfMonth(anchor), month: addMonths(month, by) });
+  const focused = cursor && days.includes(cursor) ? cursor : days.includes(anchor) ? anchor : month;
+  const onKey = (e: KeyboardEvent) => {
+    const step = KEY_STEP[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const day = step(focused);
+    setCursor(day);
+    if (!days.includes(day)) setMoved({ from: firstOfMonth(anchor), month: firstOfMonth(day) });
+    focusing.current = true;
+  };
+  useEffect(() => {
+    if (!focusing.current) return;
+    focusing.current = false;
+    grid.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+  });
   const name = monthName(month);
   return (
     <section className="cal-mini" aria-label={name}>
@@ -36,11 +66,12 @@ export function MiniMonth({ anchor, today, shown, onPick }: { anchor: Day; today
           </span>
         ))}
       </div>
-      <div className="cal-mini-grid">
-        {daysShown("month", month).map((day) => (
+      <div ref={grid} className="cal-mini-grid" onKeyDown={onKey}>
+        {days.map((day) => (
           <button
             key={day}
             type="button"
+            tabIndex={day === focused ? 0 : -1}
             className="cal-mini-day"
             data-today={day === today || undefined}
             data-shown={shown.includes(day) || undefined}
