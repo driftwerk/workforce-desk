@@ -34,8 +34,8 @@ export function useMainKey(): string {
   const dm = useChat((s) => s.activeAgent);
   const grid = useGrids((s) => shownGrid(s)?.id);
   const app = useLibrary((s) => s.app);
-  if (view === "apps") return `app:${app ? `${app.hubId}/${app.id}` : ""}`;
   const dashboard = useDashboards((s) => s.open);
+  if (view === "apps") return `app:${app ? `${app.hubId}/${app.id}` : ""}`;
   if (view === "rooms") return room ? `room:${room}` : `dm:${dm ?? ""}`;
   if (view === "dashboard") return `dashboard:${dashboard ?? ""}`;
   return view === "grids" ? `grid:${grid ?? ""}` : view;
