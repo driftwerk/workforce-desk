@@ -116,7 +116,7 @@ describe("the list", () => {
     expect(useNeedsYou.getState().items.dw?.[1]?.state).toBe("resolved");
   });
 
-  it("is read at once when a session starts waiting on its CLI's own dialog, once a dialog", async () => {
+  it("is read at once when a session starts waiting on its CLI's own dialog, once a dialog, and again once it is gone", async () => {
     const trust = { id: "p-1", tool: "Trust", detail: "/home/person/dev/infra", since: "", answerable: false };
     const event = (pending: typeof trust | null) =>
       ({ type: "session", session: { id: "s-9", state: pending ? "blocked" : "starting", pending } }) as unknown as Parameters<typeof dialogHeard>[0];
@@ -130,6 +130,12 @@ describe("the list", () => {
     await settled();
     expect(hub.calls).toEqual([{ method: "GET", path: "/api/desk/needs-you", body: undefined }]);
     expect(useNeedsYou.getState().items.dw?.map((x) => x.id)).toEqual(["a"]);
+    hub.items = [];
+    dialogHeard(event(null));
+    dialogHeard(event(null));
+    await settled();
+    expect(hub.calls).toHaveLength(2);
+    expect(useNeedsYou.getState().items.dw ?? []).toEqual([]);
   });
 
   it("says who it is from, what waits or what it is, and for how long", () => {

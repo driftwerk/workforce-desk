@@ -61,13 +61,16 @@ export const readAllNeeds = (): Promise<void> => Promise.all(needsHubs(useChat.g
  *  the lists followed, by session. */
 const dialogsRead = new Map<string, string>();
 
-/** A session its CLI's own dialog holds goes in your list as it starts to
- *  wait: the lists are read at once, once a dialog. */
+/** A session its CLI's own dialog holds is in your list as it starts to
+ *  wait, and out of it once the dialog is gone: the lists are read at
+ *  once, once each way. */
 export const dialogHeard = (e: EngineEvent): void => {
   if (e.type !== "session") return;
-  const p = e.session.pending;
-  if (!p || !isCliDialog(p) || dialogsRead.get(e.session.id) === p.id) return;
-  dialogsRead.set(e.session.id, p.id);
+  const { id, pending } = e.session;
+  const dialog = pending && isCliDialog(pending) ? pending.id : undefined;
+  if (dialogsRead.get(id) === dialog) return;
+  if (dialog) dialogsRead.set(id, dialog);
+  else dialogsRead.delete(id);
   void readAllNeeds();
 };
 engineListeners.add(dialogHeard);
