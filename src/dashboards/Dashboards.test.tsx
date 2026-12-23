@@ -76,7 +76,7 @@ const { useDesk } = await import("../hub/store");
 const { LIBRARY_FEATURE } = await import("../library/api");
 const { resetLibrary } = await import("../library/store");
 const { resetFeeds } = await import("../library/feeds");
-const { dropOnGrid } = await import("../grids/drag");
+const { dropOnGrid, moveGridDrag, startPaneDrag, useGridDrag } = await import("../grids/drag");
 const { useThemeStore } = await import("../theme/store");
 const { DashboardView } = await import("./DashboardView");
 const { DashboardsSection } = await import("./DashboardsSection");
@@ -314,6 +314,14 @@ describe("dashboards", () => {
     const w3 = plan.placements.find((p) => p.item === "w3")!;
     expect(plan.areas.find((a) => a.id === w3.area)!.rect).toEqual({ x: 0, y: 6, w: 6, h: 6 });
     expect(plan.areas.find((a) => a.id === "h1")!.rect).toEqual({ x: 0, y: 0, w: 6, h: 6 });
+  });
+
+  it("follows a card dragged from the drawer with its chip, and Esc lets it go", () => {
+    startPaneDrag(undefined, { kind: "library", hub: "local", item: "w1", follow: "published" }, "Widget w1", 10, 10);
+    moveGridDrag(40, 50);
+    expect(useGridDrag.getState().at).toEqual({ x: 40, y: 50 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useGridDrag.getState().item).toBeNull();
   });
 
   it("adds a widget from elsewhere to your only dashboard, a new one when you have none, and asks which of several", async () => {

@@ -145,7 +145,7 @@ export const moveGridDrag = (x: number, y: number): boolean => {
   last = { x, y };
   const over = targetAt(x, y, s.free, s.item.from, s.item.content);
   if (!sameTarget(over, s.over)) useGridDrag.setState({ over });
-  if (s.item.from) useGridDrag.setState({ at: { x, y } });
+  if (s.at) useGridDrag.setState({ at: { x, y } });
   return over !== null;
 };
 
@@ -185,7 +185,7 @@ let dragged = false;
 export const paneJustDragged = (): boolean => dragged;
 
 const onEscape = (e: KeyboardEvent) => {
-  if (e.key !== "Escape" || !useGridDrag.getState().item?.from) return;
+  if (e.key !== "Escape" || !useGridDrag.getState().at) return;
   e.preventDefault();
   e.stopPropagation();
   endPaneDrag(true);
