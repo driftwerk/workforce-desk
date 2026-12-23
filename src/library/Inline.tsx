@@ -62,6 +62,7 @@ function InlineItem({ hubId, id, version, label }: { hubId: string; id: string; 
   if (!hub) return <Note label={label}>This is on {UNLINKED_HUB}.</Note>;
   if (keepsNone) return <Note label={label}>{hub.label} doesn’t keep a Library yet.</Note>;
   const detail = shown?.detail;
+  if (detail?.entry.kind === "feed") return <Note label={label}>“{detail.entry.name}” is a feed, which a widget shows: it’s in the Library on {hub.label}.</Note>;
   if (detail) return <Shown hubId={hubId} hubLabel={hub.label} remote={!hub.local} copyable={!hub.local && !hub.machine} detail={detail} unreachable={unreachable} />;
   if (shown?.gone) return <Note label={label}>This isn’t in the Library on {hub.label} any more, or isn’t yours to see.</Note>;
   if (unreachable || shown?.failed) return <Note label={label}>{unreachableText(hub.label)} It shows here once it’s back.</Note>;
@@ -140,7 +141,7 @@ function Shown({
             Publish
           </button>
         )}
-        <button type="button" className="btn btn-sm" onClick={() => openLibraryItem(hubId, entry.id)}>
+        <button type="button" className="btn btn-sm" onClick={() => void openLibraryItem(entry.id, hubId)}>
           Open in the Library
         </button>
         {mine && canAsk && (

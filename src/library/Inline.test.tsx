@@ -211,7 +211,7 @@ describe("a widget shown in a conversation", () => {
       name: "Hub release pipeline",
       description: "Each stage of the release",
       spec: SPEC,
-      feeds: [{ id: THEIR_FEED, name: "Release stages", description: "" }],
+      feeds: [{ id: THEIR_FEED, name: "Release stages" }],
     });
     expect(teamHub.calls.some((c) => c.path === "/api/desk/library/copy")).toBe(false);
     expect(screen.getByRole("status").textContent).toBe("Copied “Hub release pipeline” into your Library as a draft.");
@@ -227,10 +227,27 @@ describe("a widget shown in a conversation", () => {
     await settled();
     expect(teamHub.calls.some((c) => c.method === "POST" && c.path === `/api/desk/library/${WIDGET}/publish`)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Open in the Library" }));
+    await settled();
     expect(useLibrary.getState().picked).toEqual({ hubId: team.id, id: WIDGET });
     expect(useDesk.getState().view).toBe("library");
     fireEvent.click(screen.getByRole("button", { name: "Change it" }));
     expect(asks.at(-1)).toContain("the app “Hub release pipeline” in my Library on the team hub");
+  });
+
+  it("is never drawn from what an overseer sent on, which may be another hub's", async () => {
+    ownHub.items = [item({})];
+    const nudge: ChatMessage = { ...said(`::widget[Hub release pipeline]{id=${WIDGET} v=2}`), role: "user", author: { kind: "overseer", id: "allan", name: "Allan" } };
+    render(<Message message={nudge} author="Atlas" origin={{ hub: own.id, agent: "atlas" }} onSubmitForm={() => true} />);
+    await settled();
+    expect(screen.queryByRole("region", { name: "Hub release pipeline" })).toBeNull();
+    expect(ownHub.calls).toEqual([]);
+  });
+
+  it("says a feed is one, rather than drawing it as a widget", async () => {
+    teamHub.items = [item({ kind: "feed", name: "Release stages" })];
+    shown(team, `::widget[Release stages]{id=${WIDGET}}`);
+    expect(await screen.findByText("“Release stages” is a feed, which a widget shows: it’s in the Library on the team hub.")).toBeTruthy();
+    expect(reads(teamHub)).toEqual([]);
   });
 
   it("offers no Publish to someone it was only shared with", async () => {

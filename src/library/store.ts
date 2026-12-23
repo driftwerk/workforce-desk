@@ -100,24 +100,18 @@ export function openLibrary(): void {
   useDesk.getState().setView("library");
 }
 
-/** Opens the Library at item `id` of hub `hubId`. */
-export function openLibraryItem(hubId: string, id: string): void {
-  pickItem({ hubId, id });
+const heldItem = (id: string, hubId: string | undefined): Held | undefined =>
+  allItems(useLibrary.getState().items).find((h) => h.item.id === id && (hubId === undefined || h.hubId === hubId));
+
+/** Opens the Library at item `id`, of hub `hubId` or else of whichever of
+ *  your hubs keeps it: the whole Library is read again when it isn't among
+ *  what's listed. */
+export async function openLibraryItem(id: string, hubId?: string): Promise<void> {
+  if (!heldItem(id, hubId)) await setLibraryQuery({ status: null, q: "" });
+  const held = heldItem(id, hubId);
+  if (held) pickItem({ hubId: held.hubId, id });
   openLibrary();
-}
-
-const heldItem = (id: string): Held | undefined => allItems(useLibrary.getState().items).find((h) => h.item.id === id);
-
-/** Opens the Library at item `id`, on whichever of your hubs keeps it: the
- *  whole Library is read again when it isn't among what's listed. */
-export async function openLibraryLink(id: string): Promise<void> {
-  if (!heldItem(id)) await setLibraryQuery({ status: null, q: "" });
-  const held = heldItem(id);
-  if (held) openLibraryItem(held.hubId, id);
-  else {
-    openLibrary();
-    useDesk.getState().fail("That isn’t in your Library on any hub Desk is linked to.");
-  }
+  if (!held) useDesk.getState().fail("That isn’t in your Library on any hub Desk is linked to.");
 }
 
 /** Your own hub, when it keeps a Library: where copies go. */
@@ -130,7 +124,7 @@ export const ownLibraryHub = (s: { hubs: readonly HubAccount[]; hubFeatures: Rec
 export async function copyToLibrary(hubId: string, detail: ItemDetail, spec: unknown): Promise<string> {
   const own = ownLibraryHub(useChat.getState());
   if (!own) throw new Error("Your own hub doesn’t keep a Library yet.");
-  const feeds = detail.entry.wired.flatMap((w) => (w.kind === "feed" && w.name !== null ? [{ id: w.id, name: w.name, description: "" }] : []));
+  const feeds = detail.entry.wired.flatMap((w) => (w.kind === "feed" && w.name !== null ? [{ id: w.id, name: w.name }] : []));
   try {
     const { said } = await libraryOf(own).copy({ hub: hubId, name: detail.entry.name, description: detail.entry.description, spec, feeds });
     return said;

@@ -3,7 +3,7 @@ import { openUrl } from "../platform";
 import { openTarget } from "./navigate";
 import { useBoard } from "../board/store";
 import { revealSetup } from "../chat/SetupCard";
-import { openLibraryLink } from "../library/store";
+import { openLibraryItem } from "../library/store";
 
 // Links to a room message, within Desk: `desk://room/<room>/msg/<message>`.
 // Copy link writes one; a click on one, in your messages or an agent's,
@@ -43,7 +43,7 @@ export const openLink = (url: string): void => {
   const ticket = parseTicketLink(url);
   if (ticket) return useBoard.getState().openTicket(ticket);
   const item = parseLibraryLink(url);
-  if (item) return void openLibraryLink(item);
+  if (item) return void openLibraryItem(item);
   const setup = parseSetupLink(url);
   if (setup) {
     // Its card is in the chat that asked for it, else at the top of the

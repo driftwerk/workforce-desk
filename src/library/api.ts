@@ -75,7 +75,6 @@ export interface ItemDetail {
 export interface CopiedFeed {
   id: string;
   name: string;
-  description: string;
 }
 
 /** A widget shown on hub `hub`, to be copied into your own Library. */
