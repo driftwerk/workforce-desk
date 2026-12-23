@@ -11,7 +11,7 @@ const setting = (from: SourceSetting["from"], over: Partial<SourceSetting> = {})
   enabled: true,
   loudness: from === "sessions" || from === "agents" ? "right_away" : "roundup",
   scope: { accounts: [], people: [], dms: true, mentions: true, channels: [], boards: [] },
-  live: from === "sessions" || from === "agents",
+  live: ["sessions", "agents", "email", "slack"].includes(from),
   ...over,
 });
 
@@ -91,7 +91,8 @@ describe("Settings → Needs you", () => {
     render(<NeedsYou />);
     await settled();
     expect(screen.getByRole("switch", { name: /Sessions/ }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText(`Only mail that asks something of you, never newsletters or receipts. ${NOT_YET}`)).toBeTruthy();
+    expect(screen.getByText("Only mail that asks something of you, never newsletters or receipts.")).toBeTruthy();
+    expect(screen.getByText(`Invitations that wait on your answer. ${NOT_YET}`)).toBeTruthy();
     expect(screen.queryByText(/Questions your sessions ask.*later version/)).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: /Email/ }));
     await settled();
