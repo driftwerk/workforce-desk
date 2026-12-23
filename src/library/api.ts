@@ -38,10 +38,10 @@ export type Wire =
   | ({ kind: "linked" } & Link)
   | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string; stream?: StreamKey; linked?: Link };
 
-/** An item that uses another. */
+/** An item, or one of the reader's dashboards, that uses another. */
 export interface UsedBy {
   id: string;
-  kind: ItemKind;
+  kind: ItemKind | "dashboard";
   name: string;
 }
 
@@ -94,6 +94,7 @@ export interface Copy {
   feeds: CopiedFeed[];
 }
 
+
 /** A feed's data as a read returns it: `same` when it matches the
  *  fingerprint sent, and then without its frame. A built-in feed names the
  *  link frames after which it's read again (`floor_changed`…). */
@@ -139,7 +140,8 @@ export const libraryOf = (hub: HubRef) => ({
   /** Publishes the latest version of item `id`, or takes it back to a
    *  draft. */
   publish: (id: string, draft: boolean): Promise<unknown> => hubCall(hub, "POST", `${itemPath(id)}/publish`, draft ? { draft: true } : {}),
-  remove: (id: string): Promise<unknown> => hubCall(hub, "DELETE", itemPath(id)),
+  /** Deletes item `id`; one a dashboard shows only when `force`. */
+  remove: (id: string, force: boolean): Promise<unknown> => hubCall(hub, "DELETE", `${itemPath(id)}${force ? "?force=true" : ""}`),
   /** Reads feeds and watches them for two minutes: only those whose data
    *  differs from the fingerprint sent come with a frame. */
   readFeeds: (feeds: { id: string; fingerprint?: string }[]): Promise<FeedsRead> => hubCall<FeedsRead>(hub, "POST", "/api/desk/library/feeds/read", { feeds }),

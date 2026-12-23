@@ -17,6 +17,7 @@ import { LIBRARY_FEATURE } from "../library/api";
 import { feedsBack, feedsGone, feedsUnreachable, readMoved, readWatched } from "../library/feeds";
 import { readShownOn, shownGone } from "../library/shown";
 import { libraryGone, readLibrary } from "../library/store";
+import { dashboardsMoved } from "../dashboards/store";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -204,6 +205,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   else if (what === "library") {
     void readLibrary(hub);
     void readWatched(hub.id);
+    void dashboardsMoved(hub);
     void readShownOn(hub.id);
   } else {
     if (what !== "pipelines") readFloor([hub.id]);
@@ -250,6 +252,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         if (features.has(LIBRARY_FEATURE)) {
           void readLibrary(hub);
           void feedsBack(hub.id);
+          void dashboardsMoved(hub);
           void readShownOn(hub.id);
         }
       },
