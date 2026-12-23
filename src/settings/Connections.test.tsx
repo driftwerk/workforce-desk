@@ -779,12 +779,13 @@ it("shows what agents may read under Slack's workspaces, and nowhere else", asyn
     channels: vi.fn(),
     quote: vi.fn(),
   };
-  const slackConnector = connector({ id: "slack", name: "Slack", signIn: "app", connections: [connection({ name: "Acme" })] });
+  const slackConnector = connector({ id: "slack", name: "Slack", signIn: "app", several: true, connections: [connection({ name: "Acme" })] });
   render(<Connections api={api([jira, slackConnector])} slack={slack} ask={() => true} />);
   await act(async () => {});
   fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
   await act(async () => {});
   expect(within(service("Slack")).getByRole("switch", { name: "Direct messages to you" }).getAttribute("aria-checked")).toBe("true");
+  expect(within(service("Slack")).getByRole("button", { name: "+ Add another workspace" })).toBeTruthy();
   // Jira, with two connections, is open already.
   expect(within(service("Jira")).queryByRole("region", { name: "What agents may read in Slack" })).toBeNull();
   expect(slack.workspaces).toHaveBeenCalledTimes(1);

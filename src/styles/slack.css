@@ -130,3 +130,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.slack-quote-why {
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}

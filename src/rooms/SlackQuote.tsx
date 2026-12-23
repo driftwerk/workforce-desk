@@ -38,6 +38,14 @@ export const whenPosted = (at: Date, now: Date = new Date()): string => {
   return `${day}, ${time}`;
 };
 
+/** Why an agent could read it: what the person let agents read. */
+export const whyRead = (q: SlackQuote): string =>
+  q.direct
+    ? "Read from your direct messages, which you let agents read."
+    : q.mentionsMe
+      ? "Read because it mentions you, which you let agents read."
+      : `Read from ${q.channelName ? `#${q.channelName}` : "a channel"}, one of the channels you let agents read.`;
+
 function QuoteCard({ hubId, id, label }: { hubId: string; id: string; label: string }) {
   const linked = useChat((s) => s.hubs.some((h) => h.id === hubId));
   const [shown, setShown] = useState<Shown>(null);
@@ -102,6 +110,7 @@ function QuoteCard({ hubId, id, label }: { hubId: string; id: string; label: str
         </header>
         <p className="slack-quote-text">{q.text}</p>
         {q.replies > 0 && <span className="small muted">{q.replies === 1 ? "1 reply" : `${q.replies} replies`}</span>}
+        <footer className="slack-quote-why small faint">{whyRead(q)}</footer>
       </div>
     </article>
   );

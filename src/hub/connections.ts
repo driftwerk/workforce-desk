@@ -375,6 +375,12 @@ const APP_WORDS: Record<string, AppWords> = {
 
 export const appWords = (service: string): AppWords => APP_WORDS[service] ?? { id: "Client ID", secret: "Client secret", signInNote: null };
 
+/** What one more of a service's connections is: "another workspace" at
+ *  Slack, "another Jira" elsewhere. */
+const ANOTHER: Record<string, string> = { slack: "another workspace" };
+
+export const another = (c: Connector): string => ANOTHER[c.id] ?? `another ${c.name}`;
+
 /** Where an app stands: older hubs said only whether its sign-in could start. */
 export const appOf = (c: Connector): AppState => c.app ?? (c.signInReady ? "ready" : "missing");
 

@@ -44,7 +44,7 @@ vi.mock("../hub/client", async (original) => ({
 
 const { useChat } = await import("../chat/store");
 const { Message } = await import("./Message");
-const { whenPosted } = await import("./SlackQuote");
+const { whenPosted, whyRead } = await import("./SlackQuote");
 
 const own = { id: "local", url: "http://local", label: "This computer", local: true, revision: "a" } as HubAccount;
 const settled = () => act(async () => new Promise((r) => setTimeout(r, 0)));
@@ -71,6 +71,7 @@ describe("a quoted Slack message", () => {
     expect(card.textContent).toContain("#release");
     expect(card.textContent).toContain("Are the notes good to go?");
     expect(card.textContent).toContain("2 replies");
+    expect(card.textContent).toContain("Read from #release, one of the channels you let agents read.");
     expect(asked).toEqual([{ hub: "local", path: `/api/desk/slack/quotes/${QUOTE}` }]);
     fireEvent.click(screen.getByRole("link", { name: "Open in Slack ↗" }));
     expect(opened).toEqual([kept.permalink]);
@@ -100,6 +101,11 @@ describe("a quoted Slack message", () => {
     shown(`::slack[Sam in #release]{id=${QUOTE}}`);
     await settled();
     expect(screen.getByText(/Desk couldn’t show this Slack message/)).toBeTruthy();
+  });
+
+  it("says why an agent could read it", () => {
+    expect(whyRead({ ...kept, direct: true })).toBe("Read from your direct messages, which you let agents read.");
+    expect(whyRead({ ...kept, mentionsMe: true })).toBe("Read because it mentions you, which you let agents read.");
   });
 
   it("reads when it was posted as a day and a time", () => {

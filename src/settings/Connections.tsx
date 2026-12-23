@@ -4,6 +4,7 @@ import { ago } from "../crew/files";
 import { HubError } from "../hub/client";
 import {
   approvalLine,
+  another,
   appOf,
   appWords,
   connectionsOf,
@@ -352,7 +353,7 @@ function ServiceCard({
             <>
               {c.several && !adding && (
                 <button type="button" className="btn btn-sm btn-signal-outline" onClick={() => setAdding(true)}>
-                  + Add another {c.name}
+                  + Add {another(c)}
                 </button>
               )}
               <button
@@ -427,7 +428,7 @@ function AddConnection({
   const [name, setName] = useState("");
   const [whom, setWhom] = useState<string>("all");
   const at: At = whom === "all" ? { level: "all" } : { level: "agent", agent: whom };
-  const title = first ? `Connect ${c.name}` : `Add another ${c.name}`;
+  const title = first ? `Connect ${c.name}` : `Add ${another(c)}`;
   const clash = c.several ? nameTaken(c, name) : null;
   return (
     <div className="conn-card conn-add" role="group" aria-label={title}>
