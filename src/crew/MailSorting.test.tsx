@@ -18,7 +18,7 @@ vi.mock("../shell/navigate", () => ({ openTarget }));
 vi.mock("../shell/focus", () => ({ requestFocus }));
 
 const hub: HubAccount = { id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" };
-const kat: Agent = { hubId: "local", id: "kat", name: "Kat", model: null, provider: null, isDefault: false };
+const robin: Agent = { hubId: "local", id: "robin", name: "Robin", model: null, provider: null, isDefault: false };
 
 const NEWS: SortRule = { rule_id: "sort-ab12cd34ef56", owner: "me@home", says: "New mail in home INBOX from news@shop.com → move it to News", enabled: true, watched_by: [] };
 const BOSS: SortRule = { rule_id: "sort-111122223333", owner: null, says: "New mail in work INBOX from boss@acme.example → flag it", enabled: false, watched_by: ["Boss mail", "Digest"] };
@@ -26,8 +26,8 @@ const BOSS: SortRule = { rule_id: "sort-111122223333", owner: null, says: "New m
 const remote: HubAccount = { id: "acme", label: "Acme", url: "https://hub.acme.example", local: false, revision: "r" };
 
 function Section({ on = true, at = hub }: { on?: boolean; at?: HubAccount }) {
-  const mail = useMailSorting(at, "kat", on);
-  return <MailSorting agent={kat} mail={mail} />;
+  const mail = useMailSorting(at, "robin", on);
+  return <MailSorting agent={robin} mail={mail} />;
 }
 
 const reply = (status: number, body?: unknown): Response =>
@@ -119,13 +119,13 @@ describe("Mail sorting", () => {
   it("asks the agent in chat to change a rule, the request left open to finish", async () => {
     await show([NEWS]);
     fireEvent.click(within(row(NEWS.says)).getByRole("button", { name: "Edit" }));
-    expect(openTarget).toHaveBeenCalledWith({ kind: "agent", key: "local/kat" }, { beside: true });
-    expect(requestFocus).toHaveBeenCalledWith("agent:local/kat", `Change my mail sorting rule "${NEWS.says}" (${NEWS.rule_id}) so that `);
+    expect(openTarget).toHaveBeenCalledWith({ kind: "agent", key: "local/robin" }, { beside: true });
+    expect(requestFocus).toHaveBeenCalledWith("agent:local/robin", `Change my mail sorting rule "${NEWS.says}" (${NEWS.rule_id}) so that `);
   });
 
   it("words the rules as the person's own, and says they have none yet", async () => {
     await show([]);
-    expect(screen.getByText("You have no mail sorting rules yet. Ask Kat to set one up.")).toBeTruthy();
+    expect(screen.getByText("You have no mail sorting rules yet. Ask Robin to set one up.")).toBeTruthy();
     expect(screen.getByText(/Your rules for sorting new mail/)).toBeTruthy();
     expect(screen.queryByRole("switch")).toBeNull();
   });
@@ -220,7 +220,7 @@ describe("Mail sorting", () => {
   it("elsewhere, shows the rules only when that hub has email for the agent", async () => {
     const tools = (answer: Response) =>
       fetchOnHub.mockImplementation(async (method: string, path: string) =>
-        path === "/api/agents/kat/tools?names=true"
+        path === "/api/agents/robin/tools?names=true"
           ? answer
           : method === "GET" && path === "/api/monitors/sort-rules"
             ? reply(200, { rules: [NEWS] })
@@ -233,7 +233,7 @@ describe("Mail sorting", () => {
       await waitFor(() => expect(fetchOnHub).toHaveBeenCalled());
       await new Promise((r) => setTimeout(r, 0));
       expect(container.innerHTML).toBe("");
-      expect(fetchOnHub.mock.calls.map((c) => c[1])).toEqual(["/api/agents/kat/tools?names=true"]);
+      expect(fetchOnHub.mock.calls.map((c) => c[1])).toEqual(["/api/agents/robin/tools?names=true"]);
       cleanup();
     };
     await hidden(reply(200, { tools: [{ name: "email.setup" }, { name: "email.sort_rules" }] }));

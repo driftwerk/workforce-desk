@@ -33,7 +33,7 @@ const withDeskAgent = () => {
   useOverview.setState({ manager: { agentId: "desk", level: null } });
   useChat.setState({
     hubs: [{ id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" }],
-    roster: [{ hubId: "local", id: "desk", name: "Kat", model: null, provider: null, isDefault: true }],
+    roster: [{ hubId: "local", id: "desk", name: "Robin", model: null, provider: null, isDefault: true }],
   });
 };
 
@@ -337,7 +337,7 @@ describe("signing in on the person's own app", () => {
     await show(api([google({ app: "missing", signInReady: false })]));
     fireEvent.click(within(service("Google")).getByRole("button", { name: "Connect" }));
     expect(screen.queryByRole("button", { name: "Sign in with Google" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Ask Kat to set it up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask Robin to set it up" }));
     expect(asked).toEqual([
       { agent: "desk", text: "Set up Google for yourself: make the key in your browser and keep it in the vault. I’ll sign in when you ask." },
     ]);
@@ -382,15 +382,15 @@ describe("signing in on the person's own app", () => {
     });
     expect(screen.getByRole("alert").textContent).toBe("That client id isn’t one of Google’s");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("button", { name: "Ask Kat to set it up" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ask Robin to set it up" })).toBeTruthy();
   });
 
   it("says Desk's address changed when FreeAgent's app was made for an older one", async () => {
     withDeskAgent();
     await show(api([freeagent({ app: "moved", signInReady: false })]));
     fireEvent.click(within(service("FreeAgent")).getByRole("button", { name: "Connect" }));
-    expect(screen.getByText("Desk’s address changed. Ask Kat to update your FreeAgent app.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Ask Kat to set it up" })).toBeTruthy();
+    expect(screen.getByText("Desk’s address changed. Ask Robin to update your FreeAgent app.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ask Robin to set it up" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "I have an app already" })).toBeTruthy();
   });
 
@@ -435,7 +435,7 @@ describe("signing in on the person's own app", () => {
     const card = within(service("FreeAgent")).getByLabelText("Acme Ltd");
     expect(within(card).queryByRole("button", { name: "Approve again" })).toBeNull();
     expect(within(card).getByText(/app isn’t kept/)).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Ask Kat to set it up" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Ask Robin to set it up" }));
     expect(asked).toHaveLength(1);
     expect(a.approveAgain).not.toHaveBeenCalled();
   });
@@ -450,7 +450,7 @@ describe("signing in on the person's own app", () => {
     const fa = freeagent({
       connections: [
         connection({ id: "all~~acme", name: "Acme", account: "Acme Ltd" }),
-        connection({ id: "all~~globex", name: "Globex", account: "Globex Trading", level: "agent", agent: "kat", agentName: "Kat" }),
+        connection({ id: "all~~globex", name: "Globex", account: "Globex Trading", level: "agent", agent: "robin", agentName: "Robin" }),
       ],
     });
     await show(api([fa]));
@@ -688,7 +688,7 @@ describe("a bank", () => {
       name: "Bank",
       renewal,
       readsOnly: true,
-      connections: [connection({ id: "agent~kat~natwest", name: "NatWest", account: "NatWest", approval: approval(days) })],
+      connections: [connection({ id: "agent~robin~natwest", name: "NatWest", account: "NatWest", approval: approval(days) })],
     });
 
   it("says about when its approval lapses, on the hub's UTC date, and marks it when due", async () => {
@@ -719,7 +719,7 @@ describe("a bank", () => {
 
   it("is told apart by the hub's renewal, not by an approval date", async () => {
     const plain = connector({ id: "jira", name: "Jira", connections: [connection({ id: "all~~acme", name: "Acme" })] });
-    const undated = connector({ ...bank(40), connections: [connection({ id: "agent~kat~natwest", name: "NatWest" })] });
+    const undated = connector({ ...bank(40), connections: [connection({ id: "agent~robin~natwest", name: "NatWest" })] });
     await show(api([plain, undated]));
     fireEvent.click(within(service("Bank")).getByRole("button", { name: "Manage" }));
     fireEvent.click(within(service("Bank")).getByRole("button", { name: "Reconnect" }));
@@ -728,7 +728,7 @@ describe("a bank", () => {
 
   it("says a lapsed one needs renewing, and what BankSync still says when it isn't", async () => {
     const lapsed = (detail: string | null) =>
-      connection({ id: "agent~kat~natwest", name: "NatWest", status: "needs_reconnect", detail, approval: approval(-1) });
+      connection({ id: "agent~robin~natwest", name: "NatWest", status: "needs_reconnect", detail, approval: approval(-1) });
     const renew = vi.fn<ConnectionsApi["renew"]>().mockResolvedValue(lapsed(null));
     await show(api([{ ...bank(-1), connections: [lapsed("Approval lapsed")] }], { renew }));
     expect(within(service("Bank")).getByText(/needs renewing/)).toBeTruthy();
@@ -742,11 +742,11 @@ describe("a bank", () => {
   });
 
   it("is reconnected by renewing it in BankSync, then checked, never by typing a key", async () => {
-    const lapsed = connection({ id: "agent~kat~natwest", name: "NatWest", status: "needs_reconnect", detail: "Approval lapsed" });
+    const lapsed = connection({ id: "agent~robin~natwest", name: "NatWest", status: "needs_reconnect", detail: "Approval lapsed" });
     const renew = vi
       .fn<ConnectionsApi["renew"]>()
       .mockResolvedValueOnce(lapsed)
-      .mockResolvedValueOnce(connection({ id: "agent~kat~natwest", approval: approval(90) }));
+      .mockResolvedValueOnce(connection({ id: "agent~robin~natwest", approval: approval(90) }));
     const a = api([bank(-1)], { renew });
     await show(a);
     fireEvent.click(within(service("Bank")).getByRole("button", { name: "Manage" }));
@@ -763,7 +763,7 @@ describe("a bank", () => {
     await act(async () => {
       fireEvent.click(within(card).getByRole("button", { name: "I’ve renewed it, check it" }));
     });
-    expect(renew).toHaveBeenCalledWith("bank", "agent~kat~natwest");
+    expect(renew).toHaveBeenCalledWith("bank", "agent~robin~natwest");
     expect(screen.queryByLabelText("Reconnect NatWest")).toBeNull();
     expect(a.reconnect).not.toHaveBeenCalled();
   });

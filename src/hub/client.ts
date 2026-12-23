@@ -5,6 +5,7 @@ import type { Provider } from "./providers";
 import type { SearchFilters } from "../rooms/search";
 import type {
   BossPauseWhy,
+  BossResumed,
   BossPlan,
   BossPlanChanged,
   BossPlanDetail,
@@ -491,10 +492,15 @@ export const bossOf = (hub: HubRef, agent: string, scope?: string) => {
         () => null,
         (e: unknown) => (noRoute(e) ? "older" : e instanceof HubError && e.status === 404 && e.message === "no_conversations" ? "unopened" : null),
       ),
-    /** Lifts your Stop, and a pause for failing turns, from each of them:
-     *  why each it lifted was paused. */
-    resume: async (): Promise<BossPauseWhy[]> =>
-      ((await hubCall<{ resumed?: { why: BossPauseWhy }[] }>(hub, "POST", `${path}/resume${of}`)).resumed ?? []).map((r) => r.why),
+    /** Lifts each pause of theirs Resume may lift: why each it lifted was
+     *  paused, and why each that stays paused does. */
+    resume: async (): Promise<BossResumed> => {
+      const r = await hubCall<{ resumed?: { why: BossPauseWhy }[]; stays?: { said?: string }[] }>(hub, "POST", `${path}/resume${of}`);
+      return {
+        lifted: (r.resumed ?? []).map((x) => x.why),
+        stays: (r.stays ?? []).flatMap((x) => (typeof x.said === "string" ? [x.said] : [])),
+      };
+    },
     /** Its update settings for you; null where there are none to show (a
      *  classic boss, or a hub older than them). */
     updates: (): Promise<BossUpdates | null> => orNone(hubCall<BossUpdates>(hub, "GET", `${path}/updates${of}`)),

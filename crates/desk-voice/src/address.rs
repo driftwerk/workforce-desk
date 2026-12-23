@@ -67,7 +67,7 @@ fn as_said(said: &str, name: &str) -> Option<usize> {
 }
 
 /// The same, once the spotter has heard the name: a short one may also be a
-/// letter off ("Cat" for "Kat"), in a word as long as it.
+/// letter off ("Bob" for "Rob"), in a word as long as it.
 fn as_spotted(said: &str, name: &str) -> Option<usize> {
     as_said(said, name).or_else(|| {
         Some(edit_distance(said, name)).filter(|d| {
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(respelled("Será que vai chover?", "Atlas"), None);
         assert_eq!(respelled("Cara, que dia", "Sarah"), None);
         assert_eq!(respelled("Eu pedi à Sarah", "Sarah"), None);
-        assert_eq!(respelled("Cat, oi", "Kat"), None);
+        assert_eq!(respelled("Bob, oi", "Rob"), None);
     }
 
     #[test]
@@ -203,11 +203,11 @@ mod tests {
         assert_eq!(strip_name("Al, hi", "Al"), Some("hi"));
         assert_eq!(strip_name("All of it", "Al"), None);
         assert_eq!(
-            strip_name("Hey Cat, how are you?", "Kat"),
+            strip_name("Hey Bob, how are you?", "Rob"),
             Some("how are you?")
         );
-        assert_eq!(strip_name("What's on?", "Kat"), None);
-        assert_eq!(strip_name("At three, remind me", "Kat"), None);
+        assert_eq!(strip_name("What's on?", "Rob"), None);
+        assert_eq!(strip_name("At three, remind me", "Rob"), None);
         // Letters, not bytes: "Zoe" is one letter off "Zoë".
         assert_eq!(strip_name("Zoe, hi", "Zoë"), Some("hi"));
     }
@@ -224,7 +224,7 @@ mod tests {
             Some(("scout", "run it"))
         );
         assert_eq!(addressed("what's left", &names), None);
-        assert_eq!(addressed("Cat videos", &["Kat".to_string()]), None);
+        assert_eq!(addressed("Bob videos", &["Rob".to_string()]), None);
         assert_eq!(addressed("Atlas", &[]), None);
     }
 
