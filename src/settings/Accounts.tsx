@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useChat } from "../chat/store";
 import { useClaudeSignIn } from "../engines/signIn";
+import { CheckNow } from "../floor/CheckNow";
 import { accountsOf, accountsOn, freeName, ownSignInWorks, problemText, recheckText, sessionsText, useAccounts, type AccountsStore } from "../engines/accounts";
 import { LOCAL, type MachineId } from "../hub/machines";
 import { useDesk, useHubOf } from "../hub/store";
@@ -44,6 +46,7 @@ export function Accounts({
   const problems = store((s) => s.problems);
   const hub = useHubOf(machine);
   const fail = useDesk((s) => s.fail);
+  const hubId = useChat((s) => s.hubs.find((h) => (machine === LOCAL ? h.local : h.machine === machine))?.id);
   // Adding signs in first ("sign"): the name comes after. Pasting a token
   // ("paste") still asks for one first.
   const [adding, setAdding] = useState<false | "sign" | "paste">(false);
@@ -77,6 +80,7 @@ export function Accounts({
           ))}
         </ul>
       )}
+      {accounts.length > 0 && engine.engine === "claude" && hubId && <CheckNow hubIds={[hubId]} kind="claude" />}
       {accounts.length > 0 && engine.engine === "claude" && <OwnSignIn engine={engine} accounts={accounts} machine={machine} />}
       {accounts.length > 0 && <AutoSwitch machine={machine} store={store} />}
       {machine !== LOCAL && engine.engine === "claude" && where && <UseMine machine={machine} name={name ?? machine} native={native} store={store} onShared={onShared} ownWorks={ownSignInWorks(engine.signIn)} />}
