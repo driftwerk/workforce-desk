@@ -4,7 +4,8 @@ import { useChat } from "../chat/store";
 import { HubError, type DeskHub } from "../hub/client";
 import { floorOf } from "../hub/floor";
 import { deskListeners, useDesk } from "../hub/store";
-import { revisionOf } from "./plan";
+import { invoke } from "../platform";
+import { revisionOf, runsOtherwise } from "./plan";
 import type { BossPlan, BossPlanDetail, BossPlanEdit, DeskEvent, OnPlanDrop, PlanBudget } from "../hub/types";
 
 /** What the person was told of a plan after the hub refused them: a newer
@@ -240,6 +241,8 @@ const onEvent = (e: DeskEvent) => {
   switch (e.type) {
     case "plan": {
       const p = e.plan;
+      // Its machines get or lose its grant without waiting for the native side's next poll.
+      if (runsOtherwise(s.plans[p.id], p)) void invoke<void>("plan_grants_changed").catch(() => {});
       heardOf.set(p.id, mark(p.id) + 1);
       usePlans.setState((st) => ({ supported: true, plans: { ...st.plans, [p.id]: p } }));
       // Its tickets, waves and revisions as they now are.

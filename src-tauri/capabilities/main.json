@@ -87,6 +87,7 @@
     "allow-boss-retry",
     "allow-boss-unpause-engine",
     "allow-boss-layout-changed",
+    "allow-plan-grants-changed",
     "allow-knows-machines",
     "allow-pair-request",
     "allow-pair-collect",
