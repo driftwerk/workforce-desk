@@ -8,6 +8,7 @@ export const KIND_LABEL: Record<NeedKind, string> = {
   promise: "Your promise",
   stalled: "Left unfinished",
   email: "Email",
+  message: "Slack message",
 };
 
 /** `v` when it names a kind of item. */
