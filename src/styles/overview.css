@@ -797,6 +797,14 @@ button.fsec-tile-head {
 .approval-buttons {
   justify-content: flex-end;
 }
+/* What a helper asking to use its tools may do, a line each. */
+.approval-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
 .approval-trust {
   display: flex;
   align-items: center;
