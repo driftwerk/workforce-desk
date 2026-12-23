@@ -47,7 +47,7 @@ class LibraryHub {
     const [, id, act] = /^\/api\/desk\/library\/([^/]+)(?:\/(publish))?$/.exec(url.pathname) ?? [];
     const item = this.items.find((x) => x.id === id);
     if (!item) throw new HubError(404, "That isn’t in your Library any more.");
-    if (method === "GET") return { entry: item, spec: item.spec, draft: null, data: item.kind === "feed" ? FRAME : null };
+    if (method === "GET") return { entry: item, spec: item.spec, draft: null, data: item.kind === "feed" ? { frame: FRAME, rows: 1, fetched_at: AT, error: null, refreshing: false, sealed: false } : null };
     if (this.refuse) throw new HubError(409, this.refuse);
     if (method === "DELETE") {
       this.items = this.items.filter((x) => x !== item);
