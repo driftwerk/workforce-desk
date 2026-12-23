@@ -6,7 +6,8 @@ import { useDesk } from "../hub/store";
 import { SideSection } from "../shell/SideSection";
 import { Badge, needsYou } from "../ui/Badge";
 import type { Need } from "./api";
-import { actOnNeed, allNeeds, needsHubs, openNeed, readAllNeeds, READ_EVERY_MS, useNeedsYou, type Held } from "./store";
+import { actOnNeed, allNeeds, needsHubs, openNeed, openTalkNeed, readAllNeeds, READ_EVERY_MS, useNeedsYou, type Held } from "./store";
+import { useTalkRequests, type TalkRequest } from "../talks/requests";
 import { backAt, KIND_LABEL } from "./words";
 import "../styles/needs.css";
 
@@ -48,6 +49,24 @@ function Row({ held, now, wake }: { held: Held; now: number; wake?: boolean }) {
   );
 }
 
+/** An agent's request to talk to another, waiting on your OK. */
+function TalkRequestRow({ request, now }: { request: TalkRequest; now: number }) {
+  const { hubId, talk, title } = request;
+  const picked = useNeedsYou((s) => !!s.picked?.talk && s.picked.hubId === hubId && s.picked.id === talk.id);
+  const on = useDesk((s) => s.view === "needs") && picked;
+  return (
+    <li className="gi-wrap side-item">
+      <button type="button" className={`gi need-row${on ? " on" : ""}`} aria-current={on ? "page" : undefined} onClick={() => openTalkNeed(hubId, talk.id)}>
+        <span className="dot dot-blocked" aria-hidden="true" />
+        <span className="need-row-text">
+          <span className="gi-name">{title}</span>
+          <span className="need-row-meta tiny faint">{[talk.purpose, agoText(talk.createdAt, now).replace(/ ago$/, "")].join(" · ")}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
 function Group({ label, rows, now, wake }: { label: string; rows: Held[]; now: number; wake?: boolean }) {
   if (!rows.length) return null;
   return (
@@ -85,13 +104,24 @@ export function NeedsSection() {
       window.removeEventListener("focus", read);
     };
   }, [ids]);
+  const requests = useTalkRequests();
   const shown = allNeeds(Object.fromEntries(hubs.map((h) => [h.id, items[h.id] ?? []])));
   const open = shown.filter((h) => h.need.state === "open");
   const snoozed = shown.filter((h) => h.need.state === "snoozed");
-  if (!open.length && !snoozed.length) return null;
-  const count = open.length;
+  if (!open.length && !snoozed.length && !requests.length) return null;
+  const count = open.length + requests.length;
   return (
     <SideSection id="needs" label="Needs you" className="needs-section" marks={count > 0 && <Badge count={count} says={needsYou(count)} tone="needs" />}>
+      {requests.length > 0 && (
+        <>
+          <div className="sec-label need-group">Agents asking to talk</div>
+          <ul className="grp-items" aria-label="Agents asking to talk">
+            {requests.map((r) => (
+              <TalkRequestRow key={`${r.hubId}/${r.talk.id}`} request={r} now={now} />
+            ))}
+          </ul>
+        </>
+      )}
       <Group label="Blocking work" rows={open.filter((h) => h.need.blocking)} now={now} />
       <Group label="Follow-ups" rows={open.filter((h) => !h.need.blocking)} now={now} />
       {snoozed.length > 0 && (

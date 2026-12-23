@@ -176,6 +176,8 @@ export interface ChatMessage {
   requestId?: string;
   /** The batch of routed approvals its card asks, read live from its hub. */
   batch?: DeskBatch;
+  /** The talk between agents it stands for, read live from its hub. */
+  talk?: string;
   /** Its files. */
   attachments?: Attachment[];
   /** The kept message it goes before: a live message the hub has passed
@@ -409,6 +411,8 @@ export interface DeskMark {
   request_id?: string;
   /** The batch of routed approvals the message asks. */
   batch?: DeskBatch;
+  /** The talk between agents the message stands for. */
+  talk?: string;
   /** The room message the turn was asked with, which this answers. */
   in_reply_to?: string;
   /** The tools the turn ran. */

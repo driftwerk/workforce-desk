@@ -38,6 +38,7 @@ import { StepsDrawer, useStepsDrawer } from "../chat/StepsDrawer";
 import { lastTurn } from "../chat/activity";
 import { PendingSetups } from "../chat/SetupCard";
 import { cardsAt } from "../chat/cards";
+import { TalkRow } from "../talks/TalkCard";
 import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
@@ -947,6 +948,7 @@ export const DmMessage = memo(function DmMessage({
   if (message.pointer) return <PointerRow message={message} />;
   if (message.moved) return <MovedRow message={message} />;
   if (message.desk?.item && offersMove(message.desk.item)) return <MoveOffer message={message} item={message.desk.item} boss={shown.author} hubId={shown.youOn ?? null} />;
+  if (message.talk && shown.origin) return <TalkRow message={message} talk={message.talk} hubId={shown.origin.hub} again={!!shown.talkAgain} />;
   if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
   return <Message message={said} relayed={relayed} steps={message.steps} stepsInChip chips={chips} {...shown} />;
 });

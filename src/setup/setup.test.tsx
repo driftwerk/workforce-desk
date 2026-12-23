@@ -282,7 +282,7 @@ describe("keeping the setup's progress", () => {
 
 describe("Settings search", () => {
   it("finds a section by its name, then by what's in it", () => {
-    expect(searchSections("")).toHaveLength(18);
+    expect(searchSections("")).toHaveLength(19);
     expect(searchSections("needs you")[0]).toBe("needs");
     expect(searchSections("newsletters")).toEqual([]);
     expect(searchSections("roundup")).toContain("needs");
@@ -293,6 +293,7 @@ describe("Settings search", () => {
     expect(searchSections("devin")).toEqual(["engines"]);
     expect(searchSections("api key")[0]).toBe("providers");
     expect(searchSections("set up")).toEqual(["help"]);
+    expect(searchSections("revoke")).toEqual(["agents"]);
     expect(searchSections("zzz")).toEqual([]);
   });
 });

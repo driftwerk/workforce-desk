@@ -1,0 +1,123 @@
+import { agoText, dayText } from "../board/ticketRich";
+import { syncHubId } from "../hub/boardSync";
+import type { SyncHub } from "../hub/types";
+import type { Agent, HubAccount } from "../chat/types";
+import type { GrantView, Speaker, Talk, TalkMessage, TalkState } from "./api";
+
+/** Who a talk is between, and where the other agent is, as you read them. */
+export interface Names {
+  agent: string;
+  peer: string;
+  hub: string;
+}
+
+/** The paired hub a talk's linked hub `syncId` is, if this computer is
+ *  paired to it. */
+export const pairedFor = (syncId: string, paired: readonly HubAccount[]): HubAccount | undefined =>
+  paired.find((h) => !h.local && syncHubId(h.id) === syncId);
+
+/** `talk`'s names, its agent being on hub `hubId`: each agent's own name
+ *  where Desk knows it, the linked hub's name as kept, else as paired. */
+export const namesOf = (talk: Pick<Talk, "agent" | "peer" | "hub">, hubId: string, roster: readonly Agent[], paired: readonly HubAccount[], kept: readonly SyncHub[] | null): Names => {
+  const there = pairedFor(talk.hub, paired);
+  const named = (hub: string | undefined, id: string) => roster.find((a) => a.hubId === hub && a.id === id)?.name ?? id;
+  return {
+    agent: named(hubId, talk.agent),
+    peer: named(there?.id, talk.peer),
+    hub: kept?.find((k) => k.id === talk.hub)?.name ?? there?.label ?? talk.hub,
+  };
+};
+
+export type Tone = "working" | "blocked" | "done" | "idle" | "signal" | "failed";
+
+/** Each state's chip. */
+export const STATE_CHIP: Record<TalkState, { label: string; tone: Tone }> = {
+  asking: { label: "Needs your OK", tone: "signal" },
+  open: { label: "Working", tone: "working" },
+  stopped: { label: "Stopped", tone: "blocked" },
+  ended: { label: "Finished", tone: "done" },
+  failed: { label: "Didn’t finish", tone: "failed" },
+  declined: { label: "Not allowed", tone: "idle" },
+  lapsed: { label: "Not answered", tone: "idle" },
+};
+
+/** What an agent never shares in a talk, whatever is allowed. */
+export const WONT_SHARE = ["Your other chats, files or memory", "Keys, passwords or sign-ins", "Anything from your other workspaces"] as const;
+
+/** Whether `talk` can change any more: a stopped one can carry on. */
+export const settled = (state: TalkState): boolean => state === "declined" || state === "lapsed" || state === "ended" || state === "failed";
+
+/** Whether you may let `talk` carry on: you stopped it yourself. */
+export const resumable = (talk: Pick<Talk, "state" | "why">): boolean => talk.state === "stopped" && talk.why === "person";
+
+/** Why a stopped talk stopped, in words. */
+const stopped = (why: string | null): string =>
+  why === "person" ? "Stopped by you" : why === "time" ? "Stopped: its time ran out" : why === "revoked" ? "Stopped: you revoked this pair" : "Stopped";
+
+/** What `talk` is doing now, its last message `last`, in one line. */
+export const activity = (talk: Pick<Talk, "state" | "why">, last: TalkMessage | null, n: Names): string => {
+  switch (talk.state) {
+    case "asking":
+      return "Waiting for your OK";
+    case "open":
+      if (!last) return "Starting";
+      if (last.speaker === "hub") return last.text;
+      if (last.passing === "queued") return `Sending to ${n.peer}`;
+      return last.speaker === "peer" ? `${n.agent} is reading ${n.peer}’s reply` : `${n.peer} is working`;
+    case "stopped":
+      return stopped(talk.why);
+    case "ended":
+      return "Finished";
+    case "failed":
+      return talk.why ? `Didn’t finish: ${talk.why}` : "Didn’t finish";
+    case "declined":
+      return "You said no";
+    case "lapsed":
+      return "Not answered within a day";
+  }
+};
+
+/** The one line a request folds to once it is answered. */
+export const answered = (talk: Pick<Talk, "state" | "scope" | "until">, n: Names): string => {
+  if (talk.state === "declined") return `Not allowed. ${n.agent} won’t contact ${n.peer}.`;
+  if (talk.state === "lapsed") return `Not answered within a day, so ${n.agent} didn’t contact ${n.peer}.`;
+  const pair = `${n.agent} and ${n.peer} on ${n.hub}`;
+  switch (talk.scope) {
+    case "once":
+      return `Allowed once: ${pair}, this conversation only.`;
+    case "always":
+      return `${n.agent} may talk to ${n.peer} on ${n.hub} from now on.`;
+    case "until":
+      return `${n.agent} may talk to ${n.peer} on ${n.hub} until ${talk.until ? dayText(talk.until) : "the date you chose"}.`;
+    default:
+      return `${n.agent} is talking to ${n.peer} on ${n.hub}.`;
+  }
+};
+
+/** Who said a message, as the talk shows it. */
+export const speakerName = (speaker: Speaker, n: Names): string =>
+  speaker === "agent" ? n.agent : speaker === "peer" ? n.peer : speaker === "person" ? "You" : n.hub;
+
+/** What a message's place says beside its speaker. */
+export const passingNote = (m: Pick<TalkMessage, "speaker" | "passing">, n: Names): string | null =>
+  m.passing === "queued" ? "sending…" : m.passing === "dropped" ? "not sent" : m.speaker === "person" ? `you stepped in · ${n.agent} and ${n.peer} see this` : null;
+
+/** A pair's OK, as Settings lists it: how long it holds, and since when or
+ *  what then. */
+export const scopeWords = (g: Pick<GrantView, "scope" | "until" | "createdAt" | "active" | "lastTalkedAt">): { scope: string; sub: string } => {
+  switch (g.scope) {
+    case "always":
+      return { scope: "Always", sub: `since ${dayText(g.createdAt)}` };
+    case "until":
+      return g.active && g.until ? { scope: `Until ${dayText(g.until)}`, sub: "then asks again" } : { scope: "Ended", sub: g.until ? `on ${dayText(g.until)}` : "asks again" };
+    case "once":
+      return { scope: "Once", sub: `used on ${dayText(g.lastTalkedAt ?? g.createdAt)}` };
+  }
+};
+
+/** When a pair last talked, in words. */
+export const lastTalked = (at: string | null, now = Date.now()): string => {
+  if (!at) return "Not yet";
+  const hours = (now - new Date(at).getTime()) / 3_600_000;
+  return hours < 24 ? agoText(at, now) : hours < 48 ? "Yesterday" : dayText(at);
+};

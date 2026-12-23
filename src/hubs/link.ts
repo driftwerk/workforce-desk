@@ -29,9 +29,9 @@ export type Unlinked = "legacy" | "unlinked";
 /** What a hub says changed of yours, beyond your conversations: its
  *  floor, plans' usage, how far you've read a DM or a thread of one (on
  *  another Desk), your notifications, a boss's work channels (one began a
- *  turn you didn't start there), your calendars, or your Library (an item,
- *  or the data of a feed you watch). */
-export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library";
+ *  turn you didn't start there), your calendars, your Library (an item,
+ *  or the data of a feed you watch), or your talks between agents. */
+export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library" | "talks";
 
 const CHANGED: Record<string, Changed> = {
   floor_changed: "floor",
@@ -41,6 +41,7 @@ const CHANGED: Record<string, Changed> = {
   channels_changed: "channels",
   calendars_changed: "calendars",
   library_changed: "library",
+  talks_changed: "talks",
 };
 
 /** The conversation a change is in, where its frame names one. */

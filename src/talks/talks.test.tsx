@@ -1,0 +1,364 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Agent, ChatMessage, HubAccount } from "../chat/types";
+import { HubError } from "../hub/client";
+import type { GrantView, Talk, TalkMessage, TalkSettings, TalkView } from "./api";
+
+vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
+
+/** One hub's talks for tests, answering their routes as the hub does:
+ *  allowing needs the other hub linked, and a request answers once. */
+class TalksHub {
+  talks = new Map<string, { talk: Talk; messages: TalkMessage[] }>();
+  grants: GrantView[] = [];
+  gone: GrantView[] = [];
+  settings: TalkSettings = { stopAfterMinutes: 30, tellOnStart: true, showInChat: true, ownHubsFree: false, ownHubs: [] };
+  linked = true;
+  calls: { method: string; path: string; body?: unknown }[] = [];
+
+  add(talk: Talk, messages: TalkMessage[] = []) {
+    this.talks.set(talk.id, { talk, messages });
+  }
+
+  answer(method: string, path: string, body?: unknown): unknown {
+    this.calls.push({ method, path, body });
+    if (path === "/api/desk/agent-talks/settings") return { settings: method === "PUT" ? (this.settings = body as TalkSettings) : this.settings };
+    if (path.startsWith("/api/desk/agent-talks?") || path === "/api/desk/agent-talks")
+      return { talks: [...this.talks.values()].map(({ talk, messages }): TalkView => ({ ...talk, messages: messages.length, last: messages.at(-1) ?? null })) };
+    if (path === "/api/desk/agent-grants") return { grants: this.grants };
+    const grant = /^\/api\/desk\/agent-grants\/([^/]+)(\/restore)?$/.exec(path);
+    if (grant) {
+      const [, id, restore] = grant;
+      if (restore) {
+        const was = this.gone.find((g) => g.id === id)!;
+        this.grants = [was, ...this.grants];
+        return { grant: was };
+      }
+      this.gone.push(...this.grants.filter((g) => g.id === id));
+      this.grants = this.grants.filter((g) => g.id !== id);
+      return { stopped: 1 };
+    }
+    const [, id, act] = /^\/api\/desk\/agent-talks\/([^/]+)(?:\/(\w+))?$/.exec(path) ?? [];
+    const held = this.talks.get(id!);
+    if (!held) throw new HubError(404, "unknown");
+    const b = (body ?? {}) as { choice?: string; until?: string; text?: string };
+    if (!act) return { talk: held.talk, messages: [...held.messages] };
+    if (act === "decide") {
+      if (held.talk.state !== "asking") throw new HubError(409, "settled");
+      if (b.choice !== "no" && !this.linked) throw new HubError(409, "hub_not_linked");
+      held.talk = b.choice === "no" ? { ...held.talk, state: "declined" } : { ...held.talk, state: "open", scope: b.choice === "once" ? "once" : b.until ? "until" : "always", until: b.until ?? null };
+    }
+    if (act === "say") {
+      const message: TalkMessage = { seq: held.messages.length + 1, speaker: "person", text: b.text!, passing: "queued", at: "2026-12-23T10:20:00Z" };
+      held.messages.push(message);
+      return { message };
+    }
+    if (act === "stop") held.talk = { ...held.talk, state: "stopped", why: "person" };
+    if (act === "resume") held.talk = { ...held.talk, state: "open", why: null };
+    return { talk: held.talk };
+  }
+}
+
+const hubs = vi.hoisted(() => new Map<string, TalksHub>());
+vi.mock("../hub/client", async (original) => ({
+  ...(await original<typeof import("../hub/client")>()),
+  hubCall: vi.fn(async (hub: { id: string }, method: string, path: string, body?: unknown) => hubs.get(hub.id)!.answer(method, path, body)),
+}));
+const minted = vi.hoisted(() => vi.fn());
+vi.mock("../hub/boardSync", async (original) => ({
+  ...(await original<typeof import("../hub/boardSync")>()),
+  mintSyncToken: minted,
+}));
+
+const { useChat } = await import("../chat/store");
+const { useDesk } = await import("../hub/store");
+const { useSyncHubs } = await import("../board/syncStore");
+const { useUi } = await import("../shell/ui");
+const { TALKS_FEATURE } = await import("./api");
+const { closeTalk, decideTalk, resetTalks, talksMoved, useTalks } = await import("./store");
+const { TalkRow } = await import("./TalkCard");
+const { TalkPanel } = await import("./TalkPanel");
+const { NeedsSection } = await import("../needs/NeedsSection");
+const { NeedsView } = await import("../needs/NeedsView");
+const { resetNeeds } = await import("../needs/store");
+const { Agents, ownHubsOf, pairRows } = await import("../settings/Agents");
+
+const home = { id: "home", label: "This computer", url: "http://home", local: true } as HubAccount;
+const far = { id: "far", label: "Harbor", url: "https://far.example", local: false } as HubAccount;
+const box = { id: "box", label: "Build box", url: "https://box.example", local: false, machine: "box" } as HubAccount;
+const roster = [
+  { id: "desk", hubId: "home", name: "Desk" },
+  { id: "quill", hubId: "far", name: "Quill" },
+] as Agent[];
+let hub: TalksHub;
+const settledDown = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+
+const talk = (id: string, over: Partial<Talk> = {}): Talk => ({
+  id,
+  agent: "desk",
+  hub: "far",
+  origin: null,
+  peer: "quill",
+  purpose: "Check the release notes against what shipped",
+  shares: ["The draft release notes"],
+  state: "asking",
+  why: null,
+  grantId: null,
+  scope: null,
+  until: null,
+  endsAt: null,
+  createdAt: "2026-12-23T10:00:00Z",
+  updatedAt: "2026-12-23T10:00:00Z",
+  ...over,
+});
+
+const message = (seq: number, over: Partial<TalkMessage> = {}): TalkMessage => ({ seq, speaker: "agent", text: `Message ${seq}`, passing: "sent", at: "2026-12-23T10:01:00Z", ...over });
+
+const row = (id: string, talkId: string): ChatMessage => ({ id, at: "2026-12-23T10:00:00Z", talk: talkId, role: "assistant", content: "Asking to talk to quill on far", status: "complete", tools: [] });
+
+const shown = async (talkId: string, again = false) => {
+  render(<TalkRow message={row(`m-${talkId}`, talkId)} talk={talkId} hubId="home" again={again} />);
+  await settledDown();
+};
+
+beforeEach(async () => {
+  hub = new TalksHub();
+  hubs.set("home", hub);
+  resetTalks();
+  resetNeeds();
+  minted.mockReset();
+  useChat.setState({ hubs: [home, far, box], roster, hubFeatures: { home: new Set([TALKS_FEATURE]) } });
+  useSyncHubs.setState({ hubs: [{ id: "far", name: "Harbor", url: "https://far.example", hasToken: true }], load: async () => undefined });
+  useDesk.setState({ view: "rooms" });
+  useUi.setState({ settings: null });
+});
+
+afterEach(() => cleanup());
+
+describe("following talks", () => {
+  it("reads a hub's talks and settings when it keeps them, and never when it doesn't", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    expect(useTalks.getState().lists.home?.map((t) => t.id)).toEqual(["t1"]);
+    expect(useTalks.getState().settings.home?.showInChat).toBe(true);
+    useChat.setState({ hubFeatures: {} });
+    hub.calls = [];
+    await talksMoved(home);
+    expect(hub.calls).toEqual([]);
+  });
+
+  it("reads a talk on screen again with its hub's list, until it can't change", async () => {
+    hub.add(talk("t1", { state: "open", scope: "once" }), [message(1)]);
+    await talksMoved(home);
+    await shown("t1");
+    hub.talks.get("t1")!.messages.push(message(2, { speaker: "peer", passing: "kept" }));
+    hub.calls = [];
+    await act(() => talksMoved(home));
+    expect(hub.calls.map((c) => c.path)).toContain("/api/desk/agent-talks/t1");
+    hub.talks.get("t1")!.talk.state = "ended";
+    await act(() => talksMoved(home));
+    hub.calls = [];
+    await act(() => talksMoved(home));
+    expect(hub.calls.map((c) => c.path)).not.toContain("/api/desk/agent-talks/t1");
+  });
+
+  it("links the other hub first when allowing needs it, through the hub Desk is paired to there", async () => {
+    hub.add(talk("t1"));
+    hub.linked = false;
+    minted.mockImplementation(async () => {
+      hub.linked = true;
+      return { kind: "kept", offers: null };
+    });
+    await talksMoved(home);
+    await decideTalk({ hubId: "home", id: "t1" }, "once");
+    expect(minted).toHaveBeenCalledWith("far", "home", "far", "Harbor");
+    expect(useTalks.getState().lists.home?.[0]?.state).toBe("open");
+  });
+
+  it("says why a hub Desk isn't paired to can't be reached", async () => {
+    hub.add(talk("t1", { hub: "elsewhere" }));
+    hub.linked = false;
+    await talksMoved(home);
+    await expect(decideTalk({ hubId: "home", id: "t1" }, "once")).rejects.toThrow("Desk isn’t paired with elsewhere");
+    expect(minted).not.toHaveBeenCalled();
+  });
+
+  it("reads a request answered elsewhere again instead of failing", async () => {
+    hub.add(talk("t1", { state: "declined" }));
+    await decideTalk({ hubId: "home", id: "t1" }, "once");
+    expect(useTalks.getState().lists.home?.[0]?.state).toBe("declined");
+  });
+});
+
+describe("a request's card", () => {
+  it("says who wants to talk to whom, about what, what it shares and won't, and answers once", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    await shown("t1");
+    const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
+    expect(within(card).getByText("Desk wants to talk to Quill on Harbor")).toBeTruthy();
+    expect(within(card).getByText("The draft release notes")).toBeTruthy();
+    expect(within(card).getByText("Keys, passwords or sign-ins")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(hub.calls.find((c) => c.path.endsWith("/decide"))?.body).toEqual({ choice: "once" });
+    expect(screen.getByRole("status").textContent).toContain("Allowed once: Desk and Quill on Harbor");
+    expect(document.activeElement).toBe(screen.getByRole("status"));
+    expect(screen.getByRole("region", { name: "Desk and Quill’s conversation" })).toBeTruthy();
+  });
+
+  it("allows the pair for a while from its menu", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    await shown("t1");
+    const before = Date.now();
+    fireEvent.click(screen.getByRole("button", { name: "Allow for this pair for a while" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "For a week" }));
+    await settledDown();
+    const body = hub.calls.find((c) => c.path.endsWith("/decide"))?.body as { choice: string; until: string };
+    expect(body.choice).toBe("pair");
+    expect(Date.parse(body.until) - before).toBeGreaterThanOrEqual(7 * 86_400_000);
+  });
+
+  it("offers only No for a hub Desk can't reach, and says why", async () => {
+    hub.add(talk("t1", { hub: "elsewhere" }));
+    await talksMoved(home);
+    await shown("t1");
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.getByText(/Desk isn’t paired with elsewhere/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await settledDown();
+    expect(screen.getByRole("status").textContent).toBe("Not allowed. Desk won’t contact quill.");
+  });
+
+  it("shows a later row about the talk as one line, not a second card", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    await shown("t1", true);
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.getByText(/Desk ↔ Quill @ Harbor/)).toBeTruthy();
+  });
+});
+
+describe("the conversation's card", () => {
+  it("keeps three message lines whatever it holds, and stops, then lets them carry on", async () => {
+    hub.add(talk("t1", { state: "open", scope: "once" }), [message(1)]);
+    await talksMoved(home);
+    await shown("t1");
+    const recent = screen.getByRole("list", { name: "Latest messages" });
+    expect(within(recent).getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText("Quill is working")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await settledDown();
+    expect(hub.calls.at(-1)?.path).toBe("/api/desk/agent-talks/t1/stop");
+    expect(screen.getByText("Stopped by you")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Let them carry on" }));
+    await settledDown();
+    expect(hub.calls.at(-1)?.path).toBe("/api/desk/agent-talks/t1/resume");
+  });
+
+  it("stays out of the chat when your settings say so, a line opening it instead", async () => {
+    hub.settings.showInChat = false;
+    hub.add(talk("t1", { state: "open", scope: "always" }));
+    await talksMoved(home);
+    await shown("t1");
+    expect(screen.queryByRole("region", { name: "Desk and Quill’s conversation" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the conversation" }));
+    expect(useTalks.getState().open).toEqual({ hubId: "home", id: "t1" });
+  });
+});
+
+describe("the conversation in full", () => {
+  it("shows both sides and steps in, marked as from you", async () => {
+    hub.add(talk("t1", { state: "open", scope: "once" }), [message(1, { text: "Hi Quill" }), message(2, { speaker: "peer", passing: "kept", text: "Two lines don’t match." })]);
+    await talksMoved(home);
+    useTalks.setState({ open: { hubId: "home", id: "t1" } });
+    render(<TalkPanel />);
+    await settledDown();
+    expect(screen.getByText("Two lines don’t match.")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Step in" }), { target: { value: "Leave pricing out" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await settledDown();
+    expect(hub.calls.find((c) => c.path.endsWith("/say"))?.body).toEqual({ text: "Leave pricing out" });
+    expect(screen.getByText("Leave pricing out")).toBeTruthy();
+    expect(screen.getByText("sending…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close the conversation" }));
+    expect(useTalks.getState().open).toBeNull();
+    closeTalk();
+  });
+
+  it("can't be stepped into once stopped", async () => {
+    hub.add(talk("t1", { state: "stopped", why: "time", scope: "once" }));
+    await talksMoved(home);
+    useTalks.setState({ open: { hubId: "home", id: "t1" } });
+    render(<TalkPanel />);
+    await settledDown();
+    expect((screen.getByRole("textbox", { name: "Step in" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Let them carry on" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Stopped: its time ran out");
+  });
+});
+
+describe("Needs you", () => {
+  it("lists each request to talk, and opens its card", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    render(<NeedsSection />);
+    fireEvent.click(screen.getByRole("button", { name: /Desk wants to talk to Quill on Harbor/ }));
+    expect(useDesk.getState().view).toBe("needs");
+    cleanup();
+    render(<NeedsView />);
+    await settledDown();
+    expect(screen.getByRole("group", { name: "Desk asks to talk to Quill" })).toBeTruthy();
+  });
+});
+
+describe("Settings → Agents", () => {
+  const grant = (id: string, over: Partial<GrantView> = {}): GrantView => ({
+    id,
+    agent: "desk",
+    hub: "far",
+    origin: "https://far.example",
+    peer: "quill",
+    scope: "always",
+    until: null,
+    talk: null,
+    createdAt: "2026-12-23T10:00:00Z",
+    revokedAt: null,
+    active: true,
+    lastTalkedAt: null,
+    topics: ["Release notes"],
+    ...over,
+  });
+
+  it("lists your pairs, revokes one and takes it back", async () => {
+    hub.grants = [grant("g1"), grant("g2", { scope: "once", talk: "t9", createdAt: "2026-12-22T10:00:00Z" })];
+    render(<Agents />);
+    await settledDown();
+    expect(screen.getByText("1 allowed now")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Desk and Quill" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke Desk and Quill" }));
+    await settledDown();
+    expect(hub.calls.some((c) => c.method === "DELETE" && c.path === "/api/desk/agent-grants/g1")).toBe(true);
+    expect(screen.getByText("Revoked")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("next time they will have to ask you again");
+    fireEvent.click(screen.getByRole("button", { name: "Undo revoking Desk and Quill" }));
+    await settledDown();
+    expect(hub.calls.some((c) => c.method === "POST" && c.path === "/api/desk/agent-grants/g1/restore")).toBe(true);
+    expect(screen.getByText("Always")).toBeTruthy();
+  });
+
+  it("keeps your settings, your own machines' hubs with them", async () => {
+    render(<Agents />);
+    await settledDown();
+    fireEvent.click(screen.getByRole("radio", { name: /Allow agents on my own machines/ }));
+    await settledDown();
+    expect(hub.calls.find((c) => c.method === "PUT")?.body).toEqual({ ...hub.settings, ownHubsFree: true, ownHubs: ["box"] });
+    expect(ownHubsOf([home, far, box])).toEqual(["box"]);
+  });
+
+  it("keeps a pair revoked here in its place until it is taken back", () => {
+    const kept = grant("g1", { createdAt: "2026-12-21T10:00:00Z" });
+    expect(pairRows([grant("g2")], { g1: kept }).map((g) => g.id)).toEqual(["g2", "g1"]);
+  });
+});

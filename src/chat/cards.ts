@@ -40,6 +40,7 @@ export const carriesCard = (m: ChatMessage): boolean =>
   (m.role === "assistant" &&
     (!!m.requestId ||
       !!m.batch ||
+      !!m.talk ||
       !!m.desk?.plan ||
       [m.desk?.approvals, m.desk?.suggestions, m.desk?.questions].some((cards) => !!cards?.length) ||
       ASKS.test(m.content)));
@@ -127,16 +128,35 @@ export interface CardsAt {
   setupsBy?: string;
   proposalsAfter?: string;
   proposalsBy?: string;
+  /** Its talk's card is on an earlier row: this one is a line about it. */
+  talkAgain?: boolean;
 }
+
+/** The rows of `shown` whose talk's card an earlier row carries. */
+export const talkRepeats = (shown: readonly ChatMessage[]): ReadonlySet<string> => {
+  const first = new Map<string, ChatMessage>();
+  for (const m of shown) {
+    const was = m.talk && first.get(m.talk);
+    if (m.talk && (!was || Date.parse(m.at) < Date.parse(was.at))) first.set(m.talk, m);
+  }
+  return new Set(shown.filter((m) => m.talk && first.get(m.talk) !== m).map((m) => m.id));
+};
 
 /** Where each row of `shown` made the cards it shows. */
 export const cardsAt = (shown: readonly ChatMessage[]): ReadonlyMap<string, CardsAt> => {
   const setups = setupSpans(shown);
   const proposals = proposalSpans(shown);
+  const again = talkRepeats(shown);
   return new Map(
-    [...new Set([...setups.keys(), ...proposals.keys()])].map((id) => [
+    [...new Set([...setups.keys(), ...proposals.keys(), ...again])].map((id) => [
       id,
-      { setupsAfter: setups.get(id)?.since, setupsBy: setups.get(id)?.until, proposalsAfter: proposals.get(id)?.since, proposalsBy: proposals.get(id)?.until },
+      {
+        setupsAfter: setups.get(id)?.since,
+        setupsBy: setups.get(id)?.until,
+        proposalsAfter: proposals.get(id)?.since,
+        proposalsBy: proposals.get(id)?.until,
+        ...(again.has(id) ? { talkAgain: true } : {}),
+      },
     ]),
   );
 };

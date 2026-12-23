@@ -9,6 +9,9 @@ import { plainError } from "../ui/plainError";
 import type { Need, NeedAct, Snooze } from "./api";
 import { actOnNeed, allNeeds, needsHubs, pickedNeed, useNeedsYou, type Held } from "./store";
 import { backAt, KIND_LABEL } from "./words";
+import { TalkCard } from "../talks/TalkCard";
+import { useTalkRequests } from "../talks/requests";
+import type { TalkRef } from "../talks/store";
 import "../styles/needs.css";
 
 // Needs you: the item you picked, as its own channel. On top its card
@@ -208,17 +211,35 @@ function Item({ held, agent, hub }: { held: Held; agent: Agent | undefined; hub:
   );
 }
 
+/** An agent's request to talk to another, as its own page: its card, to
+ *  answer, and once answered the conversation it opened. */
+function TalkNeed({ talkRef, title }: { talkRef: TalkRef; title: string }) {
+  return (
+    <main className="room needs-view" aria-label="Needs you">
+      <header className="channel-head need-head">
+        <div className="channel-title-row">
+          <span className="need-channel">Agents asking to talk</span>
+        </div>
+        <TalkCard key={talkRef.id} talkRef={talkRef} said={title} />
+      </header>
+    </main>
+  );
+}
+
 /** Needs you, in the main area: the item picked in the sidebar, else the
- *  first that waits on you or is snoozed. */
+ *  first that waits on you or is snoozed, else the first request to talk. */
 export function NeedsView() {
   const hubs = useChat(useShallow(needsHubs));
   const items = useNeedsYou((s) => s.items);
   const chosen = useNeedsYou((s) => s.picked);
+  const requests = useTalkRequests();
   const picked = pickedNeed({ items, picked: chosen });
   const first = allNeeds(items).find((h) => hubs.some((x) => x.id === h.hubId) && (h.need.state === "open" || h.need.state === "snoozed"));
-  const held = picked ?? first ?? null;
+  const held = picked ?? (chosen?.talk ? null : first) ?? null;
   const agent = useChat((s) => (held ? s.roster.find((a) => a.hubId === held.hubId && a.id === held.need.boss) : undefined));
   const hub = hubs.find((h) => h.id === held?.hubId);
+  const request = chosen?.talk ? { hubId: chosen.hubId, id: chosen.id } : !held && requests[0] ? { hubId: requests[0].hubId, id: requests[0].talk.id } : null;
+  if (request) return <TalkNeed talkRef={request} title={requests.find((r) => r.hubId === request.hubId && r.talk.id === request.id)?.title ?? "An agent asks to talk to another"} />;
   if (!held)
     return (
       <main className="room needs-view needs-empty" aria-label="Needs you">
