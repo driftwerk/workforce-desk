@@ -165,6 +165,11 @@ pub struct Settings {
     /// turned off, older files included.
     #[serde(default = "default_true")]
     pub emoticons: bool,
+    /// What a chat shows while its agent works: `quiet`, `normal` or
+    /// `everything`. Kept as text so a newer Desk's choice survives; the UI
+    /// reads anything else as `normal`.
+    #[serde(default = "default_chat_activity")]
+    pub chat_activity: String,
     /// Sites (host names, lowercased) whose pictures in agent markdown are
     /// shown without a click; the rest wait for "Show image".
     #[serde(default)]
@@ -308,6 +313,10 @@ fn default_update_channel() -> String {
     "stable".into()
 }
 
+fn default_chat_activity() -> String {
+    "normal".into()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -347,6 +356,7 @@ impl Default for Settings {
             former_names: Default::default(),
             layout_on_hub: false,
             emoticons: true,
+            chat_activity: default_chat_activity(),
             image_sites: Vec::new(),
             talking_head: false,
             talking_head_model: None,
@@ -939,6 +949,25 @@ mod tests {
             std::fs::read_to_string(paths.settings())
                 .unwrap()
                 .contains(r#""emoticons": false"#)
+        );
+        assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn chat_activity_is_normal_unless_chosen_and_the_choice_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
+        assert_eq!(load_settings(&paths).unwrap().chat_activity, "normal");
+        let chosen = Settings {
+            chat_activity: "quiet".into(),
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        assert!(
+            std::fs::read_to_string(paths.settings())
+                .unwrap()
+                .contains(r#""chatActivity": "quiet""#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
     }

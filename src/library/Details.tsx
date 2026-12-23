@@ -8,7 +8,7 @@ import { libraryOf, type Item, type ItemDetail } from "./api";
 import { feedRefs, linksOf, useFeedRefs, useFeeds } from "./feeds";
 import { backToDraft, hubNamed, publishItem, removeItem, type Held } from "./store";
 import { WidgetCard } from "./WidgetCard";
-import { canPublish, changeAsk, feedLine, NOUN, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
+import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
 
 // The Library's details: the item picked, what it's wired to, where it's
 // used, its look, a live preview, and what can be done with it.
@@ -184,7 +184,7 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
       {deleting && (
         <Confirm title={`Delete “${item.name}”?`} action="Delete" onConfirm={() => removeItem(hubId, item.id)} onClose={() => setDeleting(false)}>
           <p>
-            It leaves your Library{item.kind === "feed" && item.used_by.length ? ", and the widgets that show it lose their data" : ""}. Your agents can make the{" "}
+            It leaves your Library{deleteEffect(item)}. Your agents can make the{" "}
             {NOUN[item.kind][0]} again.
           </p>
         </Confirm>

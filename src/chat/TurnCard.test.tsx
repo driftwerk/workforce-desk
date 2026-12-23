@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentListChip, TurnCard, TurnOutcome } from "./TurnCard";
 import { emptyConversation } from "./conversation";
 import { useChat } from "./store";
+import { useSettings } from "../settings/store";
 import type { Turn } from "./conversation";
 import type { Live } from "./turnStatus";
 import type { ChatMessage, TurnProgress } from "./types";
@@ -83,18 +84,11 @@ describe("a turn's card", () => {
     expect(document.querySelector(".turn-card")!.getAttribute("data-status")).toBe("working");
   });
 
-  it("pauses and stops, and once paused offers Resume", () => {
-    const pause = vi.fn();
-    const stop = vi.fn();
-    const resume = vi.fn();
-    const { rerender } = render(<TurnCard agent="allan" name="Allan" live={live()} onPause={pause} onStop={stop} onResume={resume} />);
-    fireEvent.click(screen.getByRole("button", { name: "Pause Allan" }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop Allan" }));
-    expect([pause.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1]);
-    rerender(<TurnCard agent="allan" name="Allan" live={live({ working: null, paused: { since: T0 - 120_000, at: T0, steps: 2 } })} onPause={pause} onStop={stop} onResume={resume} />);
+  it("says where a paused turn stopped, leaving Pause, Stop and Resume to the activity line", () => {
+    render(<TurnCard agent="allan" name="Allan" live={live({ working: null, paused: { since: T0 - 120_000, at: T0, steps: 2 } })} />);
     expect(screen.getByText("Paused at step 2")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
-    expect(resume).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: /Pause|Stop|Resume/ })).toBeNull();
+    expect(document.querySelector(".turn-card [aria-live]")).toBeNull();
   });
 
   it("shows what an older hub tells, without a heartbeat it can't know", () => {
@@ -108,18 +102,54 @@ describe("a turn's card", () => {
 describe("how a turn ended", () => {
   const answer = (more: Partial<ChatMessage>): ChatMessage => ({ id: "r1", role: "assistant", content: "x", at: "2026-12-07T19:00:00Z", status: "complete", tools: [], ...more });
 
-  it("is Done with what it took", () => {
-    render(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3, tokens: 42_000, cost: 0.31 }} latest />);
-    expect(screen.getByText("Done")).toBeTruthy();
-    expect(screen.getByText("1m 05s · 3 steps · 42k tokens · $0.31")).toBeTruthy();
+  it("folds what it took into a chip that opens its steps", () => {
+    const onSteps = vi.fn();
+    render(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3, tokens: 42_000, cost: 0.31 }} latest onSteps={onSteps} />);
+    fireEvent.click(screen.getByRole("button", { name: "Thought for 1m 05s · 3 steps" }));
+    expect(onSteps).toHaveBeenCalledWith("r1", expect.any(HTMLButtonElement));
+    expect(screen.queryByText("Done")).toBeNull();
+  });
+
+  it("counts a kept answer's steps where its time isn't known, and shows nothing for an answer still being written", () => {
+    const steps = [
+      { tool: "web.search", ok: true, ms: 1_200 },
+      { tool: "fs.read", ok: true, ms: 300 },
+    ];
+    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ steps })} latest onSteps={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "2 steps" })).toBeTruthy();
+    rerender(<TurnOutcome chatKey="allan" message={answer({ steps, status: "streaming" })} latest onSteps={vi.fn()} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<TurnOutcome chatKey="allan" message={answer({})} latest onSteps={vi.fn()} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the chip's row while the answer is written, so the chip moves nothing as it comes", () => {
+    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ status: "streaming" })} latest onSteps={vi.fn()} />);
+    const held = document.querySelector(".thought-chip-held")!;
+    expect(held.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3 }} latest onSteps={vi.fn()} />);
+    expect(document.querySelector(".thought-chip-held")).toBeNull();
+    expect(screen.getByRole("button", { name: "Thought for 1m 05s · 3 steps" }).className).toBe("thought-chip");
+    rerender(<TurnOutcome chatKey="allan" message={answer({ status: "streaming", note: true })} latest onSteps={vi.fn()} />);
+    expect(document.querySelector(".thought-chip")).toBeNull();
+  });
+
+  it("in a quiet chat, keeps no row for the chip, which shows over its answer pointed at or focused", () => {
+    useSettings.setState({ chatActivity: "quiet" });
+    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ status: "streaming" })} latest onSteps={vi.fn()} />);
+    expect(document.querySelector(".thought-chip")).toBeNull();
+    rerender(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3 }} latest onSteps={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Thought for 1m 05s · 3 steps" }).className).toBe("thought-chip thought-chip-quiet");
+    useSettings.setState({ chatActivity: "normal" });
   });
 
   it("is Failed, with Retry on the latest answer", () => {
     const asked = answer({ id: "u1", role: "user", content: "build it" });
-    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ status: "error" })} asked={asked} latest />);
+    const { rerender } = render(<TurnOutcome chatKey="allan" message={answer({ status: "error" })} asked={asked} latest onSteps={vi.fn()} />);
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-    rerender(<TurnOutcome chatKey="allan" message={answer({ status: "error" })} asked={asked} latest={false} />);
+    rerender(<TurnOutcome chatKey="allan" message={answer({ status: "error" })} asked={asked} latest={false} onSteps={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });

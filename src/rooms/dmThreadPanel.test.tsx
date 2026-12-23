@@ -19,13 +19,13 @@ vi.mock("@workforce/rich", () => ({
 
 // Drawn by the thread's reply box alone, each time it is.
 const composerDraws = vi.hoisted(() => ({ n: 0 }));
-vi.mock("./QueuedMessages", async (orig) => {
-  const m = await orig<typeof import("./QueuedMessages")>();
+vi.mock("../attachments/Compose", async (orig) => {
+  const m = await orig<typeof import("../attachments/Compose")>();
   return {
     ...m,
-    QueuedMessages: (p: Parameters<typeof m.QueuedMessages>[0]) => {
+    AttachButton: (p: Parameters<typeof m.AttachButton>[0]) => {
       composerDraws.n++;
-      return <m.QueuedMessages {...p} />;
+      return <m.AttachButton {...p} />;
     },
   };
 });

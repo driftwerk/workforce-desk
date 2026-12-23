@@ -3,7 +3,8 @@ import { Actions } from "../chat/Actions";
 import type { Advice } from "../hub/types";
 import { StatusLine, ToolChips, useNow } from "../chat/WorkingRow";
 import type { RoomDraft } from "../hub/store";
-import { progressOf, secsLabel, type Progress as Shown } from "./progress";
+import { draftOver, progressOf, secsLabel, type Progress as Shown } from "./progress";
+import { useSettings } from "../settings/store";
 
 /** A list of steps: each tool, how it went, and how long it took. */
 export function Steps({ steps, live }: { steps: Shown["steps"]; live?: boolean }) {
@@ -72,17 +73,20 @@ function StepList({ steps, first }: { steps: Shown["steps"]; first: number }) {
 
 /** What an answer on its way is doing: chips and its status while it's
  *  short, a card of its steps once it runs long or waits on you; Stop on a
- *  live one. */
+ *  live one. While it runs, only those who choose to see everything get the
+ *  card: for the rest it stays one still line, so the answer under it never
+ *  moves for it. */
 export function Progress({ draft, asked = false, onStop }: { draft: RoomDraft; asked?: boolean; onStop?: () => void }) {
   const now = useNow();
   const p = progressOf(draft, now, asked);
-  const running = draft.state !== "failed" && draft.state !== "interrupted" && draft.state !== "stopped";
+  const running = !draftOver(draft);
+  const everything = useSettings((s) => s.chatActivity === "everything");
   const stop = draft.state === "live" && onStop && (
     <button type="button" className="link small" title="Stop the answer" onClick={onStop}>
       Stop
     </button>
   );
-  if (p.mode === "chips")
+  if (p.mode === "chips" || (running && !p.waiting && !everything))
     return (
       <>
         <ToolChips tools={draft.tools} live={running} />

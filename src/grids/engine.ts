@@ -36,7 +36,21 @@ export type PaneContent =
   | { kind: "board"; board: string }
   /** The Floor's main column: everything, or one sidebar group's items
    *  (`group`, a group id) when it names one. */
-  | { kind: "floor"; group?: string };
+  | { kind: "floor"; group?: string }
+  /** An item of a Library, on a dashboard: never in a grid. */
+  | LibraryContent;
+
+/** Which version of a Library item a dashboard shows: the published one
+ *  (the latest while it's a draft), or one version always. */
+export type Follow = "published" | `${number}`;
+
+/** Item `item` of the Library on the hub whose account is `hub`. */
+export interface LibraryContent {
+  kind: "library";
+  hub: string;
+  item: string;
+  follow: Follow;
+}
 
 /** The kinds of pane this Desk can show. A grid kept by a newer Desk (grids
  *  follow the person through the hub) may hold one it can't: it's kept as
@@ -149,16 +163,19 @@ export const laidOut = (panes: readonly Pane[]): (Pane & { rect: Rect })[] => pa
 export const reading = <T extends Pane & { rect: Rect }>(panes: readonly T[]): T[] =>
   [...panes].sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
 
-/** The preset the layout is exactly, if any. */
-export const presetOf = (panes: readonly Pane[]): PresetId | null => {
+/** The one of `presets` the layout is exactly, if any. */
+export const presetIn = <P extends { id: string; rects: readonly Rect[] }>(presets: readonly P[], panes: readonly Pane[]): P["id"] | null => {
   const shown = reading(laidOut(panes));
   return (
-    PRESETS.find((p) => {
+    presets.find((p) => {
       const rects = reading(p.rects.map((rect, i) => ({ id: String(i), rect, content: null })));
       return rects.length === shown.length && rects.every((x, i) => sameRect(x.rect, shown[i]!.rect));
     })?.id ?? null
   );
 };
+
+/** The preset the layout is exactly, if any. */
+export const presetOf = (panes: readonly Pane[]): PresetId | null => presetIn(PRESETS, panes);
 
 /** What a pane holds, as one string: the same session, agent or terminal
  *  twice in a grid is one thing. */
@@ -177,6 +194,8 @@ export const contentKey = (c: PaneContent): string => {
     case "floor":
       // A group's Floor is its own; the Floor of everything is one more.
       return c.group ? `floor:${c.group}` : "floor:";
+    case "library":
+      return `library:${c.hub}/${c.item}`;
     default:
       // A kind a newer Desk keeps: the same as itself only.
       return `unknown:${JSON.stringify(c)}`;
@@ -227,7 +246,7 @@ export const parkedOrder = (panes: readonly Pane[]): Pane[] =>
  *  place `insert.slot` and the rest move along. */
 export const applyPreset = (
   panes: readonly Pane[],
-  preset: Preset,
+  preset: { rects: readonly Rect[] },
   newId: () => string,
   insert?: { slot: number; pane: Pane },
   keep?: Keep,
@@ -424,6 +443,13 @@ export const moveSplitter = (panes: readonly Pane[], s: Splitter, to: number): P
     if (after.has(p.id)) return { ...p, rect: s.axis === "x" ? { ...q, x: at, w: q.x + q.w - at } : { ...q, y: at, h: q.y + q.h - at } };
     return p;
   });
+};
+
+/** Moves splitter `s`, found again as the panes are now, to a line or by a
+ *  step; null when it's gone. */
+export const shiftSplitter = (panes: readonly Pane[], s: Pick<Splitter, "axis" | "before" | "after">, to: { at: number } | { by: number }): Pane[] | null => {
+  const live = findSplitter(panes, s);
+  return live ? moveSplitter(panes, live, "at" in to ? to.at : live.at + to.by) : null;
 };
 
 /** Which part of a pane a point is over while something is dragged onto

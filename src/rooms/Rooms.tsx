@@ -33,12 +33,14 @@ import { useProviders } from "../providers/store";
 import { CloseButton, Dialog } from "../ui/Dialog";
 import { AgentMark } from "../ui/Mark";
 import { AgentChip, AgentTurn, askedBy, TurnOutcome } from "../chat/TurnCard";
+import { ActivityLine } from "../chat/ActivityLine";
+import { StepsDrawer, useStepsDrawer } from "../chat/StepsDrawer";
+import { lastTurn } from "../chat/activity";
 import { PendingSetups } from "../chat/SetupCard";
 import { cardsAt } from "../chat/cards";
 import { EmojiButton } from "../emoji/EmojiButton";
 import { useEmojiInput } from "../emoji/useEmojiInput";
 import { Message } from "./Message";
-import { QueuedMessages } from "./QueuedMessages";
 import { Reactions, withReactions } from "./Reactions";
 import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
@@ -54,6 +56,8 @@ import { useOverview } from "../overview/store";
 import { useUi, type AgentTab } from "../shell/ui";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
+import { JumpPill } from "./JumpPill";
+import { useTurnSlot } from "../restore/slot";
 import { useReads } from "../unread/reads";
 import { useStable } from "../ui/useStable";
 import type { Agent, ChatMessage, HubAccount } from "../chat/types";
@@ -284,6 +288,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     () => timelineOf({ kept: history?.messages ?? [], loadedAt: history?.loadedAt ?? null, live: liveShown, around, byClientIds, starting, aside }),
     [history?.messages, history?.loadedAt, liveShown, around, byClientIds, starting, aside],
   );
+  const drawer = useStepsDrawer();
+  const slot = useTurnSlot(isRunning(convo) && !answeringIn(convo), timeline.shown.findLast((m) => m.role === "user")?.id ?? null, stay);
   const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
   const scrollerRef = useCallback(
     (el: HTMLDivElement | null) => {
@@ -346,6 +352,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // Every render may change what's shown: kept where it was, or at the end.
   // A DM opened with something unread opens at its New line.
   useLayoutEffect(() => {
+    slot.fit();
     const match = toShowAt.current;
     if (match && paneEl?.querySelector(`[data-message-id="${CSS.escape(match)}"]`)) {
       toShowAt.current = null;
@@ -652,7 +659,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                 if (e.currentTarget.scrollTop < 80 && history?.earlier === "idle") earlier();
               }}
             >
-              <div ref={stay.list} className="dm-list">
+              <div ref={slot.list} className="dm-list">
                 {history?.more && (
                   <div className="history-note">
                     {history.earlier === "failed" ? (
@@ -732,7 +739,15 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                         />
                         <Reactions emoji={reactionsOn.get(m.id)} />
                         {m.role === "assistant" && (
-                          <TurnOutcome chatKey={activeAgent} message={m} asked={askedBy(shown, m, i)} done={convo.done?.[m.id]} latest={i === shown.length - 1 && !convo.working} />
+                          <TurnOutcome
+                            chatKey={activeAgent}
+                            message={m}
+                            asked={askedBy(shown, m, i)}
+                            done={convo.done?.[m.id]}
+                            latest={i === shown.length - 1 && !convo.working}
+                            stepsOpen={drawer.shows === m.id}
+                            onSteps={drawer.openMessage}
+                          />
                         )}
                         {!editing && deleting !== m.id && m.startsThread && !overGroup && (
                           <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
@@ -791,6 +806,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                     <PendingSetups origin={origin} message={pending} before={shown.findLast((m) => m.role === "user")?.at} />
                   </AgentTurn>
                 )}
+                {slot.held && <div ref={slot.spacer} className="turn-slot" aria-hidden="true" />}
               </div>
             </div>
             {around && (
@@ -801,11 +817,19 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                 </button>
               </div>
             )}
-            {(stay.away || around) && (
-              <button type="button" className="jump-pill" title="Jump to latest (End)" aria-live="polite" onClick={latest}>
-                <span aria-hidden="true">↓</span> Jump to latest
-                {arrived > 0 && <small className="jump-pill-count">{arrived} new</small>}
-              </button>
+            {(stay.away || around) && <JumpPill arrived={arrived} endKey onClick={latest} />}
+            {drawer.target && (
+              <StepsDrawer
+                chatKey={activeAgent}
+                name={agent.name}
+                target={drawer.target}
+                opened={drawer.opened}
+                convo={convo}
+                tools={pending?.tools}
+                shown={shown}
+                onTarget={drawer.setTarget}
+                onClose={drawer.close}
+              />
             )}
           </div>
           {searching && <SearchResults s={search} name={agent.name} onPick={pick} />}
@@ -814,6 +838,19 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             <UpdatesBeside agent={agent} boss={conversation ? (activeAgent ?? undefined) : undefined} focus={updatesFocus} />
           )}
           </div>
+          <ActivityLine
+            turnKey={activeAgent}
+            queueKey={activeAgent}
+            name={agent.name}
+            convo={convo}
+            tools={pending?.tools}
+            connected={convo.connected}
+            elsewhere={answersIn}
+            last={lastTurn(shown, convo.done)}
+            open={drawer.target?.kind === "live"}
+            shows={drawer.shows}
+            onOpen={drawer.open}
+          />
           {editNote && (
             <p className="composer-note small" role="status">
               {editNote}
@@ -911,7 +948,7 @@ export const DmMessage = memo(function DmMessage({
   if (message.moved) return <MovedRow message={message} />;
   if (message.desk?.item && offersMove(message.desk.item)) return <MoveOffer message={message} item={message.desk.item} boss={shown.author} hubId={shown.youOn ?? null} />;
   if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
-  return <Message message={said} relayed={relayed} steps={message.steps} chips={chips} {...shown} />;
+  return <Message message={said} relayed={relayed} steps={message.steps} stepsInChip chips={chips} {...shown} />;
 });
 
 /** Whether `m`, at `i`, sets an exercise you've answered: one you wrote after
@@ -1391,20 +1428,14 @@ const DmComposer = memo(function DmComposer({
             <kbd>End</kbd> jumps to latest
           </span>
         )}
-        {holding && (
-          <button type="button" className="btn btn-ghost" title={`Stop ${agent.name} (Esc)`} onClick={() => cancel(to)}>
-            Stop
-          </button>
-        )}
         <button
           type="submit"
-          className="btn btn-signal"
+          className="btn btn-signal composer-send"
           title={queues ? `Sends when ${agent.name}’s done` : undefined}
           disabled={sending || (!draft.trim() && !files.pending.length) || (!queues && !connected)}
         >
           {sending ? "Sending…" : queues ? "Queue" : "Send"}
         </button>
-        <QueuedMessages to={to} name={agent.name} busy={busy} />
       </form>
     </>
   );

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
+import { invoke } from "../platform";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import { plainError } from "../ui/plainError";
@@ -12,7 +13,10 @@ import {
   type CalendarChange,
   type EventFields,
   type GoogleAccount,
+  type ICloud,
   type Listing,
+  type MacAccess,
+  type MacListing,
   type NewCalendar,
   type Occurrence,
   type SavedView,
@@ -220,6 +224,29 @@ export async function changeCalendar(id: string, change: CalendarChange): Promis
 
 /** Your Google accounts the boss can use, and their calendars. */
 export const googleAccounts = (): Promise<GoogleAccount[]> => api().google();
+
+/** Whether Desk may see this computer's own calendars, as its native side
+ *  tells: "unsupported" where it has none to see. Never asks the person. */
+export type ThisMac = MacAccess | "unsupported";
+
+export const macAccess = (): Promise<ThisMac> => invoke<ThisMac>("calendar_access").catch(() => "unsupported" as const);
+
+/** Asks the person to let Desk see the computer's own calendars, only
+ *  when they never were: what they said. */
+export const allowMac = (): Promise<ThisMac> => invoke<ThisMac>("calendar_allow");
+
+/** The computer's own calendars, as Desk carries them for the hub. */
+export const macCalendars = (): Promise<MacListing> => api().mac();
+
+/** Every Apple ID you connected, and its calendars. */
+export const icloudAccounts = (): Promise<ICloud> => api().icloud();
+
+/** Connects an Apple ID with an app-specific password, which the hub keeps
+ *  in your vault beside any other: every Apple ID's calendars. */
+export const connectIcloud = (appleId: string, password: string): Promise<ICloud> => api().connectIcloud({ apple_id: appleId, password });
+
+/** Forgets one Apple ID's password: the Apple IDs left. */
+export const disconnectIcloud = (account: string): Promise<ICloud> => api().disconnectIcloud(account);
 
 export async function addCalendar(body: NewCalendar): Promise<Calendar> {
   const made = await api().add(body);

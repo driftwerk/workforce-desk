@@ -1,6 +1,7 @@
 import type { Directive } from "@workforce/rich";
 import { useMemo, useState, type ReactNode } from "react";
 import { useChat } from "../chat/store";
+import { addToDashboard, dashboardsHub } from "../dashboards/store";
 import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
 import { LIBRARY_FEATURE, type ItemDetail } from "./api";
@@ -90,6 +91,7 @@ function Shown({
   const spec = detail.shown?.spec ?? detail.spec;
   const draft = at !== entry.published;
   const canCopy = useChat((s) => copyable && !!ownLibraryHub(s));
+  const canPlace = useChat((s) => !!dashboardsHub(s));
   const canAsk = useCanAskDesk();
   const links = useMemo(() => linksOf(entry), [entry]);
   const [busy, setBusy] = useState(false);
@@ -148,6 +150,21 @@ function Shown({
         {entry.mine && canAsk && (
           <button type="button" className="btn btn-sm" onClick={() => askDeskTo(changeAsk(entry, hubLabel))}>
             Change it
+          </button>
+        )}
+        {canPlace && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={off}
+            onClick={() =>
+              void run(async () => {
+                await addToDashboard({ hub: hubId, item: entry.id, version: detail.shown?.version });
+                return `Added “${entry.name}” to a dashboard.`;
+              })
+            }
+          >
+            Add to a dashboard
           </button>
         )}
         {canCopy && (

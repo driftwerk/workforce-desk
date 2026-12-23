@@ -412,6 +412,11 @@ const RELAY_LOCAL: &[Route] = &[
     route("POST", "/api/desk/memory/served"),
     // And what it said, to be remembered (`crate::issues_relay::KEEP`).
     route("POST", "/api/desk/memory/kept"),
+    // The calls on this Mac's calendars, their answers, and their changes
+    // (`crate::mac_calendars`).
+    route("GET", "/api/desk/calendars/mac/relay"),
+    route("POST", "/api/desk/calendars/mac/relay/{}"),
+    route("POST", "/api/desk/calendars/mac/changed"),
 ];
 /// And a plan's sessions on a machine, as New session's own requests.
 const RELAY_MACHINE: &[Route] = &[
@@ -900,6 +905,7 @@ mod tests {
         let issues = format!("/api/desk/issues/relay/{id}");
         let memory = format!("/api/desk/memory/relay/{id}");
         let keep = format!("/api/desk/memory/keep/{id}");
+        let calendar = format!("/api/desk/calendars/mac/relay/{id}");
         let paths = [
             "/api/desk/crew/relay".to_string(),
             "/api/desk/crew/relay?token=x".to_string(),
@@ -927,6 +933,12 @@ mod tests {
             format!("{keep}/x"),
             "/api/desk/memory/kept".to_string(),
             "/api/desk/memory/kept?token=x".to_string(),
+            "/api/desk/calendars/mac/relay".to_string(),
+            "/api/desk/calendars/mac/relay?token=x".to_string(),
+            calendar.clone(),
+            format!("{calendar}/x"),
+            "/api/desk/calendars/mac/changed".to_string(),
+            "/api/desk/calendars/mac/changed?token=x".to_string(),
         ];
         for target in &paths {
             for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
@@ -975,6 +987,16 @@ mod tests {
         assert!(relay_machine("POST", "/api/desk/memory/kept").is_err());
         assert!(relay_local("GET", "/api/desk/memory/keep").is_err());
         assert!(relay_local("POST", &keep).is_err());
+        assert!(relay_local("GET", "/api/desk/calendars/mac/relay").is_ok());
+        assert!(relay_local("POST", &calendar).is_ok());
+        assert!(relay_local("POST", "/api/desk/calendars/mac/changed").is_ok());
+        assert!(relay_local("POST", "/api/desk/calendars/mac/relay").is_err());
+        assert!(relay_local("GET", &calendar).is_err());
+        assert!(relay_local("GET", "/api/desk/calendars/mac/changed").is_err());
+        assert!(relay_local("GET", "/api/desk/calendars/mac").is_err());
+        assert!(relay_machine("GET", "/api/desk/calendars/mac/relay").is_err());
+        assert!(relay_machine("POST", &calendar).is_err());
+        assert!(relay_machine("POST", "/api/desk/calendars/mac/changed").is_err());
         assert!(relay_machine("POST", "/api/desk/run?token=x").is_err());
         // The repository and check routes are the relay's alone: never the
         // page's.

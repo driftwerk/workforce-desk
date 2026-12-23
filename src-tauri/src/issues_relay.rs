@@ -417,8 +417,14 @@ async fn poll<E: Ends>(
                         };
                         match answer {
                             Some(a) => {
-                                post_with(|b| ends.answer(kind, &machine, &id, b), &id, &a, timing)
-                                    .await
+                                post_with(
+                                    |b| ends.answer(kind, &machine, &id, b),
+                                    &id,
+                                    &a,
+                                    timing,
+                                    MOST_BODY,
+                                )
+                                .await
                             }
                             None => tracing::warn!(id = %id, machine = %machine.as_str(),
                                 served = kind.served, "a machine's call's outcome isn't known"),

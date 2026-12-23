@@ -11,7 +11,8 @@ const S3: &str = "33333333-3333-4333-8333-333333333333";
 
 /// What a machine's hub does with grants, as far as these steps need: a
 /// revision only goes up and the same one again only renews; a session is
-/// in one grant at most; a deleted grant leaves its revision and its stop.
+/// in one grant at most, but a plan's grant takes it from another plan's of
+/// the same boss; a deleted grant leaves its revision and its stop.
 #[derive(Default)]
 struct Held {
     grants: BTreeMap<String, Value>,
@@ -19,6 +20,8 @@ struct Held {
     asked: Vec<(String, String, Option<Value>)>,
     /// The most hours this machine gives a grant.
     most_hours: Option<u64>,
+    /// An older engine: no grant takes a session another one names.
+    never_hands: bool,
 }
 
 struct Machine {
@@ -116,8 +119,16 @@ impl Engine for Machine {
                     .or(h.left.get(*g).map(|(r, _)| *r))
                     .unwrap_or(0);
                 let members = members_of(&b);
+                let hands = |other: &str, o: &Value| {
+                    !h.never_hands
+                        && plan_of(g).is_some()
+                        && plan_of(other).is_some()
+                        && o["boss"] == b["boss"]
+                };
                 let taken = h.grants.iter().any(|(other, o)| {
-                    other != g && members_of(o).intersection(&members).next().is_some()
+                    other != g
+                        && !hands(other, o)
+                        && members_of(o).intersection(&members).next().is_some()
                 });
                 let same = old.as_ref().is_some_and(|o| says_same(o, &b));
                 let too_long =
@@ -155,6 +166,11 @@ impl Engine for Machine {
                     v["born"] = json!([]);
                     v["issuedAt"] = json!(Utc::now());
                     v["expiresAt"] = json!(Utc::now() + chrono::Duration::hours(72));
+                    for o in h.grants.values_mut() {
+                        let kept: Vec<String> =
+                            members_of(o).difference(&members).cloned().collect();
+                        o["members"] = json!(kept);
+                    }
                     h.grants.insert((*g).to_string(), v.clone());
                     answer(200, json!({"grant": v}))
                 }
@@ -1035,6 +1051,50 @@ async fn a_plans_grant_is_written_as_the_hub_says_without_asking_and_goes_with_i
     )
     .await;
     assert!(devbox.grant(&key).is_none());
+}
+
+/// The plan proposed again: its sessions pass from the old plan's grant
+/// to the new one's, written before the old one goes, so none is let go;
+/// an older engine that won't hand them over is written again once the
+/// old one is gone.
+#[tokio::test]
+async fn a_plan_proposed_again_takes_its_sessions_before_the_old_plans_grant_goes() {
+    const AGAIN: &str = "55555555-5555-4555-8555-555555555555";
+    let again = |members: &[&str]| {
+        let mut g = planned(members, "act");
+        g.group = format!("plan-{AGAIN}");
+        g.plan = Some(AGAIN.into());
+        g
+    };
+    let (old, new) = (format!("plan-{PLAN}"), format!("plan-{AGAIN}"));
+    for never_hands in [false, true] {
+        let f = files();
+        let devbox = Machine::new("devbox");
+        devbox.held.lock().unwrap().never_hands = never_hands;
+        let first = wanted(&[("devbox", vec![planned(&[S1, S2], "act")], &[S1, S2])]);
+        sync(&f.bosses, &f.kept, &first, &on(&[&devbox])).await;
+        assert_eq!(members_of(&devbox.grant(&old).unwrap()).len(), 2);
+        devbox.forget_asked();
+        let next = wanted(&[("devbox", vec![again(&[S1, S2])], &[S1, S2])]);
+        sync(&f.bosses, &f.kept, &next, &on(&[&devbox])).await;
+        assert!(devbox.grant(&old).is_none(), "{never_hands}");
+        assert_eq!(
+            members_of(&devbox.grant(&new).unwrap()),
+            BTreeSet::from([S1.to_string(), S2.to_string()]),
+            "{never_hands}"
+        );
+        let writes = devbox.writes();
+        let at = |m: &str, g: &str| {
+            writes
+                .iter()
+                .position(|(w, t, _)| w == m && t.ends_with(g))
+                .unwrap()
+        };
+        assert!(
+            at("PUT", new.as_str()) < at("DELETE", old.as_str()),
+            "{writes:?}"
+        );
+    }
 }
 
 #[tokio::test]
