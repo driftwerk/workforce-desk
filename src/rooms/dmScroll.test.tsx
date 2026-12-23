@@ -406,7 +406,7 @@ describe("a DM scrolled up", () => {
     const s = await open();
     scrollTo(600);
     const pill = () => screen.queryByRole("button", { name: /Jump to latest/ });
-    expect(pill()?.textContent).not.toMatch(/new/);
+    expect(pill()?.textContent).toBe("↓ Jump to latest");
     act(() => type("two things"));
     // What you send yourself takes you to the end.
     expect(atEnd()).toBe(true);
@@ -415,7 +415,8 @@ describe("a DM scrolled up", () => {
     const ref = s.chats[0]!.turn_ref as string;
     await streams(s, ref, "a1", ["first"]);
     await ends(s, ref, "a1");
-    expect(pill()?.textContent).toContain("1 new");
+    expect(pill()?.textContent).toBe("↓ 1 new");
+    expect(pill()?.getAttribute("aria-label")).toBe("Jump to latest, 1 new");
     fireEvent.click(pill()!);
     expect(atEnd()).toBe(true);
     scrollTo(600);

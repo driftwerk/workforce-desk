@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
+import { queued, showQueue } from "../testing/queue";
 
 // ↑ edits your last message. With something still in the queue, it edits
 // the last queued message in place: it hasn't been sent, so nothing is
@@ -69,7 +70,6 @@ const type = (text: string) => {
   fireEvent.keyDown(box(), { key: "Enter" });
 };
 const up = () => fireEvent.keyDown(box(), { key: "ArrowUp" });
-const queued = () => [...document.querySelectorAll(".queued-text")].map((e) => e.textContent);
 
 /** What the hub's read returns; a test may change it. */
 let read: object[] = history;
@@ -120,6 +120,7 @@ describe("↑ with queued messages", () => {
     act(() => type("and staging"));
     act(() => type("then tell me"));
     act(() => up());
+    showQueue();
     const edit = screen.getByRole("textbox", { name: "Edit queued message" }) as HTMLTextAreaElement;
     expect(edit.value).toBe("then tell me");
     fireEvent.change(edit, { target: { value: "then tell me both" } });
@@ -139,6 +140,7 @@ describe("↑ with queued messages", () => {
       s.receive({ type: "turn_end", session_id: "s-allan", turn_ref: ref });
       await new Promise((r) => setTimeout(r, 0));
     });
+    showQueue();
     expect(screen.getAllByText("Sending…").length).toBeGreaterThan(0);
     act(() => up());
     expect(screen.queryByRole("textbox", { name: "Edit queued message" })).toBeNull();
