@@ -166,7 +166,15 @@ export async function newDashboard(): Promise<Dashboard> {
   return made;
 }
 
-export const renameDashboard = (id: string, name: string): Promise<void> => changeDashboard(id, (plan) => (name.trim() && name.trim() !== plan.name ? { ...plan, name: name.trim() } : null));
+/** Renames dashboard `id`; refused in words when another of yours has
+ *  that name. */
+export async function renameDashboard(id: string, name: string): Promise<void> {
+  const to = name.trim();
+  if (useDashboards.getState().dashboards.some((d) => d.id !== id && d.name.toLowerCase() === to.toLowerCase())) {
+    throw new Error(`You already have a dashboard called “${to}”; choose another name.`);
+  }
+  return changeDashboard(id, (plan) => (to && to !== plan.name ? { ...plan, name: to } : null));
+}
 
 export const setTheme = (id: string, theme: string): Promise<void> => changeDashboard(id, (plan) => (plan.theme === theme ? null : { ...plan, theme }));
 

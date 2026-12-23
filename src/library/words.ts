@@ -86,7 +86,7 @@ export const usedShort = (item: Pick<Item, "kind" | "used_by">): string =>
 /** What else deleting `item` does, said after "It leaves your Library". */
 export const deleteEffect = (item: Pick<Item, "kind" | "used_by">): string => {
   if (!item.used_by.length) return "";
-  return item.kind === "feed" ? ", and the widgets that show it lose their data" : `, and comes off ${counted(item.used_by)}`;
+  return item.kind === "feed" ? ", and the widgets that show it lose their data" : `, and ${counted(item.used_by)} will say it was removed`;
 };
 
 /** The tools an item's data comes from, each once: "datadog.metrics_query

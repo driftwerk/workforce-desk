@@ -33,7 +33,7 @@ export async function readShown(hub: HubAccount, c: LibraryContent): Promise<voi
     const spec = c.follow === "published" ? detail.spec : (await api.version(c.item, Number(c.follow))).spec;
     set(key, { state: "ready", entry: detail.entry, spec });
   } catch (e) {
-    if (e instanceof HubError && e.status === 404 && useShown.getState().byKey[key]?.state !== "failed") set(key, { state: "missing" });
+    if (e instanceof HubError && e.status === 404) set(key, { state: "missing" });
     else if (useShown.getState().byKey[key]?.state !== "ready") set(key, { state: "failed", said: plainError(e) });
   }
 }

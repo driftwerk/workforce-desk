@@ -71,7 +71,7 @@ describe("the Library's words", () => {
   it("say what else a delete does", () => {
     expect(deleteEffect({ kind: "widget", used_by: [] })).toBe("");
     expect(deleteEffect({ kind: "feed", used_by: [{ id: "a", kind: "widget", name: "A" }] })).toBe(", and the widgets that show it lose their data");
-    expect(deleteEffect({ kind: "widget", used_by: [{ id: "d1", kind: "dashboard", name: "Money" }] })).toBe(", and comes off 1 dashboard");
+    expect(deleteEffect({ kind: "widget", used_by: [{ id: "d1", kind: "dashboard", name: "Money" }] })).toBe(", and 1 dashboard will say it was removed");
   });
 
   it("say how a feed's data stands", () => {

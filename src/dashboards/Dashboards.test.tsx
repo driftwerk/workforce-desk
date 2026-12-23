@@ -96,7 +96,7 @@ const HALVES = [
   { id: "h2", rect: { x: 6, y: 0, w: 6, h: 12 } },
 ];
 
-const dashboard = (id: string, name: string, areas = QUARTERS, over: Partial<Dashboard> = {}): Dashboard => ({
+const dashboard = (id: string, name: string, areas: Dashboard["areas"] = QUARTERS, over: Partial<Dashboard> = {}): Dashboard => ({
   id,
   owner: "ann",
   name,
@@ -334,6 +334,45 @@ describe("dashboards", () => {
     await act(() => dashboardsMoved(local));
     await expect(addToDashboard({ hub: "local", item: "w3" })).rejects.toThrow("You have several dashboards; say which one.");
     await expect(addToDashboard({ hub: "local", item: "w3" }, "d2")).resolves.toBe("d2");
+  });
+
+  it("names what's kept aside when it opens, and says when a rename takes a name in use", async () => {
+    hub.items = [widget("w1"), widget("w2")];
+    hub.dashboards = [
+      dashboard("d1", "Money", [{ id: "q1", rect: { x: 0, y: 0, w: 12, h: 12 } }, { id: "q4", rect: null }], {
+        placements: [
+          { area: "q1", hub: "local", item: "w1", follow: "published" },
+          { area: "q4", hub: "local", item: "w2", follow: "published" },
+        ],
+      }),
+      dashboard("d2", "Work"),
+    ];
+    await mount();
+    setEditing(true);
+    await settled();
+    expect(within(screen.getByRole("region", { name: "Kept aside (1)" })).getByText("Widget w2")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("list", { name: "Dashboards" })).getByRole("button", { name: "Money options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const field = screen.getByRole("textbox", { name: "Rename Money" });
+    fireEvent.change(field, { target: { value: "work" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await settled();
+    expect(screen.getByText("You already have a dashboard called “work”; choose another name.")).toBeTruthy();
+    expect(saves()).toEqual([]);
+  });
+
+  it("says an item was removed once its hub says so, after a read that failed", async () => {
+    const { readShown, useShown, shownKey } = await import("./shown");
+    const shows = { kind: "library", hub: "local", item: "w1", follow: "published" } as const;
+    hub.items = [];
+    const once = vi.spyOn(hub, "answer").mockImplementationOnce(() => {
+      throw new HubError(503, "The hub is busy.");
+    });
+    await readShown(local, shows);
+    expect(useShown.getState().byKey[shownKey(shows)]?.state).toBe("failed");
+    once.mockRestore();
+    await readShown(local, shows);
+    expect(useShown.getState().byKey[shownKey(shows)]).toEqual({ state: "missing" });
   });
 
   it("deletes a dashboard once asked to confirm", async () => {

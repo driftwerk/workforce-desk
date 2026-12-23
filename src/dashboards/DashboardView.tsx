@@ -160,7 +160,7 @@ function AreaBox({ dashboard, pane, editing, alone }: { dashboard: string; pane:
 
 /** The name of what a parked area shows. */
 function ParkedName({ shows }: { shows: LibraryContent }) {
-  const shown = useShown((s) => s.byKey[shownKey(shows)]);
+  const { shown } = useShownItem(shows);
   return <span className="small">{shown?.state === "ready" ? shown.entry.name : "Something kept aside"}</span>;
 }
 
@@ -289,6 +289,7 @@ function DragChip() {
 /** The dashboard's name; double-click (or Enter) to rename it. */
 function Name({ dashboard }: { dashboard: Dashboard }) {
   const [editing, setEditingName] = useState(false);
+  const { said, run } = useRun();
   if (editing) {
     return (
       <RenameField
@@ -297,13 +298,14 @@ function Name({ dashboard }: { dashboard: Dashboard }) {
         mono={false}
         onDone={(name) => {
           setEditingName(false);
-          if (name !== null) void renameDashboard(dashboard.id, name);
+          if (name !== null) void run(() => renameDashboard(dashboard.id, name));
         }}
       />
     );
   }
   return (
-    <h1
+    <>
+      <h1
       className="display-lg dash-name"
       title="Double-click to rename"
       tabIndex={0}
@@ -311,7 +313,9 @@ function Name({ dashboard }: { dashboard: Dashboard }) {
       onKeyDown={(e) => e.key === "Enter" && setEditingName(true)}
     >
       {dashboard.name}
-    </h1>
+      </h1>
+      <Said said={said} />
+    </>
   );
 }
 
