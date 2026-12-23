@@ -61,9 +61,9 @@ function Section({ section, onNewSession }: { section: DashboardSection; onNewSe
 
 export function Dashboard({ onNewSession }: { onNewSession: () => void }) {
   return (
-    <main className="dashboard" aria-label="Dashboard">
-      <header className="dash-head">
-        <div className="dash-title">
+    <main className="floor-page" aria-label="Dashboard">
+      <header className="floor-page-head">
+        <div className="floor-page-title">
           <h1 className="display-lg">Dashboard</h1>
           <Summary />
         </div>

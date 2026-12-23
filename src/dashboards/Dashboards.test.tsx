@@ -177,6 +177,16 @@ describe("dashboards", () => {
     expect(within(side).getByRole("button", { name: "My dashboard" }).getAttribute("aria-current")).toBe("page");
   });
 
+  it("is a screen of the main area, its header and drawer below the top bar, as is its note before there's one", async () => {
+    await mount(null);
+    expect(view().classList).toContain("screen");
+    fireEvent.click(within(screen.getByRole("list", { name: "Dashboards" })).getByRole("button", { name: "+ New dashboard" }));
+    await settled();
+    expect(view().classList).toContain("screen");
+    expect(screen.getByRole("heading", { name: "My dashboard" }).closest("header")?.classList).toContain("screen-head");
+    expect(screen.getByRole("complementary", { name: "Add to this dashboard" }).classList).toContain("screen-side");
+  });
+
   it("shows each placed widget in its area, with how many of each kind and its draft or version", async () => {
     hub.items = [widget("w1"), widget("w2", { status: "draft", published: null }), widget("w3", { kind: "app", name: "Explain lines" })];
     hub.versions["w3@2"] = { parts: [{ feed: FEED_ID, view: { kind: "text", text: "n" } }] };

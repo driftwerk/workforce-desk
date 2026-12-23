@@ -135,6 +135,14 @@ afterEach(() => {
 });
 
 describe("the Library", () => {
+  it("is a screen of the main area, its header below the top bar", async () => {
+    await mount();
+    const main = screen.getByRole("main", { name: "Library" });
+    expect(main.classList).toContain("screen");
+    expect(main.querySelector("header")?.classList).toContain("screen-head");
+    expect(aside().classList).toContain("screen-side");
+  });
+
   it("lists widgets first, with each tab's count, and switches tabs", async () => {
     hub.items = [item("w1"), item("w2", { status: "published", published: 1 }), errorsFeed];
     await mount();
