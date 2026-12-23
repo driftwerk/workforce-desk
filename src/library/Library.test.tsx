@@ -306,7 +306,7 @@ describe("the Library", () => {
     expect(within(dialog).getByText("Delete “Widget w1”?")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await settled();
-    expect(hub.calls).toContainEqual({ method: "DELETE", path: "/api/desk/library/w1", body: undefined });
+    expect(hub.calls).toContainEqual({ method: "DELETE", path: "/api/desk/library/w1?force=true", body: undefined });
     expect(screen.queryByRole("button", { name: /Widget w1/ })).toBeNull();
     expect(within(aside()).getByRole("heading", { name: "Widget w2" })).toBeTruthy();
   });

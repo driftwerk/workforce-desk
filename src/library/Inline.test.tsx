@@ -78,6 +78,15 @@ class FakeHub {
   }
 }
 
+const placed = vi.hoisted(() => [] as unknown[]);
+vi.mock("../dashboards/store", async (original) => ({
+  ...(await original<typeof import("../dashboards/store")>()),
+  addToDashboard: vi.fn(async (widget: unknown) => {
+    placed.push(widget);
+    return "d1";
+  }),
+}));
+
 const fakes = vi.hoisted(() => new Map<string, FakeHub>());
 vi.mock("../hub/client", async (original) => ({
   ...(await original<typeof import("../hub/client")>()),
@@ -225,6 +234,20 @@ describe("a widget shown in a conversation", () => {
     expect(teamHub.calls.some((c) => c.path === "/api/desk/library/copy")).toBe(false);
     expect(screen.getByRole("status").textContent).toBe("Copied “Hub release pipeline” into your Library as a draft.");
     expect(ownHub.calls.some((c) => c.method === "GET" && c.path === "/api/desk/library")).toBe(true);
+  });
+
+  it("is added to a dashboard as the item of the hub it's on, at the version shown", async () => {
+    shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
+    await screen.findByText("Build (passed)");
+    fireEvent.click(screen.getByRole("button", { name: "Add to a dashboard" }));
+    await settled();
+    expect(placed.at(-1)).toEqual({ hub: team.id, item: WIDGET, version: 2 });
+    expect(screen.getByRole("status").textContent).toBe("Added “Hub release pipeline” to a dashboard.");
+    cleanup();
+    useChat.setState({ hubFeatures: { [team.id]: new Set([LIBRARY_FEATURE]) } });
+    shown(team, `::widget[Hub release pipeline]{id=${WIDGET}}`);
+    await screen.findByText("Build (passed)");
+    expect(screen.queryByRole("button", { name: "Add to a dashboard" })).toBeNull();
   });
 
   it("opens in the Library, and its owner publishes a draft from it", async () => {

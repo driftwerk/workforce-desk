@@ -1,5 +1,6 @@
 import type { RoomDraft } from "../hub/store";
 import type { Advice, Step } from "../hub/types";
+import type { ToolCall } from "../chat/types";
 
 // What an answer on its way has done so far: a few tools as chips while
 // it's short, a list of steps with their times once it runs long, and what
@@ -30,24 +31,33 @@ export const elapsed = (ms: number): string => {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 };
 
-const count = (n: number) => `${n} step${n === 1 ? "" : "s"}`;
+/** "1 step", "6 steps". */
+export const stepsLabel = (n: number): string => `${n} step${n === 1 ? "" : "s"}`;
 
-/** A draft's progress at `now`; `asked` when a Floor need placed in its
- *  thread names its member. */
-const OVER: Partial<Record<RoomDraft["state"], string>> = { failed: "Failed", interrupted: "Interrupted", stopped: "Stopped" };
-
-export const progressOf = (d: RoomDraft, now: number, asked = false): Progress => {
-  const over = d.state === "failed" || d.state === "interrupted" || d.state === "stopped";
-  // Asked but not yet answering: nothing has run, and no clock is started.
-  const waitingTurn = d.state === "queued" || d.state === "connecting" || d.state === "busy";
-  const waiting = !over && (d.prompts.length > 0 || asked);
-  const steps = d.tools.map((t) => ({
+/** Tool calls as steps, a running one timed to `now`, or unfinished once
+ *  its turn is `over`. */
+export const toolSteps = (tools: readonly ToolCall[], now: number, over: boolean): Progress["steps"] =>
+  tools.map((t) => ({
     name: t.name,
-    state: (t.done ? "done" : over ? "unfinished" : "running") as StepState,
+    state: t.done ? "done" : over ? "unfinished" : "running",
     secs:
       t.startedAt === undefined ? null : t.done ? (t.endedAt === undefined ? null : (t.endedAt - t.startedAt) / 1000) : over ? null : (now - t.startedAt) / 1000,
   }));
-  const counted = steps.length ? count(steps.length) : null;
+
+const OVER: Partial<Record<RoomDraft["state"], string>> = { failed: "Failed", interrupted: "Interrupted", stopped: "Stopped" };
+
+/** Whether a draft can't go on: failed, interrupted or stopped. */
+export const draftOver = (d: RoomDraft): boolean => !!OVER[d.state];
+
+/** A draft's progress at `now`; `asked` when a Floor need placed in its
+ *  thread names its member. */
+export const progressOf = (d: RoomDraft, now: number, asked = false): Progress => {
+  const over = draftOver(d);
+  // Asked but not yet answering: nothing has run, and no clock is started.
+  const waitingTurn = d.state === "queued" || d.state === "connecting" || d.state === "busy";
+  const waiting = !over && (d.prompts.length > 0 || asked);
+  const steps = toolSteps(d.tools, now, over);
+  const counted = steps.length ? stepsLabel(steps.length) : null;
   const [label, clock, steps_] = waiting
     ? ["Waiting on you", null, null]
     : over
