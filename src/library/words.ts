@@ -1,0 +1,113 @@
+import { clock } from "../floor/time";
+import type { Item, ItemKind, Refresh, UsedBy, Wire } from "./api";
+import type { FeedState } from "./feeds";
+
+// The Library in words: an item's status, what it's wired to, where it's
+// used and how its data stands. Never an id.
+
+export type StatusTone = "done" | "working";
+
+/** An item's status as its pill says it, and the pill's tone. */
+export const statusOf = (item: Pick<Item, "status" | "version" | "published">): { text: string; tone: StatusTone } =>
+  item.status === "draft" || item.published === null
+    ? { text: "Draft", tone: "working" }
+    : { text: item.version > item.published ? "Published, with draft changes" : "Published", tone: "done" };
+
+/** Whether Publish has something to publish: a draft, or changes newer
+ *  than what's published. */
+export const canPublish = (item: Pick<Item, "status" | "version" | "published">): boolean =>
+  item.status === "draft" || item.published === null || item.version > item.published;
+
+const UNITS: readonly [number, string][] = [
+  [86_400, "day"],
+  [3_600, "hour"],
+  [60, "minute"],
+  [1, "second"],
+];
+
+/** A span of seconds in its largest whole unit: "an hour" is "hour" alone,
+ *  so it reads "every hour"; "15 minutes" else. */
+export const span = (secs: number): string => {
+  const [size, unit] = UNITS.find(([s]) => secs >= s && secs % s === 0) ?? UNITS[UNITS.length - 1]!;
+  const n = Math.max(1, Math.round(secs / size));
+  return n === 1 ? unit : `${n} ${unit}s`;
+};
+
+/** How often a feed's data is fetched again. */
+export const refreshText = (r: Refresh): string =>
+  r.mode === "live" ? `live, every ${span(r.every_secs)}` : r.mode === "every" ? `every ${span(r.every_secs)}` : `when opened, if older than ${span(r.max_age_secs)}`;
+
+/** One row of Wired to: what it is, and how. */
+export interface WireRow {
+  name: string;
+  how: string;
+}
+
+/** `w` as a row of Wired to. */
+export const wireRow = (w: Wire): WireRow => {
+  if (w.kind === "tool") return { name: `Reads with ${w.tool}`, how: refreshText(w.refresh) };
+  if (w.name === null) return { name: "A feed that was removed from the Library", how: "" };
+  const feed = `Feed: ${w.name}`;
+  return {
+    name: w.input ? `Input “${w.input}”: ${feed}` : feed,
+    how: [w.tool, w.refresh && refreshText(w.refresh)].filter(Boolean).join(" · "),
+  };
+};
+
+export const NOUN: Record<ItemKind, [string, string]> = { feed: ["feed", "feeds"], widget: ["widget", "widgets"], app: ["app", "apps"] };
+
+const count = (n: number, kind: ItemKind): string => `${n} ${NOUN[kind][n === 1 ? 0 : 1]}`;
+
+/** "2 widgets and 1 app": how many of each kind, widgets first. */
+const counted = (used: readonly UsedBy[]): string =>
+  (["widget", "app", "feed"] as const)
+    .map((k) => [k, used.filter((u) => u.kind === k).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => count(n, k))
+    .join(" and ");
+
+/** Where `item` is used, said in full for its details. */
+export const usedByText = (item: Pick<Item, "kind" | "used_by">): string => {
+  const names = item.used_by.map((u) => u.name).join(", ");
+  if (item.kind === "feed") return item.used_by.length ? `Shown by ${counted(item.used_by)}: ${names}` : "No widget shows it yet";
+  return item.used_by.length ? `Used by ${counted(item.used_by)}: ${names}` : "Not on a dashboard yet";
+};
+
+/** Where `item` is used, said short for its card. */
+export const usedShort = (item: Pick<Item, "kind" | "used_by">): string =>
+  item.kind === "feed"
+    ? item.used_by.length
+      ? `shown by ${counted(item.used_by)}`
+      : "not shown yet"
+    : item.used_by.length
+      ? `used by ${counted(item.used_by)}`
+      : "not on a dashboard yet";
+
+/** The tools an item's data comes from, each once: "datadog.metrics_query
+ *  + github.runs". */
+export const sourceOf = (wired: readonly Wire[]): string =>
+  [...new Set(wired.map((w) => w.tool).filter((t): t is string => !!t))].join(" + ");
+
+const sentence = (s: string): string => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+
+/** How a feed's data stands, when there's something to say: fetching, its
+ *  last fetch failed, its hub can't be reached, or it's yours alone. */
+export const feedLine = (feed: FeedState | undefined, unreachable: boolean): string | null => {
+  const had = feed?.frame && feed.fetched_at ? ` Showing what it had at ${clock(feed.fetched_at)}.` : "";
+  if (unreachable) return `Can’t reach this workspace right now.${had}`;
+  if (!feed) return null;
+  if (feed.missing) return "This feed was removed from the Library.";
+  if (feed.error) return `${sentence(feed.error)}${had}`;
+  if (feed.refreshing) return "Fetching…";
+  if (feed.sealed) return "Only you can see this; it reads your own data.";
+  return null;
+};
+
+/** What a new item is asked of Desk with, in words. */
+export const makeAsk = (kind: ItemKind): string =>
+  `I’d like a new ${NOUN[kind][0]} for my Library. Ask me what it should show and where its data comes from, then make it.`;
+
+/** What a change to `item`, kept on the hub called `hub`, is asked of
+ *  Desk with. */
+export const changeAsk = (item: Pick<Item, "kind" | "name">, hub: string): string =>
+  `I’d like to change the ${NOUN[item.kind][0]} “${item.name}” in my Library on ${hub}. Ask me what to change, then change it.`;
