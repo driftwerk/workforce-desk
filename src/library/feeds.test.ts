@@ -14,7 +14,7 @@ vi.mock("../hub/client", async (original) => ({
 }));
 
 const { useChat } = await import("../chat/store");
-const { feedKey, feedsBack, feedsGone, feedsUnreachable, readWatched, resetFeeds, useFeeds, watchFeeds, WATCH_EVERY_MS } = await import("./feeds");
+const { feedKey, feedsBack, feedsGone, feedsUnreachable, READ_MAX, readWatched, resetFeeds, useFeeds, watchFeeds, WATCH_EVERY_MS } = await import("./feeds");
 
 const dw = { id: "dw", url: "http://dw", label: "DW", local: false, revision: "t" } as HubAccount;
 const FRAME = { columns: [{ key: "n", label: "Errors", type: "number" as const }], rows: [[3]] };
@@ -146,6 +146,15 @@ describe("watched feeds", () => {
     await vi.waitFor(() => expect(asked).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 0));
     expect(useFeeds.getState().frames).toEqual({});
+    stop();
+  });
+
+  it("are asked after at most READ_MAX at a time, as the hub takes them", async () => {
+    const ids = Array.from({ length: READ_MAX + 1 }, (_, i) => `f${i}`);
+    const stop = watchFeeds("dw", ids);
+    await vi.waitFor(() => expect(frameOf(`f${READ_MAX}`)).toBeDefined());
+    expect(asked.map((a) => a.body.feeds.length)).toEqual([READ_MAX, 1]);
+    expect(frameOf("f0")?.frame).toEqual(FRAME);
     stop();
   });
 

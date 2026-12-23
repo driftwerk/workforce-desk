@@ -118,6 +118,7 @@ const widget = (id: string, over: Partial<Item> = {}): Item => ({
   version: 1,
   published: 1,
   shared: false,
+  mine: true,
   agent: "desk",
   updated_at: AT,
   spec: { parts: [{ feed: FEED_ID, view: { kind: "stat", value: "n" } }] },

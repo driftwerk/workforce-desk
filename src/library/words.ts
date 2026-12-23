@@ -54,7 +54,7 @@ export const wireRow = (w: Wire): WireRow => {
   };
 };
 
-const NOUN: Record<UsedBy["kind"], [string, string]> = { feed: ["feed", "feeds"], widget: ["widget", "widgets"], app: ["app", "apps"], dashboard: ["dashboard", "dashboards"] };
+export const NOUN: Record<UsedBy["kind"], [string, string]> = { feed: ["feed", "feeds"], widget: ["widget", "widgets"], app: ["app", "apps"], dashboard: ["dashboard", "dashboards"] };
 
 const count = (n: number, kind: UsedBy["kind"]): string => `${n} ${NOUN[kind][n === 1 ? 0 : 1]}`;
 

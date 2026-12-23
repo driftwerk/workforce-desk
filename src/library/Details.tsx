@@ -8,15 +8,13 @@ import { libraryOf, type Item, type ItemDetail } from "./api";
 import { useFeeds, useWatchedFeeds } from "./feeds";
 import { backToDraft, publishItem, removeItem, type Held } from "./store";
 import { WidgetCard } from "./WidgetCard";
-import { canPublish, changeAsk, deleteEffect, feedLine, sourceOf, statusOf, usedByText, wireRow } from "./words";
+import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, sourceOf, statusOf, usedByText, wireRow } from "./words";
 
 // The Library's details: the item picked, what it's wired to, where it's
 // used, its look, a live preview, and what can be done with it.
 
 /** How many of a feed's rows its preview shows. */
 export const PREVIEW_ROWS = 5;
-
-const NOUN: Record<Item["kind"], string> = { feed: "feed", widget: "widget", app: "app" };
 
 /** Item `item`'s specs on hub `hubId`, read again whenever it changes. */
 function useDetail(hubId: string, item: Item): ItemDetail | null {
@@ -152,32 +150,35 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
           {problem}
         </p>
       )}
-      {unreachable && <p className="small muted">Can’t reach this workspace right now, so it can’t be changed.</p>}
+      {unreachable && item.mine && <p className="small muted">Can’t reach this workspace right now, so it can’t be changed.</p>}
+      {!item.mine && <p className="small muted">Shared with you. Only the person who made it can change it.</p>}
       <div className="lib-aside-actions">
-        {canPublish(item) && (
+        {item.mine && canPublish(item) && (
           <button type="button" className="btn btn-signal" disabled={off} onClick={() => void run(() => publishItem(hubId, item.id))}>
             Publish
           </button>
         )}
-        {item.status === "published" && (
+        {item.mine && item.status === "published" && (
           <button type="button" className="btn" disabled={off} onClick={() => void run(() => backToDraft(hubId, item.id))}>
             Back to draft
           </button>
         )}
-        {canAsk && (
+        {item.mine && canAsk && (
           <button type="button" className="btn" onClick={() => askDeskTo(changeAsk(item, hubLabel))}>
             Change it with Desk
           </button>
         )}
-        <button type="button" className="btn btn-ghost" disabled={off} onClick={() => setDeleting(true)}>
-          Delete…
-        </button>
+        {item.mine && (
+          <button type="button" className="btn btn-ghost" disabled={off} onClick={() => setDeleting(true)}>
+            Delete…
+          </button>
+        )}
       </div>
       {deleting && (
         <Confirm title={`Delete “${item.name}”?`} action="Delete" onConfirm={() => removeItem(hubId, item.id)} onClose={() => setDeleting(false)}>
           <p>
             It leaves your Library{deleteEffect(item)}. Your agents can make the{" "}
-            {NOUN[item.kind]} again.
+            {NOUN[item.kind][0]} again.
           </p>
         </Confirm>
       )}
