@@ -72,3 +72,46 @@ export const needsOf = (hub: HubRef) => ({
     return (await hubCall<{ item: Need }>(hub, "POST", `/api/desk/needs-you/${encodeURIComponent(id)}/${name}`, body)).item;
   },
 });
+
+/** What a hub whose Needs you sources you can set says on its link. */
+export const NEEDS_SOURCES_FEATURE = "desk.needs_you.sources";
+
+/** Where Needs you looks for what waits on you. */
+export type NeedsFrom = "sessions" | "agents" | "email" | "slack" | "calendar" | "promises" | "tickets";
+
+/** How loudly a source's items reach you: a popup now (and reminders),
+ *  only the morning roundup, or only the list. */
+export type Loudness = "right_away" | "roundup" | "ask";
+
+/** Which of a source's items count; each source takes only some. */
+export interface Scope {
+  accounts: string[];
+  people: string[];
+  dms: boolean;
+  mentions: boolean;
+  channels: string[];
+  boards: string[];
+}
+
+/** One source, as you set it. */
+export interface SourceSetting {
+  from: NeedsFrom;
+  enabled: boolean;
+  loudness: Loudness;
+  scope: Scope;
+  /** It makes items yet. */
+  live: boolean;
+}
+
+/** What changes of a source; a list replaces the list. */
+export type SourceChange = Partial<Pick<SourceSetting, "enabled" | "loudness"> & Scope>;
+
+/** Where your Needs you list on hub `hub` looks. */
+export const sourcesOf = (hub: HubRef) => ({
+  /** Every source, in the hub's order. */
+  list: async (): Promise<SourceSetting[]> => (await hubCall<{ sources: SourceSetting[] }>(hub, "GET", "/api/desk/needs-you/sources")).sources,
+  /** Changes `from`: the source as it is now, or the hub's refusal thrown
+   *  in its words. */
+  set: async (from: NeedsFrom, change: SourceChange): Promise<SourceSetting> =>
+    (await hubCall<{ source: SourceSetting }>(hub, "PUT", `/api/desk/needs-you/sources/${from}`, change)).source,
+});
