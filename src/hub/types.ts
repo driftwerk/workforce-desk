@@ -2017,6 +2017,26 @@ export interface UsageView {
   readings: PlanReading[];
 }
 
+/** How a login stood when it was checked: it serves, it is at a limit, its
+ *  provider turned it away, or it couldn't be read. */
+export type UsageCheckState = "room" | "full" | "refused" | "unread";
+
+export interface UsageCheck {
+  kind: PlanKind;
+  name: string;
+  state: UsageCheckState;
+  /** What the check found, in a sentence. */
+  said: string;
+  windows: PlanWindow[];
+  /** When a full or refused login is next expected to serve. */
+  until: string | null;
+}
+
+/** `POST /api/desk/usage/check`: every login read now. */
+export interface UsageChecks {
+  checks: UsageCheck[];
+}
+
 /** One plan window's share of background work, in percentage points (0-100). */
 export interface WorkShare {
   plan: PlanKind;
