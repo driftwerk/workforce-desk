@@ -112,7 +112,7 @@ export interface GoogleAccount {
 }
 
 /** Whether Desk may see the computer's own calendars. */
-export type MacAccess = "granted" | "denied" | "restricted" | "notAsked";
+export type MacAccess = "granted" | "writeOnly" | "denied" | "restricted" | "notAsked";
 
 export interface MacCalendar {
   id: string;
@@ -139,12 +139,16 @@ export interface ICloudCalendar {
   added?: string;
 }
 
-/** Your iCloud account by app-specific password: none connected without
- *  `account`. */
-export interface ICloud {
-  account?: string;
+/** One Apple ID connected by app-specific password, and its calendars. */
+export interface ICloudAccount {
+  account: string;
   problem?: string;
   calendars: ICloudCalendar[];
+}
+
+/** Every Apple ID you connected. */
+export interface ICloud {
+  accounts: ICloudAccount[];
 }
 
 /** A calendar of another source added by its id there. */
@@ -159,7 +163,7 @@ export type NewCalendar =
   | { google: { account: string } & Picked }
   | { ics: { url: string; name: string; every_secs: number } }
   | { mac: Picked }
-  | { caldav: Picked };
+  | { caldav: { account?: string } & Picked };
 
 export interface CalendarChange {
   name?: string;
@@ -217,7 +221,7 @@ export const calendarsOf = (hub: HubRef) => ({
   mac: (): Promise<MacListing> => hubCall<MacListing>(hub, "GET", at("mac")),
   icloud: (): Promise<ICloud> => hubCall<ICloud>(hub, "GET", at("icloud")),
   connectIcloud: (body: { apple_id: string; password: string }): Promise<ICloud> => hubCall<ICloud>(hub, "POST", at("icloud"), body),
-  disconnectIcloud: async (): Promise<void> => void (await hubCall(hub, "DELETE", at("icloud"))),
+  disconnectIcloud: (account: string): Promise<ICloud> => hubCall<ICloud>(hub, "DELETE", `${at("icloud")}${query({ account })}`),
   events: ({ from, to, zone, view }: Ask): Promise<Window> => hubCall<Window>(hub, "GET", `${at("events")}${query({ from, to, zone, view })}`),
   free: async (body: FreeAsk): Promise<Slot[]> => (await hubCall<{ slots: Slot[] }>(hub, "POST", at("free"), body)).slots,
   create: async (calendar: string, body: EventFields): Promise<Occurrence> =>

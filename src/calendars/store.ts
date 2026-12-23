@@ -238,13 +238,15 @@ export const allowMac = (): Promise<ThisMac> => invoke<ThisMac>("calendar_allow"
 /** The computer's own calendars, as Desk carries them for the hub. */
 export const macCalendars = (): Promise<MacListing> => api().mac();
 
-export const icloud = (): Promise<ICloud> => api().icloud();
+/** Every Apple ID you connected, and its calendars. */
+export const icloudAccounts = (): Promise<ICloud> => api().icloud();
 
-/** Connects your iCloud account with an app-specific password, which the
- *  hub keeps in your vault: its calendars. */
+/** Connects an Apple ID with an app-specific password, which the hub keeps
+ *  in your vault beside any other: every Apple ID's calendars. */
 export const connectIcloud = (appleId: string, password: string): Promise<ICloud> => api().connectIcloud({ apple_id: appleId, password });
 
-export const disconnectIcloud = (): Promise<void> => api().disconnectIcloud();
+/** Forgets one Apple ID's password: the Apple IDs left. */
+export const disconnectIcloud = (account: string): Promise<ICloud> => api().disconnectIcloud(account);
 
 export async function addCalendar(body: NewCalendar): Promise<Calendar> {
   const made = await api().add(body);

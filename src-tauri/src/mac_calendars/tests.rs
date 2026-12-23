@@ -259,10 +259,12 @@ mod shapes {
         let whole = Existing {
             id: "e1".into(),
             at: None,
+            starts: None,
         };
         let one = Existing {
             id: "e1".into(),
             at: Some(at("2026-12-22T11:00:00Z")),
+            starts: None,
         };
         assert!(whole.is("e1", None));
         assert!(whole.is("e1", Some(at("2026-12-29T11:00:00Z"))));
@@ -273,6 +275,32 @@ mod shapes {
         assert_eq!(
             Existing::around(at("2026-12-22T11:00:00Z")),
             (at("2026-12-21T11:00:00Z"), at("2026-12-23T11:00:00Z"))
+        );
+        assert_eq!(
+            one.windows(),
+            [Existing::around(at("2026-12-22T11:00:00Z"))]
+        );
+        assert!(whole.windows().is_empty());
+        let moved = Existing {
+            starts: Some(at("2027-01-05T11:00:00Z")),
+            ..one.clone()
+        };
+        assert_eq!(
+            moved.windows(),
+            [
+                Existing::around(at("2026-12-22T11:00:00Z")),
+                Existing::around(at("2027-01-05T11:00:00Z")),
+            ],
+            "one moved weeks off its date is looked for where it is now, too"
+        );
+        let nudged = Existing {
+            starts: Some(at("2026-12-22T15:00:00Z")),
+            ..one
+        };
+        assert_eq!(
+            nudged.windows().len(),
+            1,
+            "a nudge is already in the first window"
         );
     }
 
@@ -369,7 +397,12 @@ mod carrying {
 
     #[tokio::test]
     async fn nothing_else_is_done_until_desk_is_allowed() {
-        for access in [Access::NotAsked, Access::Denied, Access::Restricted] {
+        for access in [
+            Access::NotAsked,
+            Access::WriteOnly,
+            Access::Denied,
+            Access::Restricted,
+        ] {
             let fake = Fake::new(access);
             for call in [
                 json!({"op": "events", "calendar": "c", "from": "2026-12-21T00:00:00Z", "to": "2026-12-28T00:00:00Z"}),
@@ -450,6 +483,7 @@ mod carrying {
                 event: Some(Existing {
                     id: "e1".into(),
                     at: Some(at("2026-12-29T09:00:00Z")),
+                    starts: None,
                 }),
                 span: Span::Future,
                 title: None,
@@ -491,6 +525,12 @@ mod carrying {
             json!({"op": "remove", "calendar": "c", "event": "e1", "occurrence": "2026-12-22T11:00:00Z", "span": "future"}),
         )
         .await;
+        carried(
+            &fake,
+            json!({"op": "remove", "calendar": "c", "event": "e1", "occurrence": "2026-12-22T11:00:00Z",
+                   "starts": "2027-01-05T11:00:00Z", "span": "this"}),
+        )
+        .await;
         assert_eq!(
             fake.removed.lock().unwrap().clone(),
             vec![
@@ -498,7 +538,8 @@ mod carrying {
                     calendar: "c".into(),
                     event: Existing {
                         id: "e1".into(),
-                        at: None
+                        at: None,
+                        starts: None,
                     },
                     span: Span::This,
                 },
@@ -506,9 +547,19 @@ mod carrying {
                     calendar: "c".into(),
                     event: Existing {
                         id: "e1".into(),
-                        at: Some(at("2026-12-22T11:00:00Z"))
+                        at: Some(at("2026-12-22T11:00:00Z")),
+                        starts: None,
                     },
                     span: Span::Future,
+                },
+                Remove {
+                    calendar: "c".into(),
+                    event: Existing {
+                        id: "e1".into(),
+                        at: Some(at("2026-12-22T11:00:00Z")),
+                        starts: Some(at("2027-01-05T11:00:00Z")),
+                    },
+                    span: Span::This,
                 },
             ]
         );

@@ -7,7 +7,7 @@ import { askDeskTo } from "../ui/askDesk";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
 import { openPane, useRecheckOnFocus } from "../ui/privacy";
-import { COLOURS, type Colour, type GoogleAccount, type ICloud, type MacCalendar, type NewCalendar } from "./api";
+import { COLOURS, type Colour, type GoogleAccount, type ICloud, type ICloudAccount, type MacCalendar, type NewCalendar } from "./api";
 import { calColour } from "./colour";
 import { Said, useRun } from "./run";
 import {
@@ -18,7 +18,7 @@ import {
   connectIcloud,
   disconnectIcloud,
   googleAccounts,
-  icloud,
+  icloudAccounts,
   macAccess,
   macCalendars,
   removeCalendar,
@@ -238,6 +238,7 @@ const bySource = (calendars: readonly MacCalendar[]): [string, MacCalendar[]][] 
   [...calendars.reduce((m, c) => m.set(c.source, [...(m.get(c.source) ?? []), c]), new Map<string, MacCalendar[]>())];
 
 const MAC_OFF = "Calendar access is off for Desk. Turn it on in System Settings › Privacy & Security › Calendars.";
+const MAC_WRITE_ONLY = "Desk may only add events on this computer, not see them. Choose Full Access for Desk in System Settings › Privacy & Security › Calendars.";
 const MAC_RESTRICTED = "This computer’s settings don’t let apps see calendars; whoever manages it can change that.";
 
 function MacPane() {
@@ -288,9 +289,9 @@ function MacPane() {
           <span className="small faint">macOS asks you once.</span>
         </div>
       )}
-      {access === "denied" && (
+      {(access === "denied" || access === "writeOnly") && (
         <>
-          <Said said={MAC_OFF} />
+          <Said said={access === "denied" ? MAC_OFF : MAC_WRITE_ONLY} />
           <div className="cal-pane-foot">
             <button type="button" className="btn" onClick={() => void openPane("calendars")}>
               Open System Settings
@@ -313,6 +314,7 @@ function MacPane() {
             <Toggles calendars={cals} busy={busy} onToggle={(c) => void toggle(c)} />
           </section>
         ))}
+      {access === "granted" && !!calendars?.length && <span className="small faint">Already connected Google or iCloud directly? Desk shows each event once.</span>}
       <Said said={said} />
     </div>
   );
@@ -372,70 +374,68 @@ function ICloudSignIn({ onConnected, onCancel }: { onConnected: (now: ICloud) =>
             Cancel
           </button>
         )}
+        <span className="small faint">Delete the password at Apple any time to cut Desk off.</span>
       </div>
     </form>
   );
 }
 
 function ICloudPane() {
-  const [account, setAccount] = useState<ICloud | null>(null);
+  const [icloud, setIcloud] = useState<ICloud | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
   const [another, setAnother] = useState(false);
   const { busy, said, run } = useRun();
   const read = useCallback(async () => {
     try {
-      setAccount(await icloud());
+      setIcloud(await icloudAccounts());
       setUnread(null);
     } catch (e) {
-      setAccount({ calendars: [] });
+      setIcloud({ accounts: [] });
       setUnread(plainError(e));
     }
   }, []);
   useEffect(() => {
     void read();
   }, [read]);
-  const toggle = (c: Offered) =>
+  const toggle = (account: ICloudAccount, c: Offered) =>
     run(async () => {
-      await toggled(c, { caldav: { calendar: c.id, name: c.name, colour: c.colour } });
+      await toggled(c, { caldav: { account: account.account, calendar: c.id, name: c.name, colour: c.colour } });
       await read();
     });
-  const disconnect = () =>
-    run(async () => {
-      await disconnectIcloud();
-      await read();
-    });
+  const disconnect = (account: ICloudAccount) => run(async () => setIcloud(await disconnectIcloud(account.account)));
   const connected = (now: ICloud) => {
-    setAccount(now);
+    setIcloud(now);
     setAnother(false);
   };
+  const accounts = icloud?.accounts ?? [];
   return (
     <div className="cal-pane">
       <b className="cal-pane-head">iCloud by password</b>
-      <span className="small muted">Desk talks to iCloud Calendar with an app-specific password, for a hub on a computer without your Apple calendars.</span>
-      {account === null && <span className="small faint">Reading your iCloud account…</span>}
+      <span className="small muted">Desk talks to iCloud Calendar with an app-specific password, for a hub on a computer without your Apple calendars. Your Apple ID password never leaves Apple.</span>
+      {icloud === null && <span className="small faint">Reading your iCloud accounts…</span>}
       <Said said={unread} />
-      {account?.account && !another && (
-        <>
-          <section className="cal-account" aria-label={account.account}>
-            <div className="cal-account-head">
-              <b>{account.account}</b>
-              {!account.problem && <span className="status-chip tone-done">Connected</span>}
-            </div>
-            {account.problem && <p className="small state-blocked">{account.problem}</p>}
-            <Toggles calendars={account.calendars} busy={busy} onToggle={(c) => void toggle(c)} />
-          </section>
-          <Said said={said} />
-          <div className="cal-pane-foot">
-            <button type="button" className="btn" disabled={busy} onClick={() => setAnother(true)}>
-              Use another Apple ID
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void disconnect()}>
+      {accounts.map((a) => (
+        <section key={a.account} className="cal-account" aria-label={a.account}>
+          <div className="cal-account-head">
+            <b>{a.account}</b>
+            {!a.problem && <span className="status-chip tone-done">Connected</span>}
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void disconnect(a)}>
               Disconnect
             </button>
           </div>
-        </>
+          {a.problem && <p className="small state-blocked">{a.problem}</p>}
+          <Toggles calendars={a.calendars} busy={busy} onToggle={(c) => void toggle(a, c)} />
+        </section>
+      ))}
+      <Said said={said} />
+      {icloud && accounts.length > 0 && !another && (
+        <div className="cal-pane-foot">
+          <button type="button" className="btn" disabled={busy} onClick={() => setAnother(true)}>
+            Connect another Apple ID
+          </button>
+        </div>
       )}
-      {account && (!account.account || another) && <ICloudSignIn onConnected={connected} {...(another ? { onCancel: () => setAnother(false) } : {})} />}
+      {icloud && (accounts.length === 0 || another) && <ICloudSignIn onConnected={connected} {...(another ? { onCancel: () => setAnother(false) } : {})} />}
     </div>
   );
 }

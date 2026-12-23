@@ -179,7 +179,7 @@ impl From<crate::mac_calendars::Access> for Access {
         use crate::mac_calendars::Access as Calendars;
         match access {
             Calendars::Granted => Self::Granted,
-            Calendars::Denied | Calendars::Restricted => Self::Denied,
+            Calendars::WriteOnly | Calendars::Denied | Calendars::Restricted => Self::Denied,
             Calendars::NotAsked => Self::NotAsked,
             Calendars::Unsupported => Self::Unknown,
         }

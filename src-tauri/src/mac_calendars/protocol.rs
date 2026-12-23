@@ -20,6 +20,8 @@ const NO_EVENT_NAMED: &str = "That change names an occurrence but no event.";
 #[serde(rename_all = "camelCase")]
 pub enum Access {
     Granted,
+    /// macOS 14's "Add Events Only": Desk may add events but see none.
+    WriteOnly,
     Denied,
     /// The Mac's own settings (whoever manages it) keep every app out.
     Restricted,
@@ -300,11 +302,13 @@ pub enum Span {
 }
 
 /// An event on the Mac: the whole of it (its first occurrence, for a
-/// series), or its occurrence at `at`.
+/// series), or its occurrence at `at`, which starts at `starts` when the
+/// hub last saw it moved off that date.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Existing {
     pub id: String,
     pub at: Option<DateTime<Utc>>,
+    pub starts: Option<DateTime<Utc>>,
 }
 
 /// How near an occurrence's date must be to the one asked for.
@@ -321,9 +325,22 @@ impl Existing {
                 .is_none_or(|at| occurrence.is_some_and(|o| (o - at).abs() < SAME_OCCURRENCE))
     }
 
-    /// The window its occurrence is looked for in.
+    /// The window an occurrence at `at` is looked for in.
     pub fn around(at: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
         (at - LOOKED_AROUND, at + LOOKED_AROUND)
+    }
+
+    /// The windows its occurrence is looked for in, in turn: around its
+    /// date, then around where it was moved to.
+    pub fn windows(&self) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
+        self.at
+            .into_iter()
+            .chain(
+                self.starts
+                    .filter(|s| self.at.is_some_and(|at| (*s - at).abs() >= LOOKED_AROUND)),
+            )
+            .map(Self::around)
+            .collect()
     }
 }
 
@@ -378,6 +395,7 @@ pub struct SaveCall {
     calendar: String,
     event: Option<String>,
     occurrence: Option<DateTime<FixedOffset>>,
+    starts: Option<DateTime<FixedOffset>>,
     span: Span,
     title: Option<String>,
     when: Option<When>,
@@ -390,13 +408,16 @@ pub struct RemoveCall {
     calendar: String,
     event: String,
     occurrence: Option<DateTime<FixedOffset>>,
+    starts: Option<DateTime<FixedOffset>>,
     span: Span,
 }
 
-/// The event a call names, of `event` and `occurrence`.
+/// The event a call names, of `event`, `occurrence` and where that
+/// occurrence `starts` now.
 fn existing(
     event: Option<String>,
     occurrence: Option<DateTime<FixedOffset>>,
+    starts: Option<DateTime<FixedOffset>>,
 ) -> Result<Option<Existing>, String> {
     match (event, occurrence) {
         (None, None) => Ok(None),
@@ -404,13 +425,14 @@ fn existing(
         (Some(id), at) => Ok(Some(Existing {
             id,
             at: at.map(|a| a.to_utc()),
+            starts: at.and(starts).map(|s| s.to_utc()),
         })),
     }
 }
 
 impl SaveCall {
     pub fn save<Z: TimeZone>(self, local: &Z) -> Result<Save, String> {
-        let event = existing(self.event, self.occurrence)?;
+        let event = existing(self.event, self.occurrence, self.starts)?;
         if event.is_none() && self.when.is_none() {
             return Err(NEEDS_TIME.to_string());
         }
@@ -428,7 +450,8 @@ impl SaveCall {
 
 impl RemoveCall {
     pub fn remove(self) -> Result<Remove, String> {
-        let event = existing(Some(self.event), self.occurrence)?.ok_or(NO_EVENT_NAMED)?;
+        let event =
+            existing(Some(self.event), self.occurrence, self.starts)?.ok_or(NO_EVENT_NAMED)?;
         Ok(Remove {
             calendar: self.calendar,
             event,

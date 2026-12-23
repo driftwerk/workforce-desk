@@ -23,8 +23,8 @@ use tokio::sync::oneshot;
 
 use super::Store;
 use super::protocol::{
-    Access, Attendee, Calendar, CalendarType, Existing, Found, Kind, NO_CALENDAR, NO_EVENT,
-    READ_ONLY, Remove, Response, Save, SourceType, Span, Times, email_of, hex,
+    ACCESS_OFF, Access, Attendee, Calendar, CalendarType, Existing, Found, Kind, NO_CALENDAR,
+    NO_EVENT, READ_ONLY, Remove, Response, Save, SourceType, Span, Times, email_of, hex,
 };
 
 const UNREACHED: &str = "Desk couldn't reach this Mac's calendars.";
@@ -42,6 +42,7 @@ pub fn status() -> Access {
     // SAFETY: a class method that only reads Desk's authorization.
     match unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) } {
         EKAuthorizationStatus::FullAccess => Access::Granted,
+        EKAuthorizationStatus::WriteOnly => Access::WriteOnly,
         EKAuthorizationStatus::NotDetermined => Access::NotAsked,
         EKAuthorizationStatus::Restricted => Access::Restricted,
         _ => Access::Denied,
@@ -60,6 +61,15 @@ impl EventKit {
             tracing::warn!(error = %e, "the Mac's calendars' thread couldn't start");
         }
         Self { jobs }
+    }
+
+    /// `read`, unless Desk lost full access while it ran: then EventKit's
+    /// empty answer isn't the calendars' truth.
+    fn still_allowed<T>(read: T) -> Result<T, String> {
+        match status() {
+            Access::Granted => Ok(read),
+            _ => Err(ACCESS_OFF.to_string()),
+        }
     }
 
     /// `job` run on the store's thread: what it returns.
@@ -313,14 +323,13 @@ fn event_in(
     unsafe {
         let found = match event.at {
             None => store.eventWithIdentifier(&NSString::from_str(&event.id)),
-            Some(at) => {
-                let (from, to) = Existing::around(at);
+            Some(_) => event.windows().into_iter().find_map(|(from, to)| {
                 events_in(store, calendar, from, to).iter().find(|e| {
                     e.eventIdentifier().is_some_and(|id| {
                         event.is(&id.to_string(), e.occurrenceDate().map(|d| instant(&d)))
                     })
                 })
-            }
+            }),
         };
         let on = calendar.calendarIdentifier();
         found
@@ -435,12 +444,10 @@ impl Store for EventKit {
     async fn calendars(&self) -> Result<Vec<Calendar>, String> {
         self.run(|store| {
             // SAFETY: the store's event calendars, on its thread.
-            unsafe { store.calendarsForEntityType(EKEntityType::Event) }
-                .iter()
-                .map(|c| calendar_of(&c))
-                .collect()
+            let calendars = unsafe { store.calendarsForEntityType(EKEntityType::Event) };
+            still_allowed(calendars.iter().map(|c| calendar_of(&c)).collect())
         })
-        .await
+        .await?
     }
 
     async fn events(
@@ -451,10 +458,12 @@ impl Store for EventKit {
     ) -> Result<Vec<Found>, String> {
         self.run(move |store| {
             let calendar = calendar_in(store, &calendar)?;
-            Ok(events_in(store, &calendar, from, to)
-                .iter()
-                .filter_map(|e| found(&e))
-                .collect())
+            still_allowed(
+                events_in(store, &calendar, from, to)
+                    .iter()
+                    .filter_map(|e| found(&e))
+                    .collect(),
+            )
         })
         .await?
     }

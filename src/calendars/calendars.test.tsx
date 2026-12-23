@@ -40,7 +40,7 @@ class CalendarsHub {
   google: GoogleAccount[] = [];
   sources: Listing["sources"] = { mac: false, caldav: false };
   mac: MacListing = { access: "notAsked", calendars: [] };
-  icloud: ICloud = { calendars: [] };
+  icloud: ICloud = { accounts: [] };
   slots: Slot[] = [];
   calls: { method: string; path: string; body?: unknown }[] = [];
   private next = 0;
@@ -62,12 +62,14 @@ class CalendarsHub {
     if (a === "mac") return structuredClone(this.mac);
     if (a === "icloud") {
       if (method === "DELETE") {
-        this.icloud = { calendars: [] };
-        return { removed: true };
+        const gone = new URLSearchParams(path.split("?")[1]).get("account");
+        this.icloud = { accounts: this.icloud.accounts.filter((x) => x.account !== gone) };
       }
       if (method === "POST") {
         if (b_.password !== "abcd-efgh-ijkl-mnop") throw new HubError(400, WRONG_PASSWORD);
-        this.icloud = { account: b_.apple_id as string, calendars: [{ id: "/cal/home/", name: "Home", colour: 3, writable: true }] };
+        this.icloud = {
+          accounts: [...this.icloud.accounts, { account: b_.apple_id as string, calendars: [{ id: "/cal/home/", name: "Home", colour: 3, writable: true }] }],
+        };
       }
       return structuredClone(this.icloud);
     }
@@ -803,6 +805,15 @@ describe("adding a calendar", () => {
     expect(native.calls.some(([c]) => c === "calendar_allow")).toBe(false);
   });
 
+  it("says to choose Full Access when Desk may only add events", async () => {
+    hub.sources = { mac: true, caldav: false };
+    native.access = "writeOnly";
+    const d = await sheet("mac");
+    expect(d.textContent).toContain("Desk may only add events on this computer, not see them.");
+    expect(within(d).getByRole("button", { name: "Open System Settings" })).toBeTruthy();
+    expect(within(d).queryByRole("button", { name: /Allow Desk/ })).toBeNull();
+  });
+
   it("says when whoever manages the Mac keeps apps from its calendars", async () => {
     hub.sources = { mac: true, caldav: false };
     native.access = "restricted";
@@ -829,21 +840,32 @@ describe("adding a calendar", () => {
     expect(within(d).queryByLabelText("App-specific password")).toBeNull();
     fireEvent.click(within(d).getByRole("button", { name: "Home" }));
     await settled();
-    expect(hub.calls.filter((c) => c.method === "POST").at(-1)?.body).toEqual({ caldav: { calendar: "/cal/home/", name: "Home", colour: 3 } });
+    expect(hub.calls.filter((c) => c.method === "POST").at(-1)?.body).toEqual({ caldav: { account: "me@icloud.com", calendar: "/cal/home/", name: "Home", colour: 3 } });
   });
 
-  it("shows a connected iCloud account's calendars at once, with another Apple ID or Disconnect", async () => {
+  it("keeps several Apple IDs side by side, each with its calendars and its own Disconnect", async () => {
     hub.sources = { mac: false, caldav: true };
-    hub.icloud = { account: "me@icloud.com", calendars: [{ id: "/cal/work/", name: "Work", colour: 4, writable: true, added: "work" }] };
+    hub.icloud = { accounts: [{ account: "me@icloud.com", calendars: [{ id: "/cal/work/", name: "Work", colour: 4, writable: true, added: "work" }] }] };
     const d = await sheet("caldav");
-    const account = within(d).getByRole("region", { name: "me@icloud.com" });
-    expect(within(account).getByRole("button", { name: "Work" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(d).getByRole("button", { name: "Use another Apple ID" }));
-    expect(within(d).getByLabelText("Apple ID")).toBeTruthy();
+    const mine = within(d).getByRole("region", { name: "me@icloud.com" });
+    expect(within(mine).getByRole("button", { name: "Work" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(d).queryByLabelText("Apple ID")).toBeNull();
+    fireEvent.click(within(d).getByRole("button", { name: "Connect another Apple ID" }));
     fireEvent.click(within(d).getByRole("button", { name: "Cancel" }));
-    fireEvent.click(within(d).getByRole("button", { name: "Disconnect" }));
+    expect(within(d).queryByLabelText("Apple ID")).toBeNull();
+    fireEvent.click(within(d).getByRole("button", { name: "Connect another Apple ID" }));
+    fireEvent.change(within(d).getByLabelText("Apple ID"), { target: { value: "family@icloud.com" } });
+    fireEvent.change(within(d).getByLabelText("App-specific password"), { target: { value: "abcd-efgh-ijkl-mnop" } });
+    fireEvent.click(within(d).getByRole("button", { name: "Connect" }));
     await settled();
-    expect(hub.calls.find((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/icloud");
+    expect(within(d).getByRole("region", { name: "me@icloud.com" })).toBeTruthy();
+    const family = within(d).getByRole("region", { name: "family@icloud.com" });
+    fireEvent.click(within(family).getByRole("button", { name: "Disconnect" }));
+    await settled();
+    expect(hub.calls.find((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/icloud?account=family%40icloud.com");
+    expect(within(d).queryByRole("region", { name: "family@icloud.com" })).toBeNull();
+    fireEvent.click(within(within(d).getByRole("region", { name: "me@icloud.com" })).getByRole("button", { name: "Disconnect" }));
+    await settled();
     expect(within(d).getByLabelText("Apple ID")).toBeTruthy();
   });
 
