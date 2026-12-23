@@ -2,16 +2,17 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { useAccounts } from "../engines/accounts";
-import type { PlanReading, UsageView } from "../hub/types";
+import type { PlanReading, UsageChecks, UsageView } from "../hub/types";
 import { startLogin } from "../platform";
 import { accountsOn } from "../engines/accounts";
 import type { EngineAccount } from "../hub/types";
 import { deskState } from "../restore/boot";
 import { Plans } from "../settings/Plans";
 import { PLANS_KEY } from "./planLinks";
+import { TOP_BAR_KEY } from "./topBar";
 import { PlanCards } from "./PlanCards";
 import { useFloor } from "./store";
-import { NOW, at, hub, ready, view } from "./testing";
+import { NOW, at, fakeFetch, fakeHub, hub, ready, view } from "./testing";
 import { clock, dayClock } from "./time";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -65,6 +66,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   deskState.remove(PLANS_KEY);
+  deskState.remove(TOP_BAR_KEY);
   useAccounts.setState({ accounts: [], ownPlanKey: null, claudeSignIn: null });
 });
 
@@ -345,6 +347,18 @@ describe("the plan cards, one per account", () => {
     expect(screen.getByRole("region", { name: "Not matched to an account yet" })).toBeTruthy();
   });
 
+  it("keep this computer's ChatGPT ticked in the top bar once its first reading comes, and untick it at once", () => {
+    show(usage({}));
+    render(<Plans />);
+    const shows = () => within(screen.getByText("ChatGPT on this computer").closest(".hub-row") as HTMLElement).getByRole("checkbox", { name: "Show" });
+    act(() => void fireEvent.click(shows()));
+    act(() => show(usage({ readings: [reading([gmailWeek(20)], { kind: "chatgpt", account: "acct-codex", plan: "pro" })] })));
+    expect((shows() as HTMLInputElement).checked).toBe(true);
+    act(() => void fireEvent.click(shows()));
+    expect((shows() as HTMLInputElement).checked).toBe(false);
+    expect(deskState.get(TOP_BAR_KEY)).toMatchObject({ items: [] });
+  });
+
   it("fold Not matched to one line, and remember it", () => {
     places({ dw: usage({ logins: [], readings: [reading([gmailWeek(5)], { account: null, login: "pw", where: "hub" })] }) });
     render(<PlanCards />);
@@ -355,5 +369,43 @@ describe("the plan cards, one per account", () => {
     render(<PlanCards />);
     act(() => void fireEvent.click(screen.getByRole("button", { name: "Show" })));
     expect(screen.getByRole("region", { name: "Not matched to an account yet" })).toBeTruthy();
+  });
+});
+
+describe("the plans board's Check now", () => {
+  afterEach(async () => {
+    await act(() => vi.runOnlyPendingTimersAsync());
+    vi.unstubAllGlobals();
+  });
+
+  it("checks every hub the board reads, says it is checking, then what each login came to", async () => {
+    let answer!: (c: UsageChecks) => void;
+    const local = fakeHub({ check: vi.fn(() => new Promise<UsageChecks>((r) => (answer = r))) });
+    const dw = fakeHub({ check: vi.fn(async () => ({ checks: [] })) });
+    vi.stubGlobal("fetch", fakeFetch({ local, dw }));
+    useChat.setState({ hubs: [hub("local"), hub("dw"), hub("quiet")] });
+    useFloor.setState({
+      hubs: {
+        local: ready(view(), { usage: usage({ readings: [reading([{ usedPercent: 38, resetsAt: later(300), minutes: 10_080 }])] }) }),
+        dw: ready(view(), { usage: usage({ logins: [] }) }),
+        quiet: ready(view()),
+      },
+    });
+    render(<PlanCards />);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Check now" })));
+    expect(local.check).toHaveBeenCalledOnce();
+    expect(dw.check).toHaveBeenCalledOnce();
+    expect((screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () =>
+      answer({
+        checks: [
+          { kind: "claude", name: "Work", state: "room", said: "Work has room: 5-hour 12%, weekly 40%", windows: [], until: null },
+          { kind: "chatgpt", name: "Team", state: "refused", said: "Team was turned away", windows: [], until: null },
+        ],
+      }),
+    );
+    const found = within(screen.getByRole("status", { name: "What the check found" }));
+    expect(found.getByText("Work has room: 5-hour 12%, weekly 40%").className).toContain("state-done");
+    expect(found.getByText("Team was turned away").className).toContain("state-blocked");
   });
 });

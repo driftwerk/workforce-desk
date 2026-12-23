@@ -5,7 +5,8 @@ import type { PlanKind, PlanWindow } from "../hub/types";
 import { CLI_NAME, CopyInstall, PlanLoginAction, ReopenLink, usePlanLogin } from "../settings/PlanLogin";
 import type { AccountCard, Unmatched, UsedOn } from "./accountCards";
 import { forgetPlace, hidePlace, linkPlace, linkToOther, setFolded, usePlansUi } from "./planLinks";
-import { ask, useBoard } from "./store";
+import { CheckNow } from "./CheckNow";
+import { ask, useBoard, useFloor } from "./store";
 import { clock, dayClock, durationOf } from "./time";
 import { fullness, nextChange, pace, projection, windowNow, type PlanCard } from "./usage";
 import { useSubHeading } from "./FloorShell";
@@ -88,9 +89,15 @@ export function PlanCards() {
   const { cards, unmatched } = useBoard();
   const now = useNow(cards);
   const title = useTitle();
+  const hubs = useChat((s) => s.hubs);
+  const floors = useFloor((s) => s.hubs);
   if (cards.length === 0 && unmatched.length === 0) return null;
   return (
     <>
+      <div className="plan-board-head">
+        <span className="plan-used-on-label">Plans</span>
+        <CheckNow hubIds={hubs.filter((h) => floors[h.id]?.usage).map((h) => h.id)} />
+      </div>
       {cards.length > 0 && (
         <div className="plan-cards">
           {cards.map((c) => (
