@@ -25,7 +25,7 @@ Both have their own composer (`DmComposer`, `ThreadComposer`) with Stop, Queue a
 
 - Rust `Settings.chat_activity: String`, `#[serde(default = "default_chat_activity")]`, kept as text so a newer Desk's choice survives.
 - `platform.ts` `Settings.chatActivity?`, and in the settings store: the interface, the read fallback, the initial state and the save list. Also `devBridge.ts` and the search words.
-- `activityOf(raw)` (in `src/chat/activity.ts`) reads anything unknown as Normal.
+- `src/settings/chatActivity.ts` holds the type, the three choices and `activityOf(raw)`, which reads anything unknown as Normal. It is kept apart from `src/chat/activity.ts` so the settings store pulls in nothing of the chat.
 
 Settings → Chat gets "Activity while agents work": three radio cards (Quiet, Normal (Default), Everything) with the mockup's words. Under them, a "Boss chats" line shows the overseer's current working-notes choice, read through `useBossUpdates` and `workingNotesOf`, with "Open <boss>’s Updates ›". That link shows the Updates card beside the boss chat and opens it. The setting is linked, not duplicated.
 
@@ -41,13 +41,15 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
 - `lineWords(status, live, steps, now)` gives the words the line shows: the running step's detail or name, "Thinking", "Writing the answer", "Paused", "Waiting for your answer", the stuck headline, or the provider's pause. It never includes a ticking clock, so the live region only hears real changes.
 - `lineMeta(live, count, now)` gives "0:33 · Step 5", shown `aria-hidden`.
 - `thoughtLabel(done, steps)` gives "Thought for 41s · 6 steps", "Thought for 3s" or "6 steps". It is null when there is nothing to show.
+- `stepCount(message)` counts the answer's steps: the hub's kept `steps`, else the `tools` heard live.
+- `lastTurn(shown, done)` gives the latest answer and its chip, for the idle line.
 - `queueLabel(queue)` gives "2 queued" or "1 waiting" (a paused queue).
-- `reserveOf({ reserved, tail, floor })` gives the next `{ reserved, pad }` for the slot (C).
+- `reserveFloor(paneHeight)` and `reserveOf(reserved, tail)` give the slot's least room and the next `{ reserved, pad }` (C).
 
 ### A. `ActivityLine` (`src/chat/ActivityLine.tsx`)
 
 - One row, always mounted and always 40px (`block-size` in CSS), between the chat and the composer in both views. It is the only part that ticks (`useNow`), so neither view re-renders every second.
-- Busy: a status dot in the turn's tone, the words, then meta, "Details ›", Pause and Stop. Paused shows Resume instead.
+- Busy: a status dot in the turn's tone, the words, then meta, "Details ›", Pause and Stop. Paused shows Resume alone: Stop has nothing to stop there. Stop also shows while a queue would go, holding it, as the composer's Stop did.
 - Idle: "<agent> is ready", and "Last turn: 41s · 6 steps ›" when the last answer has steps (it opens them).
 - A boss answering in a thread (`answersIn`) shows "<agent> is answering in a thread", with no Stop here (Stop is in the thread).
 - The words cross-fade in place: they are keyed by the text and fade in by opacity only, with no animation under reduced motion. They stay on one line with an ellipsis.
@@ -55,27 +57,27 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
   - The row is a `role="group"` labelled "<agent>’s activity".
   - A separate `sr-only` `aria-live="polite"` region announces `"<agent>: <words>"` through `useThrottled` (at most every 4s, and the latest value is always delivered).
   - Every control is a real button.
-- "N queued" is a button that opens a popover above the line (absolutely positioned, so nothing moves) holding the existing `QueuedMessages`, where messages can be edited, removed, sent now or resumed. It opens on its own when ↑ in the box asks to edit a queued message (`queues[to].editing`). Escape closes it.
+- "N queued" is a button that opens a popover above the line (absolutely positioned, so nothing moves) holding the existing `QueuedMessages`, where messages can be edited, removed, sent now or resumed. It opens on its own when ↑ in the box asks to edit a queued message (`queues[to].editing`). Escape closes it, and it closes when the queue empties.
 
 ### Drawer: `StepsDrawer` (`src/chat/StepsDrawer.tsx`)
 
 - An overlay on the right of `.timeline` (absolute, its own scroll). Opening it never changes the chat's width, so nothing re-wraps.
 - It has two sources:
   - `{ kind: "live" }`: `TurnDetails` for the running turn (heartbeat, plan, steps with the session feed, Nudge and Restart step when stuck, setups, footer).
-  - `{ kind: "message", id }`: that answer's `message.steps` through the existing `Steps`, and its `TurnDone` (time, steps, tokens, cost) when known.
-- Escape and × close it. Focus moves to it when it opens and back to the opener when it closes.
-- A live drawer closes itself when the turn ends, unless focus is inside it (you are using it). In that case it turns into the answer's steps when there are any.
-- `useDrawer()` holds `{ target, opener }` per view.
+  - `{ kind: "message", id }`: that answer's steps through the existing `Steps` (the hub's kept `steps`, else the tools heard live, through `toolSteps`, which `progressOf` now shares), and its `TurnDone` (time, steps, tokens, cost through `doneParts`) when known.
+- Escape and × close it. Focus moves to its heading when it opens. When it closes with focus inside, focus goes back to the control that opened it (taken from the click's `currentTarget`, since a clicked button doesn't take focus in WebKit), or to the chat's box once that control has gone.
+- A live drawer closes itself when the turn ends, unless you have used it since it opened (a pointer press or a key inside it). In that case it turns into the answer's steps.
+- `useStepsDrawer()` holds the target and the opener per view.
 
 ### TurnCard refactor
 
-`TurnDetails` is TurnCard's body (pulse with Nudge/Restart, plan, steps, children, footer), extracted with no change. `TurnCard` = header + `TurnDetails`. The drawer renders `TurnDetails` alone. In Everything mode `TurnCard` drops its own `aria-live` span because the line announces.
+`TurnDetails` is TurnCard's body (pulse with Nudge/Restart, plan, steps, children, footer), extracted with no change. `TurnCard` = header + `TurnDetails`. The drawer renders `TurnDetails` alone. `TurnCard` drops its own `aria-live` span (the line announces) and its Pause, Stop and Resume (the line holds them). `turnView` (in `turnStatus.ts`) works out status, steps and count once for the card, the details and the line.
 
 `AgentTurn` reads the setting. In Everything mode it renders `TurnCard` as today. In Quiet and Normal it renders only `children` (`PendingSetups`), so setups still show in the chat in every mode.
 
 ### B. The chip
 
-`TurnOutcome` keeps Failed + Retry in every mode. Otherwise, outside Quiet, it shows `ThoughtChip`: a button "Thought for 41s · 6 steps ›" that opens the drawer on that message. `DmMessage` stops passing `steps` to `Message` in these two views, so the chip replaces both `TurnDoneLine` and the "What X did" details, and there is one way to see them. `DmThreadBody` gets `TurnOutcome` too. `TurnDoneLine` moves into the drawer's footer.
+`TurnOutcome` keeps Failed + Retry in every mode. Otherwise, outside Quiet, it shows `ThoughtChip`: a button "Thought for 41s · 6 steps ›" that opens the drawer on that message. `DmMessage` passes `stepsInChip` to `Message`, which then leaves out its "What X did" details (the steps still count its setups and proposals). The chip replaces both `TurnDoneLine` and those details, so there is one way to see them. `DmThreadBody` gets `TurnOutcome` too. `TurnDoneLine` becomes `doneParts`, in the drawer's footer.
 
 ### C. The reserved slot: `useTurnSlot` (`src/restore/slot.ts`)
 
@@ -83,7 +85,9 @@ The streaming answer renders inside the message list, so the slot is a spacer, n
 
 - The tail is the content after your last message (from its row's bottom to the spacer's top).
 - `reserved` starts at `floor` (160px, at most 40% of the pane) when a turn starts and only ratchets up to the tallest tail seen. `pad = reserved − tail` is written straight to the spacer's style. The list's height therefore never drops while the turn is engaged, and `useStayPut`'s write to the end is a no-op until the answer is taller than the slot.
-- The slot is engaged while the turn runs, and held afterwards until the spacer is out of sight (IntersectionObserver on the pane). At that point it is released (pad 0, unmounted) without anyone seeing. A new message of yours starts a new slot.
+- The slot is engaged while the turn runs, and held afterwards until the spacer is out of sight (IntersectionObserver on the pane). At that point it is released (pad 0, unmounted) without anyone seeing.
+- The room starts again when a turn starts (the rising edge of `running`), not when the id of your last message changes. A kept copy taking your message's place under another id must not shrink it, and neither must a message you send into a running boss turn. The id only says where to measure from.
+- A boss turn answering you in a thread holds no room in the DM.
 - Fitting runs before `stay.keep()` in the same layout effect, and on a ResizeObserver created before `useStayPut`'s, for heights no render changed (images, highlighting).
 - Scrolled up, `useStayPut` already holds your place. The pill now reads "↓ N new" when something arrived and "↓ Jump to latest" otherwise.
 
