@@ -56,6 +56,10 @@ export interface Need {
   anchor?: string;
   /** Its channel's name. */
   channel: string;
+  /** The card of an agent's grouped asks it is: deciding them settles it. */
+  approval?: { batch: string; card: string; since: string };
+  /** The plan revision waiting on your go-ahead it is: deciding it settles it. */
+  plan?: { id: string; revision: number };
 }
 
 /** What can be done with an item. */
