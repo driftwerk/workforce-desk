@@ -9,6 +9,8 @@ export const KIND_LABEL: Record<NeedKind, string> = {
   stalled: "Left unfinished",
   email: "Email",
   message: "Slack message",
+  invite: "Invitation",
+  ticket: "Ticket",
 };
 
 /** `v` when it names a kind of item. */
