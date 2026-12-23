@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyConversation, type Turn, type Working } from "./conversation";
-import { agentStatus, agentTally, footerOf, heartbeatOf, planOf, sessionOf, stepsOf, STALL_MS, summaryOf, turnClock, turnStatus, type Live } from "./turnStatus";
+import { agentStatus, agentTally, footerOf, heartbeatOf, liveOf, planOf, QUIET_STUCK_MS, sessionOf, stepsOf, STALL_MS, summaryOf, turnClock, turnStatus, type Live } from "./turnStatus";
 import type { TurnProgress } from "./types";
 
 const T0 = Date.parse("2026-12-07T19:00:00Z");
@@ -39,6 +39,26 @@ describe("a turn's status", () => {
     expect(turnStatus(quiet, T0 + STALL_MS - 60_000)).toBe("stuck");
     const heard = live({ turn: turn(card({ quiet_ms: 0 }), T0 + STALL_MS) });
     expect(turnStatus(heard, T0 + STALL_MS + 1_000)).toBe("working");
+  });
+
+  it("says what a boss's silent turn is doing and for how long, and looks stuck once nothing is heard of it", () => {
+    const own = (doing: Live["doing"]) => live({ working: working({ phase: "thinking", step: "Thinking" }), turn: undefined, doing });
+    const tool = own({ kind: "tool", tool: "crew.sessions: open", since: T0 });
+    expect(turnStatus(tool, T0 + 134_000)).toBe("working");
+    expect(heartbeatOf("working", tool, [], [], T0 + 134_000)).toEqual({ headline: "Running crew.sessions · 2m 14s", detail: null });
+    const thinking = own({ kind: "thinking", since: T0 });
+    expect(turnStatus(thinking, T0 + 150_000)).toBe("thinking");
+    expect(heartbeatOf("thinking", thinking, [], [], T0 + 150_000).headline).toBe("Thinking · 2m 30s");
+    const quiet = own({ kind: "quiet", since: T0 });
+    expect(turnStatus(quiet, T0 + QUIET_STUCK_MS - 1)).toBe("thinking");
+    expect(turnStatus(quiet, T0 + QUIET_STUCK_MS)).toBe("stuck");
+    expect(heartbeatOf("stuck", quiet, [], [], T0 + 90_000)).toEqual({
+      headline: "No word from the model · 1m 30s",
+      detail: "It stops and starts again by itself if it stays quiet",
+    });
+    const c = { ...emptyConversation(), working: working(), ownDoing: { kind: "quiet" as const, since: T0 } };
+    expect(liveOf(c)?.doing).toEqual({ kind: "quiet", since: T0 });
+    expect(liveOf({ ...c, ownDoing: undefined })?.doing).toBeUndefined();
   });
 
   it("never looks stuck on a hub that sends no card", () => {

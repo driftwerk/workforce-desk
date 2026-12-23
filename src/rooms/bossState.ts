@@ -77,15 +77,17 @@ const RANK: Record<BossStanding["doing"], number> = { paused: 0, running: 1, wai
 export const shownStanding = (state: BossState | null | undefined): BossStanding | null =>
   conversing(state) ? ([...state.conversations].sort((a, b) => RANK[a.doing] - RANK[b.doing])[0] ?? null) : null;
 
-/** The pauses Resume lifts: your Stop, and failing turns. The rest lift by
- *  themselves, or when you write to it ("go on"). */
+/** The pauses an older hub's Resume lifts: your Stop, and failing turns.
+ *  A newer one says of each pause whether its Resume lifts it. */
 const RESUMED: ReadonlySet<string> = new Set(["stop", "failing"]);
 
-/** Whether Resume lifts a pause for `why`. */
-export const liftsPause = (why: string | null | undefined): boolean => !!why && RESUMED.has(why);
+/** Whether Resume lifts a pause for `why`, its hub saying so where it does
+ *  (`said`). */
+export const liftsPause = (why: string | null | undefined, said?: boolean | null): boolean =>
+  !!why && (typeof said === "boolean" ? said : RESUMED.has(why));
 
 /** Whether Resume lifts what paused `s`. */
-export const resumable = (s: BossStanding): boolean => liftsPause(s.paused?.why);
+export const resumable = (s: BossStanding): boolean => liftsPause(s.paused?.why, s.resumable);
 
 /** What is read every `BOSS_STATE_EVERY_MS`, by what and whose: one
  *  timer each, however many views show it. */

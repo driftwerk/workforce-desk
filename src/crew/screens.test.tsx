@@ -368,9 +368,9 @@ describe("Renaming in Settings", () => {
     expect(screen.getByText("That name is taken.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.change(name, { target: { value: "Kat" } });
+    fireEvent.change(name, { target: { value: "Robin" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-    expect(useChat.getState().roster.find((a) => a.id === "desk")!.name).toBe("Kat");
+    expect(useChat.getState().roster.find((a) => a.id === "desk")!.name).toBe("Robin");
     await screen.findByText("Saved into their files.");
     const note = await screen.findByRole("note", { name: "Still says Desk" });
     expect(hub.oldNameMentions).toHaveBeenCalledWith("desk", "Desk");
@@ -382,7 +382,7 @@ describe("Renaming in Settings", () => {
 
     fireEvent.change(name, { target: { value: "Desk" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-    await waitFor(() => expect(vi.mocked(hub.renameAgent).mock.calls.map((c) => c[1])).toEqual(["Kat", "Desk"]));
+    await waitFor(() => expect(vi.mocked(hub.renameAgent).mock.calls.map((c) => c[1])).toEqual(["Robin", "Desk"]));
     await screen.findByText("Saved into their files.");
     expect(useChat.getState().roster.find((a) => a.id === "desk")!.name).toBe("Desk");
     expect(screen.queryByRole("note", { name: /Still says/ })).toBeNull();
