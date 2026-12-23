@@ -6,7 +6,7 @@ import { useDesk } from "../hub/store";
 import { SideSection } from "../shell/SideSection";
 import { Badge, needsYou } from "../ui/Badge";
 import type { Need } from "./api";
-import { allNeeds, needsHubs, openNeed, readAllNeeds, READ_EVERY_MS, useNeedsYou, type Held } from "./store";
+import { actOnNeed, allNeeds, needsHubs, openNeed, readAllNeeds, READ_EVERY_MS, useNeedsYou, type Held } from "./store";
 import { backAt, KIND_LABEL } from "./words";
 import "../styles/needs.css";
 
@@ -21,7 +21,7 @@ export const rowMeta = (need: Need, now: number): string =>
     .filter(Boolean)
     .join(" · ");
 
-function Row({ held, now }: { held: Held; now: number }) {
+function Row({ held, now, wake }: { held: Held; now: number; wake?: boolean }) {
   const { hubId, need } = held;
   const picked = useNeedsYou((s) => s.picked?.hubId === hubId && s.picked.id === need.id);
   const on = useDesk((s) => s.view === "needs") && picked;
@@ -34,18 +34,28 @@ function Row({ held, now }: { held: Held; now: number }) {
           <span className="need-row-meta tiny faint">{rowMeta(need, now)}</span>
         </span>
       </button>
+      {wake && (
+        <button
+          type="button"
+          className="chip-btn need-wake"
+          aria-label={`Wake ${need.title}`}
+          onClick={() => void actOnNeed(hubId, need.id, { act: "wake" }).catch((e: unknown) => console.warn("couldn’t wake an item of Needs you:", e))}
+        >
+          Wake
+        </button>
+      )}
     </li>
   );
 }
 
-function Group({ label, rows, now }: { label: string; rows: Held[]; now: number }) {
+function Group({ label, rows, now, wake }: { label: string; rows: Held[]; now: number; wake?: boolean }) {
   if (!rows.length) return null;
   return (
     <>
       <div className="sec-label need-group">{label}</div>
       <ul className="grp-items" aria-label={label}>
         {rows.map((h) => (
-          <Row key={`${h.hubId}/${h.need.id}`} held={h} now={now} />
+          <Row key={`${h.hubId}/${h.need.id}`} held={h} now={now} wake={wake} />
         ))}
       </ul>
     </>
@@ -89,7 +99,7 @@ export function NeedsSection() {
           <button type="button" className="link tiny need-snoozed-fold" aria-expanded={snoozedOpen} onClick={() => setSnoozedOpen(!snoozedOpen)}>
             {snoozedOpen ? "Hide" : "Show"} {snoozed.length} snoozed
           </button>
-          {snoozedOpen && <Group label="Snoozed" rows={snoozed} now={now} />}
+          {snoozedOpen && <Group label="Snoozed" rows={snoozed} now={now} wake />}
         </>
       )}
     </SideSection>
