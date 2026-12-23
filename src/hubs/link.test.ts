@@ -22,6 +22,8 @@ vi.mock("../rooms/engine", () => ({
 }));
 vi.mock("../shell/notify", () => ({ notify: async (n: { title: string; body: string }) => void notified.push(n) }));
 vi.mock("../voice/useVoice", () => ({ announceElsewhere: () => false, readAloud: (_agent: unknown, text: string) => void spoken.push(text), readUpdate: () => undefined }));
+const calendarsMoved = vi.hoisted(() => [] as string[]);
+vi.mock("../calendars/store", () => ({ calendarsMoved: async (h: HubAccount) => void calendarsMoved.push(h.id) }));
 const floor = vi.hoisted(() => ({ heard: [] as [string, string[]][], unheard: [] as string[], asked: [] as string[][] }));
 vi.mock("../floor/store", () => ({
   floorHeard: (hubId: string, features: ReadonlySet<string>) => void floor.heard.push([hubId, [...features]]),
@@ -320,6 +322,18 @@ describe("notifications across Desks", () => {
     await vi.waitFor(() => expect(useNotices.getState().moved).toBe(1));
     s.receive({ type: "notices_changed" });
     await vi.waitFor(() => expect(useNotices.getState().moved).toBe(2));
+    expect(floor.asked).toEqual([]);
+  });
+});
+
+describe("calendars", () => {
+  it("are read when a hub that keeps them links, and again when it says they changed, never the floor", async () => {
+    const s = await link();
+    s.receive({ type: "hello", features: [] });
+    expect(calendarsMoved).toEqual([]);
+    s.receive({ type: "hello", features: ["desk.calendars"] });
+    s.receive({ type: "calendars_changed" });
+    expect(calendarsMoved).toEqual(["dw", "dw"]);
     expect(floor.asked).toEqual([]);
   });
 });
