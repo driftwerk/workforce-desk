@@ -2,19 +2,65 @@ import { useCallback, useEffect, useState } from "react";
 import { useChat } from "../chat/store";
 import { connectionsOf, type ConnectionsApi, type Connector } from "../hub/connections";
 import { AppSignIn } from "../settings/Connections";
+import { useHost } from "../shell/host";
 import { askDeskTo } from "../ui/askDesk";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
-import { COLOURS, type Colour, type GoogleAccount, type GoogleCalendar } from "./api";
+import { openPane, useRecheckOnFocus } from "../ui/privacy";
+import { COLOURS, type Colour, type GoogleAccount, type ICloud, type ICloudAccount, type MacCalendar, type NewCalendar } from "./api";
 import { calColour } from "./colour";
 import { Said, useRun } from "./run";
-import { addCalendar, calendarsHub, closeAdding, googleAccounts, removeCalendar, useCalendars, type Pane } from "./store";
+import {
+  addCalendar,
+  allowMac,
+  calendarsHub,
+  closeAdding,
+  connectIcloud,
+  disconnectIcloud,
+  googleAccounts,
+  icloudAccounts,
+  macAccess,
+  macCalendars,
+  removeCalendar,
+  useCalendars,
+  type Pane,
+  type ThisMac,
+} from "./store";
 
 const EVERY: readonly (readonly [number, string])[] = [
   [3600, "Every hour"],
   [86400, "Every day"],
   [900, "Every 15 minutes"],
 ];
+
+/** A calendar of another source, as its pane lists it. */
+interface Offered {
+  id: string;
+  name: string;
+  colour: Colour;
+  /** Ours, when it is already added. */
+  added?: string;
+}
+
+/** Adds `c` as `made`, or removes it when it is already added. */
+const toggled = async (c: Offered, made: NewCalendar): Promise<void> => {
+  if (c.added) await removeCalendar(c.added);
+  else await addCalendar(made);
+};
+
+/** A source's calendars as toggles: pressed for each already added. */
+function Toggles<C extends Offered>({ calendars, busy, onToggle }: { calendars: readonly C[]; busy: boolean; onToggle: (c: C) => void }) {
+  return (
+    <div className="cal-account-cals">
+      {calendars.map((c) => (
+        <button key={c.id} type="button" className="cal-toggle" style={calColour(c.colour)} aria-pressed={!!c.added} disabled={busy} onClick={() => onToggle(c)}>
+          <span className="cal-dot" aria-hidden="true" />
+          {c.name}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 const connectedCount = (accounts: GoogleAccount[] | null): string =>
   accounts === null ? "Your Google accounts, as many as you have." : `${accounts.length} connected. Add as many accounts as you have.`;
@@ -25,10 +71,9 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
   const [connecting, setConnecting] = useState(false);
   const { busy, said, run } = useRun();
   const connections = hub ? connectionsOf(hub) : null;
-  const toggle = (account: GoogleAccount, c: GoogleCalendar) =>
+  const toggle = (account: GoogleAccount, c: Offered) =>
     run(async () => {
-      if (c.added) await removeCalendar(c.added);
-      else await addCalendar({ google: { account: account.account, calendar: c.id, name: c.name, colour: c.colour } });
+      await toggled(c, { google: { account: account.account, calendar: c.id, name: c.name, colour: c.colour } });
       await onRead();
     });
   const connect = (api: ConnectionsApi) =>
@@ -52,22 +97,7 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
             {!a.problem && <span className="status-chip tone-done">Connected</span>}
           </div>
           {a.problem && <p className="small state-blocked">{a.problem}</p>}
-          <div className="cal-account-cals">
-            {a.calendars.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className="cal-toggle"
-                style={calColour(c.colour)}
-                aria-pressed={!!c.added}
-                disabled={busy}
-                onClick={() => void toggle(a, c)}
-              >
-                <span className="cal-dot" aria-hidden="true" />
-                {c.name}
-              </button>
-            ))}
-          </div>
+          <Toggles calendars={a.calendars} busy={busy} onToggle={(c) => void toggle(a, c)} />
         </section>
       ))}
       <Said said={said} />
@@ -202,24 +232,220 @@ function NewPane({ onDone }: { onDone: () => void }) {
   );
 }
 
-function AskPane({ title, about, onAsk }: { title: string; about: string; onAsk: () => void }) {
+/** The computer's own calendars, grouped by their account in its Calendar
+ *  app, in the order it lists them. */
+const bySource = (calendars: readonly MacCalendar[]): [string, MacCalendar[]][] =>
+  [...calendars.reduce((m, c) => m.set(c.source, [...(m.get(c.source) ?? []), c]), new Map<string, MacCalendar[]>())];
+
+const MAC_OFF = "Calendar access is off for Desk. Turn it on in System Settings › Privacy & Security › Calendars.";
+const MAC_WRITE_ONLY = "Desk may only add events on this computer, not see them. Choose Full Access for Desk in System Settings › Privacy & Security › Calendars.";
+const MAC_RESTRICTED = "This computer’s settings don’t let apps see calendars; whoever manages it can change that.";
+
+function MacPane() {
+  const [access, setAccess] = useState<ThisMac | null>(null);
+  const [calendars, setCalendars] = useState<MacCalendar[] | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
+  const { busy, said, run } = useRun();
+  const read = useCallback(async () => {
+    try {
+      setCalendars((await macCalendars()).calendars);
+      setUnread(null);
+    } catch (e) {
+      setCalendars([]);
+      setUnread(plainError(e));
+    }
+  }, []);
+  const check = useCallback(async () => {
+    const now = await macAccess();
+    setAccess(now);
+    if (now === "granted") await read();
+    return now === "granted";
+  }, [read]);
+  useEffect(() => {
+    void check();
+  }, [check]);
+  useRecheckOnFocus("calendars", access !== null && access !== "granted", () => undefined, check);
+  const allow = () =>
+    run(async () => {
+      const now = await allowMac();
+      setAccess(now);
+      if (now === "granted") await read();
+    });
+  const toggle = (c: MacCalendar) =>
+    run(async () => {
+      await toggled(c, { mac: { calendar: c.id, name: c.name, colour: c.colour } });
+      await read();
+    });
   return (
     <div className="cal-pane">
-      <b className="cal-pane-head">{title}</b>
-      <span className="small muted">{about}</span>
-      <div className="cal-pane-foot">
-        <button type="button" className="btn btn-signal" onClick={onAsk}>
-          Ask Desk to set it up
-        </button>
-      </div>
+      <b className="cal-pane-head">Calendars on this computer</b>
+      <span className="small muted">Everything the computer’s Calendar app has: iCloud, Google, Exchange and subscriptions. Changes Desk makes to them ask you first.</span>
+      {access === null && <span className="small faint">Checking whether Desk may see them…</span>}
+      {access === "notAsked" && (
+        <div className="cal-pane-foot">
+          <button type="button" className="btn btn-signal" disabled={busy} onClick={() => void allow()}>
+            Allow Desk to see your calendars
+          </button>
+          <span className="small faint">macOS asks you once.</span>
+        </div>
+      )}
+      {(access === "denied" || access === "writeOnly") && (
+        <>
+          <Said said={access === "denied" ? MAC_OFF : MAC_WRITE_ONLY} />
+          <div className="cal-pane-foot">
+            <button type="button" className="btn" onClick={() => void openPane("calendars")}>
+              Open System Settings
+            </button>
+          </div>
+        </>
+      )}
+      {access === "restricted" && <Said said={MAC_RESTRICTED} />}
+      {access === "unsupported" && <span className="small faint">Desk can’t see this computer’s own calendars.</span>}
+      {access === "granted" && calendars === null && <span className="small faint">Reading this computer’s calendars…</span>}
+      {access === "granted" && <Said said={unread} />}
+      {access === "granted" && calendars?.length === 0 && !unread && <span className="small faint">This computer’s Calendar app has no calendars yet.</span>}
+      {access === "granted" &&
+        calendars &&
+        bySource(calendars).map(([source, cals]) => (
+          <section key={source} className="cal-account" aria-label={source}>
+            <div className="cal-account-head">
+              <b>{source}</b>
+            </div>
+            <Toggles calendars={cals} busy={busy} onToggle={(c) => void toggle(c)} />
+          </section>
+        ))}
+      {access === "granted" && !!calendars?.length && <span className="small faint">Already connected Google or iCloud directly? Desk shows each event once.</span>}
+      <Said said={said} />
     </div>
   );
 }
 
-/** Adding a calendar: a Google account's calendars, a calendar link or a
- *  new Desk calendar, picked on the left; or asking Desk to do it. */
+function ICloudSignIn({ onConnected, onCancel }: { onConnected: (now: ICloud) => void; onCancel?: () => void }) {
+  const [appleId, setAppleId] = useState("");
+  const [password, setPassword] = useState("");
+  const { busy, said, run } = useRun();
+  const connect = () =>
+    run(async () => {
+      const now = await connectIcloud(appleId.trim(), password.trim());
+      setPassword("");
+      onConnected(now);
+    });
+  return (
+    <form
+      className="cal-pane"
+      aria-label="Connect iCloud"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void connect();
+      }}
+    >
+      <ol className="cal-steps">
+        <li>
+          Go to <b>account.apple.com</b> and sign in.
+        </li>
+        <li>Open Sign-In and Security › App-Specific Passwords.</li>
+        <li>Make one called “Desk” and paste it here. Desk keeps it in your vault, only for you.</li>
+      </ol>
+      <div className="cal-pane-pair">
+        <label className="field-stack">
+          <span className="field-label">Apple ID</span>
+          <input type="email" autoComplete="username" placeholder="you@icloud.com" value={appleId} disabled={busy} onChange={(e) => setAppleId(e.target.value)} />
+        </label>
+        <label className="field-stack">
+          <span className="field-label">App-specific password</span>
+          <input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="xxxx-xxxx-xxxx-xxxx"
+            value={password}
+            disabled={busy}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+      </div>
+      <Said said={said} />
+      <div className="cal-pane-foot">
+        <button type="submit" className="btn btn-signal" disabled={busy || !appleId.trim() || !password.trim()}>
+          Connect
+        </button>
+        {onCancel && (
+          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        <span className="small faint">Delete the password at Apple any time to cut Desk off.</span>
+      </div>
+    </form>
+  );
+}
+
+function ICloudPane() {
+  const [icloud, setIcloud] = useState<ICloud | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
+  const [another, setAnother] = useState(false);
+  const { busy, said, run } = useRun();
+  const read = useCallback(async () => {
+    try {
+      setIcloud(await icloudAccounts());
+      setUnread(null);
+    } catch (e) {
+      setIcloud({ accounts: [] });
+      setUnread(plainError(e));
+    }
+  }, []);
+  useEffect(() => {
+    void read();
+  }, [read]);
+  const toggle = (account: ICloudAccount, c: Offered) =>
+    run(async () => {
+      await toggled(c, { caldav: { account: account.account, calendar: c.id, name: c.name, colour: c.colour } });
+      await read();
+    });
+  const disconnect = (account: ICloudAccount) => run(async () => setIcloud(await disconnectIcloud(account.account)));
+  const connected = (now: ICloud) => {
+    setIcloud(now);
+    setAnother(false);
+  };
+  const accounts = icloud?.accounts ?? [];
+  return (
+    <div className="cal-pane">
+      <b className="cal-pane-head">iCloud by password</b>
+      <span className="small muted">Desk talks to iCloud Calendar with an app-specific password, for a hub on a computer without your Apple calendars. Your Apple ID password never leaves Apple.</span>
+      {icloud === null && <span className="small faint">Reading your iCloud accounts…</span>}
+      <Said said={unread} />
+      {accounts.map((a) => (
+        <section key={a.account} className="cal-account" aria-label={a.account}>
+          <div className="cal-account-head">
+            <b>{a.account}</b>
+            {!a.problem && <span className="status-chip tone-done">Connected</span>}
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void disconnect(a)}>
+              Disconnect
+            </button>
+          </div>
+          {a.problem && <p className="small state-blocked">{a.problem}</p>}
+          <Toggles calendars={a.calendars} busy={busy} onToggle={(c) => void toggle(a, c)} />
+        </section>
+      ))}
+      <Said said={said} />
+      {icloud && accounts.length > 0 && !another && (
+        <div className="cal-pane-foot">
+          <button type="button" className="btn" disabled={busy} onClick={() => setAnother(true)}>
+            Connect another Apple ID
+          </button>
+        </div>
+      )}
+      {icloud && (accounts.length === 0 || another) && <ICloudSignIn onConnected={connected} {...(another ? { onCancel: () => setAnother(false) } : {})} />}
+    </div>
+  );
+}
+
+/** Adding a calendar: this computer's calendars, a Google account's, iCloud's
+ *  by password, a calendar link or a new Desk calendar, picked on the
+ *  left; or asking Desk to do it. */
 export function AddCalendar({ pane }: { pane: Pane }) {
   const sources = useCalendars((s) => s.sources);
+  const onMac = useHost((s) => s.platform) === "macos";
   const [accounts, setAccounts] = useState<GoogleAccount[] | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -241,7 +467,7 @@ export function AddCalendar({ pane }: { pane: Pane }) {
     else setProblem("Desk’s agent isn’t on this computer to ask.");
   };
   const options: { pane: Pane; name: string; meta: string }[] = [
-    ...(sources.mac ? [{ pane: "mac" as const, name: "Calendars on this computer", meta: "Everything in the computer’s own Calendar app." }] : []),
+    ...(sources.mac && onMac ? [{ pane: "mac" as const, name: "Calendars on this computer", meta: "Everything in the computer’s own Calendar app." }] : []),
     { pane: "google", name: "Google account", meta: connectedCount(accounts) },
     ...(sources.caldav ? [{ pane: "caldav" as const, name: "iCloud by password", meta: "With an app-specific password, for a hub on another computer." }] : []),
     { pane: "ics", name: "Calendar link (.ics)", meta: "Holidays, school terms, rotas. Read-only." },
@@ -287,10 +513,8 @@ export function AddCalendar({ pane }: { pane: Pane }) {
           {picked === "google" && <GooglePane accounts={accounts} unread={unread} onRead={readAccounts} />}
           {picked === "ics" && <LinkPane onDone={closeAdding} />}
           {picked === "new" && <NewPane onDone={closeAdding} />}
-          {picked === "mac" && (
-            <AskPane title="Calendars on this computer" about="Desk shows what the computer’s Calendar app has, once you allow it." onAsk={() => ask("show the calendars on this computer.")} />
-          )}
-          {picked === "caldav" && <AskPane title="iCloud by password" about="Desk talks to iCloud Calendar with an app-specific password, kept in your vault." onAsk={() => ask("connect my iCloud calendars.")} />}
+          {picked === "mac" && <MacPane />}
+          {picked === "caldav" && <ICloudPane />}
         </div>
       </div>
       <footer className="dialog-foot cal-add-foot">
