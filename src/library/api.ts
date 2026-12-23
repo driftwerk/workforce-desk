@@ -16,12 +16,17 @@ export type ItemStatus = "draft" | "published";
 /** When a feed's data is fetched again. */
 export type Refresh = { mode: "live"; every_secs: number } | { mode: "every"; every_secs: number } | { mode: "on_open"; max_age_secs: number };
 
-/** What an item reads: a feed's own tool, or a feed (a widget's, or a
- *  feed's input, named `input`). A feed's `name` is null once it was
+/** One of the streams a hub serves itself, behind its built-in feeds. */
+export type StreamKey = "sessions" | "needs" | "plans" | "pipelines";
+
+/** What an item reads: a feed's own tool, the hub's own stream (a built-in
+ *  feed's), or a feed (a widget's, or a feed's input, named `input`; a
+ *  built-in one names its `stream`). A feed's `name` is null once it was
  *  removed from the Library. */
 export type Wire =
   | { kind: "tool"; tool: string; refresh: Refresh }
-  | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string };
+  | { kind: "stream"; stream: StreamKey }
+  | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string; stream?: StreamKey };
 
 /** An item that uses another. */
 export interface UsedBy {
@@ -32,7 +37,8 @@ export interface UsedBy {
 
 /** One item of your Library, as its hub lists it. `version` is its latest
  *  version, `published` the one others see (none while a draft); `spec` is
- *  the published one's, else the latest's. */
+ *  the published one's, else the latest's. `builtin` when the hub comes
+ *  with it (absent from older hubs): it can't be changed. */
 export interface Item {
   id: string;
   kind: ItemKind;
@@ -44,6 +50,7 @@ export interface Item {
   shared: boolean;
   agent: string;
   updated_at: string;
+  builtin?: boolean;
   spec: Record<string, unknown>;
   wired: Wire[];
   used_by: UsedBy[];
@@ -59,7 +66,8 @@ export interface ItemDetail {
 }
 
 /** A feed's data as a read returns it: `same` when it matches the
- *  fingerprint sent, and then without its frame. */
+ *  fingerprint sent, and then without its frame. A built-in feed names the
+ *  link frames after which it's read again (`floor_changed`…). */
 export interface FeedRead {
   id: string;
   frame: FeedFrame | null;
@@ -70,6 +78,7 @@ export interface FeedRead {
   refreshing: boolean;
   sealed: boolean;
   same?: true;
+  signals?: string[];
 }
 
 /** What a read of feeds answers: the feeds it found, and those it didn't. */

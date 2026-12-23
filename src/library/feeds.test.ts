@@ -14,7 +14,7 @@ vi.mock("../hub/client", async (original) => ({
 }));
 
 const { useChat } = await import("../chat/store");
-const { feedKey, feedsBack, feedsGone, feedsUnreachable, readWatched, resetFeeds, useFeeds, watchFeeds, WATCH_EVERY_MS } = await import("./feeds");
+const { feedKey, feedsBack, feedsGone, feedsUnreachable, readMoved, readWatched, resetFeeds, useFeeds, watchFeeds, WATCH_EVERY_MS } = await import("./feeds");
 
 const dw = { id: "dw", url: "http://dw", label: "DW", local: false, revision: "t" } as HubAccount;
 const FRAME = { columns: [{ key: "n", label: "Errors", type: "number" as const }], rows: [[3]] };
@@ -61,6 +61,23 @@ describe("watched feeds", () => {
     await readWatched("dw");
     expect(asked.at(-1)!.body).toEqual({ feeds: [{ id: "a", fingerprint: "fp-a" }] });
     expect(frameOf("a")).toMatchObject({ frame: FRAME, refreshing: true });
+    stop();
+  });
+
+  it("read again only the built-in feeds a change moves", async () => {
+    answering((ids) => ({
+      feeds: ids.map((id) => read(id, id === "sessions" ? { signals: ["floor_changed", "made_up_changed"] } : id === "plans" ? { signals: ["usage_changed"] } : {})),
+      missing: [],
+    }));
+    const stop = watchFeeds("dw", ["sessions", "plans", "errors"]);
+    await vi.waitFor(() => expect(frameOf("plans")?.movedBy).toEqual(["usage"]));
+    expect(frameOf("sessions")?.movedBy).toEqual(["floor"]);
+    expect(frameOf("errors")?.movedBy).toEqual([]);
+    const before = asked.length;
+    await readMoved("dw", "floor");
+    expect(asked.slice(before).map((a) => a.body.feeds.map((f) => f.id))).toEqual([["sessions"]]);
+    await readMoved("dw", "pipelines");
+    expect(asked.length).toBe(before + 1);
     stop();
   });
 

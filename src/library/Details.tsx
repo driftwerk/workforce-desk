@@ -8,7 +8,7 @@ import { libraryOf, type Item, type ItemDetail } from "./api";
 import { useFeeds, useWatchedFeeds } from "./feeds";
 import { backToDraft, publishItem, removeItem, type Held } from "./store";
 import { WidgetCard } from "./WidgetCard";
-import { canPublish, changeAsk, feedLine, sourceOf, statusOf, usedByText, wireRow } from "./words";
+import { canPublish, changeAsk, feedLine, ownAsk, sourceOf, statusOf, usedByText, wireRow } from "./words";
 
 // The Library's details: the item picked, what it's wired to, where it's
 // used, its look, a live preview, and what can be done with it.
@@ -112,6 +112,7 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
     setBusy(false);
   };
   const off = busy || unreachable;
+  const fixed = !!item.builtin;
   const wires = item.wired.map(wireRow);
   return (
     <aside className="lib-aside" aria-label="Details">
@@ -152,26 +153,32 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
           {problem}
         </p>
       )}
-      {unreachable && <p className="small muted">Can’t reach this workspace right now, so it can’t be changed.</p>}
+      {fixed ? (
+        <p className="small muted">This workspace comes with it, so it can’t be changed or removed. Desk can make one of your own from it.</p>
+      ) : (
+        unreachable && <p className="small muted">Can’t reach this workspace right now, so it can’t be changed.</p>
+      )}
       <div className="lib-aside-actions">
         {canPublish(item) && (
           <button type="button" className="btn btn-signal" disabled={off} onClick={() => void run(() => publishItem(hubId, item.id))}>
             Publish
           </button>
         )}
-        {item.status === "published" && (
+        {item.status === "published" && !fixed && (
           <button type="button" className="btn" disabled={off} onClick={() => void run(() => backToDraft(hubId, item.id))}>
             Back to draft
           </button>
         )}
         {canAsk && (
-          <button type="button" className="btn" onClick={() => askDeskTo(changeAsk(item, hubLabel))}>
-            Change it with Desk
+          <button type="button" className="btn" onClick={() => askDeskTo((fixed ? ownAsk : changeAsk)(item, hubLabel))}>
+            {fixed ? "Make my own with Desk" : "Change it with Desk"}
           </button>
         )}
-        <button type="button" className="btn btn-ghost" disabled={off} onClick={() => setDeleting(true)}>
-          Delete…
-        </button>
+        {!fixed && (
+          <button type="button" className="btn btn-ghost" disabled={off} onClick={() => setDeleting(true)}>
+            Delete…
+          </button>
+        )}
       </div>
       {deleting && (
         <Confirm title={`Delete “${item.name}”?`} action="Delete" onConfirm={() => removeItem(hubId, item.id)} onClose={() => setDeleting(false)}>

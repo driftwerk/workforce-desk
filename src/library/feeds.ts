@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
+import { changedOf, type Changed } from "../hubs/link";
 import { libraryOf, type FeedRead } from "./api";
 
 // The data of the feeds on screen, by hub and feed. A read is a watch: the
@@ -11,10 +12,12 @@ import { libraryOf, type FeedRead } from "./api";
 // feeds are read again every minute while any is on screen, and whenever
 // the hub says your Library changed, sending the fingerprints Desk has so
 // only what changed comes back. While a hub's link is down its feeds are
-// marked unreachable, and read again once it's back.
+// marked unreachable, and read again once it's back. A built-in feed, which
+// the hub serves live as you, is also read again whenever its hub says what
+// it shows moved.
 
 /** What Desk has of one feed's data. `missing` once the hub no longer
- *  has the feed. */
+ *  has the feed; `movedBy`, what its hub says after which it's read again. */
 export interface FeedState {
   frame: FeedFrame | null;
   rows: number;
@@ -24,6 +27,7 @@ export interface FeedState {
   refreshing: boolean;
   sealed: boolean;
   missing: boolean;
+  movedBy: Changed[];
 }
 
 interface Feeds {
@@ -45,13 +49,14 @@ export const feedKey = (hubId: string, feedId: string): string => `${hubId}/${fe
 const watching = new Map<string, Map<string, number>>();
 const timers = new Map<string, ReturnType<typeof setInterval>>();
 
-const GONE: FeedState = { frame: null, rows: 0, fingerprint: null, error: null, fetched_at: null, refreshing: false, sealed: false, missing: true };
+const GONE: FeedState = { frame: null, rows: 0, fingerprint: null, error: null, fetched_at: null, refreshing: false, sealed: false, missing: true, movedBy: [] };
 
 /** `got` over what Desk had: the same data keeps the frame it had. */
-const settled = (had: FeedState | undefined, { id: _id, same, frame, ...got }: FeedRead): FeedState => ({
+const settled = (had: FeedState | undefined, { id: _id, same, frame, signals, ...got }: FeedRead): FeedState => ({
   ...got,
   frame: same ? (had?.frame ?? null) : frame,
   missing: false,
+  movedBy: (signals ?? []).map(changedOf).filter((c): c is Changed => c !== undefined),
 });
 
 const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs.find((h) => h.id === hubId);
@@ -82,8 +87,19 @@ async function read(hubId: string, ids: readonly string[]): Promise<void> {
   }
 }
 
+const watchedOn = (hubId: string): string[] => [...(watching.get(hubId)?.keys() ?? [])];
+
 /** Reads every feed watched on hub `hubId` again. */
-export const readWatched = (hubId: string): Promise<void> => read(hubId, [...(watching.get(hubId)?.keys() ?? [])]);
+export const readWatched = (hubId: string): Promise<void> => read(hubId, watchedOn(hubId));
+
+/** Reads again the feeds watched on hub `hubId` that `what` moves. */
+export const readMoved = (hubId: string, what: Changed): Promise<void> => {
+  const { frames } = useFeeds.getState();
+  return read(
+    hubId,
+    watchedOn(hubId).filter((id) => frames[feedKey(hubId, id)]?.movedBy.includes(what)),
+  );
+};
 
 /** Watches feeds `ids` of hub `hubId` until the returned call: those no one
  *  watched yet are read at once, and all of the hub's every minute. */

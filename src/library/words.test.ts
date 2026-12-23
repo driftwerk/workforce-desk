@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clock } from "../floor/time";
 import type { FeedState } from "./feeds";
-import { feedLine, refreshText, sourceOf, span, statusOf, usedByText, usedShort, wireRow } from "./words";
+import { canPublish, feedLine, ownAsk, refreshText, sourceOf, span, statusOf, usedByText, usedShort, wireRow } from "./words";
 
 const FEED: FeedState = {
   frame: { columns: [], rows: [] },
@@ -12,6 +12,7 @@ const FEED: FeedState = {
   refreshing: false,
   sealed: false,
   missing: false,
+  movedBy: [],
 };
 
 describe("the Library's words", () => {
@@ -19,6 +20,21 @@ describe("the Library's words", () => {
     expect(statusOf({ status: "draft", version: 1, published: null })).toEqual({ text: "Draft", tone: "working" });
     expect(statusOf({ status: "published", version: 2, published: 2 })).toEqual({ text: "Published", tone: "done" });
     expect(statusOf({ status: "published", version: 3, published: 2 }).text).toBe("Published, with draft changes");
+  });
+
+  it("say what the workspace comes with, which is never published again", () => {
+    const builtin = { status: "published", version: 1, published: 1, builtin: true } as const;
+    expect(statusOf(builtin)).toEqual({ text: "Built in", tone: "done" });
+    expect(canPublish(builtin)).toBe(false);
+    expect(canPublish({ status: "draft", version: 1, published: null })).toBe(true);
+    expect(wireRow({ kind: "stream", stream: "plans" })).toEqual({ name: "This workspace’s own: your plans’ usage", how: "live, as whoever looks" });
+    expect(wireRow({ kind: "feed", id: "f", name: "Plan usage", tool: null, refresh: null, stream: "plans" })).toEqual({
+      name: "Feed: Plan usage",
+      how: "this workspace · live, as whoever looks",
+    });
+    expect(sourceOf([{ kind: "stream", stream: "sessions" }])).toBe("this workspace");
+    expect(sourceOf([{ kind: "feed", id: "a", name: "A", tool: null, refresh: null, stream: "needs" }, { kind: "feed", id: "b", name: "B", tool: "x.y", refresh: null }])).toBe("this workspace + x.y");
+    expect(ownAsk({ kind: "widget", name: "Needs you" }, "DW")).toContain("of my own in my Library on DW, made from “Needs you”");
   });
 
   it("say how often a feed is fetched", () => {
