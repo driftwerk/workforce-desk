@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { agoText } from "../board/ticketRich";
+import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
 import type { Agent, HubAccount } from "../chat/types";
+import { PlanCard } from "../crew/PlanCard";
 import { DmThreadBody } from "../rooms/DmThread";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
@@ -25,8 +27,18 @@ const SNOOZES: { until: Snooze; label: string }[] = [
 /** The answer the form gives: what you wrote, else the choice you picked. */
 export const answerOf = (picked: string | null, typed: string): string | null => typed.trim() || picked;
 
+/** The decision `need` is, as its own card draws it: an agent's grouped
+ *  asks, or a plan revision; none for any other item. */
+const decisionOf = (hubId: string, need: Need) =>
+  need.approval ? (
+    <BatchCard hubId={hubId} batch={{ id: need.approval.batch, since: need.approval.since, card: need.approval.card }} said={need.title} />
+  ) : need.plan ? (
+    <PlanCard mentioned={need.plan} />
+  ) : null;
+
 /** The card of `need`, kept on `hubId`: settled, it folds to what came of
- *  it, with Undo where that can be taken back. */
+ *  it, with Undo where that can be taken back. An approval or a plan is
+ *  settled only by deciding it, on its own card. */
 export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const [picked, setPicked] = useState<string | null>(need.choices.find((c) => c.suggested)?.label ?? null);
   const [typed, setTyped] = useState("");
@@ -70,6 +82,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const answer = answerOf(picked, typed);
   const suggested = need.choices.some((c) => c.suggested);
   const menu: MenuEntry[] = SNOOZES.map(({ until, label }) => ({ kind: "item", label, disabled: busy, onSelect: () => void run({ act: "snooze", until }) }));
+  const decision = decisionOf(hubId, need);
   return (
     <section className="need-card" aria-label={need.title}>
       <div className="need-card-body">
@@ -104,7 +117,8 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
         </div>
       ) : (
         <>
-          {(need.choices.length > 0 || !need.forYou) && (
+          {decision && <div className="need-decision">{decision}</div>}
+          {!decision && (need.choices.length > 0 || !need.forYou) && (
             <div className="need-form">
               {need.choices.length > 0 && (
                 <div className="move-opts" role="radiogroup" aria-label="Your answer">
@@ -153,15 +167,17 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
               Snooze ▾
             </button>
             {snoozeAt && <Menu label="Snooze" at={snoozeAt} entries={menu} onClose={() => setSnoozeAt(null)} />}
-            <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "dismiss" })}>
-              Not needed any more
-            </button>
-            {suggested && !need.forYou && (
+            {!decision && (
+              <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "dismiss" })}>
+                Not needed any more
+              </button>
+            )}
+            {!decision && suggested && !need.forYou && (
               <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "delegate" })}>
                 You decide, Desk
               </button>
             )}
-            {need.forYou ? (
+            {decision ? null : need.forYou ? (
               <button type="button" className="btn btn-signal need-answer" disabled={busy} onClick={() => void run({ act: "done" })}>
                 Done
               </button>
