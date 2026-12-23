@@ -85,7 +85,6 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const suggested = need.choices.some((c) => c.suggested);
   const menu: MenuEntry[] = SNOOZES.map(({ until, label }) => ({ kind: "item", label, disabled: busy, onSelect: () => void run({ act: "snooze", until }) }));
   const decision = decisionOf(hub, need);
-  // Settled only by deciding it: never set aside, left to Desk or answered in other words.
   const decidedOnly = !!(need.approval || need.plan);
   return (
     <section className="need-card" aria-label={need.title}>
