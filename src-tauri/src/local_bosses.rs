@@ -1278,9 +1278,17 @@ pub fn local_boss_grants() -> BTreeMap<String, BTreeMap<String, String>> {
     CARRIED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// A plan started, stopped or changed what it runs: keeping alive runs
+/// soon, so its machines get or lose its grant without waiting for the next
+/// poll.
+#[tauri::command]
+pub fn plan_grants_changed() {
+    WAKE.notify_one();
+}
+
 /// Keeps every machine's grants for this computer's group bosses up to
 /// date while Desk is open: a minute after it starts, then every
-/// [`POLL_EVERY`], and soon after the sidebar changes.
+/// [`POLL_EVERY`], and soon after the sidebar or a plan changes.
 pub fn keep_alive(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Once Desk Helper has had time to start this computer's hub.

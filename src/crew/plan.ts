@@ -171,6 +171,14 @@ export const ruled = (t: BossPlanTicket): PlanTicket => ({
 export const awaiting = (p: Pick<BossPlan, "state" | "revision" | "approvedRevision">): boolean =>
   (p.state === "proposed" || p.state === "running" || p.state === "paused") && p.approvedRevision !== p.revision;
 
+type Stands = Pick<BossPlan, "state" | "approvedRevision" | "paused">;
+
+/** Whether what a plan runs may have changed from `was` to `now`: it
+ *  started, stopped, or a revision of it applies. Its machines' grants
+ *  follow. */
+export const runsOtherwise = (was: Stands | undefined, now: Stands): boolean =>
+  !was || was.state !== now.state || was.approvedRevision !== now.approvedRevision || was.paused !== now.paused;
+
 /** Why it is paused, as the person reads it after "Paused: ". */
 export const PAUSED_WHY: Record<BossPlanPaused, string> = {
   person: "you paused it",
