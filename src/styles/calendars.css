@@ -9,18 +9,6 @@
   margin: 4px 12px;
 }
 
-.calendars-view {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-}
-.calendars-empty {
-  flex-direction: column;
-  gap: 8px;
-  padding: calc(var(--title-h) + 6px) 32px;
-}
-
 .cal-dot {
   width: 10px;
   height: 10px;
@@ -37,9 +25,8 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: calc(var(--title-h) + 2px) 14px 16px;
+  padding: 0 14px 16px;
   border-right: 1px solid var(--border);
-  overflow-y: auto;
 }
 .cal-mini {
   display: flex;
@@ -198,8 +185,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: calc(var(--title-h) + 2px) 20px 12px;
-  border-bottom: 1px solid var(--border);
 }
 .cal-head-title {
   display: flex;
@@ -683,6 +668,36 @@
 }
 .cal-done > span {
   flex: 1;
+}
+
+/* ── Changing events on the grid ────────────────────────────────────────── */
+
+[data-movable] {
+  touch-action: none;
+  cursor: grab;
+}
+[data-dragging] {
+  cursor: grabbing;
+  z-index: 3;
+  box-shadow: 0 6px 18px var(--shadow-soft);
+  opacity: 0.9;
+}
+.cal-event-grip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.cal-asking {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cal-asking > :first-child {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ── Adding a calendar ──────────────────────────────────────────────────── */
