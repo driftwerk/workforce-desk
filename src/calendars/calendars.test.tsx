@@ -397,6 +397,14 @@ describe("the sidebar", () => {
 });
 
 describe("the view", () => {
+  it("is a screen of the main area, under the top bar as a Board is", async () => {
+    await shown();
+    const main = screen.getByRole("main", { name: "Calendars" });
+    expect(main.classList).toContain("screen");
+    expect(within(main).getByRole("heading", { name: "Everything" }).closest("header")?.classList).toContain("screen-head");
+    expect(within(main).getByRole("complementary", { name: "Your calendars" }).classList).toContain("screen-side");
+  });
+
   it("shows the week with its range, events and all-day row, then the month and the agenda", async () => {
     await shown();
     expect(screen.getByRole("heading", { name: "Everything" })).toBeTruthy();

@@ -176,7 +176,7 @@ export function CalendarsView() {
 
   if (!hub)
     return (
-      <main className="room calendars-view calendars-empty" aria-label="Calendars">
+      <main className="room room-empty" aria-label="Calendars">
         <h1 className="display-lg">Calendars</h1>
         <p className="muted">Calendars show once Desk’s own hub is running and up to date.</p>
       </main>
@@ -217,13 +217,13 @@ export function CalendarsView() {
   const grid = { days, occurrences, calendars: byId, zone, picked, onEvent, movable, grab, nudge, isClick, dragging: dragged?.key ?? null };
 
   return (
-    <main className="calendars-view" aria-label="Calendars">
-      <aside className="cal-aside" aria-label="Your calendars">
+    <main className="screen" aria-label="Calendars">
+      <aside className="screen-side cal-aside" aria-label="Your calendars">
         <MiniMonth anchor={anchor} today={today} shown={days} onPick={goTo} />
         <CalendarList calendars={inView} problems={held?.problems ?? []} everything={open === null} />
       </aside>
       <section className="cal-main" aria-label={name}>
-        <header className="cal-head">
+        <header className="screen-head cal-head">
           <div className="cal-head-title">
             <h1 className="display-md">{name}</h1>
             <span className="small faint">
