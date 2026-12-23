@@ -240,7 +240,7 @@ const bySource = (calendars: readonly MacCalendar[]): [string, MacCalendar[]][] 
 
 const MAC_OFF = "Calendar access is off for Desk. Turn it on in System Settings › Privacy & Security › Calendars.";
 const MAC_WRITE_ONLY = "Desk may only add events on this computer, not see them. Choose Full Access for Desk in System Settings › Privacy & Security › Calendars.";
-const MAC_RESTRICTED = "This computer’s settings don’t let apps see calendars; whoever manages it can change that in System Settings › Privacy & Security › Calendars.";
+const MAC_RESTRICTED = "This computer’s settings don’t let apps see calendars: whoever manages it can allow them in Screen Time or the computer’s management profile.";
 const MAC_NONE = "Desk can see this computer’s calendars, but its Calendar app has none. Add an account in the Calendar app, then check again.";
 
 /** Why Desk can't see the computer's calendars, for each access the
@@ -266,19 +266,24 @@ function MacPane() {
   const [shown, setShown] = useState<MacShown>({ kind: "checking" });
   const latest = useRef(0);
   const { busy, said, run } = useRun();
-  const show = useCallback(async (access: Promise<ThisMac>): Promise<MacShown> => {
+  const check = useCallback(async (): Promise<MacShown> => {
     const mine = ++latest.current;
-    const now = await access.then(macShown).catch((e: unknown): MacShown => ({ kind: "unread", said: plainError(e) }));
+    const now = await macAccess()
+      .then(macShown)
+      .catch((e: unknown): MacShown => ({ kind: "unread", said: plainError(e) }));
     if (mine === latest.current) setShown(now);
     return now;
   }, []);
-  const check = useCallback(() => show(macAccess()), [show]);
   useEffect(() => {
     void check();
     return onMacChanged(() => void check());
   }, [check]);
   useRecheckOnFocus("calendars", shown.kind === "off" && !busy, () => undefined, async () => (await check()).kind === "listed");
-  const allow = () => run(() => show(allowMac()));
+  const allow = () =>
+    run(async () => {
+      await allowMac();
+      await check();
+    });
   const toggle = (c: MacCalendar) =>
     run(async () => {
       await toggled(c, { mac: { calendar: c.id, name: c.name, colour: c.colour } });

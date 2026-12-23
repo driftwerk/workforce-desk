@@ -1017,7 +1017,7 @@ describe("adding a calendar", () => {
     hub.sources = { mac: true, caldav: false };
     native.access = "restricted";
     const d = await sheet("mac");
-    expect(d.textContent).toContain("This computer’s settings don’t let apps see calendars; whoever manages it can change that");
+    expect(d.textContent).toContain("This computer’s settings don’t let apps see calendars: whoever manages it can allow them in Screen Time");
     expect(within(d).getByRole("button", { name: "Open System Settings" })).toBeTruthy();
   });
 
@@ -1032,6 +1032,24 @@ describe("adding a calendar", () => {
     act(() => void window.dispatchEvent(new Event("focus")));
     await settled();
     expect(native.calls.filter(([c]) => c === "calendar_access")).toHaveLength(1);
+    answer();
+    await settled();
+    await settled();
+    expect(within(d).getByRole("region", { name: "iCloud" })).toBeTruthy();
+    expect(within(d).queryByRole("button", { name: /Allow Desk/ })).toBeNull();
+  });
+
+  it("lists this Mac's calendars once the person allows them, even when Desk says they changed before the answer", async () => {
+    hub.sources = { mac: true, caldav: false };
+    hub.mac = { access: "granted", calendars: [{ id: "ek-home", name: "Home", source: "iCloud", kind: "icloud", colour: 2, writable: true }] };
+    let answer = () => {};
+    native.answering = new Promise((r) => (answer = r));
+    const d = await sheet("mac");
+    fireEvent.click(within(d).getByRole("button", { name: "Allow Desk to see your calendars" }));
+    await settled();
+    act(() => native.listeners.get("mac-calendars-changed")?.());
+    await settled();
+    await settled();
     answer();
     await settled();
     await settled();

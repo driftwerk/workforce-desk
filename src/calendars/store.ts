@@ -269,7 +269,7 @@ export const macCalendars = (): Promise<MacListing> => api().mac();
 
 /** Runs `f` each time Desk's native side says the computer's own calendars,
  *  or Desk's access to them, changed; the cleanup stops it. */
-export const onMacChanged = (f: () => void): (() => void) => subscribe(listen<ThisMac>("mac-calendars-changed", f));
+export const onMacChanged = (f: () => void): (() => void) => subscribe(listen("mac-calendars-changed", f));
 
 /** Every Apple ID you connected, and its calendars. */
 export const icloudAccounts = (): Promise<ICloud> => api().icloud();

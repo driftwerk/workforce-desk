@@ -63,9 +63,15 @@ async fn answer<S: Store, Z: TimeZone + Sync>(
     let access = store.access();
     match op {
         Op::Calendars => {
-            let calendars = match access {
-                Access::Granted => store.calendars().await?,
-                _ => Vec::new(),
+            let (access, calendars) = match access {
+                Access::Granted => match store.calendars().await {
+                    Ok(calendars) => (access, calendars),
+                    Err(e) => match store.access() {
+                        Access::Granted => return Err(e),
+                        now => (now, Vec::new()),
+                    },
+                },
+                _ => (access, Vec::new()),
             };
             tracing::info!(access = ?access, calendars = calendars.len(), "the hub was given this Mac's calendars");
             Ok(json!({ "access": access, "calendars": calendars }))
@@ -242,8 +248,9 @@ pub async fn run<E: Ends, S: Store, Z: TimeZone + Send + Sync + 'static>(
         };
         backoff = timing.backoff;
         if !current {
-            tracing::info!(access = ?store.access(), "this Mac's calendars are carried for the hub again");
-            if store.access() == Access::Granted {
+            let access = store.access();
+            tracing::info!(access = ?access, "this Mac's calendars are carried for the hub again");
+            if access == Access::Granted {
                 changed.notify_one();
             }
         }

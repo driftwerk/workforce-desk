@@ -32,7 +32,7 @@ pub mod protocol;
 mod tests;
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
 use tokio::sync::{Notify, watch};
@@ -62,28 +62,47 @@ pub trait Store: Send + Sync + 'static {
     fn remove(&self, remove: Remove) -> impl Future<Output = Result<(), String>> + Send;
 }
 
-/// The store, and what is told of its changes, while Desk is open.
+/// The store, what is told of its changes, and the access last seen, while
+/// Desk is open.
 pub struct Calendars<S> {
     store: Arc<S>,
     changed: Arc<Notify>,
+    seen: Mutex<Access>,
     stop: watch::Sender<bool>,
 }
 
 impl<S: Store> Calendars<S> {
+    fn new(store: Arc<S>, changed: Arc<Notify>, stop: watch::Sender<bool>) -> Self {
+        let seen = Mutex::new(store.access());
+        Self {
+            store,
+            changed,
+            seen,
+            stop,
+        }
+    }
+
+    /// Whether Desk may see the calendars now, the hub told once Desk came
+    /// to be allowed (by Allow, or in System Settings).
     pub fn access(&self) -> Access {
-        self.store.access()
+        let now = self.store.access();
+        let was = std::mem::replace(
+            &mut *self.seen.lock().unwrap_or_else(|e| e.into_inner()),
+            now,
+        );
+        if now == Access::Granted && was != Access::Granted {
+            self.changed.notify_one();
+        }
+        now
     }
 
     /// Asks the person only when they never were, and tells the hub once
     /// they allowed it.
     pub async fn allow(&self) -> Access {
-        match self.store.access() {
+        match self.access() {
             Access::NotAsked => {
-                let now = self.store.request().await;
-                if now == Access::Granted {
-                    self.changed.notify_one();
-                }
-                now
+                self.store.request().await;
+                self.access()
             }
             other => {
                 tracing::info!(access = ?other, "Desk wasn't asked again to see this Mac's calendars");
@@ -139,7 +158,7 @@ pub type Native = event_kit::EventKit;
 #[cfg(not(target_os = "macos"))]
 pub type Native = Absent;
 
-/// What the page is told, with Desk's access, once the Mac's calendars
+/// What the page is told once the Mac's calendars
 /// (or Desk's access to them) changed and settled: it reads them again.
 pub const CHANGED: &str = "mac-calendars-changed";
 
@@ -164,7 +183,7 @@ pub fn start(app: tauri::AppHandle) -> Calendars<Native> {
         move || {
             let access = system_access();
             tracing::info!(access = ?access, "this Mac's calendars changed");
-            if let Err(e) = shown.emit(CHANGED, access) {
+            if let Err(e) = shown.emit(CHANGED, ()) {
                 tracing::warn!(error = %e, "the page couldn't be told this Mac's calendars changed");
             }
             std::future::ready(())
@@ -178,11 +197,7 @@ pub fn start(app: tauri::AppHandle) -> Calendars<Native> {
         stopped,
         pace,
     ));
-    Calendars {
-        store,
-        changed,
-        stop,
-    }
+    Calendars::new(store, changed, stop)
 }
 
 /// Whether Desk may see the Mac's calendars, as the system tells it.

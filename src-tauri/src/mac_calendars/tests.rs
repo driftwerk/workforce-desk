@@ -82,6 +82,8 @@ struct Fake {
     saved: Mutex<Vec<Save>>,
     removed: Mutex<Vec<Remove>>,
     fails: Option<&'static str>,
+    /// Whether Desk's access is turned off while the calendars are read.
+    revoked_on_read: bool,
 }
 
 impl Fake {
@@ -97,6 +99,7 @@ impl Fake {
             saved: Mutex::new(Vec::new()),
             removed: Mutex::new(Vec::new()),
             fails: None,
+            revoked_on_read: false,
         }
     }
 
@@ -118,6 +121,10 @@ impl Store for Fake {
 
     async fn calendars(&self) -> Result<Vec<Calendar>, String> {
         *self.listed.lock().unwrap() += 1;
+        if self.revoked_on_read {
+            *self.access.lock().unwrap() = Access::Denied;
+            return Err(ACCESS_OFF.to_string());
+        }
         self.outcome(self.calendars.clone())
     }
 
@@ -179,17 +186,31 @@ mod shapes {
     }
 
     #[test]
-    fn the_person_s_yes_counts_while_the_system_still_says_they_were_never_asked() {
-        assert_eq!(answered(Access::NotAsked, true), Access::Granted);
-        assert_eq!(answered(Access::NotAsked, false), Access::NotAsked);
+    fn the_person_s_answer_counts_while_the_system_still_says_they_were_never_asked() {
+        let answered = Answered::new();
+        assert_eq!(answered.access(Access::NotAsked), Access::NotAsked);
+        answered.said(true);
+        assert_eq!(answered.access(Access::NotAsked), Access::Granted);
+        answered.said(false);
+        assert_eq!(answered.access(Access::NotAsked), Access::Denied);
+    }
+
+    #[test]
+    fn the_system_s_word_wins_once_it_caught_up_so_a_revoke_or_reset_is_believed() {
         for access in [
             Access::Granted,
             Access::WriteOnly,
             Access::Denied,
             Access::Restricted,
         ] {
-            assert_eq!(answered(access, true), access, "{access:?}");
-            assert_eq!(answered(access, false), access, "{access:?}");
+            let answered = Answered::new();
+            answered.said(true);
+            assert_eq!(answered.access(access), access, "{access:?}");
+            assert_eq!(
+                answered.access(Access::NotAsked),
+                Access::NotAsked,
+                "{access:?}"
+            );
         }
     }
 
@@ -201,11 +222,13 @@ mod shapes {
             Access::Denied,
             Access::Restricted,
         ] {
-            assert!(remade(before, Access::Granted), "{before:?}");
-            assert!(!remade(before, before), "{before:?}");
-            assert!(!remade(Access::Granted, before), "{before:?}");
+            assert!(remade(before, false, Access::Granted), "{before:?}");
+            assert!(!remade(before, false, before), "{before:?}");
+            assert!(!remade(before, true, before), "{before:?}");
+            assert!(!remade(Access::Granted, true, before), "{before:?}");
         }
-        assert!(!remade(Access::Granted, Access::Granted));
+        assert!(!remade(Access::Granted, false, Access::Granted));
+        assert!(remade(Access::Granted, true, Access::Granted));
     }
 
     #[test]
@@ -454,6 +477,18 @@ mod carrying {
     }
 
     #[tokio::test]
+    async fn access_turned_off_while_the_calendars_are_read_is_said_as_the_access() {
+        let fake = Fake {
+            revoked_on_read: true,
+            ..Fake::new(Access::Granted)
+        };
+        assert_eq!(
+            carried(&fake, json!({"op": "calendars"})).await,
+            json!({"ok": {"access": "denied", "calendars": []}})
+        );
+    }
+
+    #[tokio::test]
     async fn nothing_else_is_done_until_desk_is_allowed() {
         for access in [
             Access::NotAsked,
@@ -644,11 +679,7 @@ fn calendars(fake: Fake) -> (Calendars<Fake>, Arc<Notify>) {
     let changed = Arc::new(Notify::new());
     let (stop, _) = watch::channel(false);
     (
-        Calendars {
-            store: Arc::new(fake),
-            changed: Arc::clone(&changed),
-            stop,
-        },
+        Calendars::new(Arc::new(fake), Arc::clone(&changed), stop),
         changed,
     )
 }
@@ -680,6 +711,19 @@ async fn the_person_is_asked_only_when_they_never_were() {
     });
     assert_eq!(c.allow().await, Access::Denied);
     assert!(!told(&changed).await);
+}
+
+#[tokio::test]
+async fn the_hub_is_told_once_desk_is_allowed_in_system_settings() {
+    let (c, changed) = calendars(Fake::new(Access::Denied));
+    assert_eq!(c.access(), Access::Denied);
+    assert!(!told(&changed).await);
+    *c.store.access.lock().unwrap() = Access::Granted;
+    assert_eq!(c.access(), Access::Granted);
+    assert!(told(&changed).await);
+    assert_eq!(c.access(), Access::Granted);
+    assert!(!told(&changed).await);
+    assert_eq!(*c.store.asked.lock().unwrap(), 0);
 }
 
 mod relay {

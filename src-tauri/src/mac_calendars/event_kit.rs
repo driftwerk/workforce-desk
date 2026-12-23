@@ -4,7 +4,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use block2::RcBlock;
 use chrono::{DateTime, Utc};
@@ -24,12 +24,13 @@ use tokio::sync::oneshot;
 
 use super::Store;
 use super::protocol::{
-    ACCESS_OFF, Access, Attendee, Calendar, CalendarType, Existing, Found, Kind, NO_CALENDAR,
-    NO_EVENT, READ_ONLY, Remove, Response, Save, SourceType, Span, Times, answered, email_of, hex,
-    remade,
+    ACCESS_OFF, Access, Answered, Attendee, Calendar, CalendarType, Existing, Found, Kind,
+    NO_CALENDAR, NO_EVENT, READ_ONLY, Remove, Response, Save, SourceType, Span, Times, email_of,
+    hex, remade,
 };
 
 const UNREACHED: &str = "Desk couldn't reach this Mac's calendars.";
+const NEVER_ANSWERED: &str = "EventKit never answered Desk's question.";
 
 type Job = Box<dyn FnOnce(&EKEventStore) + Send>;
 
@@ -38,10 +39,9 @@ pub struct EventKit {
     jobs: mpsc::Sender<Job>,
 }
 
-/// Whether the person let Desk see their events while it runs, as
-/// EventKit's answer to the question said: the system's own status may say
-/// they were never asked for a while after.
-static ALLOWED: AtomicBool = AtomicBool::new(false);
+/// What the person answered when Desk asked, as EventKit's completion
+/// said it.
+static ANSWERED: Answered = Answered::new();
 
 /// Whether Desk may see the Mac's events: write-only access (macOS 14)
 /// lets it see none.
@@ -55,7 +55,7 @@ pub fn status() -> Access {
         EKAuthorizationStatus::Restricted => Access::Restricted,
         _ => Access::Denied,
     };
-    answered(system, ALLOWED.load(Ordering::Acquire))
+    ANSWERED.access(system)
 }
 
 impl EventKit {
@@ -98,8 +98,15 @@ fn still_allowed<T>(read: T) -> Result<T, String> {
 
 /// The store's thread: EventKit's changes told, each job run in turn.
 fn serve(jobs: &mpsc::Receiver<Job>, changed: impl Fn() + Send + Sync + 'static) {
+    let lapsed = Arc::new(AtomicBool::new(false));
+    let lapsing = Arc::clone(&lapsed);
     let told: RcBlock<dyn Fn(NonNull<NSNotification>)> =
-        RcBlock::new(move |_: NonNull<NSNotification>| changed());
+        RcBlock::new(move |_: NonNull<NSNotification>| {
+            if status() != Access::Granted {
+                lapsing.store(true, Ordering::Release);
+            }
+            changed();
+        });
     let center = NSNotificationCenter::defaultCenter();
     // SAFETY: EventKit's own notification name; the block only runs
     // `changed`, which may run on any thread, and is kept by the center.
@@ -121,7 +128,7 @@ fn serve(jobs: &mpsc::Receiver<Job>, changed: impl Fn() + Send + Sync + 'static)
     let (mut store, mut made_under) = (made(), status());
     for job in jobs {
         let now = status();
-        if remade(made_under, now) {
+        if remade(made_under, lapsed.swap(false, Ordering::AcqRel), now) {
             tracing::info!(was = ?made_under, "the Mac's calendars are read afresh now Desk may see them");
             store = made();
         }
@@ -448,13 +455,13 @@ impl Store for EventKit {
                 let tx = Mutex::new(Some(tx));
                 let done: RcBlock<dyn Fn(Bool, *mut NSError)> =
                     RcBlock::new(move |granted: Bool, error: *mut NSError| {
-                        if granted.as_bool() {
-                            ALLOWED.store(true, Ordering::Release);
-                        }
                         // SAFETY: EventKit's error, when there is one, lives
                         // while its completion runs.
                         let error =
                             unsafe { error.as_ref() }.map(|e| (e.domain().to_string(), e.code()));
+                        if granted.as_bool() || error.is_none() {
+                            ANSWERED.said(granted.as_bool());
+                        }
                         if let Some(tx) = tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
                             let _ = tx.send(Said {
                                 granted: granted.as_bool(),
@@ -465,20 +472,24 @@ impl Store for EventKit {
                 ask_for_events(store, &done);
             })
             .await;
-        match asked {
-            Ok(()) => match rx.await {
-                Ok(Said { granted, error }) => tracing::info!(
-                    granted,
-                    error_domain = error.as_ref().map(|(d, _)| d.as_str()),
-                    error_code = error.as_ref().map(|(_, c)| *c),
-                    access = ?status(),
-                    "the person answered whether Desk may see this Mac's calendars"
-                ),
-                Err(_) => tracing::warn!("EventKit never answered Desk's calendar question"),
-            },
-            Err(why) => tracing::warn!(why, "Desk couldn't ask to see this Mac's calendars"),
+        let said = match asked {
+            Ok(()) => rx.await.map_err(|_| NEVER_ANSWERED.to_string()),
+            Err(why) => Err(why),
+        };
+        let now = status();
+        match said {
+            Ok(Said { granted, error }) => tracing::info!(
+                granted,
+                error_domain = error.as_ref().map(|(d, _)| d.as_str()),
+                error_code = error.as_ref().map(|(_, c)| *c),
+                access = ?now,
+                "the person answered whether Desk may see this Mac's calendars"
+            ),
+            Err(why) => {
+                tracing::warn!(why, access = ?now, "Desk couldn't ask to see this Mac's calendars")
+            }
         }
-        status()
+        now
     }
 
     async fn calendars(&self) -> Result<Vec<Calendar>, String> {
