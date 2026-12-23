@@ -40,7 +40,7 @@ EOL_PACKAGES = {"nodejs": ("nodejs", 1), "python3": ("python", 2)}
 # What Desk ships or is built with at a version its own files pin: (endoflife.date product, file, the version in
 # it, version parts in a release). Postgres and OpenSSL ship inside Desk; Node builds and tests its page.
 TREE_PINS = [
-    ("nodejs", ".github/workflows/ci.yml", r"""^\s*node-version:\s*["']?(\d[\d.]*)""", 1),
+    ("nodejs", ".github/workflows/ci.yml", r"""^[ \t]*(?:-[ \t]+)?node-version:[ \t]*["']?([^\s"'#]+)""", 1),
     ("openssl", "scripts/openssl-static.sh", r"^version=(\d[\d.]*)", 2),
     ("postgresql", ".cargo/config.toml", r'^POSTGRESQL_VERSION\s*=\s*"=?(\d[\d.]*)', 1),
 ]
@@ -150,6 +150,8 @@ def release_findings(product, version, release, lookup, today):
     """The release's end-of-life finding, as a list: empty when it is supported past EOL_SOON."""
     info = lookup(product, release)
     eol = info.get("eolFrom")
+    if eol is None and "isEol" not in info:
+        raise RuntimeError(f"endoflife.date's record of {product} {release} doesn't say whether it is supported")
     if eol is None and not info.get("isEol"):
         return []
     try:
@@ -197,7 +199,7 @@ def tree_end_of_life(path, lookup=None, today=None, pins=None):
                 found += release_findings(product, version, release, lookup, today)
                 checked.append(f"{product} {release}")
             except RuntimeError as e:
-                failed.append(str(e))
+                failed.append(f"{product} in {file}: {e}")
     return checked, found, failed
 
 

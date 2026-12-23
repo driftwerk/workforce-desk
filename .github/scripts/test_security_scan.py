@@ -75,6 +75,10 @@ class EndOfLife(unittest.TestCase):
     def test_beyond_91_days_is_not_reported(self):
         self.assertEqual(self.check({"eolFrom": (TODAY + datetime.timedelta(days=92)).isoformat()})[1], [])
 
+    def test_a_record_that_does_not_say_raises(self):
+        with self.assertRaises(RuntimeError):
+            self.check({})
+
     def test_unreadable_date_raises(self):
         with self.assertRaises(RuntimeError):
             self.check({"eolFrom": "soon", "isEol": False})
@@ -140,7 +144,7 @@ class TreeEndOfLife(unittest.TestCase):
         self.assertEqual({c.split()[0] for c in checked}, {"nodejs", "openssl", "postgresql"})
 
     def test_every_version_pinned_is_checked(self):
-        path = self.tree(ci_yml="  node-version: 22\n  node-version: '20.1'\n  node-version: lts/*\n",
+        path = self.tree(ci_yml="  node-version: 22\n  - node-version: '20.1'\n",
                          config_toml='POSTGRESQL_VERSION = "=18.6.1"\n')
         table = {("nodejs", "20"): {"eolFrom": "2026-04-30", "isEol": True}, ("nodejs", "22"): NOT_EOL,
                  ("postgresql", "18"): NOT_EOL}
@@ -157,6 +161,12 @@ class TreeEndOfLife(unittest.TestCase):
             self.assertEqual(len(failed), 1)
             self.assertIn("nodejs", failed[0])
 
+    def test_a_node_version_that_is_not_a_number_is_a_failure_beside_one_that_is(self):
+        for other in ("lts/*", "${{ matrix.node }}", "[20, 22]"):
+            path = self.tree(ci_yml=f"node-version: 22\nnode-version: {other}\n")
+            checked, _, failed = scan.tree_end_of_life(path, lambda *a: NOT_EOL, TODAY, self.PINS[:1])
+            self.assertEqual((checked, len(failed)), (["nodejs 22"], 1), other)
+
     def test_a_failed_lookup_keeps_the_trees_vulns_and_other_findings(self):
         def down_for_node(product, release):
             if product == "nodejs":
@@ -166,7 +176,7 @@ class TreeEndOfLife(unittest.TestCase):
         path = self.tree(ci_yml="node-version: 22\n", config_toml='POSTGRESQL_VERSION = "=18.6.1"\n')
         with mock.patch.object(scan, "eol_release", down_for_node), mock.patch.object(scan, "TREE_PINS", self.PINS):
             result = scan.scan_tree(path, run=lambda *a, **k: report(vulns=[vuln("CVE-1", "CRITICAL", "1.1")]))
-        self.assertEqual(result["error"], "endoflife.date is down")
+        self.assertEqual(result["error"], "nodejs in ci.yml: endoflife.date is down")
         self.assertEqual([v["id"] for v in result["vulns"]], ["CVE-1"])
         self.assertEqual([(e["product"], e["past"]) for e in result["eol"]], [("postgresql", True)])
 

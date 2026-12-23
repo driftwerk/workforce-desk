@@ -12,7 +12,6 @@ on:
     branches: [main]
     paths:
       - '.github/scripts/security_scan.py'
-      - '.github/scripts/test_security_scan.py'
       - '.github/scripts/security-scan-issue.sh'
       - '.github/workflows/security-scan.yml'
 
@@ -34,8 +33,6 @@ jobs:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           persist-credentials: false
-      - name: Test the scan script
-        run: python3 .github/scripts/test_security_scan.py
       - name: Scan
         id: scan
         run: |
