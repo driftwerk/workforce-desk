@@ -512,6 +512,9 @@ export const cssVariables = (theme: Theme): Record<string, string> => {
     "--rich-muted": colors.muted,
     "--rich-border": colors.border,
     "--rich-accent": colors.signal,
+    "--rich-good": colors.done,
+    "--rich-warn": colors.working,
+    "--rich-bad": colors.blocked,
     // The lighter and heavier shadows: today's .25 and .4 beside the .35
     // `shadow` is, in its own colour.
     "--shadow-soft": scaleAlpha(colors.shadow, 0.25 / 0.35),
