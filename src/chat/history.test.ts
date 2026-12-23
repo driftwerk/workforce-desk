@@ -731,6 +731,18 @@ describe("a DM's history in the store", () => {
     expect(fetched.length).toBe(reads + 1);
   });
 
+  it("reads it again for each message the hub pushes outside a turn, whose cards only its copy carries", async () => {
+    answer(() => json({ messages: [], more: false }));
+    useChat.getState().openDm("local/scout");
+    await vi.waitFor(() => expect(useChat.getState().histories["local/scout"]?.state).toBe("ready"));
+    const dm = opened.at(-1)!;
+    dm.change({ ...emptyConversation(), connected: true });
+    const reads = fetched.length;
+    dm.change({ ...emptyConversation(), connected: true, pushed: 1 });
+    dm.change({ ...emptyConversation(), connected: true, pushed: 1 });
+    await vi.waitFor(() => expect(fetched.length).toBe(reads + 1));
+  });
+
   beforeEach(() => {
     useChat.setState({ hubs: [hub], roster: [agent], conversations: {}, histories: {}, activeAgent: null });
   });
