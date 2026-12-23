@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation, reduce } from "../chat/conversation";
@@ -101,6 +101,8 @@ const shown = async (features: string[]) => {
 };
 
 const thread = () => screen.getByRole("textbox", { name: "Reply in thread to Allan" }).closest(".thread-body") as HTMLElement;
+/** The activity lines showing a turn under way. */
+const busy = (root: ParentNode = document) => [...root.querySelectorAll(".activity-line[data-busy]")];
 const CHILDREN = [FEATURES.stream, FEATURES.clientIds, FEATURES.dmThreads, FEATURES.workChannels];
 
 beforeEach(() => {
@@ -121,8 +123,8 @@ describe("a thread that runs its own turns", () => {
       frame(KEY, { type: "tool_end", content: "desk_sessions (12ms, ok)" });
       frame(KEY, { type: "turn_alive" });
     }
-    expect(within(thread()).getByRole("article", { name: "Allan’s turn" })).toBeTruthy();
-    expect(screen.getAllByRole("article", { name: "Allan’s turn" })).toHaveLength(1);
+    expect(busy(thread())).toHaveLength(1);
+    expect(busy()).toHaveLength(1);
     expect(draws).toMatchObject({ composer: 0, message: 0 });
     const box = screen.getAllByRole("textbox").find((t) => !thread().contains(t))!;
     fireEvent.change(box, { target: { value: "meanwhile, the release" } });
@@ -139,7 +141,7 @@ describe("a thread that runs its own turns", () => {
       frame(BASE, { type: "tool_end", content: "desk_sessions (12ms, ok)" });
       frame(BASE, { type: "turn_alive" });
     }
-    expect(within(thread()).queryByRole("article", { name: "Allan’s turn" })).toBeNull();
+    expect(busy(thread())).toHaveLength(0);
     expect(draws).toMatchObject({ threadComposer: 0, threadMessage: 0 });
   });
 
@@ -159,6 +161,6 @@ describe("a thread that runs its own turns", () => {
     frame(BASE, { type: "typing" });
     frame(BASE, { type: "turn_alive", thread: "h0" });
     expect(screen.getByText("Allan is working in a thread")).toBeTruthy();
-    expect(within(thread()).getByRole("article", { name: "Allan’s turn" })).toBeTruthy();
+    expect(busy(thread())).toHaveLength(1);
   });
 });

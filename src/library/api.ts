@@ -33,10 +33,10 @@ export type Wire =
   | ({ kind: "linked" } & Link)
   | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string; linked?: Link };
 
-/** An item that uses another. */
+/** An item, or one of the reader's dashboards, that uses another. */
 export interface UsedBy {
   id: string;
-  kind: ItemKind;
+  kind: ItemKind | "dashboard";
   name: string;
 }
 
@@ -86,6 +86,7 @@ export interface Copy {
   spec: unknown;
   feeds: CopiedFeed[];
 }
+
 
 /** A feed's data as a read returns it: `same` when it matches the
  *  fingerprint sent, and then without its frame. `grant` names the helper
@@ -142,7 +143,8 @@ export const libraryOf = (hub: HubRef) => ({
   /** Publishes the latest version of item `id`, or takes it back to a
    *  draft. */
   publish: (id: string, draft: boolean): Promise<unknown> => hubCall(hub, "POST", `${itemPath(id)}/publish`, draft ? { draft: true } : {}),
-  remove: (id: string): Promise<unknown> => hubCall(hub, "DELETE", itemPath(id)),
+  /** Deletes item `id`; one a dashboard shows only when `force`. */
+  remove: (id: string, force: boolean): Promise<unknown> => hubCall(hub, "DELETE", `${itemPath(id)}${force ? "?force=true" : ""}`),
   /** The ask of the helper your feed `id` waits for, raised or the one
    *  already waiting; null once the helper may use its tools. */
   allow: async (id: string): Promise<GrantAsk | null> => (await hubCall<{ ask: GrantAsk | null }>(hub, "POST", `${itemPath(id)}/allow`, {})).ask,

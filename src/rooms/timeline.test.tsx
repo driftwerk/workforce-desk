@@ -32,6 +32,7 @@ const { Timeline } = await import("./Timeline");
 const { RoomView } = await import("./RoomView");
 const { useReads } = await import("../unread/reads");
 const { useUnread } = await import("../unread/summary");
+const { useSettings } = await import("../settings/store");
 const { answerForm } = await import("./engine");
 const { deskState } = await import("../restore/boot");
 const { draftKey } = await import("../restore/drafts");
@@ -108,7 +109,7 @@ describe("a room's timeline", () => {
     expect(screen.getAllByRole("separator").map((s) => s.textContent)).toEqual(["Yesterday", "Today"]);
   });
 
-  it("follows what streams in at the end, and never moves someone scrolled up", () => {
+  it("follows what streams in at the end while it fits the room it holds, and never moves someone scrolled up", () => {
     useDesk.setState({ timelines: { r1: [msg("a", Date.now() - 1000)] }, roomDrafts: { r1: [draft("Two")] } });
     const { container } = render(<Timeline room={room} thread={null} />);
     const pane = container.querySelector<HTMLElement>(".room-scroll")!;
@@ -121,6 +122,45 @@ describe("a room's timeline", () => {
     sized(pane, 1300);
     act(() => useDesk.setState({ roomDrafts: { r1: [draft("Two PRs are left")] } }));
     expect(pane.scrollTop).toBe(300);
+  });
+
+  it("lets an answer that outgrows its room grow below what you're reading, with the way back to it", () => {
+    useDesk.setState({ timelines: { r1: [msg("a", Date.now() - 1000, { author: "you" })] }, roomDrafts: { r1: [draft("Two")] } });
+    let tail = 0;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const top = this.classList.contains("turn-slot") ? tail : 0;
+      return { top, bottom: top, height: 0, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    const pane = container.querySelector<HTMLElement>(".room-scroll")!;
+    sized(pane, 1000);
+    scrollTo(pane, 800);
+    tail = 600;
+    sized(pane, 1600);
+    act(() => useDesk.setState({ roomDrafts: { r1: [draft("Two PRs are left, and a long story about them")] } }));
+    expect(pane.scrollTop).toBe(800);
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(pane.scrollTop).toBe(1600);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps a long answer on its way to one still line, unless everything is to be seen", () => {
+    const tools = ["a", "b", "c", "d"].map((name) => ({ name, done: true }));
+    useDesk.setState({ timelines: { r1: [msg("a", Date.now() - 1000)] }, roomDrafts: { r1: [{ ...draft("Two"), since: Date.now() - 60_000, tools }] } });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    expect(container.querySelector(".msg-draft .prog")).toBeNull();
+    expect(container.querySelector(".msg-draft .msg-tools")).toBeTruthy();
+    act(() => useSettings.setState({ chatActivity: "everything" }));
+    expect(container.querySelector(".msg-draft .prog")).toBeTruthy();
+    act(() => useSettings.setState({ chatActivity: "normal" }));
+  });
+
+  it("holds room at the end for answers on their way, and lets it go once none is", () => {
+    useDesk.setState({ timelines: { r1: [msg("a", Date.now() - 1000, { author: "you" })] }, roomDrafts: { r1: [draft("Two")] } });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    expect(container.querySelector(".room-list > .turn-slot:last-child")).toBeTruthy();
+    act(() => useDesk.setState({ roomDrafts: { r1: [{ ...draft("Two"), state: "stopped" }] } }));
+    expect(container.querySelector(".turn-slot")).toBeNull();
   });
 
   it("reads the earlier page near the top and keeps the reader where they were", async () => {

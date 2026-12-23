@@ -1,0 +1,260 @@
+/* Dashboards: the sidebar's rows, then a dashboard's header over its areas
+   on a grid of twelfths, drawn in its own theme, and Edit layout's drawer. */
+
+.dash-row-add .gi-name {
+  color: var(--faint);
+}
+.dash-side-said {
+  margin: 4px 12px;
+}
+
+.dashboard {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+.dash-none {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 32px 24px;
+}
+.dash-none p {
+  margin: 0;
+}
+.dash-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dash-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 24px 12px;
+}
+.dash-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dash-name {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-theme {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dash-theme select {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--text);
+  font: inherit;
+}
+.dash-edit {
+  border-radius: 999px;
+}
+.dash-note {
+  margin: 0 24px 8px;
+}
+
+.dash-canvas {
+  flex: 1;
+  min-height: 0;
+  padding: 0 20px 20px;
+}
+.dash-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.dash-area {
+  position: absolute;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+}
+.dash-area > .lib-widget {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.dash-editing > .lib-widget,
+.dash-editing > .dash-empty-area,
+.dash-editing > .dash-unshown {
+  border: 1px dashed var(--edge);
+}
+.dash-editing > .lib-widget {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top: none;
+}
+.dash-lifted {
+  opacity: 0.45;
+}
+.dash-area-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 8px;
+  border: 1px dashed var(--edge);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--sunken);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.dash-area-grip {
+  color: var(--faint);
+}
+.dash-area-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-empty-area,
+.dash-unshown {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius);
+  text-align: center;
+}
+.dash-unshown {
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+.dash-unshown p {
+  margin: 0;
+}
+.dash-close-area {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.dash-reading {
+  margin: auto;
+}
+.dash-zone {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  border: 1px solid var(--signal);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--signal) 22%, transparent);
+}
+.dash-zone-center {
+  inset: 5px;
+}
+.dash-zone-left {
+  inset: 5px 50% 5px 5px;
+}
+.dash-zone-right {
+  inset: 5px 5px 5px 50%;
+}
+.dash-zone-top {
+  inset: 5px 5px 50% 5px;
+}
+.dash-zone-bottom {
+  inset: 50% 5px 5px 5px;
+}
+
+.dash-aside {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 24px 14px;
+  border-top: 1px solid var(--border);
+}
+.dash-aside ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dash-aside li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dash-drawer {
+  flex: none;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 16px;
+  border-left: 1px solid var(--border);
+  background: var(--raised);
+  overflow-y: auto;
+}
+.dash-drawer-title {
+  margin: 0;
+  font-size: 15px;
+}
+.dash-drawer p {
+  margin: 0;
+}
+.dash-search {
+  flex: none;
+  min-width: 0;
+}
+.dash-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dash-pick {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+}
+.dash-pick:hover {
+  border-color: var(--signal);
+}
+.dash-pick-name {
+  font-size: 13px;
+}
+.dash-ask {
+  align-self: flex-start;
+}
+.dash-presets {
+  flex-wrap: wrap;
+}

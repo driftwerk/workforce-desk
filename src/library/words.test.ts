@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clock } from "../floor/time";
 import type { FeedState } from "./feeds";
-import { feedLine, refreshText, sourceOf, span, statusOf, usedByText, usedShort, wireRow } from "./words";
+import { deleteEffect, feedLine, refreshText, sourceOf, span, statusOf, usedByText, usedShort, wireRow } from "./words";
 
 const NAMED = (hub: string) => (hub === "team-example-com" ? "Team" : hub);
 
@@ -68,6 +68,18 @@ describe("the Library's words", () => {
     expect(usedByText({ kind: "widget", used_by: [] })).toBe("Not on a dashboard yet");
     expect(usedShort({ kind: "feed", used_by: used.slice(0, 1) })).toBe("shown by 1 widget");
     expect(usedShort({ kind: "widget", used_by: [] })).toBe("not on a dashboard yet");
+    const boards = [
+      { id: "d1", kind: "dashboard" as const, name: "Money" },
+      { id: "d2", kind: "dashboard" as const, name: "Work" },
+    ];
+    expect(usedByText({ kind: "widget", used_by: boards })).toBe("On 2 dashboards: Money, Work");
+    expect(usedShort({ kind: "app", used_by: boards.slice(0, 1) })).toBe("on 1 dashboard");
+  });
+
+  it("say what else a delete does", () => {
+    expect(deleteEffect({ kind: "widget", used_by: [] })).toBe("");
+    expect(deleteEffect({ kind: "feed", used_by: [{ id: "a", kind: "widget", name: "A" }] })).toBe(", and the widgets that show it lose their data");
+    expect(deleteEffect({ kind: "widget", used_by: [{ id: "d1", kind: "dashboard", name: "Money" }] })).toBe(", and 1 dashboard will say it was removed");
   });
 
   it("say how a feed's data stands", () => {

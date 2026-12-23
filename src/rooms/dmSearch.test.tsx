@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
+import { queued } from "../testing/queue";
 
 // ⌘F searches a DM's whole history on the hub. Matches are listed beside
 // the chat, newest first; choosing one shows the chat around it, read from
@@ -72,7 +73,6 @@ const type = (text: string) => {
   fireEvent.change(box(), { target: { value: text } });
   fireEvent.keyDown(box(), { key: "Enter" });
 };
-const queued = () => [...document.querySelectorAll(".queued-text")].map((e) => e.textContent);
 
 const open = async (features = FEATURES) => {
   vi.stubGlobal(
