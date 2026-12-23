@@ -1,8 +1,8 @@
 name: Security scan
 
-# Daily: known vulnerabilities (Trivy) and end-of-life software (xeol) in
-# Desk's dependency lockfiles and the toolchains it names. Findings land in
-# one GitHub issue, closed again once a scan comes back clean.
+# Daily: known vulnerabilities (Trivy) and end-of-life software (endoflife.date)
+# in Desk's dependency lockfiles and the versions its files pin. Findings land
+# in one GitHub issue, closed again once a scan comes back clean.
 
 on:
   schedule:
@@ -30,24 +30,10 @@ jobs:
     permissions:
       contents: read
       issues: write
-    env:
-      XEOL_VERSION: 0.10.8
-      XEOL_SHA256: 85f62aaa7043459451b2a20327291d388882ee0f0daba7cfe505681946e6d47f
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           persist-credentials: false
-      # From its release: xeol's image is only on Docker Hub, which turns away
-      # runners' anonymous pulls.
-      - name: xeol
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/xeol.tar.gz"
-          curl -fsSL -o "$archive" "https://github.com/xeol-io/xeol/releases/download/v$XEOL_VERSION/xeol_${XEOL_VERSION}_linux_amd64.tar.gz"
-          echo "$XEOL_SHA256  $archive" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/xeol"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/xeol" xeol
-          echo "$RUNNER_TEMP/xeol" >> "$GITHUB_PATH"
       - name: Test the scan script
         run: python3 .github/scripts/test_security_scan.py
       - name: Scan
