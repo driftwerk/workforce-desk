@@ -24,13 +24,14 @@ vi.mock("../platform", () => ({
 }));
 
 /** What the local hub says of each folder. */
-let folders: Record<string, { git?: boolean; remote?: string }> = {};
+let folders: Record<string, { git?: boolean; remote?: string; untrusted?: boolean }> = {};
 
 beforeEach(() => {
   localStorage.clear();
   folders = {
     "/work/atlas": { git: true, remote: "github.com/acme/atlas" },
     "/work/notes": { git: false },
+    "/work/infra": { git: true, untrusted: true },
   };
   useChat.setState({ hubs: [{ id: "local", label: "This computer", url: "http://local.test", local: true, revision: "" }] as never });
   vi.stubGlobal(
@@ -114,6 +115,21 @@ it("opens on the last folder with the choices made there, and says when a folder
   fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/work/notes" } });
   await waitFor(() => expect(screen.getByText("That folder isn’t a git project, so there’s no separate copy to make.")).toBeTruthy());
   expect((screen.getByLabelText(/Work on a separate copy/) as HTMLInputElement).disabled).toBe(true);
+});
+
+it("says before it starts that Claude Code doesn't trust the folder yet, only for Claude Code", async () => {
+  hubWith(vi.fn());
+  render(<NewSession onClose={vi.fn()} />);
+  await act(async () => {});
+  const says = "Claude Code doesn’t trust this folder yet: it asks you to as the session starts, in its terminal.";
+  fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/work/infra" } });
+  await waitFor(() => expect(screen.getByText(says)).toBeTruthy());
+  fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
+  expect(screen.queryByText(says)).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Claude Code" }));
+  fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/work/atlas" } });
+  await waitFor(() => expect(screen.getByText("github.com/acme/atlas")).toBeTruthy());
+  expect(screen.queryByText(says)).toBeNull();
 });
 
 it("says a folder that isn't a git project plainly, and starts without a copy when asked", async () => {

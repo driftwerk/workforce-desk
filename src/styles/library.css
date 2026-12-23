@@ -284,6 +284,16 @@
 .lib-feed-line {
   margin: 0;
 }
+/* A feed waiting for its helper's OK: its Allow, then the helper's ask. */
+.lib-grant {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.lib-grant .approval-card {
+  align-self: stretch;
+}
 .lib-feed-table {
   width: 100%;
   border-collapse: collapse;

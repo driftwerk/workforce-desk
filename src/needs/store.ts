@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
-import { useDesk } from "../hub/store";
+import { engineListeners, useDesk, type EngineEvent } from "../hub/store";
+import { isCliDialog } from "../session/pending";
 import { useUi } from "../shell/ui";
 import { NEEDS_FEATURE, needsOf, type Need, type NeedAct } from "./api";
 
@@ -56,6 +57,24 @@ export async function needsMoved(hub: HubAccount): Promise<void> {
 /** Reads every hub's list again. */
 export const readAllNeeds = (): Promise<void> => Promise.all(needsHubs(useChat.getState()).map(needsMoved)).then(() => undefined);
 
+/** The dialog each session's CLI shows before it starts that a read of
+ *  the lists followed, by session. */
+const dialogsRead = new Map<string, string>();
+
+/** A session its CLI's own dialog holds is in your list as it starts to
+ *  wait, and out of it once the dialog is gone: the lists are read at
+ *  once, once each way. */
+export const dialogHeard = (e: EngineEvent): void => {
+  if (e.type !== "session") return;
+  const { id, pending } = e.session;
+  const dialog = pending && isCliDialog(pending) ? pending.id : undefined;
+  if (dialogsRead.get(id) === dialog) return;
+  if (dialog) dialogsRead.set(id, dialog);
+  else dialogsRead.delete(id);
+  void readAllNeeds();
+};
+engineListeners.add(dialogHeard);
+
 /** Every item across your hubs: the blocking ones, then the follow-ups,
  *  then the snoozed, then those settled lately, each hub's order kept
  *  within each. */
@@ -97,4 +116,7 @@ export async function actOnNeed(hubId: string, id: string, act: NeedAct): Promis
 }
 
 /** For a test: forget what was read. */
-export const resetNeeds = (): void => useNeedsYou.setState({ items: {}, picked: null });
+export const resetNeeds = (): void => {
+  dialogsRead.clear();
+  useNeedsYou.setState({ items: {}, picked: null });
+};

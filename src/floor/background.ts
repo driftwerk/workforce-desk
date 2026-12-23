@@ -1,5 +1,5 @@
 import type { Background, Session, SessionState } from "../hub/types";
-import { terminalAsk } from "../session/pending";
+import { dialogStatus, isCliDialog, terminalAsk } from "../session/pending";
 import { clock, durationOf } from "./time";
 
 /** A session's state in a word or two, where it is named. */
@@ -39,16 +39,19 @@ export const restartedLine = (s: Pick<Session, "state" | "restarted">): string |
 /** A session's status in words: "Restarted 18:32, re-checking its work"
  *  after a restart stopped its work, "Waiting on 2 background tasks · 6m"
  *  while its background work runs, "Desk has it" while its boss deals with
- *  what it waits on, else `labels`' word for its state. */
+ *  what it waits on, "Waiting for you to trust this folder" while its CLI's
+ *  own dialog holds it, else `labels`' word for its state. */
 export const statusOf = (
-  s: Pick<Session, "state" | "background"> & { restarted?: Session["restarted"]; bossHas?: string | null },
+  s: Pick<Session, "state" | "background"> & { restarted?: Session["restarted"]; bossHas?: string | null; pending?: Session["pending"] },
   labels: Readonly<Record<SessionState, string>>,
   now = Date.now(),
 ): string => {
   const restarted = restartedLine({ state: s.state, restarted: s.restarted ?? null });
   if (restarted) return restarted;
   const background = backgroundOf(s);
-  return background ? backgroundLine(background, now) : bossHandles(s) ? handledText(s) : labels[s.state];
+  if (background) return backgroundLine(background, now);
+  if (bossHandles(s)) return handledText(s);
+  return s.state === "blocked" && s.pending && isCliDialog(s.pending) ? dialogStatus(s.pending) : labels[s.state];
 };
 
 /** How its last turn failed, once that turn is over: "It stopped on its
@@ -63,7 +66,8 @@ export const sessionLine = (
   s: Pick<Session, "state" | "background" | "pending"> & { restarted?: Session["restarted"]; bossHas?: string | null; failed?: string | null },
   now = Date.now(),
 ): string =>
-  failedLine(s) ?? (s.pending && waitsOnYou(s) ? `${STATE_WORDS[s.state]} · ${terminalAsk(s.pending)}` : statusOf(s, STATE_WORDS, now));
+  failedLine(s) ??
+  (s.pending && waitsOnYou(s) && !isCliDialog(s.pending) ? `${STATE_WORDS[s.state]} · ${terminalAsk(s.pending)}` : statusOf(s, STATE_WORDS, now));
 
 /** A session's state as Desk shows it: one whose turn ended while work it
  *  started still runs is working, not done. */
