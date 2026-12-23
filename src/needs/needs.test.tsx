@@ -120,6 +120,8 @@ describe("the list", () => {
     expect(rowMeta(need("a"), NOW)).toBe("acme-web · a session waits · 3 hours");
     expect(rowMeta(need("b", { blocking: false, kind: "followup", source: undefined }), NOW)).toBe("Follow-up · 3 hours");
     expect(rowMeta(need("c", { blocking: false, kind: "message", source: "Slack message from bo" }), NOW)).toBe("Slack message from bo · Slack message · 3 hours");
+    expect(rowMeta(need("d", { blocking: false, kind: "invite", source: "Invitation from Ann" }), NOW)).toBe("Invitation from Ann · Invitation · 3 hours");
+    expect(rowMeta(need("e", { blocking: false, kind: "ticket", source: "Web" }), NOW)).toBe("Web · Ticket · 3 hours");
   });
 
   it("opens an item in Needs you", () => {
