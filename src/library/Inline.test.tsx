@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage, HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
@@ -56,13 +56,19 @@ class FakeHub {
   down = false;
   refuse: string | null = null;
   copied: Copy | null = null;
+  /** The helper its feeds wait for the OK of, if any. */
+  waiting: string | null = null;
   answer(method: string, path: string, body?: unknown): unknown {
     this.calls.push({ method, path, body });
     if (this.down) throw new Error("couldn’t connect");
     if (this.refuse) throw new HubError(400, this.refuse);
     const url = new URL(path, "http://hub");
     if (url.pathname === "/api/desk/library/feeds/read") {
-      return { feeds: (body as { feeds: { id: string }[] }).feeds.map(({ id }) => ({ id, frame: FRAME, rows: 2, fingerprint: "fp", error: null, fetched_at: AT, refreshing: false, sealed: false })), missing: [] };
+      const waits = this.waiting ? { frame: null, rows: 0, fingerprint: null, error: `${this.waiting} needs your OK before it can fetch this.`, grant: this.waiting } : {};
+      return { feeds: (body as { feeds: { id: string }[] }).feeds.map(({ id }) => ({ id, frame: FRAME, rows: 2, fingerprint: "fp", error: null, fetched_at: AT, refreshing: false, sealed: false, ...waits })), missing: [] };
+    }
+    if (url.pathname.endsWith("/allow")) {
+      return { ask: { request_id: "g1", question: `Atlas made a helper, ${this.waiting}, that reads pull requests. Allow it?`, lines: ["It may use:", "• github.pulls_list (only reads)", "It only reads."], everyone: false } };
     }
     if (url.pathname === "/api/desk/library/copy") {
       this.copied = body as Copy;
@@ -79,12 +85,14 @@ class FakeHub {
 }
 
 const fakes = vi.hoisted(() => new Map<string, FakeHub>());
+vi.mock("../hubs/surface", async (original) => ({ ...(await original<typeof import("../hubs/surface")>()), decideApproval: vi.fn(async () => "approved") }));
 vi.mock("../hub/client", async (original) => ({
   ...(await original<typeof import("../hub/client")>()),
   hubCall: vi.fn(async (hub: { id: string }, method: string, path: string, body?: unknown) => fakes.get(hub.id)!.answer(method, path, body)),
 }));
 
 const { useChat } = await import("../chat/store");
+const { decideApproval } = await import("../hubs/surface");
 const { useDesk } = await import("../hub/store");
 const { LIBRARY_FEATURE } = await import("./api");
 const { Message } = await import("../rooms/Message");
@@ -190,6 +198,33 @@ describe("a widget shown in a conversation", () => {
     shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
     await settled();
     expect(screen.getByText("Can’t reach the team hub right now. It shows here once it’s back.")).toBeTruthy();
+  });
+
+  it("waiting for its helper's OK, says so in words and asks it with one Allow", async () => {
+    teamHub.waiting = "pr-board";
+    shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
+    expect(await screen.findByText("pr-board needs your OK before it can fetch this.")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Allow pr-board…" })));
+    expect(teamHub.calls.at(-1)).toMatchObject({ method: "POST", path: `/api/desk/library/${THEIR_FEED}/allow` });
+    const ask = screen.getByRole("group", { name: "Allow pr-board" });
+    expect(ask.textContent).toContain("Atlas made a helper, pr-board, that reads pull requests. Allow it?");
+    expect(ask.textContent).toContain("• github.pulls_list (only reads)");
+    expect(ask.textContent).not.toContain("cmd:");
+    teamHub.waiting = null;
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Allow" })));
+    expect(decideApproval).toHaveBeenCalledWith(expect.objectContaining({ id: team.id }), "g1", "allow_once");
+    expect(await screen.findByText("Build (passed)")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Allow pr-board" })).toBeNull();
+  });
+
+  it("waiting for its helper's OK, says what No did and keeps waiting", async () => {
+    teamHub.waiting = "pr-board";
+    shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
+    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Allow pr-board…" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "No" })));
+    expect(decideApproval).toHaveBeenLastCalledWith(expect.objectContaining({ id: team.id }), "g1", "deny_once");
+    expect(within(screen.getByRole("group", { name: "Allow pr-board" })).getByRole("status").textContent).toBe("Left as it is: it won’t fetch until it’s allowed.");
+    expect(screen.getByText("pr-board needs your OK before it can fetch this.")).toBeTruthy();
   });
 
   it("says what its hub said when it refused to give it", async () => {

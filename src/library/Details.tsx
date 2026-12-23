@@ -7,6 +7,7 @@ import { plainError } from "../ui/plainError";
 import { libraryOf, type Item, type ItemDetail } from "./api";
 import { feedRefs, linksOf, useFeedRefs, useFeeds } from "./feeds";
 import { backToDraft, hubNamed, publishItem, removeItem, type Held } from "./store";
+import { GrantAllow } from "./GrantAllow";
 import { WidgetCard } from "./WidgetCard";
 import { canPublish, changeAsk, feedLine, NOUN, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
 
@@ -71,6 +72,7 @@ function FeedPreview({ hubId, item, fallback }: { hubId: string; item: Item; fal
         <p className="small muted">{feed?.refreshing || !feed ? "Waiting for its data…" : "No data yet."}</p>
       )}
       {line && <p className="small muted lib-feed-line">{line}</p>}
+      {feed?.grant && <GrantAllow hubId={at} feedId={refs[item.id]!.feedId} skill={feed.grant} />}
     </div>
   );
 }

@@ -5,9 +5,10 @@ import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
 import "../styles/computer.css";
 import { Unconnected } from "./Approvals";
+import { GrantButtons, GrantLines } from "./grant";
 import { cell, changes, folded, outcome, pending, sentence, summary, trusted, trustWords, UNDO, type BatchRequest, type BatchView, type ViewField } from "./batch";
 import { useChat } from "./store";
-import type { DeskBatch, HubAccount } from "./types";
+import type { DeskBatch, HubAccount, PermissionChoice } from "./types";
 
 /** How many of a card's requests show before "Show n more". */
 const SHOWN = 6;
@@ -191,14 +192,15 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
   }, [done, told]);
   const tick = (ids: readonly string[], on: boolean) =>
     setUnticked((was) => new Set(on ? [...was].filter((id) => !ids.includes(id)) : [...was, ...ids]));
-  const decide = async (requests: readonly BatchRequest[], approve: boolean) => {
+  const decide = async (requests: readonly BatchRequest[], choice: PermissionChoice) => {
     if (!hub || !requests.length || deciding.current) return;
     deciding.current = true;
     setBusy(true);
+    const approve = choice !== "deny_once";
     const trust = approve && trustToday && view?.trustable ? { batch: batch.id, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } : undefined;
     const answered = await decideApprovals(
       hub,
-      requests.map((r) => ({ request_id: r.request_id, choice: approve ? "allow_once" : "deny_once" })),
+      requests.map((r) => ({ request_id: r.request_id, choice })),
       trust,
     ).then(
       (results) => outcome(results, approve),
@@ -213,8 +215,10 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
     setBusy(false);
     setTold(answered);
   };
-  const lead = view ? `${view.agent.name} wants to ${sentence(view.action, view.requests.length)}.` : said;
-  const from = view && [view.from && `From ${view.from}.`, view.requests[0]?.reason.trim()].filter(Boolean).join(" ");
+  const grant = view?.grant;
+  const [question, ...lines] = view?.requests[0]?.reason.trim().split("\n") ?? [];
+  const lead = view ? (grant && question ? question : `${view.agent.name} wants to ${sentence(view.action, view.requests.length)}.`) : said;
+  const from = view && !grant && [view.from && `From ${view.from}.`, view.requests[0]?.reason.trim()].filter(Boolean).join(" ");
   const problem = told?.problem ?? unread;
   const careful = view ? UNDO[view.undo] : null;
   const selected = waiting.filter((r) => !unticked.has(r.request_id));
@@ -243,12 +247,15 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
             )}
             {!view ? (
               <span className="small muted">{gone ? "Nothing here waits on you." : unread ? "Its requests couldn’t be read." : "Reading its requests…"}</span>
+            ) : alone && grant ? (
+              <GrantLines lines={lines} />
             ) : alone ? (
               <OneRequest request={view.requests[0]!} />
             ) : (
               <ApprovalTable view={view} unticked={unticked} onTick={tick} />
             )}
-            {view && (
+            {view && grant && <GrantButtons everyone={grant.everyone} busy={busy} onAnswer={(choice) => void decide(alone ? waiting : selected, choice)} />}
+            {view && !grant && (
               <span className="dm-action-buttons approval-buttons">
                 {view.trustable && (
                   <label className="approval-trust small muted">
@@ -256,15 +263,15 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
                     {trustWords(view)}
                   </label>
                 )}
-                <button type="button" className="btn btn-ghost" aria-disabled={busy} onClick={() => void decide(waiting, false)}>
+                <button type="button" className="btn btn-ghost" aria-disabled={busy} onClick={() => void decide(waiting, "deny_once")}>
                   {alone ? "Deny" : "Deny all"}
                 </button>
                 {!alone && (
-                  <button type="button" className="btn" aria-disabled={busy || !selected.length} onClick={() => void decide(selected, true)}>
+                  <button type="button" className="btn" aria-disabled={busy || !selected.length} onClick={() => void decide(selected, "allow_once")}>
                     Approve selected ({selected.length})
                   </button>
                 )}
-                <button type="button" className={careful ? "btn" : "btn btn-approve"} aria-disabled={busy} onClick={() => void decide(waiting, true)}>
+                <button type="button" className={careful ? "btn" : "btn btn-approve"} aria-disabled={busy} onClick={() => void decide(waiting, "allow_once")}>
                   {alone ? "Approve" : `Approve all ${waiting.length}`}
                 </button>
               </span>

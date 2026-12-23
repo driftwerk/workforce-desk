@@ -348,6 +348,48 @@ describe("a batch's card", () => {
     expect(screen.getByRole("button", { name: "Approve all 12" })).toBeTruthy();
   });
 
+  it("asks a helper's grant in words, with Allow, No and, for an admin, Allow for everyone", async () => {
+    const helper = (everyone: boolean, over: Partial<BatchRequest> = {}): BatchView => ({
+      ...books([
+        request(
+          "g1",
+          [
+            { label: "Helper", value: "pr-board", kind: "mono" },
+            { label: "Only reads", value: "Yes", kind: "tag" },
+          ],
+          {
+            reason: "Robin made a helper, pr-board, that reads pull requests from GitHub. Allow it?\nIt may use:\n• github.pulls_list (only reads)\nIt only reads.\nWho can use it: yours, visible to private.",
+            ...over,
+          },
+        ),
+      ]),
+      action: { one: "let the helper pr-board use its tools", many: "let {n} helpers use their tools", service: "" },
+      connection: null,
+      from: null,
+      columns: ["Helper", "Only reads"],
+      grant: { everyone },
+    });
+    await show(helper(false));
+    const text = card().textContent!;
+    expect(text).toContain("Robin made a helper, pr-board, that reads pull requests from GitHub. Allow it?");
+    expect(text).toContain("• github.pulls_list (only reads)");
+    expect(text).toContain("Who can use it: yours, visible to private.");
+    expect(text).not.toMatch(/cmd:|wants to let/);
+    expect(within(card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["No", "Allow"]);
+    vi.mocked(decideApprovals).mockResolvedValue(results(["g1"], "approved"));
+    vi.mocked(readBatch).mockResolvedValue(helper(false, resolved("approved")));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Allow" })));
+    expect(sent()).toEqual([[{ request_id: "g1", choice: "allow_once" }]]);
+    expect(trustSent()).toEqual([undefined]);
+    cleanup();
+    vi.mocked(decideApprovals).mockReset();
+    await show(helper(true));
+    expect(within(card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["No", "Allow for everyone", "Allow"]);
+    vi.mocked(decideApprovals).mockResolvedValue(results(["g1"], "approved"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Allow for everyone" })));
+    expect(sent()).toEqual([[{ request_id: "g1", choice: "allow_always" }]]);
+  });
+
   it("offers Reconnect when its workspace isn't connected any more", () => {
     const opened = vi.fn();
     useUi.setState({ openSettings: opened } as never);
