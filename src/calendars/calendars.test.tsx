@@ -1151,8 +1151,11 @@ describe("free time shown in a conversation", () => {
     expect(shownCard.textContent).toContain("Invitations go from a Google calendar.");
   });
 
-  it("reads again when your calendars change", async () => {
-    await drawn();
+  it("reads again when your calendars change, and not as its message draws again", async () => {
+    const view = render(<FreeCard attributes={card} label="Free time" />);
+    await settled();
+    view.rerender(<FreeCard attributes={{ ...card }} label="Free time" />);
+    await settled();
     expect(frees()).toHaveLength(1);
     hub.busy = [];
     await act(() => store.calendarsMoved(local));

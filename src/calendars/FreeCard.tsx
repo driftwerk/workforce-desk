@@ -33,7 +33,8 @@ function Note({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function FreeCard({ attributes, label }: { attributes: Readonly<Record<string, string>>; label: string }) {
-  const ask = useMemo(() => cardAsk(attributes), [attributes]);
+  const said = JSON.stringify(attributes);
+  const ask = useMemo(() => cardAsk(JSON.parse(said) as Record<string, string>), [said]);
   const hub = useChat(calendarsHub);
   if ("said" in ask) return <Note label={label}>{ask.said}</Note>;
   if (!hub) return <Note label={label}>Free time is read from the calendars on Desk’s own hub, which isn’t running just now.</Note>;
