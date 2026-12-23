@@ -288,7 +288,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     [history?.messages, history?.loadedAt, liveShown, around, byClientIds, starting, aside],
   );
   const drawer = useStepsDrawer();
-  const slot = useTurnSlot(isRunning(convo), timeline.shown.findLast((m) => m.role === "user")?.id ?? null);
+  const slot = useTurnSlot(isRunning(convo) && !answeringIn(convo), timeline.shown.findLast((m) => m.role === "user")?.id ?? null);
   const listRef = useCallback(
     (el: HTMLDivElement | null) => {
       slot.list(el);
@@ -405,7 +405,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const editGivenBack = useStable((why: string, restored: boolean) =>
     setEditNote(`${agent?.name}’s hub didn’t take your edit${why ? ` (${why})` : ""}.${restored ? " Your words are back in the box." : ""}`),
   );
-  const openSteps = useCallback((id: string) => drawer.open({ kind: "message", id }), [drawer.open]);
+  const openSteps = useCallback((id: string, from: HTMLElement) => drawer.open({ kind: "message", id }, from), [drawer.open]);
   const threadStarted = useStable((id: string) => {
     latest();
     // Beside the DM in Rooms; a pane or the side panel stays as it is, its

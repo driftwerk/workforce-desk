@@ -57,18 +57,18 @@ describe("the activity line", () => {
     act(() => useChat.setState({ paused: { [KEY]: { since: T0 - 14_000, at: T0, steps: 2 } } }));
     rerender(line({ convo: { ...busy(), working: null } }));
     expect(group().textContent).toContain("Paused");
+    expect(screen.queryByRole("button", { name: /Pause Allan|Stop Allan/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     expect(resume).toHaveBeenCalledWith(KEY);
-    expect(screen.queryByRole("button", { name: "Pause Allan" })).toBeNull();
   });
 
   it("opens the turn's steps, or the last answer's once Allan is ready", () => {
     const { rerender } = render(line({ convo: busy() }));
     fireEvent.click(screen.getByRole("button", { name: /Details/ }));
-    expect(onOpen).toHaveBeenLastCalledWith({ kind: "live" });
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: "live" }, expect.any(HTMLButtonElement));
     rerender(line({ last: { id: "a1", label: "Thought for 41s · 6 steps" } }));
     fireEvent.click(screen.getByRole("button", { name: "Last turn: Thought for 41s · 6 steps ›" }));
-    expect(onOpen).toHaveBeenLastCalledWith({ kind: "message", id: "a1" });
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: "message", id: "a1" }, expect.any(HTMLButtonElement));
   });
 
   it("offers no Stop for a turn answering in a thread, and says so", () => {
@@ -111,6 +111,16 @@ describe("what's queued, on the line", () => {
     expect([...document.querySelectorAll(".queued-text")].map((e) => e.textContent)).toEqual(["and staging", "then tell me"]);
     expect(document.querySelector(".activity-queue")!.closest("form")).toBeNull();
     fireEvent.keyDown(screen.getByText("and staging"), { key: "Escape" });
+    expect(document.querySelector(".queued-text")).toBeNull();
+  });
+
+  it("doesn't open by itself again once what was queued has gone", () => {
+    render(line({ convo: busy() }));
+    queue();
+    fireEvent.click(screen.getByRole("button", { name: "2 queued" }));
+    act(() => useChat.setState({ queues: { [KEY]: { items: [], paused: false } } }));
+    queue();
+    expect(screen.getByRole("button", { name: "2 queued" }).getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector(".queued-text")).toBeNull();
   });
 

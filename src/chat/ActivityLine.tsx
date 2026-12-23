@@ -71,7 +71,7 @@ export function ActivityLine({
   last?: { id: string; label: string } | null;
   /** The drawer is open on the turn under way. */
   open: boolean;
-  onOpen: (target: DrawerTarget) => void;
+  onOpen: (target: DrawerTarget, from: HTMLElement) => void;
 }) {
   const paused = useChat((s) => s.paused[turnKey]);
   const queue = useChat((s) => s.queues[queueKey]);
@@ -97,7 +97,7 @@ export function ActivityLine({
         {said}
       </span>
       {here && view ? (
-        <button type="button" className="activity-open" aria-expanded={open} aria-haspopup="dialog" onClick={() => onOpen({ kind: "live" })}>
+        <button type="button" className="activity-open" aria-expanded={open} aria-haspopup="dialog" onClick={(e) => onOpen({ kind: "live" }, e.currentTarget)}>
           <span className={`status-dot${MOVING.has(view.status) ? " status-dot-live" : ""}`} aria-hidden="true" />
           <span key={words} className="activity-words">
             {words}
@@ -116,7 +116,7 @@ export function ActivityLine({
             {words}
           </span>
           {last && !elsewhere && (
-            <button type="button" className="link small activity-last" aria-haspopup="dialog" onClick={() => onOpen({ kind: "message", id: last.id })}>
+            <button type="button" className="link small activity-last" aria-haspopup="dialog" onClick={(e) => onOpen({ kind: "message", id: last.id }, e.currentTarget)}>
               Last turn: {last.label} ›
             </button>
           )}
@@ -134,7 +134,7 @@ export function ActivityLine({
             Pause
           </button>
         ))}
-      {(here || waiting) && (
+      {((here && view?.status !== "paused") || waiting) && (
         <button type="button" className="btn turn-btn turn-stop" aria-label={`Stop ${name}`} title={`Stop ${name} (Esc)`} onClick={() => cancel(here ? turnKey : queueKey)}>
           {STOP}
           Stop
@@ -151,10 +151,13 @@ function QueuedOnLine({ queueKey, name, busy }: { queueKey: string; name: string
   const queue = useChat((s) => s.queues[queueKey]);
   const [open, setOpen] = useState(false);
   const editing = !!queue?.editing;
+  const label = queueLabel(queue);
   useEffect(() => {
     if (editing) setOpen(true);
   }, [editing]);
-  const label = queueLabel(queue);
+  useEffect(() => {
+    if (!label) setOpen(false);
+  }, [label]);
   if (!label) return null;
   return (
     <span className="activity-queued">

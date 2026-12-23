@@ -150,24 +150,24 @@ describe("a DM while its agent works", () => {
     expect(document.activeElement).toBe(chip);
   });
 
-  it("opens the turn's steps from the line, and closes them by itself when the answer comes", async () => {
+  it("opens the turn's steps from the line, and closes them by itself when the answer comes, the focus going back to the box", async () => {
     const s = await open();
     const ref = await working(s);
     fireEvent.click(within(line()).getByRole("button", { name: /Details/ }));
     const drawer = screen.getByRole("dialog", { name: "What Allan is doing" });
     expect(within(drawer).getByText("Reading deploy.log", { selector: ".turn-current-title" })).toBeTruthy();
-    box().focus();
+    expect(drawer.contains(document.activeElement)).toBe(true);
     await answers(s, ref);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(box());
   });
 
-  it("keeps the drawer open on the answer's steps when you're using it as the turn ends", async () => {
+  it("keeps the drawer open on the answer's steps when you've used it as the turn ends", async () => {
     const s = await open();
     const ref = await working(s);
     fireEvent.click(within(line()).getByRole("button", { name: /Details/ }));
     const drawer = screen.getByRole("dialog", { name: "What Allan is doing" });
-    within(drawer).getByRole("button", { name: "Close the steps" }).focus();
+    fireEvent.pointerDown(within(drawer).getByText("Reading deploy.log", { selector: ".turn-current-title" }));
     await answers(s, ref);
     const now = screen.getByRole("dialog", { name: "What Allan did" });
     expect(within(now).getByText("fs.read: deploy.log")).toBeTruthy();

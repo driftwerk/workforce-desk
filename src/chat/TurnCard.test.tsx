@@ -106,7 +106,7 @@ describe("how a turn ended", () => {
     const onSteps = vi.fn();
     render(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3, tokens: 42_000, cost: 0.31 }} latest onSteps={onSteps} />);
     fireEvent.click(screen.getByRole("button", { name: "Thought for 1m 05s · 3 steps" }));
-    expect(onSteps).toHaveBeenCalledWith("r1");
+    expect(onSteps).toHaveBeenCalledWith("r1", expect.any(HTMLButtonElement));
     expect(screen.queryByText("Done")).toBeNull();
   });
 

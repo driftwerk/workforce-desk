@@ -57,7 +57,7 @@ afterEach(() => {
 type Row = { id: string; h: number };
 
 function Chat({ running, rows }: { running: boolean; rows: Row[] }) {
-  const from = rows.findLast((r) => r.id.startsWith("u"))?.id ?? null;
+  const from = rows.findLast((r) => r.id.startsWith("u") || r.id.startsWith("k"))?.id ?? null;
   const slot = useTurnSlot(running, from);
   useLayoutEffect(() => slot.fit());
   return (
@@ -114,9 +114,24 @@ describe("the room a turn holds", () => {
     expect(spacer()).toBeNull();
   });
 
-  it("starts again from your next message", () => {
+  it("starts again with the next turn", () => {
     const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
+    rerender(<Chat running={false} rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
     rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }, { id: "u2", h: 40 }]} />);
     expect(spacer()!.style.height).toBe(`${RESERVE_PX}px`);
+  });
+
+  it("holds through your message becoming the hub's copy under another id", () => {
+    const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
+    rerender(<Chat running={false} rows={[{ id: "u1", h: 60 }, { id: "a1", h: 120 }]} />);
+    expect(spacer()!.style.height).toBe("300px");
+    rerender(<Chat running={false} rows={[{ id: "k1", h: 60 }, { id: "a1", h: 120 }]} />);
+    expect(spacer()!.style.height).toBe("300px");
+  });
+
+  it("holds through a message you send into the turn as it runs", () => {
+    const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
+    rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }, { id: "u2", h: 40 }]} />);
+    expect(listHeight()).toBe(60 + 420 + 40 + 420);
   });
 });

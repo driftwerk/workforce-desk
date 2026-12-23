@@ -392,7 +392,7 @@ export function TurnOutcome({
   asked?: ChatMessage;
   done?: TurnDone;
   latest: boolean;
-  onSteps: (id: string) => void;
+  onSteps: (id: string, from: HTMLElement) => void;
 }) {
   const quiet = useSettings((s) => s.chatActivity === "quiet");
   if (message.status === "error" && !message.superseded)
@@ -413,7 +413,7 @@ export function TurnOutcome({
   const label = quiet || message.status === "streaming" ? null : thoughtLabel(done, stepCount(message));
   return (
     label && (
-      <button type="button" className="thought-chip" aria-haspopup="dialog" onClick={() => onSteps(message.id)}>
+      <button type="button" className="thought-chip" aria-haspopup="dialog" onClick={(e) => onSteps(message.id, e.currentTarget)}>
         {label}
         <span aria-hidden="true"> ›</span>
       </button>

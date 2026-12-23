@@ -13,29 +13,34 @@ import type { ChatMessage, ToolCall } from "./types";
  *  turn behind an answer did. */
 export type DrawerTarget = { kind: "live" } | { kind: "message"; id: string };
 
-/** A chat's drawer: what it shows, opened from a control that gets the
- *  focus back when it closes from inside. */
+/** A chat's drawer: what it shows, opened `from` a control that gets the
+ *  focus back when it closes from inside, or the chat's box once that
+ *  control has gone. */
 export function useStepsDrawer() {
   const [target, setTarget] = useState<DrawerTarget | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const open = useCallback((next: DrawerTarget) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const open = useCallback((next: DrawerTarget, from: HTMLElement) => {
+    opener.current = from;
     setTarget(next);
   }, []);
-  const close = useCallback((refocus: boolean) => {
+  const close = useCallback((refocus: HTMLElement | null) => {
     setTarget(null);
-    if (refocus && opener.current?.isConnected) opener.current.focus();
+    if (refocus) (opener.current?.isConnected ? opener.current : refocus).focus();
   }, []);
   return { target, open, close, setTarget };
 }
+
+/** The box a chat's drawer `el` is beside, to type in. */
+const boxBeside = (el: HTMLElement | null): HTMLElement | null =>
+  el?.closest(".thread-body, .room")?.querySelector<HTMLElement>("[data-composer] textarea") ?? null;
 
 /** What an answer's turn ran: as its hub kept it, else as it was heard. */
 const stepsShownOf = (m: ChatMessage) => (m.steps?.length ? stepsOf(m.steps) : toolSteps(m.tools, Date.now(), true));
 
 /** The steps of a chat's turn, beside it and over it: opening it never
  *  changes the chat's width, so nothing in it moves. The turn under way
- *  closes it when it ends, unless you're in it: then it shows what the
- *  turn's answer did, where that's kept. */
+ *  closes it when it ends, unless you've used it since it opened: then it
+ *  shows what the turn's answer did, where that's known. */
 export function StepsDrawer({
   chatKey,
   name,
@@ -55,7 +60,9 @@ export function StepsDrawer({
   /** The chat's messages as shown: the answers a target can be. */
   shown: readonly ChatMessage[];
   onTarget: (target: DrawerTarget) => void;
-  onClose: (refocus: boolean) => void;
+  /** Closes it, the focus going back if it was in it (else `refocus` is
+   *  null). */
+  onClose: (refocus: HTMLElement | null) => void;
 }) {
   const paused = useChat((s) => s.paused[chatKey]);
   const live = convo ? liveOf(convo, paused) : null;
@@ -64,7 +71,8 @@ export function StepsDrawer({
   const answer = shown.findLast((m) => m.role === "assistant" && !m.note);
   const box = useRef<HTMLElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
-  const within = () => !!box.current?.contains(document.activeElement);
+  const used = useRef(false);
+  const close = useCallback(() => onClose(box.current?.contains(document.activeElement) ? boxBeside(box.current) : null), [onClose]);
   const ended = target.kind === "live" && !live;
   const gone = target.kind === "message" && !message;
   useEffect(() => {
@@ -72,10 +80,9 @@ export function StepsDrawer({
   }, [target.kind]);
   useEffect(() => {
     if (!ended && !gone) return;
-    const using = within();
-    if (ended && using && answer && stepCount(answer)) onTarget({ kind: "message", id: answer.id });
-    else onClose(using);
-  }, [ended, gone, answer, onTarget, onClose]);
+    if (ended && used.current && answer && stepCount(answer)) onTarget({ kind: "message", id: answer.id });
+    else close();
+  }, [ended, gone, answer, onTarget, close]);
   const { nudge, restartStep } = useChat.getState();
   const steps = message ? stepsShownOf(message) : [];
   const title = target.kind === "live" ? `What ${name} is doing` : `What ${name} did`;
@@ -85,11 +92,13 @@ export function StepsDrawer({
       className="steps-drawer"
       role="dialog"
       aria-label={title}
+      onPointerDown={() => (used.current = true)}
       onKeyDown={(e) => {
+        used.current = true;
         if (e.key !== "Escape") return;
         e.preventDefault();
         e.stopPropagation();
-        onClose(true);
+        onClose(boxBeside(box.current));
       }}
     >
       <header className="steps-drawer-head">
@@ -99,7 +108,7 @@ export function StepsDrawer({
           </h2>
           {message && <span className="faint small">For the {time(message.at)} answer</span>}
         </span>
-        <button type="button" className="icon-btn-sm" aria-label="Close the steps" onClick={() => onClose(true)}>
+        <button type="button" className="icon-btn-sm" aria-label="Close the steps" onClick={() => onClose(boxBeside(box.current))}>
           <svg width="11" height="11" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <path d="M3 3l8 8M11 3l-8 8" />
           </svg>

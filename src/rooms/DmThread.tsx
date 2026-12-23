@@ -418,7 +418,7 @@ export function DmThreadBody({
     },
     [slot.list, stay.list],
   );
-  const openSteps = useCallback((id: string) => drawer.open({ kind: "message", id }), [drawer.open]);
+  const openSteps = useCallback((id: string, from: HTMLElement) => drawer.open({ kind: "message", id }, from), [drawer.open]);
   useLayoutEffect(() => {
     slot.fit();
     stay.keep();
