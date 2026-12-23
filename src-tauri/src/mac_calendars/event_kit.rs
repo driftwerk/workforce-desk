@@ -63,15 +63,6 @@ impl EventKit {
         Self { jobs }
     }
 
-    /// `read`, unless Desk lost full access while it ran: then EventKit's
-    /// empty answer isn't the calendars' truth.
-    fn still_allowed<T>(read: T) -> Result<T, String> {
-        match status() {
-            Access::Granted => Ok(read),
-            _ => Err(ACCESS_OFF.to_string()),
-        }
-    }
-
     /// `job` run on the store's thread: what it returns.
     async fn run<T: Send + 'static>(
         &self,
@@ -84,6 +75,15 @@ impl EventKit {
             }))
             .map_err(|_| UNREACHED.to_string())?;
         rx.await.map_err(|_| UNREACHED.to_string())
+    }
+}
+
+/// `read`, unless Desk lost full access while it ran: then EventKit's
+/// empty answer isn't the calendars' truth.
+fn still_allowed<T>(read: T) -> Result<T, String> {
+    match status() {
+        Access::Granted => Ok(read),
+        _ => Err(ACCESS_OFF.to_string()),
     }
 }
 
