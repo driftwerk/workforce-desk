@@ -1,5 +1,7 @@
 import { useChat } from "../chat/store";
 import { localKey, openLocalDm } from "../overview/people";
+import { deskState } from "../restore/boot";
+import { draftKey, readDraft } from "../restore/drafts";
 import { useOverview } from "../overview/store";
 import type { Problem } from "./problem";
 import { redact } from "./redact";
@@ -55,4 +57,17 @@ export function askAgent(id: string, text: string): boolean {
 export function askDeskTo(text: string): boolean {
   const id = useOverview.getState().manager?.agentId;
   return id ? askAgent(id, text) : false;
+}
+
+/** Opens Desk's chat with `text` written in its box after anything already
+ *  there, to finish and send. False when there's no Desk agent on this
+ *  computer to ask. */
+export function writeToDesk(text: string): boolean {
+  const id = useOverview.getState().manager?.agentId;
+  const key = id ? localKey(id) : null;
+  if (!id || !key) return false;
+  const was = readDraft(draftKey.dm(key)).trimEnd();
+  deskState.set(draftKey.dm(key), was ? `${was}\n\n${text}` : text);
+  openLocalDm(id);
+  return true;
 }
