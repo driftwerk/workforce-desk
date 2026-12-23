@@ -908,13 +908,25 @@ async fn delete(engine: &impl Engine, group: &str) -> Result<bool, String> {
 
 /// The machine's steps, narrowing (`first`) and the rest: each grant this
 /// writes that isn't wanted any more deleted; each that changes written
-/// as no more than both first ([`meet`]); then what is wanted.
+/// as no more than both first ([`meet`]); then what is wanted. A plan's
+/// grant whose sessions another plan's grant now holds (the plan proposed
+/// again) goes only once that one is written, which takes them over on the
+/// machine, so none is let go meanwhile; on an engine that refuses a
+/// session another grant still names, that one is written again after.
 fn plan(
     held: &BTreeMap<String, Value>,
     wanted: &BTreeMap<String, (Value, Option<DateTime<Utc>>)>,
     remote: &BTreeSet<String>,
 ) -> (Steps, Steps) {
+    let handing = |group: &str, members: &BTreeSet<String>| {
+        plan_of(group).is_some()
+            && wanted.iter().any(|(g, (w, _))| {
+                g != group && plan_of(g).is_some() && !members_of(w).is_disjoint(members)
+            })
+    };
     let mut first = Vec::new();
+    let mut gone = Vec::new();
+    let mut handed = BTreeSet::new();
     for (group, h) in held.iter().filter(|(_, h)| ours(h)) {
         match wanted.get(group) {
             Some((w, _)) if !remote.contains(group) => {
@@ -924,15 +936,28 @@ fn plan(
                     first.push((group.clone(), Step::Write(m, None)));
                 }
             }
+            _ if handing(group, &members_of(h)) => {
+                handed.extend(members_of(h));
+                gone.push((group.clone(), Step::Delete));
+            }
             _ => first.push((group.clone(), Step::Delete)),
         }
     }
-    let then = wanted
+    let writes: Steps = wanted
         .iter()
         .filter(|(g, _)| !remote.contains(*g))
         .filter(|(g, _)| held.get(*g).is_none_or(ours))
         .map(|(g, (w, yes))| (g.clone(), Step::Write(w.clone(), *yes)))
         .collect();
+    let again: Steps = writes
+        .iter()
+        .filter(|(g, step)| {
+            plan_of(g).is_some()
+                && matches!(step, Step::Write(w, _) if !members_of(w).is_disjoint(&handed))
+        })
+        .cloned()
+        .collect();
+    let then = writes.into_iter().chain(gone).chain(again).collect();
     (first, then)
 }
 
