@@ -169,7 +169,7 @@ export interface Cleared {
 export async function clearFinished(days: number, dryRun: boolean, transcripts = false): Promise<Cleared> {
   const { engines } = useDesk.getState();
   const machines = [LOCAL, ...Object.keys(engines).filter((m) => m !== LOCAL && engines[m]?.loaded)];
-  const tried = await Promise.allSettled(machines.map((m) => hubOf(m).clearFinished({ olderThanDays: days, dryRun, transcripts })));
+  const tried = await Promise.allSettled(machines.map(async (m) => hubOf(m).clearFinished({ olderThanDays: days, dryRun, transcripts })));
   return tried.reduce<Cleared>(
     (c, r, i) =>
       r.status === "fulfilled"
