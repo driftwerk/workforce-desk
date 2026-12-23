@@ -7,6 +7,14 @@ import type { Acted, Item, Undone } from "./api";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
 vi.mock("../ui/askDesk", () => ({ useCanAskDesk: () => true, askDeskTo: () => true }));
+const placed = vi.hoisted(() => [] as unknown[]);
+vi.mock("../dashboards/store", async (original) => ({
+  ...(await original<typeof import("../dashboards/store")>()),
+  addToDashboard: vi.fn(async (item: unknown) => {
+    placed.push(item);
+    return "d1";
+  }),
+}));
 
 /** A hub that keeps one app, answering its routes as the hub does. */
 class AppHub {
@@ -168,6 +176,14 @@ describe("an app", () => {
     await mount(app(), [LIBRARY_FEATURE]);
     expect(screen.getByText("This workspace can’t run apps’ actions yet.")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Look" }).every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it("is added to a dashboard following what's published, or a draft at its version", async () => {
+    await mount(app());
+    fireEvent.click(screen.getByRole("button", { name: "Add to a dashboard" }));
+    await settled();
+    expect(placed.at(-1)).toEqual({ hub: "dw", item: APP_ID, version: undefined });
+    expect(screen.getByText("Added “Explain bank lines” to a dashboard.")).toBeTruthy();
   });
 
   it("says when it's gone", () => {

@@ -14,6 +14,7 @@ import {
 import { useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
+import { addToDashboard, dashboardsHub } from "../dashboards/store";
 import { DESK_RICH_HOST } from "../shell/richHost";
 import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
@@ -93,14 +94,31 @@ function Opened({ held }: { held: Held }) {
 function AppHead({ held: { hubId, item } }: { held: Held }) {
   const hubLabel = useChat((s) => s.hubs.find((h) => h.id === hubId)?.label ?? "");
   const canAsk = useCanAskDesk();
+  const canPlace = useChat((s) => !!dashboardsHub(s));
+  const [placed, setPlaced] = useState<string | null>(null);
   const status = statusOf(item);
   const source = [sourceOf(item.wired), hubLabel].filter(Boolean).join(" · ");
+  const place = () =>
+    addToDashboard({ hub: hubId, item: item.id, version: item.published === null ? item.version : undefined }).then(
+      () => setPlaced(`Added “${item.name}” to a dashboard.`),
+      (e: unknown) => setPlaced(plainError(e)),
+    );
   return (
     <header className="screen-head lib-app-head">
       <h1 className="display-lg">{item.name}</h1>
       <span className={`status-chip tone-${status.tone}`}>{status.text}</span>
       {source && <span className="small muted">{source}</span>}
       <span className="lib-gap" />
+      {placed && (
+        <span className="small muted" aria-live="polite">
+          {placed}
+        </span>
+      )}
+      {canPlace && (
+        <button type="button" className="btn" onClick={() => void place()}>
+          Add to a dashboard
+        </button>
+      )}
       {item.mine && canAsk && (
         <button type="button" className="btn" onClick={() => askDeskTo(changeAsk(item, hubLabel))}>
           Change it with Desk
