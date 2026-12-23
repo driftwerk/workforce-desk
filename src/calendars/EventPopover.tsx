@@ -5,11 +5,23 @@ import type { Calendar, Occurrence } from "./api";
 import { calColour } from "./colour";
 import { EventForm, type Notice } from "./EventForm";
 import { draftOf, whenText } from "./layout";
+import { Said } from "./run";
 
 /** What an event's details say under it, when it has no notes: where a
  *  change to it goes. */
 const changesGo = (calendar: Calendar | undefined): string =>
   !calendar ? "" : calendar.source.kind === "ics" ? "Read-only: it comes from a calendar link." : calendar.source.kind === "desk" ? "" : `To change it, ask Desk: it changes ${calendar.where} with your go-ahead.`;
+
+/** An event's own link, when it is a web page: a calendar link's events
+ *  say what they like, so nothing else is opened. */
+export const webLink = (link: string | undefined): string | null => {
+  if (!link) return null;
+  try {
+    return ["http:", "https:"].includes(new URL(link).protocol) ? link : null;
+  } catch {
+    return null;
+  }
+};
 
 /** What Desk is asked about an event: its title, when it is and its
  *  calendar, in words. */
@@ -36,6 +48,7 @@ export function EventPopover({
   const canEdit = !!calendar && calendar.source.kind === "desk" && calendar.writable && o.editable;
   if (editing && calendar) return <EventForm zone={zone} writable={[calendar]} draft={draftOf(o.when, zone)} editing={{ occurrence: o, calendar }} onDeleted={onDeleted} onClose={onClose} />;
   const note = o.notes?.trim() || changesGo(calendar);
+  const link = webLink(o.link);
   return (
     <div className="cal-pop">
       <b className="cal-pop-title">{o.title}</b>
@@ -55,19 +68,15 @@ export function EventPopover({
           {o.attendees.length === 1 ? "1 guest" : `${o.attendees.length} guests`}: {o.attendees.map((a) => a.name ?? a.email).join(", ")}
         </span>
       )}
-      {said && (
-        <p className="small state-blocked" role="alert">
-          {said}
-        </p>
-      )}
+      <Said said={said} />
       <div className="cal-pop-acts">
         {canEdit && (
           <button type="button" className="btn btn-sm" onClick={() => setEditing(true)}>
             Edit
           </button>
         )}
-        {o.link && (
-          <button type="button" className="btn btn-sm" onClick={() => openUrl(o.link!)}>
+        {link && (
+          <button type="button" className="btn btn-sm" onClick={() => openUrl(link)}>
             Open it
           </button>
         )}

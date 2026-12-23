@@ -9,6 +9,7 @@ import { plainError } from "../ui/plainError";
 import { openPane, useRecheckOnFocus } from "../ui/privacy";
 import { COLOURS, type Colour, type GoogleAccount, type ICloud, type MacCalendar, type NewCalendar } from "./api";
 import { calColour } from "./colour";
+import { Said, useRun } from "./run";
 import {
   addCalendar,
   allowMac,
@@ -31,28 +32,6 @@ const EVERY: readonly (readonly [number, string])[] = [
   [86400, "Every day"],
   [900, "Every 15 minutes"],
 ];
-
-/** A pane's busy state and what went wrong, and how to run what it does. */
-const useRun = () => {
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
-  const run = async (act: () => Promise<void>) => {
-    setBusy(true);
-    setSaid(null);
-    try {
-      await act();
-    } catch (e) {
-      setSaid(plainError(e));
-    }
-    setBusy(false);
-  };
-  const shown = said && (
-    <p className="small state-blocked" role="alert">
-      {said}
-    </p>
-  );
-  return { busy, run, shown };
-};
 
 /** A calendar of another source, as its pane lists it. */
 interface Offered {
@@ -90,7 +69,7 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
   const hub = useChat(calendarsHub);
   const [google, setGoogle] = useState<Connector | null>(null);
   const [connecting, setConnecting] = useState(false);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const connections = hub ? connectionsOf(hub) : null;
   const toggle = (account: GoogleAccount, c: Offered) =>
     run(async () => {
@@ -109,13 +88,7 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
       <b className="cal-pane-head">Google accounts</b>
       <span className="small muted">One connection per Google account. Connect as many as you like; changes Desk makes to them ask you first.</span>
       {accounts === null && <span className="small faint">Reading your Google accounts…</span>}
-      {unread ? (
-        <p className="small state-blocked" role="alert">
-          {unread}
-        </p>
-      ) : (
-        accounts?.length === 0 && <span className="small faint">No Google account is connected yet.</span>
-      )}
+      {unread ? <Said said={unread} /> : accounts?.length === 0 && <span className="small faint">No Google account is connected yet.</span>}
       {accounts?.map((a) => (
         <section key={a.account} className="cal-account" aria-label={a.account}>
           <div className="cal-account-head">
@@ -127,7 +100,7 @@ function GooglePane({ accounts, unread, onRead }: { accounts: GoogleAccount[] | 
           <Toggles calendars={a.calendars} busy={busy} onToggle={(c) => void toggle(a, c)} />
         </section>
       ))}
-      {shown}
+      <Said said={said} />
       {connecting && google && connections ? (
         <AppSignIn
           api={connections}
@@ -155,7 +128,7 @@ function LinkPane({ onDone }: { onDone: () => void }) {
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [every, setEvery] = useState(3600);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const subscribe = () =>
     run(async () => {
       await addCalendar({ ics: { url: url.trim(), name: name.trim(), every_secs: every } });
@@ -171,7 +144,9 @@ function LinkPane({ onDone }: { onDone: () => void }) {
       }}
     >
       <b className="cal-pane-head">Calendar link (.ics)</b>
-      <span className="small muted">Paste a link to a public or shared calendar: holidays, a school term, a team’s rota. It’s read-only; Desk checks the link for changes.</span>
+      <span className="small muted">
+        Paste a link (https:// or webcal://) to a public or shared calendar: holidays, a school term, a team’s rota. It’s read-only; Desk checks the link for changes.
+      </span>
       <label className="field-stack">
         <span className="field-label">Link</span>
         <input type="url" placeholder="https://example.org/calendar.ics" value={url} disabled={busy} onChange={(e) => setUrl(e.target.value)} />
@@ -192,7 +167,7 @@ function LinkPane({ onDone }: { onDone: () => void }) {
           </select>
         </label>
       </div>
-      {shown}
+      <Said said={said} />
       <div className="cal-pane-foot">
         <button type="submit" className="btn btn-signal" disabled={busy || !url.trim() || !name.trim()}>
           Subscribe
@@ -205,7 +180,7 @@ function LinkPane({ onDone }: { onDone: () => void }) {
 function NewPane({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [colour, setColour] = useState<Colour>(1);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const create = () =>
     run(async () => {
       await addCalendar({ desk: { name: name.trim(), colour } });
@@ -247,7 +222,7 @@ function NewPane({ onDone }: { onDone: () => void }) {
         </div>
       </div>
       <span className="small faint">Only you can see it.</span>
-      {shown}
+      <Said said={said} />
       <div className="cal-pane-foot">
         <button type="submit" className="btn btn-signal" disabled={busy || !name.trim()}>
           Create calendar
@@ -269,7 +244,7 @@ function MacPane() {
   const [access, setAccess] = useState<ThisMac | null>(null);
   const [calendars, setCalendars] = useState<MacCalendar[] | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const read = useCallback(async () => {
     try {
       setCalendars((await macCalendars()).calendars);
@@ -315,9 +290,7 @@ function MacPane() {
       )}
       {access === "denied" && (
         <>
-          <p className="small state-blocked" role="alert">
-            {MAC_OFF}
-          </p>
+          <Said said={MAC_OFF} />
           <div className="cal-pane-foot">
             <button type="button" className="btn" onClick={() => void openPane("calendars")}>
               Open System Settings
@@ -325,18 +298,10 @@ function MacPane() {
           </div>
         </>
       )}
-      {access === "restricted" && (
-        <p className="small state-blocked" role="alert">
-          {MAC_RESTRICTED}
-        </p>
-      )}
+      {access === "restricted" && <Said said={MAC_RESTRICTED} />}
       {access === "unsupported" && <span className="small faint">Desk can’t see this computer’s own calendars.</span>}
       {access === "granted" && calendars === null && <span className="small faint">Reading this computer’s calendars…</span>}
-      {access === "granted" && unread && (
-        <p className="small state-blocked" role="alert">
-          {unread}
-        </p>
-      )}
+      {access === "granted" && <Said said={unread} />}
       {access === "granted" && calendars?.length === 0 && !unread && <span className="small faint">This computer’s Calendar app has no calendars yet.</span>}
       {access === "granted" &&
         calendars &&
@@ -348,7 +313,7 @@ function MacPane() {
             <Toggles calendars={cals} busy={busy} onToggle={(c) => void toggle(c)} />
           </section>
         ))}
-      {shown}
+      <Said said={said} />
     </div>
   );
 }
@@ -356,7 +321,7 @@ function MacPane() {
 function ICloudSignIn({ onConnected, onCancel }: { onConnected: (now: ICloud) => void; onCancel?: () => void }) {
   const [appleId, setAppleId] = useState("");
   const [password, setPassword] = useState("");
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const connect = () =>
     run(async () => {
       const now = await connectIcloud(appleId.trim(), password.trim());
@@ -397,7 +362,7 @@ function ICloudSignIn({ onConnected, onCancel }: { onConnected: (now: ICloud) =>
           />
         </label>
       </div>
-      {shown}
+      <Said said={said} />
       <div className="cal-pane-foot">
         <button type="submit" className="btn btn-signal" disabled={busy || !appleId.trim() || !password.trim()}>
           Connect
@@ -416,7 +381,7 @@ function ICloudPane() {
   const [account, setAccount] = useState<ICloud | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
   const [another, setAnother] = useState(false);
-  const { busy, run, shown } = useRun();
+  const { busy, said, run } = useRun();
   const read = useCallback(async () => {
     try {
       setAccount(await icloud());
@@ -448,11 +413,7 @@ function ICloudPane() {
       <b className="cal-pane-head">iCloud by password</b>
       <span className="small muted">Desk talks to iCloud Calendar with an app-specific password, for a hub on a computer without your Apple calendars.</span>
       {account === null && <span className="small faint">Reading your iCloud account…</span>}
-      {unread && (
-        <p className="small state-blocked" role="alert">
-          {unread}
-        </p>
-      )}
+      <Said said={unread} />
       {account?.account && !another && (
         <>
           <section className="cal-account" aria-label={account.account}>
@@ -463,7 +424,7 @@ function ICloudPane() {
             {account.problem && <p className="small state-blocked">{account.problem}</p>}
             <Toggles calendars={account.calendars} busy={busy} onToggle={(c) => void toggle(c)} />
           </section>
-          {shown}
+          <Said said={said} />
           <div className="cal-pane-foot">
             <button type="button" className="btn" disabled={busy} onClick={() => setAnother(true)}>
               Use another Apple ID
@@ -570,11 +531,7 @@ export function AddCalendar({ pane }: { pane: Pane }) {
             Ask Desk
           </button>
         </form>
-        {problem && (
-          <p className="small state-blocked" role="alert">
-            {problem}
-          </p>
-        )}
+        <Said said={problem} />
       </footer>
     </Dialog>
   );

@@ -1,10 +1,10 @@
 import { useId, useState } from "react";
 import { radioKeys } from "../ui/Dialog";
-import { plainError } from "../ui/plainError";
 import type { Calendar, Occurrence } from "./api";
 import { calColour } from "./colour";
-import { dayName, isAllDay, whenOf, type Draft } from "./layout";
-import { createEvent, deleteEvent, openAdding, updateEvent } from "./store";
+import { dayName, draftOf, isAllDay, whenOf, type Draft } from "./layout";
+import { Said, useRun } from "./run";
+import { createEvent, deleteEvent, openAdding, restoreOccurrence, updateEvent } from "./store";
 
 /** What was just done, said in words, and how to take it back where it can be. */
 export interface Notice {
@@ -16,7 +16,7 @@ type Stage = { kind: "form" } | ({ kind: "done" } & Notice);
 
 /** A new event on a Desk calendar, or one being changed: its title, when
  *  it is and (new) which calendar. It saves straight away, and what was
- *  done can be taken back. */
+ *  done can be taken back. An event changed meanwhile shows as it is now. */
 export function EventForm({
   zone,
   writable,
@@ -41,27 +41,18 @@ export function EventForm({
   const [draft, setDraftState] = useState(first);
   const [calendar, setCalendar] = useState(editing?.calendar.id ?? writable[0]?.id ?? null);
   const [stage, setStage] = useState<Stage>({ kind: "form" });
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [revision, setRevision] = useState(editing?.occurrence.revision);
+  const { busy, said, say, run } = useRun();
+  if (editing && editing.occurrence.revision !== revision) {
+    setRevision(editing.occurrence.revision);
+    setTitle(editing.occurrence.title);
+    setDraftState(draftOf(editing.occurrence.when, zone));
+    if (!busy) say("It changed meanwhile; here it is now.");
+  }
   const setDraft = (d: Draft) => {
     setDraftState(d);
     onDraft?.(d);
   };
-  const run = async (act: () => Promise<void>) => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      await act();
-    } catch (e) {
-      setProblem(plainError(e));
-    }
-    setBusy(false);
-  };
-  const said = problem && (
-    <p className="small state-blocked" role="alert">
-      {problem}
-    </p>
-  );
   const heading = editing ? `Change ${editing.occurrence.title}` : `New event · ${dayName(draft.from)}`;
 
   if (!editing && !writable.length)
@@ -88,7 +79,7 @@ export function EventForm({
             </button>
           )}
         </div>
-        {said}
+        <Said said={said} />
       </div>
     );
 
@@ -97,8 +88,8 @@ export function EventForm({
   const save = () =>
     run(async () => {
       const when = whenOf(draft, zone, eventZone);
-      if ("said" in when) return setProblem(when.said);
-      if (!target) return setProblem("Pick a calendar for it.");
+      if ("said" in when) return say(when.said);
+      if (!target) return say("Pick a calendar for it.");
       const fields = { title: title.trim(), when: when.when };
       if (editing) {
         await updateEvent(editing.occurrence, fields);
@@ -121,11 +112,12 @@ export function EventForm({
       await deleteEvent(o);
       onDeleted?.({
         said: `Deleted from ${c.name}.`,
-        undo: o.recurring
-          ? null
-          : async () => {
-              await createEvent(c.id, { title: o.title, when: o.when, notes: o.notes, location: o.location, busy: o.busy });
-            },
+        undo:
+          o.recurring && o.occurrence
+            ? () => restoreOccurrence(o)
+            : async () => {
+                await createEvent(c.id, { title: o.title, when: o.when, notes: o.notes, location: o.location, busy: o.busy });
+              },
       });
       onClose();
     });
@@ -139,8 +131,8 @@ export function EventForm({
         void save();
       }}
     >
-      <input className="cal-form-title" aria-label="Title" placeholder="Add a title" value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
       <b className="cal-form-head">{heading}</b>
+      <input className="cal-form-title" aria-label="Title" placeholder="Add a title" value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
       <label className="cal-form-check small">
         <input type="checkbox" checked={draft.allDay} disabled={busy} onChange={(e) => setDraft({ ...draft, allDay: e.target.checked })} />
         All day
@@ -186,7 +178,7 @@ export function EventForm({
           ))}
         </div>
       )}
-      {said}
+      <Said said={said} />
       <div className="cal-form-foot">
         {editing ? (
           <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void remove()}>

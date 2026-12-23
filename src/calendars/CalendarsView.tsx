@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "../chat/store";
 import { useMinute } from "../floor/RightNow";
 import { Popover } from "../ui/Popover";
@@ -20,6 +20,7 @@ import {
   goTo,
   goToday,
   READ_EVERY_MS,
+  readAll,
   readCalendars,
   readWindow,
   setMode,
@@ -40,7 +41,9 @@ const MODES: readonly (readonly [Mode, string])[] = [
 ];
 const STEP_NAME: Record<Mode, string> = { day: "day", week: "week", month: "month", agenda: "week" };
 
-type Opened = { kind: "event"; occurrence: Occurrence; from: HTMLElement } | { kind: "new"; draft: Draft; from: HTMLElement | null };
+type Opening = { kind: "event"; occurrence: Occurrence; from: HTMLElement } | { kind: "new"; draft: Draft; from: HTMLElement | null };
+/** What the popover shows, numbered so each opening starts afresh. */
+type Opened = Opening & { n: number };
 
 function CloseIcon() {
   return (
@@ -95,9 +98,11 @@ const newAt = (days: readonly Day[], anchor: Day, today: Day, now: number, zone:
 
 /** Calendars, in the main area: the view open (Everything or a saved one)
  *  as a day, week, month or agenda, with the aside's month and calendars,
- *  free time, event details and new events. */
+ *  free time, event details and new events. A new event started on an
+ *  empty slot is anchored on its ghost, which follows the draft only while
+ *  it stays a timed event on that day. */
 export function CalendarsView() {
-  const hub = useChat(calendarsHub);
+  const hub = useChat((s) => calendarsHub(s)?.id);
   const zone = viewerZone();
   const now = useMinute();
   const today = todayIn(now, zone);
@@ -114,6 +119,8 @@ export function CalendarsView() {
   const held = useCalendars((s) => s.windows[key]);
   const slots = useCalendars((s) => (free ? (s.slots[key] ?? null) : null));
   const [opened, setOpened] = useState<Opened | null>(null);
+  const openings = useRef(0);
+  const openPop = (o: Opening) => setOpened({ ...o, n: ++openings.current });
   const [notice, setNotice] = useState<Notice | null>(null);
   const [ghost, setGhost] = useState<HTMLElement | null>(null);
   const ghostRef = useCallback((el: HTMLElement | null) => setGhost(el), []);
@@ -132,10 +139,8 @@ export function CalendarsView() {
   }, [key, mode]);
   useEffect(() => {
     if (!hub) return;
-    const read = () => {
-      void readCalendars().catch((e: unknown) => console.warn("couldn’t read your calendars:", e));
-      void readWindow();
-    };
+    void readCalendars().catch((e: unknown) => console.warn("couldn’t read your calendars:", e));
+    const read = () => void readAll();
     const every = setInterval(read, READ_EVERY_MS);
     window.addEventListener("focus", read);
     return () => {
@@ -156,14 +161,20 @@ export function CalendarsView() {
   const name = views.find((v) => v.id === open)?.name ?? "Everything";
   const stepName = STEP_NAME[mode];
   const picked = opened?.kind === "event" ? opened.occurrence.key : null;
-  const onEvent = (occurrence: Occurrence, from: HTMLElement) => setOpened({ kind: "event", occurrence, from });
-  const onSlot = (day: Day, minutes: number | null, from: HTMLElement | null) => setOpened({ kind: "new", draft: draftAt(day, minutes), from });
+  const onEvent = (occurrence: Occurrence, from: HTMLElement) => openPop({ kind: "event", occurrence, from });
+  const onSlot = (day: Day, minutes: number | null, from: HTMLElement | null) => openPop({ kind: "new", draft: draftAt(day, minutes), from });
   const live = opened?.kind === "event" ? occurrences.find((o) => o.key === opened.occurrence.key) : undefined;
   const anchorEl = opened ? (opened.from ?? ghost) : null;
+  const followDraft = (draft: Draft) => {
+    if (opened?.kind !== "new" || (!opened.from && (draft.allDay || draft.from !== opened.draft.from))) return;
+    setOpened({ ...opened, draft });
+  };
   const pop = !opened ? null : opened.kind === "new" ? (
-    <EventForm zone={zone} writable={writable} draft={opened.draft} onDraft={(draft) => (opened.from || (draft.from === opened.draft.from && !draft.allDay)) && setOpened({ ...opened, draft })} onClose={close} />
+    <EventForm zone={zone} writable={writable} draft={opened.draft} onDraft={followDraft} onClose={close} />
+  ) : live ? (
+    <EventPopover occurrence={live} calendar={byId.get(live.calendar)} zone={zone} onDeleted={setNotice} onClose={close} />
   ) : (
-    live && <EventPopover occurrence={live} calendar={byId.get(live.calendar)} zone={zone} onDeleted={setNotice} onClose={close} />
+    <p className="small muted cal-pop">This event isn’t here any more: it was moved or removed meanwhile.</p>
   );
   const grid = { days, occurrences, calendars: byId, zone, picked, onEvent };
 
@@ -200,7 +211,7 @@ export function CalendarsView() {
           <button
             type="button"
             className="btn btn-sm btn-signal"
-            onClick={(e) => setOpened({ kind: "new", draft: newAt(days, anchor, today, now, zone), from: e.currentTarget })}
+            onClick={(e) => openPop({ kind: "new", draft: newAt(days, anchor, today, now, zone), from: e.currentTarget })}
           >
             + New event
           </button>
@@ -230,8 +241,14 @@ export function CalendarsView() {
         )}
         {mode === "agenda" && <AgendaList {...grid} />}
       </section>
-      {opened && pop && anchorEl && (
-        <Popover label={opened.kind === "event" ? "Event details" : "New event"} from={anchorEl} onClose={close} className="cal-popover">
+      {opened && anchorEl && (
+        <Popover
+          key={opened.n}
+          label={opened.kind === "event" ? "Event details" : "New event"}
+          from={anchorEl}
+          onClose={close}
+          className="cal-popover"
+        >
           {pop}
           <button type="button" className="icon-btn-sm cal-pop-close" aria-label="Close" onClick={close}>
             <CloseIcon />

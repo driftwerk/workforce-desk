@@ -10,7 +10,7 @@ import type { HubRef } from "../hub/net";
 
 export const CALENDARS_FEATURE = "desk.calendars";
 
-/** A colour slot, 1 to 8: slot n is the theme's `--rich-series-n`. */
+/** A colour slot, 1 to 8: slot n is the theme's `--series{n}`. */
 export type Colour = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export const COLOURS: readonly Colour[] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -195,8 +195,10 @@ export type Scope = "this" | "following" | "all";
 export interface EventChange extends Partial<EventFields> {
   scope?: Scope;
   occurrence?: string;
-  revision: number;
+  revision?: number;
 }
+
+export type ViewFields = Pick<SavedView, "name" | "calendars">;
 
 const BASE = "/api/desk/calendars";
 const at = (...parts: string[]): string => [BASE, ...parts.map(encodeURIComponent)].join("/");
@@ -224,8 +226,10 @@ export const calendarsOf = (hub: HubRef) => ({
     (await hubCall<{ occurrence: Occurrence }>(hub, "PATCH", at(calendar, "events", event), body)).occurrence,
   delete: async (calendar: string, event: string, which: { scope?: Scope; occurrence?: string } = {}): Promise<void> =>
     void (await hubCall(hub, "DELETE", `${at(calendar, "events", event)}${query(which)}`)),
-  addView: async (body: { name: string; calendars: string[] }): Promise<SavedView> => (await hubCall<{ view: SavedView }>(hub, "POST", at("views"), body)).view,
-  changeView: async (id: string, body: { name?: string; calendars?: string[] }): Promise<SavedView> =>
+  restore: async (calendar: string, event: string, occurrence: string): Promise<Occurrence> =>
+    (await hubCall<{ occurrence: Occurrence }>(hub, "POST", at(calendar, "events", event, "restore"), { occurrence })).occurrence,
+  addView: async (body: ViewFields): Promise<SavedView> => (await hubCall<{ view: SavedView }>(hub, "POST", at("views"), body)).view,
+  changeView: async (id: string, body: ViewFields): Promise<SavedView> =>
     (await hubCall<{ view: SavedView }>(hub, "PATCH", at("views", id), body)).view,
   removeView: async (id: string): Promise<void> => void (await hubCall(hub, "DELETE", at("views", id))),
 });

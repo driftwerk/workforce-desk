@@ -12,6 +12,7 @@ import { Help } from "./Help";
 import { Hubs } from "./Hubs";
 import { Machines } from "./Machines";
 import { Memory } from "./Memory";
+import { NeedsYou } from "./NeedsYou";
 import { Plans } from "./Plans";
 import { Profile } from "./Profile";
 import { Providers } from "./Providers";
@@ -98,6 +99,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       {section === "engines" && <Engines />}
       {section === "sessions" && <Sessions />}
       {section === "memory" && <Memory />}
+      {section === "needs" && <NeedsYou />}
       {section === "budgets" && <Budgets />}
       {section === "plans" && <Plans />}
       {section === "voices" && <Voices />}

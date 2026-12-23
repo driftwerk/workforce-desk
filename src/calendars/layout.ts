@@ -227,13 +227,15 @@ export const minutesOf = (hhmm: string): number => {
   return h * 60 + m;
 };
 
-/** The times an event shows on `day`: "All day", or its start and end,
- *  with 00:00 or 24:00 where it goes on from or into another day. */
+/** The times an event shows on `day`: "All day" for an all-day event or a
+ *  day a timed one fills, else its start and end, with 00:00 or 24:00
+ *  where it goes on from or into another day. */
 export const timesOn = (when: When, day: Day, zone: string): string => {
-  if (inAllDayRow(when)) return "All day";
-  const { start, end } = spanOf(when as { start: string; end: string });
+  if (isAllDay(when)) return "All day";
+  const { start, end } = spanOf(when);
   const s = segment(start, end, day, zone);
-  return s ? `${clock(s.top)}–${clock(s.bottom)}` : "";
+  if (!s) return "";
+  return s.top === 0 && s.bottom === DAY_MINUTES ? "All day" : `${clock(s.top)}–${clock(s.bottom)}`;
 };
 
 const dayFormat = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });

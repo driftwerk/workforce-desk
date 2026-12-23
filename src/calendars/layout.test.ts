@@ -114,6 +114,12 @@ describe("the week grid", () => {
     expect(fri!.timed).toEqual([]);
   });
 
+  it("says a long timed event's times on the days it starts and ends, and All day between", () => {
+    const away = timed("2026-12-22T14:00:00Z", "2026-12-24T10:00:00Z");
+    expect(["2026-12-22", "2026-12-23", "2026-12-24"].map((d) => timesOn(away, d, LONDON))).toEqual(["14:00–24:00", "All day", "00:00–10:00"]);
+    expect(timesOn({ date: "2026-12-25", until: "2026-12-26" }, "2026-12-25", NEW_YORK)).toBe("All day");
+  });
+
   it("never shifts an all-day event with the viewer's zone", () => {
     const holiday = occ("Christmas Day", { date: "2026-12-25", until: "2026-12-26" });
     for (const zone of [LONDON, NEW_YORK, "Pacific/Auckland"]) {

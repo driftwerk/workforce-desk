@@ -5,9 +5,9 @@ import { useDesk } from "../hub/store";
 import { SideSection } from "../shell/SideSection";
 import { Confirm } from "../ui/Confirm";
 import { Menu } from "../ui/Menu";
-import { plainError } from "../ui/plainError";
 import { RenameField } from "../ui/RenameField";
 import type { SavedView } from "./api";
+import { Said, useRun } from "./run";
 import { calendarsHub, changeView, openAdding, openCalendars, removeView, useCalendars, viewFromTicked } from "./store";
 import "../styles/calendars.css";
 
@@ -45,12 +45,8 @@ export function CalendarsSection() {
   const [menu, setMenu] = useState<{ view: SavedView; at: { x: number; y: number }; from: HTMLElement } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState<SavedView | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
+  const { said, run } = useRun();
   if (!hub) return null;
-  const run = (act: Promise<void>) => {
-    setSaid(null);
-    act.catch((e: unknown) => setSaid(plainError(e)));
-  };
   return (
     <SideSection id="calendars" label="Calendars" newLabel="Add or new calendar" onNew={() => openAdding()}>
       <ul className="grp-items" aria-label="Calendars">
@@ -64,7 +60,7 @@ export function CalendarsSection() {
                 mono={false}
                 onDone={(name) => {
                   setRenaming(null);
-                  if (name?.trim() && name.trim() !== v.name) run(changeView(v.id, { name: name.trim() }));
+                  if (name?.trim() && name.trim() !== v.name) void run(() => changeView(v.id, { name: name.trim() }));
                 }}
               />
             </li>
@@ -78,11 +74,7 @@ export function CalendarsSection() {
           </button>
         </li>
       </ul>
-      {said && (
-        <p className="small state-blocked cal-side-said" role="alert">
-          {said}
-        </p>
-      )}
+      <Said said={said} className="cal-side-said" />
       {menu && (
         <Menu
           label={`${menu.view.name} options`}
@@ -90,7 +82,7 @@ export function CalendarsSection() {
           entries={[
             { kind: "item", label: "Open", onSelect: () => openCalendars(menu.view.id) },
             { kind: "item", label: "Rename…", onSelect: () => setRenaming(menu.view.id) },
-            { kind: "item", label: "Use the calendars ticked now", onSelect: () => run(viewFromTicked(menu.view.id)) },
+            { kind: "item", label: "Use the calendars ticked now", onSelect: () => void run(() => viewFromTicked(menu.view.id)) },
             { kind: "separator" },
             { kind: "item", label: "Delete view…", onSelect: () => setRemoving(menu.view) },
           ]}

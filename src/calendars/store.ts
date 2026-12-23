@@ -21,6 +21,7 @@ import {
   type Occurrence,
   type SavedView,
   type Slot,
+  type ViewFields,
   type Window,
 } from "./api";
 import { daysShown, step, todayIn, windowOf, type Day, type Mode } from "./layout";
@@ -91,11 +92,15 @@ export const shownNow = (s: Pick<CalendarsState, "mode" | "anchor" | "open">, zo
   return { days, ask: { ...window, zone, ...(s.open ? { view: s.open } : {}) }, key: `${s.open ?? ""}|${window.from}|${window.to}|${zone}` };
 };
 
-const keep = <T>(all: Record<string, T>, key: string, value: T): Record<string, T> => {
-  const { [key]: _was, ...rest } = all;
-  const kept = Object.entries(rest).slice(-(KEPT_WINDOWS - 1));
-  return { ...Object.fromEntries(kept), [key]: value };
+const without = <T>(all: Record<string, T>, key: string): Record<string, T> => {
+  const { [key]: _gone, ...rest } = all;
+  return rest;
 };
+
+const keep = <T>(all: Record<string, T>, key: string, value: T): Record<string, T> => ({
+  ...Object.fromEntries(Object.entries(without(all, key)).slice(-(KEPT_WINDOWS - 1))),
+  [key]: value,
+});
 
 /** The calendars a view shows: Everything's every calendar, a saved
  *  view's own. */
@@ -122,33 +127,49 @@ export async function readCalendars(): Promise<void> {
   }));
 }
 
+/** The latest read asked of each window: an answer to an older one is
+ *  dropped, so a slow read never puts back what a newer one replaced. */
+const latest = new Map<string, number>();
+let reads = 0;
+
 /** Reads the window shown again, and its free time while that is asked for. */
 export async function readWindow(): Promise<void> {
   const s = useCalendars.getState();
   const { ask, key } = shownNow(s, viewerZone());
+  const read = ++reads;
+  latest.set(key, read);
+  const stillShown = () => shownNow(useCalendars.getState(), viewerZone()).key === key;
   try {
     const calendars = api();
-    const [window, slots] = await Promise.all([calendars.events(ask), s.free ? calendars.free({ ...ask, minutes: FREE_MINUTES }) : Promise.resolve(null)]);
+    const [window, slots] = await Promise.all([
+      calendars.events(ask),
+      s.free ? calendars.free({ ...ask, minutes: FREE_MINUTES }).catch((e: unknown) => plainError(e)) : null,
+    ]);
+    if (latest.get(key) !== read) return;
     useCalendars.setState((now) => ({
       windows: keep(now.windows, key, window),
-      ...(slots ? { slots: keep(now.slots, key, slots) } : {}),
-      problem: null,
+      ...(slots === null ? {} : { slots: Array.isArray(slots) ? keep(now.slots, key, slots) : without(now.slots, key) }),
+      ...(stillShown() ? { problem: typeof slots === "string" ? slots : null } : {}),
     }));
   } catch (e) {
-    useCalendars.setState({ problem: plainError(e) });
+    if (latest.get(key) === read && stillShown()) useCalendars.setState({ problem: plainError(e) });
+  } finally {
+    if (latest.get(key) === read) latest.delete(key);
   }
+}
+
+const readListed = (): Promise<void> => readCalendars().catch((e: unknown) => console.warn("couldn’t read your calendars:", e));
+
+/** Reads the list and the window shown again. */
+export async function readAll(): Promise<void> {
+  await Promise.all([readListed(), readWindow()]);
 }
 
 /** The hub said your calendars changed: the list again, and the window
  *  when Calendars is open. */
 export async function calendarsMoved(hub: HubAccount): Promise<void> {
   if (calendarsHub(useChat.getState())?.id !== hub.id) return;
-  try {
-    await readCalendars();
-  } catch (e) {
-    console.warn("couldn’t read your calendars:", e);
-  }
-  if (useDesk.getState().view === "calendars") await readWindow();
+  await (useDesk.getState().view === "calendars" ? readAll() : readListed());
 }
 
 /** Opens Calendars on a saved view, or on Everything. */
@@ -181,15 +202,17 @@ export const toggleFree = (): void => {
 
 const replaced = (c: Calendar) => (s: CalendarsState) => ({ calendars: s.calendars.map((x) => (x.id === c.id ? c : x)) });
 
-/** Shows or hides a calendar: at once here, then on the hub. */
+/** Shows or hides a calendar: at once here, then on the hub. What the hub
+ *  answers is taken only while the tick is still as it was asked to be. */
 export async function setShown(id: string, shown: boolean): Promise<void> {
   const was = useCalendars.getState().calendars.find((c) => c.id === id);
   if (!was) return;
+  const whileAsked = (c: Calendar) => (s: CalendarsState) => ({ calendars: s.calendars.map((x) => (x.id === id && x.shown === shown ? c : x)) });
   useCalendars.setState(replaced({ ...was, shown }));
   try {
-    useCalendars.setState(replaced(await api().change(id, { shown })));
+    useCalendars.setState(whileAsked(await api().change(id, { shown })));
   } catch (e) {
-    useCalendars.setState(replaced(was));
+    useCalendars.setState(whileAsked(was));
     throw e;
   }
   await readWindow();
@@ -225,8 +248,7 @@ export const disconnectIcloud = (): Promise<void> => api().disconnectIcloud();
 
 export async function addCalendar(body: NewCalendar): Promise<Calendar> {
   const made = await api().add(body);
-  await readCalendars();
-  await readWindow();
+  await readAll();
   return made;
 }
 
@@ -243,13 +265,13 @@ export async function createEvent(calendar: string, fields: EventFields): Promis
   return made;
 }
 
-const which = (o: Occurrence) => (o.recurring && o.occurrence ? { scope: "this" as const, occurrence: o.occurrence } : {});
+const which = (o: Pick<Occurrence, "recurring" | "occurrence">) => (o.recurring && o.occurrence ? { scope: "this" as const, occurrence: o.occurrence } : {});
 
 /** Changes an event of a Desk calendar. One changed meanwhile reads the
  *  window again, and the hub's words are thrown. */
 export async function updateEvent(o: Occurrence, fields: EventFields): Promise<void> {
   try {
-    await api().update(o.calendar, o.id, { ...fields, ...which(o), revision: o.revision ?? 1 });
+    await api().update(o.calendar, o.id, { ...fields, ...which(o), revision: o.revision });
   } catch (e) {
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) await readWindow();
     throw e;
@@ -258,7 +280,14 @@ export async function updateEvent(o: Occurrence, fields: EventFields): Promise<v
 }
 
 export async function deleteEvent(o: Pick<Occurrence, "calendar" | "id" | "recurring" | "occurrence">): Promise<void> {
-  await api().delete(o.calendar, o.id, o.recurring && o.occurrence ? { scope: "this", occurrence: o.occurrence } : {});
+  await api().delete(o.calendar, o.id, which(o));
+  await readWindow();
+}
+
+/** Brings back one occurrence of a repeating Desk event deleted on its own. */
+export async function restoreOccurrence(o: Pick<Occurrence, "calendar" | "id" | "occurrence">): Promise<void> {
+  if (!o.occurrence) return;
+  await api().restore(o.calendar, o.id, o.occurrence);
   await readWindow();
 }
 
@@ -274,14 +303,16 @@ export async function saveView(name: string): Promise<void> {
   useCalendars.setState((s) => ({ views: [...s.views, view], open: view.id }));
 }
 
-export async function changeView(id: string, change: { name?: string; calendars?: string[] }): Promise<void> {
-  const view = await api().changeView(id, change);
+/** Renames a saved view, or gives it other calendars. */
+export async function changeView(id: string, change: Partial<ViewFields>): Promise<void> {
+  const was = useCalendars.getState().views.find((v) => v.id === id);
+  if (!was) return;
+  const view = await api().changeView(id, { name: change.name ?? was.name, calendars: change.calendars ?? was.calendars });
   useCalendars.setState((s) => ({ views: s.views.map((v) => (v.id === id ? view : v)) }));
 }
 
 /** Makes a saved view the calendars ticked now. */
-export const viewFromTicked = (id: string): Promise<void> =>
-  changeView(id, { calendars: tickedIds() });
+export const viewFromTicked = (id: string): Promise<void> => changeView(id, { calendars: tickedIds() });
 
 export async function removeView(id: string): Promise<void> {
   await api().removeView(id);

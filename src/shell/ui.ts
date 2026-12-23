@@ -14,6 +14,7 @@ export const SETTINGS_SECTIONS = {
   engines: "Engines",
   sessions: "Sessions",
   memory: "Memory",
+  needs: "Needs you",
   budgets: "Budgets",
   plans: "Plans",
   voices: "Voice",
