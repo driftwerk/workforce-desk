@@ -87,7 +87,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function Details({ held }: { held: Held | null }) {
   if (!held) {
     return (
-      <aside className="lib-aside" aria-label="Details">
+      <aside className="screen-side lib-aside" aria-label="Details">
         <p className="muted">Pick something to see what it’s wired to and how it looks.</p>
       </aside>
     );
@@ -119,7 +119,7 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
   const wires = item.wired.map((w) => wireRow(w, (id) => hubNamed(hubs, id)));
   const links = useMemo(() => linksOf(item), [item]);
   return (
-    <aside className="lib-aside" aria-label="Details">
+    <aside className="screen-side lib-aside" aria-label="Details">
       <div className="lib-aside-head">
         <h2 className="lib-aside-name">{item.name}</h2>
         <span className={`status-chip tone-${status.tone}`}>{status.text}</span>

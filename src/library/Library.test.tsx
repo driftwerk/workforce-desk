@@ -140,6 +140,7 @@ describe("the Library", () => {
     const main = screen.getByRole("main", { name: "Library" });
     expect(main.classList).toContain("screen");
     expect(main.querySelector("header")?.classList).toContain("screen-head");
+    expect(aside().classList).toContain("screen-side");
   });
 
   it("lists widgets first, with each tab's count, and switches tabs", async () => {

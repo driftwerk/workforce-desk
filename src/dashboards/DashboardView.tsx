@@ -264,7 +264,7 @@ function Drawer({ dashboard, panes }: { dashboard: Dashboard; panes: readonly Pa
   const canAsk = useCanAskDesk();
   const on = new Set(dashboard.placements.map((p) => `${p.hub}/${p.item}`));
   return (
-    <aside className="dash-drawer" aria-label="Add to this dashboard">
+    <aside className="screen-side dash-drawer" aria-label="Add to this dashboard">
       <h2 className="dash-drawer-title">Add to this dashboard</h2>
       <p className="small muted">Drag onto an area, or onto its edge to split it. A click puts it in the next free area.</p>
       <input type="search" className="lib-search dash-search" placeholder="Search the library" aria-label="Search the library" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -360,9 +360,9 @@ function Board({ dashboard }: { dashboard: Dashboard }) {
   const area = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => refreshRichTheme(), [look.style]);
   return (
-    <main className="dashboard" aria-label={dashboard.name} style={look.style} data-theme={look.dark === undefined ? undefined : look.dark ? "dark" : "light"}>
+    <main className="screen dashboard" aria-label={dashboard.name} style={look.style} data-theme={look.dark === undefined ? undefined : look.dark ? "dark" : "light"}>
       <div className="dash-main">
-        <header className="dash-head">
+        <header className="screen-head dash-head">
           <div className="dash-title">
             <Name dashboard={dashboard} />
             <span className="small muted">{showsLine(lines)} · updated live</span>
@@ -411,7 +411,7 @@ export function DashboardView() {
         ? "Pick a dashboard in the sidebar."
         : "No dashboards yet. Make one, then add widgets and apps from your Library.";
   return (
-    <main className="dashboard dash-none" aria-label="Dashboards">
+    <main className="screen dashboard dash-none" aria-label="Dashboards">
       <p className="muted">{words}</p>
       {hub && listed && (
         <button type="button" className="btn btn-signal" onClick={() => void run(newDashboard)}>
