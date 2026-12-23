@@ -56,6 +56,9 @@ export interface Need {
   anchor?: string;
   /** Its channel's name. */
   channel: string;
+  /** The session it is about, when one waits on it: what Open shows;
+   *  absent otherwise, and from older hubs. */
+  session?: string;
 }
 
 /** What can be done with an item. */
