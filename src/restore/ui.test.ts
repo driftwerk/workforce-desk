@@ -3,6 +3,7 @@ import { useChat } from "../chat/store";
 import { deskListeners, useDesk } from "../hub/store";
 import { direct } from "../hub/transport";
 import type { DeskEvent, Room } from "../hub/types";
+import { useDashboards } from "../dashboards/store";
 import { useGrids } from "../grids/store";
 import { useLibrary } from "../library/store";
 import { useUi } from "../shell/ui";
@@ -51,6 +52,7 @@ const saved: MainUi = {
   activity: false,
   inbox: false,
   app: { hubId: "office", id: "a1" },
+  dashboard: "d1",
 };
 
 const room = (id: string) => ({ id, name: id, members: [] }) as unknown as Room;
@@ -83,6 +85,7 @@ const reset = () => {
   useUi.setState({ settings: null, agentTabs: {}, scroll: {}, agentFiles: {}, roomThreads: {}, channels: {}, anchors: {}, panelWidths: {}, panelFocus: null, activityOpen: true });
   useGrids.setState({ active: null });
   useLibrary.setState({ app: null });
+  useDashboards.setState({ open: null });
 };
 
 beforeEach(reset);
@@ -99,9 +102,12 @@ describe("ui.main", () => {
     expect(sanitize({ ...saved, view: "library" }).view).toBe("library");
     expect(sanitize({ ...saved, view: "apps" }).view).toBe("apps");
     expect(sanitize({ ...saved, app: { hubId: "office" } }).app).toBeNull();
-    expect(sanitize({ ...saved, view: "dashboard" }).view).toBe(DEFAULT_UI.view);
-    const { inbox: _older, channels: _none, app: _app, ...fromOlderDesk } = saved;
+    expect(sanitize({ ...saved, view: "dashboard" }).view).toBe("dashboard");
+    expect(sanitize({ ...saved, view: "elsewhere" }).view).toBe(DEFAULT_UI.view);
+    const { inbox: _older, channels: _none, dashboard: _before, app: _app, ...fromOlderDesk } = saved;
     expect(sanitize(fromOlderDesk).inbox).toBe(false);
+    expect(sanitize(fromOlderDesk).dashboard).toBeNull();
+    expect(sanitize(fromOlderDesk).app).toBeNull();
     expect(sanitize(fromOlderDesk).channels).toEqual({});
     expect(
       sanitize({
@@ -146,6 +152,7 @@ describe("ui.main", () => {
     });
     useGrids.setState({ active: "g2" });
     useLibrary.setState({ app: { hubId: "office", id: "a1" } });
+    useDashboards.setState({ open: "d1" });
     const ui = capture();
     expect(ui).toEqual(saved);
     reset();

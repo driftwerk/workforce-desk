@@ -12,8 +12,8 @@ import { afterPage, inWindow, isLive, ofPlace, placeKey, shown, type PageDir, ty
 import type { DeskEvent, Room, RoomMessage, Session } from "./types";
 
 /** The main window's views: the Floor, Rooms, Grids, a board,
- *  Notifications, Needs you, Calendars, the Library and an app. */
-export const VIEWS = ["rooms", "floor", "grids", "board", "notices", "needs", "calendars", "library", "apps"] as const;
+ *  Notifications, Needs you, Calendars, the Library, a dashboard and an app. */
+export const VIEWS = ["rooms", "floor", "grids", "board", "notices", "needs", "calendars", "library", "dashboard", "apps"] as const;
 export type View = (typeof VIEWS)[number];
 
 /** One engine the page talks to: this computer's (`local`) or a machine's. Each

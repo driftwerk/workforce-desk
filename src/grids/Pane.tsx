@@ -293,7 +293,7 @@ export function GridPane({
 }) {
   const fillKeys = useSettings((s) => s.keys.fillPane);
   const label = usePaneLabel(pane.content);
-  const over = useGridDrag((s) => (s.over && s.over.kind !== "new" && s.over.gridId === gridId ? s.over : null));
+  const over = useGridDrag((s) => (s.over && "gridId" in s.over && s.over.gridId === gridId ? s.over : null));
   const dragging = useGridDrag((s) => s.item !== null);
   const movingPane = useGridDrag((s) => !!s.item?.from);
   const swapping = useGridDrag((s) => !!s.item?.from?.parked);

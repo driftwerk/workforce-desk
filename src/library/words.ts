@@ -56,13 +56,13 @@ export const wireRow = (w: Wire, hubName: (hubId: string) => string): WireRow =>
   };
 };
 
-export const NOUN: Record<ItemKind, [string, string]> = { feed: ["feed", "feeds"], widget: ["widget", "widgets"], app: ["app", "apps"] };
+export const NOUN: Record<UsedBy["kind"], [string, string]> = { feed: ["feed", "feeds"], widget: ["widget", "widgets"], app: ["app", "apps"], dashboard: ["dashboard", "dashboards"] };
 
-const count = (n: number, kind: ItemKind): string => `${n} ${NOUN[kind][n === 1 ? 0 : 1]}`;
+const count = (n: number, kind: UsedBy["kind"]): string => `${n} ${NOUN[kind][n === 1 ? 0 : 1]}`;
 
 /** "2 widgets and 1 app": how many of each kind, widgets first. */
 const counted = (used: readonly UsedBy[]): string =>
-  (["widget", "app", "feed"] as const)
+  (["widget", "app", "feed", "dashboard"] as const)
     .map((k) => [k, used.filter((u) => u.kind === k).length] as const)
     .filter(([, n]) => n > 0)
     .map(([k, n]) => count(n, k))
@@ -72,7 +72,7 @@ const counted = (used: readonly UsedBy[]): string =>
 export const usedByText = (item: Pick<Item, "kind" | "used_by">): string => {
   const names = item.used_by.map((u) => u.name).join(", ");
   if (item.kind === "feed") return item.used_by.length ? `Shown by ${counted(item.used_by)}: ${names}` : "No widget shows it yet";
-  return item.used_by.length ? `Used by ${counted(item.used_by)}: ${names}` : "Not on a dashboard yet";
+  return item.used_by.length ? `On ${counted(item.used_by)}: ${names}` : "Not on a dashboard yet";
 };
 
 /** Where `item` is used, said short for its card. */
@@ -82,8 +82,14 @@ export const usedShort = (item: Pick<Item, "kind" | "used_by">): string =>
       ? `shown by ${counted(item.used_by)}`
       : "not shown yet"
     : item.used_by.length
-      ? `used by ${counted(item.used_by)}`
+      ? `on ${counted(item.used_by)}`
       : "not on a dashboard yet";
+
+/** What else deleting `item` does, said after "It leaves your Library". */
+export const deleteEffect = (item: Pick<Item, "kind" | "used_by">): string => {
+  if (!item.used_by.length) return "";
+  return item.kind === "feed" ? ", and the widgets that show it lose their data" : `, and ${counted(item.used_by)} will say it was removed`;
+};
 
 /** The tools an item's data comes from, each once: "datadog.metrics_query
  *  + github.runs". */

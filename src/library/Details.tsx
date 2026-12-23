@@ -8,7 +8,7 @@ import { libraryOf, type Item, type ItemDetail } from "./api";
 import { feedRefs, linksOf, useFeedRefs, useFeeds } from "./feeds";
 import { backToDraft, hubNamed, openApp, publishItem, removeItem, type Held } from "./store";
 import { WidgetCard } from "./WidgetCard";
-import { canPublish, changeAsk, feedLine, NOUN, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
+import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
 
 // The Library's details: the item picked, what it's wired to, where it's
 // used, its look, a live preview, and what can be done with it.
@@ -87,7 +87,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function Details({ held }: { held: Held | null }) {
   if (!held) {
     return (
-      <aside className="lib-aside" aria-label="Details">
+      <aside className="screen-side lib-aside" aria-label="Details">
         <p className="muted">Pick something to see what it’s wired to and how it looks.</p>
       </aside>
     );
@@ -119,7 +119,7 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
   const wires = item.wired.map((w) => wireRow(w, (id) => hubNamed(hubs, id)));
   const links = useMemo(() => linksOf(item), [item]);
   return (
-    <aside className="lib-aside" aria-label="Details">
+    <aside className="screen-side lib-aside" aria-label="Details">
       <div className="lib-aside-head">
         <h2 className="lib-aside-name">{item.name}</h2>
         <span className={`status-chip tone-${status.tone}`}>{status.text}</span>
@@ -187,7 +187,7 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
       {deleting && (
         <Confirm title={`Delete “${item.name}”?`} action="Delete" onConfirm={() => removeItem(hubId, item.id)} onClose={() => setDeleting(false)}>
           <p>
-            It leaves your Library{item.kind === "feed" && item.used_by.length ? ", and the widgets that show it lose their data" : ""}. Your agents can make the{" "}
+            It leaves your Library{deleteEffect(item)}. Your agents can make the{" "}
             {NOUN[item.kind][0]} again.
           </p>
         </Confirm>

@@ -9,7 +9,7 @@ import type { Badge } from "../unread/badges";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Marks } from "../unread/Marks";
 
-export type SectionId = "needs" | "grids" | "rooms" | "boards" | "calendars" | "apps" | "groups" | "ended";
+export type SectionId = "needs" | "grids" | "rooms" | "boards" | "calendars" | "dashboards" | "apps" | "groups" | "ended";
 
 export const SECTIONS_KEY = "desk.sidebar.closed";
 

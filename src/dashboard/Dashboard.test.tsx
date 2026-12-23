@@ -76,7 +76,7 @@ describe("the Dashboard", () => {
   it("is a list of sections, the Floor first, each drawn under its own heading", () => {
     expect(SECTIONS.map((s) => [s.id, s.title])).toEqual([["floor", "Floor"]]);
     render(<Dashboard onNewSession={() => {}} />);
-    const sections = [...document.querySelectorAll(".dashboard > section")];
+    const sections = [...document.querySelectorAll(".floor-page > section")];
     expect(sections.map((s) => s.getAttribute("data-section"))).toEqual(["floor"]);
     expect(sections.every((s) => s.getAttribute("aria-labelledby") && document.getElementById(s.getAttribute("aria-labelledby")!)?.tagName === "H2")).toBe(true);
   });

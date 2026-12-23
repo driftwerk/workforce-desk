@@ -43,6 +43,7 @@ import { NeedsSection } from "../needs/NeedsSection";
 import { CalendarsSection } from "../calendars/CalendarsSection";
 import { AppsSection } from "../library/AppsSection";
 import { LibraryRow } from "../library/LibraryRow";
+import { DashboardsSection } from "../dashboards/DashboardsSection";
 
 /** The Unread page's row: everything new for you, each item once; with
  *  nothing to show it goes, but while the page is open. */
@@ -349,6 +350,7 @@ export function Sidebar({
           <BoardsSection />
           <CalendarsSection />
           <AppsSection />
+          <DashboardsSection />
           <LibraryRow />
           <SidebarGroups onNewSession={onNewSession} />
           <EndedSection />

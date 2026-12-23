@@ -440,7 +440,7 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
   if (supported === false)
     return (
       <main className="board" aria-label="Board">
-        <header className="board-head">
+        <header className="screen-head board-head">
           <h1 className="display">Board</h1>
         </header>
         <p className="empty muted">This version of Desk has no board yet. Update Desk to keep tickets here.</p>
@@ -451,7 +451,7 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
   if (!board && supported === null)
     return (
       <main className="board" aria-label="Board">
-        <header className="board-head">
+        <header className="screen-head board-head">
           <h1 className="display">Board</h1>
         </header>
         <p className="empty faint">Reading the board…</p>
@@ -461,7 +461,7 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
   if (!board)
     return (
       <main className="board" aria-label="Board">
-        <header className="board-head">
+        <header className="screen-head board-head">
           <h1 className="display">Board</h1>
         </header>
         <section className="floor-card board-empty">
@@ -539,7 +539,7 @@ export function Board({ pane, chrome }: { pane?: BoardInPane; chrome?: BoardChro
 
   return (
     <main className="board" aria-label="Board">
-      <header className="board-head">
+      <header className="screen-head board-head">
         <h1 className="display">{/board$/i.test(board.name) ? board.name : `${board.name} board`}</h1>
         <span className="floor-time">{[board.prefix ?? (board.sync ? targetWords(board.sync.system, board.sync.target) : null), bossName ? `run by ${bossName}` : null].filter(Boolean).join(" · ")}</span>
         <button
