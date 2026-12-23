@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AgentMark } from "../ui/Mark";
-import { elapsed } from "../rooms/progress";
+import { elapsed, stepsLabel } from "../rooms/progress";
 import { useNow } from "./WorkingRow";
 import {
   agentStatus,
@@ -14,10 +14,10 @@ import {
   sessionOf,
   shortCount,
   STATUS,
-  stepsOf,
   summaryOf,
   turnClock,
   turnStatus,
+  turnView,
   type ActionShown,
   type Live,
   type PlanMark,
@@ -27,6 +27,8 @@ import {
 } from "./turnStatus";
 import type { ConversationState, TurnDone } from "./conversation";
 import { useChat } from "./store";
+import { stepCount, thoughtLabel } from "./activity";
+import { useSettings } from "../settings/store";
 import type { ChatMessage, ToolCall } from "./types";
 
 /** A turn's status: its word in its colour, a dot, and the time on it. The
@@ -198,19 +200,89 @@ function Earlier({ steps, before, beforeMs }: { steps: StepShown[]; before: numb
   );
 }
 
-/** What a turn being worked on shows in place of its answer: its status and
- *  time, a heartbeat that says how alive it is, its plan, the step it is on
- *  with what the session that step drives is doing, its earlier steps, and
- *  what it has spent. It turns amber when it has gone quiet. */
+/** What a turn being worked on is doing: a heartbeat that says how alive
+ *  it is, its plan, the step it is on with what the session that step
+ *  drives is doing, its earlier steps, and what it has spent. */
+export function TurnDetails({
+  live,
+  tools = [],
+  children,
+  onNudge,
+  onRestart,
+}: {
+  live: Live;
+  tools?: ToolCall[];
+  /** What the turn shows the person while it runs: the cards of the setups
+   *  it started, waiting on them. */
+  children?: ReactNode;
+  onNudge?: () => void;
+  onRestart?: () => void;
+}) {
+  const now = useNow();
+  const { status, steps, earlier, earlierMs, count } = turnView(live, tools, now);
+  const session = sessionOf(live.turn?.progress);
+  const beat = heartbeatOf(status, live, steps, session?.actions ?? [], now);
+  const plan = planOf(status, live.turn?.progress, now);
+  const running = steps.findLast((s) => s.tookMs === undefined);
+  const current = running ?? (session ? steps.at(-1) : undefined);
+  const finished = steps.filter((s) => s !== current);
+  const stuck = status === "stuck";
+  return (
+    <>
+      <div className="turn-pulse">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 12h4l2-6 4 12 2-6h6" />
+        </svg>
+        <span className="turn-pulse-text">
+          <span className="strong">{beat.headline}</span>
+          {beat.detail && <span className="turn-pulse-detail">{beat.detail}</span>}
+        </span>
+        {stuck && (
+          <span className="turn-pulse-acts">
+            {onNudge && (
+              <button type="button" className="btn btn-blocked turn-btn" onClick={onNudge}>
+                Nudge it
+              </button>
+            )}
+            {onRestart && (
+              <button type="button" className="btn turn-btn" onClick={onRestart}>
+                Restart step
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+      {(plan || current || finished.length > 0 || earlier > 0) && (
+        <div className={`turn-body${plan ? " turn-body-plan" : ""}`}>
+          {plan && <Plan items={plan.items} done={plan.done} />}
+          <div className="turn-steps">
+            <div className="turn-sec-head">
+              <span className="display">Steps</span>
+            </div>
+            {current && <CurrentStep step={current} count={count} session={session} stuck={stuck} now={now} />}
+            <Earlier steps={finished} before={earlier} beforeMs={earlierMs} />
+          </div>
+        </div>
+      )}
+      {children}
+      <footer className="turn-foot">
+        {footerOf(live, count, now).map((f) => (
+          <span key={f}>{f}</span>
+        ))}
+      </footer>
+    </>
+  );
+}
+
+/** What a turn being worked on shows in the chat, for those who choose to
+ *  see everything: its status and time over its details. It turns amber
+ *  when it has gone quiet. Pausing and stopping it are the activity line's. */
 export function TurnCard({
   agent,
   name,
   live,
   tools = [],
   children,
-  onPause,
-  onStop,
-  onResume,
   onNudge,
   onRestart,
 }: {
@@ -218,143 +290,59 @@ export function TurnCard({
   name: string;
   live: Live;
   tools?: ToolCall[];
-  /** What the turn shows the person while it runs: the cards of the setups
-   *  it started, waiting on them. */
   children?: ReactNode;
-  onPause?: () => void;
-  onStop?: () => void;
-  onResume?: () => void;
   onNudge?: () => void;
   onRestart?: () => void;
 }) {
   const now = useNow();
-  const status = turnStatus(live, now);
-  const tone = STATUS[status].tone;
-  const { steps, earlier, earlierMs } = stepsOf(live, tools, now);
-  const count = live.paused?.steps ?? earlier + steps.length;
-  const progress = live.turn?.progress;
-  const session = sessionOf(progress);
-  const beat = heartbeatOf(status, live, steps, session?.actions ?? [], now);
-  const plan = planOf(status, progress, now);
-  const running = steps.findLast((s) => s.tookMs === undefined);
-  const current = running ?? (session ? steps.at(-1) : undefined);
-  const finished = steps.filter((s) => s !== current);
-  const summary = summaryOf(status, live, count, now);
-  const stuck = status === "stuck";
-  const footer = footerOf(live, count, now);
+  const { status, count } = turnView(live, tools, now);
   return (
     <article className="msg turn-row" aria-label={`${name}’s turn`}>
       <AgentMark agent={agent} name={name} state="working" />
-      <section className={`turn-card tone-${tone}`} data-status={status}>
+      <section className={`turn-card tone-${STATUS[status].tone}`} data-status={status}>
         <div className="turn-bar" aria-hidden="true">
           {MOVING.has(status) && <i />}
         </div>
-        <span className="sr-only" aria-live="polite">
-          {`${name}: ${STATUS[status].label}. ${summary}.`}
-        </span>
         <header className="turn-head">
           <span className="turn-head-main">
             <StatusChip status={status} />
             <span className="turn-clock" aria-hidden="true">
               {elapsed(turnClock(live, now))}
             </span>
-            <span className="turn-summary">{summary}</span>
-          </span>
-          <span className="turn-acts">
-            {status === "paused" ? (
-              onResume && (
-                <button type="button" className="btn turn-btn" onClick={onResume}>
-                  Resume
-                </button>
-              )
-            ) : (
-              <>
-                {onPause && (
-                  <button type="button" className="btn turn-btn" aria-label={`Pause ${name}`} onClick={onPause}>
-                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                      <path d="M9 5v14M15 5v14" />
-                    </svg>
-                    Pause
-                  </button>
-                )}
-                {onStop && (
-                  <button type="button" className="btn turn-btn turn-stop" aria-label={`Stop ${name}`} onClick={onStop}>
-                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                      <rect x="6" y="6" width="12" height="12" rx="2" />
-                    </svg>
-                    Stop
-                  </button>
-                )}
-              </>
-            )}
+            <span className="turn-summary">{summaryOf(status, live, count, now)}</span>
           </span>
         </header>
-        <div className="turn-pulse">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 12h4l2-6 4 12 2-6h6" />
-          </svg>
-          <span className="turn-pulse-text">
-            <span className="strong">{beat.headline}</span>
-            {beat.detail && <span className="turn-pulse-detail">{beat.detail}</span>}
-          </span>
-          {stuck && (
-            <span className="turn-pulse-acts">
-              {onNudge && (
-                <button type="button" className="btn btn-blocked turn-btn" onClick={onNudge}>
-                  Nudge it
-                </button>
-              )}
-              {onRestart && (
-                <button type="button" className="btn turn-btn" onClick={onRestart}>
-                  Restart step
-                </button>
-              )}
-            </span>
-          )}
-        </div>
-        {(plan || current || finished.length > 0 || earlier > 0) && (
-          <div className={`turn-body${plan ? " turn-body-plan" : ""}`}>
-            {plan && <Plan items={plan.items} done={plan.done} />}
-            <div className="turn-steps">
-              <div className="turn-sec-head">
-                <span className="display">Steps</span>
-              </div>
-              {current && <CurrentStep step={current} count={count} session={session} stuck={stuck} now={now} />}
-              <Earlier steps={finished} before={earlier} beforeMs={earlierMs} />
-            </div>
-          </div>
-        )}
-        {children}
-        <footer className="turn-foot">
-          {footer.map((f) => (
-            <span key={f}>{f}</span>
-          ))}
-        </footer>
+        <TurnDetails live={live} tools={tools} onNudge={onNudge} onRestart={onRestart}>
+          {children}
+        </TurnDetails>
       </section>
     </article>
   );
 }
 
-/** Below a finished turn's answer: Done, in one line with its time, steps,
- *  tokens and cost. */
-export function TurnDoneLine({ done }: { done: TurnDone }) {
-  const parts = [
+/** What a finished turn came to, in a few words: its time, steps, tokens
+ *  and cost. */
+export const doneParts = (done: TurnDone): string[] =>
+  [
     elapsed(done.ms),
-    done.steps ? `${done.steps} step${done.steps === 1 ? "" : "s"}` : null,
+    done.steps ? stepsLabel(done.steps) : null,
     done.tokens !== undefined ? `${shortCount(done.tokens)} tokens` : null,
     done.cost !== undefined ? dollars(done.cost) : null,
-  ].filter(Boolean);
-  return (
-    <span className="turn-outcome">
-      <StatusChip status="done" size="sm" />
-      <span className="faint small">{parts.join(" · ")}</span>
-    </span>
-  );
-}
+  ].filter((x): x is string => !!x);
 
-/** The card of `chatKey`'s turn while it runs or waits paused, wired to the
- *  conversation: what shows in its place otherwise is `children` alone. An
- *  answer being written shows itself, so the card gives way to it. */
+/** Whether `chatKey`'s turn shows in the chat as it runs: its card, for
+ *  those who chose to see everything, while it runs or waits paused and
+ *  until its answer starts showing itself. */
+const useTurnShown = (chatKey: string, convo: ConversationState, answering: boolean): Live | null => {
+  const paused = useChat((s) => s.paused[chatKey]);
+  const everything = useSettings((s) => s.chatActivity === "everything");
+  const live = liveOf(convo, paused);
+  return everything && live && ((convo.working && !answering) || paused) ? live : null;
+};
+
+/** The card of `chatKey`'s turn in the chat, wired to the conversation,
+ *  where it shows (see `useTurnShown`): what shows in its place otherwise
+ *  is `children` alone. */
 export function AgentTurn({
   chatKey,
   agent,
@@ -372,22 +360,11 @@ export function AgentTurn({
   tools?: ToolCall[];
   children?: ReactNode;
 }) {
-  const paused = useChat((s) => s.paused[chatKey]);
-  const { pause, cancel, resume, nudge, restartStep } = useChat.getState();
-  const live = liveOf(convo, paused);
-  if (!live || !((convo.working && !answering) || paused)) return <>{children}</>;
+  const live = useTurnShown(chatKey, convo, answering);
+  if (!live) return <>{children}</>;
+  const { nudge, restartStep } = useChat.getState();
   return (
-    <TurnCard
-      agent={agent}
-      name={name}
-      live={live}
-      tools={tools}
-      onPause={() => pause(chatKey)}
-      onStop={() => cancel(chatKey)}
-      onResume={() => resume(chatKey)}
-      onNudge={() => nudge(chatKey)}
-      onRestart={() => restartStep(chatKey)}
-    >
+    <TurnCard agent={agent} name={name} live={live} tools={tools} onNudge={() => nudge(chatKey)} onRestart={() => restartStep(chatKey)}>
       {children}
     </TurnCard>
   );
@@ -400,8 +377,29 @@ export const askedBy = (shown: readonly ChatMessage[], m: ChatMessage, i: number
   shown.slice(0, i).findLast((x) => x.role === "user");
 
 /** Below an agent's answer, how its turn ended: Failed, with Retry on the
- *  latest, which asks what it answered again; or Done, with what it took. */
-export function TurnOutcome({ chatKey, message, asked, done, latest }: { chatKey: string; message: ChatMessage; asked?: ChatMessage; done?: TurnDone; latest: boolean }) {
+ *  latest, which asks what it answered again; or what it took, which opens
+ *  its steps (`onSteps`). Its row is held while the answer is written, so
+ *  it moves nothing as it comes; a quiet chat shows it only over the
+ *  answer's row pointed at or focused, taking no room. */
+export function TurnOutcome({
+  chatKey,
+  message,
+  asked,
+  done,
+  latest,
+  stepsOpen = false,
+  onSteps,
+}: {
+  chatKey: string;
+  message: ChatMessage;
+  asked?: ChatMessage;
+  done?: TurnDone;
+  latest: boolean;
+  /** Its steps are open beside the chat. */
+  stepsOpen?: boolean;
+  onSteps: (id: string, from: HTMLElement) => void;
+}) {
+  const quiet = useSettings((s) => s.chatActivity === "quiet");
   if (message.status === "error" && !message.superseded)
     return (
       <span className="turn-outcome">
@@ -417,7 +415,22 @@ export function TurnOutcome({ chatKey, message, asked, done, latest }: { chatKey
         )}
       </span>
     );
-  return done && message.status !== "streaming" ? <TurnDoneLine done={done} /> : null;
+  if (message.status === "streaming") return quiet || message.note ? null : <span className="thought-chip thought-chip-held" aria-hidden="true" />;
+  const label = thoughtLabel(done, stepCount(message));
+  return (
+    label && (
+      <button
+        type="button"
+        className={`thought-chip${quiet ? " thought-chip-quiet" : ""}`}
+        aria-haspopup="dialog"
+        aria-expanded={stepsOpen}
+        onClick={(e) => onSteps(message.id, e.currentTarget)}
+      >
+        {label}
+        <span aria-hidden="true"> ›</span>
+      </button>
+    )
+  );
 }
 
 /** The agent's status beside its name while a turn runs or waits paused. */

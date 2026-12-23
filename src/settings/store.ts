@@ -19,11 +19,13 @@ import { knownLanguages, type LearnLanguage } from "../voice/api";
 import { knownSpeeds } from "../voice/speed";
 import { knownSpoken, type Spoken } from "../voice/updates";
 import { DEFAULT_PICK, useThemeStore } from "../theme/store";
+import { activityOf, type ChatActivity } from "./chatActivity";
 import { knownAgentAlarms, knownAgentNotices, type AgentAlarm, type AgentNotice } from "../alarms/alarm";
 
 interface SettingsStore extends Settings {
   formerNames: Record<string, string[]>;
   emoticons: boolean;
+  chatActivity: ChatActivity;
   imageSites: string[];
   talkingHead: boolean;
   talkingHeadModel: string | null;
@@ -80,6 +82,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     formerNames: s.formerNames ?? {},
     layoutOnHub: s.layoutOnHub ?? false,
     emoticons: s.emoticons ?? true,
+    chatActivity: activityOf(s.chatActivity),
     imageSites: s.imageSites ?? [],
     talkingHead: s.talkingHead ?? false,
     talkingHeadModel: s.talkingHeadModel ?? null,
@@ -127,6 +130,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   formerNames: {},
   layoutOnHub: false,
   emoticons: true,
+  chatActivity: "normal",
   imageSites: [],
   talkingHead: false,
   talkingHeadModel: null,
@@ -172,6 +176,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       formerNames: s.formerNames,
       layoutOnHub: s.layoutOnHub,
       emoticons: s.emoticons,
+      chatActivity: s.chatActivity,
       imageSites: s.imageSites,
       talkingHead: s.talkingHead,
       talkingHeadModel: s.talkingHeadModel,

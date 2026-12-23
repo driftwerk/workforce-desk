@@ -135,6 +135,14 @@ afterEach(() => {
 });
 
 describe("the Library", () => {
+  it("is a screen of the main area, its header below the top bar", async () => {
+    await mount();
+    const main = screen.getByRole("main", { name: "Library" });
+    expect(main.classList).toContain("screen");
+    expect(main.querySelector("header")?.classList).toContain("screen-head");
+    expect(aside().classList).toContain("screen-side");
+  });
+
   it("lists widgets first, with each tab's count, and switches tabs", async () => {
     hub.items = [item("w1"), item("w2", { status: "published", published: 1 }), errorsFeed];
     await mount();
@@ -299,7 +307,7 @@ describe("the Library", () => {
     expect(within(dialog).getByText("Delete “Widget w1”?")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await settled();
-    expect(hub.calls).toContainEqual({ method: "DELETE", path: "/api/desk/library/w1", body: undefined });
+    expect(hub.calls).toContainEqual({ method: "DELETE", path: "/api/desk/library/w1?force=true", body: undefined });
     expect(screen.queryByRole("button", { name: /Widget w1/ })).toBeNull();
     expect(within(aside()).getByRole("heading", { name: "Widget w2" })).toBeTruthy();
   });
