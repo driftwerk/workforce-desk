@@ -5,6 +5,14 @@ import { HubError } from "../hub/client";
 import type { Need, NeedAct } from "./api";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
+vi.mock("../chat/BatchCard", () => ({
+  BatchCard: ({ hubId, batch, said }: { hubId: string; batch: { id: string; since: string; card: string }; said: string }) => (
+    <div role="group" aria-label="Approval">{`${hubId} ${batch.id} ${batch.card} ${batch.since}: ${said}`}</div>
+  ),
+}));
+vi.mock("../crew/PlanCard", () => ({
+  PlanCard: ({ mentioned }: { mentioned: { id: string; revision: number } }) => <div role="group" aria-label="Plan">{`${mentioned.id} at ${mentioned.revision}`}</div>,
+}));
 
 /** A hub's Needs you list for tests, answering its two routes as the hub
  *  does: an act on a settled item is refused with a 409. */
@@ -259,6 +267,37 @@ describe("the card", () => {
     await settled();
     expect(posted()).toEqual({ act: "undo" });
     expect(screen.getByRole("button", { name: "Answer" })).toBeTruthy();
+  });
+
+  it("is an approval's own card, or a plan's, settled only by deciding it there", async () => {
+    const since = "2026-12-22T06:10:00.123456Z";
+    await shown(need("a", { kind: "approval", title: "Robin wants to explain 2 bank transactions", approval: { batch: "b1", card: "c1", since } }));
+    expect(screen.getByRole("group", { name: "Approval" }).textContent).toBe(`dw b1 c1 ${since}: Robin wants to explain 2 bank transactions`);
+    for (const settles of ["Answer", "Not needed any more", "You decide, Desk", "Done"]) expect(screen.queryByRole("button", { name: settles })).toBeNull();
+    expect(screen.queryByLabelText("Your own answer")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Your answer" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Snooze ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /1 hour/ }));
+    await settled();
+    expect(posted()).toEqual({ act: "snooze", until: "hour" });
+    cleanup();
+    await shown(need("b", { kind: "approval", plan: { id: "p1", revision: 2 } }));
+    expect(screen.getByRole("group", { name: "Plan" }).textContent).toBe("p1 at 2");
+    expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Not needed any more" })).toBeNull();
+  });
+
+  it("is a plan kept on another hub, decided here with its own choices and said plainly where it is", async () => {
+    useChat.setState({ hubs: [{ ...dw, local: false, label: "Team hub" }] });
+    await shown(need("c", { kind: "approval", plan: { id: "p1", revision: 1 }, choices: [{ label: "Approve and run", then: "Desk starts its tickets as the plan says.", suggested: false }] }));
+    expect(screen.queryByRole("group", { name: "Plan" })).toBeNull();
+    expect(screen.getByText(/this one is on Team hub: decide it here/)).toBeTruthy();
+    expect(screen.queryByLabelText("Your own answer")).toBeNull();
+    for (const settles of ["Not needed any more", "You decide, Desk"]) expect(screen.queryByRole("button", { name: settles })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Approve and run/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    await settled();
+    expect(posted()).toEqual({ act: "answer", answer: "Approve and run" });
   });
 
   it("is marked done when it is something only you can do", async () => {
