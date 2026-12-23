@@ -27,12 +27,13 @@ const SNOOZES: { until: Snooze; label: string }[] = [
 /** The answer the form gives: what you wrote, else the choice you picked. */
 export const answerOf = (picked: string | null, typed: string): string | null => typed.trim() || picked;
 
-/** The decision `need` is, as its own card draws it: an agent's grouped
- *  asks, or a plan revision; none for any other item. */
-const decisionOf = (hubId: string, need: Need) =>
-  need.approval ? (
-    <BatchCard hubId={hubId} batch={{ id: need.approval.batch, since: need.approval.since, card: need.approval.card }} said={need.title} />
-  ) : need.plan ? (
+/** The decision `need`, kept on `hub`, is, as its own card draws it: an
+ *  agent's grouped asks, or a plan revision (only this computer's hub's
+ *  plans are read whole); none for any other item. */
+const decisionOf = (hub: HubAccount | undefined, need: Need) =>
+  need.approval && hub ? (
+    <BatchCard hubId={hub.id} batch={{ id: need.approval.batch, since: need.approval.since, card: need.approval.card }} said={need.title} />
+  ) : need.plan && hub?.local ? (
     <PlanCard mentioned={need.plan} />
   ) : null;
 
@@ -40,6 +41,7 @@ const decisionOf = (hubId: string, need: Need) =>
  *  it, with Undo where that can be taken back. An approval or a plan is
  *  settled only by deciding it, on its own card. */
 export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
+  const hub = useChat((s) => s.hubs.find((h) => h.id === hubId));
   const [picked, setPicked] = useState<string | null>(need.choices.find((c) => c.suggested)?.label ?? null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -82,7 +84,9 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const answer = answerOf(picked, typed);
   const suggested = need.choices.some((c) => c.suggested);
   const menu: MenuEntry[] = SNOOZES.map(({ until, label }) => ({ kind: "item", label, disabled: busy, onSelect: () => void run({ act: "snooze", until }) }));
-  const decision = decisionOf(hubId, need);
+  const decision = decisionOf(hub, need);
+  // Settled only by deciding it: never set aside, left to Desk or answered in other words.
+  const decidedOnly = !!(need.approval || need.plan);
   return (
     <section className="need-card" aria-label={need.title}>
       <div className="need-card-body">
@@ -120,6 +124,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
           {decision && <div className="need-decision">{decision}</div>}
           {!decision && (need.choices.length > 0 || !need.forYou) && (
             <div className="need-form">
+              {need.plan && <p className="small muted">Desk shows a plan whole only from this computer's hub, and this one is on {hub?.label ?? "another hub"}: decide it here.</p>}
               {need.choices.length > 0 && (
                 <div className="move-opts" role="radiogroup" aria-label="Your answer">
                   {need.choices.map((c) => (
@@ -136,7 +141,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
                   ))}
                 </div>
               )}
-              {!need.forYou && (
+              {!need.forYou && !decidedOnly && (
                 <input
                   className="need-other"
                   placeholder={need.choices.length ? "Or say something else…" : "Your answer…"}
@@ -167,12 +172,12 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
               Snooze ▾
             </button>
             {snoozeAt && <Menu label="Snooze" at={snoozeAt} entries={menu} onClose={() => setSnoozeAt(null)} />}
-            {!decision && (
+            {!decidedOnly && (
               <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "dismiss" })}>
                 Not needed any more
               </button>
             )}
-            {!decision && suggested && !need.forYou && (
+            {!decidedOnly && suggested && !need.forYou && (
               <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "delegate" })}>
                 You decide, Desk
               </button>

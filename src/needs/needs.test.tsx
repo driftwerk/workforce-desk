@@ -244,6 +244,19 @@ describe("the card", () => {
     expect(screen.queryByRole("button", { name: "Not needed any more" })).toBeNull();
   });
 
+  it("is a plan kept on another hub, decided here with its own choices and said plainly where it is", async () => {
+    useChat.setState({ hubs: [{ ...dw, local: false, label: "Team hub" }] });
+    await shown(need("c", { kind: "approval", plan: { id: "p1", revision: 1 }, choices: [{ label: "Approve and run", then: "Desk starts its tickets as the plan says.", suggested: false }] }));
+    expect(screen.queryByRole("group", { name: "Plan" })).toBeNull();
+    expect(screen.getByText(/this one is on Team hub: decide it here/)).toBeTruthy();
+    expect(screen.queryByLabelText("Your own answer")).toBeNull();
+    for (const settles of ["Not needed any more", "You decide, Desk"]) expect(screen.queryByRole("button", { name: settles })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Approve and run/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    await settled();
+    expect(posted()).toEqual({ act: "answer", answer: "Approve and run" });
+  });
+
   it("is marked done when it is something only you can do", async () => {
     await shown(need("a", { kind: "followup", blocking: false, choices: [], forYou: true }));
     expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
