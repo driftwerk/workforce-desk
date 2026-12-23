@@ -1,16 +1,23 @@
 import { useState } from "react";
 import { openUrl } from "../platform";
 import { writeToDesk } from "../ui/askDesk";
+import { changeable } from "./acting";
 import type { Calendar, Occurrence } from "./api";
 import { calColour } from "./colour";
-import { EventForm, type Notice } from "./EventForm";
+import { EventForm } from "./EventForm";
 import { draftOf, whenText } from "./layout";
 import { Said } from "./run";
 
 /** What an event's details say under it, when it has no notes: where a
  *  change to it goes. */
 const changesGo = (calendar: Calendar | undefined): string =>
-  !calendar ? "" : calendar.source.kind === "ics" ? "Read-only: it comes from a calendar link." : calendar.source.kind === "desk" ? "" : `To change it, ask Desk: it changes ${calendar.where} with your go-ahead.`;
+  !calendar || calendar.source.kind === "desk"
+    ? ""
+    : calendar.source.kind === "ics"
+      ? "Read-only: it comes from a calendar link."
+      : calendar.writable
+        ? `Changes to it ask you first, then go back to ${calendar.where}.`
+        : `To change it, ask Desk: it changes ${calendar.where} with your go-ahead.`;
 
 /** An event's own link, when it is a web page: a calendar link's events
  *  say what they like, so nothing else is opened. */
@@ -29,24 +36,22 @@ export const askAbout = (o: Occurrence, calendar: Calendar | undefined, zone: st
   `About “${o.title}” (${whenText(o.when, zone)}${calendar ? `, on my ${calendar.name} calendar` : ""}): `;
 
 /** An event's details: its title, when, where it is from, its notes; Edit
- *  for a Desk calendar's own, and Ask Desk. */
+ *  for one of a calendar you can write to, and Ask Desk. */
 export function EventPopover({
   occurrence: o,
   calendar,
   zone,
-  onDeleted,
   onClose,
 }: {
   occurrence: Occurrence;
   calendar: Calendar | undefined;
   zone: string;
-  onDeleted: (n: Notice) => void;
   onClose: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
-  const canEdit = !!calendar && calendar.source.kind === "desk" && calendar.writable && o.editable;
-  if (editing && calendar) return <EventForm zone={zone} writable={[calendar]} draft={draftOf(o.when, zone)} editing={{ occurrence: o, calendar }} onDeleted={onDeleted} onClose={onClose} />;
+  const canEdit = changeable(o, calendar);
+  if (editing && canEdit) return <EventForm zone={zone} writable={[calendar]} draft={draftOf(o.when, zone)} editing={{ occurrence: o, calendar }} onClose={onClose} />;
   const note = o.notes?.trim() || changesGo(calendar);
   const link = webLink(o.link);
   return (
