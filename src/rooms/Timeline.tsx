@@ -9,6 +9,7 @@ import { useOutOfSight } from "../panels/Stage";
 import { AT_NEWEST_PX, useAnchoredScroll, useFollowEnd } from "../restore/scroll";
 import { useTurnSlot } from "../restore/slot";
 import { draftOver } from "./progress";
+import { JumpPill } from "./JumpPill";
 import { useUi } from "../shell/ui";
 import { inRoom } from "../unread/badges";
 import { placeKey as readKey, type Place } from "../unread/places";
@@ -240,8 +241,21 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
   const mine = live ? messages.findLast((m) => m.author === "you")?.id : undefined;
   const sentLast = useRef(mine);
   // The answers on their way keep the room they've taken, and grow below
-  // what you're reading once they outgrow it.
-  const slot = useTurnSlot(live && here.some((d) => !draftOver(d)), mine ?? null, { list: followed.list, leaveEnd: () => setAtEnd(false) });
+  // what you're reading once they outgrow it, with the way back to them.
+  const [outgrown, setOutgrown] = useState(false);
+  const slot = useTurnSlot(live && here.some((d) => !draftOver(d)), mine ?? null, {
+    list: followed.list,
+    leaveEnd: () => {
+      setAtEnd(false);
+      setOutgrown(true);
+    },
+  });
+  const toEnd = () => {
+    const el = scroller.current;
+    setOutgrown(false);
+    setAtEnd(true);
+    if (el) el.scrollTop = el.scrollHeight;
+  };
   useLayoutEffect(() => {
     if (mine === sentLast.current) return;
     sentLast.current = mine;
@@ -391,7 +405,9 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
       .catch(() => (hold.current = null));
   };
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
-    if (e.currentTarget.scrollTop < EARLIER_PX && more && !paging) earlier();
+    const el = e.currentTarget;
+    if (el.scrollTop < EARLIER_PX && more && !paging) earlier();
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= AT_NEWEST_PX) setOutgrown(false);
     measure();
   };
 
@@ -563,10 +579,12 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
           }}
         />
       )}
-      {shownPill && (
+      {shownPill ? (
         <button type="button" className="jump-pill" title="Jump to new messages" aria-live="polite" onClick={() => void jump()}>
           {pillText(shownPill)} <span aria-hidden="true">{shownPill.dir === "up" ? "↑" : "↓"}</span>
         </button>
+      ) : (
+        outgrown && slot.held && <JumpPill onClick={toEnd} />
       )}
     </div>
   );

@@ -415,7 +415,7 @@ export function TurnOutcome({
         )}
       </span>
     );
-  if (message.status === "streaming") return quiet ? null : <span className="thought-chip thought-chip-held" aria-hidden="true" />;
+  if (message.status === "streaming") return quiet || message.note ? null : <span className="thought-chip thought-chip-held" aria-hidden="true" />;
   const label = thoughtLabel(done, stepCount(message));
   return (
     label && (

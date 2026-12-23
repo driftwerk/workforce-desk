@@ -15,7 +15,7 @@ Mockups (approved): A one still activity line, B thinking folds into the reply, 
 - `DirectMessage` (`src/rooms/Rooms.tsx`): agent DMs, boss chats, a group's boss conversation, grid panes and the side panel (`inPane`).
 - `DmThreadBody` (`src/rooms/DmThread.tsx`): DM threads, and work channels through `ChannelPane`.
 
-Both have their own composer (`DmComposer`, `ThreadComposer`) with Stop, Queue and `QueuedMessages`. Rooms with several agents (`RoomView`) draw their own drafts in `Timeline`, whose `useFollowEnd` pins to the end on every change of height in the same way: a draft's progress growing, then the draft giving way to its posted message. They get the same reserved slot (C).
+Both have their own composer (`DmComposer`, `ThreadComposer`) with Stop, Queue and `QueuedMessages`. Rooms with several agents (`RoomView`) draw their own drafts in `Timeline`, whose `useFollowEnd` pins to the end on every change of height in the same way: a draft's progress growing, then the draft giving way to its posted message. They get the same reserved slot (C), and a draft's progress stays one still line while it runs (chips mode) unless the setting is Everything, so it no longer turns into a growing card above the draft's words.
 
 ## Design
 
@@ -83,13 +83,14 @@ Settings → Chat gets "Activity while agents work": three radio cards (Quiet, N
 
 The streaming answer renders inside the message list, so the slot is a spacer, not a wrapper:
 
-- The room is the least the list stays as tall as. A spacer at the end makes the content up to it: `pad = least − content`, written straight to the spacer's style. `least` only ratchets up while the room is held, so the list never gets shorter.
-- It is set again (never lower) when a turn starts (the rising edge of `running`) and when your last message changes: at least the bottom of your last message plus `floor` (160px, at most 40% of the pane). A message you write while a room is still held takes up its space instead of adding to it, and a kept copy of your message under another id changes nothing.
+- The room is the least there is under your last message (the tail, from its row's bottom to the spacer's top). The spacer makes the tail up to it: `pad = least − tail`, written straight to the spacer's style. `least` only ratchets up while the room is held, so what's under your message never gets shorter, and a row above it changing height (an image, a note opening, an earlier page) moves nothing under it.
+- It is set again when a turn starts (the rising edge of `running`) and when your last message changes: at least `floor` (160px, at most 40% of the pane), and at least as far down as the room already reached. A message you write while a room is still held takes up its space instead of adding to it, and a kept copy of your message under another id changes nothing.
 - While the turn runs and it outgrows the room, it grows below what you are reading: the hook calls its follower's `leaveEnd` (`useStayPut.leaveEnd` in DMs and threads, which holds what is in sight and shows "↓ Jump to latest"; `useFollowEnd.setAtEnd(false)` in rooms). Nothing follows the end, as mockup C says. Your own message, sent with the end in view, still shows: sending goes to the latest (the thread's composer now does too, and threads get the same pill).
 - The room is held while the turn runs, and after it until letting it go moves nothing: the place the pane is scrolled to is still there without it (it is out of sight below, the chat is shorter than its pane, or nothing is left of it). It is checked as the turn ends, as the chat changes and as the pane scrolls. A short answer at the end of a long chat keeps its room until you scroll up or write again.
 - A boss turn answering you in a thread holds no room in the DM.
 - `fit` runs before `stay.keep()` (or `followed.follow()`) in the same layout effect, and on a ResizeObserver created before the follower's, for heights no render changed (images, highlighting).
-- Rooms: `Timeline` holds a room while any of its drafts is live, measured from your last message there.
+- Rooms: `Timeline` holds a room while any of its drafts is live, measured from your last message there. Once a draft outgrows it, the pill shows "↓ Jump to latest" until you are back at the end.
+- The cost: a short answer at the end of a long chat leaves its room blank under it, up to `floor` less the answer's height (at most about 160px), until you scroll up or write again. That is mockup C's "tightens without anyone seeing"; letting it go while in sight would pull everything down.
 - Scrolled up, `useStayPut` already holds your place. The pill now reads "↓ N new" when something arrived and "↓ Jump to latest" otherwise.
 
 ### D. A still message box

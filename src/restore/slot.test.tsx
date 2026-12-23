@@ -108,6 +108,16 @@ describe("the room a turn holds", () => {
     expect(spacer()!.style.height).toBe("0px");
   });
 
+  it("keeps what's under your message as it was when a row above it changes height", () => {
+    const { rerender } = render(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 100 }]} />);
+    expect(spacer()!.style.height).toBe("60px");
+    rerender(<Chat running rows={[{ ...earlier, h: 2_100 }, { id: "u1", h: 60 }, { id: "a1", h: 100 }]} />);
+    expect(spacer()!.style.height).toBe("60px");
+    rerender(<Chat running rows={[{ ...earlier, h: 1_900 }, { id: "u1", h: 60 }, { id: "a1", h: 100 }]} />);
+    expect(spacer()!.style.height).toBe("60px");
+    expect(left).not.toHaveBeenCalled();
+  });
+
   it("doesn't leave the end for a message you send into the turn, and stays as tall through it", () => {
     const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
     rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }, { id: "u2", h: 40 }]} />);

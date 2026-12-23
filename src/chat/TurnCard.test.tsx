@@ -131,6 +131,8 @@ describe("how a turn ended", () => {
     rerender(<TurnOutcome chatKey="allan" message={answer({})} done={{ ms: 65_000, steps: 3 }} latest onSteps={vi.fn()} />);
     expect(document.querySelector(".thought-chip-held")).toBeNull();
     expect(screen.getByRole("button", { name: "Thought for 1m 05s · 3 steps" }).className).toBe("thought-chip");
+    rerender(<TurnOutcome chatKey="allan" message={answer({ status: "streaming", note: true })} latest onSteps={vi.fn()} />);
+    expect(document.querySelector(".thought-chip")).toBeNull();
   });
 
   it("in a quiet chat, keeps no row for the chip, which shows over its answer pointed at or focused", () => {

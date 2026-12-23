@@ -56,6 +56,7 @@ import { useOverview } from "../overview/store";
 import { useUi, type AgentTab } from "../shell/ui";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
+import { JumpPill } from "./JumpPill";
 import { useTurnSlot } from "../restore/slot";
 import { useReads } from "../unread/reads";
 import { useStable } from "../ui/useStable";
@@ -816,7 +817,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                 </button>
               </div>
             )}
-            {(stay.away || around) && <JumpPill arrived={arrived} onClick={latest} />}
+            {(stay.away || around) && <JumpPill arrived={arrived} endKey onClick={latest} />}
             {drawer.target && (
               <StepsDrawer
                 chatKey={activeAgent}
@@ -920,23 +921,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
       )}
       <CopyOnSelect el={paneEl} />
     </Root>
-  );
-}
-
-/** Back to the newest message from further up: how many the agent has said
- *  since, once it has said any. */
-export function JumpPill({ arrived, onClick }: { arrived: number; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className="jump-pill"
-      title="Jump to latest (End)"
-      aria-label={arrived > 0 ? `Jump to latest, ${arrived} new` : "Jump to latest"}
-      aria-live="polite"
-      onClick={onClick}
-    >
-      <span aria-hidden="true">↓</span> {arrived > 0 ? `${arrived} new` : "Jump to latest"}
-    </button>
   );
 }
 

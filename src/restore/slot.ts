@@ -26,25 +26,27 @@ export interface EndFollower {
   leaveEnd: () => void;
 }
 
-/** The room held for a turn: the least its list stays as tall as, set again
- *  (never lower) as a turn starts and as your last message changes. */
+/** The room held for a turn: the least there is under your last message
+ *  (`least`), where it ended at the last fit from the list's top (`end`),
+ *  and what it was measured from. */
 interface Room {
   turn: number;
   from: string | null;
   anchored: boolean;
   least: number;
+  end: number;
 }
-const NO_ROOM: Room = { turn: -1, from: null, anchored: false, least: 0 };
+const NO_ROOM: Room = { turn: -1, from: null, anchored: false, least: 0, end: 0 };
 
 /** The room a chat holds for its turn, so nothing in sight moves while the
- *  agent works. A spacer at the end of the list makes it up to the tallest
- *  it has been, and at least to room for an answer under your last message
- *  (`from`): the answer writes into room already there, and nothing giving
- *  way to it shortens the chat. Once the turn outgrows that room, it grows
- *  below what you're reading: the chat leaves its end (`follower`) and
- *  keeps what's in sight. A turn is held while it runs (`running`) and
- *  after, until letting go of its room moves nothing. What you write
- *  meanwhile takes up the room still held.
+ *  agent works. A spacer at the end of the list makes what's under your
+ *  last message (`from`) up to the most there has been, and at least to
+ *  room for an answer: the answer writes into room already there, and
+ *  nothing giving way to it shortens the chat. Once the turn outgrows that
+ *  room, it grows below what you're reading: the chat leaves its end
+ *  (`follower`) and keeps what's in sight. A turn is held while it runs
+ *  (`running`) and after, until letting go of its room moves nothing. What
+ *  you write meanwhile takes up the room still held.
  *
  *  `list` is what holds the messages, `spacer` the last thing in it,
  *  rendered while `held`; `fit` measures again, before anything follows
@@ -77,15 +79,16 @@ export function useTurnSlot(running: boolean, from: string | null, follower: End
     if (!list || !el) return;
     const pane = list.parentElement ?? list;
     const top = list.getBoundingClientRect().top;
-    const content = el.getBoundingClientRect().top - top;
     const { turn, running, from } = now.current;
     const r = room.current;
     const start = from ? rowFor(pane, from) : null;
+    const base = (start?.getBoundingClientRect().bottom ?? top) - top;
+    const tail = el.getBoundingClientRect().top - top - base;
     const fresh = r.turn !== turn || r.from !== from || (!r.anchored && !!start);
-    const least = fresh ? Math.max(r.least, (start ? start.getBoundingClientRect().bottom - top : content) + reserveFloor(pane.clientHeight)) : r.least;
-    const next = roomOf(least, content);
+    const least = fresh ? Math.max(reserveFloor(pane.clientHeight), r.end - base) : r.least;
+    const next = roomOf(least, tail);
     if (running && !fresh && next.least > least) now.current.follower.leaveEnd();
-    room.current = { turn, from, anchored: !!start, least: next.least };
+    room.current = { turn, from, anchored: !!start, least: next.least, end: base + next.least };
     el.style.height = `${next.pad}px`;
     if (!running) letGo();
   }, [letGo]);

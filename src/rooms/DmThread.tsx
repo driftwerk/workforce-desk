@@ -21,7 +21,8 @@ import { PendingSetups } from "../chat/SetupCard";
 import { relayedOf } from "../chat/relayed";
 import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
 import { sendWithFiles, unreachable } from "../attachments/send";
-import { DmMessage, JumpPill } from "./Rooms";
+import { DmMessage } from "./Rooms";
+import { JumpPill } from "./JumpPill";
 import { repliesText } from "./ThreadBar";
 import { dayClock } from "../floor/time";
 import { AgentMark, YouMark } from "../ui/Mark";
@@ -485,7 +486,7 @@ export function DmThreadBody({
               {slot.held && <div ref={slot.spacer} className="turn-slot" aria-hidden="true" />}
             </div>
           </div>
-          {stay.away && <JumpPill arrived={0} onClick={stay.toLatest} />}
+          {stay.away && <JumpPill onClick={stay.toLatest} />}
           {drawer.target && (
             <StepsDrawer
               chatKey={turn?.key ?? key}

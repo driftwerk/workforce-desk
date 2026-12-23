@@ -186,6 +186,33 @@ describe("a DM while its agent works", () => {
     expect(within(line()).getByRole("button", { name: /^Last turn: Thought for/ })).toBeTruthy();
   });
 
+  it("lets an answer that outgrows its room grow below what you're reading, with the way back to it", async () => {
+    const s = await open();
+    const ref = await working(s);
+    const pane = document.querySelector<HTMLElement>(".dm-scroll")!;
+    let tail = 0;
+    let height = 1_000;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const top = this.classList.contains("turn-slot") ? tail : 0;
+      return { top, bottom: top, height: 0, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    Object.defineProperty(pane, "clientHeight", { configurable: true, get: () => 200 });
+    Object.defineProperty(pane, "scrollHeight", { configurable: true, get: () => height });
+    pane.scrollTop = 800;
+    fireEvent.scroll(pane);
+    tail = 600;
+    height = 1_600;
+    await act(async () => {
+      s.receive({ type: "stream_start", session_id: SESSION, turn_ref: ref, id: "a1" });
+      s.receive({ type: "stream_delta", session_id: SESSION, turn_ref: ref, id: "a1", content: "A long answer." });
+      await drawn();
+    });
+    expect(pane.scrollTop).toBe(800);
+    fireEvent.click(screen.getByRole("button", { name: /^Jump to latest/ }));
+    expect(pane.scrollTop).toBe(1_600);
+    vi.restoreAllMocks();
+  });
+
   it("leaves the focus in the box when the drawer you used turns to the answer's steps", async () => {
     const s = await open();
     const ref = await working(s);

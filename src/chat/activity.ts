@@ -69,10 +69,10 @@ export const queueLabel = (queue: Queue | undefined): string | null =>
 export const RESERVE_PX = 160;
 export const reserveFloor = (paneHeight: number): number => Math.min(RESERVE_PX, Math.round(paneHeight * 0.4));
 
-/** A turn's room once what's above its spacer measures `content`: never
+/** A turn's room once what's under your message measures `tail`: never
  *  less than the `least` it has held, and the spacer that makes up the
  *  difference. */
-export const roomOf = (least: number, content: number): { least: number; pad: number } => {
-  const next = Math.max(least, content);
-  return { least: next, pad: next - content };
+export const roomOf = (least: number, tail: number): { least: number; pad: number } => {
+  const next = Math.max(least, tail);
+  return { least: next, pad: next - tail };
 };
