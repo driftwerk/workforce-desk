@@ -3,6 +3,8 @@ import { clock } from "../floor/time";
 import type { FeedState } from "./feeds";
 import { feedLine, ownAsk, refreshText, sourceOf, span, statusOf, usedByText, usedShort, wireRow } from "./words";
 
+const NAMED = (hub: string) => (hub === "team-example-com" ? "Team" : hub);
+
 const FEED: FeedState = {
   frame: { columns: [], rows: [] },
   rows: 0,
@@ -25,8 +27,8 @@ describe("the Library's words", () => {
   it("say what the workspace comes with, which is never published again", () => {
     const builtin = { status: "published", version: 1, published: 1, builtin: true } as const;
     expect(statusOf(builtin)).toEqual({ text: "Built in", tone: "done" });
-    expect(wireRow({ kind: "stream", stream: "plans" })).toEqual({ name: "This workspace’s own: your plans’ usage", how: "live, as whoever looks" });
-    expect(wireRow({ kind: "feed", id: "f", name: "Plan usage", tool: null, refresh: null, stream: "plans" })).toEqual({
+    expect(wireRow({ kind: "stream", stream: "plans" }, (id) => id)).toEqual({ name: "This workspace’s own: your plans’ usage", how: "live, as whoever looks" });
+    expect(wireRow({ kind: "feed", id: "f", name: "Plan usage", tool: null, refresh: null, stream: "plans" }, (id) => id)).toEqual({
       name: "Feed: Plan usage",
       how: "this workspace · live, as whoever looks",
     });
@@ -52,15 +54,20 @@ describe("the Library's words", () => {
   });
 
   it("say what an item is wired to, never an id", () => {
-    expect(wireRow({ kind: "tool", tool: "datadog.metrics_query", refresh: { mode: "every", every_secs: 3600 } })).toEqual({
+    expect(wireRow({ kind: "tool", tool: "datadog.metrics_query", refresh: { mode: "every", every_secs: 3600 } }, NAMED)).toEqual({
       name: "Reads with datadog.metrics_query",
       how: "every hour",
     });
-    expect(wireRow({ kind: "feed", id: "f1", name: "Invoices", tool: "accounts.invoices", refresh: { mode: "live", every_secs: 15 }, input: "invoices" })).toEqual({
+    expect(wireRow({ kind: "feed", id: "f1", name: "Invoices", tool: "accounts.invoices", refresh: { mode: "live", every_secs: 15 }, input: "invoices" }, NAMED)).toEqual({
       name: "Input “invoices”: Feed: Invoices",
       how: "accounts.invoices · live, every 15 seconds",
     });
-    expect(wireRow({ kind: "feed", id: "f1", name: null, tool: null, refresh: null })).toEqual({ name: "A feed that was removed from the Library", how: "" });
+    expect(wireRow({ kind: "feed", id: "f1", name: null, tool: null, refresh: null }, NAMED)).toEqual({ name: "A feed that was removed from the Library", how: "" });
+    expect(wireRow({ kind: "linked", hub: "team-example-com", feed: "f9" }, NAMED)).toEqual({ name: "Shows a feed on Team", how: "read there by Desk, as you" });
+    expect(wireRow({ kind: "feed", id: "f2", name: "Stages", tool: null, refresh: null, linked: { hub: "team-example-com", feed: "f9" } }, NAMED)).toEqual({
+      name: "Feed: Stages",
+      how: "linked from Team",
+    });
     expect(sourceOf([{ kind: "feed", id: "a", name: "A", tool: "x.y", refresh: null }, { kind: "feed", id: "b", name: "B", tool: "x.y", refresh: null }, { kind: "feed", id: "c", name: null, tool: null, refresh: null }])).toBe("x.y");
   });
 
@@ -78,14 +85,14 @@ describe("the Library's words", () => {
 
   it("say how a feed's data stands", () => {
     const had = `Showing what it had at ${clock(FEED.fetched_at!)}.`;
-    expect(feedLine(FEED, false)).toBeNull();
-    expect(feedLine(undefined, false)).toBeNull();
-    expect(feedLine({ ...FEED, refreshing: true }, false)).toBe("Fetching…");
-    expect(feedLine({ ...FEED, error: "Datadog said the query is wrong" }, false)).toBe(`Datadog said the query is wrong. ${had}`);
-    expect(feedLine({ ...FEED, error: "Datadog said no.", frame: null }, false)).toBe("Datadog said no.");
-    expect(feedLine(FEED, true)).toBe(`Can’t reach this workspace right now. ${had}`);
-    expect(feedLine(undefined, true)).toBe("Can’t reach this workspace right now.");
-    expect(feedLine({ ...FEED, sealed: true }, false)).toBe("Only you can see this; it reads your own data.");
-    expect(feedLine({ ...FEED, missing: true }, false)).toBe("This feed was removed from the Library.");
+    expect(feedLine(FEED, null)).toBeNull();
+    expect(feedLine(undefined, null)).toBeNull();
+    expect(feedLine({ ...FEED, refreshing: true }, null)).toBe("Fetching…");
+    expect(feedLine({ ...FEED, error: "Datadog said the query is wrong" }, null)).toBe(`Datadog said the query is wrong. ${had}`);
+    expect(feedLine({ ...FEED, error: "Datadog said no.", frame: null }, null)).toBe("Datadog said no.");
+    expect(feedLine(FEED, "the team hub")).toBe(`Can’t reach the team hub right now. ${had}`);
+    expect(feedLine(undefined, "the team hub")).toBe("Can’t reach the team hub right now.");
+    expect(feedLine({ ...FEED, sealed: true }, null)).toBe("Only you can see this; it reads your own data.");
+    expect(feedLine({ ...FEED, missing: true }, null)).toBe("This feed was removed from the Library.");
   });
 });

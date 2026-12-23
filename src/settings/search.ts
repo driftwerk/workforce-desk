@@ -4,7 +4,7 @@ import { SETTINGS_SECTIONS, type SettingsSection } from "../shell/ui";
 const WORDS: Record<SettingsSection, string> = {
   profile: "name picture photo you me",
   appearance: "theme dark light night day colours colors font size",
-  chat: "messages emoji emoticons pictures images replies",
+  chat: "messages emoji emoticons pictures images replies activity thinking steps working quiet",
   hubs: "workspace workspaces pair pairing team hub sign in again",
   computer: "this computer helper login items permissions access folders",
   browser: "browser chrome web pages",

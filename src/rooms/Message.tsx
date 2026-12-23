@@ -29,6 +29,7 @@ import { SetupCards, setupsSince } from "../chat/SetupCard";
 import { lonelySpan, proposalsMade, setupsStarted, type CardsAt } from "../chat/cards";
 import { AwayDivider, OverseerBody, QuestionBody, overseerPost, overseerShown } from "./Overseer";
 import { WorkingNote } from "./BossConversation";
+import { LIBRARY_DIRECTIVES, libraryDirective } from "../library/Inline";
 
 /** What a delivered message is badged as, for the kinds that are shown. */
 export const DELIVERY_BADGES: Partial<Record<DeliveryKind, string>> = {
@@ -48,7 +49,7 @@ export const DELIVERY_KINDS: Partial<Record<DeliveryKind, string>> = {
   away: "while you were away",
 };
 
-const time = (iso: string) => {
+export const time = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };
@@ -118,6 +119,7 @@ export const Message = memo(function Message({
   relayed,
   origin,
   steps,
+  stepsInChip,
   answered,
   chips,
   onSubmitForm,
@@ -150,6 +152,9 @@ export const Message = memo(function Message({
   relayed?: Relayed | null;
   /** The tools an agent's turn ran for it, shown folded away. */
   steps?: readonly Step[];
+  /** Its steps open from the chip under it, so neither they nor its tools
+   *  show in it. */
+  stepsInChip?: boolean;
   /** A form in it was answered already: it stays locked. */
   answered?: boolean;
   /** Notes beside its time: where an answer went, where a copy came from. */
@@ -166,15 +171,17 @@ export const Message = memo(function Message({
 } & CardsAt) {
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
+  // A Library item an agent shows is its own hub's: the conversation's.
   const host = useMemo<RichHost>(
     () => ({
       ...DESK_RICH_HOST,
       ...learnHost(fileHub, origin?.agent),
+      ...(origin && { directive: libraryDirective(origin.hub), directiveNames: LIBRARY_DIRECTIVES }),
       answered,
       saveFile: saveMadeFile,
       submitForm: async (summary, values) => onSubmitForm(summary, values),
     }),
-    [onSubmitForm, answered, fileHub, origin?.agent],
+    [onSubmitForm, answered, fileHub, origin?.hub, origin?.agent],
   );
   const setups = message.role === "assistant" ? Math.max(setupsStarted(steps), setupsStarted(message.tools)) : 0;
   const proposals = message.role === "assistant" ? Math.max(proposalsMade(steps), proposalsMade(message.tools)) : 0;
@@ -228,7 +235,7 @@ export const Message = memo(function Message({
           {message.edited && <span className="faint small msg-edited"> (edited)</span>}
           {chips}
         </span>
-        <ToolChips tools={message.tools} live={message.status === "streaming"} />
+        {!stepsInChip && <ToolChips tools={message.tools} live={message.status === "streaming"} />}
         {/* A plan card says all its own header does, and shows it while it can't;
             anything else the boss said with it (its closing summary) stays. */}
         {fromExtras && message.desk ? (
@@ -269,7 +276,7 @@ export const Message = memo(function Message({
             </div>
           </RichHostProvider>
         )}
-        {steps && steps.length > 0 && (
+        {!stepsInChip && steps && steps.length > 0 && (
           <details className="msg-steps">
             <summary className="small">
               What {name} did · {steps.length} step{steps.length === 1 ? "" : "s"}

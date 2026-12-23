@@ -34,8 +34,10 @@ describe("a session a boss runs", () => {
       expect(badgeOf(charge({ wheel, releasedAt: "2026-11-03T11:00:00Z", releasedBy: "person" }), false, "Sarah left this to you.")).toEqual({ text: "You’re running this", look: "mine" });
       expect(badgeOf(charge({ wheel, releasedAt: "2026-11-03T11:00:00Z", releasedBy: "person" }), true)).toEqual({ text: "You run it", look: "mine" });
     }
-    // Let go by its boss, or by an older hub that doesn't say who: no badge.
-    expect(badgeOf(charge({ releasedAt: "2026-11-03T11:00:00Z", releasedBy: "boss" }))).toBeNull();
+    // Let go by its boss, as its grant lapsed, or by an older hub that doesn't say who: no badge.
+    for (const releasedBy of ["boss", "done", "grant"] as const) {
+      expect(badgeOf(charge({ releasedAt: "2026-11-03T11:00:00Z", releasedBy }))).toBeNull();
+    }
     expect(badgeOf(charge({ releasedAt: "2026-11-03T11:00:00Z" }))).toBeNull();
     expect(releasedText(charge())).toBe("You took this back from Sarah. Sarah watches but won’t act on it until you hand it back.");
     expect(releasedText(charge({ bossName: "" }))).toBe("You took this back from your overseer. Your overseer watches but won’t act on it until you hand it back.");

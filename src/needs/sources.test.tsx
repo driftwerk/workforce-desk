@@ -11,7 +11,6 @@ const setting = (from: SourceSetting["from"], over: Partial<SourceSetting> = {})
   enabled: true,
   loudness: from === "sessions" || from === "agents" ? "right_away" : "roundup",
   scope: { accounts: [], people: [], dms: true, mentions: true, channels: [], boards: [] },
-  live: from === "sessions" || from === "agents",
   ...over,
 });
 
@@ -51,7 +50,7 @@ const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { NEEDS_FEATURE, NEEDS_SOURCES_FEATURE } = await import("./api");
 const { needsMoved, resetNeeds, useNeedsYou } = await import("./store");
-const { NeedsYou, NOT_YET, namesOf } = await import("../settings/NeedsYou");
+const { NeedsYou, namesOf } = await import("../settings/NeedsYou");
 const { NeedsRoundup, readRoundup } = await import("./NeedsRoundup");
 const { NeedsSection } = await import("./NeedsSection");
 const { OverseerBody, overseerShown } = await import("../rooms/Overseer");
@@ -87,12 +86,13 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("Settings → Needs you", () => {
-  it("shows each source, says which Desk doesn't collect from yet, and keeps a switch", async () => {
+  it("shows each source with what it collects, and keeps a switch", async () => {
     render(<NeedsYou />);
     await settled();
     expect(screen.getByRole("switch", { name: /Sessions/ }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText(`Only mail that asks something of you, never newsletters or receipts. ${NOT_YET}`)).toBeTruthy();
-    expect(screen.queryByText(/Questions your sessions ask.*later version/)).toBeNull();
+    expect(screen.getByText("Only mail that asks something of you, never newsletters or receipts.")).toBeTruthy();
+    expect(screen.getByText("Invitations that wait on your answer.")).toBeTruthy();
+    expect(screen.queryByText(/later version/)).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: /Email/ }));
     await settled();
     expect(hub.calls.at(-1)).toEqual({ method: "PUT", path: "/api/desk/needs-you/sources/email", body: { enabled: false } });

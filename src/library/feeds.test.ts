@@ -16,7 +16,7 @@ vi.mock("../hub/client", async (original) => ({
 }));
 
 const { useChat } = await import("../chat/store");
-const { feedKey, feedsBack, feedsGone, feedsUnreachable, READ_MAX, readMoved, readWatched, resetFeeds, useFeeds, useWatchedFeeds, watchFeeds, WATCH_EVERY_MS } =
+const { feedKey, feedRefs, linksOf, feedsBack, feedsGone, feedsUnreachable, READ_MAX, readMoved, readWatched, resetFeeds, useFeedRefs, useFeeds, watchFeeds, WATCH_EVERY_MS } =
   await import("./feeds");
 
 const dw = { id: "dw", url: "http://dw", label: "DW", local: false, revision: "t" } as HubAccount;
@@ -228,15 +228,30 @@ describe("watched feeds", () => {
     });
 
     it("show every hub's rows, and only their own on another hub", async () => {
-      const { result, unmount } = renderHook(() => useWatchedFeeds("here", [SESSIONS, "a"]));
+      const { result, unmount } = renderHook(() => useFeedRefs({ [SESSIONS]: { hubId: "here", feedId: SESSIONS }, a: { hubId: "here", feedId: "a" } }));
       await vi.waitFor(() => expect(result.current.feeds[SESSIONS]?.frame?.rows).toEqual([["one"], ["one"]]));
       expect(result.current.feeds.a?.frame).toEqual(FRAME);
-      const theirs = renderHook(() => useWatchedFeeds("dw", [SESSIONS]));
+      const theirs = renderHook(() => useFeedRefs({ [SESSIONS]: { hubId: "dw", feedId: SESSIONS } }));
       await vi.waitFor(() => expect(theirs.result.current.feeds[SESSIONS]?.frame?.rows).toEqual([["one"]]));
       act(() => useChat.setState({ hubFeatures: { here: new Set([LIBRARY_FEATURE]) } }));
       expect(result.current.feeds[SESSIONS]?.frame?.rows).toEqual([["one"]]);
       theirs.unmount();
       unmount();
     });
+  });
+});
+
+describe("where a widget's feeds are read", () => {
+  const link = { hub: "team", feed: "theirs" };
+  const links = linksOf({ id: "w", wired: [{ kind: "feed", id: "a", name: "A", tool: null, refresh: null, linked: link }, { kind: "feed", id: "b", name: "B", tool: "x.read", refresh: null }] });
+
+  it("follows a linked feed to its hub only on your own hub", () => {
+    expect(links).toEqual({ a: link });
+    expect(feedRefs("local", true, ["a", "b"], links)).toEqual({ a: { hubId: "team", feedId: "theirs" }, b: { hubId: "local", feedId: "b" } });
+    expect(feedRefs("dw", false, ["a", "b"], links)).toEqual({ a: { hubId: "dw", feedId: "a" }, b: { hubId: "dw", feedId: "b" } });
+  });
+
+  it("knows a linked feed's own link", () => {
+    expect(linksOf({ id: "f", wired: [{ kind: "linked", ...link }] })).toEqual({ f: link });
   });
 });

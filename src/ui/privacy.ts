@@ -8,7 +8,7 @@ import { invoke, reportOpenFailure } from "../platform";
 import { useHost } from "../shell/host";
 import type { Fix, Problem } from "./problem";
 
-export type Pane = "fullDiskAccess" | "microphone" | "accessibility" | "filesAndFolders" | "loginItems";
+export type Pane = "fullDiskAccess" | "microphone" | "accessibility" | "filesAndFolders" | "loginItems" | "calendars";
 export type Access = "granted" | "denied" | "notAsked" | "unknown";
 
 /** Each pane as System Settings names it. */
@@ -18,6 +18,7 @@ export const PANE_NAMES: Record<Pane, string> = {
   accessibility: "Accessibility",
   filesAndFolders: "Files and Folders",
   loginItems: "Login Items",
+  calendars: "Calendars",
 };
 
 /** Opens `pane` in the system's settings. A failure is said, never only

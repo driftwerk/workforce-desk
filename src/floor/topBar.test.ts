@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PlanReading } from "../hub/types";
 import type { DeskStateStore } from "../restore/store";
-import { barsOf, moveInTopBar, sanitize, setTopBarPercent, setTopBarSide, shortLabel, showInTopBar, showLimit, TOP_BAR_KEY, widgets, type Account, type TopBarUi } from "./topBar";
+import { barsOf, moveInTopBar, placed, sanitize, setTopBarPercent, setTopBarSide, shortLabel, showInTopBar, showLimit, TOP_BAR_KEY, widgets, type Account, type TopBarUi } from "./topBar";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
@@ -58,29 +58,64 @@ describe("sanitize", () => {
       percent: false,
     });
   });
+
+  it("keeps one place for this computer's card of a kind, whichever of its keys put it there", () => {
+    expect(
+      sanitize({ items: [{ key: "chatgpt@none", side: "right" }, { key: "claude@out" }, { key: "chatgpt@computer" }, { key: "chatgpt@out" }, { key: "chatgpt@agents" }] }).items.map(
+        (i) => [i.key, i.side],
+      ),
+    ).toEqual([
+      ["chatgpt@none", "right"],
+      ["claude@out", "left"],
+      ["chatgpt@agents", "left"],
+    ]);
+  });
 });
 
 describe("the writers", () => {
   it("adds an account on the left, last, once, and takes it away", () => {
     const s = fakeStore();
-    showInTopBar("a", true, s.store);
-    showInTopBar("b", true, s.store);
-    showInTopBar("a", true, s.store);
+    showInTopBar("a", true, [], s.store);
+    showInTopBar("b", true, [], s.store);
+    showInTopBar("a", true, [], s.store);
     expect(s.now().items.map((i) => [i.key, i.side])).toEqual([
       ["a", "left"],
       ["b", "left"],
     ]);
-    showInTopBar("a", false, s.store);
+    showInTopBar("a", false, [], s.store);
     expect(s.now().items.map((i) => i.key)).toEqual(["b"]);
+  });
+
+  it("shows this computer's card once whichever key it had when put there, and takes away every item standing for it", () => {
+    const here = [account("chatgpt@computer", [[300, 10]])];
+    const s = fakeStore({ items: [{ key: "chatgpt@none", side: "right" }] });
+    showInTopBar("chatgpt@computer", true, here, s.store);
+    expect(s.now().items).toEqual([{ key: "chatgpt@none", side: "right", hidden: [] }]);
+    showInTopBar("chatgpt@computer", false, here, s.store);
+    expect(s.now().items).toEqual([]);
+    const agents = [account("chatgpt@agents", [[300, 40]])];
+    const both = fakeStore({ items: [{ key: "chatgpt@out" }, { key: "b" }, { key: "chatgpt@agents" }] });
+    showInTopBar("chatgpt@agents", false, agents, both.store);
+    expect(both.now().items.map((i) => i.key)).toEqual(["b"]);
   });
 
   it("moves an account one place, never past either end", () => {
     const s = fakeStore({ items: [{ key: "a" }, { key: "b" }, { key: "c" }] });
-    moveInTopBar("c", -1, s.store);
+    const abc = ["a", "b", "c"].map((k) => account(k, [[300, 10]]));
+    moveInTopBar("c", -1, abc, s.store);
     expect(s.now().items.map((i) => i.key)).toEqual(["a", "c", "b"]);
-    moveInTopBar("a", -1, s.store);
-    moveInTopBar("b", 1, s.store);
+    moveInTopBar("a", -1, abc, s.store);
+    moveInTopBar("b", 1, abc, s.store);
     expect(s.now().items.map((i) => i.key)).toEqual(["a", "c", "b"]);
+  });
+
+  it("moves past an item whose card isn't shown, leaving it where it was", () => {
+    const s = fakeStore({ items: [{ key: "chatgpt@none" }, { key: "gone" }, { key: "chatgpt@agents" }, { key: "b" }] });
+    const shown = [account("chatgpt@agents", [[300, 10]]), account("b", [[300, 10]])];
+    moveInTopBar("b", -1, shown, s.store);
+    expect(s.now().items.map((i) => i.key)).toEqual(["b", "gone", "chatgpt@agents", "chatgpt@none"]);
+    moveInTopBar("chatgpt@agents", 1, shown, s.store);
+    expect(s.now().items.map((i) => i.key)).toEqual(["b", "gone", "chatgpt@agents", "chatgpt@none"]);
   });
 
   it("sets the side, the limits shown and the percentages", () => {
@@ -142,6 +177,22 @@ describe("widgets", () => {
     expect(out.left.map((w) => [w.key, w.bars.map((b) => b.used)])).toEqual([["chatgpt@agents", [40]]]);
     const both = widgets(ui([{ key: "chatgpt@out", side: "left", hidden: [] }]), [account("chatgpt@agents", [[300, 40]]), account("chatgpt@computer", [[300, 10]])], NOW);
     expect(both.left.map((w) => w.key)).toEqual(["chatgpt@computer"]);
+  });
+
+  it("shows this computer's card put there by its read key while it waits for a reading", () => {
+    const waiting: Account = { key: "chatgpt@none", name: "ChatGPT", sub: "", reading: null };
+    expect(widgets(ui([{ key: "chatgpt@computer", side: "left", hidden: [] }]), [waiting], NOW).left.map((w) => w.key)).toEqual(["chatgpt@none"]);
+  });
+
+  it("shows a card once when two items stand for it, as the first says", () => {
+    const items = ui([
+      { key: "chatgpt@none", side: "right", hidden: [] },
+      { key: "chatgpt@agents", side: "left", hidden: [] },
+    ]);
+    const agents = [account("chatgpt@agents", [[300, 40]])];
+    expect(placed(items, agents).map((p) => [p.item.key, p.account.key])).toEqual([["chatgpt@none", "chatgpt@agents"]]);
+    const out = widgets(items, agents, NOW);
+    expect([out.left.length, out.right.map((w) => w.key)]).toEqual([0, ["chatgpt@agents"]]);
   });
 
   it("counts a reading from before its limit reset as nothing used", () => {

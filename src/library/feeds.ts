@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { changedOf, type Changed } from "../hubs/link";
-import { libraryOf, type FeedRead } from "./api";
+import { libraryOf, type FeedRead, type Link, type Wire } from "./api";
 import { besideOf, composed, streamOf } from "./builtins";
 
 // The data of the feeds on screen, by hub and feed. A read is a watch: the
@@ -166,31 +166,78 @@ export const feedsGone = (hubId: string): void =>
     unreachable: Object.fromEntries(Object.entries(s.unreachable).filter(([id]) => id !== hubId)),
   }));
 
-/** The data of feeds `feedIds` of hub `hubId`, watched while the caller is
- *  on screen, a built-in one with every hub's shown beside it, and whether
- *  the hub can be reached. */
-export function useWatchedFeeds(hubId: string, feedIds: readonly string[]): { feeds: Record<string, FeedState | undefined>; unreachable: boolean } {
-  const ids = feedIds.join("\n");
-  const list = useMemo(() => (ids ? ids.split("\n") : []), [ids]);
-  useEffect(() => (list.length ? watchFeeds(hubId, list) : undefined), [hubId, list]);
-  const beside = useChat(useShallow((s) => besideOf(s, hubId)));
-  const had = useFeeds(
-    useShallow((s) => Object.fromEntries([hubId, ...beside.map((h) => h.id)].flatMap((h) => list.map((id) => [feedKey(h, id), s.frames[feedKey(h, id)]])))),
+/** One feed, and the hub it's read on. */
+export interface FeedRef {
+  hubId: string;
+  feedId: string;
+}
+
+/** Where each of feeds `ids` of hub `hubId` is read: on that hub, or for a
+ *  linked feed (one of `links`) on your own hub, on the hub it links to.
+ *  Only your own hub's links are followed, so a widget on any other hub
+ *  shows that hub's feeds alone. */
+export const feedRefs = (hubId: string, own: boolean, ids: readonly string[], links: Readonly<Record<string, Link>>): Record<string, FeedRef> =>
+  Object.fromEntries(ids.map((id) => [id, own && links[id] ? { hubId: links[id].hub, feedId: links[id].feed } : { hubId, feedId: id }]));
+
+/** The feeds of another hub's that the linked feeds among `wired` show,
+ *  by the linked feed's id: a widget's feeds', or a linked feed's own. */
+export const linksOf = (item: { id: string; wired: readonly Wire[] }): Record<string, Link> =>
+  Object.fromEntries(
+    item.wired.flatMap((w): [string, Link][] =>
+      w.kind === "linked" ? [[item.id, { hub: w.hub, feed: w.feed }]] : w.kind === "feed" && w.linked ? [[w.id, w.linked]] : [],
+    ),
   );
+
+const refsKey = (refs: Readonly<Record<string, FeedRef>>): string =>
+  Object.values(refs)
+    .map((r) => `${r.hubId}\t${r.feedId}`)
+    .sort()
+    .join("\n");
+
+const NONE: readonly HubAccount[] = [];
+
+/** The data of feeds `refs`, by the names they're given, each watched on
+ *  its own hub while the caller is on screen, a built-in one of this
+ *  computer's hub with every hub's shown beside it; the hubs among them
+ *  whose link is down, and those Desk isn't linked to any more. */
+export function useFeedRefs(refs: Readonly<Record<string, FeedRef>>): {
+  feeds: Record<string, FeedState | undefined>;
+  unreachable: string[];
+  unlinked: string[];
+} {
+  const key = refsKey(refs);
+  useEffect(() => {
+    if (!key) return undefined;
+    const byHub = key.split("\n").reduce<Record<string, string[]>>((acc, line) => {
+      const [hubId, feedId] = line.split("\t") as [string, string];
+      return { ...acc, [hubId]: [...(acc[hubId] ?? []), feedId] };
+    }, {});
+    const stops = Object.entries(byHub).map(([hubId, ids]) => watchFeeds(hubId, ids));
+    return () => stops.forEach((stop) => stop());
+  }, [key]);
+  const hubIds = [...new Set(Object.values(refs).map((r) => r.hubId))].sort();
+  const localId = useChat((s) => s.hubs.find((h) => h.local)?.id);
+  const beside = useChat(useShallow((s) => (localId && hubIds.includes(localId) ? besideOf(s, localId) : NONE)));
+  const keys = (r: FeedRef): string[] => [
+    feedKey(r.hubId, r.feedId),
+    ...(r.hubId === localId && streamOf(r.feedId) ? beside.map((h) => feedKey(h.id, r.feedId)) : []),
+  ];
+  const had = useFeeds(useShallow((s) => Object.fromEntries(Object.values(refs).flatMap(keys).map((k) => [k, s.frames[k]]))));
   const feeds = useMemo(
     () =>
       Object.fromEntries(
-        list.map((id) => {
-          const own = had[feedKey(hubId, id)];
-          const stream = streamOf(id);
-          const parts = [{ state: own, hub: null }, ...beside.map((h) => ({ state: had[feedKey(h.id, id)], hub: h.label }))];
-          return [id, stream && beside.length ? composed(stream, parts) : own];
+        Object.entries(refs).map(([name, r]) => {
+          const own = had[feedKey(r.hubId, r.feedId)];
+          const stream = r.hubId === localId ? streamOf(r.feedId) : undefined;
+          const parts = [{ state: own, hub: null }, ...beside.map((h) => ({ state: had[feedKey(h.id, r.feedId)], hub: h.label }))];
+          return [name, stream && beside.length ? composed(stream, parts) : own];
         }),
       ),
-    [had, beside, hubId, list],
+    [had, beside, localId, refs],
   );
-  const unreachable = useFeeds((s) => !!s.unreachable[hubId]);
-  return { feeds, unreachable };
+  const unreachable = useFeeds(useShallow((s) => hubIds.filter((h) => s.unreachable[h])));
+  const unlinked = useChat(useShallow((s) => hubIds.filter((h) => !s.hubs.some((x) => x.id === h))));
+  return { feeds, unreachable, unlinked };
 }
 
 /** For a test: forget every watch and what was read. */

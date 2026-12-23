@@ -6,6 +6,7 @@ import type { RoomDraft } from "../hub/store";
 import { AgentMark } from "../ui/Mark";
 import { answerPrompt, cancelAsk, dismiss, retry, stop } from "./engine";
 import { Progress } from "./ProgressCard";
+import { draftOver } from "./progress";
 import { memberOf } from "./routing";
 import { ImageBudget } from "../shell/RemoteImage";
 import { TurnError } from "./Message";
@@ -29,7 +30,7 @@ const stoppedNote = (took: number): string =>
  *  doing, what it asks you first; once it can't go on, why, to ask again. */
 export function Draft({ roomId, draft, name }: { roomId: string; draft: RoomDraft; name: string }) {
   const home = memberOf(draft.member) ?? undefined;
-  const stopped = draft.state === "interrupted" || draft.state === "failed" || draft.state === "stopped";
+  const stopped = draftOver(draft);
   const note = draft.state === "failed" ? draft.error : draft.state === "stopped" ? stoppedNote(draft.took ?? 0) : NOTE[draft.state];
   const cancellable = draft.state === "queued" || draft.state === "busy";
   // A need the Floor placed on its thread for its member waits on you too.

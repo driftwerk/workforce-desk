@@ -223,7 +223,7 @@ function Refused({ problem }: { problem: string }) {
 /** One of `choices`, side by side as a radio group: tiles of each one's
  *  name and what it means where it says, else pills of its name. The
  *  chosen one stands out; arrow keys move the choice. */
-function Choices<K extends string>({
+export function Choices<K extends string>({
   label,
   choices,
   chosen,

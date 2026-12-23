@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
+import { queued, showQueue } from "../testing/queue";
 
 // Deleting a message of yours from a DM, confirmed in place: what the agent
 // saved from it is listed, to forget too; the message goes from the chat
@@ -77,7 +78,6 @@ const type = (text: string) => {
   fireEvent.change(box(), { target: { value: text } });
   fireEvent.keyDown(box(), { key: "Enter" });
 };
-const queued = () => [...document.querySelectorAll(".queued-text")].map((e) => e.textContent);
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 
 const open = async (features = FEATURES) => {
@@ -258,6 +258,7 @@ describe("deleting with the queue", () => {
     act(() => s.receive({ type: "typing", session_id: "s-allan", turn_ref: s.chats[0]!.turn_ref }));
     act(() => type("and staging"));
     act(() => type("then tell me"));
+    showQueue();
     fireEvent.click(within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "Remove queued message" }));
     expect(queued()).toEqual(["then tell me"]);
     expect(deletes()).toEqual([]);
