@@ -1094,6 +1094,25 @@ function floorRoute(method: string, path: string, body: unknown): { answer: unkn
       },
     };
   }
+  if (route === "POST /api/desk/usage/check") {
+    return {
+      answer: {
+        checks: [
+          {
+            kind: "claude",
+            name: "Work",
+            state: "room",
+            said: "Work has room: 5-hour 62%, weekly 38%",
+            windows: [
+              { usedPercent: 62, resetsAt: new Date(Date.now() + 148 * 60_000).toISOString(), minutes: 300 },
+              { usedPercent: 38, resetsAt: new Date(Date.now() + 4 * 24 * 60 * 60_000).toISOString(), minutes: 10_080 },
+            ],
+            until: null,
+          },
+        ],
+      },
+    };
+  }
   if (route === "POST /api/desk/needs/decide") {
     const at = JSON.stringify((body as { at?: unknown } | undefined)?.at);
     const i = floorNeeds.findIndex((n) => n.answer.kind === "decide" && JSON.stringify(n.answer.at) === at);
