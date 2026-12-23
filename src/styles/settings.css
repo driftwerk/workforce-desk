@@ -1915,6 +1915,14 @@ legend.set-label {
 .accounts > .account-actions-start > .btn-ghost {
   margin-left: -12px;
 }
+/* "Check now" under the accounts, in line with them as "Add account…" is. */
+.accounts > .usage-check {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.accounts > .usage-check > .btn-ghost {
+  margin-left: -12px;
+}
 /* Within an engine's card, under its accounts: a row of the card's own. */
 .accounts .switch-row {
   padding: 8px 0 4px;

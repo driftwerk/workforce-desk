@@ -1,0 +1,66 @@
+import { validateWidget, WfWidget, widgetFeeds, type FeedFrame } from "@workforce/rich";
+import { useMemo, type ReactNode } from "react";
+import { useChat } from "../chat/store";
+import type { Link } from "./api";
+import { feedRefs, useFeedRefs } from "./feeds";
+import { hubNamed } from "./store";
+import { feedLine, UNLINKED_LINE } from "./words";
+
+const NO_LINKS: Readonly<Record<string, Link>> = {};
+
+/** A widget as a card: its title, the tools its data comes from and any
+ *  `badge`, then its parts drawn from its feeds' latest data, watched while
+ *  it's on screen, and a line on how that data stands, then `children`. A
+ *  linked feed of your own hub's (one of `links`) is read on the hub it
+ *  links to. One that can't be shown says why. */
+export function WidgetCard({
+  hubId,
+  spec,
+  name,
+  source,
+  links = NO_LINKS,
+  badge,
+  className = "",
+  children,
+}: {
+  hubId: string;
+  spec: unknown;
+  name: string;
+  source: string;
+  links?: Readonly<Record<string, Link>>;
+  badge?: ReactNode;
+  className?: string;
+  children?: ReactNode;
+}) {
+  const own = useChat((s) => !!s.hubs.find((h) => h.id === hubId)?.local);
+  const hubs = useChat((s) => s.hubs);
+  const valid = useMemo(() => validateWidget(spec), [spec]);
+  const refs = useMemo(() => feedRefs(hubId, own, valid.ok ? widgetFeeds(valid.spec) : [], links), [hubId, own, valid, links]);
+  const { feeds, unreachable, unlinked } = useFeedRefs(refs);
+  const frames = useMemo(() => Object.fromEntries(Object.keys(refs).map((id) => [id, feeds[id]?.frame ?? undefined])) as Record<string, FeedFrame | undefined>, [refs, feeds]);
+  const lines = [
+    ...new Set(
+      Object.entries(refs)
+        .map(([id, r]) => (unlinked.includes(r.hubId) ? UNLINKED_LINE : feedLine(feeds[id], unreachable.includes(r.hubId) ? hubNamed(hubs, r.hubId) : null)))
+        .filter((l): l is string => !!l),
+    ),
+  ];
+  const stale = unreachable.length > 0 || unlinked.length > 0;
+  const title = (valid.ok && valid.spec.title) || name;
+  return (
+    <section className={`lib-widget${stale ? " lib-stale" : ""}${className ? ` ${className}` : ""}`} aria-label={title}>
+      <header className="lib-widget-head">
+        <b className="lib-widget-title">{title}</b>
+        {source && <span className="lib-source">{source}</span>}
+        {badge}
+      </header>
+      {valid.ok ? <WfWidget spec={valid.spec} frames={frames} /> : <p className="small state-blocked">This widget can’t be shown: {valid.error}</p>}
+      {lines.map((l) => (
+        <p key={l} className="small muted lib-feed-line">
+          {l}
+        </p>
+      ))}
+      {children}
+    </section>
+  );
+}
