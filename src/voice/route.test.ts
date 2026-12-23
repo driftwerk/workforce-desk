@@ -32,18 +32,18 @@ describe("voice routing", () => {
   });
 
   describe("after a rename", () => {
-    const kat: Agent = { hubId: "local", id: "desk", name: "Kat", model: null, provider: null, isDefault: true };
-    const renamed = [...roster, kat];
-    const former = (a: Agent) => (agentKey(a) === agentKey(kat) ? ["Desk", "Atlas"] : []);
+    const robin: Agent = { hubId: "local", id: "desk", name: "Robin", model: null, provider: null, isDefault: true };
+    const renamed = [...roster, robin];
+    const former = (a: Agent) => (agentKey(a) === agentKey(robin) ? ["Desk", "Atlas"] : []);
 
     it("wakes on the new name and on an old one no one has now, and the old one reaches them", () => {
-      expect(wakeNames(renamed, former)).toEqual(["Atlas", "allan", "Kat", "Desk"]);
-      expect(resolveAgent("Kat", renamed, null, null, former)?.id).toBe("desk");
+      expect(wakeNames(renamed, former)).toEqual(["Atlas", "allan", "Robin", "Desk"]);
+      expect(resolveAgent("Robin", renamed, null, null, former)?.id).toBe("desk");
       expect(resolveAgent("Desk", renamed, null, null, former)?.id).toBe("desk");
       expect(resolveAgent("desk", renamed, null, null, former)?.id).toBe("desk");
       expect(resolveAgent("Atlas", renamed, null, null, former)?.id).toBe("atlas-l");
       expect(resolveAgent("Des", renamed, null, null, former)).toBeNull();
-      expect(voiceRoster(renamed, {}, former).map((m) => m.name)).toEqual(["Atlas", "allan", "Kat", "Desk"]);
+      expect(voiceRoster(renamed, {}, former).map((m) => m.name)).toEqual(["Atlas", "allan", "Robin", "Desk"]);
     });
 
     it("hears an old name in the voice its agent has now", () => {

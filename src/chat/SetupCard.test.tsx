@@ -418,7 +418,7 @@ it("opens the provider's page to approve, named for the service", async () => {
   expect(opened).toEqual(["https://api.freeagent.com/v2/approve_app?client_id=x"]);
 });
 
-it("shows a step Kat couldn't do with its instruction, the page to open and Done", async () => {
+it("shows a step Robin couldn't do with its instruction, the page to open and Done", async () => {
   const a = api([setup({ service: "google", serviceName: "Google", name: "Google", way: "app", now: STEP })], {
     choose: vi.fn(async () => setup({ now: CONNECTED })),
   });

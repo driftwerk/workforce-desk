@@ -33,7 +33,7 @@ const line = (i: number): ViewField[] => [
 ];
 
 const books = (requests: BatchRequest[]): BatchView => ({
-  agent: { id: "kat", name: "Kat" },
+  agent: { id: "robin", name: "Robin" },
   action: { one: "explain a bank transaction", many: "explain {n} bank transactions", service: "FreeAgent" },
   connection: "Acme Ltd",
   undo: "undoable",
@@ -57,15 +57,15 @@ const floorMoved = (at: string) =>
 
 const show = async (view: BatchView | null) => {
   vi.mocked(readBatch).mockResolvedValue(view);
-  render(<BatchCard hubId="dw" batch={batch} said="Kat wants to explain a bank transaction in FreeAgent." />);
+  render(<BatchCard hubId="dw" batch={batch} said="Robin wants to explain a bank transaction in FreeAgent." />);
   await act(async () => {});
 };
 
-const card = () => screen.getByRole("group", { name: "Kat’s requests" });
+const card = () => screen.getByRole("group", { name: "Robin’s requests" });
 const bodyRows = () => within(card()).getAllByRole("row").slice(1);
 const sent = () => vi.mocked(decideApprovals).mock.calls.map(([, decisions]) => decisions);
 const trustSent = () => vi.mocked(decideApprovals).mock.calls.map(([, , trust]) => trust);
-const TRUST = "Don’t ask again today when Kat wants to explain bank transactions in FreeAgent";
+const TRUST = "Don’t ask again today when Robin wants to explain bank transactions in FreeAgent";
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 beforeEach(() => {
@@ -84,9 +84,9 @@ describe("a batch's card", () => {
     await show(twelve());
     expect(readBatch).toHaveBeenCalledWith(expect.objectContaining({ id: "dw" }), batch);
     const text = card().textContent!;
-    expect(text).toContain("Kat wants to explain 12 bank transactions in FreeAgent.");
+    expect(text).toContain("Robin wants to explain 12 bank transactions in FreeAgent.");
     expect(text).toContain("From the scheduled job “Daily books”. Writes to your books");
-    expect(text).toContain("Changes Acme Ltd in FreeAgent · new requests from Kat join this card");
+    expect(text).toContain("Changes Acme Ltd in FreeAgent · new requests from Robin join this card");
     expect(text).toContain("12 of 12 selected");
     expect(text).not.toMatch(/freeagent\.|r1\b|b1/);
     expect(within(card()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["", "Date", "On the bank statement", "Amount", "Explained as"]);
@@ -166,7 +166,7 @@ describe("a batch's card", () => {
     const joined = twelve();
     vi.mocked(readBatch).mockResolvedValue({ ...joined, requests: [...joined.requests, request("r13", line(13))] });
     await floorMoved("2026-12-22T06:30:00Z");
-    expect(card().textContent).toContain("Kat wants to explain 13 bank transactions in FreeAgent.");
+    expect(card().textContent).toContain("Robin wants to explain 13 bank transactions in FreeAgent.");
     expect(card().textContent).toContain("12 of 13 selected");
     fireEvent.click(screen.getByRole("button", { name: "Show 7 more" }));
     expect((screen.getByRole("checkbox", { name: /Select Date: 13 Dec 2026/ }) as HTMLInputElement).checked).toBe(true);
@@ -238,8 +238,8 @@ describe("a batch's card", () => {
 
   it("says the hub's words until it is read, and that nothing waits when the hub has no such batch", async () => {
     vi.mocked(readBatch).mockReturnValue(new Promise(() => {}));
-    render(<BatchCard hubId="dw" batch={batch} said="Kat wants to explain a bank transaction in FreeAgent." />);
-    expect(screen.getByRole("group", { name: "Approval" }).textContent).toContain("Kat wants to explain a bank transaction in FreeAgent.Reading its requests…");
+    render(<BatchCard hubId="dw" batch={batch} said="Robin wants to explain a bank transaction in FreeAgent." />);
+    expect(screen.getByRole("group", { name: "Approval" }).textContent).toContain("Robin wants to explain a bank transaction in FreeAgent.Reading its requests…");
     cleanup();
     await show(null);
     expect(screen.getByRole("group", { name: "Approval" }).textContent).toContain("Nothing here waits on you.");
@@ -291,7 +291,7 @@ describe("a batch's card", () => {
   it("says in its folded line that the agent won't ask again today, while it is trusted", async () => {
     const answered = twelve(() => resolved("approved"));
     await show({ ...answered, trustable: true, trusted_until: new Date(Date.now() + 3_600_000).toISOString() });
-    expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}. Kat won’t ask again today for this.`);
+    expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}. Robin won’t ask again today for this.`);
     cleanup();
     await show({ ...answered, trustable: true, trusted_until: "2026-12-21T00:00:00Z" });
     expect(screen.getByRole("status").textContent).toBe(`You approved 12 at ${clock("2026-12-22T06:29:00Z")}.`);
@@ -336,7 +336,7 @@ describe("a batch's card", () => {
 
   it("says when its requests couldn't be read, and reads them again on Try again", async () => {
     vi.mocked(readBatch).mockRejectedValue(new Error("The hub didn’t answer."));
-    render(<BatchCard hubId="dw" batch={batch} said="Kat wants to explain a bank transaction in FreeAgent." />);
+    render(<BatchCard hubId="dw" batch={batch} said="Robin wants to explain a bank transaction in FreeAgent." />);
     await act(async () => {});
     const group = screen.getByRole("group", { name: "Approval" });
     expect(group.textContent).toContain("Its requests couldn’t be read.");
@@ -351,7 +351,7 @@ describe("a batch's card", () => {
   it("offers Reconnect when its workspace isn't connected any more", () => {
     const opened = vi.fn();
     useUi.setState({ openSettings: opened } as never);
-    render(<BatchCard hubId="gone" batch={batch} said="Kat wants to explain a bank transaction in FreeAgent." />);
+    render(<BatchCard hubId="gone" batch={batch} said="Robin wants to explain a bank transaction in FreeAgent." />);
     expect(readBatch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
     expect(opened).toHaveBeenCalledWith("hubs");

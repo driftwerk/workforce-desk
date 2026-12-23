@@ -1622,8 +1622,8 @@ mod tests {
         std::iter::repeat_n(Vec::new(), frames)
     }
 
-    fn kat(text: &str) -> Heard {
-        Heard::Utterance(Utterance::new(Some("Kat".into()), text))
+    fn robin(text: &str) -> Heard {
+        Heard::Utterance(Utterance::new(Some("Robin".into()), text))
     }
 
     /// A listener on told ears, and the ears.
@@ -1670,7 +1670,7 @@ mod tests {
         let (mut listener, told) = told_listener("Sarah, como se diz prazo?");
         listener.set_hearings(HashMap::from([
             ("Sarah".into(), Hearing::Multilingual),
-            ("Kat".into(), Hearing::English),
+            ("Robin".into(), Hearing::English),
         ]));
         assert_eq!(told.lock().unwrap().multilingual, Some(true));
         let heard = hear(&mut listener, &told, named("Sarah"));
@@ -1683,12 +1683,12 @@ mod tests {
         );
         assert_eq!(told.lock().unwrap().heard_in, [Hearing::Multilingual]);
 
-        let (mut listener, told) = told_listener("Kat, status?");
+        let (mut listener, told) = told_listener("Robin, status?");
         listener.set_hearings(HashMap::from([
             ("Sarah".into(), Hearing::Multilingual),
-            ("Kat".into(), Hearing::English),
+            ("Robin".into(), Hearing::English),
         ]));
-        hear(&mut listener, &told, named("Kat"));
+        hear(&mut listener, &told, named("Robin"));
         assert_eq!(told.lock().unwrap().heard_in, [Hearing::English]);
     }
 
@@ -1975,7 +1975,7 @@ mod tests {
 
     #[test]
     fn a_name_said_before_its_speech_addresses_the_segment() {
-        let sounds = std::iter::once(vec![Sound::Name("Kat".into())])
+        let sounds = std::iter::once(vec![Sound::Name("Robin".into())])
             .chain(silence(40))
             .chain([
                 vec![Sound::SpeechStarted],
@@ -1983,12 +1983,12 @@ mod tests {
             ])
             .collect();
         let (_, heard) = listening(sounds, "How are you?");
-        assert_eq!(heard, [Heard::Transcribing, kat("How are you?")]);
+        assert_eq!(heard, [Heard::Transcribing, robin("How are you?")]);
     }
 
     #[test]
     fn a_name_heard_long_before_any_speech_must_open_it() {
-        let sounds = std::iter::once(vec![Sound::Name("Kat".into())])
+        let sounds = std::iter::once(vec![Sound::Name("Robin".into())])
             .chain(silence(190))
             .chain([
                 vec![Sound::SpeechStarted],
@@ -1997,7 +1997,7 @@ mod tests {
             .collect();
         let (_, heard) = listening(sounds, "turn the telly down");
         assert!(
-            matches!(heard.last(), Some(Heard::NotToThem(n)) if n.name == "Kat"),
+            matches!(heard.last(), Some(Heard::NotToThem(n)) if n.name == "Robin"),
             "{heard:?}"
         );
     }
@@ -2006,18 +2006,18 @@ mod tests {
     fn a_name_heard_as_its_speech_began_must_open_it() {
         let (_, heard) = listening(
             vec![
-                vec![Sound::Name("Kat".into()), Sound::SpeechStarted],
+                vec![Sound::Name("Robin".into()), Sound::SpeechStarted],
                 vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
             ],
-            "I asked kat yesterday",
+            "I asked robin yesterday",
         );
         assert_eq!(
             heard,
             [
                 Heard::Transcribing,
                 Heard::NotToThem(NotToThem {
-                    name: "Kat".into(),
-                    text: "I asked kat yesterday".into()
+                    name: "Robin".into(),
+                    text: "I asked robin yesterday".into()
                 })
             ]
         );
@@ -2030,13 +2030,13 @@ mod tests {
             vec![
                 vec![Sound::SpeechStarted],
                 segment(),
-                vec![Sound::Name("Kat".into())],
+                vec![Sound::Name("Robin".into())],
                 segment(),
             ],
-            "and then I told Kat it was fine",
+            "and then I told Robin it was fine",
         );
         assert!(
-            matches!(heard.last(), Some(Heard::NotToThem(n)) if n.name == "Kat"),
+            matches!(heard.last(), Some(Heard::NotToThem(n)) if n.name == "Robin"),
             "{heard:?}"
         );
         assert_eq!(listener.conversation.phase(), &Phase::Idle);
@@ -2292,11 +2292,11 @@ mod tests {
 
     #[test]
     fn the_persons_name_wakes_desk_and_only_their_audio_is_heard() {
-        let (mut listener, told, asked) = judged_listener(true, "Kat, what's on today");
-        let heard = hear(&mut listener, &told, named("Kat"));
+        let (mut listener, told, asked) = judged_listener(true, "Robin, what's on today");
+        let heard = hear(&mut listener, &told, named("Robin"));
         assert_eq!(
             heard,
-            [Heard::You, Heard::Transcribing, kat("what's on today")]
+            [Heard::You, Heard::Transcribing, robin("what's on today")]
         );
         assert_eq!(told.lock().unwrap().transcribed, [KEPT]);
         let asked = asked.lock().unwrap();
@@ -2308,8 +2308,8 @@ mod tests {
 
     #[test]
     fn someone_elses_name_neither_wakes_desk_nor_is_heard() {
-        let (mut listener, told, asked) = judged_listener(false, "Kat, what's on today");
-        let heard = hear(&mut listener, &told, named("Kat"));
+        let (mut listener, told, asked) = judged_listener(false, "Robin, what's on today");
+        let heard = hear(&mut listener, &told, named("Robin"));
         assert_eq!(heard, [Heard::Ignored]);
         assert!(told.lock().unwrap().heard_in.is_empty(), "transcribed");
         assert_eq!(listener.conversation.phase(), &Phase::Idle);
@@ -2319,21 +2319,21 @@ mod tests {
         );
         assert!(listener.pending.is_none());
         assert_eq!(asked.lock().unwrap().verified.len(), 1);
-        let (mut listener, told, _) = judged_listener(true, "Kat, what's on today");
-        let heard = hear(&mut listener, &told, named("Kat"));
-        assert_eq!(heard.last(), Some(&kat("what's on today")));
+        let (mut listener, told, _) = judged_listener(true, "Robin, what's on today");
+        let heard = hear(&mut listener, &told, named("Robin"));
+        assert_eq!(heard.last(), Some(&robin("what's on today")));
     }
 
     #[test]
     fn a_name_is_applied_where_it_was_heard() {
-        let (mut listener, told, _) = judged_listener(true, "Kat, list my tasks");
+        let (mut listener, told, _) = judged_listener(true, "Robin, list my tasks");
         let sounds = vec![
-            vec![Sound::Name("Kat".into())],
+            vec![Sound::Name("Robin".into())],
             vec![Sound::SpeechStarted],
             vec![Sound::Segment(vec![0.1; VAD_WINDOW])],
         ];
         let heard = hear(&mut listener, &told, sounds);
-        assert_eq!(heard.last(), Some(&kat("list my tasks")));
+        assert_eq!(heard.last(), Some(&robin("list my tasks")));
         assert!(listener.named_at.is_none(), "taken by the segment");
     }
 

@@ -58,13 +58,13 @@ describe("VoicePill", () => {
   });
 
   it("says why what was heard went nowhere, as a hint, not an error", () => {
-    const notice = "Heard “Kat”, but couldn’t make out what was said.";
+    const notice = "Heard “Robin”, but couldn’t make out what was said.";
     act(() => useVoiceStore.setState({ status: { state: "listening", conversation: null }, thinking: false, heardBy: null, transcript: "", error: null, notice }));
     render(<VoicePill />);
     expect(screen.getByText(notice).className).toBe("voice-detail");
     act(() => {
-      useChat.setState({ roster: [{ hubId: "local", id: "kat", name: "Kat", model: null, provider: null, isDefault: false }] });
-      toggleTalk("local/kat");
+      useChat.setState({ roster: [{ hubId: "local", id: "robin", name: "Robin", model: null, provider: null, isDefault: false }] });
+      toggleTalk("local/robin");
     });
     expect(screen.queryByText(notice)).toBeNull();
     act(() => useMic.setState(QUIET));
@@ -168,15 +168,15 @@ describe("VoicePill", () => {
 
   it("leaves a spoken conversation to the title bar, saying only that voice by name waits", () => {
     act(() => {
-      useChat.setState({ roster: [{ hubId: "local", id: "kat", name: "Kat", model: null, provider: null, isDefault: false }] });
+      useChat.setState({ roster: [{ hubId: "local", id: "robin", name: "Robin", model: null, provider: null, isDefault: false }] });
       useSettings.setState({ voice: true });
-      useVoiceStore.setState({ status: { state: "speaking" }, thinking: false, heardBy: "Kat", transcript: "", error: null });
-      toggleTalk("local/kat");
+      useVoiceStore.setState({ status: { state: "speaking" }, thinking: false, heardBy: "Robin", transcript: "", error: null });
+      toggleTalk("local/robin");
     });
     render(<VoicePill />);
     expect(screen.getByText("Voice by name is paused")).toBeTruthy();
-    expect(screen.getByText("While you talk with Kat")).toBeTruthy();
+    expect(screen.getByText("While you talk with Robin")).toBeTruthy();
     expect(screen.queryByLabelText("Stop speaking")).toBeNull();
-    expect(screen.queryByText("Kat has the mic")).toBeNull();
+    expect(screen.queryByText("Robin has the mic")).toBeNull();
   });
 });

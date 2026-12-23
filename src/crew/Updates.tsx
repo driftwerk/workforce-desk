@@ -10,6 +10,7 @@ import { useUi } from "../shell/ui";
 import { radioKeys } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
+import { useEdited } from "../ui/useEdited";
 import { useAgentConfigs } from "./agentBrain";
 import { oversightOf } from "./oversight";
 import {
@@ -21,6 +22,7 @@ import {
   DECIDED,
   EVERY,
   MOVES,
+  NEEDS_ROUNDUP_AT,
   offeredBy,
   parallelOffered,
   POINTERS,
@@ -489,6 +491,33 @@ function WorkChannels({ agent, updates }: { agent: Agent; updates: Updates }) {
   );
 }
 
+/** When the morning roundup of what needs you comes, or none. */
+function NeedsRoundupTime({ updates }: { updates: Updates }) {
+  const { cadence, save } = updates;
+  const [at, setAt] = useEdited(cadence.needsYouRoundup ?? NEEDS_ROUNDUP_AT);
+  return (
+    <fieldset className="oversee-card upd-field">
+      <legend>Morning roundup of what needs you</legend>
+      <label className="oversee-check">
+        <input type="checkbox" checked={!!cadence.needsYouRoundup} onChange={(e) => save({ set: { needsYouRoundup: e.target.checked ? at : null } })} />
+        <span className="oversee-check-text">Each morning, one message of everything waiting on me</span>
+      </label>
+      {cadence.needsYouRoundup && (
+        <div className="upd-quiet">
+          <input
+            type="time"
+            aria-label="Morning roundup at"
+            value={at}
+            onChange={(e) => setAt(e.target.value)}
+            onBlur={() => at && at !== cadence.needsYouRoundup && save({ set: { needsYouRoundup: at } })}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          />
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
 /** Settings › Updates for `updates`, in full; `place`: the group they
  *  are of. */
 function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; place?: string }) {
@@ -586,6 +615,8 @@ function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; p
         <Choices label="Roundup every" choices={EVERY} chosen={cadence.roundup} onPick={(roundup) => save({ set: { roundup } })} className="seg upd-every" />
         <span className="oversee-sub">Skipped when nothing happened. A roundup starts with one line saying what matters most.</span>
       </fieldset>
+
+      {offered.needsYouRoundup && <NeedsRoundupTime updates={updates} />}
 
       <fieldset className="oversee-card upd-field">
         <legend>Quiet hours</legend>

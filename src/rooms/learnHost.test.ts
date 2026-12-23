@@ -72,7 +72,7 @@ describe("listen", () => {
   it("hears an exercise as the language being learnt with its agent, else in more than English", async () => {
     useSettings.setState({ multilingual: ["dw/sarah"], learning: { "dw/sarah": "pt-BR" } });
     expect(exerciseHearing("dw/sarah")).toEqual({ learning: "pt-BR" });
-    expect(exerciseHearing("dw/kat")).toBe("multilingual");
+    expect(exerciseHearing("dw/robin")).toBe("multilingual");
     const call = vi.fn(async () => undefined) as never;
     void listen(call, { learning: "pt-BR" });
     await vi.waitFor(() => expect(call).toHaveBeenCalledWith("voice_listen_start", { hears: { learning: "pt-BR" } }));

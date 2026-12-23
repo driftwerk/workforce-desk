@@ -142,3 +142,56 @@
 .need-result b {
   color: var(--text);
 }
+
+/* Settings → Needs you: each source, then how loudly and which items. */
+.needs-source + .needs-source {
+  border-top: 1px solid var(--border);
+}
+.needs-source-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 16px 14px;
+}
+.needs-source-scope .ability-row {
+  padding: 8px 0;
+}
+.needs-source-refused {
+  margin: 0;
+  padding: 0 16px 10px;
+}
+.needs-names {
+  align-items: center;
+}
+.needs-names input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* A boss's morning roundup in its DM: a row per item, opening it. */
+.needs-roundup-rows {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.need-roundup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  text-align: left;
+}
+.need-roundup-row.settled {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+.need-roundup-row:disabled {
+  cursor: default;
+}
+.need-wake {
+  margin-left: auto;
+  align-self: center;
+}

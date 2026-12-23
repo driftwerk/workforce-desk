@@ -366,12 +366,12 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(Member {
-                name: "Kat".into(),
+                name: "Robin".into(),
                 voice: None,
                 hears: Hearing::English
             })
             .unwrap(),
-            json!({"name": "Kat"})
+            json!({"name": "Robin"})
         );
     }
 
