@@ -21,22 +21,22 @@ interface Line {
 /** What one hub's check came to; `moved`: it was paired again meanwhile. */
 type Found = { kind: "checked"; checks: UsageCheck[] } | { kind: "older" } | { kind: "failed"; why: string } | { kind: "moved" };
 
-const checkOn = async (hub: HubAccount): Promise<Found> => {
+const checkOn = async (hub: HubAccount, kind: PlanKind | undefined): Promise<Found> => {
   const found: Found = await floorOf(hub)
-    .checkUsage()
+    .checkUsage(kind)
     .then(({ checks }): Found => ({ kind: "checked", checks }))
     .catch((e: unknown): Found => (missing(e) ? { kind: "older" } : { kind: "failed", why: plainError(e) }));
   const now = useChat.getState().hubs.find((h) => h.id === hub.id);
   return now?.url === hub.url && now.revision === hub.revision ? found : { kind: "moved" };
 };
 
-/** Each hub's checks as lines, of `kind` alone when given. Hubs too old to
- *  check are said only when no hub could. */
-const linesOf = (results: readonly { hub: HubAccount; found: Found }[], kind: PlanKind | undefined): Line[] => {
+/** Each hub's checks as lines. Hubs too old to check are said only when no
+ *  hub could. */
+const linesOf = (results: readonly { hub: HubAccount; found: Found }[]): Line[] => {
   const one = results.length === 1;
   const lines = results.flatMap(({ hub, found }): Line[] =>
     found.kind === "checked"
-      ? found.checks.filter((c) => !kind || c.kind === kind).map((c, j) => ({ key: `${hub.id}/${j}`, text: c.said, tone: TONE[c.state] }))
+      ? found.checks.map((c, j) => ({ key: `${hub.id}/${j}`, text: c.said, tone: TONE[c.state] }))
       : found.kind === "failed"
         ? [{ key: `${hub.id}/failed`, text: `Desk couldn’t check the plans${one ? "" : ` on ${hub.label}`} just now: ${found.why}`, tone: "state-blocked" }]
         : [],
@@ -48,8 +48,9 @@ const linesOf = (results: readonly { hub: HubAccount; found: Found }[], kind: Pl
   return [];
 };
 
-/** "Check now": every plan login on these hubs read at once, and what each
- *  came to said for a minute; the usage shown is read again after. */
+/** "Check now": every plan login on these hubs (of `kind` alone when given)
+ *  read at once, and what each came to said for a minute; the usage shown is
+ *  read again after. */
 export function CheckNow({ hubIds, kind }: { hubIds: readonly string[]; kind?: PlanKind }) {
   const [run, setRun] = useState<"idle" | "checking" | readonly Line[]>("idle");
   useEffect(() => {
@@ -61,9 +62,9 @@ export function CheckNow({ hubIds, kind }: { hubIds: readonly string[]; kind?: P
   const check = async () => {
     setRun("checking");
     const hubs = useChat.getState().hubs.filter((h) => hubIds.includes(h.id));
-    const results = await Promise.all(hubs.map(async (hub) => ({ hub, found: await checkOn(hub) })));
+    const results = await Promise.all(hubs.map(async (hub) => ({ hub, found: await checkOn(hub, kind) })));
     ask(results.filter(({ found }) => found.kind === "checked").map(({ hub }) => hub.id));
-    setRun(linesOf(results, kind));
+    setRun(linesOf(results));
   };
   return (
     <div className="usage-check">

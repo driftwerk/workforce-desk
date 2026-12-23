@@ -1,6 +1,6 @@
 import { deskCall } from "./client";
 import type { HubRef } from "./net";
-import type { BossPlanDetail, PlanBudget, Choice, DecideRef, FloorView, UsageChecks, UsageView, WorkUsageView } from "./types";
+import type { BossPlanDetail, PlanBudget, Choice, DecideRef, FloorView, PlanKind, UsageChecks, UsageView, WorkUsageView } from "./types";
 
 export type { Choice } from "./types";
 
@@ -10,8 +10,9 @@ export const floorOf = (hub: HubRef) => ({
   /** `day`: the start of the person's day, in their own time. */
   floor: (day: Date): Promise<FloorView> => deskCall(hub, "GET", `/api/desk/floor?${new URLSearchParams({ day: localIso(day) })}`),
   usage: (): Promise<UsageView> => deskCall(hub, "GET", "/api/desk/usage"),
-  /** Every plan login read now, rather than when it is next due. */
-  checkUsage: (): Promise<UsageChecks> => deskCall(hub, "POST", "/api/desk/usage/check"),
+  /** Every plan login read now (of `kind` alone when given), rather than when it is next due. */
+  checkUsage: (kind?: PlanKind): Promise<UsageChecks> =>
+    deskCall(hub, "POST", kind ? `/api/desk/usage/check?${new URLSearchParams({ kind })}` : "/api/desk/usage/check"),
   /** What each job, monitor and boss used of the plans, today and this week. */
   workUsage: (): Promise<WorkUsageView> => deskCall(hub, "GET", "/api/desk/usage/work"),
   decide: (at: DecideRef, choice: Choice): Promise<void> => deskCall(hub, "POST", "/api/desk/needs/decide", { at, choice }),

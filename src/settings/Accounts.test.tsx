@@ -343,14 +343,13 @@ it("checks the Claude accounts now, saying it is checking, then what each came t
   render(<Accounts engine={claude} />);
   await act(async () => {});
   await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Check now" })));
-  expect(local.check).toHaveBeenCalledOnce();
+  expect(local.check).toHaveBeenCalledExactlyOnceWith("claude");
   expect((screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled).toBe(true);
   await act(async () =>
     answer({
       checks: [
         { kind: "claude", name: "Work", state: "room", said: "Work has room: 5-hour 12%, weekly 40%", windows: [], until: null },
         { kind: "claude", name: "Personal", state: "full", said: "Personal is full until 18:00", windows: [], until: "2026-11-03T18:00:00Z" },
-        { kind: "chatgpt", name: "This Mac’s Codex", state: "room", said: "This Mac’s Codex has room", windows: [], until: null },
       ],
     }),
   );

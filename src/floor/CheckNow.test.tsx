@@ -25,7 +25,9 @@ const CODEX = check("This Mac’s Codex", { kind: "chatgpt", state: "unread", sa
 let hubs: Record<string, FakeHub>;
 let fetch: ReturnType<typeof fakeFetch>;
 
-const answering = (...checks: UsageCheck[]) => vi.fn(async (): Promise<UsageChecks> => ({ checks }));
+/** A hub answering `checks`, those of the kind asked of alone. */
+const answering = (...checks: UsageCheck[]) =>
+  vi.fn(async (kind: string | null): Promise<UsageChecks> => ({ checks: checks.filter((c) => !kind || c.kind === kind) }));
 
 const setUp = (fakes: Record<string, Partial<FakeHub>>) => {
   hubs = Object.fromEntries(Object.entries(fakes).map(([id, over]) => [id, fakeHub(over)]));
@@ -96,10 +98,11 @@ describe("Check now", () => {
     expect(lines()).toEqual([]);
   });
 
-  it("keeps to the plans of the kind asked for", async () => {
+  it("asks its hubs to read the plans of its kind alone", async () => {
     setUp({ local: { check: answering(WORK, CODEX) } });
     render(<CheckNow hubIds={["local"]} kind="claude" />);
     await press();
+    expect(hubs.local!.check).toHaveBeenCalledWith("claude");
     expect(lines().map(([text]) => text)).toEqual([WORK.said]);
   });
 
