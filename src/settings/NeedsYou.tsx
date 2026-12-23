@@ -107,17 +107,13 @@ function HubSources({ hub, named }: { hub: HubAccount; named: boolean }) {
   );
 }
 
-/** What a source that makes no items yet says under its name. */
-export const NOT_YET = "Desk doesn't collect from here yet; a later version will.";
-
 /** One source: its switch, then how loudly and which of its items, and
  *  what the hub refused of its last change. */
 function SourceRow({ source, saving, refused, onChange }: { source: SourceSetting; saving: boolean; refused: string | null; onChange: (c: SourceChange) => void }) {
   const words = SOURCE_WORDS[source.from];
-  const sub = source.live ? words.what : `${words.what} ${NOT_YET}`;
   return (
     <div className="needs-source">
-      <SwitchRow label={words.name} sub={sub} on={source.enabled} saving={saving} onChange={(enabled) => onChange({ enabled })} />
+      <SwitchRow label={words.name} sub={words.what} on={source.enabled} saving={saving} onChange={(enabled) => onChange({ enabled })} />
       {refused && (
         <p className="small state-blocked needs-source-refused" role="alert">
           {refused}
