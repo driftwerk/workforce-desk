@@ -114,7 +114,7 @@ const linesOf = (u: MentionedUpdate): EventKind[] => [
 export const newsOf = (kind: DeliveryKind, said: HubMessage): readonly News[] | null => {
   const { mark, desk } = said;
   if (mark?.note || mark?.noticed || mark?.notice || mark?.reacts_to) return null;
-  if (ASKS.has(kind) || desk?.item || desk?.directives) return ["needs_you"];
+  if (ASKS.has(kind) || desk?.item || desk?.directives || desk?.needsList?.length) return ["needs_you"];
   if (mark?.told) return mark.said ? [reportOf(mark.said)] : null;
   if (desk?.update?.roundup) return ["roundup"];
   if (desk?.update) {

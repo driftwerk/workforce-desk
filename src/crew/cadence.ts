@@ -19,7 +19,7 @@ export type Pointers = "line" | "needs" | "off";
 export type Moves = "propose" | "auto" | "never";
 /** What a hub that runs its boss as one conversation understands beyond
  *  the classic settings, as its updates API lists them. */
-export type UpdatesOption = "needs_you_off" | "stopped" | "working_notes" | "very_quiet" | "channels";
+export type UpdatesOption = "needs_you_off" | "stopped" | "working_notes" | "very_quiet" | "channels" | "needs_you_roundup";
 
 export interface Cadence {
   needs_you: Route;
@@ -34,6 +34,8 @@ export interface Cadence {
   quiet: { from: string; until: string } | null;
   /** In the quiet hours, what needs you still comes at once. */
   quietNeedsYou: boolean;
+  /** "08:30", when the morning roundup of what needs you comes; null for none. */
+  needsYouRoundup: string | null;
   decisions: Decided;
   /** Which of its working notes the chat shows. */
   workingNotes: WorkingNotes;
@@ -174,9 +176,13 @@ export const offeredBy = (options: readonly string[]) => {
     needsYouOff: has("needs_you_off"),
     workingNotes: has("working_notes"),
     channels: has("channels"),
+    needsYouRoundup: has("needs_you_roundup"),
   };
 };
 export type Offered = ReturnType<typeof offeredBy>;
+
+/** When the morning roundup of what needs you comes, unless you say. */
+export const NEEDS_ROUNDUP_AT = "08:30";
 
 export const BALANCED: Cadence = {
   needs_you: "right_away",
@@ -188,6 +194,7 @@ export const BALANCED: Cadence = {
   roundup: "1h",
   quiet: { from: "22:00", until: "07:00" },
   quietNeedsYou: true,
+  needsYouRoundup: NEEDS_ROUNDUP_AT,
   decisions: "important",
   workingNotes: "important",
   channels: "on",
@@ -307,6 +314,14 @@ export const readUpdates = (u: Readonly<Record<string, unknown>>): { cadence: Ca
       problems.push("Whether telling you at once in the quiet hours when something needs you is on or off must be true or false.");
       return d.quietNeedsYou;
     })(),
+    needsYouRoundup: (() => {
+      if (!("needs_you_roundup" in u)) return d.needsYouRoundup;
+      const t = text(u.needs_you_roundup);
+      if (t === "") return null;
+      const at = t === null ? null : clockOf(t);
+      if (!at) problems.push("The morning roundup of what needs you must be a time like 08:30, or empty for none.");
+      return at ?? d.needsYouRoundup;
+    })(),
     decisions: one(
       "decisions",
       DECIDED,
@@ -391,6 +406,7 @@ const KEY_OF: Record<keyof Cadence, string> = {
   roundup: "roundup",
   quiet: "quiet_hours",
   quietNeedsYou: "quiet_needs_you",
+  needsYouRoundup: "needs_you_roundup",
   decisions: "decisions",
   workingNotes: "working_notes",
   channels: "channels",
@@ -406,8 +422,8 @@ export const wireOf = (change: CadenceChange): Record<string, unknown> =>
     ? { preset: change.preset }
     : Object.fromEntries(
         (Object.entries(change.set) as [keyof Cadence, unknown][])
-          .filter(([k, v]) => k === "quiet" || v !== null)
-          .map(([k, v]) => [KEY_OF[k], k === "quiet" ? quietSaid(v as Cadence["quiet"]) : v]),
+          .filter(([k, v]) => k === "quiet" || k === "needsYouRoundup" || v !== null)
+          .map(([k, v]) => [KEY_OF[k], k === "quiet" ? quietSaid(v as Cadence["quiet"]) : k === "needsYouRoundup" ? (v ?? "") : v]),
       );
 
 /** The keys every hub reads: the rest (the boss stopping, its working
@@ -515,6 +531,8 @@ export const summaryOf = (c: Cadence, offered: Offered = offeredBy([])): { label
   const ask = of("ask");
   if (ask.length) out.push({ label: "Only if you ask:", text: list(ask) });
   if (offered.workingNotes) out.push({ label: "Working notes:", text: NOTES_SAID[c.workingNotes] });
+  if (offered.needsYouRoundup)
+    out.push(c.needsYouRoundup ? { label: "Morning roundup of what needs you:", text: c.needsYouRoundup } : { label: "No morning roundup of what needs you", text: "" });
   if (c.quiet)
     out.push({
       label: `Quiet ${c.quiet.from}–${c.quiet.until}:`,

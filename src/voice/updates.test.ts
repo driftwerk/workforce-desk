@@ -11,6 +11,7 @@ describe("what news a delivery brings you", () => {
   it("takes what asks something of you as needing you", () => {
     for (const kind of ["question", "approval", "plan"] as const) expect(newsOf(kind, message())).toEqual(["needs_you"]);
     expect(newsOf("notice", message({ desk: { item: { itemId: "i1" } } }))).toEqual(["needs_you"]);
+    expect(newsOf("update", message({ desk: { needsList: ["i1"] } }))).toEqual(["needs_you"]);
     expect(newsOf("notice", message({ desk: { directives: { bossScope: "main" } } }))).toEqual(["needs_you"]);
   });
 
