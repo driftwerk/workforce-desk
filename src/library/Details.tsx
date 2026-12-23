@@ -1,14 +1,14 @@
 import type { FeedFrame } from "@workforce/rich";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useChat } from "../chat/store";
 import { Confirm } from "../ui/Confirm";
 import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
 import { libraryOf, type Item, type ItemDetail } from "./api";
-import { useFeeds, useWatchedFeeds } from "./feeds";
-import { backToDraft, publishItem, removeItem, type Held } from "./store";
+import { feedRefs, linksOf, useFeedRefs, useFeeds } from "./feeds";
+import { backToDraft, hubNamed, publishItem, removeItem, type Held } from "./store";
 import { WidgetCard } from "./WidgetCard";
-import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, sourceOf, statusOf, usedByText, wireRow } from "./words";
+import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
 
 // The Library's details: the item picked, what it's wired to, where it's
 // used, its look, a live preview, and what can be done with it.
@@ -33,14 +33,19 @@ function useDetail(hubId: string, item: Item): ItemDetail | null {
   return detail?.key === key ? detail.detail : null;
 }
 
-/** A feed's latest data: its columns and first rows. */
-function FeedPreview({ hubId, id, fallback }: { hubId: string; id: string; fallback: FeedFrame | null }) {
-  const { feeds, unreachable } = useWatchedFeeds(hubId, [id]);
-  const feed = feeds[id];
-  const frame = feed?.frame ?? fallback;
-  const line = feedLine(feed, unreachable);
+/** A feed's latest data: its columns and first rows, read where it's
+ *  read (a linked feed of your own hub's, on the hub it links to). */
+function FeedPreview({ hubId, item, fallback }: { hubId: string; item: Item; fallback: FeedFrame | null }) {
+  const own = useChat((s) => !!s.hubs.find((h) => h.id === hubId)?.local);
+  const hubs = useChat((s) => s.hubs);
+  const refs = useMemo(() => feedRefs(hubId, own, [item.id], linksOf(item)), [hubId, own, item]);
+  const { feeds, unreachable, unlinked } = useFeedRefs(refs);
+  const feed = feeds[item.id];
+  const at = refs[item.id]!.hubId;
+  const frame = feed?.frame ?? (at === hubId ? fallback : null);
+  const line = unlinked.length ? UNLINKED_LINE : feedLine(feed, unreachable.length ? hubNamed(hubs, at) : null);
   return (
-    <div className={`lib-feed${unreachable ? " lib-stale" : ""}`}>
+    <div className={`lib-feed${unreachable.length || unlinked.length ? " lib-stale" : ""}`}>
       {frame && frame.columns.length ? (
         <table className="lib-feed-table">
           <thead>
@@ -110,7 +115,9 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
     setBusy(false);
   };
   const off = busy || unreachable;
-  const wires = item.wired.map(wireRow);
+  const hubs = useChat((s) => s.hubs);
+  const wires = item.wired.map((w) => wireRow(w, (id) => hubNamed(hubs, id)));
+  const links = useMemo(() => linksOf(item), [item]);
   return (
     <aside className="lib-aside" aria-label="Details">
       <div className="lib-aside-head">
@@ -139,9 +146,9 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
       {item.kind !== "app" && (
         <Section title="Preview">
           {item.kind === "widget" ? (
-            <WidgetCard hubId={hubId} spec={detail ? (detail.draft ?? detail.spec) : item.spec} name={item.name} source={sourceOf(item.wired)} />
+            <WidgetCard hubId={hubId} spec={detail ? (detail.draft ?? detail.spec) : item.spec} name={item.name} source={sourceOf(item.wired)} links={links} />
           ) : (
-            <FeedPreview hubId={hubId} id={item.id} fallback={detail?.data ?? null} />
+            <FeedPreview hubId={hubId} item={item} fallback={detail?.data?.frame ?? null} />
           )}
         </Section>
       )}

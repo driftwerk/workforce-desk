@@ -9,6 +9,7 @@ import type { EngineAccount } from "../hub/types";
 import { deskState } from "../restore/boot";
 import { Plans } from "../settings/Plans";
 import { PLANS_KEY } from "./planLinks";
+import { TOP_BAR_KEY } from "./topBar";
 import { PlanCards } from "./PlanCards";
 import { useFloor } from "./store";
 import { NOW, at, fakeFetch, fakeHub, hub, ready, view } from "./testing";
@@ -65,6 +66,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   deskState.remove(PLANS_KEY);
+  deskState.remove(TOP_BAR_KEY);
   useAccounts.setState({ accounts: [], ownPlanKey: null, claudeSignIn: null });
 });
 
@@ -343,6 +345,18 @@ describe("the plan cards, one per account", () => {
     cleanup();
     render(<PlanCards />);
     expect(screen.getByRole("region", { name: "Not matched to an account yet" })).toBeTruthy();
+  });
+
+  it("keep this computer's ChatGPT ticked in the top bar once its first reading comes, and untick it at once", () => {
+    show(usage({}));
+    render(<Plans />);
+    const shows = () => within(screen.getByText("ChatGPT on this computer").closest(".hub-row") as HTMLElement).getByRole("checkbox", { name: "Show" });
+    act(() => void fireEvent.click(shows()));
+    act(() => show(usage({ readings: [reading([gmailWeek(20)], { kind: "chatgpt", account: "acct-codex", plan: "pro" })] })));
+    expect((shows() as HTMLInputElement).checked).toBe(true);
+    act(() => void fireEvent.click(shows()));
+    expect((shows() as HTMLInputElement).checked).toBe(false);
+    expect(deskState.get(TOP_BAR_KEY)).toMatchObject({ items: [] });
   });
 
   it("fold Not matched to one line, and remember it", () => {

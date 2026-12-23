@@ -47,7 +47,7 @@ class LibraryHub {
     const [, id, act] = /^\/api\/desk\/library\/([^/]+)(?:\/(publish))?$/.exec(url.pathname) ?? [];
     const item = this.items.find((x) => x.id === id);
     if (!item) throw new HubError(404, "That isn’t in your Library any more.");
-    if (method === "GET") return { entry: item, spec: item.spec, draft: null, data: item.kind === "feed" ? FRAME : null };
+    if (method === "GET") return { entry: item, spec: item.spec, draft: null, data: item.kind === "feed" ? { frame: FRAME, rows: 1, fetched_at: AT, error: null, refreshing: false, sealed: false } : null };
     if (this.refuse) throw new HubError(409, this.refuse);
     if (method === "DELETE") {
       this.items = this.items.filter((x) => x !== item);
@@ -69,7 +69,7 @@ const { useDesk } = await import("../hub/store");
 const { LIBRARY_FEATURE } = await import("./api");
 const { Library, SEARCH_WAIT_MS } = await import("./Library");
 const { LibraryRow } = await import("./LibraryRow");
-const { readLibrary, resetLibrary, useLibrary } = await import("./store");
+const { openLibraryItem, readLibrary, resetLibrary, useLibrary } = await import("./store");
 const { feedsUnreachable, resetFeeds } = await import("./feeds");
 
 const AT = "2026-12-22T13:47:00Z";
@@ -147,6 +147,16 @@ describe("the Library", () => {
     fireEvent.click(within(tabs).getByRole("tab", { name: /Feeds/ }));
     expect(screen.getByRole("button", { name: /Hub errors/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Widget w1/ })).toBeNull();
+  });
+
+  it("opens at an item, on its own kind's tab, reading the whole Library when a search hides it", async () => {
+    hub.items = [item("w1"), errorsFeed];
+    useLibrary.setState({ query: { status: null, q: "w1" } });
+    await mount();
+    await act(() => openLibraryItem(FEED_ID, "dw"));
+    expect(useLibrary.getState().query).toEqual({ status: null, q: "" });
+    expect(screen.getByRole("tablist", { name: "Kind" }).querySelector("[aria-selected='true']")?.textContent).toBe("Feeds 1");
+    expect(within(aside()).getByRole("heading", { name: "Hub errors" })).toBeTruthy();
   });
 
   it("moves between tabs with the arrow keys, Home and End, one tab in the Tab order", async () => {

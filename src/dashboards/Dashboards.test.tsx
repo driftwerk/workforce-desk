@@ -35,13 +35,12 @@ class DashboardHub {
     if (url.pathname === "/api/desk/library/feeds/read") {
       return { feeds: [], missing: [] };
     }
-    const version = /^\/api\/desk\/library\/([^/]+)\/versions\/(\d+)$/.exec(url.pathname);
-    if (version) return { id: version[1], version: Number(version[2]), spec: this.versions[`${version[1]}@${version[2]}`] };
     const one = /^\/api\/desk\/library\/([^/]+)$/.exec(url.pathname);
     if (one) {
       const item = this.items.find((i) => i.id === one[1]);
       if (!item) throw new HubError(404, "That isn’t in your Library any more.");
-      return { entry: item, spec: item.spec, draft: null, data: null };
+      const v = url.searchParams.get("v");
+      return { entry: item, spec: item.spec, draft: null, shown: v ? { version: Number(v), spec: this.versions[`${item.id}@${v}`] } : null, data: null };
     }
     if (url.pathname === "/api/desk/dashboards") {
       if (method === "GET") return { dashboards: this.dashboards };
@@ -80,7 +79,7 @@ const { dropOnGrid, moveGridDrag, startPaneDrag, useGridDrag } = await import(".
 const { useThemeStore } = await import("../theme/store");
 const { DashboardView } = await import("./DashboardView");
 const { DashboardsSection } = await import("./DashboardsSection");
-const { resetShown } = await import("./shown");
+const { resetShown } = await import("../library/shown");
 const { addToDashboard, changeDashboard, dashboardsMoved, openDashboard, readDashboards, resetDashboards, setEditing, useDashboards } = await import("./store");
 
 const AT = "2026-12-23T09:00:00Z";
@@ -194,7 +193,7 @@ describe("dashboards", () => {
     expect(within(area("q1")).getByRole("region", { name: "Widget w1" })).toBeTruthy();
     expect(within(area("q2")).getByText("Draft")).toBeTruthy();
     expect(within(area("q3")).getByText("Version 2")).toBeTruthy();
-    expect(hub.calls.some((c) => c.path === "/api/desk/library/w3/versions/2")).toBe(true);
+    expect(hub.calls.some((c) => c.path === "/api/desk/library/w3?v=2")).toBe(true);
     expect(within(view()).getByText("2 widgets · 1 app · updated live")).toBeTruthy();
     expect(area("q4").getAttribute("aria-label")).toBe("Empty area");
   });
@@ -359,20 +358,6 @@ describe("dashboards", () => {
     await settled();
     expect(screen.getByText("You already have a dashboard called “work”; choose another name.")).toBeTruthy();
     expect(saves()).toEqual([]);
-  });
-
-  it("says an item was removed once its hub says so, after a read that failed", async () => {
-    const { readShown, useShown, shownKey } = await import("./shown");
-    const shows = { kind: "library", hub: "local", item: "w1", follow: "published" } as const;
-    hub.items = [];
-    const once = vi.spyOn(hub, "answer").mockImplementationOnce(() => {
-      throw new HubError(503, "The hub is busy.");
-    });
-    await readShown(local, shows);
-    expect(useShown.getState().byKey[shownKey(shows)]?.state).toBe("failed");
-    once.mockRestore();
-    await readShown(local, shows);
-    expect(useShown.getState().byKey[shownKey(shows)]).toEqual({ state: "missing" });
   });
 
   it("deletes a dashboard once asked to confirm", async () => {

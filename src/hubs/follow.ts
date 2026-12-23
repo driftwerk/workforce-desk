@@ -15,6 +15,7 @@ import { CALENDARS_FEATURE } from "../calendars/api";
 import { calendarsMoved } from "../calendars/store";
 import { LIBRARY_FEATURE } from "../library/api";
 import { feedsBack, feedsGone, feedsUnreachable, readWatched } from "../library/feeds";
+import { readShownOn, shownGone } from "../library/shown";
 import { libraryGone, readLibrary } from "../library/store";
 import { dashboardsMoved } from "../dashboards/store";
 import { drainer } from "../rooms/engine";
@@ -204,6 +205,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
     void readLibrary(hub);
     void readWatched(hub.id);
     void dashboardsMoved(hub);
+    void readShownOn(hub.id);
   } else readFloor([hub.id]);
 }
 
@@ -218,6 +220,7 @@ const unfollow = (id: string) => {
   stopRetrying(id);
   libraryGone(id);
   feedsGone(id);
+  shownGone(id);
 };
 
 /** Keeps a link open to each of `hubs`, and none to any other. */
@@ -246,6 +249,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
           void readLibrary(hub);
           void feedsBack(hub.id);
           void dashboardsMoved(hub);
+          void readShownOn(hub.id);
         }
       },
       delivered: (d) => void handled(hub, d),

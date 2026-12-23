@@ -8,10 +8,12 @@ import { paneJustDragged, startPaneDrag, useDragPress, useGridDrag } from "../gr
 import { laidOut, splitterKey, splitters, STEPS, type LibraryContent, type Pane, type Rect } from "../grids/engine";
 import { PresetRadios, SplitterHandle } from "../grids/GridView";
 import { libraryOf, type Item } from "../library/api";
+import { linksOf } from "../library/feeds";
+import { shownKey, useShown, useShownItem, type ShownState } from "../library/shown";
 import { libraryHubs, useLibrary, type Held } from "../library/store";
 import { SEARCH_WAIT_MS } from "../library/Library";
 import { WidgetCard } from "../library/WidgetCard";
-import { makeAsk, sourceOf, statusOf } from "../library/words";
+import { makeAsk, sourceOf, statusOf, unreachableText } from "../library/words";
 import { allThemes, useTheme, useThemeStore } from "../theme/store";
 import { cssVariables, derive } from "../theme/tokens";
 import { dimVariables } from "../theme/xterm";
@@ -19,7 +21,6 @@ import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { RenameField } from "../ui/RenameField";
 import { DESK_THEME, type Dashboard } from "./api";
 import { contentOf, DASHBOARD_PRESETS, libraryIn, panesOf, presetOfPanes } from "./layout";
-import { useShown, useShownItem, shownKey, type Shown } from "./shown";
 import {
   closeArea,
   dashboardIn,
@@ -64,9 +65,16 @@ const placed = (r: Rect): CSSProperties => ({ left: percent(r.x), top: percent(r
 
 const KIND: Record<Item["kind"], string> = { widget: "Widget", app: "App", feed: "Feed" };
 
+/** The version a placement is pinned to; none when it follows the
+ *  published one. */
+const pinnedOf = (c: Pick<LibraryContent, "follow">): number | undefined => (c.follow === "published" ? undefined : Number(c.follow));
+
+/** What `c` shows, read from its hub as inline items are. */
+const useShownContent = (c: Pick<LibraryContent, "hub" | "item" | "follow">): ShownState | undefined => useShownItem(c.hub, c.item, pinnedOf(c));
+
 /** "3 widgets · 1 app": what a dashboard shows, by kind. */
-export const showsLine = (shown: readonly (Shown | undefined)[]): string => {
-  const ready = shown.flatMap((s) => (s?.state === "ready" ? [s.entry.kind] : []));
+export const showsLine = (shown: readonly (ShownState | undefined)[]): string => {
+  const ready = shown.flatMap((s) => (s?.detail ? [s.detail.entry.kind] : []));
   const n = (kind: Item["kind"], one: string, many: string) => {
     const count = ready.filter((k) => k === kind).length;
     return `${count} ${count === 1 ? one : many}`;
@@ -88,13 +96,17 @@ function Unshown({ dashboard, area, said }: { dashboard: string; area: string; s
 
 /** What area `pane` shows: the item, drawn; or why it can't be. */
 function Placed({ dashboard, pane, shows, editing }: { dashboard: string; pane: Pane; shows: LibraryContent; editing: boolean }) {
-  const { shown, hub } = useShownItem(shows);
+  const hub = useChat((s) => s.hubs.find((h) => h.id === shows.hub));
+  const shown = useShownContent(shows);
   const press = useDragPress();
   if (!hub) return <Unshown dashboard={dashboard} area={pane.id} said="This is on a hub Desk isn’t linked to any more." />;
-  if (!shown) return <p className="small muted dash-reading">Reading…</p>;
-  if (shown.state === "missing") return <Unshown dashboard={dashboard} area={pane.id} said="This was removed from the Library." />;
-  if (shown.state === "failed") return <Unshown dashboard={dashboard} area={pane.id} said={shown.said} />;
-  const { entry, spec } = shown;
+  if (shown?.gone) return <Unshown dashboard={dashboard} area={pane.id} said="This was removed from the Library." />;
+  const detail = shown?.detail;
+  if (!detail && shown?.refused) return <Unshown dashboard={dashboard} area={pane.id} said={shown.refused} />;
+  if (!detail && shown?.unreached) return <Unshown dashboard={dashboard} area={pane.id} said={`${unreachableText(hub.label)} It shows here once it’s back.`} />;
+  if (!detail) return <p className="small muted dash-reading">Reading…</p>;
+  const { entry } = detail;
+  const spec = detail.shown?.spec ?? detail.spec;
   const draft = statusOf(entry).tone === "working";
   return (
     <>
@@ -117,6 +129,7 @@ function Placed({ dashboard, pane, shows, editing }: { dashboard: string; pane: 
         spec={spec}
         name={entry.name}
         source={sourceOf(entry.wired)}
+        links={linksOf(entry)}
         badge={
           <>
             {draft && <span className="status-chip status-chip-sm tone-working">Draft</span>}
@@ -160,8 +173,8 @@ function AreaBox({ dashboard, pane, editing, alone }: { dashboard: string; pane:
 
 /** The name of what a parked area shows. */
 function ParkedName({ shows }: { shows: LibraryContent }) {
-  const { shown } = useShownItem(shows);
-  return <span className="small">{shown?.state === "ready" ? shown.entry.name : "Something kept aside"}</span>;
+  const name = useShownContent(shows)?.detail?.entry.name;
+  return <span className="small">{name ?? "Something kept aside"}</span>;
 }
 
 /** What a layout had no room for, kept until there is. */
@@ -343,7 +356,7 @@ function Board({ dashboard }: { dashboard: Dashboard }) {
   const look = useDashboardLook(dashboard.theme);
   const panes = useMemo(() => panesOf(dashboard), [dashboard]);
   const shown = laidOut(panes);
-  const lines = useShown(useShallow((s) => dashboard.placements.map((p) => s.byKey[shownKey(p)])));
+  const lines = useShown(useShallow((s) => dashboard.placements.map((p) => s.items[shownKey(p.hub, p.item, pinnedOf(p))])));
   const area = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => refreshRichTheme(), [look.style]);
   return (

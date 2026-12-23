@@ -43,14 +43,15 @@ export interface WireRow {
   how: string;
 }
 
-/** `w` as a row of Wired to. */
-export const wireRow = (w: Wire): WireRow => {
+/** `w` as a row of Wired to, a hub named as `hubName` names it. */
+export const wireRow = (w: Wire, hubName: (hubId: string) => string): WireRow => {
   if (w.kind === "tool") return { name: `Reads with ${w.tool}`, how: refreshText(w.refresh) };
+  if (w.kind === "linked") return { name: `Shows a feed on ${hubName(w.hub)}`, how: "read there by Desk, as you" };
   if (w.name === null) return { name: "A feed that was removed from the Library", how: "" };
   const feed = `Feed: ${w.name}`;
   return {
     name: w.input ? `Input “${w.input}”: ${feed}` : feed,
-    how: [w.tool, w.refresh && refreshText(w.refresh)].filter(Boolean).join(" · "),
+    how: [w.tool, w.refresh && refreshText(w.refresh), w.linked && `linked from ${hubName(w.linked.hub)}`].filter(Boolean).join(" · "),
   };
 };
 
@@ -92,15 +93,16 @@ export const deleteEffect = (item: Pick<Item, "kind" | "used_by">): string => {
 /** The tools an item's data comes from, each once: "datadog.metrics_query
  *  + github.runs". */
 export const sourceOf = (wired: readonly Wire[]): string =>
-  [...new Set(wired.map((w) => w.tool).filter((t): t is string => !!t))].join(" + ");
+  [...new Set(wired.map((w) => ("tool" in w ? w.tool : null)).filter((t): t is string => !!t))].join(" + ");
 
 const sentence = (s: string): string => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
 /** How a feed's data stands, when there's something to say: fetching, its
- *  last fetch failed, its hub can't be reached, or it's yours alone. */
-export const feedLine = (feed: FeedState | undefined, unreachable: boolean): string | null => {
+ *  last fetch failed, its hub (called `unreachable`) can't be reached, or
+ *  it's yours alone. */
+export const feedLine = (feed: FeedState | undefined, unreachable: string | null): string | null => {
   const had = feed?.frame && feed.fetched_at ? ` Showing what it had at ${clock(feed.fetched_at)}.` : "";
-  if (unreachable) return `Can’t reach this workspace right now.${had}`;
+  if (unreachable !== null) return `${unreachableText(unreachable)}${had}`;
   if (!feed) return null;
   if (feed.missing) return "This feed was removed from the Library.";
   if (feed.error) return `${sentence(feed.error)}${had}`;
@@ -108,6 +110,15 @@ export const feedLine = (feed: FeedState | undefined, unreachable: boolean): str
   if (feed.sealed) return "Only you can see this; it reads your own data.";
   return null;
 };
+
+/** That hub `hub` (its name) can't be reached. */
+export const unreachableText = (hub: string): string => `Can’t reach ${hub} right now.`;
+
+/** What a hub is called that Desk no longer has. */
+export const UNLINKED_HUB = "a hub Desk isn’t linked to any more";
+
+/** That a feed's data is on a hub Desk no longer has. */
+export const UNLINKED_LINE = `Its data is on ${UNLINKED_HUB}.`;
 
 /** What a new item is asked of Desk with, in words. */
 export const makeAsk = (kind: ItemKind): string =>
