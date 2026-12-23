@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
 import { useMinute } from "../floor/RightNow";
+import { MoreIcon } from "../groups/rows";
+import { Menu, type MenuEntry } from "../ui/Menu";
 import { Popover } from "../ui/Popover";
 import { plainError } from "../ui/plainError";
 import { SegRadios } from "../ui/Segmented";
+import { useWidth } from "../ui/useWidth";
 import { changeable, updating, writableOf } from "./acting";
 import type { Calendar, Occurrence, Scope, When } from "./api";
 import { AddCalendar } from "./AddCalendar";
@@ -13,7 +16,8 @@ import { CalendarList } from "./Aside";
 import { placed, useDrag } from "./drag";
 import { EventForm } from "./EventForm";
 import { EventPopover } from "./EventPopover";
-import { draftAt, rangeText, todayIn, wall, type Day, type Draft, type Mode } from "./layout";
+import { calColour } from "./colour";
+import { draftAt, rangeText, todayIn, wall, whenText, type Day, type Draft, type Mode } from "./layout";
 import { Chevron, MiniMonth } from "./MiniMonth";
 import { MonthGrid } from "./MonthGrid";
 import { MoveChoice } from "./MoveChoice";
@@ -49,8 +53,27 @@ const MODES: readonly (readonly [Mode, string])[] = [
 ];
 const STEP_NAME: Record<Mode, string> = { day: "day", week: "week", month: "month", agenda: "week" };
 
+const glyph = (path: string): ReactNode => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <path d={path} />
+  </svg>
+);
+const MODE_GLYPHS: Readonly<Record<Mode, ReactNode>> = {
+  day: glyph("M3 2.5h10v11H3zM3 6h10"),
+  week: glyph("M1.5 2.5h13v11h-13zM1.5 6h13M5.5 6v7.5M10.5 6v7.5"),
+  month: glyph("M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.7h13M5.8 6v7.5M10.2 6v7.5"),
+  agenda: glyph("M2 4h12M2 8h12M2 12h12"),
+};
+
+/** How much the header shows at `width` px: everything; the view switch
+ *  as glyphs and Find a free time in the menu; or Today there too and New
+ *  event as "+". Unmeasured, everything. */
+export type HeadFit = "wide" | "compact" | "narrow";
+export const headFit = (width: number | null): HeadFit => (width === null || width >= 820 ? "wide" : width >= 560 ? "compact" : "narrow");
+
 type Opening =
   | { kind: "event"; occurrence: Occurrence; from: HTMLElement }
+  | { kind: "more"; occurrences: Occurrence[]; from: HTMLElement }
   | { kind: "new"; draft: Draft; from: HTMLElement | null }
   | { kind: "move"; occurrence: Occurrence; when: When; from: HTMLElement };
 /** What the popover shows, numbered so each opening starts afresh. */
@@ -145,6 +168,9 @@ export function CalendarsView() {
   const moved = useCalendars((s) => s.moved);
   const [ghost, setGhost] = useState<HTMLElement | null>(null);
   const ghostRef = useCallback((el: HTMLElement | null) => setGhost(el), []);
+  const [head, setHead] = useState<HTMLElement | null>(null);
+  const fit = headFit(useWidth(head));
+  const [tucked, setTucked] = useState<{ at: { x: number; y: number }; from: HTMLElement } | null>(null);
 
   const inView = useMemo(() => calendarsIn({ calendars: all, views, open }), [all, views, open]);
   const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all]);
@@ -208,13 +234,33 @@ export function CalendarsView() {
         }}
       />
     )
+  ) : opened.kind === "more" ? (
+    <div className="cal-pop">
+      <b className="cal-pop-title">{plural(opened.occurrences.length, "more event", "more events")}</b>
+      <ul className="cal-more-list">
+        {opened.occurrences.map((o) => (
+          <li key={o.key} style={calColour(byId.get(o.calendar)?.colour)}>
+            <button type="button" className="cal-more-item" onClick={() => openPop({ kind: "event", occurrence: o, from: opened.from })}>
+              <span className="cal-dot" aria-hidden="true" />
+              <span className="cal-more-title">{o.title}</span>
+              <span className="small faint">{whenText(o.when, zone)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   ) : live ? (
-    <EventPopover occurrence={live} calendar={byId.get(live.calendar)} zone={zone} onClose={close} />
+    <EventPopover occurrence={live} calendars={byId} zone={zone} onClose={close} />
   ) : (
     <p className="small muted cal-pop">This event isn’t here any more: it was moved or removed meanwhile.</p>
   );
   const movable = (o: Occurrence) => changeable(o, byId.get(o.calendar));
   const grid = { days, occurrences, calendars: byId, zone, picked, onEvent, movable, grab, nudge, isClick, dragging: dragged?.key ?? null };
+  const tuckedEntries: MenuEntry[] = [
+    ...(fit === "narrow" ? [{ kind: "item" as const, label: "Today", onSelect: goToday }] : []),
+    { kind: "item", label: "Find a free time", checked: free, onSelect: toggleFree },
+  ];
+  const popLabel = { event: "Event details", more: "More events", move: "Move a repeating event", new: "New event" } as const;
 
   return (
     <main className="screen" aria-label="Calendars">
@@ -223,36 +269,67 @@ export function CalendarsView() {
         <CalendarList calendars={inView} problems={held?.problems ?? []} everything={open === null} />
       </aside>
       <section className="cal-main" aria-label={name}>
-        <header className="screen-head cal-head">
+        <header ref={setHead} className="screen-head cal-head" data-fit={fit}>
           <div className="cal-head-title">
             <h1 className="display-md">{name}</h1>
             <span className="small faint">
               {rangeText(mode, anchor, days)} · {known ? countText(inView) : "reading your calendars…"}
             </span>
           </div>
-          <span className="cal-head-gap" />
-          <button type="button" className="btn btn-sm" onClick={goToday}>
-            Today
-          </button>
-          <span className="cal-head-steps">
-            <button type="button" className="icon-btn-sm" aria-label={`Previous ${stepName}`} onClick={() => goBy(-1)}>
-              <Chevron back />
+          <div className="cal-head-tools">
+            {fit !== "narrow" && (
+              <button type="button" className="btn btn-sm" onClick={goToday}>
+                Today
+              </button>
+            )}
+            <span className="cal-head-steps">
+              <button type="button" className="icon-btn-sm" aria-label={`Previous ${stepName}`} onClick={() => goBy(-1)}>
+                <Chevron back />
+              </button>
+              <button type="button" className="icon-btn-sm" aria-label={`Next ${stepName}`} onClick={() => goBy(1)}>
+                <Chevron back={false} />
+              </button>
+            </span>
+            <SegRadios label="View" options={MODES} value={mode} onPick={setMode} glyphs={fit === "wide" ? undefined : MODE_GLYPHS} />
+            {fit === "wide" ? (
+              <button type="button" className="btn btn-sm cal-find-free" aria-pressed={free} onClick={toggleFree}>
+                Find a free time
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="icon-btn-sm"
+                aria-label="More"
+                aria-haspopup="menu"
+                aria-expanded={tucked !== null}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setTucked({ at: { x: r.left, y: r.bottom + 4 }, from: e.currentTarget });
+                }}
+              >
+                <MoreIcon />
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-signal"
+              aria-label={fit === "narrow" ? "New event" : undefined}
+              onClick={(e) => openPop({ kind: "new", draft: newAt(days, anchor, today, now, zone), from: e.currentTarget })}
+            >
+              {fit === "narrow" ? "+" : "+ New event"}
             </button>
-            <button type="button" className="icon-btn-sm" aria-label={`Next ${stepName}`} onClick={() => goBy(1)}>
-              <Chevron back={false} />
-            </button>
-          </span>
-          <SegRadios label="View" options={MODES} value={mode} onPick={setMode} />
-          <button type="button" className="btn btn-sm cal-find-free" aria-pressed={free} onClick={toggleFree}>
-            Find a free time
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-signal"
-            onClick={(e) => openPop({ kind: "new", draft: newAt(days, anchor, today, now, zone), from: e.currentTarget })}
-          >
-            + New event
-          </button>
+          </div>
+          {tucked && fit !== "wide" && (
+            <Menu
+              label="More"
+              at={tucked.at}
+              entries={tuckedEntries}
+              onClose={(refocus) => {
+                if (refocus) tucked.from.focus();
+                setTucked(null);
+              }}
+            />
+          )}
         </header>
         {problem && (
           <p className="small state-blocked cal-said" role="alert">
@@ -263,7 +340,16 @@ export function CalendarsView() {
         {held?.cut && <p className="small faint cal-said">Some repeating events are left out here. Look at a shorter time to see them all.</p>}
         {free && slots?.length === 0 && <p className="small faint cal-said">No free hour in working hours on these days.</p>}
         {(mode === "day" || mode === "week") && (
-          <WeekGrid {...grid} now={now} today={today} slots={slots} ghost={opened?.kind === "new" && !opened.from ? opened.draft : null} ghostRef={ghostRef} onSlot={onSlot} />
+          <WeekGrid
+            {...grid}
+            now={now}
+            today={today}
+            slots={slots}
+            ghost={opened?.kind === "new" && !opened.from ? opened.draft : null}
+            ghostRef={ghostRef}
+            onSlot={onSlot}
+            onMore={(hidden, from) => openPop({ kind: "more", occurrences: hidden, from })}
+          />
         )}
         {mode === "month" && (
           <MonthGrid
@@ -282,7 +368,7 @@ export function CalendarsView() {
       {opened && anchorEl && (
         <Popover
           key={opened.n}
-          label={opened.kind === "event" ? "Event details" : opened.kind === "move" ? "Move a repeating event" : "New event"}
+          label={popLabel[opened.kind]}
           from={anchorEl}
           onClose={close}
           className="cal-popover"
