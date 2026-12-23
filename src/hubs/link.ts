@@ -29,9 +29,9 @@ export type Unlinked = "legacy" | "unlinked";
 /** What a hub says changed of yours, beyond your conversations: its
  *  floor, plans' usage, how far you've read a DM or a thread of one (on
  *  another Desk), your notifications, a boss's work channels (one began a
- *  turn you didn't start there), or your Library (an item, or the data of
- *  a feed you watch). */
-export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "library";
+ *  turn you didn't start there), your calendars, or your Library (an item,
+ *  or the data of a feed you watch). */
+export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library";
 
 const CHANGED: Record<string, Changed> = {
   floor_changed: "floor",
@@ -39,6 +39,7 @@ const CHANGED: Record<string, Changed> = {
   read_changed: "reads",
   notices_changed: "notices",
   channels_changed: "channels",
+  calendars_changed: "calendars",
   library_changed: "library",
 };
 

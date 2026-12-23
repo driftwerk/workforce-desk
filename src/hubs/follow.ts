@@ -11,6 +11,8 @@ import { NOTICES_FEATURE } from "../notices/api";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
 import { needsMoved } from "../needs/store";
+import { CALENDARS_FEATURE } from "../calendars/api";
+import { calendarsMoved } from "../calendars/store";
 import { LIBRARY_FEATURE } from "../library/api";
 import { feedsBack, feedsGone, feedsUnreachable, readWatched } from "../library/feeds";
 import { libraryGone, readLibrary } from "../library/store";
@@ -196,7 +198,8 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   } else if (what === "notices") {
     noticesMoved(hub);
     void needsMoved(hub);
-  } else if (what === "library") {
+  } else if (what === "calendars") void calendarsMoved(hub);
+  else if (what === "library") {
     void readLibrary(hub);
     void readWatched(hub.id);
   } else readFloor([hub.id]);
@@ -235,6 +238,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         void catchUp(hub, link);
         if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
         if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
+        if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
         if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
         if (features.has(LIBRARY_FEATURE)) {
           void readLibrary(hub);
