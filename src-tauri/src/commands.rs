@@ -136,6 +136,8 @@ pub const COMMANDS: &[&str] = &[
     "dropped_files",
     "privacy_open",
     "privacy_check",
+    "calendar_access",
+    "calendar_allow",
     "dropped_file_read",
     "terminal_drop",
     "terminal_drop_cancel",

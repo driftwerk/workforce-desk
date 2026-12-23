@@ -299,6 +299,15 @@ export async function devInvoke<T>(cmd: string, args?: Record<string, unknown>):
       }
       return answer(access[String(args?.pane)] ?? "unknown");
     }
+    case "calendar_access":
+      // `desk.dev.calendars` = "granted", "denied", … stands in for the system.
+      return answer(localStorage.getItem("desk.dev.calendars") ?? "notAsked");
+    case "calendar_allow": {
+      const now = localStorage.getItem("desk.dev.calendars") ?? "notAsked";
+      if (now !== "notAsked") return answer(now);
+      localStorage.setItem("desk.dev.calendars", "granted");
+      return answer("granted");
+    }
     case "dropped_files": {
       // `desk.dev.keptFiles` = "1": the system keeps dropped files from Desk.
       const paths = (args?.paths as string[] | undefined) ?? [];

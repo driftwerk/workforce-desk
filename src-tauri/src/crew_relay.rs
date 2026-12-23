@@ -854,18 +854,19 @@ async fn carry_machine<E: Ends>(
 
 /// `answer` posted for call `id` to this computer's hub.
 async fn post<E: Ends>(ends: &E, id: &str, answer: &Value, timing: Timing) {
-    post_with(|body| ends.answer(id, body), id, answer, timing).await;
+    post_with(|body| ends.answer(id, body), id, answer, timing, MOST_BODY).await;
 }
 
 /// `answer` posted for call `id` by `send`: until it is taken, or no one
-/// waits for it, each post within `post_try` and all within `post_for`.
-pub(crate) async fn post_with<F, Fut>(send: F, id: &str, answer: &Value, timing: Timing)
+/// waits for it, each post within `post_try` and all within `post_for`;
+/// never when it is over `most` bytes.
+pub(crate) async fn post_with<F, Fut>(send: F, id: &str, answer: &Value, timing: Timing, most: usize)
 where
     F: Fn(Vec<u8>) -> Fut,
     Fut: Future<Output = Result<Answer, Unanswered>>,
 {
     let body = answer.to_string().into_bytes();
-    if body.len() > MOST_BODY {
+    if body.len() > most {
         tracing::warn!(id, "a relayed answer is too large to post");
         return;
     }

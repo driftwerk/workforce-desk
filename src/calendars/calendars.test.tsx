@@ -2,11 +2,27 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
-import type { Calendar, GoogleAccount, Occurrence, SavedView, Slot } from "./api";
+import type { Calendar, GoogleAccount, ICloud, Listing, MacListing, Occurrence, SavedView, Slot } from "./api";
+import type { Pane } from "./store";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, setSoon: () => undefined, remove: () => undefined, watch: () => () => undefined } }));
 
 const asked = vi.hoisted(() => ({ written: [] as string[], sent: [] as string[] }));
+
+/** Desk's native side: whether it may see this Mac's calendars, and what it
+ *  was asked. */
+const native = vi.hoisted(() => ({ access: "notAsked", says: "granted", calls: [] as [string, unknown][] }));
+vi.mock("../platform", async (original) => ({
+  ...(await original<typeof import("../platform")>()),
+  invoke: vi.fn(async (cmd: string, args?: unknown) => {
+    native.calls.push([cmd, args]);
+    if (cmd === "calendar_access") return native.access;
+    if (cmd === "calendar_allow" && native.access === "notAsked") native.access = native.says;
+    return cmd === "calendar_allow" ? native.access : undefined;
+  }),
+}));
+
+const WRONG_PASSWORD = "Apple didn't accept that Apple ID and app-specific password. Check them, or make a new app-specific password.";
 vi.mock("../ui/askDesk", async (original) => ({
   ...(await original<typeof import("../ui/askDesk")>()),
   writeToDesk: (text: string) => (asked.written.push(text), true),
@@ -20,6 +36,9 @@ class CalendarsHub {
   views: SavedView[] = [];
   events: Occurrence[] = [];
   google: GoogleAccount[] = [];
+  sources: Listing["sources"] = { mac: false, caldav: false };
+  mac: MacListing = { access: "notAsked", calendars: [] };
+  icloud: ICloud = { calendars: [] };
   slots: Slot[] = [];
   calls: { method: string; path: string; body?: unknown }[] = [];
   private next = 0;
@@ -31,13 +50,25 @@ class CalendarsHub {
     const [, a, b, c] = parts;
     const b_ = (body ?? {}) as Record<string, unknown>;
     if (!a) {
-      if (method === "GET") return structuredClone({ calendars: this.calendars, views: this.views, sources: { mac: false, caldav: false } });
+      if (method === "GET") return structuredClone({ calendars: this.calendars, views: this.views, sources: this.sources });
       const [kind, spec] = Object.entries(b_)[0] as [string, { name?: string; colour?: number; calendar?: string }];
       const made = cal(`new-${++this.next}`, { name: spec.name ?? spec.calendar ?? "", colour: (spec.colour ?? 1) as Calendar["colour"], source: { kind } as Calendar["source"] });
       this.calendars.push(made);
       return { calendar: made };
     }
     if (a === "google") return { accounts: this.google };
+    if (a === "mac") return structuredClone(this.mac);
+    if (a === "icloud") {
+      if (method === "DELETE") {
+        this.icloud = { calendars: [] };
+        return { removed: true };
+      }
+      if (method === "POST") {
+        if (b_.password !== "abcd-efgh-ijkl-mnop") throw new HubError(400, WRONG_PASSWORD);
+        this.icloud = { account: b_.apple_id as string, calendars: [{ id: "/cal/home/", name: "Home", colour: 3, writable: true }] };
+      }
+      return structuredClone(this.icloud);
+    }
     if (a === "events") return { occurrences: structuredClone(this.events.filter((o) => this.calendars.find((x) => x.id === o.calendar)?.shown)), problems: [], cut: false };
     if (a === "free") return { slots: this.slots };
     if (a === "views") {
@@ -88,6 +119,7 @@ vi.mock("../hub/client", async (original) => ({
 }));
 
 const { useChat } = await import("../chat/store");
+const { useHost } = await import("../shell/host");
 const { useDesk } = await import("../hub/store");
 const { useOverview } = await import("../overview/store");
 const { CALENDARS_FEATURE } = await import("./api");
@@ -130,6 +162,10 @@ beforeEach(() => {
   store.resetCalendars();
   asked.written = [];
   asked.sent = [];
+  native.access = "notAsked";
+  native.says = "granted";
+  native.calls = [];
+  useHost.setState({ platform: "macos" });
   hub.calendars = [{ ...WORK }, { ...PLANS }, { ...HOLIDAYS }];
   hub.events = [
     occ("Dentist", { calendar: "work" }),
@@ -330,6 +366,13 @@ describe("event details", () => {
     expect(askAbout(occ("x"), undefined, "Europe/London")).toBe("About “x” (Tue 22 Dec · 11:00–12:00): ");
   });
 
+  it("say where else it is, when the hub says", async () => {
+    hub.events = [occ("Dentist", { calendar: "work", also: "Also on this Mac" })];
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" }));
+    expect(screen.getByRole("dialog", { name: "Event details" }).textContent).toContain("Also on this Mac");
+  });
+
   it("change a Desk calendar's event with its revision, and say when it changed meanwhile", async () => {
     await shown();
     fireEvent.click(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }));
@@ -452,7 +495,7 @@ describe("free time", () => {
 });
 
 describe("adding a calendar", () => {
-  const sheet = async (pane: "google" | "ics" | "new") => {
+  const sheet = async (pane: Pane) => {
     hub.google = [
       {
         account: "work",
@@ -511,6 +554,107 @@ describe("adding a calendar", () => {
     await settled();
     expect(hub.calls.find((c) => c.method === "POST")?.body).toEqual({ desk: { name: "Launch plan", colour: 5 } });
     expect(store.useCalendars.getState().calendars.some((c) => c.name === "Launch plan")).toBe(true);
+  });
+
+  it("offers this Mac's calendars only on a Mac whose hub carries them, and iCloud by password when the hub can", async () => {
+    hub.sources = { mac: true, caldav: true };
+    const d = await sheet("google");
+    expect(within(d).getByRole("radio", { name: /Calendars on this computer/ })).toBeTruthy();
+    expect(within(d).getByRole("radio", { name: /iCloud by password/ })).toBeTruthy();
+    cleanup();
+    act(() => useHost.setState({ platform: "windows" }));
+    const w = await sheet("mac");
+    expect(within(w).queryByRole("radio", { name: /Calendars on this computer/ })).toBeNull();
+    expect(within(w).getByRole("radio", { name: /Google account/ }).getAttribute("aria-checked")).toBe("true");
+    expect(native.calls.some(([c]) => c === "calendar_access")).toBe(false);
+  });
+
+  it("asks for this Mac's calendars only when Allow is pressed, then lists them by account as toggles", async () => {
+    hub.sources = { mac: true, caldav: false };
+    hub.mac = {
+      access: "granted",
+      calendars: [
+        { id: "ek-home", name: "Home", source: "iCloud", kind: "icloud", colour: 2, writable: true, added: "home" },
+        { id: "ek-team", name: "Team", source: "me@gmail.com", kind: "google", colour: 5, writable: false },
+        { id: "ek-family", name: "Family", source: "iCloud", kind: "icloud", colour: 7, writable: true },
+      ],
+    };
+    const d = await sheet("mac");
+    expect(native.calls.map(([c]) => c)).toEqual(["calendar_access"]);
+    expect(hub.calls.some((c) => c.path === "/api/desk/calendars/mac")).toBe(false);
+    fireEvent.click(within(d).getByRole("button", { name: "Allow Desk to see your calendars" }));
+    await settled();
+    expect(native.calls.filter(([c]) => c === "calendar_allow")).toHaveLength(1);
+    const icloud = within(d).getByRole("region", { name: "iCloud" });
+    expect(within(icloud).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Family"]);
+    expect(within(d).getByRole("region", { name: "me@gmail.com" })).toBeTruthy();
+    fireEvent.click(within(d).getByRole("button", { name: "Family" }));
+    await settled();
+    expect(hub.calls.find((c) => c.method === "POST")?.body).toEqual({ mac: { calendar: "ek-family", name: "Family", colour: 7 } });
+    fireEvent.click(within(d).getByRole("button", { name: "Home" }));
+    await settled();
+    expect(hub.calls.find((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/home");
+  });
+
+  it("says how to turn this Mac's calendars back on, and checks again when Desk is back in front", async () => {
+    hub.sources = { mac: true, caldav: false };
+    native.access = "denied";
+    const d = await sheet("mac");
+    expect(d.textContent).toContain("Calendar access is off for Desk. Turn it on in System Settings › Privacy & Security › Calendars.");
+    expect(within(d).queryByRole("button", { name: /Allow Desk/ })).toBeNull();
+    fireEvent.click(within(d).getByRole("button", { name: "Open System Settings" }));
+    await settled();
+    expect(native.calls).toContainEqual(["privacy_open", { pane: "calendars" }]);
+    native.access = "granted";
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await settled();
+    expect(within(d).queryByText(/Calendar access is off/)).toBeNull();
+    expect(hub.calls.some((c) => c.path === "/api/desk/calendars/mac")).toBe(true);
+    expect(native.calls.some(([c]) => c === "calendar_allow")).toBe(false);
+  });
+
+  it("says when whoever manages the Mac keeps apps from its calendars", async () => {
+    hub.sources = { mac: true, caldav: false };
+    native.access = "restricted";
+    const d = await sheet("mac");
+    expect(d.textContent).toContain("This computer’s settings don’t let apps see calendars; whoever manages it can change that.");
+    expect(within(d).queryByRole("button", { name: "Open System Settings" })).toBeNull();
+  });
+
+  it("connects iCloud with an app-specific password, saying Apple's refusal in words", async () => {
+    hub.sources = { mac: false, caldav: true };
+    const d = await sheet("caldav");
+    expect(d.textContent).toContain("Open Sign-In and Security › App-Specific Passwords.");
+    const password = within(d).getByLabelText("App-specific password");
+    expect(password.getAttribute("type")).toBe("password");
+    fireEvent.change(within(d).getByLabelText("Apple ID"), { target: { value: "me@icloud.com" } });
+    fireEvent.change(password, { target: { value: "wrong" } });
+    fireEvent.click(within(d).getByRole("button", { name: "Connect" }));
+    await settled();
+    expect(within(d).getByRole("alert").textContent).toBe(WRONG_PASSWORD);
+    fireEvent.change(password, { target: { value: "abcd-efgh-ijkl-mnop" } });
+    fireEvent.click(within(d).getByRole("button", { name: "Connect" }));
+    await settled();
+    expect(hub.calls.filter((c) => c.method === "POST").at(-1)?.body).toEqual({ apple_id: "me@icloud.com", password: "abcd-efgh-ijkl-mnop" });
+    expect(within(d).queryByLabelText("App-specific password")).toBeNull();
+    fireEvent.click(within(d).getByRole("button", { name: "Home" }));
+    await settled();
+    expect(hub.calls.filter((c) => c.method === "POST").at(-1)?.body).toEqual({ caldav: { calendar: "/cal/home/", name: "Home", colour: 3 } });
+  });
+
+  it("shows a connected iCloud account's calendars at once, with another Apple ID or Disconnect", async () => {
+    hub.sources = { mac: false, caldav: true };
+    hub.icloud = { account: "me@icloud.com", calendars: [{ id: "/cal/work/", name: "Work", colour: 4, writable: true, added: "work" }] };
+    const d = await sheet("caldav");
+    const account = within(d).getByRole("region", { name: "me@icloud.com" });
+    expect(within(account).getByRole("button", { name: "Work" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(d).getByRole("button", { name: "Use another Apple ID" }));
+    expect(within(d).getByLabelText("Apple ID")).toBeTruthy();
+    fireEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(d).getByRole("button", { name: "Disconnect" }));
+    await settled();
+    expect(hub.calls.find((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/icloud");
+    expect(within(d).getByLabelText("Apple ID")).toBeTruthy();
   });
 
   it("hands the rest to Desk, and closes with Escape", async () => {

@@ -2,7 +2,8 @@ import { hubCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 
 // Your calendars, as the hub Desk runs keeps them: Desk calendars, Google
-// calendars of your connected accounts and calendar links, each with its
+// calendars of your connected accounts, the computer's own (carried
+// by Desk), iCloud's by password and calendar links, each with its
 // colour slot and whether it is shown, and the saved views over them. A hub
 // that keeps them says `desk.calendars` on its link, and `calendars_changed`
 // whenever one of them, or an event on a Desk calendar, changes.
@@ -14,7 +15,12 @@ export type Colour = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export const COLOURS: readonly Colour[] = [1, 2, 3, 4, 5, 6, 7, 8];
 
-export type Source = { kind: "desk" } | { kind: "google"; account: string; calendar: string } | { kind: "ics"; url: string; every_secs: number };
+export type Source =
+  | { kind: "desk" }
+  | { kind: "google"; account: string; calendar: string }
+  | { kind: "ics"; url: string; every_secs: number }
+  | { kind: "mac"; source: string; calendar: string }
+  | { kind: "caldav"; account: string; calendar: string };
 
 export interface Calendar {
   id: string;
@@ -68,6 +74,8 @@ export interface Occurrence {
   link?: string;
   editable: boolean;
   revision?: number;
+  /** Where else it is, in the hub's words. */
+  also?: string;
 }
 
 export interface Problem {
@@ -103,10 +111,55 @@ export interface GoogleAccount {
   calendars: GoogleCalendar[];
 }
 
+/** Whether Desk may see the computer's own calendars. */
+export type MacAccess = "granted" | "denied" | "restricted" | "notAsked";
+
+export interface MacCalendar {
+  id: string;
+  name: string;
+  /** Its account in the computer's Calendar app: "iCloud", an address. */
+  source: string;
+  kind: "icloud" | "google" | "exchange" | "caldav" | "subscribed" | "local" | "birthdays" | "other";
+  colour: Colour;
+  writable: boolean;
+  /** Ours, when it is already added. */
+  added?: string;
+}
+
+export interface MacListing {
+  access: MacAccess;
+  calendars: MacCalendar[];
+}
+
+export interface ICloudCalendar {
+  id: string;
+  name: string;
+  colour: Colour;
+  writable: boolean;
+  added?: string;
+}
+
+/** Your iCloud account by app-specific password: none connected without
+ *  `account`. */
+export interface ICloud {
+  account?: string;
+  problem?: string;
+  calendars: ICloudCalendar[];
+}
+
+/** A calendar of another source added by its id there. */
+interface Picked {
+  calendar: string;
+  name?: string;
+  colour?: Colour;
+}
+
 export type NewCalendar =
   | { desk: { name: string; colour: Colour } }
-  | { google: { account: string; calendar: string; name?: string; colour?: Colour } }
-  | { ics: { url: string; name: string; every_secs: number } };
+  | { google: { account: string } & Picked }
+  | { ics: { url: string; name: string; every_secs: number } }
+  | { mac: Picked }
+  | { caldav: Picked };
 
 export interface CalendarChange {
   name?: string;
@@ -159,6 +212,10 @@ export const calendarsOf = (hub: HubRef) => ({
   change: async (id: string, body: CalendarChange): Promise<Calendar> => (await hubCall<{ calendar: Calendar }>(hub, "PATCH", at(id), body)).calendar,
   remove: async (id: string): Promise<void> => void (await hubCall(hub, "DELETE", at(id))),
   google: async (): Promise<GoogleAccount[]> => (await hubCall<{ accounts: GoogleAccount[] }>(hub, "GET", at("google"))).accounts,
+  mac: (): Promise<MacListing> => hubCall<MacListing>(hub, "GET", at("mac")),
+  icloud: (): Promise<ICloud> => hubCall<ICloud>(hub, "GET", at("icloud")),
+  connectIcloud: (body: { apple_id: string; password: string }): Promise<ICloud> => hubCall<ICloud>(hub, "POST", at("icloud"), body),
+  disconnectIcloud: async (): Promise<void> => void (await hubCall(hub, "DELETE", at("icloud"))),
   events: ({ from, to, zone, view }: Ask): Promise<Window> => hubCall<Window>(hub, "GET", `${at("events")}${query({ from, to, zone, view })}`),
   free: async (body: FreeAsk): Promise<Slot[]> => (await hubCall<{ slots: Slot[] }>(hub, "POST", at("free"), body)).slots,
   create: async (calendar: string, body: EventFields): Promise<Occurrence> =>

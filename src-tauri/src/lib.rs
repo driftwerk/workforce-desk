@@ -24,6 +24,7 @@ mod knows_machines;
 mod links;
 mod local_bosses;
 mod logins;
+mod mac_calendars;
 mod machine_accounts;
 mod machine_secret;
 mod machine_setup;
@@ -1575,6 +1576,10 @@ pub fn run() {
             // calls, carried to this computer's hub, which holds the boards'
             // links and the sidebar's groups.
             app.manage(issues_relay::start(app.handle().clone()));
+            // The calendars on this Mac, carried for this computer's hub,
+            // which can't ask for them itself.
+            #[cfg(target_os = "macos")]
+            app.manage(mac_calendars::start(app.handle().clone()));
             app.manage(App {
                 paths,
                 backend,
@@ -1764,6 +1769,8 @@ pub fn run() {
             drops::dropped_files,
             privacy::privacy_open,
             privacy::privacy_check,
+            mac_calendars::calendar_access,
+            mac_calendars::calendar_allow,
             drops::dropped_file_read,
             drops::terminal_drop,
             drops::terminal_drop_cancel,
@@ -1839,6 +1846,12 @@ pub fn run() {
                 && let Some(relay) = app.try_state::<issues_relay::Stop>()
             {
                 relay.stop();
+            }
+            if let tauri::RunEvent::Exit = event
+                && let Some(calendars) =
+                    app.try_state::<mac_calendars::Calendars<mac_calendars::Native>>()
+            {
+                calendars.stop();
             }
             if let tauri::RunEvent::Exit = event
                 && let Some(io) = app.try_state::<machines::MachineIo>()

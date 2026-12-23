@@ -738,6 +738,18 @@
   align-items: center;
   gap: 12px;
 }
+.cal-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.cal-steps b {
+  color: var(--text);
+}
 .cal-account {
   display: flex;
   flex-direction: column;
