@@ -149,18 +149,22 @@ export interface Span {
 /** Long events with no guests (working hours or location, holds) drawn as
  *  a band beside the events they overlap, not as a column of their own. */
 export const BACKDROP_MINUTES = 180;
-/** How wide a band is, and the narrowest an event is drawn before the
- *  rest of its cluster is folded into "+N". */
+/** How wide a band is; the narrowest an event is drawn before the rest
+ *  of its cluster is folded into "+N"; and how wide the strip is that a
+ *  cluster then keeps for its "+N". */
 export const BAND_PX = 10;
 export const NARROWEST_PX = 64;
+export const MORE_PX = 30;
 
 export type Laned<T> = T & {
   lane: number;
   /** How many lanes it takes, widened into those free beside it. */
   span: number;
   lanes: number;
-  /** How many bands are beside its cluster. */
-  inset: number;
+  /** The px its cluster keeps clear on the left for bands, and on the
+   *  right for its "+N". */
+  lead: number;
+  trail: number;
 };
 
 export type Banded<T> = T & { band: number };
@@ -168,6 +172,8 @@ export type Banded<T> = T & { band: number };
 /** The events of a cluster too many to draw side by side. */
 export interface More<T> extends Span {
   hidden: T[];
+  /** The width of the strip it is drawn in. */
+  width: number;
 }
 
 export interface Laid<T> {
@@ -215,20 +221,24 @@ const widen = <T extends Span>(x: T, lane: number, shown: number, laned: readonl
  *  backdrops that overlap other events as bands at the side; the rest in
  *  clusters, each with only the lanes it needs, every event widened into
  *  the lanes free beside it, and those past the lanes that fit at
- *  {@link NARROWEST_PX} left out, to be said as "+N". */
+ *  {@link NARROWEST_PX} left out, to be said as "+N" in a strip kept
+ *  for it at the right. */
 export const laidOut = <T extends Span & { backdrop?: boolean }>(items: readonly T[], width = Infinity): Laid<T> => {
   const banded = (x: T) => !!x.backdrop && items.some((y) => !y.backdrop && overlap(x, y));
   const bands = clusters(items.filter(banded)).flatMap((c) => lanesOf(c).map(({ x, lane }) => ({ ...x, band: lane })));
   const laid = clusters(items.filter((x) => !banded(x))).map((cluster) => {
-    const inset = Math.max(0, ...bands.filter((b) => cluster.some((x) => overlap(b, x))).map((b) => b.band + 1));
+    const lead = BAND_PX * Math.max(0, ...bands.filter((b) => cluster.some((x) => overlap(b, x))).map((b) => b.band + 1));
     const laned = lanesOf(cluster);
     const needed = Math.max(...laned.map((l) => l.lane)) + 1;
-    const lanes = Math.min(needed, Math.max(1, Math.floor((width - inset * BAND_PX) / NARROWEST_PX)));
-    const events = laned.filter((l) => l.lane < lanes).map(({ x, lane }) => ({ ...x, lane, span: widen(x, lane, lanes, laned), lanes, inset }));
+    const fitting = (room: number) => Math.max(1, Math.floor(room / NARROWEST_PX));
+    const trail = needed > fitting(width - lead) ? MORE_PX : 0;
+    const lanes = Math.min(needed, fitting(width - lead - trail));
+    const events = laned.filter((l) => l.lane < lanes).map(({ x, lane }) => ({ ...x, lane, span: widen(x, lane, lanes, laned), lanes, lead, trail }));
     const more = clusters(laned.filter((l) => l.lane >= lanes).map((l) => l.x)).map((hidden) => ({
       top: hidden[0]!.top,
       bottom: Math.max(...hidden.map(drawnEnd)),
       hidden,
+      width: trail,
     }));
     return { events, more };
   });

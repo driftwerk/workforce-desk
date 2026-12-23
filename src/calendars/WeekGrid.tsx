@@ -141,7 +141,7 @@ export function WeekGrid(props: WeekGridProps) {
             {cols.map((c) => {
               const nowAt = nowOn(now, c.day, zone);
               const ghostHere = ghost && !ghost.allDay && ghost.from === c.day;
-              const across = (lane: number, lanes: number, inset: number) => `(100% - ${inset * BAND_PX}px) * ${lane / lanes}`;
+              const across = ({ lead, trail, lanes }: Placed, n: number) => `(100% - ${lead + trail}px) * ${n / lanes}`;
               return (
                 <div
                   key={c.day}
@@ -167,8 +167,8 @@ export function WeekGrid(props: WeekGridProps) {
                       "cal-event",
                       {
                         ...box,
-                        left: `calc(${p.inset * BAND_PX}px + ${across(p.lane, p.lanes, p.inset)} + 2px)`,
-                        width: `calc(${across(p.span, p.lanes, p.inset)} - 4px)`,
+                        left: `calc(${p.lead}px + ${across(p, p.lane)} + 2px)`,
+                        width: `calc(${across(p, p.span)} - 4px)`,
                         ...({ "--title-lines": fit.titleLines } as CSSProperties),
                       },
                       <>
@@ -184,7 +184,7 @@ export function WeekGrid(props: WeekGridProps) {
                       type="button"
                       className="cal-more"
                       aria-label={`${m.hidden.length} more ${m.hidden.length === 1 ? "event" : "events"} from ${clock(m.top)}`}
-                      style={{ top: px(m.top) + 1 }}
+                      style={{ top: px(m.top) + 1, width: m.width - 4 }}
                       onClick={(e) => onMore(m.hidden.map((h) => h.occurrence), e.currentTarget)}
                     >
                       +{m.hidden.length}

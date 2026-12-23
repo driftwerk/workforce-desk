@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Occurrence, When } from "./api";
 import {
   BAND_PX,
+  MORE_PX,
   NARROWEST_PX,
   agendaDays,
   columns,
@@ -131,9 +132,9 @@ describe("the week grid", () => {
       ["location", 0],
       ["working", 1],
     ]);
-    expect(events.map((e) => [e.id, e.lane, e.span, e.lanes, e.inset])).toEqual([
-      ["call", 0, 1, 1, 2],
-      ["lunch", 0, 1, 1, 2],
+    expect(events.map((e) => [e.id, e.lane, e.span, e.lanes, e.lead, e.trail])).toEqual([
+      ["call", 0, 1, 1, 2 * BAND_PX, 0],
+      ["lunch", 0, 1, 1, 2 * BAND_PX, 0],
     ]);
   });
 
@@ -143,23 +144,23 @@ describe("the week grid", () => {
       { id: "evening", top: 1100, bottom: 1160 },
     ]);
     expect(bands).toEqual([]);
-    expect(events.map((e) => [e.id, e.lanes, e.inset])).toEqual([
+    expect(events.map((e) => [e.id, e.lanes, e.lead])).toEqual([
       ["working", 1, 0],
       ["evening", 1, 0],
     ]);
   });
 
-  it("leaves out the events past the lanes that fit at the narrowest readable width, to be said as +N", () => {
+  it("leaves out the events past the lanes that fit at the narrowest readable width, keeping a strip for their +N", () => {
     const five = ["a", "b", "c", "d", "e"].map((id, i) => ({ id, top: 600 + i, bottom: 660 }));
     const wide = laidOut(five, 5 * NARROWEST_PX);
-    expect([wide.events.length, wide.more]).toEqual([5, []]);
-    const { events, more } = laidOut([...five, { id: "later", top: 900, bottom: 960 }], 2 * NARROWEST_PX + 10);
-    expect(lanesOf(events)).toEqual([
-      ["a", 0, 1, 2],
-      ["b", 1, 1, 2],
-      ["later", 0, 1, 1],
+    expect([wide.events.map((e) => e.trail), wide.more]).toEqual([[0, 0, 0, 0, 0], []]);
+    const { events, more } = laidOut([...five, { id: "later", top: 900, bottom: 960 }], 2 * NARROWEST_PX + MORE_PX);
+    expect(events.map((e) => [e.id, e.lane, e.span, e.lanes, e.trail])).toEqual([
+      ["a", 0, 1, 2, MORE_PX],
+      ["b", 1, 1, 2, MORE_PX],
+      ["later", 0, 1, 1, 0],
     ]);
-    expect(more.map((m) => [m.top, m.bottom, m.hidden.map((h) => h.id)])).toEqual([[602, 660, ["c", "d", "e"]]]);
+    expect(more.map((m) => [m.top, m.bottom, m.width, m.hidden.map((h) => h.id)])).toEqual([[602, 660, MORE_PX, ["c", "d", "e"]]]);
     expect(laidOut(five, 10).events.map((e) => [e.id, e.lanes])).toEqual([["a", 1]]);
   });
 
@@ -179,9 +180,9 @@ describe("the week grid", () => {
     const standup = occ("Standup", timed("2026-12-22T09:30:00Z", "2026-12-22T09:45:00Z"));
     const [day] = columns([working, workshop, standup], ["2026-12-22"], "UTC");
     expect(day!.bands.map((b) => b.occurrence.key)).toEqual(["Working"]);
-    expect(day!.events.map((e) => [e.occurrence.key, e.lane, e.lanes, e.inset])).toEqual([
-      ["Workshop", 0, 2, 1],
-      ["Standup", 1, 2, 1],
+    expect(day!.events.map((e) => [e.occurrence.key, e.lane, e.lanes, e.lead])).toEqual([
+      ["Workshop", 0, 2, BAND_PX],
+      ["Standup", 1, 2, BAND_PX],
     ]);
   });
 

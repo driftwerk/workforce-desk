@@ -928,14 +928,16 @@ describe("a readable day and week", () => {
   });
 
   it("folds what doesn't fit at a readable width into +N, which lists them", async () => {
-    measured({ cols: 7 * 150 });
+    measured({ cols: 7 * 170 });
     hub.events = ["Dentist", "Call", "Review", "Retro"].map((title) => occ(title, { calendar: "work" }));
     await shown();
     expect(screen.getAllByRole("button", { name: /, 11:00 to 12:00, Work$/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
       "Call, 11:00 to 12:00, Work",
       "Dentist, 11:00 to 12:00, Work",
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "2 more events from 11:00" }));
+    const chip = screen.getByRole("button", { name: "2 more events from 11:00" });
+    expect([chip.textContent, chip.style.width]).toEqual(["+2", "26px"]);
+    fireEvent.click(chip);
     const more = screen.getByRole("dialog", { name: "More events" });
     expect(within(more).getAllByRole("button", { name: /Tue 22 Dec/ }).map((b) => b.textContent)).toEqual(["RetroTue 22 Dec · 11:00–12:00", "ReviewTue 22 Dec · 11:00–12:00"]);
     fireEvent.click(within(more).getByRole("button", { name: /^Review/ }));
