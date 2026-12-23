@@ -41,6 +41,7 @@ import { DeskVersion } from "./DeskVersion";
 import { NoticesRow } from "../notices/NoticesRow";
 import { NeedsSection } from "../needs/NeedsSection";
 import { CalendarsSection } from "../calendars/CalendarsSection";
+import { LibraryRow } from "../library/LibraryRow";
 
 /** The Unread page's row: everything new for you, each item once; with
  *  nothing to show it goes, but while the page is open. */
@@ -346,6 +347,7 @@ export function Sidebar({
           {deletingRoom && roomsById[deletingRoom] && <DeleteRoom room={roomsById[deletingRoom]!} onClose={() => setDeletingRoom(null)} />}
           <BoardsSection />
           <CalendarsSection />
+          <LibraryRow />
           <SidebarGroups onNewSession={onNewSession} />
           <EndedSection />
           {view === "grids" && (
