@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clock } from "../floor/time";
 import type { FeedState } from "./feeds";
-import { canPublish, feedLine, ownAsk, refreshText, sourceOf, span, statusOf, usedByText, usedShort, wireRow } from "./words";
+import { feedLine, ownAsk, refreshText, sourceOf, span, statusOf, usedByText, usedShort, wireRow } from "./words";
 
 const FEED: FeedState = {
   frame: { columns: [], rows: [] },
@@ -25,8 +25,6 @@ describe("the Library's words", () => {
   it("say what the workspace comes with, which is never published again", () => {
     const builtin = { status: "published", version: 1, published: 1, builtin: true } as const;
     expect(statusOf(builtin)).toEqual({ text: "Built in", tone: "done" });
-    expect(canPublish(builtin)).toBe(false);
-    expect(canPublish({ status: "draft", version: 1, published: null })).toBe(true);
     expect(wireRow({ kind: "stream", stream: "plans" })).toEqual({ name: "This workspace’s own: your plans’ usage", how: "live, as whoever looks" });
     expect(wireRow({ kind: "feed", id: "f", name: "Plan usage", tool: null, refresh: null, stream: "plans" })).toEqual({
       name: "Feed: Plan usage",

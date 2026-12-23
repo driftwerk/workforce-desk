@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import type { HubAccount } from "../chat/types";
+import { LIBRARY_FEATURE } from "./api";
+import { besideOf, BUILTIN_FEEDS, composed, streamOf } from "./builtins";
+import type { FeedState } from "./feeds";
+
+const state = (frame: FeedState["frame"], over: Partial<FeedState> = {}): FeedState => ({
+  frame,
+  rows: frame?.rows.length ?? 0,
+  fingerprint: "fp",
+  error: null,
+  fetched_at: "2026-12-23T09:00:00Z",
+  refreshing: false,
+  sealed: false,
+  missing: false,
+  movedBy: ["floor"],
+  ...over,
+});
+
+const SESSIONS = [
+  { key: "name", label: "Who", type: "text" as const },
+  { key: "since", label: "Since", type: "date" as const },
+];
+
+describe("the built-in feeds", () => {
+  it("are known by the same ids on every hub", () => {
+    expect(streamOf(BUILTIN_FEEDS.plans)).toBe("plans");
+    expect(streamOf("d980b11e-0000-4000-8000-000000000101")).toBeUndefined();
+  });
+
+  it("of this computer's hub show every other hub with a Library beside it", () => {
+    const hub = (id: string, local = false) => ({ id, label: id, local }) as HubAccount;
+    const s = {
+      hubs: [hub("here", true), hub("team"), hub("old")],
+      hubFeatures: { here: new Set([LIBRARY_FEATURE]), team: new Set([LIBRARY_FEATURE]), old: new Set<string>() },
+    };
+    expect(besideOf(s, "here").map((h) => h.id)).toEqual(["team"]);
+    expect(besideOf(s, "team")).toEqual([]);
+  });
+
+  it("put every hub's rows together in the Floor's order", () => {
+    const own = state({ columns: SESSIONS, rows: [["Fix the login loop", "2026-12-23T09:05:00Z"]] });
+    const team = state({ columns: [...SESSIONS].reverse(), rows: [["2026-12-23T09:10:00Z", "Release notes"]] }, { refreshing: true });
+    const both = composed("sessions", [
+      { state: own, hub: null },
+      { state: team, hub: "Team" },
+    ]);
+    expect(both?.frame?.rows).toEqual([
+      ["Release notes", "2026-12-23T09:10:00Z"],
+      ["Fix the login loop", "2026-12-23T09:05:00Z"],
+    ]);
+    expect(both).toMatchObject({ rows: 2, refreshing: true, movedBy: ["floor"], fingerprint: "fp" });
+    const needs = composed("needs", [
+      { state: own, hub: null },
+      { state: team, hub: "Team" },
+    ]);
+    expect(needs?.frame?.rows.map((r) => r[0])).toEqual(["Fix the login loop", "Release notes"]);
+  });
+
+  it("tell apart what another hub names the same", () => {
+    const columns = [
+      { key: "label", label: "Plan", type: "text" as const },
+      { key: "used", label: "Used", type: "number" as const },
+    ];
+    const plans = composed("plans", [
+      { state: state({ columns, rows: [["Claude · Weekly", 40]] }), hub: null },
+      { state: state({ columns, rows: [["Claude · Weekly", 70]] }), hub: "Team" },
+      { state: state({ columns, rows: [["ChatGPT · Weekly", 10]], cut: true }), hub: "Lab" },
+    ]);
+    expect(plans?.frame).toEqual({
+      columns,
+      rows: [
+        ["Claude · Weekly", 40],
+        ["Claude · Weekly · Team", 70],
+        ["ChatGPT · Weekly · Lab", 10],
+      ],
+      cut: true,
+    });
+  });
+
+  it("show an error only when no hub has data, and this computer's absence as it is", () => {
+    const team = { state: state({ columns: SESSIONS, rows: [["Release notes", "2026-12-23T09:10:00Z"]] }), hub: "Team" };
+    const failed = state(null, { error: "The hub couldn't read what runs now just now." });
+    expect(composed("sessions", [{ state: failed, hub: null }, team])).toMatchObject({ error: null, rows: 1, frame: { columns: SESSIONS } });
+    expect(composed("sessions", [{ state: failed, hub: null }, { state: state(null, { error: "down" }), hub: "Team" }])).toBe(failed);
+    expect(composed("sessions", [{ state: undefined, hub: null }, team])).toBeUndefined();
+    const gone = state(null, { missing: true });
+    expect(composed("sessions", [{ state: gone, hub: null }, team])).toBe(gone);
+  });
+});

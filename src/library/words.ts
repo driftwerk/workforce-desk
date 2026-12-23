@@ -7,10 +7,8 @@ import type { FeedState } from "./feeds";
 
 export type StatusTone = "done" | "working";
 
-type Standing = Pick<Item, "status" | "version" | "published" | "builtin">;
-
 /** An item's status as its pill says it, and the pill's tone. */
-export const statusOf = (item: Standing): { text: string; tone: StatusTone } =>
+export const statusOf = (item: Pick<Item, "status" | "version" | "published" | "builtin">): { text: string; tone: StatusTone } =>
   item.builtin
     ? { text: "Built in", tone: "done" }
     : item.status === "draft" || item.published === null
@@ -18,9 +16,9 @@ export const statusOf = (item: Standing): { text: string; tone: StatusTone } =>
       : { text: item.version > item.published ? "Published, with draft changes" : "Published", tone: "done" };
 
 /** Whether Publish has something to publish: a draft, or changes newer
- *  than what's published. Never what the workspace comes with. */
-export const canPublish = (item: Standing): boolean =>
-  !item.builtin && (item.status === "draft" || item.published === null || item.version > item.published);
+ *  than what's published. */
+export const canPublish = (item: Pick<Item, "status" | "version" | "published">): boolean =>
+  item.status === "draft" || item.published === null || item.version > item.published;
 
 const UNITS: readonly [number, string][] = [
   [86_400, "day"],
@@ -98,10 +96,12 @@ export const usedShort = (item: Pick<Item, "kind" | "used_by">): string =>
       ? `used by ${counted(item.used_by)}`
       : "not on a dashboard yet";
 
+const sourceName = (w: Wire): string | null => (w.kind === "stream" || (w.kind === "feed" && w.stream) ? "this workspace" : w.tool);
+
 /** Where an item's data comes from, each once: its tools ("datadog.metrics_query
  *  + github.runs"), or this workspace for what it serves itself. */
 export const sourceOf = (wired: readonly Wire[]): string =>
-  [...new Set(wired.map((w) => (w.kind === "stream" || (w.kind === "feed" && w.stream) ? "this workspace" : w.tool)).filter((t): t is string => !!t))].join(" + ");
+  [...new Set(wired.map(sourceName).filter((t): t is string => !!t))].join(" + ");
 
 const sentence = (s: string): string => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
