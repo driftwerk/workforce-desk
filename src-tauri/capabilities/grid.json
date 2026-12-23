@@ -46,6 +46,7 @@
     "allow-hub-socket-open",
     "allow-host-info",
     "allow-pick-folder",
+    "allow-plan-grants-changed",
     "allow-settings-load",
     "allow-voice-face-choose",
     "allow-voice-face-model",
