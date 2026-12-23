@@ -84,7 +84,7 @@ function Shown({
   detail: ItemDetail;
   unreachable: boolean;
 }) {
-  const { entry, mine } = detail;
+  const { entry } = detail;
   const at = detail.shown?.version ?? entry.published ?? entry.version;
   const spec = detail.shown?.spec ?? detail.spec;
   const draft = at !== entry.published;
@@ -126,7 +126,7 @@ function Shown({
         </p>
       )}
       <div className="lib-inline-actions">
-        {mine && draft && at === entry.version && (
+        {entry.mine && draft && at === entry.version && (
           <button
             type="button"
             className="btn btn-sm btn-signal"
@@ -144,7 +144,7 @@ function Shown({
         <button type="button" className="btn btn-sm" onClick={() => void openLibraryItem(entry.id, hubId)}>
           Open in the Library
         </button>
-        {mine && canAsk && (
+        {entry.mine && canAsk && (
           <button type="button" className="btn btn-sm" onClick={() => askDeskTo(changeAsk(entry, hubLabel))}>
             Change it
           </button>

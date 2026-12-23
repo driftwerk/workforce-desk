@@ -1,0 +1,84 @@
+import { useEffect, useState } from "react";
+import { useChat } from "../chat/store";
+import type { HubAccount } from "../chat/types";
+import { floorOf } from "../hub/floor";
+import type { PlanKind, UsageCheck, UsageCheckState } from "../hub/types";
+import { missing } from "../overview/store";
+import { plainError } from "../ui/plainError";
+import { ask } from "./store";
+
+/** How long what a check found stays shown. */
+export const SHOWN_MS = 60_000;
+
+const TONE: Record<UsageCheckState, string> = { room: "state-done", full: "state-blocked", refused: "state-blocked", unread: "muted" };
+
+interface Line {
+  key: string;
+  text: string;
+  tone: string;
+}
+
+/** What one hub's check came to; `moved`: it was paired again meanwhile. */
+type Found = { kind: "checked"; checks: UsageCheck[] } | { kind: "older" } | { kind: "failed"; why: string } | { kind: "moved" };
+
+const checkOn = async (hub: HubAccount, kind: PlanKind | undefined): Promise<Found> => {
+  const found: Found = await floorOf(hub)
+    .checkUsage(kind)
+    .then(({ checks }): Found => ({ kind: "checked", checks }))
+    .catch((e: unknown): Found => (missing(e) ? { kind: "older" } : { kind: "failed", why: plainError(e) }));
+  const now = useChat.getState().hubs.find((h) => h.id === hub.id);
+  return now?.url === hub.url && now.revision === hub.revision ? found : { kind: "moved" };
+};
+
+/** Each hub's checks as lines. Hubs too old to check are said only when no
+ *  hub could. */
+const linesOf = (results: readonly { hub: HubAccount; found: Found }[]): Line[] => {
+  const one = results.length === 1;
+  const lines = results.flatMap(({ hub, found }): Line[] =>
+    found.kind === "checked"
+      ? found.checks.map((c, j) => ({ key: `${hub.id}/${j}`, text: c.said, tone: TONE[c.state] }))
+      : found.kind === "failed"
+        ? [{ key: `${hub.id}/failed`, text: `Desk couldn’t check the plans${one ? "" : ` on ${hub.label}`} just now: ${found.why}`, tone: "state-blocked" }]
+        : [],
+  );
+  const any = (k: Found["kind"]) => results.some(({ found }) => found.kind === k);
+  if (lines.length > 0) return lines;
+  if (any("checked")) return [{ key: "none", text: "There are no plans to check.", tone: "muted" }];
+  if (any("older")) return [{ key: "older", text: one ? "This hub can’t check its plans yet: it needs an update." : "These hubs can’t check their plans yet: they need an update.", tone: "muted" }];
+  return [];
+};
+
+/** "Check now": every plan login on these hubs (of `kind` alone when given)
+ *  read at once, and what each came to said for a minute; the usage shown is
+ *  read again after. */
+export function CheckNow({ hubIds, kind }: { hubIds: readonly string[]; kind?: PlanKind }) {
+  const [run, setRun] = useState<"idle" | "checking" | readonly Line[]>("idle");
+  useEffect(() => {
+    if (typeof run === "string") return;
+    const t = setTimeout(() => setRun("idle"), SHOWN_MS);
+    return () => clearTimeout(t);
+  }, [run]);
+  if (hubIds.length === 0) return null;
+  const check = async () => {
+    setRun("checking");
+    const hubs = useChat.getState().hubs.filter((h) => hubIds.includes(h.id));
+    const results = await Promise.all(hubs.map(async (hub) => ({ hub, found: await checkOn(hub, kind) })));
+    ask(results.filter(({ found }) => found.kind === "checked").map(({ hub }) => hub.id));
+    setRun(linesOf(results));
+  };
+  return (
+    <div className="usage-check">
+      <button type="button" className="btn btn-sm btn-ghost" disabled={run === "checking"} onClick={() => void check()}>
+        {run === "checking" ? "Checking…" : "Check now"}
+      </button>
+      <ul className="usage-check-lines" role="status" aria-label="What the check found">
+        {typeof run !== "string" &&
+          run.map((l) => (
+            <li key={l.key} className={`small ${l.tone}`}>
+              {l.text}
+            </li>
+          ))}
+      </ul>
+    </div>
+  );
+}

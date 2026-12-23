@@ -40,6 +40,7 @@ const item = (over: Partial<Item>): Item => ({
   version: 2,
   published: 2,
   shared: false,
+  mine: true,
   agent: "atlas",
   updated_at: AT,
   spec: SPEC,
@@ -52,7 +53,6 @@ const item = (over: Partial<Item>): Item => ({
 class FakeHub {
   calls: { method: string; path: string; body?: unknown }[] = [];
   items: Item[] = [];
-  mine = true;
   down = false;
   copied: Copy | null = null;
   answer(method: string, path: string, body?: unknown): unknown {
@@ -72,7 +72,7 @@ class FakeHub {
     if (!found) throw new HubError(404, "There's no such item in the Library that you can see.");
     const v = url.searchParams.get("v");
     if (url.pathname.endsWith("/publish")) return { item: found };
-    return { entry: found, mine: this.mine, spec: found.spec, draft: null, shown: v ? { version: Number(v), spec: found.spec } : null, data: null };
+    return { entry: found, spec: found.spec, draft: null, shown: v ? { version: Number(v), spec: found.spec } : null, data: null };
   }
 }
 
@@ -251,8 +251,7 @@ describe("a widget shown in a conversation", () => {
   });
 
   it("offers no Publish to someone it was only shared with", async () => {
-    teamHub.mine = false;
-    teamHub.items = [item({ status: "draft", published: null })];
+    teamHub.items = [item({ status: "draft", published: null, mine: false })];
     shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
     await screen.findByText("Build (passed)");
     expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();

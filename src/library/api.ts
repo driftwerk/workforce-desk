@@ -42,7 +42,8 @@ export interface UsedBy {
 
 /** One item of your Library, as its hub lists it. `version` is its latest
  *  version, `published` the one others see (none while a draft); `spec` is
- *  the published one's, else the latest's. */
+ *  the published one's, else the latest's. `mine` when you own it: only
+ *  then can you publish, change or delete it. */
 export interface Item {
   id: string;
   kind: ItemKind;
@@ -52,6 +53,7 @@ export interface Item {
   version: number;
   published: number | null;
   shared: boolean;
+  mine: boolean;
   agent: string;
   updated_at: string;
   spec: Record<string, unknown>;
@@ -61,10 +63,9 @@ export interface Item {
 
 /** One item with its specs: the published one, the newer draft when there
  *  is one, the version asked for as the reader is shown it, and a feed's
- *  latest data. `mine` when the reader owns it. */
+ *  latest data. */
 export interface ItemDetail {
   entry: Item;
-  mine: boolean;
   spec: unknown;
   draft: unknown;
   shown: { version: number; spec: unknown } | null;

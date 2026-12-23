@@ -56,8 +56,12 @@ const settled = (had: FeedState | undefined, { id: _id, same, frame, ...got }: F
 
 const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs.find((h) => h.id === hubId);
 
-/** Reads feeds `ids` of hub `hubId`, sending the fingerprints Desk has; an
- *  answer from a hub since unpaired or paired again is dropped. */
+/** The most feeds one read asks after: the hub refuses more. */
+export const READ_MAX = 100;
+
+/** Reads feeds `ids` of hub `hubId`, `READ_MAX` at a time, sending the
+ *  fingerprints Desk has; an answer from a hub since unpaired or paired
+ *  again is dropped. */
 async function read(hubId: string, ids: readonly string[]): Promise<void> {
   const hub = hubOf(hubId);
   if (!hub || !ids.length) return;
@@ -67,7 +71,11 @@ async function read(hubId: string, ids: readonly string[]): Promise<void> {
     return fingerprint ? { id, fingerprint } : { id };
   });
   try {
-    const { feeds, missing } = await libraryOf(hub).readFeeds(asked);
+    const reads = await Promise.all(
+      Array.from({ length: Math.ceil(asked.length / READ_MAX) }, (_, i) => libraryOf(hub).readFeeds(asked.slice(i * READ_MAX, (i + 1) * READ_MAX))),
+    );
+    const feeds = reads.flatMap((r) => r.feeds);
+    const missing = reads.flatMap((r) => r.missing);
     const now = hubOf(hubId);
     if (now?.url !== hub.url || now.revision !== hub.revision) return;
     useFeeds.setState((s) => ({

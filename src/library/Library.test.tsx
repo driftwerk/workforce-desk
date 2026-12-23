@@ -88,6 +88,7 @@ const item = (id: string, over: Partial<Item> = {}): Item => ({
   version: 1,
   published: null,
   shared: false,
+  mine: true,
   agent: "desk",
   updated_at: AT,
   spec: { title: `Widget ${id}`, parts: [{ feed: FEED_ID, view: { kind: "stat", value: "n" } }] },
@@ -156,6 +157,24 @@ describe("the Library", () => {
     expect(useLibrary.getState().query).toEqual({ status: null, q: "" });
     expect(screen.getByRole("tablist", { name: "Kind" }).querySelector("[aria-selected='true']")?.textContent).toBe("Feeds 1");
     expect(within(aside()).getByRole("heading", { name: "Hub errors" })).toBeTruthy();
+  });
+
+  it("moves between tabs with the arrow keys, Home and End, one tab in the Tab order", async () => {
+    hub.items = [item("w1"), errorsFeed];
+    await mount();
+    const tab = (name: RegExp) => within(screen.getByRole("tablist", { name: "Kind" })).getByRole("tab", { name });
+    expect([/Widgets/, /Apps/, /Feeds/].map((n) => tab(n).tabIndex)).toEqual([0, -1, -1]);
+    expect(screen.getByRole("tabpanel", { name: /Widgets/ })).toBeTruthy();
+    fireEvent.keyDown(tab(/Widgets/), { key: "ArrowLeft" });
+    expect(tab(/Feeds/).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab(/Feeds/));
+    expect(screen.getByRole("tabpanel", { name: /Feeds/ })).toBeTruthy();
+    fireEvent.keyDown(tab(/Feeds/), { key: "Home" });
+    expect(document.activeElement).toBe(tab(/Widgets/));
+    fireEvent.keyDown(tab(/Widgets/), { key: "ArrowRight" });
+    expect(screen.getByText("No apps yet. Ask Desk to make one.").getAttribute("role")).toBe("tabpanel");
+    fireEvent.keyDown(tab(/Apps/), { key: "End" });
+    expect(tab(/Feeds/).tabIndex).toBe(0);
   });
 
   it("says each card's status in words", async () => {
@@ -254,6 +273,15 @@ describe("the Library", () => {
     await settled();
     expect(hub.calls).toContainEqual({ method: "POST", path: "/api/desk/library/w1/publish", body: { draft: true } });
     expect(within(aside()).getByText("Draft")).toBeTruthy();
+  });
+
+  it("offers someone else's shared item to look at, never to change", async () => {
+    hub.items = [item("w1", { status: "published", published: 1, shared: true, mine: false })];
+    await mount();
+    expect(within(aside()).getByText("Shared with you. Only the person who made it can change it.")).toBeTruthy();
+    for (const name of ["Publish", "Back to draft", "Change it with Desk", "Delete…"]) {
+      expect(within(aside()).queryByRole("button", { name })).toBeNull();
+    }
   });
 
   it("offers Publish for draft changes to a published item", async () => {
