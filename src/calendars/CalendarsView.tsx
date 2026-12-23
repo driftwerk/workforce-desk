@@ -68,6 +68,13 @@ function CloseIcon() {
  *  back, or the card asking your go-ahead for it. */
 function NoticeLine({ hub, notice }: { hub: string; notice: Notice }) {
   const { said, undo, card } = notice;
+  const [undoing, setUndoing] = useState(false);
+  const takeBack = (id: string) => {
+    setUndoing(true);
+    undoChange(id)
+      .catch((e: unknown) => setNotice({ said: plainError(e), undo: null }))
+      .finally(() => setUndoing(false));
+  };
   const dismiss = (
     <button type="button" className="icon-btn-sm" aria-label="Dismiss" onClick={() => setNotice(null)}>
       <CloseIcon />
@@ -84,7 +91,7 @@ function NoticeLine({ hub, notice }: { hub: string; notice: Notice }) {
     <div className="cal-done cal-said" role="status">
       <span>{said}</span>
       {undo && (
-        <button type="button" className="btn btn-sm" onClick={() => void undoChange(undo).catch((e: unknown) => setNotice({ said: plainError(e), undo: null }))}>
+        <button type="button" className="btn btn-sm" disabled={undoing} onClick={() => takeBack(undo)}>
           Undo
         </button>
       )}
@@ -144,7 +151,7 @@ export function CalendarsView() {
   const writable = writableOf(all);
   const moveTo = (o: Occurrence, when: When, scope?: Scope) =>
     void change(updating(o, { when }, scope), { key: o.key, when, done: `Moved ${o.title}.` }).catch((e: unknown) => setNotice({ said: plainError(e), undo: null }));
-  const { dragged, grab, isClick } = useDrag(zone, (o, when, from) => (o.recurring ? openPop({ kind: "move", occurrence: o, when, from }) : moveTo(o, when)));
+  const { dragged, grab, nudge, isClick } = useDrag(zone, (o, when, from) => (o.recurring ? openPop({ kind: "move", occurrence: o, when, from }) : moveTo(o, when)));
   const choosing = opened?.kind === "move" ? { key: opened.occurrence.key, when: opened.when } : null;
   const occurrences = placed(shownOccurrences(held?.occurrences ?? [], inView), moved, dragged ?? choosing);
 
@@ -207,7 +214,7 @@ export function CalendarsView() {
     <p className="small muted cal-pop">This event isn’t here any more: it was moved or removed meanwhile.</p>
   );
   const movable = (o: Occurrence) => changeable(o, byId.get(o.calendar));
-  const grid = { days, occurrences, calendars: byId, zone, picked, onEvent, movable, grab, isClick, dragging: dragged?.key ?? null };
+  const grid = { days, occurrences, calendars: byId, zone, picked, onEvent, movable, grab, nudge, isClick, dragging: dragged?.key ?? null };
 
   return (
     <main className="calendars-view" aria-label="Calendars">

@@ -18,6 +18,10 @@ export const writableOf = (calendars: readonly Calendar[]): Calendar[] => calend
  *  can't change "this and following". */
 export const scopesFor = (calendar: Calendar): Scope[] => (calendar.source.kind === "google" ? ["this", "all"] : ["this", "following", "all"]);
 
+/** Which occurrences of a repeating event can be moved: every occurrence
+ *  of an Apple Calendar event is moved in Calendar itself. */
+export const moveScopesFor = (calendar: Calendar): Scope[] => scopesFor(calendar).filter((s) => s !== "all" || calendar.source.kind !== "mac");
+
 const target = (o: Occurrence) => ({ calendar: o.calendar, event: o.id, ...(o.series ? { series: o.series } : {}) });
 
 const which = (o: Occurrence, scope: Scope): Which => ({

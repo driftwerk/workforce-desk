@@ -10,6 +10,7 @@ import {
   inLanes,
   instantOf,
   monthCells,
+  sameWhen,
   shifted,
   snapped,
   nowOn,
@@ -238,3 +239,18 @@ describe("dragging", () => {
   });
 });
 
+describe("dragging across zones", () => {
+  it("steps on the viewer's clock and keeps the event's own zone", () => {
+    const nyc: When = { start: "2026-03-28T14:00:00Z", end: "2026-03-28T15:00:00Z", zone: "America/New_York" };
+    expect(shifted(nyc, 1, 0, "Europe/London")).toEqual({ start: "2026-03-29T13:00:00.000Z", end: "2026-03-29T14:00:00.000Z", zone: "America/New_York" });
+  });
+
+  it("tells the same time however it is written", () => {
+    const at: When = { start: "2026-12-22T09:00:00Z", end: "2026-12-22T10:00:00Z", zone: "Europe/London" };
+    expect(sameWhen(at, { start: "2026-12-22T09:00:00.000Z", end: "2026-12-22T10:00:00.000Z" })).toBe(true);
+    expect(sameWhen(at, { ...at, zone: "America/New_York" })).toBe(false);
+    expect(sameWhen(at, { ...at, end: "2026-12-22T10:15:00Z" })).toBe(false);
+    expect(sameWhen({ date: "2026-12-24", until: "2026-12-25" }, { date: "2026-12-24", until: "2026-12-25" })).toBe(true);
+    expect(sameWhen({ date: "2026-12-24", until: "2026-12-25" }, at)).toBe(false);
+  });
+});

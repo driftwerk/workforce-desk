@@ -364,3 +364,11 @@ export const shifted = (when: When, days: number, minutes: number, zone: string,
   const to = edge === "move" ? from + (end - start) : Math.max(moved(end), start + SNAP * 60_000);
   return { ...when, start: new Date(from).toISOString(), end: new Date(to).toISOString() };
 };
+
+/** Whether `a` and `b` are the same time, however each is written: a
+ *  time with no zone is the same in any. */
+export const sameWhen = (a: When, b: When): boolean => {
+  if (isAllDay(a) || isAllDay(b)) return isAllDay(a) && isAllDay(b) && a.date === b.date && a.until === b.until;
+  const [x, y] = [spanOf(a), spanOf(b)];
+  return x.start === y.start && x.end === y.end && (!a.zone || !b.zone || a.zone === b.zone);
+};

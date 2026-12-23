@@ -12,6 +12,7 @@ import {
   calendarsOf,
   type Act,
   type ActAnswer,
+  type Acted,
   type Calendar,
   type CalendarChange,
   type GoogleAccount,
@@ -331,13 +332,20 @@ export async function undoChange(id: string): Promise<void> {
   told(answer, { done: "Taken back." });
 }
 
+/** Where the change `id` stands: null once the hub has forgotten it, and
+ *  undefined while it can't be read. */
+const stateOf = (id: string): Promise<Acted | null | undefined> =>
+  api()
+    .acted(id)
+    .catch((e: unknown) => (e instanceof HubError && e.status === 404 ? null : undefined));
+
 /** Reads where each change asked stands, and says how those that ended
  *  went: made, said no to, or not made. */
 export async function settleAsked(): Promise<void> {
   const asked = Object.entries(useCalendars.getState().asking);
   if (!asked.length) return;
-  const read = await Promise.all(asked.map(async ([id, how]) => ({ id, how, acted: await api().acted(id).catch(() => null) })));
-  const ended = read.filter(({ acted }) => acted?.state !== "asking");
+  const read = await Promise.all(asked.map(async ([id, how]) => ({ id, how, acted: await stateOf(id) })));
+  const ended = read.filter(({ acted }) => acted !== undefined && acted?.state !== "asking");
   if (!ended.length) return;
   await readWindow();
   useCalendars.setState((s) => ({

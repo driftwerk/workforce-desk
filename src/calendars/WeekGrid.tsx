@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type PointerEvent } from "react";
 import type { Calendar, Occurrence, Slot } from "./api";
 import { calColour } from "./colour";
-import type { Grab, Scale } from "./drag";
+import { keyedBy, type Grab, type Nudge, type Rows, type Scale } from "./drag";
 import { clock, columns, DAY_MINUTES, dayNumber, freeOn, minutesOf, nowOn, SHORTEST, timesOn, weekdayShort, type Day, type Draft } from "./layout";
 
 export const HOUR_PX = 56;
@@ -30,22 +30,25 @@ export interface GridProps {
   /** Whether an event can be dragged to another time. */
   movable: (o: Occurrence) => boolean;
   grab: Grab;
+  /** Steps an event from the keyboard. */
+  nudge: Nudge;
   /** The event being dragged. */
   dragging: string | null;
   /** Whether a click is one, not the end of a drag. */
   isClick: () => boolean;
 }
 
-/** What a draggable event is given to be dragged by its body, and (`end`)
- *  by its grip. */
-export const dragBy = ({ movable, grab }: Pick<GridProps, "movable" | "grab">, o: Occurrence, scale: (e: PointerEvent<HTMLElement>) => Scale) =>
-  movable(o) ? { onPointerDown: (e: PointerEvent<HTMLElement>) => grab(o, "move", scale(e), e), "data-movable": true } : {};
+/** What an event you can change is given to be dragged by its body, and
+ *  stepped from the keyboard on a grid whose rows are `rows`. */
+export const dragBy = ({ movable, grab, nudge }: Pick<GridProps, "movable" | "grab" | "nudge">, o: Occurrence, scale: (e: PointerEvent<HTMLElement>) => Scale, rows: Rows) =>
+  movable(o) ? { onPointerDown: (e: PointerEvent<HTMLElement>) => grab(o, "move", scale(e), e), "data-movable": true, ...keyedBy(nudge, o, rows) } : {};
 
 /** The day and week grids: a column a day, its all-day row on top, its
  *  hours below with events in lanes, the now line on today and, while it
  *  is asked for, the free time. A click on an empty slot starts an event;
  *  an event of a calendar you can write to is dragged to another time or
- *  day, and its bottom edge to make it longer or shorter. */
+ *  day, and its bottom edge to make it longer or shorter, or stepped so
+ *  from the keyboard. */
 export function WeekGrid(props: GridProps) {
   const { days, occurrences, calendars, zone, now, today, slots, picked, ghost, ghostRef, onEvent, onSlot, movable, grab, dragging, isClick } = props;
   const scroller = useRef<HTMLDivElement>(null);
@@ -62,7 +65,7 @@ export function WeekGrid(props: GridProps) {
       aria-pressed={picked === o.key}
       aria-label={eventLabel(o, day, zone, calendars.get(o.calendar))}
       data-dragging={dragging === o.key || undefined}
-      {...dragBy(props, o, (e) => ({ dayPx: widthOf(e, ".cal-week-allday-col") }))}
+      {...dragBy(props, o, (e) => ({ dayPx: widthOf(e, ".cal-week-allday-col") }), "none")}
       onClick={(e) => isClick() && onEvent(o, e.currentTarget)}
     >
       {o.title}
@@ -128,7 +131,7 @@ export function WeekGrid(props: GridProps) {
                         aria-label={eventLabel(p.occurrence, c.day, zone, calendar)}
                         data-free={!p.occurrence.busy || undefined}
                         data-dragging={dragging === p.occurrence.key || undefined}
-                        {...dragBy(props, p.occurrence, scale)}
+                        {...dragBy(props, p.occurrence, scale, "minutes")}
                         style={{
                           ...calColour(calendar?.colour),
                           top: px(p.top) + 1,

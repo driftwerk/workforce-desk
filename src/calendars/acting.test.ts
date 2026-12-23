@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeable, creating, deleting, scopesFor, updating, writableOf } from "./acting";
+import { changeable, creating, deleting, moveScopesFor, scopesFor, updating, writableOf } from "./acting";
 import type { Calendar, Occurrence } from "./api";
 
 const cal = (id: string, over: Partial<Calendar> = {}): Calendar => ({
@@ -16,6 +16,7 @@ const cal = (id: string, over: Partial<Calendar> = {}): Calendar => ({
 });
 const DESK = cal("plans");
 const GOOGLE = cal("work", { source: { kind: "google", account: "work", calendar: "primary" } });
+const MAC = cal("home", { source: { kind: "mac", source: "local", calendar: "Home" } });
 const LINK = cal("hols", { source: { kind: "ics", url: "https://example.org/a.ics", every_secs: 3600 } });
 const when = { start: "2026-12-22T09:00:00Z", end: "2026-12-22T10:00:00Z" };
 const one: Occurrence = { key: "plans/e1", calendar: "plans", id: "e1", title: "Gym", when, busy: true, recurring: false, editable: true, revision: 2 };
@@ -32,6 +33,12 @@ describe("changes", () => {
   it("offer 'this and following' everywhere but Google", () => {
     expect(scopesFor(DESK)).toEqual(["this", "following", "all"]);
     expect(scopesFor(GOOGLE)).toEqual(["this", "all"]);
+  });
+
+  it("move every occurrence everywhere but in Apple Calendar", () => {
+    expect(moveScopesFor(DESK)).toEqual(["this", "following", "all"]);
+    expect(moveScopesFor(GOOGLE)).toEqual(["this", "all"]);
+    expect(moveScopesFor(MAC)).toEqual(["this", "following"]);
   });
 
   it("name the event, its series and which of its occurrences", () => {

@@ -7,14 +7,15 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /** Where a day clicked in the month starts its new event. */
 export const MONTH_NEW_AT = 9 * 60;
 
-type MonthProps = Pick<GridProps, "occurrences" | "calendars" | "zone" | "today" | "picked" | "onEvent" | "onSlot" | "movable" | "grab" | "dragging" | "isClick"> & {
+type MonthProps = Pick<GridProps, "occurrences" | "calendars" | "zone" | "today" | "picked" | "onEvent" | "onSlot" | "movable" | "grab" | "nudge" | "dragging" | "isClick"> & {
   anchor: Day;
   onDay: (day: Day) => void;
 };
 
 /** The month: whole weeks, each day with up to four events and how many
  *  more; a day's number starts an event on it, "+n more" opens the day.
- *  An event you can change is dragged to another day. */
+ *  An event you can change is dragged to another day, or stepped there
+ *  with Alt and the arrows. */
 export function MonthGrid(props: MonthProps) {
   const { anchor, occurrences, calendars, zone, today, picked, onEvent, onSlot, onDay, dragging, isClick } = props;
   const cells = monthCells(occurrences, anchor, zone);
@@ -50,7 +51,7 @@ export function MonthGrid(props: MonthProps) {
                 aria-pressed={picked === o.key}
                 aria-label={eventLabel(o, c.day, zone, calendars.get(o.calendar))}
                 data-dragging={dragging === o.key || undefined}
-                {...dragBy(props, o, scale)}
+                {...dragBy(props, o, scale, "weeks")}
                 onClick={(e) => isClick() && onEvent(o, e.currentTarget)}
               >
                 <span className="cal-dot" aria-hidden="true" />

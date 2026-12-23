@@ -4,7 +4,7 @@ import { SegRadios } from "../ui/Segmented";
 import { creating, deleting, SCOPE_NAMES, scopesFor, updating } from "./acting";
 import type { Calendar, Occurrence, Scope } from "./api";
 import { calColour } from "./colour";
-import { dayName, draftOf, isAllDay, whenOf, type Draft } from "./layout";
+import { dayName, draftOf, isAllDay, sameWhen, whenOf, type Draft } from "./layout";
 import { Said, useRun } from "./run";
 import { change, openAdding } from "./store";
 
@@ -74,8 +74,9 @@ export function EventForm({
       if ("said" in when) return say(when.said);
       if (!target) return say("Pick a calendar for it.");
       const fields = { title: title.trim(), when: when.when };
+      const moved = editing && !sameWhen(when.when, editing.occurrence.when);
       await (editing
-        ? change(updating(editing.occurrence, fields, scope), { key: editing.occurrence.key, when: when.when, done: `Changed in ${target.name}.` })
+        ? change(updating(editing.occurrence, moved ? fields : { title: fields.title }, scope), { key: editing.occurrence.key, when: when.when, done: `Changed in ${target.name}.` })
         : change(creating(target.id, fields), { done: `Added to ${target.name}.` }));
       onClose();
     });

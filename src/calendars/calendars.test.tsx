@@ -50,6 +50,8 @@ class CalendarsHub {
   mac: MacListing = { access: "notAsked", calendars: [] };
   icloud: ICloud = { accounts: [] };
   slots: Slot[] = [];
+  /** Whether where a change stands can't be read just now. */
+  actsDown = false;
   calls: { method: string; path: string; body?: unknown }[] = [];
   private next = 0;
   private apply(act: Act): void {
@@ -121,6 +123,7 @@ class CalendarsHub {
     if (a === "free") return { slots: this.slots };
     if (a === "act") return this.act(b_ as Act);
     if (a === "acts") {
+      if (this.actsDown) throw new HubError(503, "The hub is busy.");
       const kept = this.acts.get(b!);
       if (!kept) throw new HubError(404, "There’s no such change of yours.");
       if (method === "GET") return { act: { id: b, state: kept.state, said: kept.said ?? null, undo_until: kept.state === "done" ? "2026-12-22T10:10:00Z" : null } };
@@ -519,7 +522,7 @@ describe("event details", () => {
     expect(screen.getByRole("dialog", { name: "Event details" }).textContent).toContain("Also on this Mac");
   });
 
-  it("change a Desk calendar's event with its revision, and say when it changed meanwhile", async () => {
+  it("change a Desk calendar's event with its revision, sending its time only when that changed, and say when it changed meanwhile", async () => {
     await shown();
     fireEvent.click(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -533,7 +536,6 @@ describe("event details", () => {
         calendar: "plans",
         event: "Launch",
         title: "Launch day",
-        when: { start: "2026-12-23T09:00:00.000Z", end: "2026-12-23T10:00:00.000Z", zone: "Europe/London" },
         revision: 1,
       },
     });
@@ -549,7 +551,9 @@ describe("event details", () => {
     expect(screen.queryByRole("button", { name: /^Launch/ })).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Deleted from Plans.");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Undo" }).disabled).toBe(true);
     await settled();
+    expect(hub.calls.filter((c) => c.path.endsWith("/undo"))).toHaveLength(1);
     expect(hub.calls.at(-2)).toMatchObject({ method: "POST", path: "/api/desk/calendars/acts/act-1/undo" });
     expect(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" })).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
@@ -774,6 +778,29 @@ describe("dragging an event", () => {
     expect(changes()[0]?.body).toMatchObject({ update: { when: { start: "2027-01-01T09:00:00.000Z", end: "2027-01-01T10:00:00.000Z" } } });
   });
 
+  it("moves and pulls a focused event with Alt and the arrows, and nothing else", async () => {
+    await shown();
+    const launch = () => screen.getByRole("button", { name: /^Launch,/ });
+    expect(launch().getAttribute("aria-keyshortcuts")).toContain("Alt+ArrowDown");
+    fireEvent.keyDown(launch(), { key: "ArrowDown" });
+    fireEvent.keyDown(launch(), { key: "ArrowUp", altKey: true, shiftKey: true, ctrlKey: false });
+    await settled();
+    expect(changes()[0]?.body).toMatchObject({ update: { when: { start: "2026-12-23T09:00:00.000Z", end: "2026-12-23T09:45:00.000Z" } } });
+    fireEvent.keyDown(launch(), { key: "ArrowRight", altKey: true });
+    await settled();
+    expect(changes()[1]?.body).toMatchObject({ update: { when: { start: "2026-12-24T09:00:00.000Z", end: "2026-12-24T09:45:00.000Z" } } });
+    expect(changes()).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Launch, 09:00 to 09:45, Plans" })).toBeTruthy();
+  });
+
+  it("opens the next event clicked after a drag", async () => {
+    await shown();
+    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), 56);
+    await settled();
+    fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" }));
+    expect(screen.getByRole("dialog", { name: "Event details" })).toBeTruthy();
+  });
+
   it("asks which of a repeating event's occurrences move, and Google offers no 'following'", async () => {
     hub.calendars = [{ ...WORK, writable: true }, { ...PLANS }];
     hub.events = [
@@ -797,6 +824,11 @@ describe("dragging an event", () => {
     await settled();
     expect(changes()[1]?.body).toMatchObject({ update: { calendar: "work", event: "g1_22", series: "g1", scope: "this" } });
     expect(screen.getByRole("button", { name: "Review, 15:00 to 16:00, Work" })).toBeTruthy();
+    hub.actsDown = true;
+    await act(() => store.calendarsMoved(local));
+    expect(screen.getByRole("button", { name: "Review, 15:00 to 16:00, Work" })).toBeTruthy();
+    expect(screen.queryByRole("status")?.textContent ?? "").not.toContain("wasn’t made");
+    hub.actsDown = false;
     hub.decide("act-2", false);
     await act(() => store.calendarsMoved(local));
     expect(screen.getByRole("button", { name: "Review, 14:00 to 15:00, Work" })).toBeTruthy();

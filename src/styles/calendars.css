@@ -18,7 +18,7 @@
 .calendars-empty {
   flex-direction: column;
   gap: 8px;
-  padding: calc(var(--title-h) + 6px) 32px;
+  padding: calc(var(--title-h) + 2px) 32px;
 }
 
 .cal-dot {
