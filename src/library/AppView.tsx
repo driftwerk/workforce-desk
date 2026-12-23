@@ -36,16 +36,27 @@ interface Told {
   failed: boolean;
 }
 
-/** Part `part`'s frame's row `index`, by column key. */
+/** The rows picked in a table part, by their place in the frame they were
+ *  picked on: once that part's data changes they no longer stand. */
+interface Picks {
+  on: FeedFrame | undefined;
+  rows: ReadonlySet<number>;
+}
+
+const NONE: ReadonlySet<number> = new Set();
+
+/** A frame's row `index`, by column key. */
 const rowOf = (frame: FeedFrame, index: number): Record<string, Cell> =>
   Object.fromEntries(frame.columns.map((c, i) => [c.key, frame.rows[index]?.[i] ?? null]));
+
+const GO_AHEAD = "Your click is your go-ahead, so it’s done straight away unless someone else must approve it, and you can undo it for ten minutes.";
 
 /** What clicking the published version means, and what can't be undone. */
 export function goAheadLine(published: boolean, picked: number, lasting: readonly string[]): string {
   const how = published
     ? picked
-      ? `${picked} picked. Your click is the go-ahead, so it’s done straight away and you can undo it for ten minutes.`
-      : "Your click is the go-ahead, so it’s done straight away and you can undo it for ten minutes."
+      ? `${picked} picked. ${GO_AHEAD}`
+      : GO_AHEAD
     : "This version is a draft, so each click waits for a go-ahead in Needs you.";
   return lasting.length ? `${how} ${lasting.map((l) => `“${l}”`).join(" and ")} can’t be undone.` : how;
 }
@@ -55,38 +66,38 @@ export function AppView() {
   const held = useMemo(() => openedApp({ items, app }), [items, app]);
   if (!held) {
     return (
-      <div className="lib-app lib-app-gone">
+      <main className="screen lib-app lib-app-gone" aria-label="Apps">
         <p className="muted">This app isn’t in your Library any more, or its workspace can’t be reached.</p>
         <button type="button" className="btn" onClick={() => openLibrary("app")}>
           Open the Library
         </button>
-      </div>
+      </main>
     );
   }
   return <Opened key={`${held.hubId}/${held.item.id}/${held.item.published ?? held.item.version}`} held={held} />;
 }
 
-function Opened({ held: { hubId, item } }: { held: Held }) {
-  const valid = useMemo(() => validateApp(item.spec), [item.spec]);
+function Opened({ held }: { held: Held }) {
+  const valid = useMemo(() => validateApp(held.item.spec), [held.item.spec]);
   if (!valid.ok) {
     return (
-      <div className="lib-app">
-        <AppHead hubId={hubId} held={{ hubId, item }} />
+      <main className="screen lib-app" aria-label={held.item.name}>
+        <AppHead held={held} />
         <p className="small state-blocked lib-app-body">This app can’t be shown: {valid.error}</p>
-      </div>
+      </main>
     );
   }
-  return <Running hubId={hubId} held={{ hubId, item }} spec={valid.spec} />;
+  return <Running held={held} spec={valid.spec} />;
 }
 
-function AppHead({ hubId, held: { item } }: { hubId: string; held: Held }) {
+function AppHead({ held: { hubId, item } }: { held: Held }) {
   const hubLabel = useChat((s) => s.hubs.find((h) => h.id === hubId)?.label ?? "");
   const canAsk = useCanAskDesk();
   const status = statusOf(item);
   const source = [sourceOf(item.wired), hubLabel].filter(Boolean).join(" · ");
   return (
-    <header className="lib-app-head">
-      <h1 className="lib-app-name">{item.name}</h1>
+    <header className="screen-head lib-app-head">
+      <h1 className="display-lg">{item.name}</h1>
       <span className={`status-chip tone-${status.tone}`}>{status.text}</span>
       {source && <span className="small muted">{source}</span>}
       <span className="lib-gap" />
@@ -99,13 +110,13 @@ function AppHead({ hubId, held: { item } }: { hubId: string; held: Held }) {
   );
 }
 
-function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSpec }) {
-  const { item } = held;
+function Running({ held, spec }: { held: Held; spec: AppSpec }) {
+  const { hubId, item } = held;
   const links = useMemo(() => linksOf(item), [item]);
   const { frames, lines, stale } = useWidgetFeeds(hubId, spec, links);
   const runs = useChat((s) => !!s.hubFeatures[hubId]?.has(APPS_FEATURE));
   const unreachable = useFeeds((s) => !!s.unreachable[hubId]);
-  const [picked, setPicked] = useState<Record<number, ReadonlySet<number>>>({});
+  const [picks, setPicks] = useState<Record<number, Picks>>({});
   const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [told, setTold] = useState<Told | null>(null);
@@ -113,7 +124,9 @@ function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSp
   const published = item.published !== null;
   const off = busy || unreachable || !runs;
 
-  const frameOf = (part: number | undefined): FeedFrame | undefined => (part === undefined ? undefined : frames[spec.parts[part - 1]?.feed ?? ""]);
+  const frameAt = (part: number): FeedFrame | undefined => frames[spec.parts[part]?.feed ?? ""];
+  const pickedAt = (part: number): ReadonlySet<number> => (picks[part] && picks[part].on === frameAt(part) ? picks[part].rows : NONE);
+  const pick = (part: number, rows: ReadonlySet<number>) => setPicks((p) => ({ ...p, [part]: { on: frameAt(part), rows } }));
 
   const run = async (go: () => Promise<Told>) => {
     setBusy(true);
@@ -128,7 +141,7 @@ function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSp
   const click = (action: AppAction, rows: Record<string, Cell>[], form?: Record<string, unknown>) =>
     run(async () => {
       const acted = await actOn(hubId, item.id, { version, action: action.name, rows, ...(form ? { form } : {}) });
-      if (action.for === "picked" && acted.done + acted.asked > 0) setPicked((p) => ({ ...p, [(action.part ?? 1) - 1]: new Set() }));
+      if (action.for === "picked" && acted.done + acted.asked > 0) pick((action.part ?? 1) - 1, NONE);
       return { said: acted.said, undo: acted.undo, failed: acted.failed.length > 0 && acted.done === 0 };
     });
 
@@ -140,28 +153,28 @@ function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSp
 
   const pickedRows = (action: AppAction): Record<string, Cell>[] => {
     const part = (action.part ?? 1) - 1;
-    const frame = frameOf(action.part);
-    return frame ? [...(picked[part] ?? [])].sort((a, b) => a - b).map((r) => rowOf(frame, r)) : [];
+    const frame = frameAt(part);
+    return frame ? [...pickedAt(part)].sort((a, b) => a - b).map((r) => rowOf(frame, r)) : [];
   };
 
   const onRow = (name: string, row: number) => {
     const action = spec.actions.find((a) => a.name === name);
-    const frame = frameOf(action?.part);
+    const frame = action?.part === undefined ? undefined : frameAt(action.part - 1);
     if (action && frame) void click(action, [rowOf(frame, row)]);
   };
-  const picks = spec.actions.reduce<Record<number, Picking>>((byPart, a) => {
+  const picking = spec.actions.reduce<Record<number, Picking>>((byPart, a) => {
     if (a.part === undefined) return byPart;
     const part = a.part - 1;
-    const had: Picking = byPart[part] ?? { picked: picked[part] ?? new Set<number>(), disabled: off };
+    const had: Picking = byPart[part] ?? { picked: pickedAt(part), disabled: off };
     const next: Picking =
       a.for === "picked"
-        ? { ...had, onPick: (rows) => setPicked((p) => ({ ...p, [part]: rows })) }
+        ? { ...had, onPick: (rows) => pick(part, rows) }
         : { ...had, rowActions: [...(had.rowActions ?? []), { name: a.name, label: a.label }], onRow };
     return { ...byPart, [part]: next };
   }, {});
 
   const bar = spec.actions.filter((a) => a.for !== "row");
-  const pickedCount = Object.values(picked).reduce((n, p) => n + p.size, 0);
+  const pickedCount = spec.parts.reduce((n, _, part) => n + pickedAt(part).size, 0);
   const lasting = spec.actions.filter((a) => !a.undo).map((a) => a.label);
   const formAction = bar.find((a) => a.name === asking && a.for === "form");
   const formHost: RichHost = {
@@ -175,12 +188,12 @@ function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSp
   };
 
   return (
-    <div className="lib-app">
-      <AppHead hubId={hubId} held={held} />
+    <main className="screen lib-app" aria-label={item.name}>
+      <AppHead held={held} />
       <div className="lib-app-body">
         <section className={`lib-app-card${stale ? " lib-stale" : ""}`} aria-label={spec.title ?? item.name}>
           {spec.title && <b className="lib-widget-title">{spec.title}</b>}
-          <WfWidget spec={spec} frames={frames} picks={picks} />
+          <WfWidget spec={spec} frames={frames} picks={picking} />
           {lines.map((l) => (
             <p key={l} className="small muted lib-feed-line">
               {l}
@@ -225,6 +238,6 @@ function Running({ hubId, held, spec }: { hubId: string; held: Held; spec: AppSp
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }

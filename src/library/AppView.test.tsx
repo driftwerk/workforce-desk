@@ -39,7 +39,7 @@ const { APPS_FEATURE, LIBRARY_FEATURE } = await import("./api");
 const { AppView, goAheadLine } = await import("./AppView");
 const { AppsSection } = await import("./AppsSection");
 const { readLibrary, resetLibrary, useLibrary } = await import("./store");
-const { resetFeeds } = await import("./feeds");
+const { feedKey, resetFeeds, useFeeds } = await import("./feeds");
 
 const AT = "2026-12-22T13:47:00Z";
 const APP_ID = "a1";
@@ -113,7 +113,7 @@ describe("an app", () => {
     expect(explain.disabled).toBe(true);
     fireEvent.click(await screen.findByLabelText("Pick row 2"));
     fireEvent.click(screen.getByLabelText("Pick row 1"));
-    expect(screen.getByText(/^2 picked\. Your click is the go-ahead/)).toBeTruthy();
+    expect(screen.getByText(/^2 picked\. Your click is your go-ahead/)).toBeTruthy();
     expect(screen.getByText(/“Look” can’t be undone\./)).toBeTruthy();
     await act(async () => fireEvent.click(explain));
     await settled();
@@ -137,6 +137,16 @@ describe("an app", () => {
     expect(within(screen.getByRole("status")).queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
+  it("forgets the rows picked once their feed's data changes", async () => {
+    await mount(app());
+    fireEvent.click(await screen.findByLabelText("Pick row 1"));
+    expect(screen.getByText(/^1 picked\./)).toBeTruthy();
+    const key = feedKey("dw", FEED_ID);
+    act(() => useFeeds.setState((s) => ({ frames: { ...s.frames, [key]: { ...s.frames[key]!, frame: { ...FRAME, rows: [[9, "BAKERY"], ...FRAME.rows] } } } })));
+    expect((screen.getByLabelText("Pick row 1") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("button", { name: "Explain picked lines" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("acts on one row from its button, with every column of its feed", async () => {
     hub.acted = { said: "“Look” is done.", done: 1, asked: 0, failed: [], undo: null };
     await mount(app());
@@ -151,7 +161,7 @@ describe("an app", () => {
     await mount(app({ status: "draft", published: null, version: 3 }));
     expect(screen.getByText(/This version is a draft, so each click waits for a go-ahead in Needs you\./)).toBeTruthy();
     cleanup();
-    expect(goAheadLine(true, 0, [])).toBe("Your click is the go-ahead, so it’s done straight away and you can undo it for ten minutes.");
+    expect(goAheadLine(true, 0, [])).toBe("Your click is your go-ahead, so it’s done straight away unless someone else must approve it, and you can undo it for ten minutes.");
   });
 
   it("can't be clicked on a workspace that doesn't run apps' actions", async () => {
@@ -188,9 +198,16 @@ describe("the sidebar's Apps", () => {
 describe("the app screen's layout", () => {
   const rule = (selector: string) => new RegExp(`\\n\\${selector} \\{([^}]*)\\}`).exec(library)?.[1] ?? "";
 
-  it("fills the main area across and starts its header and empty state below the top bar", () => {
-    expect(rule(".lib-app")).toMatch(/flex: 1;[\s\S]*min-width: 0;/);
-    expect(rule(".lib-app-head")).toContain("padding: calc(var(--title-h) + 2px)");
-    expect(rule(".lib-app-gone")).toContain("padding: calc(var(--title-h) + 6px)");
+  it("is a screen like every other, its header below the top bar", async () => {
+    await mount(app());
+    const main = screen.getByRole("main", { name: "Explain bank lines" });
+    expect(main.classList.contains("screen")).toBe(true);
+    expect(within(main).getByRole("banner").classList.contains("screen-head")).toBe(true);
+  });
+
+  it("starts its empty state below the top bar too", () => {
+    render(<AppView />);
+    expect(screen.getByRole("main", { name: "Apps" }).classList.contains("screen")).toBe(true);
+    expect(rule(".lib-app-gone")).toContain("padding: calc(var(--title-h) + 2px)");
   });
 });

@@ -332,29 +332,21 @@
 /* An app in the main area: its header, its widget with the action bar
    under it, the form an action asks, and what the last click said. */
 .lib-app {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
   flex-direction: column;
 }
 .lib-app-gone {
   align-items: flex-start;
   gap: 12px;
-  padding: calc(var(--title-h) + 6px) 32px;
+  padding: calc(var(--title-h) + 2px) 28px 32px;
+}
+.lib-app-gone p {
+  margin: 0;
 }
 .lib-app-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  flex: none;
   gap: 12px;
-  padding: calc(var(--title-h) + 2px) 28px 14px;
-  border-bottom: 1px solid var(--border);
-}
-.lib-app-name {
-  margin: 0;
-  font-size: 20px;
 }
 .lib-app-body {
   flex: 1;
