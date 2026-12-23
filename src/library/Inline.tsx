@@ -1,13 +1,14 @@
 import type { Directive } from "@workforce/rich";
 import { useMemo, useState, type ReactNode } from "react";
 import { useChat } from "../chat/store";
+import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
 import { LIBRARY_FEATURE, type ItemDetail } from "./api";
 import { linksOf, useFeeds } from "./feeds";
 import { useShownItem } from "./shown";
 import { copyToLibrary, openLibraryItem, ownLibraryHub, publishItem } from "./store";
 import { WidgetCard } from "./WidgetCard";
-import { sourceOf, unreachableText, UNLINKED_HUB } from "./words";
+import { changeAsk, sourceOf, unreachableText, UNLINKED_HUB } from "./words";
 import "../styles/library.css";
 
 // A widget or an app an agent shows in its reply (`library.show`), drawn
@@ -87,6 +88,7 @@ function Shown({
   const spec = detail.shown?.spec ?? detail.spec;
   const draft = at !== entry.published;
   const canCopy = useChat((s) => copyable && !!ownLibraryHub(s));
+  const canAsk = useCanAskDesk();
   const links = useMemo(() => linksOf(entry), [entry]);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -141,6 +143,11 @@ function Shown({
         <button type="button" className="btn btn-sm" onClick={() => openLibraryItem(hubId, entry.id)}>
           Open in the Library
         </button>
+        {mine && canAsk && (
+          <button type="button" className="btn btn-sm" onClick={() => askDeskTo(changeAsk(entry, hubLabel))}>
+            Change it
+          </button>
+        )}
         {canCopy && (
           <button type="button" className="btn btn-sm" disabled={off} onClick={() => void run(() => copyToLibrary(hubId, detail, spec))}>
             Copy to my Library

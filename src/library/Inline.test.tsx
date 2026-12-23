@@ -5,6 +5,14 @@ import { HubError } from "../hub/client";
 import type { Copy, Item, Wire } from "./api";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
+const asks = vi.hoisted(() => [] as string[]);
+vi.mock("../ui/askDesk", () => ({
+  useCanAskDesk: () => true,
+  askDeskTo: (text: string) => {
+    asks.push(text);
+    return true;
+  },
+}));
 
 const WIDGET = "5a1c2b3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const THEIR_FEED = "6b2d3c4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
@@ -221,6 +229,8 @@ describe("a widget shown in a conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open in the Library" }));
     expect(useLibrary.getState().picked).toEqual({ hubId: team.id, id: WIDGET });
     expect(useDesk.getState().view).toBe("library");
+    fireEvent.click(screen.getByRole("button", { name: "Change it" }));
+    expect(asks.at(-1)).toContain("the app “Hub release pipeline” in my Library on the team hub");
   });
 
   it("offers no Publish to someone it was only shared with", async () => {
@@ -229,5 +239,15 @@ describe("a widget shown in a conversation", () => {
     shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
     await screen.findByText("Build (passed)");
     expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change it" })).toBeNull();
+  });
+
+  it("is forgotten once off screen, and only what's on screen is read again", async () => {
+    const { unmount } = shown(team, `::widget[Hub release pipeline]{id=${WIDGET} v=2}`);
+    await screen.findByText("Build (passed)");
+    unmount();
+    const before = teamHub.calls.length;
+    await act(() => readShownOn(team.id));
+    expect(teamHub.calls.slice(before).filter((c) => c.method === "GET")).toEqual([]);
   });
 });

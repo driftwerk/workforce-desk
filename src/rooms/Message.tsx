@@ -177,7 +177,7 @@ export const Message = memo(function Message({
       saveFile: saveMadeFile,
       submitForm: async (summary, values) => onSubmitForm(summary, values),
     }),
-    [onSubmitForm, answered, fileHub, origin],
+    [onSubmitForm, answered, fileHub, origin?.hub, origin?.agent],
   );
   const setups = message.role === "assistant" ? Math.max(setupsStarted(steps), setupsStarted(message.tools)) : 0;
   const proposals = message.role === "assistant" ? Math.max(proposalsMade(steps), proposalsMade(message.tools)) : 0;
