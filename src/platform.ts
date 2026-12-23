@@ -6,6 +6,7 @@ import type { Attachment, HubAccount } from "./chat/types";
 import type { LearnLanguage } from "./voice/api";
 import type { AgentAlarm, AgentNotice } from "./alarms/alarm";
 import type { Spoken } from "./voice/updates";
+import type { ChatActivity } from "./settings/chatActivity";
 import type { BrainChoice } from "./crew/brain";
 import type { DeskGroup, Ungrouped } from "./groups/model";
 import type { HubConnection } from "./hub/client";
@@ -155,6 +156,9 @@ export interface Settings {
   /** Emoticons typed in a message (`<3`, `:)`) become emoji; older files
    *  have none (on). */
   emoticons?: boolean;
+  /** What a chat shows while its agent works; older files have none
+   *  (normal), and anything unknown reads as normal. */
+  chatActivity?: ChatActivity;
   /** A face that talks and listens while voice is on; older files have
    *  none (off). */
   talkingHead?: boolean;

@@ -80,6 +80,7 @@ import { NoticesView } from "../notices/NoticesView";
 import { NeedsView } from "../needs/NeedsView";
 import { CalendarsView } from "../calendars/CalendarsView";
 import { Library } from "../library/Library";
+import { DashboardView } from "../dashboards/DashboardView";
 import { setSectionOpen } from "./SideSection";
 import { useUi, type SettingsSection } from "./ui";
 import { requestFocus } from "./focus";
@@ -520,6 +521,8 @@ export function App() {
                     <CalendarsView />
                   ) : view === "library" ? (
                     <Library />
+                  ) : view === "dashboard" ? (
+                    <DashboardView />
                   ) : (
                     <Rooms />
                   )}

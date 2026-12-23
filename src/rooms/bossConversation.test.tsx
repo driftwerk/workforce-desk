@@ -1005,14 +1005,14 @@ describe("a boss's turn answering you in a thread", () => {
     useChat.setState({ cancel });
     const { container } = render(<Rooms />);
     expect(await screen.findByRole("button", { name: "Allan is working in a thread" })).toBeTruthy();
-    expect(screen.queryByRole("article", { name: "Allan’s turn" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Allan’s activity" }).textContent).toContain("Allan is answering in a thread");
     expect(container.textContent).not.toContain("Reading the test log.");
     expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
     cleanup();
     render(<DmThreadPanel agent={ALLAN} hub={HUB} parent="k4" />);
-    const turn = await screen.findByRole("article", { name: "Allan’s turn" });
+    const line = await screen.findByRole("group", { name: "Allan’s activity" });
     expect(screen.getByText("Reading the test log.")).toBeTruthy();
-    fireEvent.click(within(turn).getByRole("button", { name: "Stop Allan" }));
+    fireEvent.click(within(line).getByRole("button", { name: "Stop Allan" }));
     expect(cancel).toHaveBeenCalledWith("dw/allan");
   });
 
@@ -1034,7 +1034,8 @@ describe("a boss's turn answering you in a thread", () => {
   it("works in the DM as before when it answers there", async () => {
     seedTurn(running());
     render(<Rooms />);
-    expect(await screen.findByRole("article", { name: "Allan’s turn" })).toBeTruthy();
+    const line = await screen.findByRole("group", { name: "Allan’s activity" });
+    expect(within(line).getByRole("button", { name: "Stop Allan" })).toBeTruthy();
     expect(screen.getByText("Reading the test log.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Allan is working in a thread" })).toBeNull();
   });
