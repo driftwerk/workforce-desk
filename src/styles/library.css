@@ -1,0 +1,319 @@
+/* The Library: tabs, search and status over a grid of cards, and the
+   details of the one picked beside them. */
+
+.library {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+.lib-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lib-head {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 24px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.lib-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lib-title-row h1 {
+  margin: 0;
+}
+.lib-gap {
+  flex: 1;
+}
+.lib-tabs {
+  align-self: flex-start;
+}
+.lib-tabs button {
+  flex: none;
+  padding: 6px 14px;
+}
+.lib-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.lib-search {
+  flex: 1;
+  min-width: 240px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.lib-status button {
+  flex: none;
+  padding: 4px 12px;
+  min-height: 28px;
+}
+.lib-status button[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow:
+    0 0 0 1px var(--edge),
+    0 1px 2px var(--lift);
+}
+.lib-empty {
+  padding: 32px 24px;
+  margin: 0;
+}
+.lib-grid {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  align-content: start;
+}
+
+.lib-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.lib-card:hover {
+  border-color: color-mix(in srgb, var(--signal) 40%, var(--border));
+}
+.lib-card.on {
+  border-color: var(--signal);
+}
+.lib-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  height: 72px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  background: var(--sunken);
+}
+.lib-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+}
+.lib-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lib-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-card-what {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* A strip's hints: shapes in the theme's colours, never data. */
+.lib-look {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+}
+.lib-look-stat {
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--signal);
+}
+.lib-look-bars > span {
+  flex: 1;
+  border-radius: 3px;
+  background: var(--signal);
+}
+.lib-look-bars > span:nth-child(2n) {
+  opacity: 0.7;
+}
+.lib-look-chips {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.lib-look-chips > span {
+  width: 28%;
+  height: 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--done) 45%, transparent);
+}
+.lib-look-stages {
+  align-items: center;
+}
+.lib-look-stages > span {
+  flex: 1;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--working);
+}
+.lib-look-stages > span:first-child {
+  background: color-mix(in srgb, var(--done) 45%, transparent);
+  border-color: var(--done);
+}
+.lib-look-lines {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+}
+.lib-look-lines > span {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+}
+.lib-look-lines > span:last-child {
+  width: 60%;
+}
+
+.lib-aside {
+  width: 360px;
+  flex: none;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+.lib-aside-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lib-aside-name {
+  flex: 1;
+  margin: 0;
+  font-size: 17px;
+}
+.lib-aside-what {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.lib-aside-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lib-aside-part p {
+  margin: 0;
+}
+.lib-aside-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.lib-wire {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.lib-wire-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.lib-aside-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lib-widget,
+.lib-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.lib-widget-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lib-widget-title {
+  flex: 1;
+  min-width: 0;
+}
+.lib-source {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60%;
+}
+.lib-stale {
+  opacity: 0.6;
+}
+.lib-feed-line {
+  margin: 0;
+}
+.lib-feed-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.lib-feed-table th,
+.lib-feed-table td {
+  padding: 4px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+.lib-feed-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.side-library-icon {
+  flex: none;
+  color: var(--muted);
+}

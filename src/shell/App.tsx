@@ -79,6 +79,7 @@ import { Sidebar } from "./Sidebar";
 import { NoticesView } from "../notices/NoticesView";
 import { NeedsView } from "../needs/NeedsView";
 import { CalendarsView } from "../calendars/CalendarsView";
+import { Library } from "../library/Library";
 import { setSectionOpen } from "./SideSection";
 import { useUi, type SettingsSection } from "./ui";
 import { requestFocus } from "./focus";
@@ -517,6 +518,8 @@ export function App() {
                     <NeedsView />
                   ) : view === "calendars" ? (
                     <CalendarsView />
+                  ) : view === "library" ? (
+                    <Library />
                   ) : (
                     <Rooms />
                   )}
