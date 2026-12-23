@@ -169,6 +169,8 @@ export const calendarsOf = (hub: HubRef) => ({
     (await hubCall<{ occurrence: Occurrence }>(hub, "PATCH", at(calendar, "events", event), body)).occurrence,
   delete: async (calendar: string, event: string, which: { scope?: Scope; occurrence?: string } = {}): Promise<void> =>
     void (await hubCall(hub, "DELETE", `${at(calendar, "events", event)}${query(which)}`)),
+  restore: async (calendar: string, event: string, occurrence: string): Promise<Occurrence> =>
+    (await hubCall<{ occurrence: Occurrence }>(hub, "POST", at(calendar, "events", event, "restore"), { occurrence })).occurrence,
   addView: async (body: ViewFields): Promise<SavedView> => (await hubCall<{ view: SavedView }>(hub, "POST", at("views"), body)).view,
   changeView: async (id: string, body: ViewFields): Promise<SavedView> =>
     (await hubCall<{ view: SavedView }>(hub, "PATCH", at("views", id), body)).view,

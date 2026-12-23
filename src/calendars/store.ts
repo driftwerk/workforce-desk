@@ -259,6 +259,13 @@ export async function deleteEvent(o: Pick<Occurrence, "calendar" | "id" | "recur
   await readWindow();
 }
 
+/** Brings back one occurrence of a repeating Desk event deleted on its own. */
+export async function restoreOccurrence(o: Pick<Occurrence, "calendar" | "id" | "occurrence">): Promise<void> {
+  if (!o.occurrence) return;
+  await api().restore(o.calendar, o.id, o.occurrence);
+  await readWindow();
+}
+
 const tickedIds = (): string[] =>
   useCalendars
     .getState()

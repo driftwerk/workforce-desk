@@ -4,7 +4,7 @@ import type { Calendar, Occurrence } from "./api";
 import { calColour } from "./colour";
 import { dayName, draftOf, isAllDay, whenOf, type Draft } from "./layout";
 import { Said, useRun } from "./run";
-import { createEvent, deleteEvent, openAdding, updateEvent } from "./store";
+import { createEvent, deleteEvent, openAdding, restoreOccurrence, updateEvent } from "./store";
 
 /** What was just done, said in words, and how to take it back where it can be. */
 export interface Notice {
@@ -112,11 +112,12 @@ export function EventForm({
       await deleteEvent(o);
       onDeleted?.({
         said: `Deleted from ${c.name}.`,
-        undo: o.recurring
-          ? null
-          : async () => {
-              await createEvent(c.id, { title: o.title, when: o.when, notes: o.notes, location: o.location, busy: o.busy });
-            },
+        undo:
+          o.recurring && o.occurrence
+            ? () => restoreOccurrence(o)
+            : async () => {
+                await createEvent(c.id, { title: o.title, when: o.when, notes: o.notes, location: o.location, busy: o.busy });
+              },
       });
       onClose();
     });

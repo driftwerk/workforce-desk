@@ -20,6 +20,7 @@ class CalendarsHub {
   calendars: Calendar[] = [];
   views: SavedView[] = [];
   events: Occurrence[] = [];
+  removed: Occurrence[] = [];
   google: GoogleAccount[] = [];
   slots: Slot[] = [];
   calls: { method: string; path: string; body?: unknown }[] = [];
@@ -29,7 +30,7 @@ class CalendarsHub {
     const [route] = path.split("?");
     const parts = route!.replace(/^\/api\/desk\//, "").split("/").map(decodeURIComponent);
     if (parts[0] === "connections") return { connectors: [{ id: "google", name: "Google", signIn: "app", signInReady: true, app: "ready", connections: [], usedBy: [], fields: [] }] };
-    const [, a, b, c] = parts;
+    const [, a, b, c, d] = parts;
     const b_ = (body ?? {}) as Record<string, unknown>;
     if (!a) {
       if (method === "GET") return structuredClone({ calendars: this.calendars, views: this.views, sources: { mac: false, caldav: false } });
@@ -59,6 +60,13 @@ class CalendarsHub {
     const calendar = this.calendars.find((x) => x.id === a);
     if (!calendar) throw new HubError(404, "There’s no such calendar of yours.");
     if (b === "events") {
+      if (d === "restore") {
+        const back = this.removed.find((o) => o.id === c && o.occurrence === b_.occurrence);
+        if (!back) throw new HubError(404, "That occurrence wasn't removed, so there's nothing to bring back.");
+        this.removed = this.removed.filter((o) => o !== back);
+        this.events.push(back);
+        return { occurrence: back };
+      }
       if (method === "POST") {
         const made = occ(`e-${++this.next}`, { calendar: a, ...(b_ as object), editable: true, revision: 1 });
         this.events.push(made);
@@ -68,6 +76,7 @@ class CalendarsHub {
       const event = this.events.find((o) => o.id === c && (!at || o.occurrence === at));
       if (!event) throw new HubError(404, "That event is gone.");
       if (method === "DELETE") {
+        if (at) this.removed.push(event);
         this.events = this.events.filter((o) => o !== event && (at || o.id !== c));
         return { removed: true };
       }
@@ -498,7 +507,7 @@ describe("event details", () => {
     expect(screen.getByRole("dialog", { name: "Event details" }).textContent).toContain("This event isn’t here any more");
   });
 
-  it("keep each occurrence of a repeating event apart, and change or delete only that one", async () => {
+  it("keep each occurrence of a repeating event apart, and change, delete or bring back only that one", async () => {
     const weekly = (day: string) =>
       occ(`plans/standup/${day}`, {
         calendar: "plans",
@@ -532,7 +541,13 @@ describe("event details", () => {
     expect(hub.calls.findLast((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/plans/events/standup?scope=this&occurrence=2026-12-22T09%3A30%3A00Z");
     expect(screen.getAllByRole("button", { name: /^Standup/ })).toHaveLength(1);
     expect(screen.getByRole("status").textContent).toContain("Deleted from Plans.");
-    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(hub.calls.findLast((c) => c.method === "POST")).toMatchObject({
+      path: "/api/desk/calendars/plans/events/standup/restore",
+      body: { occurrence: "2026-12-22T09:30:00Z" },
+    });
+    expect(screen.getAllByRole("button", { name: /^Standup/ })).toHaveLength(2);
   });
 
   it("open only a web page as the event's link", () => {
