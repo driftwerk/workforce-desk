@@ -14,7 +14,7 @@ it("names who else watches the mail, or nothing", () => {
 });
 
 it("words the empty state and the removal", () => {
-  expect(noRules("Kat")).toBe("You have no mail sorting rules yet. Ask Kat to set one up.");
+  expect(noRules("Robin")).toBe("You have no mail sorting rules yet. Ask Robin to set one up.");
   expect(removeText(rule())).toContain("Move news to News");
 });
 

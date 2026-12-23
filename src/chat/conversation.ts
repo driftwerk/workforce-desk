@@ -11,6 +11,7 @@ import {
   type ServerMessage,
   type ToolCall,
   type TurnPhase,
+  type TurnDoing,
   type TurnProgress,
 } from "./types";
 import { pairedHub } from "../hub/net";
@@ -113,6 +114,9 @@ export interface ConversationState {
   /** The thread of the DM a boss's own turn answers you in, as its last
    *  beat said: it shows working there, not in the DM. */
   ownThread?: string;
+  /** What a boss's own turn that has said nothing for a while is doing, as
+   *  its last beat said: since when, on this computer's clock. */
+  ownDoing?: OwnDoing;
   /** The id a boss's own turn that ended last kept its closing words under. */
   closedWith?: string;
   /** When a boss's own turn last ended, as Desk heard it, and the row it
@@ -212,6 +216,20 @@ const stillWorking = (w: Working | null, msg: ServerMessage, now: number): Worki
   if (w) return w;
   const since = Date.parse(msg.since ?? "");
   return { since: Number.isNaN(since) ? now : since, at: now, phase: "thinking", step: STEPS.thinking };
+};
+
+/** What a turn that has said nothing for a while is doing, its start on
+ *  this computer's clock. */
+export type OwnDoing = { kind: "tool"; tool: string; since: number } | { kind: "thinking" | "quiet"; since: number };
+
+/** `d`, as a beat said it at `now`: none when it says nothing, or nothing
+ *  Desk knows. */
+const doingOf = (d: TurnDoing | undefined, now: number): OwnDoing | undefined => {
+  if (!d) return undefined;
+  const at = Date.parse(d.since);
+  const since = Number.isNaN(at) ? now : Math.min(at, now);
+  if (d.kind === "tool") return typeof d.tool === "string" ? { kind: "tool", tool: d.tool, since } : undefined;
+  return d.kind === "thinking" || d.kind === "quiet" ? { kind: d.kind, since } : undefined;
 };
 
 /** A snapshot's view of what the turn is doing, since `since`. */
@@ -315,6 +333,7 @@ export const ownOver = (s: ConversationState, now: number): ConversationState =>
   beats: undefined,
   ownSince: undefined,
   ownThread: undefined,
+  ownDoing: undefined,
 });
 
 /** `msgs` once a turn ends with `msg` at `now`: none of the turn that
@@ -415,6 +434,7 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
   const ownSince = ended ? undefined : (s.ownSince ?? (unprompted ? now : undefined));
   const beats = ended ? undefined : next.beats;
   const ownThread = ended ? undefined : next.ownThread;
+  const ownDoing = ended ? undefined : next.ownDoing;
   const closedWith = s.endsOwn && ended ? (msg.type === "turn_end" ? msg.id : undefined) : next.closedWith;
   // Its closing words were said since it began, and since the last ended.
   const since = s.ownSince === undefined ? undefined : Math.max(s.ownSince, s.ownEnded?.at ?? -Infinity);
@@ -430,8 +450,9 @@ export const reduce = (s: ConversationState, msg: ServerMessage): ConversationSt
     next.ownEnded === ownEnded &&
     next.beats === beats &&
     next.ownThread === ownThread &&
+    next.ownDoing === ownDoing &&
     next.closedWith === closedWith;
-  return same ? next : { ...next, working, unprompted, heardAt, ownSince, ownEnded, beats, ownThread, closedWith, messages };
+  return same ? next : { ...next, working, unprompted, heardAt, ownSince, ownEnded, beats, ownThread, ownDoing, closedWith, messages };
 };
 
 /** The frames of a boss's own turn that start what it says live: a working
@@ -736,7 +757,13 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
     case "turn_end":
       return { ...s, typing: false, streaming: false, working: null, messages: endedBy(s, msg, now) };
     case "turn_alive":
-      return { ...s, beats: true, working: stillWorking(s.working, msg, now), ownThread: s.endsOwn ? msg.thread : undefined };
+      return {
+        ...s,
+        beats: true,
+        working: stillWorking(s.working, msg, now),
+        ownThread: s.endsOwn ? msg.thread : undefined,
+        ownDoing: doingOf(msg.doing, now),
+      };
     case "image": {
       const files = framed(msg);
       if (!files.length) return s;
@@ -873,6 +900,7 @@ export const disconnected = (s: ConversationState, now = Date.now()): Conversati
   unprompted: false,
   heardAt: undefined,
   ownThread: undefined,
+  ownDoing: undefined,
   turns: Object.fromEntries(
     Object.entries(s.turns).map(([ref, t]) => [ref, t.state === "live" ? { ...t, state: "stalled" as const } : t]),
   ),

@@ -146,6 +146,15 @@ describe("conversation", () => {
     }
   });
 
+  it("keeps what a boss's silent turn is doing from its beats, and forgets it once the turn ends", () => {
+    const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
+    const since = "2026-12-22T09:00:00Z";
+    const doing = run([{ type: "turn_alive", since, doing: { kind: "tool", tool: "crew.sessions", since } }], boss);
+    expect(doing.ownDoing).toEqual({ kind: "tool", tool: "crew.sessions", since: Date.parse(since) });
+    expect(run([{ type: "turn_alive", since }], doing).ownDoing).toBeUndefined();
+    expect(run([{ type: "turn_end" }], doing).ownDoing).toBeUndefined();
+  });
+
   it("looks for a boss turn's closing words only since the last one, whose end was lost, was taken as over", () => {
     const boss: ConversationState = { ...emptyConversation(), connected: true, endsOwn: true, features: new Set([FEATURES.stream, FEATURES.clientIds]) };
     const lost = resynced(run([{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Making one." }], boss), Date.now() + 1);

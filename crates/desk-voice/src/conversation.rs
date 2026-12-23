@@ -449,15 +449,15 @@ mod tests {
     #[test]
     fn a_name_said_before_its_speech_addresses_what_follows() {
         let (mut c, clock) = start();
-        assert!(c.keyword("Kat", clock.at(0)));
+        assert!(c.keyword("Robin", clock.at(0)));
         c.speech_started(clock.at(1_300));
         c.speech_ended(clock.at(2_300));
         c.named_before_speech();
         assert_eq!(
             c.transcript("How are you?", clock.at(2_300)),
-            sent(Some("Kat"), "How are you?")
+            sent(Some("Robin"), "How are you?")
         );
-        assert_eq!(c.phase(), &Phase::Engaged("Kat".into()));
+        assert_eq!(c.phase(), &Phase::Engaged("Robin".into()));
         assert_eq!(
             said(&mut c, &clock, 4_000, 6_000, "And what's on today?"),
             sent(None, "And what's on today?")
@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn a_name_said_with_no_speech_after_it_times_out() {
         let (mut c, clock) = start();
-        assert!(c.keyword("Kat", clock.at(0)));
+        assert!(c.keyword("Robin", clock.at(0)));
         assert!(!c.tick(clock.at(7_900)));
         assert!(c.tick(clock.at(8_000)));
         assert_eq!(c.phase(), &Phase::Idle);
@@ -477,18 +477,18 @@ mod tests {
     fn being_told_is_said_in_plain_words() {
         let told = |text: &str| {
             NotToThem {
-                name: "Kat".into(),
+                name: "Robin".into(),
                 text: text.into(),
             }
             .message()
         };
         assert_eq!(
             told(""),
-            "Heard “Kat”, but couldn’t make out what was said."
+            "Heard “Robin”, but couldn’t make out what was said."
         );
         assert_eq!(
-            told("I asked kat yesterday"),
-            "Heard “Kat”, but what followed wasn’t said to them, so nothing was sent."
+            told("I asked robin yesterday"),
+            "Heard “Robin”, but what followed wasn’t said to them, so nothing was sent."
         );
     }
 

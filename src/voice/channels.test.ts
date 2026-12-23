@@ -29,6 +29,8 @@ const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {})
   pr: null,
   state: "open",
   paused: null,
+  pausedSaid: null,
+  resumable: null,
   running: false,
   queued: false,
   sessions: [],

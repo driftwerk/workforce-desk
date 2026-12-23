@@ -37,6 +37,12 @@ export interface WorkChannel {
   state: ChannelState;
   /** Why it is paused, while it is. */
   paused: string | null;
+  /** Why it is paused and what ends it, in its hub's words; null from an
+   *  older hub. */
+  pausedSaid: string | null;
+  /** Whether Resume lifts its pause, or reads it again now; null from an
+   *  older hub, which lifts only your Stop and failing turns. */
+  resumable: boolean | null;
   running: boolean;
   /** It waits for one of its family's slots to run its turn. */
   queued: boolean;
@@ -108,6 +114,8 @@ const listed = (v: unknown): WorkChannel[] => {
       pr: text(c.pr),
       state,
       paused: text(c.paused),
+      pausedSaid: text(c.paused_said),
+      resumable: typeof c.resumable === "boolean" ? c.resumable : null,
       running: c.running === true,
       queued: c.queued === true,
       sessions: Array.isArray(c.sessions) ? c.sessions.flatMap(sessionOf) : [],
@@ -151,15 +159,18 @@ export const setChannelState = async (hub: HubAccount, agentId: string, conversa
 export const stopChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
   void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/stop`));
 
-/** What a channel's Resume lifted: your Stop, or its pause for failing
- *  turns; none while everything is stopped or channels are off. */
-export type Resumed = "stop" | "failing" | null;
+/** What a channel's Resume did: the pause it lifted, or none, and then
+ *  why it stays paused, where its hub says. */
+export interface Resumed {
+  lifted: string | null;
+  said: string | null;
+}
 
-/** Lets stopped or failing channel `conversation` run again, on a hub
- *  with `boss.channel_resume`: what it lifted. */
+/** Lets paused channel `conversation` run again, on a hub with
+ *  `boss.channel_resume`: what it lifted, or why it stays paused. */
 export const resumeChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<Resumed> => {
-  const { resumed } = await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`);
-  return resumed === "stop" || resumed === "failing" ? resumed : null;
+  const { resumed, said } = await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`);
+  return { lifted: text(resumed), said: text(said) };
 };
 
 /** The channels of your main conversation with `agentId` over `scope`

@@ -33,8 +33,9 @@ export function BossBanner({ chatKey, hub, agent, name, standing }: { chatKey: s
     setProblem(null);
     bossOf(hub, agent, splitKey(chatKey).boss?.scope)
       .resume()
-      .then((lifted) => {
-        if (!lifted.length) setProblem(`${name} isn’t stopped any more.`);
+      .then(({ lifted, stays }) => {
+        if (stays.length) setProblem(stays[0]!);
+        else if (!lifted.length) setProblem(`${name} isn’t paused any more.`);
         return readBossState(chatKey, hub, agent);
       })
       .catch((e: unknown) => setProblem(plainError(e)))

@@ -326,11 +326,11 @@ describe("bosses by their names now", () => {
   it("calls this computer's bosses as the roster does, a rename's at once, and keeps the rest", () => {
     const o: Oversight = { bosses: [boss("desk", "Desk", null), boss("sarah", "Sarah", "acme")], sealed: [], plans: [] };
     const roster = [
-      { hubId: "local", id: "desk", name: "Kat", model: null, provider: null, isDefault: true },
+      { hubId: "local", id: "desk", name: "Robin", model: null, provider: null, isDefault: true },
       { hubId: "dw", id: "sarah", name: "Rowan", model: null, provider: null, isDefault: false },
     ];
     const named = namedBosses(o, roster, "local");
-    expect(named.bosses.map((b) => b.name)).toEqual(["Kat", "Sarah"]);
+    expect(named.bosses.map((b) => b.name)).toEqual(["Robin", "Sarah"]);
     expect(named.bosses[1]).toBe(o.bosses[1]);
   });
 });
