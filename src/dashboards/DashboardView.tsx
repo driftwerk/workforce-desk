@@ -117,7 +117,7 @@ function Placed({ dashboard, pane, shows, editing }: { dashboard: string; pane: 
         spec={spec}
         name={entry.name}
         source={sourceOf(entry.wired)}
-        marks={
+        badge={
           <>
             {draft && <span className="status-chip status-chip-sm tone-working">Draft</span>}
             {shows.follow !== "published" && <span className="status-chip status-chip-sm">Version {shows.follow}</span>}
