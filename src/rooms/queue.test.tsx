@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
+import { queued, showQueue } from "../testing/queue";
 
 // Typing while an agent works, in a DM: the message waits in a queue under
 // the composer for the next turn, Esc or Stop stops the turn, and a queued
@@ -71,8 +72,6 @@ const type = (text: string) => {
   fireEvent.keyDown(box(), { key: "Enter" });
 };
 
-const queued = () => [...document.querySelectorAll(".queued-text")].map((e) => e.textContent);
-
 /** Opens the DM and starts a turn the hub is working on. */
 const working = async (features = FEATURES) => {
   render(<Rooms />);
@@ -125,7 +124,7 @@ describe("typing while an agent works", () => {
     expect(queued()).toEqual(["and the staging one", "then tell me"]);
     expect(screen.getByText("2 messages queued. They go together when Allan’s done.")).toBeTruthy();
     expect(box().value).toBe("");
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop Allan" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Queue" })).toBeTruthy();
   });
 
@@ -156,6 +155,7 @@ describe("typing while an agent works", () => {
     const { s, ref } = await working();
     act(() => type("and the staging one"));
     act(() => type("then tell me"));
+    showQueue();
     const [first, second] = screen.getAllByRole("listitem");
     fireEvent.click(within(first!).getByRole("button", { name: "Edit queued message" }));
     const edit = within(first!).getByRole("textbox", { name: "Edit queued message" });
@@ -171,6 +171,7 @@ describe("typing while an agent works", () => {
     const { s } = await working();
     act(() => type("stop after the first check"));
     act(() => type("then tell me"));
+    showQueue();
     fireEvent.click(within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "Send now" }));
     expect(s.chats).toHaveLength(2);
     expect(s.chats[1]).toMatchObject({ content: "stop after the first check" });
@@ -191,6 +192,7 @@ describe("typing while an agent works", () => {
     // The stopped turn ends silently; nothing goes on its own.
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(s.chats).toHaveLength(1);
+    showQueue();
     expect(screen.getByText("1 message waiting. It won’t go on its own.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Send it" }));
     expect(s.chats[1]).toMatchObject({ content: "and staging", mode: "queue" });
@@ -200,7 +202,7 @@ describe("typing while an agent works", () => {
   it("stops the turn with the Stop button, pausing the queue the same way", async () => {
     const { s } = await working();
     act(() => type("and staging"));
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop Allan" }));
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(s.sent.filter((m) => m.type === "cancel")).toHaveLength(1);
     expect(s.chats).toHaveLength(1);
@@ -212,7 +214,7 @@ describe("typing while an agent works", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause Allan" }));
     expect(s.sent.filter((m) => m.type === "cancel")).toHaveLength(1);
     await ends(s, ref);
-    expect(document.querySelector(".turn-card")?.getAttribute("data-status")).toBe("paused");
+    expect(screen.getByRole("group", { name: "Allan’s activity" }).textContent).toContain("Paused");
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(s.chats.at(-1)).toMatchObject({ content: CARRY_ON });
@@ -240,7 +242,7 @@ describe("typing while an agent works", () => {
   it("holds what's queued after a Stop, and what you queue behind it, until you send it on", async () => {
     const { s } = await working();
     act(() => type("and staging"));
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop Allan" }));
     // You ask something else; while it's answered you queue one more.
     act(() => type("what failed?"));
     const ref = s.chats[1]!.turn_ref as string;
@@ -366,8 +368,9 @@ describe("typing while an agent works", () => {
       s.receive({ type: "stream_start", session_id: "s-allan", turn_ref: ref, id: `a-${ref}` });
       s.receive({ type: "stream_end", session_id: "s-allan", turn_ref: ref });
     });
+    showQueue();
     // No turn_end: Stop and Send now stay, and the queue goes after a grace.
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop Allan" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send now" })).toBeTruthy();
     expect(s.chats).toHaveLength(1);
     await act(async () => vi.advanceTimersByTime(STREAM_END_GRACE_MS + 50));
@@ -378,6 +381,7 @@ describe("typing while an agent works", () => {
   it("sends what an edit says when the turn ends mid-edit, once it's saved", async () => {
     const { s, ref } = await working();
     act(() => type("and staging"));
+    showQueue();
     fireEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
     const edit = screen.getByRole("textbox", { name: "Edit queued message" });
     fireEvent.change(edit, { target: { value: "and prod" } });
@@ -405,6 +409,7 @@ describe("typing while an agent works", () => {
     elsewhere(`draft.queue.${KEY}`, { items: [{ ...item, sending: "elsewhere" }] });
     await ends(s, ref);
     expect(s.chats).toHaveLength(1);
+    showQueue();
     expect(screen.getByText("Sending…")).toBeTruthy();
     // The hub took it there: it's gone here too.
     elsewhere(`draft.queue.${KEY}`, null);

@@ -84,14 +84,14 @@ afterEach(cleanup);
 // Typing froze while the boss was thinking: every frame of its turn drew
 // the whole conversation again, the box you type in with it.
 it("draws neither the box you type in nor the chat's messages again for a thinking turn's frames", () => {
-  expect(screen.getByRole("article", { name: "Allan’s turn" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Allan’s activity" }).hasAttribute("data-busy")).toBe(true);
   for (let i = 0; i < 20; i++) {
     frame({ type: "tool_start", content: `desk_sessions: read ${i}` });
     frame({ type: "tool_end", content: "desk_sessions (12ms, ok)" });
     frame({ type: "turn_progress", progress: { steps: [{ tool: "desk_sessions", age_ms: i * 100, took_ms: 12, ok: true }], earlier: i, earlier_ms: 0, quiet_ms: 0 } });
     frame({ type: "turn_alive" });
   }
-  expect(screen.getByRole("article", { name: "Allan’s turn" }).textContent).toContain("Step 20");
+  expect(screen.getByRole("group", { name: "Allan’s activity" }).textContent).toContain("Step 20");
   expect(draws).toEqual({ composer: 0, message: 0 });
 });
 

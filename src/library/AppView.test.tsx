@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
+import library from "../styles/library.css?raw";
 import type { Acted, Item, Undone } from "./api";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
@@ -181,5 +182,15 @@ describe("the sidebar's Apps", () => {
     fireEvent.click(screen.getByRole("button", { name: "All apps in the Library" }));
     expect(useDesk.getState().view).toBe("library");
     expect(useLibrary.getState().kind).toBe("app");
+  });
+});
+
+describe("the app screen's layout", () => {
+  const rule = (selector: string) => new RegExp(`\\n\\${selector} \\{([^}]*)\\}`).exec(library)?.[1] ?? "";
+
+  it("fills the main area across and starts its header and empty state below the top bar", () => {
+    expect(rule(".lib-app")).toMatch(/flex: 1;[\s\S]*min-width: 0;/);
+    expect(rule(".lib-app-head")).toContain("padding: calc(var(--title-h) + 2px)");
+    expect(rule(".lib-app-gone")).toContain("padding: calc(var(--title-h) + 6px)");
   });
 });

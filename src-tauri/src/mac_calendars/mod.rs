@@ -1,0 +1,239 @@
+//! The calendars on this Mac (every account the Calendar app has: iCloud,
+//! Google, Exchange, subscriptions), carried for this computer's hub.
+//!
+//! The hub runs in Desk Helper, a program launchd starts: macOS would ask
+//! the person about it as a background program of its own. So the
+//! calendars are read here, in Desk.app, through EventKit, and the one
+//! question ("Desk would like to access your calendars") comes from Desk,
+//! once, when the person presses Allow under "Calendars on this computer"
+//! ([`calendar_allow`]), never before and never twice.
+//!
+//! While Desk is open it long-polls the hub (`GET
+//! /api/desk/calendars/mac/relay`, the hub's own token) for the hub's calls
+//! (the list of calendars, a window of one's events, an event saved or
+//! removed), runs each against the store, and posts its answer for that
+//! call alone (`POST /api/desk/calendars/mac/relay/{id}`). It tells the hub
+//! the calendars changed (`POST /api/desk/calendars/mac/changed`) once
+//! they settle after EventKit says so, when Desk is allowed, and, while
+//! Desk may see them, when it starts and each time the hub is reached
+//! again.
+//!
+//! These routes are the native side's alone ([`crate::broker::routes::relay_local`]),
+//! refused for the page on every hub. Off a Mac nothing starts and nothing
+//! asks.
+
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+mod courier;
+#[cfg(target_os = "macos")]
+mod event_kit;
+pub mod protocol;
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use tokio::sync::{Notify, watch};
+
+use crate::broker::{Answer, Unanswered};
+pub use protocol::Access;
+use protocol::{Calendar, Found, Remove, Save};
+
+/// The Mac's calendars, as the courier and the page's commands use them.
+pub trait Store: Send + Sync + 'static {
+    /// Whether Desk may see them now. Never asks.
+    fn access(&self) -> Access;
+    /// Asks the person (the system's own question), and whether Desk may
+    /// see them once they answered.
+    fn request(&self) -> impl Future<Output = Access> + Send;
+    fn calendars(&self) -> impl Future<Output = Result<Vec<Calendar>, String>> + Send;
+    /// Calendar `calendar`'s events from `from` to `to`, each occurrence
+    /// of a repeating one on its own.
+    fn events(
+        &self,
+        calendar: String,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Vec<Found>, String>> + Send;
+    /// The event's id once saved.
+    fn save(&self, save: Save) -> impl Future<Output = Result<String, String>> + Send;
+    fn remove(&self, remove: Remove) -> impl Future<Output = Result<(), String>> + Send;
+}
+
+/// The store, and what is told of its changes, while Desk is open.
+pub struct Calendars<S> {
+    store: Arc<S>,
+    changed: Arc<Notify>,
+    stop: watch::Sender<bool>,
+}
+
+impl<S: Store> Calendars<S> {
+    pub fn access(&self) -> Access {
+        self.store.access()
+    }
+
+    /// Asks the person only when they never were, and tells the hub once
+    /// they allowed it.
+    pub async fn allow(&self) -> Access {
+        match self.store.access() {
+            Access::NotAsked => {
+                let now = self.store.request().await;
+                if now == Access::Granted {
+                    self.changed.notify_one();
+                }
+                now
+            }
+            other => other,
+        }
+    }
+
+    pub fn stop(&self) {
+        let _ = self.stop.send(true);
+    }
+}
+
+/// No calendars: off a Mac there is no store, so nothing is ever made of
+/// this.
+#[cfg(not(target_os = "macos"))]
+pub enum Absent {}
+
+#[cfg(not(target_os = "macos"))]
+impl Store for Absent {
+    fn access(&self) -> Access {
+        match *self {}
+    }
+
+    async fn request(&self) -> Access {
+        match *self {}
+    }
+
+    async fn calendars(&self) -> Result<Vec<Calendar>, String> {
+        match *self {}
+    }
+
+    async fn events(
+        &self,
+        _: String,
+        _: DateTime<Utc>,
+        _: DateTime<Utc>,
+    ) -> Result<Vec<Found>, String> {
+        match *self {}
+    }
+
+    async fn save(&self, _: Save) -> Result<String, String> {
+        match *self {}
+    }
+
+    async fn remove(&self, _: Remove) -> Result<(), String> {
+        match *self {}
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub type Native = event_kit::EventKit;
+#[cfg(not(target_os = "macos"))]
+pub type Native = Absent;
+
+/// Starts the Mac's calendars' courier while Desk is open, each change
+/// EventKit says told to it.
+#[cfg(target_os = "macos")]
+pub fn start(app: tauri::AppHandle) -> Calendars<Native> {
+    let changed = Arc::new(Notify::new());
+    let told = Arc::clone(&changed);
+    let store = Arc::new(event_kit::EventKit::new(move || told.notify_one()));
+    let (stop, stopped) = watch::channel(false);
+    tauri::async_runtime::spawn(courier::run(
+        Arc::new(Desk(app)),
+        Arc::clone(&store),
+        Arc::clone(&changed),
+        chrono::Local,
+        stopped,
+        courier::Pace::default(),
+    ));
+    Calendars {
+        store,
+        changed,
+        stop,
+    }
+}
+
+/// Whether Desk may see the Mac's calendars, as the system tells it.
+#[cfg(target_os = "macos")]
+pub fn system_access() -> Access {
+    event_kit::status()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn system_access() -> Access {
+    Access::Unsupported
+}
+
+/// Whether Desk may see this computer's calendars. Never asks.
+#[tauri::command]
+pub fn calendar_access(app: tauri::AppHandle) -> Access {
+    use tauri::Manager;
+    app.try_state::<Calendars<Native>>()
+        .map_or(Access::Unsupported, |c| c.access())
+}
+
+/// Asks the person to let Desk see this computer's calendars, the one
+/// path that asks, and only when they never were: what they said.
+#[tauri::command]
+pub async fn calendar_allow(app: tauri::AppHandle) -> Access {
+    use tauri::Manager;
+    match app.try_state::<Calendars<Native>>() {
+        Some(c) => c.allow().await,
+        None => Access::Unsupported,
+    }
+}
+
+/// This computer's hub through its broker.
+struct Desk(tauri::AppHandle);
+
+impl Desk {
+    async fn send(
+        &self,
+        method: &str,
+        target: &str,
+        body: Option<Vec<u8>>,
+        most: usize,
+    ) -> Result<Answer, Unanswered> {
+        use tauri::Manager;
+        self.0
+            .state::<crate::broker::Broker>()
+            .relay_local(method, target, body, most)
+            .await
+    }
+}
+
+/// The most of an answer to a post read.
+const MOST_POSTED: usize = 64 * 1024;
+
+impl courier::Ends for Desk {
+    async fn take(&self) -> Result<Answer, Unanswered> {
+        self.send(
+            "GET",
+            "/api/desk/calendars/mac/relay",
+            None,
+            courier::MOST_POLL,
+        )
+        .await
+    }
+
+    async fn answer(&self, id: &str, body: Vec<u8>) -> Result<Answer, Unanswered> {
+        let target = format!("/api/desk/calendars/mac/relay/{id}");
+        self.send("POST", &target, Some(body), MOST_POSTED).await
+    }
+
+    async fn changed(&self) -> Result<Answer, Unanswered> {
+        self.send(
+            "POST",
+            "/api/desk/calendars/mac/changed",
+            Some(b"{}".to_vec()),
+            MOST_POSTED,
+        )
+        .await
+    }
+}

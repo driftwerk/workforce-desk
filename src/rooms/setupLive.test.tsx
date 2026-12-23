@@ -8,6 +8,7 @@ import { useChat } from "../chat/store";
 import type { ChatMessage, ServerMessage } from "../chat/types";
 import type { ConnectionsApi, Setup } from "../hub/connections";
 import { useDesk } from "../hub/store";
+import { useSettings } from "../settings/store";
 import { Rooms } from "./Rooms";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -104,8 +105,18 @@ it("shows the setup's card while the turn still waits on it, before the agent ha
   render(<Rooms />);
   expect(await screen.findByText("GitHub is signed in on this computer as kingsleyh")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Use it" })).toBeTruthy();
-  // In the working row: the turn is still under way.
+  // In the chat, with no card of the turn around it: the line says it's under way.
+  expect(document.querySelector(".setup-card")).toBeTruthy();
+  expect(document.querySelector(".turn-card")).toBeNull();
+});
+
+it("shows it in the turn's card for those who see everything", async () => {
+  useSettings.setState({ chatActivity: "everything" });
+  useChat.setState({ conversations: { "local/desk": live() } });
+  render(<Rooms />);
+  expect(await screen.findByText("GitHub is signed in on this computer as kingsleyh")).toBeTruthy();
   expect(document.querySelector(".turn-card .setup-card")).toBeTruthy();
+  useSettings.setState({ chatActivity: "normal" });
 });
 
 it("puts a setup no message on screen shows at the top of the stage, and gives it back to the message that shows it", async () => {
