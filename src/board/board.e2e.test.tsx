@@ -192,7 +192,7 @@ describe("the board", () => {
       hub.tickets.set(t.id, t);
     await connect();
     render(<Board />);
-    expect(screen.getByRole("heading", { name: "Acme board" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Acme board" }).closest("header")?.classList).toContain("screen-head");
     expect(cardsIn("Backlog")).toEqual(["ACM-16", "ACM-15"]);
     expect(cardsIn("To do")).toEqual(["ACM-13"]);
     expect(within(column("To do")).getByText("Pinned")).toBeTruthy();

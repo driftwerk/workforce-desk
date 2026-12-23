@@ -1,25 +1,17 @@
 /* The Library: tabs, search and status over a grid of cards, and the
    details of the one picked beside them. */
 
-.library {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-}
 .lib-main {
-  flex: 1;
+  flex: 1 1 320px;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  border-right: 1px solid var(--border);
 }
 .lib-head {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: calc(var(--title-h) + 2px) 28px 14px;
-  border-bottom: 1px solid var(--border);
-  flex: none;
 }
 .lib-title-row {
   display: flex;
@@ -47,7 +39,7 @@
 }
 .lib-search {
   flex: 1;
-  min-width: 240px;
+  min-width: min(240px, 100%);
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -78,7 +70,7 @@
   overflow-y: auto;
   padding: 18px 28px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 14px;
   align-content: start;
 }
@@ -198,16 +190,18 @@
   width: 60%;
 }
 
+/* Its top border keeps the top bar's height clear: a border, unlike
+   padding, stays put while the details scroll. */
 .lib-aside {
-  width: 360px;
-  flex: none;
+  flex: 0 1 360px;
+  min-width: 240px;
   overflow-y: auto;
   box-sizing: border-box;
-  padding: calc(var(--title-h) + 2px) 20px 20px;
+  border-top: calc(var(--title-h) + 2px) solid transparent;
+  padding: 0 20px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  border-left: 1px solid var(--border);
   background: var(--surface);
 }
 .lib-aside-head {

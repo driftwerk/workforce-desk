@@ -28,6 +28,19 @@
   min-height: 0;
   display: flex;
 }
+/* A screen in the main area, as Library: it fills the area across, and its
+   header starts below the top bar, clear of the plans' meters. */
+.screen {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.screen-head {
+  padding: calc(var(--title-h) + 2px) 28px 14px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
 
 /* Out of sight but still laid out and mounted: the main area behind a
    focused panel, and the panels folded into tabs. */
