@@ -685,6 +685,36 @@
   flex: 1;
 }
 
+/* ── Changing events on the grid ────────────────────────────────────────── */
+
+[data-movable] {
+  touch-action: none;
+  cursor: grab;
+}
+[data-dragging] {
+  cursor: grabbing;
+  z-index: 3;
+  box-shadow: 0 6px 18px var(--shadow-soft);
+  opacity: 0.9;
+}
+.cal-event-grip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.cal-asking {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cal-asking > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
 /* ── Adding a calendar ──────────────────────────────────────────────────── */
 
 .cal-add-body {

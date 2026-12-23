@@ -1,12 +1,14 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type PointerEvent } from "react";
 import type { Calendar, Occurrence, Slot } from "./api";
 import { calColour } from "./colour";
+import type { Grab, Scale } from "./drag";
 import { clock, columns, DAY_MINUTES, dayNumber, freeOn, minutesOf, nowOn, SHORTEST, timesOn, weekdayShort, type Day, type Draft } from "./layout";
 
 export const HOUR_PX = 56;
 const SCROLL_TO_HOUR = 8;
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const px = (minutes: number): number => (minutes / 60) * HOUR_PX;
+const widthOf = (e: PointerEvent<HTMLElement>, column: string): number => e.currentTarget.closest(column)?.getBoundingClientRect().width ?? 0;
 
 /** How an event is read out: its title, times and calendar. */
 export const eventLabel = (o: Occurrence, day: Day, zone: string, calendar: Calendar | undefined): string =>
@@ -25,12 +27,27 @@ export interface GridProps {
   ghostRef: (el: HTMLElement | null) => void;
   onEvent: (o: Occurrence, from: HTMLElement) => void;
   onSlot: (day: Day, minutes: number | null, from: HTMLElement | null) => void;
+  /** Whether an event can be dragged to another time. */
+  movable: (o: Occurrence) => boolean;
+  grab: Grab;
+  /** The event being dragged. */
+  dragging: string | null;
+  /** Whether a click is one, not the end of a drag. */
+  isClick: () => boolean;
 }
+
+/** What a draggable event is given to be dragged by its body, and (`end`)
+ *  by its grip. */
+export const dragBy = ({ movable, grab }: Pick<GridProps, "movable" | "grab">, o: Occurrence, scale: (e: PointerEvent<HTMLElement>) => Scale) =>
+  movable(o) ? { onPointerDown: (e: PointerEvent<HTMLElement>) => grab(o, "move", scale(e), e), "data-movable": true } : {};
 
 /** The day and week grids: a column a day, its all-day row on top, its
  *  hours below with events in lanes, the now line on today and, while it
- *  is asked for, the free time. A click on an empty slot starts an event. */
-export function WeekGrid({ days, occurrences, calendars, zone, now, today, slots, picked, ghost, ghostRef, onEvent, onSlot }: GridProps) {
+ *  is asked for, the free time. A click on an empty slot starts an event;
+ *  an event of a calendar you can write to is dragged to another time or
+ *  day, and its bottom edge to make it longer or shorter. */
+export function WeekGrid(props: GridProps) {
+  const { days, occurrences, calendars, zone, now, today, slots, picked, ghost, ghostRef, onEvent, onSlot, movable, grab, dragging, isClick } = props;
   const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = px(SCROLL_TO_HOUR * 60) - 6;
@@ -44,7 +61,9 @@ export function WeekGrid({ days, occurrences, calendars, zone, now, today, slots
       style={calColour(calendars.get(o.calendar)?.colour)}
       aria-pressed={picked === o.key}
       aria-label={eventLabel(o, day, zone, calendars.get(o.calendar))}
-      onClick={(e) => onEvent(o, e.currentTarget)}
+      data-dragging={dragging === o.key || undefined}
+      {...dragBy(props, o, (e) => ({ dayPx: widthOf(e, ".cal-week-allday-col") }))}
+      onClick={(e) => isClick() && onEvent(o, e.currentTarget)}
     >
       {o.title}
     </button>
@@ -87,7 +106,7 @@ export function WeekGrid({ days, occurrences, calendars, zone, now, today, slots
                   key={c.day}
                   className="cal-week-col"
                   onClick={(e) => {
-                    if (e.target !== e.currentTarget) return;
+                    if (!isClick() || e.target !== e.currentTarget) return;
                     const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
                     onSlot(c.day, Math.max(0, Math.min(DAY_MINUTES - 30, Math.floor((y / HOUR_PX) * 2) * 30)), null);
                   }}
@@ -99,6 +118,7 @@ export function WeekGrid({ days, occurrences, calendars, zone, now, today, slots
                   ))}
                   {c.timed.map((p) => {
                     const calendar = calendars.get(p.occurrence.calendar);
+                    const scale = (e: PointerEvent<HTMLElement>): Scale => ({ dayPx: widthOf(e, ".cal-week-col"), minutePx: HOUR_PX / 60 });
                     return (
                       <button
                         key={p.occurrence.key}
@@ -107,6 +127,8 @@ export function WeekGrid({ days, occurrences, calendars, zone, now, today, slots
                         aria-pressed={picked === p.occurrence.key}
                         aria-label={eventLabel(p.occurrence, c.day, zone, calendar)}
                         data-free={!p.occurrence.busy || undefined}
+                        data-dragging={dragging === p.occurrence.key || undefined}
+                        {...dragBy(props, p.occurrence, scale)}
                         style={{
                           ...calColour(calendar?.colour),
                           top: px(p.top) + 1,
@@ -114,10 +136,13 @@ export function WeekGrid({ days, occurrences, calendars, zone, now, today, slots
                           left: `calc(${(p.lane * 100) / p.lanes}% + 2px)`,
                           width: `calc(${100 / p.lanes}% - 4px)`,
                         }}
-                        onClick={(e) => onEvent(p.occurrence, e.currentTarget)}
+                        onClick={(e) => isClick() && onEvent(p.occurrence, e.currentTarget)}
                       >
                         <span className="cal-event-title">{p.occurrence.title}</span>
                         <span className="cal-event-time">{timesOn(p.occurrence.when, c.day, zone)}</span>
+                        {movable(p.occurrence) && !p.after && (
+                          <span className="cal-event-grip" aria-hidden="true" onPointerDown={(e) => grab(p.occurrence, "end", scale(e), e)} />
+                        )}
                       </button>
                     );
                   })}

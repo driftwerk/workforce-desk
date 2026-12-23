@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
-import type { Calendar, GoogleAccount, Occurrence, SavedView, Slot } from "./api";
+import type { Act, ActState, Calendar, GoogleAccount, Occurrence, SavedView, Slot } from "./api";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, setSoon: () => undefined, remove: () => undefined, watch: () => () => undefined } }));
 
@@ -13,24 +13,68 @@ vi.mock("../ui/askDesk", async (original) => ({
   askDeskTo: (text: string) => (asked.sent.push(text), true),
 }));
 
+interface Kept {
+  act: Act;
+  state: ActState;
+  said?: string;
+  before?: Occurrence[];
+}
+
 /** The hub's calendars for tests, answering the routes as the hub does: a
- *  change made with an old revision is refused with a 409, and a saved
- *  view is always given whole. */
+ *  change made with an old revision is refused with a 409, one to a
+ *  connected calendar waits for `decide`, and a saved view is always given
+ *  whole. */
 class CalendarsHub {
   calendars: Calendar[] = [];
   views: SavedView[] = [];
   events: Occurrence[] = [];
-  removed: Occurrence[] = [];
+  acts = new Map<string, Kept>();
   google: GoogleAccount[] = [];
   slots: Slot[] = [];
   calls: { method: string; path: string; body?: unknown }[] = [];
   private next = 0;
+  private apply(act: Act): void {
+    const [kind, spec] = Object.entries(act)[0] as [keyof Act & string, Record<string, unknown>];
+    const { calendar, event, series: _series, scope, occurrence, revision, ...fields } = spec;
+    if (kind === "create") {
+      this.events.push(occ(`e-${++this.next}`, { calendar: calendar as string, ...fields, editable: true, revision: 1 }));
+      return;
+    }
+    const at = scope === "this" ? occurrence : undefined;
+    const found = this.events.find((o) => o.id === event && (!at || o.occurrence === at));
+    if (!found) throw new HubError(404, "That event is gone.");
+    if (revision !== undefined && revision !== found.revision) throw new HubError(409, "It changed meanwhile; here it is now.");
+    if (kind === "delete") this.events = this.events.filter((o) => (at ? o !== found : o.id !== event));
+    else Object.assign(found, fields, { revision: (found.revision ?? 1) + 1 });
+  }
+  /** Makes or keeps a change: at once on a Desk calendar, else asked. */
+  private act(act: Act): unknown {
+    const calendar = this.calendars.find((c) => c.id === Object.values(act)[0].calendar);
+    if (!calendar) throw new HubError(404, "There’s no such calendar of yours.");
+    const id = `act-${++this.next}`;
+    if (calendar.source.kind !== "desk") {
+      this.acts.set(id, { act, state: "asking" });
+      return { asking: { act: id, batch: { id: `batch-${id}`, since: "2026-12-22T10:00:00Z", card: `card-${id}` } } };
+    }
+    const before = structuredClone(this.events);
+    this.apply(act);
+    this.acts.set(id, { act, state: "done", before });
+    return { done: { act: id, undo: true } };
+  }
+  /** The person's go-ahead for the change `id`, or not. */
+  decide(id: string, go: boolean): void {
+    const kept = this.acts.get(id)!;
+    if (!go) return void Object.assign(kept, { state: "refused", said: "You said no to it, so it wasn’t made." });
+    const before = structuredClone(this.events);
+    this.apply(kept.act);
+    Object.assign(kept, { state: "done", before });
+  }
   answer(method: string, path: string, body?: unknown): unknown {
     this.calls.push({ method, path, body });
     const [route] = path.split("?");
     const parts = route!.replace(/^\/api\/desk\//, "").split("/").map(decodeURIComponent);
     if (parts[0] === "connections") return { connectors: [{ id: "google", name: "Google", signIn: "app", signInReady: true, app: "ready", connections: [], usedBy: [], fields: [] }] };
-    const [, a, b, c, d] = parts;
+    const [, a, b] = parts;
     const b_ = (body ?? {}) as Record<string, unknown>;
     if (!a) {
       if (method === "GET") return structuredClone({ calendars: this.calendars, views: this.views, sources: { mac: false, caldav: false } });
@@ -42,6 +86,16 @@ class CalendarsHub {
     if (a === "google") return { accounts: this.google };
     if (a === "events") return { occurrences: structuredClone(this.events.filter((o) => this.calendars.find((x) => x.id === o.calendar)?.shown)), problems: [], cut: false };
     if (a === "free") return { slots: this.slots };
+    if (a === "act") return this.act(b_ as Act);
+    if (a === "acts") {
+      const kept = this.acts.get(b!);
+      if (!kept) throw new HubError(404, "There’s no such change of yours.");
+      if (method === "GET") return { act: { id: b, state: kept.state, said: kept.said ?? null, undo_until: kept.state === "done" ? "2026-12-22T10:10:00Z" : null } };
+      if (kept.state !== "done" || !kept.before) throw new HubError(404, "It’s too late to take that back.");
+      this.events = kept.before;
+      kept.state = "undone";
+      return { done: { act: b, undo: false } };
+    }
     if (a === "views") {
       if (method === "POST") {
         const view = { id: `v-${++this.next}`, ...(b_ as { name: string; calendars: string[] }) };
@@ -59,32 +113,6 @@ class CalendarsHub {
     }
     const calendar = this.calendars.find((x) => x.id === a);
     if (!calendar) throw new HubError(404, "There’s no such calendar of yours.");
-    if (b === "events") {
-      if (d === "restore") {
-        const back = this.removed.find((o) => o.id === c && o.occurrence === b_.occurrence);
-        if (!back) throw new HubError(404, "That occurrence wasn't removed, so there's nothing to bring back.");
-        this.removed = this.removed.filter((o) => o !== back);
-        this.events.push(back);
-        return { occurrence: back };
-      }
-      if (method === "POST") {
-        const made = occ(`e-${++this.next}`, { calendar: a, ...(b_ as object), editable: true, revision: 1 });
-        this.events.push(made);
-        return { occurrence: made };
-      }
-      const at = new URLSearchParams(path.split("?")[1]).get("occurrence") ?? (b_.occurrence as string | undefined);
-      const event = this.events.find((o) => o.id === c && (!at || o.occurrence === at));
-      if (!event) throw new HubError(404, "That event is gone.");
-      if (method === "DELETE") {
-        if (at) this.removed.push(event);
-        this.events = this.events.filter((o) => o !== event && (at || o.id !== c));
-        return { removed: true };
-      }
-      const { revision, scope: _scope, occurrence: _occurrence, ...fields } = b_ as { revision?: number; scope?: string; occurrence?: string };
-      if (revision !== undefined && revision !== event.revision) throw new HubError(409, "It changed meanwhile; here it is now.");
-      Object.assign(event, fields, { revision: (event.revision ?? 1) + 1 });
-      return { occurrence: event };
-    }
     if (method === "DELETE") {
       this.calendars = this.calendars.filter((x) => x !== calendar);
       return { removed: true };
@@ -163,6 +191,18 @@ const shown = async () => {
   await settled();
 };
 const eventsAsked = () => hub.calls.filter((c) => c.path.startsWith("/api/desk/calendars/events"));
+const changes = () => hub.calls.filter((c) => c.path === "/api/desk/calendars/act");
+const weekly = (day: string) =>
+  occ(`plans/standup/${day}`, {
+    calendar: "plans",
+    id: "standup",
+    title: "Standup",
+    occurrence: `2026-12-${day}T09:30:00Z`,
+    recurring: true,
+    editable: true,
+    revision: 4,
+    when: { start: `2026-12-${day}T09:30:00Z`, end: `2026-12-${day}T09:45:00Z` },
+  });
 
 describe("the store", () => {
   it("keeps calendars of the hub Desk runs only, in their order", async () => {
@@ -443,11 +483,14 @@ describe("event details", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await settled();
     expect(screen.getByRole("alert").textContent).toContain("It changed meanwhile");
-    await settled();
-    expect(hub.calls.findLast((c) => c.method === "PATCH")?.body).toEqual({
-      title: "Launch day",
-      when: { start: "2026-12-23T09:00:00.000Z", end: "2026-12-23T10:00:00.000Z", zone: "Europe/London" },
-      revision: 1,
+    expect(changes().at(-1)?.body).toEqual({
+      update: {
+        calendar: "plans",
+        event: "Launch",
+        title: "Launch day",
+        when: { start: "2026-12-23T09:00:00.000Z", end: "2026-12-23T10:00:00.000Z", zone: "Europe/London" },
+        revision: 1,
+      },
     });
   });
 
@@ -457,17 +500,12 @@ describe("event details", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await settled();
-    expect(hub.calls.find((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/plans/events/Launch");
+    expect(changes().at(-1)?.body).toEqual({ delete: { calendar: "plans", event: "Launch", revision: 1 } });
     expect(screen.queryByRole("button", { name: /^Launch/ })).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Deleted from Plans.");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settled();
-    expect(hub.calls.find((c) => c.method === "POST")?.body).toEqual({
-      title: "Launch",
-      when: { start: "2026-12-23T09:00:00Z", end: "2026-12-23T10:00:00Z" },
-      notes: "Ship it.",
-      busy: true,
-    });
+    expect(hub.calls.at(-2)).toMatchObject({ method: "POST", path: "/api/desk/calendars/acts/act-1/undo" });
     expect(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" })).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -484,8 +522,9 @@ describe("event details", () => {
     expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Launch party");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await settled();
-    expect(hub.calls.findLast((c) => c.method === "PATCH")?.body).toMatchObject({ title: "Launch party", revision: 2 });
+    expect(changes().at(-1)?.body).toMatchObject({ update: { title: "Launch party", revision: 2 } });
     expect(screen.queryByRole("dialog", { name: "Event details" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Changed in Plans.");
   });
 
   it("show an event changed elsewhere as it is now while it is being changed", async () => {
@@ -507,47 +546,32 @@ describe("event details", () => {
     expect(screen.getByRole("dialog", { name: "Event details" }).textContent).toContain("This event isn’t here any more");
   });
 
-  it("keep each occurrence of a repeating event apart, and change, delete or bring back only that one", async () => {
-    const weekly = (day: string) =>
-      occ(`plans/standup/${day}`, {
-        calendar: "plans",
-        id: "standup",
-        title: "Standup",
-        occurrence: `2026-12-${day}T09:30:00Z`,
-        recurring: true,
-        editable: true,
-        revision: 4,
-        when: { start: `2026-12-${day}T09:30:00Z`, end: `2026-12-${day}T09:45:00Z` },
-      });
-    hub.events = [weekly("22"), weekly("23")];
+  it("keep each occurrence of a repeating event apart, and change or delete only the ones picked", async () => {
+    hub.events = [weekly("22"), weekly("23"), weekly("24")];
     await shown();
-    const both = screen.getAllByRole("button", { name: "Standup, 09:30 to 09:45, Plans" });
-    expect(both).toHaveLength(2);
-    fireEvent.click(both[1]!);
-    expect(both[1]!.getAttribute("aria-pressed")).toBe("true");
-    expect(both[0]!.getAttribute("aria-pressed")).toBe("false");
+    const all = screen.getAllByRole("button", { name: "Standup, 09:30 to 09:45, Plans" });
+    expect(all).toHaveLength(3);
+    fireEvent.click(all[1]!);
+    expect(all[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(all[0]!.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const which = screen.getByRole("radiogroup", { name: "Which of its events" });
+    expect(within(which).getAllByRole("radio").map((r) => r.textContent)).toEqual(["This event", "This and following", "All events"]);
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Standup, late" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await settled();
-    expect(hub.calls.findLast((c) => c.method === "PATCH")).toMatchObject({
-      path: "/api/desk/calendars/plans/events/standup",
-      body: { title: "Standup, late", scope: "this", occurrence: "2026-12-23T09:30:00Z", revision: 4 },
+    expect(changes().at(-1)?.body).toMatchObject({
+      update: { calendar: "plans", event: "standup", title: "Standup, late", scope: "this", occurrence: "2026-12-23T09:30:00Z", revision: 4 },
     });
     fireEvent.click(screen.getAllByRole("button", { name: /^Standup/ })[0]!);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("radio", { name: "This and following" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await settled();
-    expect(hub.calls.findLast((c) => c.method === "DELETE")?.path).toBe("/api/desk/calendars/plans/events/standup?scope=this&occurrence=2026-12-22T09%3A30%3A00Z");
-    expect(screen.getAllByRole("button", { name: /^Standup/ })).toHaveLength(1);
-    expect(screen.getByRole("status").textContent).toContain("Deleted from Plans.");
+    expect(changes().at(-1)?.body).toEqual({ delete: { calendar: "plans", event: "standup", scope: "following", occurrence: "2026-12-22T09:30:00Z", revision: 4 } });
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settled();
-    expect(hub.calls.findLast((c) => c.method === "POST")).toMatchObject({
-      path: "/api/desk/calendars/plans/events/standup/restore",
-      body: { occurrence: "2026-12-22T09:30:00Z" },
-    });
-    expect(screen.getAllByRole("button", { name: /^Standup/ })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^Standup/ })).toHaveLength(3);
   });
 
   it("open only a web page as the event's link", () => {
@@ -573,6 +597,8 @@ describe("a new event", () => {
     const form = screen.getByRole("dialog", { name: "New event" });
     expect(within(form).getByRole("radio", { name: /Plans/ }).getAttribute("aria-checked")).toBe("true");
     expect(within(form).queryByRole("radio", { name: /Work/ })).toBeNull();
+    expect(within(form).queryByRole("radio", { name: /UK holidays/ })).toBeNull();
+    expect(form.textContent).toContain("A Desk calendar: saves straight away.");
     fireEvent.change(within(form).getByLabelText("Title"), { target: { value: "Retro" } });
     fireEvent.change(within(form).getByLabelText("From day"), { target: { value: "2026-12-24" } });
     fireEvent.change(within(form).getByLabelText("From time"), { target: { value: "14:00" } });
@@ -580,17 +606,35 @@ describe("a new event", () => {
     fireEvent.change(within(form).getByLabelText("To time"), { target: { value: "15:00" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await settled();
-    expect(hub.calls.find((c) => c.method === "POST")).toEqual({
-      method: "POST",
-      path: "/api/desk/calendars/plans/events",
-      body: { title: "Retro", when: { start: "2026-12-24T14:00:00.000Z", end: "2026-12-24T15:00:00.000Z", zone: "Europe/London" } },
+    expect(changes()[0]?.body).toEqual({
+      create: { calendar: "plans", title: "Retro", when: { start: "2026-12-24T14:00:00.000Z", end: "2026-12-24T15:00:00.000Z", zone: "Europe/London" } },
     });
+    expect(screen.queryByRole("dialog", { name: "New event" })).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Added to Plans.");
     expect(screen.getByRole("button", { name: "Retro, 14:00 to 15:00, Plans" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settled();
-    expect(hub.calls.find((c) => c.method === "DELETE")?.path).toMatch(/^\/api\/desk\/calendars\/plans\/events\/e-\d+$/);
     expect(screen.queryByRole("button", { name: /^Retro/ })).toBeNull();
+  });
+
+  it("goes on a Google calendar you can write to once you let it, on a card", async () => {
+    hub.calendars = [{ ...WORK, writable: true }, { ...PLANS }];
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "+ New event" }));
+    const form = screen.getByRole("dialog", { name: "New event" });
+    fireEvent.click(within(form).getByRole("radio", { name: /Work/ }));
+    expect(form.textContent).toContain("Asks you first, then saves to Google · Work.");
+    fireEvent.change(within(form).getByLabelText("Title"), { target: { value: "Retro" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await settled();
+    expect(changes()[0]?.body).toMatchObject({ create: { calendar: "work", title: "Retro" } });
+    expect(document.querySelector(".cal-asking")?.textContent).toContain("Waiting for your go-ahead: added to Work.");
+    expect(hub.events.some((o) => o.title === "Retro")).toBe(false);
+    hub.decide("act-1", true);
+    await act(() => store.calendarsMoved(local));
+    expect(document.querySelector(".cal-asking")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Added to Work.");
+    expect(screen.getByRole("button", { name: /^Retro/ })).toBeTruthy();
   });
 
   it("starts from an empty slot clicked in the week, and from a day in the month", async () => {
@@ -612,11 +656,106 @@ describe("a new event", () => {
   });
 
   it("offers to start a Desk calendar when there is none to add it to", async () => {
-    hub.calendars = [{ ...WORK }];
+    hub.calendars = [{ ...WORK }, { ...HOLIDAYS }];
     await shown();
     fireEvent.click(screen.getByRole("button", { name: "+ New event" }));
     fireEvent.click(screen.getByRole("button", { name: "New Desk calendar" }));
     expect(store.useCalendars.getState().adding).toBe("new");
+  });
+});
+
+describe("dragging an event", () => {
+  const drag = (el: Element, dy: number, grip = false) => {
+    fireEvent.pointerDown(grip ? el.querySelector(".cal-event-grip")! : el, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { clientX: 0, clientY: dy });
+    fireEvent.pointerUp(window, { clientX: 0, clientY: dy });
+  };
+
+  it("moves it at once, and the hub makes it", async () => {
+    await shown();
+    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), 56);
+    expect(screen.getByRole("button", { name: "Launch, 10:00 to 11:00, Plans" })).toBeTruthy();
+    await settled();
+    expect(changes()[0]?.body).toEqual({
+      update: { calendar: "plans", event: "Launch", when: { start: "2026-12-23T10:00:00.000Z", end: "2026-12-23T11:00:00.000Z" }, revision: 1 },
+    });
+    expect(screen.getByRole("button", { name: "Launch, 10:00 to 11:00, Plans" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Moved Launch.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("makes it longer by its bottom edge, snapped to quarter hours", async () => {
+    await shown();
+    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), 20, true);
+    await settled();
+    expect(changes()[0]?.body).toMatchObject({ update: { when: { start: "2026-12-23T09:00:00.000Z", end: "2026-12-23T10:15:00.000Z" } } });
+  });
+
+  it("goes back where it was when the hub refuses it", async () => {
+    await shown();
+    hub.events.find((o) => o.id === "Launch")!.revision = 2;
+    hub.events.find((o) => o.id === "Launch")!.title = "Launch party";
+    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), 56);
+    await settled();
+    expect(screen.getByRole("button", { name: "Launch party, 09:00 to 10:00, Plans" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("It changed meanwhile");
+  });
+
+  it("stays a click when it barely moves, and can't drag what you can't change", async () => {
+    await shown();
+    const dentist = screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" });
+    expect(dentist.getAttribute("data-movable")).toBeNull();
+    drag(dentist, 56);
+    await settled();
+    expect(changes()).toEqual([]);
+    const launch = screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" });
+    drag(launch, 2);
+    fireEvent.click(launch);
+    expect(screen.getByRole("dialog", { name: "Event details" })).toBeTruthy();
+    expect(changes()).toEqual([]);
+  });
+
+  it("moves it to another day in the month", async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 100, height: 80 } as DOMRect);
+    await shown();
+    fireEvent.click(screen.getByRole("radio", { name: "Month" }));
+    await settled();
+    const chip = screen.getByRole("button", { name: /^Launch/ });
+    fireEvent.pointerDown(chip, { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { clientX: 210, clientY: 85 });
+    fireEvent.pointerUp(window, { clientX: 210, clientY: 85 });
+    rect.mockRestore();
+    await settled();
+    expect(changes()[0]?.body).toMatchObject({ update: { when: { start: "2027-01-01T09:00:00.000Z", end: "2027-01-01T10:00:00.000Z" } } });
+  });
+
+  it("asks which of a repeating event's occurrences move, and Google offers no 'following'", async () => {
+    hub.calendars = [{ ...WORK, writable: true }, { ...PLANS }];
+    hub.events = [
+      weekly("22"),
+      occ("work/g1_22", { calendar: "work", id: "g1_22", series: "g1", title: "Review", occurrence: "2026-12-22T14:00:00Z", recurring: true, editable: true, when: { start: "2026-12-22T14:00:00Z", end: "2026-12-22T15:00:00Z" } }),
+    ];
+    await shown();
+    drag(screen.getByRole("button", { name: "Standup, 09:30 to 09:45, Plans" }), 56);
+    const desk = screen.getByRole("dialog", { name: "Move a repeating event" });
+    expect(within(desk).getAllByRole("button").map((b) => b.textContent)).toEqual(["This event", "This and following", "All events", ""]);
+    expect(screen.getByRole("button", { name: "Standup, 10:30 to 10:45, Plans" })).toBeTruthy();
+    fireEvent.click(within(desk).getByRole("button", { name: "All events" }));
+    await settled();
+    expect(changes()[0]?.body).toMatchObject({ update: { event: "standup", scope: "all", occurrence: "2026-12-22T09:30:00Z", when: { start: "2026-12-22T10:30:00.000Z" } } });
+
+    drag(screen.getByRole("button", { name: "Review, 14:00 to 15:00, Work" }), 56);
+    const google = screen.getByRole("dialog", { name: "Move a repeating event" });
+    expect(within(google).queryByRole("button", { name: "This and following" })).toBeNull();
+    expect(google.textContent).toContain("Asks you first, then saves to Google · Work.");
+    fireEvent.click(within(google).getByRole("button", { name: "This event" }));
+    await settled();
+    expect(changes()[1]?.body).toMatchObject({ update: { calendar: "work", event: "g1_22", series: "g1", scope: "this" } });
+    expect(screen.getByRole("button", { name: "Review, 15:00 to 16:00, Work" })).toBeTruthy();
+    hub.decide("act-2", false);
+    await act(() => store.calendarsMoved(local));
+    expect(screen.getByRole("button", { name: "Review, 14:00 to 15:00, Work" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("You said no to it");
   });
 });
 

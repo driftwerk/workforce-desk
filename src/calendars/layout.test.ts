@@ -10,6 +10,8 @@ import {
   inLanes,
   instantOf,
   monthCells,
+  shifted,
+  snapped,
   nowOn,
   rangeText,
   segment,
@@ -203,3 +205,36 @@ describe("the form's times", () => {
     expect(whenOf({ allDay: false, from: "", fromTime: "10:00", to: "2026-12-22", toTime: "11:00" }, LONDON)).toEqual({ said: "Say when it starts and ends." });
   });
 });
+
+describe("dragging", () => {
+  const LONDON = "Europe/London";
+  const timed: When = { start: "2026-12-22T09:00:00Z", end: "2026-12-22T10:00:00Z", zone: LONDON };
+
+  it("snaps to quarter hours", () => {
+    expect([snapped(7), snapped(8), snapped(-8), snapped(-7), snapped(52)]).toEqual([0, 15, -15, 0, 45]);
+  });
+
+  it("moves a timed event whole, keeping how long it is and its zone", () => {
+    expect(shifted(timed, 1, 90, LONDON)).toEqual({ start: "2026-12-23T10:30:00.000Z", end: "2026-12-23T11:30:00.000Z", zone: LONDON });
+    expect(shifted(timed, 0, 15 * 60, LONDON)).toEqual({ start: "2026-12-23T00:00:00.000Z", end: "2026-12-23T01:00:00.000Z", zone: LONDON });
+    expect(shifted(timed, 0, -10 * 60, LONDON)).toEqual({ start: "2026-12-21T23:00:00.000Z", end: "2026-12-22T00:00:00.000Z", zone: LONDON });
+  });
+
+  it("keeps the wall-clock time across a clock change", () => {
+    const before: When = { start: "2026-03-28T09:00:00Z", end: "2026-03-28T10:00:00Z" };
+    expect(shifted(before, 1, 0, LONDON)).toEqual({ start: "2026-03-29T08:00:00.000Z", end: "2026-03-29T09:00:00.000Z" });
+  });
+
+  it("pulls only the end, never shorter than a quarter hour", () => {
+    expect(shifted(timed, 0, 45, LONDON, "end")).toEqual({ start: "2026-12-22T09:00:00.000Z", end: "2026-12-22T10:45:00.000Z", zone: LONDON });
+    expect(shifted(timed, 0, -120, LONDON, "end")).toEqual({ start: "2026-12-22T09:00:00.000Z", end: "2026-12-22T09:15:00.000Z", zone: LONDON });
+  });
+
+  it("moves all-day events by days, and their end no earlier than a day", () => {
+    const allDay: When = { date: "2026-12-24", until: "2026-12-26" };
+    expect(shifted(allDay, 3, 0, LONDON)).toEqual({ date: "2026-12-27", until: "2026-12-29" });
+    expect(shifted(allDay, 2, 0, LONDON, "end")).toEqual({ date: "2026-12-24", until: "2026-12-28" });
+    expect(shifted(allDay, -5, 0, LONDON, "end")).toEqual({ date: "2026-12-24", until: "2026-12-25" });
+  });
+});
+

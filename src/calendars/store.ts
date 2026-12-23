@@ -5,12 +5,14 @@ import { HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import { plainError } from "../ui/plainError";
+import type { DeskBatch } from "../chat/types";
 import {
   CALENDARS_FEATURE,
   calendarsOf,
+  type Act,
+  type ActAnswer,
   type Calendar,
   type CalendarChange,
-  type EventFields,
   type GoogleAccount,
   type Listing,
   type NewCalendar,
@@ -18,6 +20,7 @@ import {
   type SavedView,
   type Slot,
   type ViewFields,
+  type When,
   type Window,
 } from "./api";
 import { daysShown, step, todayIn, windowOf, type Day, type Mode } from "./layout";
@@ -26,8 +29,26 @@ import { daysShown, step, todayIn, windowOf, type Day, type Mode } from "./layou
 // saved views (read when the hub's link opens and whenever it says they
 // changed), and the events of each window looked at, kept by view and
 // window so going back to one shows it at once while it is read again.
+// A change made on the screen shows at once and goes back if the hub
+// refuses it; one waiting for your go-ahead shows its card, and what
+// became of it once the hub says your calendars changed.
 
 export type Pane = "google" | "ics" | "new" | "mac" | "caldav";
+
+/** What was just done, in words: the change to take back, where it can be,
+ *  and the card asking for your go-ahead, while it asks. */
+export interface Notice {
+  said: string;
+  undo: string | null;
+  card?: DeskBatch;
+}
+
+/** A change waiting for your go-ahead: the occurrence it moved, and what
+ *  is said once it is made. */
+interface Asking {
+  key?: string;
+  done: string;
+}
 
 interface CalendarsState {
   listed: boolean;
@@ -45,6 +66,10 @@ interface CalendarsState {
   problem: string | null;
   /** The add sheet, open on this pane. */
   adding: Pane | null;
+  /** Where events moved on the screen show until the hub has them, by key. */
+  moved: Record<string, When>;
+  asking: Record<string, Asking>;
+  notice: Notice | null;
 }
 
 export const viewerZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -62,6 +87,9 @@ const initial = (): CalendarsState => ({
   slots: {},
   problem: null,
   adding: null,
+  moved: {},
+  asking: {},
+  notice: null,
 });
 
 export const useCalendars = create<CalendarsState>(initial);
@@ -161,11 +189,11 @@ export async function readAll(): Promise<void> {
   await Promise.all([readListed(), readWindow()]);
 }
 
-/** The hub said your calendars changed: the list again, and the window
- *  when Calendars is open. */
+/** The hub said your calendars changed: the list again, the window when
+ *  Calendars is open, and what became of the changes asked. */
 export async function calendarsMoved(hub: HubAccount): Promise<void> {
   if (calendarsHub(useChat.getState())?.id !== hub.id) return;
-  await (useDesk.getState().view === "calendars" ? readAll() : readListed());
+  await Promise.all([useDesk.getState().view === "calendars" ? readAll() : readListed(), settleAsked()]);
 }
 
 /** Opens Calendars on a saved view, or on Everything. */
@@ -233,37 +261,68 @@ export async function removeCalendar(id: string): Promise<void> {
   await readWindow();
 }
 
-/** Adds an event to a Desk calendar: the occurrence the hub made. */
-export async function createEvent(calendar: string, fields: EventFields): Promise<Occurrence> {
-  const made = await api().create(calendar, fields);
-  await readWindow();
-  return made;
-}
+export const setNotice = (notice: Notice | null): void => useCalendars.setState({ notice });
 
-const which = (o: Pick<Occurrence, "recurring" | "occurrence">) => (o.recurring && o.occurrence ? { scope: "this" as const, occurrence: o.occurrence } : {});
+const unmoved = (key: string | undefined) => (s: CalendarsState) => ({ moved: key ? without(s.moved, key) : s.moved });
 
-/** Changes an event of a Desk calendar. One changed meanwhile reads the
+/** What the hub answered a change, said: made, or its card. */
+const told = (answer: ActAnswer, how: Asking): void => {
+  if ("done" in answer) return setNotice({ said: how.done, undo: answer.done.undo ? answer.done.act : null });
+  const { act, batch } = answer.asking;
+  useCalendars.setState((s) => ({ asking: { ...s.asking, [act]: how }, notice: { said: `Waiting for your go-ahead: ${how.done.charAt(0).toLowerCase()}${how.done.slice(1)}`, undo: null, card: batch } }));
+};
+
+/** Makes a change from the screen. An event moved shows where it went at
+ *  once, and goes back if the hub refuses; one changed meanwhile reads the
  *  window again, and the hub's words are thrown. */
-export async function updateEvent(o: Occurrence, fields: EventFields): Promise<void> {
+export async function change(act: Act, how: Asking & { when?: When }): Promise<void> {
+  const { key, when, done } = how;
+  if (key && when) useCalendars.setState((s) => ({ moved: { ...s.moved, [key]: when } }));
+  let answer: ActAnswer;
   try {
-    await api().update(o.calendar, o.id, { ...fields, ...which(o), revision: o.revision });
+    answer = await api().act(act);
   } catch (e) {
+    useCalendars.setState(unmoved(key));
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) await readWindow();
     throw e;
   }
-  await readWindow();
+  if ("done" in answer) {
+    await readWindow();
+    useCalendars.setState(unmoved(key));
+  }
+  told(answer, { key, done });
 }
 
-export async function deleteEvent(o: Pick<Occurrence, "calendar" | "id" | "recurring" | "occurrence">): Promise<void> {
-  await api().delete(o.calendar, o.id, which(o));
-  await readWindow();
+/** Takes back the change `id`: at once on a Desk calendar, else asked on
+ *  a card as it was. */
+export async function undoChange(id: string): Promise<void> {
+  const answer = await api().undo(id);
+  if ("done" in answer) {
+    await readWindow();
+    return setNotice(null);
+  }
+  told(answer, { done: "Taken back." });
 }
 
-/** Brings back one occurrence of a repeating Desk event deleted on its own. */
-export async function restoreOccurrence(o: Pick<Occurrence, "calendar" | "id" | "occurrence">): Promise<void> {
-  if (!o.occurrence) return;
-  await api().restore(o.calendar, o.id, o.occurrence);
+/** Reads where each change asked stands, and says how those that ended
+ *  went: made, said no to, or not made. */
+export async function settleAsked(): Promise<void> {
+  const asked = Object.entries(useCalendars.getState().asking);
+  if (!asked.length) return;
+  const read = await Promise.all(asked.map(async ([id, how]) => ({ id, how, acted: await api().acted(id).catch(() => null) })));
+  const ended = read.filter(({ acted }) => acted?.state !== "asking");
+  if (!ended.length) return;
   await readWindow();
+  useCalendars.setState((s) => ({
+    asking: ended.reduce((all, { id }) => without(all, id), s.asking),
+    moved: ended.reduce((all, { how }) => (how.key ? without(all, how.key) : all), s.moved),
+  }));
+  const last = ended[ended.length - 1]!;
+  setNotice(
+    last.acted?.state === "done"
+      ? { said: [last.how.done, last.acted.said].filter(Boolean).join(" "), undo: last.acted.undo_until ? last.id : null }
+      : { said: last.acted?.said ?? "It wasn’t made.", undo: null },
+  );
 }
 
 const tickedIds = (): string[] =>

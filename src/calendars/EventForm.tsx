@@ -1,29 +1,28 @@
 import { useId, useState } from "react";
 import { radioKeys } from "../ui/Dialog";
-import type { Calendar, Occurrence } from "./api";
+import { SegRadios } from "../ui/Segmented";
+import { creating, deleting, SCOPE_NAMES, scopesFor, updating } from "./acting";
+import type { Calendar, Occurrence, Scope } from "./api";
 import { calColour } from "./colour";
 import { dayName, draftOf, isAllDay, whenOf, type Draft } from "./layout";
 import { Said, useRun } from "./run";
-import { createEvent, deleteEvent, openAdding, restoreOccurrence, updateEvent } from "./store";
+import { change, openAdding } from "./store";
 
-/** What was just done, said in words, and how to take it back where it can be. */
-export interface Notice {
-  said: string;
-  undo: (() => Promise<void>) | null;
-}
+/** Where a change to an event of `calendar` goes, in words. */
+export const savesTo = (calendar: Calendar | undefined): string =>
+  !calendar ? "" : calendar.source.kind === "desk" ? "A Desk calendar: saves straight away." : `Asks you first, then saves to ${calendar.where}.`;
 
-type Stage = { kind: "form" } | ({ kind: "done" } & Notice);
-
-/** A new event on a Desk calendar, or one being changed: its title, when
- *  it is and (new) which calendar. It saves straight away, and what was
- *  done can be taken back. An event changed meanwhile shows as it is now. */
+/** A new event on any calendar you can write to, or one being changed: its
+ *  title, when it is, (new) which calendar and (repeating) which of its
+ *  occurrences. A Desk calendar's saves straight away; any other's asks
+ *  for your go-ahead on a card first. What was done can be taken back
+ *  beside the grid. An event changed meanwhile shows as it is now. */
 export function EventForm({
   zone,
   writable,
   draft: first,
   editing,
   onDraft,
-  onDeleted,
   onClose,
 }: {
   zone: string;
@@ -32,15 +31,13 @@ export function EventForm({
   draft: Draft;
   editing?: { occurrence: Occurrence; calendar: Calendar };
   onDraft?: (d: Draft) => void;
-  /** An event deleted: said where it outlives the form, which goes with it. */
-  onDeleted?: (n: Notice) => void;
   onClose: () => void;
 }) {
   const id = useId();
   const [title, setTitle] = useState(editing?.occurrence.title ?? "");
   const [draft, setDraftState] = useState(first);
   const [calendar, setCalendar] = useState(editing?.calendar.id ?? writable[0]?.id ?? null);
-  const [stage, setStage] = useState<Stage>({ kind: "form" });
+  const [scope, setScope] = useState<Scope>("this");
   const [revision, setRevision] = useState(editing?.occurrence.revision);
   const { busy, said, say, run } = useRun();
   if (editing && editing.occurrence.revision !== revision) {
@@ -59,7 +56,7 @@ export function EventForm({
     return (
       <div className="cal-form">
         <b className="cal-form-head">{heading}</b>
-        <p className="small muted">For now, events are added to Desk calendars. Start one, then add this to it.</p>
+        <p className="small muted">None of your calendars can be written to from here yet. Start a Desk calendar, then add this to it.</p>
         <div className="cal-form-foot">
           <button type="button" className="btn btn-signal" onClick={() => openAdding("new")}>
             New Desk calendar
@@ -68,22 +65,8 @@ export function EventForm({
       </div>
     );
 
-  if (stage.kind === "done")
-    return (
-      <div className="cal-form">
-        <div className="cal-done" role="status">
-          <span>{stage.said}</span>
-          {stage.undo && (
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run(stage.undo!)}>
-              Undo
-            </button>
-          )}
-        </div>
-        <Said said={said} />
-      </div>
-    );
-
   const target = editing?.calendar ?? writable.find((c) => c.id === calendar);
+  const repeating = editing?.occurrence.recurring ? scopesFor(editing.calendar).map((s) => [s, SCOPE_NAMES[s]] as const) : null;
   const eventZone = editing && !isAllDay(editing.occurrence.when) ? editing.occurrence.when.zone : undefined;
   const save = () =>
     run(async () => {
@@ -91,34 +74,15 @@ export function EventForm({
       if ("said" in when) return say(when.said);
       if (!target) return say("Pick a calendar for it.");
       const fields = { title: title.trim(), when: when.when };
-      if (editing) {
-        await updateEvent(editing.occurrence, fields);
-        return onClose();
-      }
-      const made = await createEvent(target.id, fields);
-      setStage({
-        kind: "done",
-        said: `Added to ${target.name}.`,
-        undo: async () => {
-          await deleteEvent(made);
-          setStage({ kind: "form" });
-        },
-      });
+      await (editing
+        ? change(updating(editing.occurrence, fields, scope), { key: editing.occurrence.key, when: when.when, done: `Changed in ${target.name}.` })
+        : change(creating(target.id, fields), { done: `Added to ${target.name}.` }));
+      onClose();
     });
   const remove = () =>
     run(async () => {
       if (!editing) return;
-      const { occurrence: o, calendar: c } = editing;
-      await deleteEvent(o);
-      onDeleted?.({
-        said: `Deleted from ${c.name}.`,
-        undo:
-          o.recurring && o.occurrence
-            ? () => restoreOccurrence(o)
-            : async () => {
-                await createEvent(c.id, { title: o.title, when: o.when, notes: o.notes, location: o.location, busy: o.busy });
-              },
-      });
+      await change(deleting(editing.occurrence, scope), { done: `Deleted from ${editing.calendar.name}.` });
       onClose();
     });
 
@@ -153,6 +117,7 @@ export function EventForm({
           </span>
         </label>
       </div>
+      {repeating && <SegRadios label="Which of its events" options={repeating} value={scope} onPick={setScope} disabled={busy} />}
       {!editing && (
         <div role="radiogroup" aria-labelledby={`${id}-which`} className="cal-form-cals">
           <span id={`${id}-which`} className="field-label">
@@ -178,6 +143,7 @@ export function EventForm({
           ))}
         </div>
       )}
+      {editing && editing.calendar.source.kind !== "desk" && <span className="small faint">{savesTo(editing.calendar)}</span>}
       <Said said={said} />
       <div className="cal-form-foot">
         {editing ? (
@@ -185,7 +151,7 @@ export function EventForm({
             Delete
           </button>
         ) : (
-          <span className="small faint">A Desk calendar: saves straight away.</span>
+          <span className="small faint">{savesTo(target)}</span>
         )}
         <button type="submit" className="btn btn-signal" disabled={busy || !title.trim()}>
           Save
