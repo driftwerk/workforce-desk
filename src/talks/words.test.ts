@@ -73,6 +73,7 @@ describe("what a talk is doing", () => {
     expect(passingNote(said({ speaker: "person" }), n)).toBe("you stepped in · Desk and Quill see this");
     expect(passingNote(said({ passing: "queued" }), n)).toBe("sending…");
     expect(passingNote(said({ passing: "dropped" }), n)).toBe("not sent");
+    expect(passingNote(said({ speaker: "peer", passing: "kept" }), n)).toBe("outside text · written on Harbor");
     expect(passingNote(said({}), n)).toBeNull();
   });
 });

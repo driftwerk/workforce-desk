@@ -12,8 +12,6 @@ import type { Need, NeedAct, Snooze } from "./api";
 import { actOnNeed, allNeeds, needsHubs, pickedNeed, useNeedsYou, type Held } from "./store";
 import { backAt, KIND_LABEL } from "./words";
 import { TalkCard } from "../talks/TalkCard";
-import { useTalkRequests } from "../talks/requests";
-import type { TalkRef } from "../talks/store";
 import "../styles/needs.css";
 
 // Needs you: the item you picked, as its own channel. On top its card
@@ -31,13 +29,15 @@ const SNOOZES: { until: Snooze; label: string }[] = [
 export const answerOf = (picked: string | null, typed: string): string | null => typed.trim() || picked;
 
 /** The decision `need`, kept on `hub`, is, as its own card draws it: an
- *  agent's grouped asks, or a plan revision (only this computer's hub's
- *  plans are read whole); none for any other item. */
+ *  agent's grouped asks, a plan revision (only this computer's hub's plans
+ *  are read whole), or a request to talk; none for any other item. */
 const decisionOf = (hub: HubAccount | undefined, need: Need) =>
   need.approval && hub ? (
     <BatchCard hubId={hub.id} batch={{ id: need.approval.batch, since: need.approval.since, card: need.approval.card }} said={need.title} />
   ) : need.plan && hub?.local ? (
     <PlanCard mentioned={need.plan} />
+  ) : need.talk && hub ? (
+    <TalkCard talkRef={{ hubId: hub.id, id: need.talk.id }} said={need.title} />
   ) : null;
 
 /** The card of `need`, kept on `hubId`: settled, it folds to what came of
@@ -88,7 +88,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const suggested = need.choices.some((c) => c.suggested);
   const menu: MenuEntry[] = SNOOZES.map(({ until, label }) => ({ kind: "item", label, disabled: busy, onSelect: () => void run({ act: "snooze", until }) }));
   const decision = decisionOf(hub, need);
-  const decidedOnly = !!(need.approval || need.plan);
+  const decidedOnly = !!(need.approval || need.plan || need.talk);
   return (
     <section className="need-card" aria-label={need.title}>
       <div className="need-card-body">
@@ -231,35 +231,17 @@ function Item({ held, agent, hub }: { held: Held; agent: Agent | undefined; hub:
   );
 }
 
-/** An agent's request to talk to another, as its own page: its card, to
- *  answer, and once answered the conversation it opened. */
-function TalkNeed({ talkRef, title }: { talkRef: TalkRef; title: string }) {
-  return (
-    <main className="room needs-view" aria-label="Needs you">
-      <header className="channel-head need-head">
-        <div className="channel-title-row">
-          <span className="need-channel">Agents asking to talk</span>
-        </div>
-        <TalkCard key={talkRef.id} talkRef={talkRef} said={title} />
-      </header>
-    </main>
-  );
-}
-
 /** Needs you, in the main area: the item picked in the sidebar, else the
- *  first that waits on you or is snoozed, else the first request to talk. */
+ *  first that waits on you or is snoozed. */
 export function NeedsView() {
   const hubs = useChat(useShallow(needsHubs));
   const items = useNeedsYou((s) => s.items);
   const chosen = useNeedsYou((s) => s.picked);
-  const requests = useTalkRequests();
   const picked = pickedNeed({ items, picked: chosen });
   const first = allNeeds(items).find((h) => hubs.some((x) => x.id === h.hubId) && (h.need.state === "open" || h.need.state === "snoozed"));
-  const held = picked ?? (chosen?.talk ? null : first) ?? null;
+  const held = picked ?? first ?? null;
   const agent = useChat((s) => (held ? s.roster.find((a) => a.hubId === held.hubId && a.id === held.need.boss) : undefined));
   const hub = hubs.find((h) => h.id === held?.hubId);
-  const request = chosen?.talk ? { hubId: chosen.hubId, id: chosen.id } : !held && requests[0] ? { hubId: requests[0].hubId, id: requests[0].talk.id } : null;
-  if (request) return <TalkNeed talkRef={request} title={requests.find((r) => r.hubId === request.hubId && r.talk.id === request.id)?.title ?? "An agent asks to talk to another"} />;
   if (!held)
     return (
       <main className="room needs-view needs-empty" aria-label="Needs you">

@@ -131,6 +131,7 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
   const revoke = (g: GrantView) =>
     change(g.id, async () => {
       await api.revoke(g.id);
+      if (g.scope === "once") return setSaid("Removed. Its conversation has stopped.");
       setRevoked((r) => ({ ...r, [g.id]: g }));
       undoing.current.set(
         g.id,
@@ -143,12 +144,12 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
       try {
         await api.restore(g.id);
       } catch (e) {
-        if (!(e instanceof HubError && e.status === 404)) throw e;
+        if (!(e instanceof HubError && (e.status === 404 || e.status === 422))) throw e;
         forget(g.id);
-        throw new Error("Too late to undo: allow the pair again when its agent next asks.");
+        throw e.status === 404 ? new Error("Too late to undo: allow the pair again when its agent next asks.") : e;
       }
       forget(g.id);
-      setSaid(`${g.scope === "once" ? "Put back" : "Allowed again"}. The conversations it stopped stay stopped.`);
+      setSaid("Allowed again. The conversations it stopped stay stopped.");
     });
 
   const rows = grants ? pairRows(grants, revoked) : null;

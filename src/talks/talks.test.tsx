@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, ChatMessage, HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
+import type { Need } from "../needs/api";
 import type { GrantView, Talk, TalkMessage, TalkSettings, TalkView } from "./api";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
@@ -15,6 +16,7 @@ class TalksHub {
   settings: TalkSettings = { stopAfterMinutes: 30, tellOnStart: true, showInChat: true, ownHubsFree: false, ownHubs: [] };
   linked = true;
   late = false;
+  refuse: string | null = null;
   calls: { method: string; path: string; body?: unknown }[] = [];
 
   add(talk: Talk, messages: TalkMessage[] = []) {
@@ -33,6 +35,7 @@ class TalksHub {
       if (restore) {
         const was = this.gone.find((g) => g.id === id);
         if (!was || this.late) throw new HubError(404, "unknown");
+        if (this.refuse) throw new HubError(422, this.refuse);
         this.grants = [was, ...this.grants];
         return { grant: was };
       }
@@ -77,8 +80,7 @@ const { TALKS_FEATURE } = await import("./api");
 const { closeTalk, decideTalk, linkWith, resetTalks, stepIn, stopTalk, talksMoved, useTalks } = await import("./store");
 const { TalkRow } = await import("./TalkCard");
 const { TalkPanel } = await import("./TalkPanel");
-const { NeedsSection } = await import("../needs/NeedsSection");
-const { NeedsView } = await import("../needs/NeedsView");
+const { DecisionCard } = await import("../needs/NeedsView");
 const { resetNeeds } = await import("../needs/store");
 const { Agents, ownHubsOf, pairRows } = await import("../settings/Agents");
 
@@ -322,16 +324,38 @@ describe("the conversation in full", () => {
 });
 
 describe("Needs you", () => {
-  it("lists each request to talk, and opens its card", async () => {
+  const item = (over: Partial<Need> = {}): Need => ({
+    id: "n1",
+    boss: "desk",
+    kind: "approval",
+    state: "open",
+    blocking: true,
+    title: "Desk wants to talk to quill on far",
+    what: "About: Check the release notes against what shipped",
+    since: "2026-12-23T10:00:00Z",
+    choices: [
+      { label: "Allow once", suggested: false },
+      { label: "Allow for this pair", suggested: false },
+      { label: "No", suggested: false },
+    ],
+    forYou: false,
+    undo: false,
+    channel: "needs-you-desk-wants-to-talk",
+    talk: { id: "t1" },
+    ...over,
+  });
+
+  it("draws the hub's request item as the talk's own card, settled only by deciding it there", async () => {
     hub.add(talk("t1"));
     await talksMoved(home);
-    render(<NeedsSection />);
-    fireEvent.click(screen.getByRole("button", { name: /Desk wants to talk to Quill on Harbor/ }));
-    expect(useDesk.getState().view).toBe("needs");
-    cleanup();
-    render(<NeedsView />);
+    render(<DecisionCard hubId="home" need={item()} />);
     await settledDown();
     expect(screen.getByRole("group", { name: "Desk asks to talk to Quill" })).toBeTruthy();
+    for (const settles of ["Answer", "Not needed any more", "You decide, Desk"]) expect(screen.queryByRole("button", { name: settles })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Your answer" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await settledDown();
+    expect(hub.calls.find((c) => c.path === "/api/desk/agent-talks/t1/decide")?.body).toEqual({ choice: "no" });
   });
 });
 
@@ -368,6 +392,24 @@ describe("Settings → Agents", () => {
     await settledDown();
     expect(hub.calls.some((c) => c.method === "POST" && c.path === "/api/desk/agent-grants/g1/restore")).toBe(true);
     expect(screen.getByText("Always")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Desk and Quill" }));
+    await settledDown();
+    expect(hub.calls.some((c) => c.method === "DELETE" && c.path === "/api/desk/agent-grants/g2")).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("Removed. Its conversation has stopped.");
+    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+  });
+
+  it("says in the hub's words why a revoke can't be taken back, and lets the pair go", async () => {
+    hub.grants = [grant("g1")];
+    render(<Agents />);
+    await settledDown();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke Desk and Quill" }));
+    await settledDown();
+    hub.refuse = "The pair has been allowed anew since.";
+    fireEvent.click(screen.getByRole("button", { name: "Undo revoking Desk and Quill" }));
+    await settledDown();
+    expect(screen.getByRole("alert").textContent).toBe("The pair has been allowed anew since.");
+    expect(screen.queryByRole("button", { name: "Undo revoking Desk and Quill" })).toBeNull();
   });
 
   it("says when it is too late to take a revoke back, and lets the pair go", async () => {

@@ -212,10 +212,6 @@ export const openTalk = (ref: TalkRef): void => {
 
 export const closeTalk = (): void => useTalks.setState({ open: null });
 
-/** Every request waiting on you across `hubs`, each hub's newest first. */
-export const askingTalks = (lists: Record<string, TalkView[]>, hubs: readonly HubAccount[]): { hubId: string; talk: TalkView }[] =>
-  hubs.flatMap((h) => (lists[h.id] ?? []).filter((t) => t.state === "asking").map((talk) => ({ hubId: h.id, talk })));
-
 /** For a test: forget what was read and followed. */
 export const resetTalks = (): void => {
   watched.clear();

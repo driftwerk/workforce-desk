@@ -98,9 +98,18 @@ export const answered = (talk: Pick<Talk, "state" | "scope" | "until">, n: Names
 export const speakerName = (speaker: Speaker, n: Names): string =>
   speaker === "agent" ? n.agent : speaker === "peer" ? n.peer : speaker === "person" ? "You" : n.hub;
 
-/** What a message's place says beside its speaker. */
+/** What a message's place says beside its speaker: a reply is marked as
+ *  written outside, on the other hub. */
 export const passingNote = (m: Pick<TalkMessage, "speaker" | "passing">, n: Names): string | null =>
-  m.passing === "queued" ? "sending…" : m.passing === "dropped" ? "not sent" : m.speaker === "person" ? `you stepped in · ${n.agent} and ${n.peer} see this` : null;
+  m.passing === "queued"
+    ? "sending…"
+    : m.passing === "dropped"
+      ? "not sent"
+      : m.speaker === "person"
+        ? `you stepped in · ${n.agent} and ${n.peer} see this`
+        : m.speaker === "peer"
+          ? `outside text · written on ${n.hub}`
+          : null;
 
 /** A pair's OK, as Settings lists it: how long it holds, and since when or
  *  what then. */

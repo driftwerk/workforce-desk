@@ -18,12 +18,10 @@ export interface Held {
   need: Need;
 }
 
-/** The item open in Needs you: one of the list, or an agent's request to
- *  talk to another (`talk`). */
+/** The item open in Needs you. */
 export interface Picked {
   hubId: string;
   id: string;
-  talk?: true;
 }
 
 interface NeedsYou {
@@ -69,7 +67,7 @@ export const allNeeds = (items: Record<string, Need[]>): Held[] => {
 
 /** The item `picked`, as it stands. */
 export const pickedNeed = (s: NeedsYou): Held | null => {
-  const need = s.picked && !s.picked.talk && s.items[s.picked.hubId]?.find((x) => x.id === s.picked!.id);
+  const need = s.picked && s.items[s.picked.hubId]?.find((x) => x.id === s.picked!.id);
   return need ? { hubId: s.picked!.hubId, need } : null;
 };
 
@@ -81,13 +79,6 @@ export function openNeed(hubId: string, id: string): void {
   useDesk.getState().setView("needs");
   const hub = hubOf(hubId);
   if (hub && !useNeedsYou.getState().items[hubId]?.some((x) => x.id === id)) void needsMoved(hub);
-}
-
-/** Opens agent talk `id`'s request on hub `hubId` in Needs you. */
-export function openTalkNeed(hubId: string, id: string): void {
-  useNeedsYou.setState({ picked: { hubId, id, talk: true } });
-  useUi.getState().closeSettings();
-  useDesk.getState().setView("needs");
 }
 
 /** Does `act` with item `id` on hub `hubId`: the item as it stands after,
