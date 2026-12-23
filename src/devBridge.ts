@@ -51,6 +51,7 @@ let settings = {
   sessionNames: {} as Record<string, string>,
   layoutOnHub: false,
   emoticons: true,
+  chatActivity: "normal",
   talkingHead: false,
   talkingHeadModel: null,
   talkingHeadModels: {},

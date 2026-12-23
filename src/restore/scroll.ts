@@ -200,7 +200,7 @@ const firstInSight = (pane: HTMLElement): Anchor | null => {
 };
 
 /** The row of message `id` in `pane`. */
-const messageRow = (pane: HTMLElement, id: string): HTMLElement | null =>
+export const messageRow = (pane: HTMLElement, id: string): HTMLElement | null =>
   pane.querySelector<HTMLElement>(`[data-message-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&")}"]`);
 
 /** How far up you scroll to leave the newest message while it grows. */

@@ -1,5 +1,6 @@
 import type { RoomDraft } from "../hub/store";
 import type { Advice, Step } from "../hub/types";
+import type { ToolCall } from "../chat/types";
 
 // What an answer on its way has done so far: a few tools as chips while
 // it's short, a list of steps with their times once it runs long, and what
@@ -32,6 +33,16 @@ export const elapsed = (ms: number): string => {
 
 const count = (n: number) => `${n} step${n === 1 ? "" : "s"}`;
 
+/** Tool calls as steps, a running one timed to `now`, or unfinished once
+ *  its turn is `over`. */
+export const toolSteps = (tools: readonly ToolCall[], now: number, over: boolean): Progress["steps"] =>
+  tools.map((t) => ({
+    name: t.name,
+    state: t.done ? "done" : over ? "unfinished" : "running",
+    secs:
+      t.startedAt === undefined ? null : t.done ? (t.endedAt === undefined ? null : (t.endedAt - t.startedAt) / 1000) : over ? null : (now - t.startedAt) / 1000,
+  }));
+
 /** A draft's progress at `now`; `asked` when a Floor need placed in its
  *  thread names its member. */
 const OVER: Partial<Record<RoomDraft["state"], string>> = { failed: "Failed", interrupted: "Interrupted", stopped: "Stopped" };
@@ -41,12 +52,7 @@ export const progressOf = (d: RoomDraft, now: number, asked = false): Progress =
   // Asked but not yet answering: nothing has run, and no clock is started.
   const waitingTurn = d.state === "queued" || d.state === "connecting" || d.state === "busy";
   const waiting = !over && (d.prompts.length > 0 || asked);
-  const steps = d.tools.map((t) => ({
-    name: t.name,
-    state: (t.done ? "done" : over ? "unfinished" : "running") as StepState,
-    secs:
-      t.startedAt === undefined ? null : t.done ? (t.endedAt === undefined ? null : (t.endedAt - t.startedAt) / 1000) : over ? null : (now - t.startedAt) / 1000,
-  }));
+  const steps = toolSteps(d.tools, now, over);
   const counted = steps.length ? count(steps.length) : null;
   const [label, clock, steps_] = waiting
     ? ["Waiting on you", null, null]

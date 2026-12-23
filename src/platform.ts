@@ -1,3 +1,4 @@
+import type { ChatActivity } from "./settings/chatActivity";
 import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -155,6 +156,9 @@ export interface Settings {
   /** Emoticons typed in a message (`<3`, `:)`) become emoji; older files
    *  have none (on). */
   emoticons?: boolean;
+  /** What a chat shows while its agent works; older files have none
+   *  (normal), and anything unknown reads as normal. */
+  chatActivity?: ChatActivity;
   /** A face that talks and listens while voice is on; older files have
    *  none (off). */
   talkingHead?: boolean;

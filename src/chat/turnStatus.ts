@@ -193,6 +193,13 @@ const quietOne = (steps: readonly StepShown[], actions: readonly ActionShown[]):
   return step ? step.name : "The model";
 };
 
+/** A turn at `now`: its status, its steps, and which step it is on. */
+export const turnView = (live: Live, tools: readonly ToolCall[], now: number) => {
+  const { steps, earlier, earlierMs } = stepsOf(live, tools, now);
+  return { status: turnStatus(live, now), steps, earlier, earlierMs, count: live.paused?.steps ?? earlier + steps.length };
+};
+
+
 /** The last thing it did, in a few words. */
 const lastDone = (steps: readonly StepShown[], actions: readonly ActionShown[], w: Working | null): string | null => {
   const action = actions.at(-1);
