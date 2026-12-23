@@ -37,8 +37,9 @@ export interface UsedBy {
 
 /** One item of your Library, as its hub lists it. `version` is its latest
  *  version, `published` the one others see (none while a draft); `spec` is
- *  the published one's, else the latest's. `builtin` when the hub comes
- *  with it (absent from older hubs): it can't be changed. */
+ *  the published one's, else the latest's. `mine` when you own it: only
+ *  then can you publish, change or delete it. `builtin` when the hub comes
+ *  with it (absent from older hubs): no one can change it. */
 export interface Item {
   id: string;
   kind: ItemKind;
@@ -48,6 +49,7 @@ export interface Item {
   version: number;
   published: number | null;
   shared: boolean;
+  mine: boolean;
   agent: string;
   updated_at: string;
   builtin?: boolean;

@@ -8,15 +8,13 @@ import { libraryOf, type Item, type ItemDetail } from "./api";
 import { useFeeds, useWatchedFeeds } from "./feeds";
 import { backToDraft, publishItem, removeItem, type Held } from "./store";
 import { WidgetCard } from "./WidgetCard";
-import { canPublish, changeAsk, feedLine, ownAsk, sourceOf, statusOf, usedByText, wireRow } from "./words";
+import { canPublish, changeAsk, feedLine, NOUN, ownAsk, sourceOf, statusOf, usedByText, wireRow } from "./words";
 
 // The Library's details: the item picked, what it's wired to, where it's
 // used, its look, a live preview, and what can be done with it.
 
 /** How many of a feed's rows its preview shows. */
 export const PREVIEW_ROWS = 5;
-
-const NOUN: Record<Item["kind"], string> = { feed: "feed", widget: "widget", app: "app" };
 
 /** Item `item`'s specs on hub `hubId`, read again whenever it changes. */
 function useDetail(hubId: string, item: Item): ItemDetail | null {
@@ -154,27 +152,29 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
         </p>
       )}
       {fixed ? (
-        <p className="small muted">This workspace comes with it, so it can’t be changed or removed. Desk can make one of your own from it.</p>
-      ) : (
+        <p className="small muted">This workspace comes with it, so no one can change or remove it. Desk can make one of your own from it.</p>
+      ) : item.mine ? (
         unreachable && <p className="small muted">Can’t reach this workspace right now, so it can’t be changed.</p>
+      ) : (
+        <p className="small muted">Shared with you. Only the person who made it can change it.</p>
       )}
       <div className="lib-aside-actions">
-        {canPublish(item) && (
+        {item.mine && canPublish(item) && (
           <button type="button" className="btn btn-signal" disabled={off} onClick={() => void run(() => publishItem(hubId, item.id))}>
             Publish
           </button>
         )}
-        {item.status === "published" && !fixed && (
+        {item.mine && item.status === "published" && (
           <button type="button" className="btn" disabled={off} onClick={() => void run(() => backToDraft(hubId, item.id))}>
             Back to draft
           </button>
         )}
-        {canAsk && (
+        {canAsk && (item.mine || fixed) && (
           <button type="button" className="btn" onClick={() => askDeskTo((fixed ? ownAsk : changeAsk)(item, hubLabel))}>
             {fixed ? "Make my own with Desk" : "Change it with Desk"}
           </button>
         )}
-        {!fixed && (
+        {item.mine && (
           <button type="button" className="btn btn-ghost" disabled={off} onClick={() => setDeleting(true)}>
             Delete…
           </button>
@@ -184,7 +184,7 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
         <Confirm title={`Delete “${item.name}”?`} action="Delete" onConfirm={() => removeItem(hubId, item.id)} onClose={() => setDeleting(false)}>
           <p>
             It leaves your Library{item.kind === "feed" && item.used_by.length ? ", and the widgets that show it lose their data" : ""}. Your agents can make the{" "}
-            {NOUN[item.kind]} again.
+            {NOUN[item.kind][0]} again.
           </p>
         </Confirm>
       )}

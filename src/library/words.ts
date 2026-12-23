@@ -69,7 +69,7 @@ export const wireRow = (w: Wire): WireRow => {
   };
 };
 
-const NOUN: Record<ItemKind, [string, string]> = { feed: ["feed", "feeds"], widget: ["widget", "widgets"], app: ["app", "apps"] };
+export const NOUN: Record<ItemKind, [string, string]> = { feed: ["feed", "feeds"], widget: ["widget", "widgets"], app: ["app", "apps"] };
 
 const count = (n: number, kind: ItemKind): string => `${n} ${NOUN[kind][n === 1 ? 0 : 1]}`;
 

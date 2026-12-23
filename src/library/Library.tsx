@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import { hubShown } from "../chat/types";
@@ -22,6 +22,14 @@ const TABS: readonly [ItemKind, string][] = [
   ["app", "Apps"],
   ["feed", "Feeds"],
 ];
+
+/** Where an arrow, Home or End moves from tab `at`, as tabs do. */
+const TAB_KEYS: Record<string, (at: number) => number> = {
+  ArrowRight: (at) => (at + 1) % TABS.length,
+  ArrowLeft: (at) => (at + TABS.length - 1) % TABS.length,
+  Home: () => 0,
+  End: () => TABS.length - 1,
+};
 
 const STATUSES: readonly [ItemStatus | null, string][] = [
   [null, "All"],
@@ -69,6 +77,16 @@ export function Library() {
   const { items, failed, query, picked } = useLibrary(useShallow((s) => ({ items: s.items, failed: s.failed, query: s.query, picked: s.picked })));
   const [kind, setKind] = useState<ItemKind>("widget");
   const canAsk = useCanAskDesk();
+  const tabsId = useId();
+  const tabId = (k: ItemKind) => `${tabsId}-${k}`;
+  const panel = { id: `${tabsId}-panel`, role: "tabpanel", "aria-labelledby": tabId(kind) } as const;
+  const tabKeys = (e: KeyboardEvent<HTMLButtonElement>, at: number) => {
+    const to = TAB_KEYS[e.key]?.(at);
+    if (to === undefined) return;
+    e.preventDefault();
+    setKind(TABS[to]![0]);
+    document.getElementById(tabId(TABS[to]![0]))?.focus();
+  };
   const ids = hubs.map((h) => h.id).join(" ");
   useEffect(() => void readAllLibraries(), [ids]);
   const held = allItems(Object.fromEntries(hubs.map((h) => [h.id, items[h.id] ?? []])));
@@ -90,8 +108,18 @@ export function Library() {
             )}
           </div>
           <div className="tabs lib-tabs" role="tablist" aria-label="Kind">
-            {TABS.map(([k, label]) => (
-              <button key={k} type="button" role="tab" aria-selected={k === kind} onClick={() => setKind(k)}>
+            {TABS.map(([k, label], i) => (
+              <button
+                key={k}
+                id={tabId(k)}
+                type="button"
+                role="tab"
+                aria-selected={k === kind}
+                aria-controls={panel.id}
+                tabIndex={k === kind ? 0 : -1}
+                onClick={() => setKind(k)}
+                onKeyDown={(e) => tabKeys(e, i)}
+              >
                 {label} <span className="faint">{held.filter((h) => h.item.kind === k).length}</span>
               </button>
             ))}
@@ -108,9 +136,9 @@ export function Library() {
           </div>
         </header>
         {!hubs.length ? (
-          <p className="lib-empty muted">None of your workspaces keeps a Library yet. It arrives with their next update.</p>
+          <p {...panel} className="lib-empty muted">None of your workspaces keeps a Library yet. It arrives with their next update.</p>
         ) : shown.length ? (
-          <div className="lib-grid">
+          <div {...panel} className="lib-grid">
             {shown.map((h) => (
               <LibraryCard
                 key={`${h.hubId}/${h.item.id}`}
@@ -122,7 +150,7 @@ export function Library() {
             ))}
           </div>
         ) : (
-          <p className="lib-empty muted">{emptyText(kind, !!query.status || !!query.q.trim(), reading && !held.length, allFailed)}</p>
+          <p {...panel} className="lib-empty muted">{emptyText(kind, !!query.status || !!query.q.trim(), reading && !held.length, allFailed)}</p>
         )}
       </div>
       <Details held={selected} />
