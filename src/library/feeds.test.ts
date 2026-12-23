@@ -14,7 +14,7 @@ vi.mock("../hub/client", async (original) => ({
 }));
 
 const { useChat } = await import("../chat/store");
-const { feedKey, feedsBack, feedsGone, feedsUnreachable, READ_MAX, readWatched, resetFeeds, useFeeds, watchFeeds, WATCH_EVERY_MS } = await import("./feeds");
+const { feedKey, feedRefs, linksOf, feedsBack, feedsGone, feedsUnreachable, READ_MAX, readWatched, resetFeeds, useFeeds, watchFeeds, WATCH_EVERY_MS } = await import("./feeds");
 
 const dw = { id: "dw", url: "http://dw", label: "DW", local: false, revision: "t" } as HubAccount;
 const FRAME = { columns: [{ key: "n", label: "Errors", type: "number" as const }], rows: [[3]] };
@@ -168,5 +168,20 @@ describe("watched feeds", () => {
     await readWatched("dw");
     expect(frameOf("a")?.frame).toEqual(FRAME);
     stop();
+  });
+});
+
+describe("where a widget's feeds are read", () => {
+  const link = { hub: "team", feed: "theirs" };
+  const links = linksOf({ id: "w", wired: [{ kind: "feed", id: "a", name: "A", tool: null, refresh: null, linked: link }, { kind: "feed", id: "b", name: "B", tool: "x.read", refresh: null }] });
+
+  it("follows a linked feed to its hub only on your own hub", () => {
+    expect(links).toEqual({ a: link });
+    expect(feedRefs("local", true, ["a", "b"], links)).toEqual({ a: { hubId: "team", feedId: "theirs" }, b: { hubId: "local", feedId: "b" } });
+    expect(feedRefs("dw", false, ["a", "b"], links)).toEqual({ a: { hubId: "dw", feedId: "a" }, b: { hubId: "dw", feedId: "b" } });
+  });
+
+  it("knows a linked feed's own link", () => {
+    expect(linksOf({ id: "f", wired: [{ kind: "linked", ...link }] })).toEqual({ f: link });
   });
 });
