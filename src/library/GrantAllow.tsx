@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { GrantButtons, GrantLines } from "../chat/grant";
+import { GrantButtons, GrantLines, type GrantChoice } from "../chat/grant";
 import { useChat } from "../chat/store";
-import type { PermissionChoice } from "../chat/types";
 import { decideApproval } from "../hubs/surface";
 import { plainError } from "../ui/plainError";
 import "../styles/library.css";
@@ -13,13 +12,10 @@ import { readWatched } from "./feeds";
 type Stage = { at: "idle" } | { at: "busy"; ask: GrantAsk | null } | { at: "asked"; ask: GrantAsk } | { at: "done"; said: string };
 
 /** What answering a helper's ask did, in words. */
-const SAID: Record<PermissionChoice, string> = {
+const SAID: Record<GrantChoice, string> = {
   allow_once: "Allowed. Its data is on its way.",
   allow_always: "Allowed for everyone. Its data is on its way.",
   deny_once: "Left as it is: it won’t fetch until it’s allowed.",
-  deny_always: "Left as it is.",
-  allow_session: "Allowed.",
-  allow_in_folder: "Allowed.",
 };
 
 /** The Allow of a feed (`feedId` on `hubId`) waiting for its helper
@@ -47,7 +43,7 @@ export function GrantAllow({ hubId, feedId, skill }: { hubId: string; feedId: st
       setProblem(plainError(e));
     }
   };
-  const answer = async (asked: GrantAsk, choice: PermissionChoice) => {
+  const answer = async (asked: GrantAsk, choice: GrantChoice) => {
     setStage({ at: "busy", ask: asked });
     setProblem(null);
     try {

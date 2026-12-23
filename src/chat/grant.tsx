@@ -12,6 +12,9 @@ export const GRANT_CHOICES = {
   everyone: "allow_always",
 } as const satisfies Record<string, PermissionChoice>;
 
+/** One of a grant ask's answers. */
+export type GrantChoice = (typeof GRANT_CHOICES)[keyof typeof GRANT_CHOICES];
+
 /** What a grant ask says it may do, a line each. */
 export function GrantLines({ lines }: { lines: readonly string[] }) {
   return (
@@ -25,7 +28,7 @@ export function GrantLines({ lines }: { lines: readonly string[] }) {
 
 /** A grant ask's answers: No, Allow, and Allow for everyone when you may
  *  give it (`everyone`). */
-export function GrantButtons({ everyone, busy, onAnswer }: { everyone: boolean; busy: boolean; onAnswer: (choice: PermissionChoice) => void }) {
+export function GrantButtons({ everyone, busy, onAnswer }: { everyone: boolean; busy: boolean; onAnswer: (choice: GrantChoice) => void }) {
   return (
     <span className="dm-action-buttons approval-buttons">
       <button type="button" className="btn btn-ghost" aria-disabled={busy} onClick={() => onAnswer(GRANT_CHOICES.no)}>
