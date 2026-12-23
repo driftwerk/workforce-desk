@@ -89,10 +89,10 @@ function TopBar() {
                       ))}
                     </div>
                     <span className="topbar-move">
-                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} earlier`} disabled={at <= 0} onClick={() => moveInTopBar(item.key, -1)}>
+                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} earlier`} disabled={at <= 0} onClick={() => moveInTopBar(item.key, -1, accounts)}>
                         ↑
                       </button>
-                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} later`} disabled={at === shown.length - 1} onClick={() => moveInTopBar(item.key, 1)}>
+                      <button type="button" className="btn btn-sm" aria-label={`Move ${a.name} later`} disabled={at === shown.length - 1} onClick={() => moveInTopBar(item.key, 1, accounts)}>
                         ↓
                       </button>
                     </span>

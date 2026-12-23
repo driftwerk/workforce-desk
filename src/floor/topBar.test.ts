@@ -101,11 +101,21 @@ describe("the writers", () => {
 
   it("moves an account one place, never past either end", () => {
     const s = fakeStore({ items: [{ key: "a" }, { key: "b" }, { key: "c" }] });
-    moveInTopBar("c", -1, s.store);
+    const abc = ["a", "b", "c"].map((k) => account(k, [[300, 10]]));
+    moveInTopBar("c", -1, abc, s.store);
     expect(s.now().items.map((i) => i.key)).toEqual(["a", "c", "b"]);
-    moveInTopBar("a", -1, s.store);
-    moveInTopBar("b", 1, s.store);
+    moveInTopBar("a", -1, abc, s.store);
+    moveInTopBar("b", 1, abc, s.store);
     expect(s.now().items.map((i) => i.key)).toEqual(["a", "c", "b"]);
+  });
+
+  it("moves past an item whose card isn't shown, leaving it where it was", () => {
+    const s = fakeStore({ items: [{ key: "chatgpt@none" }, { key: "gone" }, { key: "chatgpt@agents" }, { key: "b" }] });
+    const shown = [account("chatgpt@agents", [[300, 10]]), account("b", [[300, 10]])];
+    moveInTopBar("b", -1, shown, s.store);
+    expect(s.now().items.map((i) => i.key)).toEqual(["b", "gone", "chatgpt@agents", "chatgpt@none"]);
+    moveInTopBar("chatgpt@agents", 1, shown, s.store);
+    expect(s.now().items.map((i) => i.key)).toEqual(["b", "gone", "chatgpt@agents", "chatgpt@none"]);
   });
 
   it("sets the side, the limits shown and the percentages", () => {

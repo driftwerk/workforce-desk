@@ -50,8 +50,10 @@ export const sanitize = (raw: unknown): TopBarUi => {
   const items: TopBarItem[] = Array.isArray(r.items)
     ? r.items.flatMap((i: unknown) => {
         const x = i as Record<string, unknown> | null;
-        if (!x || typeof x.key !== "string" || seen.has(slotOf(x.key))) return [];
-        seen.add(slotOf(x.key));
+        if (!x || typeof x.key !== "string") return [];
+        const slot = slotOf(x.key);
+        if (seen.has(slot)) return [];
+        seen.add(slot);
         const hidden = Array.isArray(x.hidden) ? x.hidden.filter((m): m is number => typeof m === "number" && Number.isFinite(m)) : [];
         return [{ key: x.key, side: x.side === "right" ? "right" : "left", hidden }];
       })
@@ -99,15 +101,15 @@ export const showInTopBar = (key: string, on: boolean, accounts: readonly Accoun
 
 export const setTopBarSide = (key: string, side: Side, store?: DeskStateStore) => write((t) => each(t, key, (i) => ({ ...i, side })), store);
 
-/** One place earlier (-1) or later (1) among the accounts shown. */
-export const moveInTopBar = (key: string, by: -1 | 1, store?: DeskStateStore) =>
+/** One place earlier (-1) or later (1) among the cards shown: it swaps
+ *  with its neighbour there, past any item whose card isn't. */
+export const moveInTopBar = (key: string, by: -1 | 1, accounts: readonly Account[], store?: DeskStateStore) =>
   write((t) => {
-    const i = t.items.findIndex((x) => x.key === key);
-    const j = i + by;
-    if (i < 0 || j < 0 || j >= t.items.length) return t;
-    const items = t.items.filter((_, n) => n !== i);
-    items.splice(j, 0, t.items[i] as TopBarItem);
-    return { ...t, items };
+    const order = placed(t, accounts).map((p) => p.item.key);
+    const other = order[order.indexOf(key) + by];
+    if (!order.includes(key) || other === undefined) return t;
+    const of = (k: string) => t.items.find((x) => x.key === k) as TopBarItem;
+    return { ...t, items: t.items.map((i) => (i.key === key ? of(other) : i.key === other ? of(key) : i)) };
   }, store);
 
 /** The limit `minutes` long shows on the account's widget, or doesn't. */
