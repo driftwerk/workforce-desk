@@ -7,7 +7,7 @@ import { MAIN_GRID } from "../grids/model";
 import type { GridStorage } from "../grids/storage";
 import { createGrid, deliver, layOut, renameGrid, setActive, startGrids, useGrids } from "../grids/store";
 import { useTerminals } from "../grids/terminals";
-import { DepsNote, SessionCard } from "./SessionCard";
+import { DepsNote, SessionCard, UntrustedNote } from "./SessionCard";
 import { bandOf } from "./SessionChrome";
 import { useCharges } from "../crew/chargeStore";
 import { useOverview } from "../overview/store";
@@ -332,5 +332,25 @@ describe("a session's card says what Desk does of its folder's dependencies", ()
     useDesk.setState({ sessions: { s1: session({ deps: { state: "left", why: "it has no lockfile" } }) } });
     card();
     expect(screen.getByText("Desk didn't install its dependencies: it has no lockfile.")).toBeTruthy();
+  });
+});
+
+describe("a session's card says when its CLI doesn't trust its folder yet", () => {
+  const words = "Claude Code doesn't trust /home/person/dev/infra yet: you'll approve it in its terminal as it starts.";
+
+  it("while it starts, gently, with what to do", () => {
+    render(<UntrustedNote session={{ untrusted: words }} />);
+    expect(screen.getByRole("status").textContent).toBe(words);
+  });
+
+  it("nothing otherwise", () => {
+    render(<UntrustedNote session={{}} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("on the card itself", () => {
+    useDesk.setState({ sessions: { s1: session({ state: "starting", untrusted: words }) } });
+    card();
+    expect(screen.getByText(words)).toBeTruthy();
   });
 });
