@@ -24,6 +24,7 @@ import "../styles/connections.css";
 import { askAgent, askDeskTo } from "../ui/askDesk";
 import { ApproveAgain } from "../connections/ApproveAgain";
 import { AppForm, message, SAVED_WHERE, useFlow, useSetUpAgent, WaitingFor } from "../connections/flow";
+import { BankSkills } from "./BankSkills";
 import { CopyOffers } from "./CopyOffers";
 
 
@@ -369,6 +370,7 @@ function ServiceCard({
               ))}
             </div>
           )}
+          {c.id === "bank" && <BankSkills />}
           {adding && (
             <AddConnection
               api={api}
