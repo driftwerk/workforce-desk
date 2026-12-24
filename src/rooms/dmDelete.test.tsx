@@ -221,7 +221,7 @@ describe("deleting with the queue", () => {
     const s = await open();
     act(() => type("check the deploy"));
     act(() => s.receive({ type: "typing", session_id: "s-allan", turn_ref: s.chats[0]!.turn_ref }));
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     fireEvent.click(within(rowOf("the staging password is on the old wiki page")).getByRole("button", { name: "Delete" }));
     expect(screen.queryByRole("group", { name: "Delete this message?" })).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("You can delete a message once Allan has finished replying.");
@@ -233,7 +233,7 @@ describe("deleting with the queue", () => {
     act(() => type("check the deploy"));
     const ref = s.chats[0]!.turn_ref as string;
     act(() => s.receive({ type: "typing", session_id: "s-allan", turn_ref: ref }));
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     // Stopped: the turn ends, and the queue waits, paused.
     act(() => useChat.getState().cancel(KEY));
     await act(async () => {
@@ -256,7 +256,7 @@ describe("deleting with the queue", () => {
     const s = await open();
     act(() => type("check the deploy"));
     act(() => s.receive({ type: "typing", session_id: "s-allan", turn_ref: s.chats[0]!.turn_ref }));
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     act(() => type("then tell me"));
     showQueue();
     fireEvent.click(within(screen.getAllByRole("listitem")[0]!).getByRole("button", { name: "Remove queued message" }));
