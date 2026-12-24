@@ -14,7 +14,7 @@ import { said, unanswered } from "./errors";
 import type { Computer } from "./native";
 import { leaveComputer } from "./nav";
 import { forgetSaves, restore, saveSoon } from "./saved";
-import { forgetTalks } from "./talk";
+import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { takingTurns } from "./turns";
 
 /** What a computer last said of itself. */
@@ -34,9 +34,12 @@ export interface Fresh {
   /** How the last reading of what waits on the person went, since it
    *  connected. */
   needs: "unread" | "read" | "failed";
+  /** Whether its Desk has a session's conversation to read; null until it
+   *  has said. */
+  conversations: boolean | null;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread" };
+export const STALE: Fresh = { sessions: false, needs: "unread", conversations: null };
 
 /** How an answer the person gave stands: on its way, one only their
  *  computer can take, or not taken. */
@@ -134,7 +137,16 @@ const hear = (computer: Computer): (() => void) => {
   );
   const link = new HubLink(
     hub,
-    { hello: moved, changed: moved, delivered: moved, closed: () => undefined, unavailable: () => undefined },
+    {
+      hello: (features) => {
+        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
+        moved();
+      },
+      changed: moved,
+      delivered: moved,
+      closed: () => undefined,
+      unavailable: () => undefined,
+    },
     async () => null,
   );
   const timer = setInterval(moved, NEEDS_EVERY_MS);

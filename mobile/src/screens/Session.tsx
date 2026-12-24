@@ -84,9 +84,10 @@ const LISTEN_MS = 4_000;
 function SessionTalk({ computer, session: s, fresh }: { computer: Computer; session: Session; fresh: boolean }) {
   const key = talkKey(computer.id, s.id);
   const { read, failure } = useTalks((t) => t.talks[key] ?? NO_TALK);
+  const has = useLive((l) => l.fresh[computer.id]?.conversations ?? null);
   const online = computer.link === "online";
   const busy = fresh && (s.state === "working" || s.state === "starting");
-  const problem = online && failure ? whyUnread(failure, s.engine, computer.name) : null;
+  const problem = online && failure ? whyUnread(failure, s.engine, computer.name, has) : null;
   useEffect(() => () => leaveTalk(key), [key]);
   useEffect(() => {
     if (online) void readTalk(key);

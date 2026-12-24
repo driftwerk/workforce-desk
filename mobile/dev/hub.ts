@@ -31,6 +31,8 @@ export class SharedHub {
   readonly fails = new Map<string, Reply>();
   /** What a route's answer, as it was when asked, waits for on its way. */
   readonly holds = new Map<string, Promise<void>>();
+  /** What it says it can do. */
+  readonly features = new Set(["desk.conversation"]);
   /** What it answers a session's conversation with, in place of it. */
   readonly talkAnswers: Reply[] = [];
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
@@ -53,7 +55,7 @@ export class SharedHub {
         const socket = { path, say };
         heard.add(socket);
         if (path === "/api/desk/events") say({ type: "snapshot", sessions: this.people[person]!.sessions, restore: [], rooms: [] });
-        if (path === "/ws/desk") say({ type: "hello", features: [] });
+        if (path === "/ws/desk") say({ type: "hello", features: [...this.features] });
         return () => heard.delete(socket);
       },
     };

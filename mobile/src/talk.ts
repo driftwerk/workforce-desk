@@ -66,14 +66,18 @@ const readPage = async (key: string, before: string | null, passing = EMPTY_PAGE
   return page.messages.length === 0 && page.before && passing > 0 ? readPage(key, page.before, passing - 1) : page;
 };
 
-const LASTING = ["no_session", "agents_turn", "secrets_not_hidden"];
+/** The feature of a hub that has a session's conversation to read. */
+export const HAS_CONVERSATIONS = "desk.conversation";
+
+const LASTING = ["phone_not_allowed", "no_session", "agents_turn", "secrets_not_hidden"];
 
 /** Why a conversation of `engine` on `computer` wasn't read, and whether
- *  asking again may help. */
-export const whyUnread = (e: unknown, engine: Engine, computer: string): { why: string; retry: boolean } => {
+ *  asking again may help. A hub refuses a phone what it doesn't have as it
+ *  does what no phone may read: `has` tells the two apart. */
+export const whyUnread = (e: unknown, engine: Engine, computer: string, has: boolean | null): { why: string; retry: boolean } => {
   const code = e instanceof HubError ? e.code : undefined;
   if (code === "engine_not_readable") return { why: `${ENGINE_SHORT[engine]}’s conversations can’t be read on the phone yet.`, retry: false };
-  if (code === "phone_not_allowed") return { why: `Desk on ${computer} doesn’t let a phone read the whole conversation. A newer Desk may.`, retry: false };
+  if (code === "phone_not_allowed" && has === false) return { why: `Update Desk on ${computer} to read the whole conversation here.`, retry: false };
   if (code === "transcript_gone") return { why: `This conversation is no longer on ${computer}.`, retry: false };
   return { why: said(e), retry: !code || !LASTING.includes(code) };
 };

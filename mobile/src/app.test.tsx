@@ -195,11 +195,15 @@ describe("a session’s conversation", () => {
     expect(log().queryByText("Nothing said yet")).toBeNull();
   });
 
-  it("says a newer Desk may help when the computer’s gives it to no phone", async () => {
+  it.each([
+    ["asks for a newer Desk when the computer’s doesn’t have it", false, "Update Desk on Sam’s MacBook to read the whole conversation here."],
+    ["isn’t taken for an old Desk’s when no phone is allowed it", true, "A phone can't do that. Do it in Desk on your computer."],
+  ])("%s", async (_, has, words) => {
     const hub = hubOf({ sessions: [session("one", { lastReply: "Ready" })] });
+    if (!has) hub.features.delete("desk.conversation");
     hub.talkAnswers.push({ status: 403, body: { error: "A phone can't do that. Do it in Desk on your computer.", code: "phone_not_allowed" } });
     await read(hub);
-    expect(await log().findByText("Desk on Sam’s MacBook doesn’t let a phone read the whole conversation. A newer Desk may.")).toBeDefined();
+    expect(await log().findByText(words)).toBeDefined();
     expect(log().getByText("Ready")).toBeDefined();
     expect(log().queryByRole("button", { name: "Try again" })).toBeNull();
   });
