@@ -48,6 +48,7 @@ import { termsOf, type Around } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
 import { WorkSplit } from "./WorkChannels";
 import { MovedRow, MoveOffer, PointerRow } from "./ChannelRows";
+import { SlackDraftCard } from "./SlackDraft";
 import { offersMove } from "./workList";
 import { openDmThread, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads } from "./DmThread";
 import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
@@ -946,6 +947,7 @@ export const DmMessage = memo(function DmMessage({
   const said = useMemo(() => (message.told ? { ...message, delivery: undefined } : message), [message]);
   if (message.pointer) return <PointerRow message={message} />;
   if (message.moved) return <MovedRow message={message} />;
+  if (message.slackDraft && shown.youOn) return <SlackDraftCard hubId={shown.youOn} id={message.slackDraft} agent={shown.author} />;
   if (message.desk?.item && offersMove(message.desk.item)) return <MoveOffer message={message} item={message.desk.item} boss={shown.author} hubId={shown.youOn ?? null} />;
   if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
   return <Message message={said} relayed={relayed} steps={message.steps} stepsInChip chips={chips} {...shown} />;

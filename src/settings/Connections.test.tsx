@@ -773,11 +773,18 @@ describe("a bank", () => {
 it("shows what agents may read under Slack's workspaces, and nowhere else", async () => {
   const slack: SlackApi = {
     workspaces: vi.fn(async () => [
-      { team: "T1", name: "Acme", user: "sarah", url: null, connection: "all~~default", reading: { dms: true, mentions: false, channels: [] } },
+      { team: "T1", name: "Acme", user: "sarah", url: null, connection: "all~~default", reading: { dms: true, mentions: false, channels: [] }, sends: true },
     ]),
     keepReading: vi.fn(),
     channels: vi.fn(),
     quote: vi.fn(),
+    draft: vi.fn(),
+    send: vi.fn(),
+    discard: vi.fn(),
+    restore: vi.fn(),
+    rules: vi.fn(async () => []),
+    keepRule: vi.fn(),
+    bots: vi.fn(async () => ({ agents: [], running: true })),
   };
   const slackConnector = connector({ id: "slack", name: "Slack", signIn: "app", several: true, connections: [connection({ name: "Acme" })] });
   render(<Connections api={api([jira, slackConnector])} slack={slack} ask={() => true} />);
