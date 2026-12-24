@@ -52,12 +52,15 @@ export function Dialog({
   title,
   onClose,
   wide = false,
+  describedBy,
   children,
 }: {
   /** Renders the heading; gets the id the dialog is labelled by. */
   title: (id: string) => ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** The ids of what a screen reader says of it as it opens. */
+  describedBy?: string;
   children: ReactNode;
 }) {
   const id = useId();
@@ -65,7 +68,7 @@ export function Dialog({
   const onKeyDown = useModal(ref, onClose);
   return (
     <div className="sheet-backdrop sheet-backdrop-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={onKeyDown}>
-      <div ref={ref} className={`dialog ${wide ? "dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1}>
+      <div ref={ref} className={`dialog ${wide ? "dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={id} aria-describedby={describedBy} tabIndex={-1}>
         {title(id)}
         {children}
       </div>

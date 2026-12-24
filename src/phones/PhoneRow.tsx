@@ -6,8 +6,6 @@ import { useFocusAfter } from "../ui/useFocusAfter";
 import { PhoneIcon } from "./PhoneIcon";
 import { MAY_RUN, MAY_RUN_OFF, MAY_RUN_ON, seenText } from "./words";
 
-/** A phone connected to this computer: when it was last here, its name, what
- *  it may do, and its removal. */
 export function PhoneRow({
   phone,
   allMayRun,
@@ -40,11 +38,11 @@ export function PhoneRow({
           <span className="small muted">{seenText(phone)}</span>
         </span>
         {!renaming && (
-          <button ref={rename} type="button" className="btn btn-sm btn-ghost" aria-label={`Rename ${phone.name}`} disabled={saving} onClick={() => setRenaming(true)}>
+          <button ref={rename} type="button" className="btn btn-sm btn-ghost" aria-label={`Rename ${phone.name}`} onClick={() => setRenaming(true)}>
             Rename
           </button>
         )}
-        <button type="button" className="btn btn-sm" aria-label={`Remove ${phone.name}`} disabled={saving} onClick={onRemove}>
+        <button type="button" className="btn btn-sm" aria-label={`Remove ${phone.name}`} onClick={onRemove}>
           Remove
         </button>
       </div>

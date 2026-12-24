@@ -3,7 +3,8 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HubError } from "../hub/client";
 import type { OfferState, Phone, PhoneRelay, PhonesApi } from "../hub/phones";
-import { CODE_MS, LOOK_MS } from "../phones/pairing";
+import { UNREAD_MS } from "../phones/AllowPhone";
+import { ANSWER_MS, CODE_MS, LOOK_MS } from "../phones/pairing";
 import { Phones, WATCH_MS } from "./Phones";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -96,6 +97,7 @@ const comes = async () => {
   await press("Connect a phone");
   api.states.o1 = WAITING;
   await pass(LOOK_MS);
+  await pass(UNREAD_MS);
 };
 
 it("connects a phone: the code when asked, the words, the yes, and the phone in the list", async () => {
@@ -114,7 +116,10 @@ it("connects a phone: the code when asked, the words, the yes, and the phone in 
   expect(within(dialog).getByRole("switch", { name: "Start work and type in terminals" }).getAttribute("aria-checked")).toBe("true");
   // Enter, as it comes up, allows no one.
   expect(document.activeElement).toBe(dialog);
+  const described = dialog.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)?.textContent);
+  expect(described).toEqual(["Does the phone show the same three words?", "amberkiteriver"]);
 
+  await pass(UNREAD_MS);
   await press("They match, allow it");
   expect(api.asked).toEqual(["offer", "allow o1 true"]);
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -158,7 +163,149 @@ it("says a phone turned down is connected when an earlier yes had reached the hu
   api.refuse.decline = new HubError(409, "no", "not_waiting");
   api.states.o1 = { state: "paired", phone: "p1" };
   await press("Don’t allow");
-  expect(text()).toContain("Sam’s iPhone is connected.");
+  expect(text()).toContain("was connected before Desk could turn it down");
+  expect(text()).not.toContain("You didn’t allow that phone");
+  api.phones = [phone()];
+  await pass(WATCH_MS);
+  await press("Remove this phone…");
+  await act(async () => fireEvent.click(within(screen.getByRole("dialog", { name: "Remove Sam’s iPhone?" })).getByRole("button", { name: "Remove" })));
+  await pass(0);
+  expect(api.asked.at(-1)).toBe("remove p1");
+  expect(text()).not.toContain("was connected before");
+  expect(screen.getByRole("button", { name: "Connect a phone" })).toBeTruthy();
+});
+
+it("says a phone is turned down only once the hub has, and asks until it does", async () => {
+  await comes();
+  const away = new HubError(502, "away");
+  api.refuse.allow = away;
+  await press("They match, allow it");
+  api.refuse.decline = away;
+  api.states.o1 = away;
+  await press("Don’t allow");
+  expect(text()).toContain("Turning Sam’s iPhone down… Desk isn’t answering just now");
+  expect(text()).not.toContain("You didn’t allow");
+  api.states.o1 = { state: "allowed", name: "Sam’s iPhone" };
+  await pass(LOOK_MS);
+  expect(text()).toContain("Turning Sam’s iPhone down…");
+  api.refuse = {};
+  await pass(LOOK_MS);
+  expect(api.asked.slice(2)).toEqual(["decline o1", "decline o1", "decline o1"]);
+  expect(text()).toContain("You didn’t allow that phone");
+});
+
+it("turns down a phone whose name changes while it is asked about", async () => {
+  await comes();
+  api.states.o1 = { ...WAITING, name: "Pixel" } as OfferState;
+  await pass(LOOK_MS);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.asked).toEqual(["offer", "decline o1"]);
+  expect(text()).toContain("name or words changed");
+});
+
+it("allows no phone by a click made before the question could be read", async () => {
+  await show();
+  await press("Connect a phone");
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+  await press("They match, allow it");
+  expect(api.asked).toEqual(["offer"]);
+  const allow = screen.getByRole("button", { name: "They match, allow it" });
+  expect([allow.getAttribute("aria-disabled"), allow.hasAttribute("disabled")]).toEqual(["true", false]);
+  await pass(UNREAD_MS);
+  await press("They match, allow it");
+  expect(api.asked).toEqual(["offer", "allow o1 true"]);
+});
+
+it("holds the question while another dialog is open, says so, and keeps what was chosen", async () => {
+  api.phones = [phone({ id: "p2", name: "Pixel" })];
+  await show();
+  await press("Connect a phone");
+  await press("Remove Pixel");
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(screen.getByRole("dialog", { name: "Remove Pixel?" })).toBeTruthy();
+  expect(text()).toContain("Sam’s iPhone wants to connect.");
+  await press("Cancel");
+  expect(screen.getByRole("dialog", { name: "Allow Sam’s iPhone?" })).toBeTruthy();
+  expect(text()).not.toContain("wants to connect.");
+
+  fireEvent.click(screen.getByRole("switch", { name: "Start work and type in terminals" }));
+  const over = document.body.appendChild(document.createElement("div"));
+  over.className = "sheet-backdrop";
+  await pass(0);
+  expect(screen.queryByRole("dialog", { name: "Allow Sam’s iPhone?" })).toBeNull();
+  over.remove();
+  await pass(0);
+  expect(screen.getByRole("switch", { name: "Start work and type in terminals" }).getAttribute("aria-checked")).toBe("false");
+});
+
+it("holds the question while a name is being edited", async () => {
+  api.phones = [phone({ id: "p2", name: "Pixel" })];
+  await show();
+  await press("Connect a phone");
+  await press("Rename Pixel");
+  const field = screen.getByRole("textbox", { name: "Name of Pixel" });
+  fireEvent.change(field, { target: { value: "Work phone" } });
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(field);
+  expect(api.asked).toEqual(["offer"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  await pass(0);
+  expect(api.asked).toContain('change p2 {"name":"Work phone"}');
+  expect(screen.getByRole("dialog", { name: "Allow Sam’s iPhone?" })).toBeTruthy();
+});
+
+it("removes a phone by a press that ends the editing of its name", async () => {
+  api.phones = [phone()];
+  await show();
+  await press("Rename Sam’s iPhone");
+  const field = screen.getByRole("textbox");
+  fireEvent.change(field, { target: { value: "Work phone" } });
+  fireEvent.blur(field);
+  fireEvent.click(screen.getByRole("button", { name: "Remove Sam’s iPhone" }));
+  await pass(0);
+  expect(screen.getByRole("dialog", { name: /^Remove/ })).toBeTruthy();
+});
+
+it("gives up on an answer that doesn't come, looks again, and lets the person stop waiting", async () => {
+  await comes();
+  await press("They match, allow it");
+  const look = api.offerState;
+  api.offerState = () => new Promise(() => {});
+  await pass(LOOK_MS + ANSWER_MS);
+  expect(text()).toContain("Connecting Sam’s iPhone… Desk isn’t answering just now");
+  await press("Stop waiting");
+  expect(text()).not.toContain("Connecting Sam’s iPhone");
+  expect(api.asked).toEqual(["offer", "allow o1 true"]);
+
+  api.offerState = look;
+  await press("Connect a phone");
+  api.states.o2 = WAITING;
+  await pass(LOOK_MS);
+  await pass(UNREAD_MS);
+  api.allow = () => new Promise(() => {});
+  await press("They match, allow it");
+  await pass(ANSWER_MS);
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain("didn’t answer in time");
+});
+
+it("leaves a phone alone when the person goes after a yes that wasn't answered", async () => {
+  await comes();
+  api.refuse.allow = new HubError(502, "away");
+  await press("They match, allow it");
+  cleanup();
+  expect(api.asked).toEqual(["offer", "allow o1 true"]);
+});
+
+it("says an address that can't be a relay's is wrong, not missing", async () => {
+  api.link = { relay: null, connected: false, problem: "badAddress" };
+  await show();
+  expect(text()).toContain("isn’t one Desk can use");
+  expect(text()).not.toContain("isn’t set up");
 });
 
 it("keeps asking when the hub refuses the yes, and says why", async () => {
@@ -169,7 +316,7 @@ it("keeps asking when the hub refuses the yes, and says why", async () => {
 });
 
 it.each<[string, OfferState, RegExp]>([
-  ["went away before the yes", { state: "ended" }, /went away before you allowed it/],
+  ["went away before the yes", { state: "ended", reason: "phoneLeft" }, /went away before you allowed it/],
   ["waited too long", { state: "expired" }, /waited too long/],
 ])("closes the question when the phone %s", async (_, state, said) => {
   await comes();
@@ -272,7 +419,7 @@ it("offers no code with no relay set, and says why", async () => {
 
 it("starts again with lost keys only after saying that every phone goes", async () => {
   api.phones = [phone()];
-  api.link = { relay: "https://relay.example", connected: false, problem: "noKeys" };
+  api.link = { relay: "https://relay.example", connected: false, problem: "keysLost" };
   await show();
   expect(screen.getByRole("alert").textContent).toContain("missing or can’t be read");
   await press("Start again…");
@@ -286,20 +433,21 @@ it("starts again with lost keys only after saying that every phone goes", async 
 });
 
 it("says in the hub's words why it wouldn't make a code or allow a phone, when Desk has none", async () => {
-  api.refuse.offer = new HubError(429, "You've made too many codes in the last hour.", "too_many_codes");
+  api.refuse.offer = new HubError(503, "The relay is being moved.", "relay_moving");
   await show();
   await press("Connect a phone");
-  expect(text()).toContain("too many codes in the last hour");
+  expect(text()).toContain("The relay is being moved.");
   api.refuse = { allow: new HubError(409, "There's no room for this phone.", "no_room") };
   await press("Try again");
   api.states.o1 = WAITING;
   await pass(LOOK_MS);
+  await pass(UNREAD_MS);
   await press("They match, allow it");
   expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain("no room for this phone");
 });
 
 it("says why starting again failed, and offers it still", async () => {
-  api.link = { relay: "https://relay.example", connected: false, problem: "noKeys" };
+  api.link = { relay: "https://relay.example", connected: false, problem: "keysLost" };
   api.refuse.offer = new HubError(503, "x", "unavailable");
   await show();
   await press("Start again…");
@@ -383,13 +531,16 @@ it("turns every phone's work off with one switch, which its own then goes by", a
 it("says when paired phones can't come through, and nothing when there is no phone to come", async () => {
   api.link = { relay: "https://relay.example", connected: false, problem: "lost" };
   await show();
-  expect(text()).not.toContain("connection to the relay");
+  expect(text()).not.toMatch(/can’t reach this computer/);
   api.phones = [phone()];
   await pass(WATCH_MS);
-  expect(text()).toContain("its connection to the relay they come through is down");
+  expect(text()).toContain("Its connection to the relay they come through is down.");
+  api.link = { relay: "https://relay.example", connected: false, problem: "keysUnavailable" };
+  await pass(WATCH_MS);
+  expect(text()).toContain("Nothing is lost. Desk keeps trying by itself.");
   api.link = { relay: "https://relay.example", connected: true, problem: null };
   await pass(WATCH_MS);
-  expect(text()).not.toContain("connection to the relay");
+  expect(text()).not.toMatch(/can’t reach this computer/);
 });
 
 it("shows nothing broken on an older hub: none of it, or the phones it lists without connecting more", async () => {

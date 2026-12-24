@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { noRoute } from "./client";
+import { noRoute, type HubError } from "./client";
 import { phonesOf } from "./phones";
 
 const asked = vi.hoisted(() => [] as { method: string; path: string; body: unknown }[]);
@@ -52,4 +52,13 @@ it("knows a hub without the routes from one that refuses", async () => {
   }
   answer.now = () => new Response(JSON.stringify({ error: "gone", code: "no_offer" }), { status: 404 });
   expect(noRoute(await phones.offerState("o1").catch((e: unknown) => e))).toBe(false);
+});
+
+it("hears how long a refusal asks to wait, when it says", async () => {
+  const wait = async (retryInSeconds: unknown) => {
+    answer.now = () => new Response(JSON.stringify({ error: "x", code: "relay_too_many", retryInSeconds }), { status: 503 });
+    return ((await phones.offer(false).catch((e: unknown) => e)) as HubError).retryIn;
+  };
+  expect(await wait(40)).toBe(40);
+  expect(await wait(null)).toBeUndefined();
 });

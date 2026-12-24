@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo } from "react";
 import { agentTally, type AgentTally } from "../chat/turnStatus";
 import { useChat } from "../chat/store";
-import { useNow } from "../chat/WorkingRow";
+import { useNow } from "../ui/useNow";
 import { inApp } from "../platform";
 import { useTheme } from "../theme/store";
 import { needsYou } from "../ui/Badge";

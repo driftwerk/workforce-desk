@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Confirm } from "../ui/Confirm";
+import { useBusyElsewhere } from "../ui/useBusyElsewhere";
 import { AllowPhone } from "./AllowPhone";
 import { over, type Pairing, type Step } from "./pairing";
 import { PhoneCode } from "./PhoneCode";
 import { clock } from "./words";
 
-/** What a step says, for the screen and a screen reader. */
 const saidOf = (step: Step, unheard: boolean): string => {
+  const still = unheard ? " Desk isn’t answering just now. Still trying." : "";
   switch (step.at) {
     case "making":
       return "Making a code…";
     case "spent":
       return over("expired").said;
     case "finishing":
-      return unheard ? `Connecting ${step.name}… Desk isn’t answering just now. Still trying.` : `Connecting ${step.name}…`;
+      return `Connecting ${step.name}…${still}`;
+    case "declining":
+      return `Turning ${step.name} down…${still}`;
     case "paired":
-      return `${step.name} is connected.`;
+      return step.unwanted ? "" : `${step.name} is connected.`;
     case "over":
       return step.said;
     default:
@@ -26,10 +29,24 @@ const saidOf = (step: Step, unheard: boolean): string => {
 /** Connecting a phone: the button that shows a code, the code while it
  *  works, the question when a phone comes, and what came of it. `keysLost`
  *  when this computer can't know its phones any more. */
-export function ConnectPhone({ pairing, allMayRun, keysLost }: { pairing: Pairing; allMayRun: boolean; keysLost: boolean }) {
+export function ConnectPhone({
+  pairing,
+  allMayRun,
+  keysLost,
+  onRemove,
+}: {
+  pairing: Pairing;
+  allMayRun: boolean;
+  keysLost: boolean;
+  onRemove: (phone: { id: string; name: string }) => void;
+}) {
   const { step, left, unheard, start, stop } = pairing;
   const card = useRef<HTMLElement>(null);
   const [startingAgain, setStartingAgain] = useState(false);
+  /** The offer whose phone isn't to start work. */
+  const [readOnly, setReadOnly] = useState<string | null>(null);
+  const question = useRef<HTMLDivElement>(null);
+  const held = useBusyElsewhere(question, step.at === "waiting");
   // What was pressed has gone with its step: the keyboard stays here.
   useEffect(() => {
     if (step.at !== "idle" && step.at !== "waiting" && document.activeElement === document.body) card.current?.focus();
@@ -68,6 +85,16 @@ export function ConnectPhone({ pairing, allMayRun, keysLost }: { pairing: Pairin
         <p role="status" className={step.at === "code" ? "sr-only" : step.at === "paired" ? "state-done" : undefined}>
           {step.at === "code" ? "The code is ready to scan. It works for 2 minutes." : step.at === "over" && step.why === "keys_lost" ? "" : saidOf(step, unheard)}
         </p>
+        {step.at === "waiting" && held && (
+          <p role="alert" className="state-blocked">
+            {step.name} wants to connect. Desk asks you about it as soon as you’re done with what’s open.
+          </p>
+        )}
+        {step.at === "paired" && step.unwanted && (
+          <p role="alert" className="state-blocked">
+            {step.name} was connected before Desk could turn it down, so it can use this Desk. Remove it if you don’t want that.
+          </p>
+        )}
         {lost && (
           <div role="alert" className="phone-lost">
             <p>{over("keys_lost").said}</p>
@@ -86,7 +113,17 @@ export function ConnectPhone({ pairing, allMayRun, keysLost }: { pairing: Pairin
               {step.at === "idle" && button("Connect a phone")}
               {step.at === "spent" && button("New code")}
               {step.at === "over" && button(step.again)}
-              {step.at === "paired" && button("Connect another phone")}
+              {step.at === "paired" && step.unwanted && (
+                <button type="button" className="btn btn-danger" onClick={() => onRemove({ id: step.phone, name: step.name })}>
+                  Remove this phone…
+                </button>
+              )}
+              {step.at === "paired" && step.unwanted && (
+                <button type="button" className="btn btn-ghost" onClick={stop}>
+                  Keep it
+                </button>
+              )}
+              {step.at === "paired" && !step.unwanted && button("Connect another phone")}
             </>
           )}
           {step.at === "code" && (
@@ -94,14 +131,27 @@ export function ConnectPhone({ pairing, allMayRun, keysLost }: { pairing: Pairin
               New code
             </button>
           )}
-          {(step.at === "code" || step.at === "making") && (
+          {(step.at === "code" || step.at === "making" || step.at === "finishing" || step.at === "declining") && (
             <button type="button" className="btn btn-ghost" onClick={stop}>
-              {step.at === "code" ? "Hide code" : "Cancel"}
+              {step.at === "code" ? "Hide code" : step.at === "making" ? "Cancel" : "Stop waiting"}
             </button>
           )}
         </div>
       </div>
-      {step.at === "waiting" && <AllowPhone key={step.id} phone={step} allMayRun={allMayRun} unheard={unheard} onAllow={pairing.allow} onDecline={pairing.decline} />}
+      <div ref={question} className="phone-question">
+        {step.at === "waiting" && !held && (
+          <AllowPhone
+            key={step.id}
+            phone={step}
+            mayRun={readOnly !== step.id}
+            allMayRun={allMayRun}
+            unheard={unheard}
+            onMayRun={(on) => setReadOnly(on ? null : step.id)}
+            onAllow={pairing.allow}
+            onDecline={pairing.decline}
+          />
+        )}
+      </div>
       {startingAgain && (
         <Confirm title="Remove every phone and start again?" action="Remove every phone" onConfirm={() => start(true)} onClose={() => setStartingAgain(false)}>
           <p>Every phone connected to this computer is removed, including those of anyone you share it with. This can’t be undone.</p>

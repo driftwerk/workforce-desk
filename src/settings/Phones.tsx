@@ -3,7 +3,7 @@ import { useChat } from "../chat/store";
 import { HubError, noRoute } from "../hub/client";
 import { phonesOf, type Phone, type PhoneList, type PhoneRelay, type PhonesApi } from "../hub/phones";
 import { ConnectPhone } from "../phones/ConnectPhone";
-import { over, usePairing } from "../phones/pairing";
+import { linkTrouble, over, usePairing } from "../phones/pairing";
 import { PhoneRow } from "../phones/PhoneRow";
 import { ALL_MAY_RUN, ALL_MAY_RUN_OFF, ALL_MAY_RUN_ON } from "../phones/words";
 import { Confirm } from "../ui/Confirm";
@@ -25,8 +25,6 @@ const useLocalPhones = (): PhonesApi | null => {
   return useMemo(() => (id !== undefined && url !== undefined ? phonesOf({ id, url }) : null), [id, url]);
 };
 
-/** Settings → Phones: connecting a phone to this computer, and the phones
- *  that are. */
 export function Phones({ api: given }: { api?: PhonesApi }) {
   const local = useLocalPhones();
   const api = given ?? local;
@@ -60,7 +58,7 @@ function PhonesOn({ api }: { api: PhonesApi }) {
   const [unread, setUnread] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<Phone | null>(null);
+  const [removing, setRemoving] = useState<Pick<Phone, "id" | "name"> | null>(null);
   /** Counts what changed here: an answer read before it is out of date. */
   const changes = useRef(0);
   const list = useRef<HTMLHeadingElement>(null);
@@ -121,20 +119,20 @@ function PhonesOn({ api }: { api: PhonesApi }) {
     );
 
   const { relay, phones, mayRun } = view;
-  const keysLost = relay?.problem === "noKeys";
+  const keysLost = relay?.problem === "keysLost";
   const cut = phones.length > 0 && !!relay?.relay && !relay.connected && !!relay.problem && !keysLost;
   return (
     <>
       {!relay ? (
         <p className="muted small">This version of Desk can’t connect a new phone yet. Update Desk to use it.</p>
       ) : relay.relay === null ? (
-        <p className="phone-none">{over("no_relay").said}</p>
+        <p className="phone-none">{over(relay.problem === "badAddress" ? "bad_relay" : "no_relay").said}</p>
       ) : (
-        <ConnectPhone pairing={pairing} allMayRun={mayRun} keysLost={keysLost} />
+        <ConnectPhone pairing={pairing} allMayRun={mayRun} keysLost={keysLost} onRemove={setRemoving} />
       )}
       {cut && (
         <p role="status" className="small state-blocked">
-          Your phones can’t reach this computer just now: its connection to the relay they come through is down. Desk keeps trying by itself.
+          Your phones can’t reach this computer just now. {linkTrouble(relay.problem) ?? "Its connection to the relay they come through is down."} Desk keeps trying by itself.
         </p>
       )}
       {unread && (
@@ -181,13 +179,14 @@ function PhonesOn({ api }: { api: PhonesApi }) {
         <Confirm
           title={`Remove ${removing.name}?`}
           action="Remove"
-          onConfirm={() =>
-            change(() =>
+          onConfirm={async () => {
+            await change(() =>
               api.remove(removing.id).catch((e: unknown) => {
                 if (!gone(e)) throw e;
               }),
-            )
-          }
+            );
+            if (pairing.step.at === "paired" && pairing.step.phone === removing.id) pairing.stop();
+          }}
           onClose={() => setRemoving(null)}
         >
           <p>It’s disconnected at once, and can’t reach this computer again unless you connect it with a new code.</p>

@@ -1,7 +1,6 @@
 import { hubCall } from "./client";
 import type { HubRef } from "./net";
 
-/** A phone connected to this computer. */
 export interface Phone {
   id: string;
   name: string;
@@ -41,7 +40,7 @@ export type OfferState =
   | { state: "waiting"; name: string; words: string }
   | { state: "allowed"; name: string }
   | { state: "paired"; phone: string }
-  /** `reason` is the relay's name for it, `error` the hub's words. */
+  /** `reason` is the hub's name for why, `error` its words. */
   | { state: "declined" | "expired" | "ended" | "lost" | "refused"; reason?: string; error?: string };
 
 export interface PhonesApi {
