@@ -56,10 +56,10 @@ impl Credit {
     }
 
     fn take(&self, bytes: usize) {
-        let less = |owed: usize| Some(owed.saturating_sub(bytes));
-        let _ = self
-            .owed
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, less);
+        self.owed
+            .update(Ordering::AcqRel, Ordering::Acquire, |owed| {
+                owed.saturating_sub(bytes)
+            });
         self.taken.notify_one();
     }
 }
