@@ -187,6 +187,23 @@ describe("what is only last known", () => {
     expect(screen.getByText("Nothing to show while a computer is away")).toBeDefined();
   });
 
+  it("counts what waits only while its computer says so, and shows the rest as past", async () => {
+    await open([computer("mac"), hubOf({ sessions: [session("ours")], needs: [need("x", { who: { kind: "session", id: "ours", name: "ours", engine: "claude" } })] }), "sam"]);
+    const counted = () => document.querySelector("nav .count")?.textContent;
+    await waitFor(() => expect(counted()).toBe("1"));
+    act(() => native.set("mac", { link: "asleep" }));
+    await waitFor(() => expect(counted()).toBeUndefined());
+    tab(/Needs you/);
+    expect(screen.queryByText("1 waiting")).toBeNull();
+    expect(document.querySelector(".need")!.className).toContain("past");
+    tab(/Sessions/);
+    fireEvent.click(screen.getByText("ours"));
+    expect(await screen.findByText("When it was last seen, it asked:")).toBeDefined();
+    act(() => native.set("mac", { link: "online" }));
+    await waitFor(() => expect(counted()).toBe("1"));
+    expect(screen.queryByText("When it was last seen, it asked:")).toBeNull();
+  });
+
   it("shows kept sessions as they were until the computer has sent its own", async () => {
     native.saved.set("mac/desk", JSON.stringify({ sessions: { a: session("a", { state: "working" }) } }));
     const hub = hubOf({ sessions: [session("a", { state: "working" })] });

@@ -132,6 +132,9 @@ nav button[aria-current] { color: var(--signal); font-weight: 600; }
 .beside > * { flex: 1; }
 .past .muted, .past .state, .past b { color: var(--muted); }
 .past .mark { opacity: .6; }
+.need.past > b, .past .command, .past .suggested { color: var(--muted); }
+.need.past .tag { background: var(--sunken); color: var(--muted); }
+.asks.past { border-color: var(--border); background: var(--raised); }
 .strip { padding: 10px 16px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
 .suggested { color: var(--done); font-size: .85rem; font-weight: 600; }
 .asks { display: flex; flex-direction: column; gap: 12px; border-color: var(--blocked); background: var(--blocked-soft); overflow-wrap: anywhere; }

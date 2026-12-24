@@ -5,7 +5,7 @@ import { heardNews, useLive } from "./live";
 import { push, show, useNav, type Page, type Tab } from "./nav";
 import { ChatTab } from "./screens/Chat";
 import { NeedPage } from "./screens/Need";
-import { Needs, useWaiting } from "./screens/Needs";
+import { Needs, useCount } from "./screens/Needs";
 import { Pair, Welcome } from "./screens/Pair";
 import { Removed } from "./screens/Removed";
 import { SessionPage } from "./screens/Session";
@@ -74,7 +74,7 @@ export function App() {
 
 function Tabs({ covered }: { covered: boolean }) {
   const tab = useNav((s) => s.tab);
-  const waiting = useWaiting().length;
+  const waiting = useCount();
   return (
     <div className="tabbed" inert={covered}>
       {TABS[tab].screen()}

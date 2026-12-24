@@ -22,6 +22,7 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
   const computer = useComputer(id);
   const desk = useLive((s) => s.desks[id]);
   const fresh = useLive((s) => !!s.fresh[id]?.sessions);
+  const asked = useLive((s) => s.fresh[id]?.needs === "read");
   const s = desk?.sessions?.[sessionId];
   if (!computer) return null;
   if (!s)
@@ -40,14 +41,15 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
       <Bar title={nameOf(s)} note={`${lineOf(s, fresh)} · ${computer.name}`} mark={<Mark name={nameOf(s)} engine={s.engine} look={fresh ? lookOf(s) : undefined} small />} />
       <TroubleCard computer={computer} />
       {waits && (
-        <section className="card asks">
+        <section className={asked ? "card asks" : "card asks past"}>
+          {!asked && <p className="muted">When it was last seen, it asked:</p>}
           <p>{titleOf(waits)}</p>
-          <Button kind="main" onPress={() => push({ page: "need", computer: id, key: waits.key })}>
+          <Button kind={asked ? "main" : undefined} onPress={() => push({ page: "need", computer: id, key: waits.key })}>
             Look at what it asks
           </Button>
         </section>
       )}
-      {!waits && held && (
+      {!waits && fresh && held && (
         <section className="card asks">
           <p>{held}</p>
         </section>

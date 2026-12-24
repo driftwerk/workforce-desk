@@ -14,16 +14,24 @@ export const useWaiting = (): Waiting[] => {
   return computers.flatMap((c) => waitingOn(c.id, desks[c.id]));
 };
 
+/** How many of `waiting` are known to wait now, not when last heard. */
+export const useCount = (): number => {
+  const waiting = useWaiting();
+  const fresh = useLive((s) => s.fresh);
+  return waiting.filter((w) => fresh[w.computer]?.needs === "read").length;
+};
+
 export function Needs() {
   const computers = paired(useComputers((s) => s.list));
   const waiting = useWaiting();
+  const count = useCount();
   const { desks, fresh } = useLive();
   const known = computers.every((c) => fresh[c.id]?.needs === "read");
   useEffect(() => void refreshNeeds(), []);
   return (
     <main className="screen">
       <Title
-        note={waiting.length ? `${waiting.length} waiting` : undefined}
+        note={count > 0 ? `${count} waiting` : undefined}
         action={<IconButton icon="settings" label="Settings" onPress={() => push({ page: "settings" })} />}
       >
         Needs you
@@ -35,7 +43,7 @@ export function Needs() {
             {(computers.length > 1 || c.link !== "online") && <ComputerLine computer={c} />}
             <TroubleCard computer={c} />
             {here.map((w) => (
-              <Card key={w.key} waiting={w} on={c.name} />
+              <Card key={w.key} waiting={w} on={c.name} now={fresh[c.id]?.needs === "read"} />
             ))}
             <Unknown computer={c} desk={desks[c.id]} fresh={fresh[c.id] ?? STALE} none={here.length === 0} />
           </section>
@@ -62,10 +70,10 @@ function Unknown({ computer, desk, fresh, none }: { computer: Computer; desk: De
   );
 }
 
-function Card({ waiting, on }: { waiting: Waiting; on: string }) {
+function Card({ waiting, on, now }: { waiting: Waiting; on: string; now: boolean }) {
   const suggested = waiting.from === "list" ? waiting.item.choices.find((c) => c.suggested) : undefined;
   return (
-    <button type="button" className="card need" onClick={() => push({ page: "need", computer: waiting.computer, key: waiting.key })}>
+    <button type="button" className={now ? "card need" : "card need past"} onClick={() => push({ page: "need", computer: waiting.computer, key: waiting.key })}>
       <span className="need-top">
         <span className="tag" data-tone={toneOf(waiting)}>{kindOf(waiting)}</span>
         <time>{since(waiting.since)}</time>
