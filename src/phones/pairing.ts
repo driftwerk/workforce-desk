@@ -34,6 +34,7 @@ const WHY = {
   computer_busy: "Too many phones were connecting to this computer at once. Make a new code in a minute.",
   computer_unavailable: "This computer couldn’t answer the phone just then. Make a new code.",
   unknown: "That code can’t be used any more.",
+  desk_only: "Only Desk itself, on this computer, can connect a phone.",
   no_relay: "Phones can’t connect to this computer yet: the relay they come through isn’t set up.",
   relay_off: "Phones can’t connect to this computer: the relay they come through is off, below.",
   bad_relay: "Phones can’t connect to this computer: the address set for the relay they come through isn’t one Desk can use. It has to look like https://relay.example.com.",
@@ -46,7 +47,7 @@ const WHY = {
   relay_not_accepted: "The relay phones connect through didn’t accept this computer. Its address may be wrong.",
   relay_too_many: "This computer has tried to reach the relay phones connect through too often.",
   relay_too_many_new: "The relay phones connect through has let in as many new computers from your network as it does for now.",
-  relay_full: "The relay phones connect through has no room for another code just now. Try again later.",
+  relay_refused: "The relay phones connect through has no room for another code just now. Try again later.",
   unavailable: "Desk couldn’t read or save what it needs just now. Try again in a moment.",
   slow: "Desk didn’t answer in time. Try again.",
 } as const;
@@ -87,7 +88,7 @@ const ENDED: Readonly<Record<string, Why>> = {
   updateComputer: "update_computer",
   computerBusy: "computer_busy",
   computerUnavailable: "computer_unavailable",
-  relayFull: "relay_full",
+  relayFull: "relay_refused",
   relayRefused: "unknown",
 };
 
@@ -96,7 +97,7 @@ const LINK: Readonly<Record<string, Why>> = {
   badAddress: "bad_relay",
   keysLost: "keys_lost",
   keysUnavailable: "keys_unavailable",
-  refused: "relay_not_accepted",
+  notAccepted: "relay_not_accepted",
   tooMany: "relay_too_many",
   tooManyNew: "relay_too_many_new",
 };
