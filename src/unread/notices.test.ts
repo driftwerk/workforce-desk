@@ -165,6 +165,16 @@ describe("a session a boss runs", () => {
     await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api needs you", body: "Waiting for an answer" }]));
   });
 
+  it("tells you at once that it waits for you to trust its folder, whatever that boss's settings say", async () => {
+    answer = settings({ needs_you: "roundup" });
+    const { noticesFrom } = await import("./notices");
+    const trust = { id: "p", tool: "Trust", detail: "/home/person/dev/infra", since: "", answerable: false, why: "Waiting for you to trust this folder" };
+    noticesFrom({ type: "snapshot", sessions: [s("starting", "t")], restore: [], rooms: [] });
+    noticesFrom({ type: "session", session: { ...(s("blocked", "tb") as object), pending: trust } as never });
+    await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api is waiting for you to trust /home/person/dev/infra", body: "Open it to answer in its terminal." }]));
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it("tells you it is done only when that boss's finished work comes right away", async () => {
     for (const finished of ["roundup", "ask"]) {
       answer = settings({ finished });

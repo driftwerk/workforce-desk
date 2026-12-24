@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backgroundLine, bossHandles, failedLine, heldFor, lookOf, restartedLine, sessionLine, shownState, statusOf, waitsLine, waitsOnYou } from "./background";
+import { backgroundLine, bossHandles, failedLine, heldFor, lookOf, restartedLine, sessionLine, shownState, STATE_WORDS, statusOf, waitsLine, waitsOnYou } from "./background";
 import { clock } from "./time";
 import { NOW, at } from "./testing";
 
@@ -81,6 +81,17 @@ describe("a session's line where a ticket names it", () => {
     expect(sessionLine({ state: "blocked", background: null, pending }, NOW)).toBe("needs you · Bash · npm test");
     expect(sessionLine({ state: "blocked", background: null, pending, bossHas: "Desk" }, NOW)).toBe("Desk has it");
     expect(sessionLine({ state: "blocked", background: null, pending: null }, NOW)).toBe("needs you");
+  });
+
+  it("says it waits for the person to trust its folder while its CLI's own dialog holds it", () => {
+    const trust = { id: "p2", tool: "Trust", detail: "/home/person/dev/infra", since: at(1), answerable: false, why: "Waiting for you to trust this folder" };
+    expect(sessionLine({ state: "blocked", background: null, pending: trust }, NOW)).toBe("Waiting for you to trust this folder");
+    expect(statusOf({ state: "blocked", background: null, pending: trust }, STATE_WORDS)).toBe("Waiting for you to trust this folder");
+    expect(statusOf({ state: "blocked", background: null, pending: { ...trust, why: undefined } }, STATE_WORDS)).toBe("Waiting for you to trust this folder");
+    expect(statusOf({ state: "blocked", background: null, pending: { ...trust, tool: "Dialog", why: undefined } }, STATE_WORDS)).toBe(
+      "Waiting for you to answer in its terminal",
+    );
+    expect(statusOf({ state: "blocked", background: null, pending: { ...trust, answerable: true } }, STATE_WORDS)).toBe("needs you");
   });
 
   it("is otherwise its status", () => {

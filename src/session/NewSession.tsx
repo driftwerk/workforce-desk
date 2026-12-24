@@ -477,6 +477,11 @@ export function NewSession({
             )}
           </div>
         )}
+        {engine === "claude" && here.untrusted && (
+          <p className="muted small" role="status">
+            Claude Code doesn’t trust this folder yet: it asks you to as the session starts, in its terminal.
+          </p>
+        )}
         <label className={`ns-copy${noCopy || copyOld ? " ns-copy-off" : ""}`}>
           <input type="checkbox" checked={useCopy} disabled={noCopy || copyOld || features === null} onChange={(e) => setCopy(e.target.checked)} />
           <span className="ns-copy-main">
