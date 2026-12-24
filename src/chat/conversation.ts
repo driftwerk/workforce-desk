@@ -137,6 +137,9 @@ export interface ConversationState {
   done?: Readonly<Record<string, TurnDone>>;
   /** How many times the hub said this socket missed frames and kept it. */
   resyncs?: number;
+  /** How many messages the hub pushed outside any turn: each comes with
+   *  its text only, its cards in the hub's kept copy. */
+  pushed?: number;
 }
 
 export const emptyConversation = (): ConversationState => ({
@@ -791,7 +794,7 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
         const merged = update(s.messages, msg.id, (m) => ({ ...m, content: content || m.content, status: "complete", ...desk }));
         return outOfBand ? { ...s, messages: merged } : { ...s, typing: false, streaming: false, working: null, messages: merged };
       }
-      if (outOfBand) return { ...s, messages: [...s.messages, { ...message("assistant", content), ...(msg.id ? { id: msg.id } : {}), ...(msg.speech ? { speech: msg.speech } : {}) }] };
+      if (outOfBand) return { ...s, pushed: (s.pushed ?? 0) + 1, messages: [...s.messages, { ...message("assistant", content), ...(msg.id ? { id: msg.id } : {}), ...desk }] };
       const last = s.messages.at(-1);
       // On a hub without ids: a non-streamed answer that repeats what just
       // streamed is the same answer (what it mentions to act on may come

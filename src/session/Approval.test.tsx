@@ -84,3 +84,17 @@ describe("a request its boss has", () => {
     expect(buttons().length).toBeGreaterThan(0);
   });
 });
+
+describe("a Claude Code session held at its own dialog before it starts", () => {
+  const trust = { id: "ap-2", tool: "Trust", detail: "/home/person/dev/infra", since: new Date().toISOString(), answerable: false, why: "Waiting for you to trust this folder" };
+
+  it("says it waits for you to trust its folder, and opens its terminal for you to answer there", async () => {
+    render(<Approval session={session({ engine: "claude", pending: trust })} compact />);
+    expect(screen.getByText("Waiting for you to trust this folder")).toBeTruthy();
+    expect(screen.getByText("Trust /home/person/dev/infra")).toBeTruthy();
+    expect(buttons()).toEqual(["Open"]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open" })));
+    expect(useDesk.getState().openId).not.toBeNull();
+    expect(decide).not.toHaveBeenCalled();
+  });
+});
