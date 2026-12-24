@@ -1,10 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAccounts } from "../engines/accounts";
 import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import type { AccountNeed } from "../hub/types";
+import { Plans } from "../settings/Plans";
 import { AccountNeeds } from "./AccountNeeds";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -153,4 +154,11 @@ it("says when nothing else is signed in to take over a refused login", () => {
   render(<AccountNeeds />);
   expect(screen.getByText("Your Claude login was refused: it was revoked")).toBeTruthy();
   expect(screen.getByText("Nothing else is signed in to take over. Sign in again in Settings → Engines → Claude.")).toBeTruthy();
+});
+
+it("is on Settings → Plans, above the plan cards", () => {
+  withHub({});
+  useAccounts.setState({ needs: [{ kind: "allFull", id: "all-full", engine: "claude", resets: [[work, null]] }] });
+  render(<Plans />);
+  expect(within(screen.getByRole("region", { name: "Plans" })).getByText("Every Claude account is at its limit")).toBeTruthy();
 });

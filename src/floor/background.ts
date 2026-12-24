@@ -70,8 +70,8 @@ export const sessionLine = (
  *  started still runs is working, not done. */
 export const shownState = (s: Pick<Session, "state" | "background">): SessionState => (backgroundOf(s) ? "working" : s.state);
 
-/** How a state is drawn: the dot, ring and tile classes (`dot-…`, `ring-…`,
- *  `tile-…`); background work is drawn as working's quieter kin, and what
+/** How a state is drawn: the dot and ring classes (`dot-…`, `ring-…`);
+ *  background work is drawn as working's quieter kin, and what
  *  its boss deals with calmly ("handled"), never as needing the person. */
 export type Look = SessionState | "background" | "handled";
 

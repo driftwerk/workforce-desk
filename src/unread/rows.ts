@@ -1,4 +1,4 @@
-import type { Agent, HubAccount } from "../chat/types";
+import { agentKey, type Agent, type HubAccount } from "../chat/types";
 import type { Brief, Engine, ReadPoint, Room, RoomMessage, Session, SessionUnread } from "../hub/types";
 import { pointFrom, type ConversationUnread } from "../hubs/surface";
 import type { Target } from "../shell/navigate";
@@ -195,7 +195,7 @@ export const unreadRows = (s: RowSources): UnreadRow[] => {
   // The brief is the overseer's check-in, whose answer is in its DM: while
   // that DM is listed with it, the DM's row is the one row for both.
   const local = hubs.find((h) => h.local);
-  const overseer = s.brief && local ? rows.find((r) => r.key === `dm:${local.id}/${s.brief!.by.id}`) : undefined;
+  const overseer = s.brief && local ? rows.find((r) => r.key === `dm:${agentKey({ hubId: local.id, id: s.brief!.by.id })}`) : undefined;
   const inDm = !!overseer && !!s.local?.brief && !!overseer.at && instant(overseer.at) >= instant(s.local.brief);
   if (overseer && inDm) overseer.where = `Desk report · ${overseer.where}`;
   if (s.local?.brief && s.brief && !inDm) {
@@ -211,7 +211,7 @@ export const unreadRows = (s: RowSources): UnreadRow[] => {
       line: firstLine(s.brief.text),
       mark: { kind: "desk" },
       // Said in the overseer's DM, where it's read and answered.
-      open: local ? { kind: "agent", key: `${local.id}/${s.brief.by.id}` } : null,
+      open: local ? { kind: "agent", key: agentKey({ hubId: local.id, id: s.brief.by.id }) } : null,
       read: { at: s.local.brief, message: null },
       unread: before(s.local.brief),
     });

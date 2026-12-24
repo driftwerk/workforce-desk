@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { NeedRow } from "../floor/NeedRow";
 import { useFloorTick, useMerged } from "../floor/store";
-import { AccountNeeds } from "../floor/AccountNeeds";
+import { AccountNeeds, useAccountsAsk } from "../floor/AccountNeeds";
 import { WentAheadRow } from "../floor/WentAheadRow";
 import { dayClock, durationOf, since, useMinute } from "../floor/time";
 import { useDesk, type RoomDraft, localSessions } from "../hub/store";
@@ -329,6 +329,7 @@ function useRowKeys(page: RefObject<HTMLElement | null>): void {
 export function Unread() {
   const now = useMinute();
   const { needs, wentAhead } = useMerged();
+  const accountsAsk = useAccountsAsk();
   // What needs you is read every minute while it's listed here.
   useFloorTick(true);
   const local = useLocalUnread();
@@ -359,7 +360,7 @@ export function Unread() {
   const counted = local !== null || localAt !== null;
   const loading = connected && !counted;
   const away = !connected && !counted;
-  const caughtUp = counted && rows.length === 0 && needing === 0;
+  const caughtUp = counted && rows.length === 0 && needing === 0 && wentAhead.length === 0 && !accountsAsk;
 
   const readRow = (r: UnreadRow) => void advance(r.place, r.read).catch(fail);
   const markAll = async () => {

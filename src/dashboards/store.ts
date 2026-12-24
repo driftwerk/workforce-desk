@@ -73,13 +73,16 @@ const byName = (a: Dashboard, b: Dashboard): number => a.name.localeCompare(b.na
 const dashboardIn = (s: Pick<DashboardsState, "dashboards">, id: string | null): Dashboard | undefined =>
   id === null ? undefined : s.dashboards.find((d) => d.id === id);
 
-/** The name of the dashboard every person starts with: the hub's own. */
+/** The name of the dashboard every person starts with, which the hub
+ *  knows it by, whatever its case. */
 export const OVERVIEW = "Overview";
+
+const isOverview = (d: Dashboard): boolean => d.name.toLowerCase() === OVERVIEW.toLowerCase();
 
 /** The dashboard the view shows: the one picked, else the Overview, else
  *  the first. */
 export const shownDashboard = (s: Pick<DashboardsState, "dashboards" | "open">): Dashboard | undefined =>
-  dashboardIn(s, s.open) ?? s.dashboards.find((d) => d.name === OVERVIEW) ?? s.dashboards[0];
+  dashboardIn(s, s.open) ?? s.dashboards.find(isOverview) ?? s.dashboards[0];
 
 /** The plans waiting to be saved, by dashboard, and the dashboards being
  *  saved now. */

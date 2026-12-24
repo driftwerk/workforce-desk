@@ -389,12 +389,13 @@ describe("dashboards", () => {
 });
 
 describe("the Overview, where Desk starts", () => {
-  it("is what shows while no dashboard is picked: the one named Overview, else the first", () => {
+  it("is what shows while no dashboard is picked: the one named Overview, whatever its case, as the hub knows it, else the first", () => {
     const overview = dashboard("d0", "Overview");
     const money = dashboard("d1", "Money");
     expect(shownDashboard({ dashboards: [money, overview], open: null })?.id).toBe("d0");
     expect(shownDashboard({ dashboards: [money, overview], open: "d1" })?.id).toBe("d1");
     expect(shownDashboard({ dashboards: [money, overview], open: "gone" })?.id).toBe("d0");
+    expect(shownDashboard({ dashboards: [money, dashboard("d2", "OVERVIEW")], open: null })?.id).toBe("d2");
     expect(shownDashboard({ dashboards: [money], open: null })?.id).toBe("d1");
     expect(shownDashboard({ dashboards: [], open: null })).toBeUndefined();
   });

@@ -3,7 +3,7 @@ import { ENGINE_TITLE } from "../engines/engines";
 import { useDesk } from "../hub/store";
 import type { SpendRow } from "../hub/types";
 import { breakdownText, tokensText, totalTokens, totalsText, unpricedText, usdText } from "./spend";
-import { useSpend, type FloorPeriod } from "./store";
+import { useSpend, type SpendWindow } from "./store";
 import { useBudgets } from "./budgetStore";
 import { fillOf, standingText } from "./budgets";
 import { useUi } from "../shell/ui";
@@ -12,7 +12,7 @@ import type { BudgetView } from "../hub/types";
 /** Sessions the card lists at most. */
 const TOP = 5;
 
-const PERIOD: Record<FloorPeriod, string> = { day: "Today", week: "This week" };
+const PERIOD: Record<SpendWindow, string> = { day: "Today", week: "This week" };
 
 /** The sessions that spent most today or this week, from the hub's ledger:
  *  tokens and API-equivalent dollars; a row opens its session. Desk's own
@@ -22,7 +22,7 @@ export function SpendCard() {
   const load = useSpend((s) => s.load);
   const supported = useSpend((s) => s.supported);
   const failed = useSpend((s) => s.failed);
-  const [period, setPeriod] = useState<FloorPeriod>("day");
+  const [period, setPeriod] = useState<SpendWindow>("day");
   const view = useSpend((s) => s.views[period]);
   const budgets = useBudgets((s) => s.view);
   useEffect(() => {
@@ -37,7 +37,7 @@ export function SpendCard() {
       <div className="floor-card-head">
         <h2 className="display floor-card-title">Spend</h2>
         <div className="seg" role="radiogroup" aria-label="Period">
-          {(Object.keys(PERIOD) as FloorPeriod[]).map((p) => (
+          {(Object.keys(PERIOD) as SpendWindow[]).map((p) => (
             <button key={p} type="button" role="radio" aria-checked={period === p} onClick={() => setPeriod(p)}>
               {PERIOD[p]}
             </button>
@@ -92,7 +92,7 @@ function Row({ row, total }: { row: SpendRow; total: number }) {
 }
 
 /** Desk's own total for `period`, when the person set one. */
-const deskLimit = (budgets: readonly BudgetView[], period: FloorPeriod): BudgetView | null =>
+const deskLimit = (budgets: readonly BudgetView[], period: SpendWindow): BudgetView | null =>
   budgets.find((b) => b.scope.kind === "desk" && b.group === null && b.period === period && b.standing) ?? null;
 
 /** Desk's total against its budget: the bar, and the words. */

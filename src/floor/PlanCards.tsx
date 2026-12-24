@@ -218,7 +218,7 @@ function NotMatched({ rows, cards, title, now }: { rows: Unmatched[]; cards: Acc
         </button>
       </h2>
       <p className="muted small">
-        These hubs use a plan but haven’t said which account. Say which, and they join its card; or choose “Don’t ask” and they stay out of Needs you.
+        These hubs use a plan but haven’t said which account. Say which, and they join its card; or choose “Don’t ask” and they move to Hidden, below.
       </p>
       <table className="plan-unmatched-table">
         <thead>
