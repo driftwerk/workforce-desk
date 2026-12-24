@@ -1,15 +1,17 @@
+import { useChat } from "../chat/store";
+import { agentKey } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { openUrl } from "../platform";
 import { openTarget } from "./navigate";
 import { useBoard } from "../board/store";
 import { revealSetup } from "../chat/SetupCard";
 import { openLibraryItem } from "../library/store";
+import { parseAgentLink, parseSessionLink, UUID } from "./hubLinks";
 
 // Links to a room message, within Desk: `desk://room/<room>/msg/<message>`.
 // Copy link writes one; a click on one, in your messages or an agent's,
 // takes you there. Nothing registers the scheme with the system.
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DESK_LINK = new RegExp(`^desk://room/(${UUID})/msg/(${UUID})$`, "i");
 const TICKET_LINK = new RegExp(`^desk://ticket/(${UUID})$`, "i");
 const SETUP_LINK = /^desk:\/\/setup\/([0-9a-f]{32})$/i;
@@ -44,6 +46,18 @@ export const openLink = (url: string): void => {
   if (ticket) return useBoard.getState().openTicket(ticket);
   const item = parseLibraryLink(url);
   if (item) return void openLibraryItem(item);
+  const session = parseSessionLink(url);
+  if (session) {
+    if (!useDesk.getState().sessions[session]) return useDesk.getState().fail("That session isn’t on this computer.");
+    return openTarget({ kind: "session", sessionId: session });
+  }
+  const agent = parseAgentLink(url);
+  if (agent) {
+    const { hubs, roster } = useChat.getState();
+    const key = `${agent.hub ?? hubs.find((h) => h.local)?.id}/${agent.agent}`;
+    if (!roster.some((a) => agentKey(a) === key)) return useDesk.getState().fail("That agent isn’t on any hub Desk is linked to.");
+    return openTarget({ kind: "agent", key });
+  }
   const setup = parseSetupLink(url);
   if (setup) {
     // Its card is in the chat that asked for it, else at the top of the
