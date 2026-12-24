@@ -51,14 +51,15 @@ const useLook = (): { theme: Theme; follows: boolean } => {
 };
 
 /** Whether the theme in force is known: how a computer's Desk looked comes
- *  only with the rest of what was kept of it. */
+ *  only with the rest of what was kept of it, and not at all while the
+ *  iPhone keeps that locked. */
 const useLookKnown = (): boolean => {
-  const list = useComputers((s) => s.list);
+  const { list, locked } = useComputers();
   const { choice } = useLooks();
   const restored = useLive((s) => !!list && paired(list).every((c) => s.restored[c.id]));
   const known = useRef(false);
   known.current ||= !!list && (choice !== "system" || restored);
-  return known.current;
+  return known.current || locked;
 };
 
 /** Paints the theme in force once it's known, which the return value says,

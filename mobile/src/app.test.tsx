@@ -798,8 +798,10 @@ describe("moving about", () => {
 describe("a phone that keeps the app from its keys", () => {
   it("says so, and opens once it doesn’t", async () => {
     native.locked = true;
+    delete document.documentElement.dataset.theme;
     await open([computer("mac"), new SharedHub({ sam: sam() }), "sam"]);
     expect(await screen.findByText("Desk can’t open yet")).toBeDefined();
+    expect(document.documentElement.dataset.theme).toBeDefined();
     press("Try again");
     expect(await screen.findByText("search-speed")).toBeDefined();
   });
