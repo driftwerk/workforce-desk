@@ -40,6 +40,7 @@ vi.mock("../library/store", () => ({
 }));
 vi.mock("../library/feeds", () => ({
   readWatched: (id: string) => void library.push(`feeds ${id}`),
+  readMoved: (id: string, what: string) => void library.push(`moved ${what} ${id}`),
   feedsBack: (id: string) => void library.push(`back ${id}`),
   feedsUnreachable: (id: string) => void library.push(`unreachable ${id}`),
   feedsGone: (id: string) => void library.push(`feeds gone ${id}`),
@@ -233,10 +234,14 @@ describe("a hub link", () => {
     const s = await link();
     s.receive({ type: "hello", features: ["desk.deliveries", "desk.floor", "desk.usage"] });
     expect(floor.heard).toEqual([["dw", ["desk.deliveries", "desk.floor", "desk.usage"]]]);
+    library.length = 0;
     s.receive({ type: "floor_changed" });
     s.receive({ type: "usage_changed" });
+    s.receive({ type: "pipelines_changed" });
     s.receive({ type: "something_else" });
+    s.receive({ type: "toString" });
     expect(floor.asked).toEqual([["dw"], ["dw"]]);
+    expect(library).toEqual(["moved floor dw", "moved usage dw", "moved pipelines dw"]);
     s.drop();
     expect(floor.unheard).toEqual(["dw"]);
   });
@@ -251,11 +256,13 @@ describe("a hub link", () => {
     s.receive({ type: "floor_changed" });
     s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
     s.receive({ type: "library_changed" });
+    s.receive({ type: "pipelines_changed" });
     expect(changed.mock.calls).toEqual([
       ["usage", null],
       ["floor", null],
       ["channels", { agentId: "allan", channel: "desk:thread:row-1" }],
       ["library", null],
+      ["pipelines", null],
     ]);
     s.drop();
     expect(closed).toHaveBeenCalledTimes(1);
