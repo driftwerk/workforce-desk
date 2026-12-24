@@ -827,7 +827,7 @@ export class Turns {
       const given = whole.findIndex((p) => p.id === id);
       if (given >= 0) whole.splice(given, 1);
       else if (heardIds.has(id)) return true;
-      this.acked.delete(key);
+      this.acked.add(key);
       if (!hushed.has(base)) quickly.answer(quickSaid, true);
       return true;
     };

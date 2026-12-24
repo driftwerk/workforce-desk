@@ -596,14 +596,22 @@ describe("a quick reply to what was said aloud", () => {
       expect(said()).toEqual([]);
     });
 
-    it("leaves the rest of the answer unsaid when it's stopped", () => {
+    it("still says the answer when only it was stopped, as what was said at once is, but no more once Stop is pressed", () => {
       const turns = fresh();
       turns.heard({ agent: "Atlas", text: "check my email" });
       frames(given);
       quickTold(key, "q1", "Two new, one from Sam.");
       turns.stopped("barge-in");
       bossTold(key, "m1", "Sam asks about Friday.");
-      expect(said()).toEqual([ack("check my email"), "Two new, one from Sam."]);
+      expect(said()).toEqual([ack("check my email"), "Two new, one from Sam.", "Sam asks about Friday."]);
+
+      sendsTurn("t2");
+      turns.heard({ agent: "Atlas", text: "check my calendar" });
+      frames({ type: "turn_end", turn_ref: "t2" });
+      quickTold(key, "q2", "Three meetings today.");
+      turns.stopped("asked");
+      bossTold(key, "m2", "The first is at ten.");
+      expect(said().slice(3)).toEqual([ack("check my calendar"), "Three meetings today."]);
     });
 
     it("is said by Desk while a voice model waits, which is given only what the answer adds", () => {
