@@ -63,10 +63,17 @@ async fn answer<S: Store, Z: TimeZone + Sync>(
     let access = store.access();
     match op {
         Op::Calendars => {
-            let calendars = match access {
-                Access::Granted => store.calendars().await?,
-                _ => Vec::new(),
+            let (access, calendars) = match access {
+                Access::Granted => match store.calendars().await {
+                    Ok(calendars) => (access, calendars),
+                    Err(e) => match store.access() {
+                        Access::Granted => return Err(e),
+                        now => (now, Vec::new()),
+                    },
+                },
+                _ => (access, Vec::new()),
             };
+            tracing::info!(access = ?access, calendars = calendars.len(), "the hub was given this Mac's calendars");
             Ok(json!({ "access": access, "calendars": calendars }))
         }
         _ if access != Access::Granted => Err(ACCESS_OFF.to_string()),
@@ -88,9 +95,13 @@ async fn answer<S: Store, Z: TimeZone + Sync>(
 
 /// The body posted for `op`: `{ok}` or `{error}` in words.
 pub async fn carry<S: Store, Z: TimeZone + Sync>(store: &S, op: Op, local: &Z) -> Value {
+    let name = op.name();
     match answer(store, op, local).await {
         Ok(ok) => json!({ "ok": ok }),
-        Err(error) => json!({ "error": error }),
+        Err(error) => {
+            tracing::warn!(call = name, error, "a call on this Mac's calendars failed");
+            json!({ "error": error })
+        }
     }
 }
 
@@ -140,13 +151,13 @@ async fn post<E: Ends>(ends: &E, id: &str, answer: Value, timing: Timing) {
     .await;
 }
 
-/// Tells the hub the calendars changed once `changed` has been quiet for
-/// `pace.settle`, until `stop`.
-async fn tell<E: Ends>(
-    ends: Arc<E>,
+/// Runs `then` each time `changed` was told and has since been quiet for
+/// `settle`, until `stop`.
+pub async fn on_settled<F: Future<Output = ()>>(
     changed: Arc<Notify>,
     mut stop: watch::Receiver<bool>,
-    pace: Pace,
+    settle: Duration,
+    then: impl Fn() -> F,
 ) {
     loop {
         tokio::select! {
@@ -157,18 +168,33 @@ async fn tell<E: Ends>(
             tokio::select! {
                 _ = stop.changed() => return,
                 () = changed.notified() => {}
-                () = tokio::time::sleep(pace.settle) => break,
+                () = tokio::time::sleep(settle) => break,
             }
         }
+        then().await;
+    }
+}
+
+/// Tells the hub the calendars changed once `changed` has been quiet for
+/// `pace.settle`, until `stop`.
+async fn tell<E: Ends>(
+    ends: Arc<E>,
+    changed: Arc<Notify>,
+    stop: watch::Receiver<bool>,
+    pace: Pace,
+) {
+    let empty = json!({});
+    let (ends, empty) = (&*ends, &empty);
+    on_settled(changed, stop, pace.settle, move || {
         post_with(
-            |_| ends.changed(),
+            move |_| ends.changed(),
             "changed",
-            &json!({}),
+            empty,
             pace.relay,
             MAX_BODY,
         )
-        .await;
-    }
+    })
+    .await;
 }
 
 /// Carries the hub's calls to `store`, and tells it of each change
@@ -208,7 +234,9 @@ pub async fn run<E: Ends, S: Store, Z: TimeZone + Send + Sync + 'static>(
         let listed = match taken.map_err(Unanswered::said).and_then(calls) {
             Ok(l) => l,
             Err(why) => {
-                tracing::debug!(why = %why, "the Mac's calendar calls couldn't be taken");
+                if current {
+                    tracing::warn!(why = %why, "this Mac's calendars can't be carried for the hub until it is reached again");
+                }
                 current = false;
                 tokio::select! {
                     _ = stop.changed() => return,
@@ -219,8 +247,12 @@ pub async fn run<E: Ends, S: Store, Z: TimeZone + Send + Sync + 'static>(
             }
         };
         backoff = timing.backoff;
-        if !current && store.access() == Access::Granted {
-            changed.notify_one();
+        if !current {
+            let access = store.access();
+            tracing::info!(access = ?access, "this Mac's calendars are carried for the hub again");
+            if access == Access::Granted {
+                changed.notify_one();
+            }
         }
         current = true;
         if listed.is_empty() && polled.elapsed() < timing.quick_poll {

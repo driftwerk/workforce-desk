@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -77,11 +76,14 @@ struct Fake {
     says: Access,
     asked: Mutex<usize>,
     listed: Mutex<usize>,
+    calendars: Vec<Calendar>,
     events: Vec<Found>,
     windows: Mutex<Vec<Asked>>,
     saved: Mutex<Vec<Save>>,
     removed: Mutex<Vec<Remove>>,
     fails: Option<&'static str>,
+    /// Whether Desk's access is turned off while the calendars are read.
+    revoked_on_read: bool,
 }
 
 impl Fake {
@@ -91,11 +93,13 @@ impl Fake {
             says: Access::Granted,
             asked: Mutex::new(0),
             listed: Mutex::new(0),
+            calendars: vec![work()],
             events: Vec::new(),
             windows: Mutex::new(Vec::new()),
             saved: Mutex::new(Vec::new()),
             removed: Mutex::new(Vec::new()),
             fails: None,
+            revoked_on_read: false,
         }
     }
 
@@ -117,7 +121,11 @@ impl Store for Fake {
 
     async fn calendars(&self) -> Result<Vec<Calendar>, String> {
         *self.listed.lock().unwrap() += 1;
-        self.outcome(vec![work()])
+        if self.revoked_on_read {
+            *self.access.lock().unwrap() = Access::Denied;
+            return Err(ACCESS_OFF.to_string());
+        }
+        self.outcome(self.calendars.clone())
     }
 
     async fn events(
@@ -175,6 +183,52 @@ mod shapes {
         }
         assert_eq!(serde_json::to_value(Kind::Icloud).unwrap(), "icloud");
         assert_eq!(serde_json::to_value(Kind::Caldav).unwrap(), "caldav");
+    }
+
+    #[test]
+    fn the_person_s_answer_counts_while_the_system_still_says_they_were_never_asked() {
+        let answered = Answered::new();
+        assert_eq!(answered.access(Access::NotAsked), Access::NotAsked);
+        answered.said(true);
+        assert_eq!(answered.access(Access::NotAsked), Access::Granted);
+        answered.said(false);
+        assert_eq!(answered.access(Access::NotAsked), Access::Denied);
+    }
+
+    #[test]
+    fn the_system_s_word_wins_once_it_caught_up_so_a_revoke_or_reset_is_believed() {
+        for access in [
+            Access::Granted,
+            Access::WriteOnly,
+            Access::Denied,
+            Access::Restricted,
+        ] {
+            let answered = Answered::new();
+            answered.said(true);
+            assert_eq!(answered.access(access), access, "{access:?}");
+            assert_eq!(
+                answered.access(Access::NotAsked),
+                Access::NotAsked,
+                "{access:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_store_is_made_again_once_desk_may_see_the_calendars() {
+        for before in [
+            Access::NotAsked,
+            Access::WriteOnly,
+            Access::Denied,
+            Access::Restricted,
+        ] {
+            assert!(remade(before, false, Access::Granted), "{before:?}");
+            assert!(!remade(before, false, before), "{before:?}");
+            assert!(!remade(before, true, before), "{before:?}");
+            assert!(!remade(Access::Granted, true, before), "{before:?}");
+        }
+        assert!(!remade(Access::Granted, false, Access::Granted));
+        assert!(remade(Access::Granted, true, Access::Granted));
     }
 
     #[test]
@@ -379,19 +433,58 @@ mod carrying {
 
     #[tokio::test]
     async fn the_list_says_the_access_and_is_empty_until_desk_is_allowed() {
-        let fake = Fake::new(Access::NotAsked);
-        assert_eq!(
-            carried(&fake, json!({"op": "calendars"})).await,
-            json!({"ok": {"access": "notAsked", "calendars": []}})
-        );
-        assert_eq!(*fake.listed.lock().unwrap(), 0);
-        assert_eq!(*fake.asked.lock().unwrap(), 0);
+        for (access, said) in [
+            (Access::NotAsked, "notAsked"),
+            (Access::WriteOnly, "writeOnly"),
+            (Access::Denied, "denied"),
+            (Access::Restricted, "restricted"),
+        ] {
+            let fake = Fake::new(access);
+            assert_eq!(
+                carried(&fake, json!({"op": "calendars"})).await,
+                json!({"ok": {"access": said, "calendars": []}})
+            );
+            assert_eq!(*fake.listed.lock().unwrap(), 0);
+            assert_eq!(*fake.asked.lock().unwrap(), 0);
+        }
         let fake = Fake::new(Access::Granted);
         assert_eq!(
             carried(&fake, json!({"op": "calendars"})).await,
             json!({"ok": {"access": "granted", "calendars": [
                 {"id": "work-id", "name": "Work", "source": "iCloud", "kind": "icloud", "colour": "#1badf8", "writable": true}
             ]}})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_mac_without_calendars_is_told_apart_from_one_that_couldn_t_be_read() {
+        let empty = Fake {
+            calendars: Vec::new(),
+            ..Fake::new(Access::Granted)
+        };
+        assert_eq!(
+            carried(&empty, json!({"op": "calendars"})).await,
+            json!({"ok": {"access": "granted", "calendars": []}})
+        );
+        let unread = Fake {
+            fails: Some(ACCESS_OFF),
+            ..Fake::new(Access::Granted)
+        };
+        assert_eq!(
+            carried(&unread, json!({"op": "calendars"})).await,
+            json!({"error": ACCESS_OFF})
+        );
+    }
+
+    #[tokio::test]
+    async fn access_turned_off_while_the_calendars_are_read_is_said_as_the_access() {
+        let fake = Fake {
+            revoked_on_read: true,
+            ..Fake::new(Access::Granted)
+        };
+        assert_eq!(
+            carried(&fake, json!({"op": "calendars"})).await,
+            json!({"ok": {"access": "denied", "calendars": []}})
         );
     }
 
@@ -586,11 +679,7 @@ fn calendars(fake: Fake) -> (Calendars<Fake>, Arc<Notify>) {
     let changed = Arc::new(Notify::new());
     let (stop, _) = watch::channel(false);
     (
-        Calendars {
-            store: Arc::new(fake),
-            changed: Arc::clone(&changed),
-            stop,
-        },
+        Calendars::new(Arc::new(fake), Arc::clone(&changed), stop),
         changed,
     )
 }
@@ -624,6 +713,19 @@ async fn the_person_is_asked_only_when_they_never_were() {
     assert!(!told(&changed).await);
 }
 
+#[tokio::test]
+async fn the_hub_is_told_once_desk_is_allowed_in_system_settings() {
+    let (c, changed) = calendars(Fake::new(Access::Denied));
+    assert_eq!(c.access(), Access::Denied);
+    assert!(!told(&changed).await);
+    *c.store.access.lock().unwrap() = Access::Granted;
+    assert_eq!(c.access(), Access::Granted);
+    assert!(told(&changed).await);
+    assert_eq!(c.access(), Access::Granted);
+    assert!(!told(&changed).await);
+    assert_eq!(*c.store.asked.lock().unwrap(), 0);
+}
+
 mod relay {
     use super::*;
 
@@ -651,18 +753,17 @@ mod relay {
         })
     }
 
-    /// This computer's hub: its polls' answers in turn (then none, ever),
-    /// and what was posted to it.
+    /// This computer's hub: its polls' answers in turn (then none until
+    /// more are given), and what was posted to it.
     struct Hub {
-        polls: Mutex<VecDeque<Result<Answer, Unanswered>>>,
+        polls: tokio::sync::Mutex<mpsc::UnboundedReceiver<Result<Answer, Unanswered>>>,
         answers: mpsc::UnboundedSender<(String, Value)>,
         changes: mpsc::UnboundedSender<()>,
     }
 
     impl Ends for Hub {
         async fn take(&self) -> Result<Answer, Unanswered> {
-            let next = self.polls.lock().unwrap().pop_front();
-            match next {
+            match self.polls.lock().await.recv().await {
                 Some(a) => a,
                 None => std::future::pending().await,
             }
@@ -681,6 +782,7 @@ mod relay {
     }
 
     struct Running {
+        polls: mpsc::UnboundedSender<Result<Answer, Unanswered>>,
         answers: mpsc::UnboundedReceiver<(String, Value)>,
         changes: mpsc::UnboundedReceiver<()>,
         changed: Arc<Notify>,
@@ -689,24 +791,36 @@ mod relay {
     }
 
     fn running(polls: Vec<Result<Answer, Unanswered>>, fake: Fake, pace: Pace) -> Running {
+        running_on(polls, Arc::new(fake), Arc::new(Notify::new()), pace)
+    }
+
+    /// The courier carrying `store`'s calls, `changed` told of its changes.
+    fn running_on(
+        polls: Vec<Result<Answer, Unanswered>>,
+        store: Arc<Fake>,
+        changed: Arc<Notify>,
+        pace: Pace,
+    ) -> Running {
         let (answered, answers) = mpsc::unbounded_channel();
         let (changed_tx, changes) = mpsc::unbounded_channel();
+        let (more, taken) = mpsc::unbounded_channel();
+        polls.into_iter().for_each(|p| more.send(p).unwrap());
         let hub = Arc::new(Hub {
-            polls: Mutex::new(polls.into()),
+            polls: tokio::sync::Mutex::new(taken),
             answers: answered,
             changes: changed_tx,
         });
-        let changed = Arc::new(Notify::new());
         let (stop, stopped) = watch::channel(false);
         let done = tokio::spawn(run(
             hub,
-            Arc::new(fake),
+            store,
             Arc::clone(&changed),
             new_york(),
             stopped,
             pace,
         ));
         Running {
+            polls: more,
             answers,
             changes,
             changed,
@@ -809,6 +923,52 @@ mod relay {
             tokio::time::timeout(Duration::from_millis(150), r.changes.recv())
                 .await
                 .is_err()
+        );
+        r.stop.send(true).unwrap();
+        r.done.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn once_the_person_allows_it_the_running_courier_lists_the_calendars_and_the_hub_is_told()
+    {
+        let (c, changed) = calendars(Fake::new(Access::NotAsked));
+        let mut r = running_on(
+            vec![says(
+                200,
+                json!({"calls": [{"id": A, "leftMs": 20000, "op": "calendars"}]}),
+            )],
+            Arc::clone(&c.store),
+            changed,
+            quick(),
+        );
+        assert_eq!(
+            next(&mut r.answers).await,
+            Some((
+                A.to_string(),
+                json!({"ok": {"access": "notAsked", "calendars": []}})
+            ))
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), r.changes.recv())
+                .await
+                .is_err()
+        );
+        assert_eq!(c.allow().await, Access::Granted);
+        assert_eq!(next(&mut r.changes).await, Some(()));
+        r.polls
+            .send(says(
+                200,
+                json!({"calls": [{"id": B, "leftMs": 20000, "op": "calendars"}]}),
+            ))
+            .unwrap();
+        assert_eq!(
+            next(&mut r.answers).await,
+            Some((
+                B.to_string(),
+                json!({"ok": {"access": "granted", "calendars": [
+                    {"id": "work-id", "name": "Work", "source": "iCloud", "kind": "icloud", "colour": "#1badf8", "writable": true}
+                ]}})
+            ))
         );
         r.stop.send(true).unwrap();
         r.done.await.unwrap();

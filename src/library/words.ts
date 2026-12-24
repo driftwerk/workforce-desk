@@ -60,6 +60,7 @@ export const wireRow = (w: Wire, hubName: (hubId: string) => string): WireRow =>
   if (w.kind === "tool") return { name: `Reads with ${w.tool}`, how: refreshText(w.refresh) };
   if (w.kind === "stream") return { name: `This workspace’s own: ${STREAMS[w.stream]}`, how: LIVE };
   if (w.kind === "linked") return { name: `Shows a feed on ${hubName(w.hub)}`, how: "read there by Desk, as you" };
+  if (w.kind === "action") return { name: `Action: ${w.label}`, how: [w.tool, w.undo ? `undone with ${w.undo}` : "can’t be undone"].join(" · ") };
   if (w.name === null) return { name: "A feed that was removed from the Library", how: "" };
   const feed = `Feed: ${w.name}`;
   return {
@@ -106,7 +107,7 @@ export const deleteEffect = (item: Pick<Item, "kind" | "used_by">): string => {
 };
 
 const sourceName = (w: Wire): string | null =>
-  w.kind === "stream" || (w.kind === "feed" && w.stream) ? "this workspace" : "tool" in w ? w.tool : null;
+  w.kind === "stream" || (w.kind === "feed" && w.stream) ? "this workspace" : w.kind !== "action" && "tool" in w ? w.tool : null;
 
 /** Where an item's data comes from, each once: its tools ("datadog.metrics_query
  *  + github.runs"), or this workspace for what it serves itself. */

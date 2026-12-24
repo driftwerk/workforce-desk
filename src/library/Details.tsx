@@ -6,7 +6,7 @@ import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
 import { libraryOf, type Item, type ItemDetail } from "./api";
 import { feedRefs, linksOf, useFeedRefs, useFeeds } from "./feeds";
-import { backToDraft, hubNamed, publishItem, removeItem, type Held } from "./store";
+import { backToDraft, hubNamed, openApp, publishItem, removeItem, type Held } from "./store";
 import { GrantAllow } from "./GrantAllow";
 import { WidgetCard } from "./WidgetCard";
 import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, ownAsk, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
@@ -146,15 +146,13 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
       <Section title="Look">
         <p className="small">Follows the dashboard’s theme.</p>
       </Section>
-      {item.kind !== "app" && (
-        <Section title="Preview">
-          {item.kind === "widget" ? (
-            <WidgetCard hubId={hubId} spec={detail ? (detail.draft ?? detail.spec) : item.spec} name={item.name} source={sourceOf(item.wired)} links={links} />
-          ) : (
-            <FeedPreview hubId={hubId} item={item} fallback={detail?.data?.frame ?? null} />
-          )}
-        </Section>
-      )}
+      <Section title="Preview">
+        {item.kind === "feed" ? (
+          <FeedPreview hubId={hubId} item={item} fallback={detail?.data?.frame ?? null} />
+        ) : (
+          <WidgetCard hubId={hubId} spec={detail ? (detail.draft ?? detail.spec) : item.spec} name={item.name} source={sourceOf(item.wired)} links={links} />
+        )}
+      </Section>
       {problem && (
         <p className="small state-blocked" role="alert">
           {problem}
@@ -168,6 +166,11 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
         <p className="small muted">Shared with you. Only the person who made it can change it.</p>
       )}
       <div className="lib-aside-actions">
+        {item.kind === "app" && (
+          <button type="button" className="btn btn-signal" onClick={() => openApp({ hubId, id: item.id })}>
+            Open
+          </button>
+        )}
         {item.mine && canPublish(item) && (
           <button type="button" className="btn btn-signal" disabled={off} onClick={() => void run(() => publishItem(hubId, item.id))}>
             Publish

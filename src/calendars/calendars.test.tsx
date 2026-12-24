@@ -9,16 +9,29 @@ vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () =
 
 const asked = vi.hoisted(() => ({ written: [] as string[], sent: [] as string[] }));
 
-/** Desk's native side: whether it may see this Mac's calendars, and what it
- *  was asked. */
-const native = vi.hoisted(() => ({ access: "notAsked", says: "granted", calls: [] as [string, unknown][] }));
+/** Desk's native side: whether it may see this Mac's calendars, what it
+ *  was asked, what the person is still answering, and who listens for its
+ *  word that the calendars changed. */
+const native = vi.hoisted(() => ({
+  access: "notAsked",
+  says: "granted",
+  calls: [] as [string, unknown][],
+  answering: null as Promise<void> | null,
+  listeners: new Map<string, () => void>(),
+}));
 vi.mock("../platform", async (original) => ({
   ...(await original<typeof import("../platform")>()),
   invoke: vi.fn(async (cmd: string, args?: unknown) => {
     native.calls.push([cmd, args]);
     if (cmd === "calendar_access") return native.access;
-    if (cmd === "calendar_allow" && native.access === "notAsked") native.access = native.says;
-    return cmd === "calendar_allow" ? native.access : undefined;
+    if (cmd !== "calendar_allow") return undefined;
+    await native.answering;
+    if (native.access === "notAsked") native.access = native.says;
+    return native.access;
+  }),
+  listen: vi.fn(async (event: string, f: () => void) => {
+    native.listeners.set(event, f);
+    return () => native.listeners.delete(event);
   }),
 }));
 
@@ -48,6 +61,8 @@ class CalendarsHub {
   google: GoogleAccount[] = [];
   sources: Listing["sources"] = { mac: false, caldav: false };
   mac: MacListing = { access: "notAsked", calendars: [] };
+  /** Why this Mac's calendars can't be listed just now. */
+  macDown: string | null = null;
   icloud: ICloud = { accounts: [] };
   slots: Slot[] = [];
   /** Whether where a change stands can't be read just now. */
@@ -105,7 +120,10 @@ class CalendarsHub {
       return { calendar: made };
     }
     if (a === "google") return { accounts: this.google };
-    if (a === "mac") return structuredClone(this.mac);
+    if (a === "mac") {
+      if (this.macDown) throw new HubError(400, this.macDown);
+      return structuredClone(this.mac);
+    }
     if (a === "icloud") {
       if (method === "DELETE") {
         const gone = new URLSearchParams(path.split("?")[1]).get("account");
@@ -211,6 +229,8 @@ beforeEach(() => {
   native.access = "notAsked";
   native.says = "granted";
   native.calls = [];
+  native.answering = null;
+  native.listeners.clear();
   useHost.setState({ platform: "macos" });
   hub.calendars = [{ ...WORK }, { ...PLANS }, { ...HOLIDAYS }];
   hub.events = [
@@ -997,8 +1017,88 @@ describe("adding a calendar", () => {
     hub.sources = { mac: true, caldav: false };
     native.access = "restricted";
     const d = await sheet("mac");
-    expect(d.textContent).toContain("This computer’s settings don’t let apps see calendars; whoever manages it can change that.");
-    expect(within(d).queryByRole("button", { name: "Open System Settings" })).toBeNull();
+    expect(d.textContent).toContain("This computer’s settings don’t let apps see calendars: whoever manages it can allow them in Screen Time");
+    expect(within(d).getByRole("button", { name: "Open System Settings" })).toBeTruthy();
+  });
+
+  it("lists this Mac's calendars once the person allows them, even when Desk comes back to the front before they answered", async () => {
+    hub.sources = { mac: true, caldav: false };
+    hub.mac = { access: "granted", calendars: [{ id: "ek-home", name: "Home", source: "iCloud", kind: "icloud", colour: 2, writable: true }] };
+    let answer = () => {};
+    native.answering = new Promise((r) => (answer = r));
+    const d = await sheet("mac");
+    fireEvent.click(within(d).getByRole("button", { name: "Allow Desk to see your calendars" }));
+    await settled();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await settled();
+    expect(native.calls.filter(([c]) => c === "calendar_access")).toHaveLength(1);
+    answer();
+    await settled();
+    await settled();
+    expect(within(d).getByRole("region", { name: "iCloud" })).toBeTruthy();
+    expect(within(d).queryByRole("button", { name: /Allow Desk/ })).toBeNull();
+  });
+
+  it("lists this Mac's calendars once the person allows them, even when Desk says they changed before the answer", async () => {
+    hub.sources = { mac: true, caldav: false };
+    hub.mac = { access: "granted", calendars: [{ id: "ek-home", name: "Home", source: "iCloud", kind: "icloud", colour: 2, writable: true }] };
+    let answer = () => {};
+    native.answering = new Promise((r) => (answer = r));
+    const d = await sheet("mac");
+    fireEvent.click(within(d).getByRole("button", { name: "Allow Desk to see your calendars" }));
+    await settled();
+    act(() => native.listeners.get("mac-calendars-changed")?.());
+    await settled();
+    await settled();
+    answer();
+    await settled();
+    await settled();
+    expect(within(d).getByRole("region", { name: "iCloud" })).toBeTruthy();
+    expect(within(d).queryByRole("button", { name: /Allow Desk/ })).toBeNull();
+  });
+
+  it("reads this Mac's calendars again when Desk says they changed", async () => {
+    hub.sources = { mac: true, caldav: false };
+    native.access = "granted";
+    hub.mac = { access: "granted", calendars: [] };
+    const d = await sheet("mac");
+    expect(d.textContent).toContain("Desk can see this computer’s calendars, but its Calendar app has none.");
+    hub.mac = { access: "granted", calendars: [{ id: "ek-home", name: "Home", source: "iCloud", kind: "icloud", colour: 2, writable: true }] };
+    act(() => native.listeners.get("mac-calendars-changed")?.());
+    await settled();
+    await settled();
+    expect(within(d).getByRole("region", { name: "iCloud" })).toBeTruthy();
+    expect(d.textContent).not.toContain("its Calendar app has none");
+  });
+
+  it("tells a Mac without calendars apart from calendars that couldn't be read, each with a way to try again", async () => {
+    hub.sources = { mac: true, caldav: false };
+    native.access = "granted";
+    hub.macDown = "Open Desk on your Mac: its calendars are reached through Desk while it's open.";
+    const d = await sheet("mac");
+    expect(within(d).getByRole("alert").textContent).toContain("Open Desk on your Mac");
+    expect(d.textContent).not.toContain("its Calendar app has none");
+    hub.macDown = null;
+    hub.mac = { access: "granted", calendars: [] };
+    fireEvent.click(within(d).getByRole("button", { name: "Try again" }));
+    await settled();
+    await settled();
+    expect(within(d).queryByRole("alert")).toBeNull();
+    expect(d.textContent).toContain("its Calendar app has none");
+    hub.mac = { access: "granted", calendars: [{ id: "ek-home", name: "Home", source: "iCloud", kind: "icloud", colour: 2, writable: true }] };
+    fireEvent.click(within(d).getByRole("button", { name: "Check again" }));
+    await settled();
+    await settled();
+    expect(within(d).getByRole("region", { name: "iCloud" })).toBeTruthy();
+  });
+
+  it("says what the carrier of this Mac's calendars sees when it differs from what the page heard", async () => {
+    hub.sources = { mac: true, caldav: false };
+    native.access = "granted";
+    hub.mac = { access: "writeOnly", calendars: [] };
+    const d = await sheet("mac");
+    expect(d.textContent).toContain("Desk may only add events on this computer, not see them.");
+    expect(within(d).getByRole("button", { name: "Open System Settings" })).toBeTruthy();
   });
 
   it("connects iCloud with an app-specific password, saying Apple's refusal in words", async () => {
