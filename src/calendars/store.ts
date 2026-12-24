@@ -142,10 +142,10 @@ export const calendarsIn = (s: Pick<CalendarsState, "calendars" | "views" | "ope
   return view ? s.calendars.filter((c) => view.calendars.includes(c.id)) : s.calendars;
 };
 
-/** The events of the calendars ticked of `calendars`. */
+/** The events on any of the calendars ticked of `calendars`. */
 export const shownOccurrences = (occurrences: readonly Occurrence[], calendars: readonly Calendar[]): Occurrence[] => {
   const ticked = new Set(calendars.filter((c) => c.shown).map((c) => c.id));
-  return occurrences.filter((o) => ticked.has(o.calendar));
+  return occurrences.filter((o) => [o.calendar, ...(o.elsewhere ?? [])].some((id) => ticked.has(id)));
 };
 
 /** Reads the list and the saved views again. */

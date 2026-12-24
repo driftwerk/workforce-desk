@@ -81,6 +81,8 @@ export interface Occurrence {
   revision?: number;
   /** Where else it is, in the hub's words. */
   also?: string;
+  /** The other calendars it is on, shown once for all of them. */
+  elsewhere?: string[];
 }
 
 export interface Problem {
