@@ -6,8 +6,9 @@ import type { FeedState } from "./feeds";
 
 // The feeds every hub comes with, which it serves live as you. This
 // computer's hub's show what every hub Desk is linked to says, as the floor
-// does: each hub is read as you, and their rows are put together here. The
-// agenda is this computer's hub's alone, since your calendars are kept there.
+// store does: each hub is read as you, and their rows are put together here.
+// The agenda is this computer's hub's alone, since your calendars are kept
+// there.
 
 /** Each built-in feed by the stream it shows: the same id on every hub. */
 export const BUILTIN_FEEDS: Readonly<Record<StreamKey, string>> = {
@@ -40,7 +41,7 @@ interface Together {
 }
 
 /** How a stream's rows from every hub are put together: in the order of
- *  their `since`, as the floor orders them (a timeline and a log order
+ *  their `since`, as the floor store orders them (a timeline and a log order
  *  their own), with the columns that name a row told apart by its hub's
  *  name, and another hub's links made ones this computer opens. The agenda
  *  isn't: it is shown alone. */
