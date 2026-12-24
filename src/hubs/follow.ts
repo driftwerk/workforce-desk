@@ -18,6 +18,8 @@ import { feedsBack, feedsGone, feedsUnreachable, readMoved, readWatched } from "
 import { readShownOn, shownGone } from "../library/shown";
 import { libraryGone, readLibrary } from "../library/store";
 import { dashboardsMoved } from "../dashboards/store";
+import { TALKS_FEATURE } from "../talks/api";
+import { talksMoved } from "../talks/store";
 import { drainer } from "../rooms/engine";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
@@ -206,7 +208,8 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   } else if (what === "calendars") {
     void calendarsMoved(hub);
     void readMoved(hub.id, what);
-  } else if (what === "library") {
+  } else if (what === "talks") void talksMoved(hub);
+  else if (what === "library") {
     void readLibrary(hub);
     void readWatched(hub.id);
     void dashboardsMoved(hub);
@@ -254,6 +257,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
           if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
           if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
           if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
+          if (features.has(TALKS_FEATURE)) void talksMoved(hub);
           if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
           if (features.has(LIBRARY_FEATURE)) {
             void readLibrary(hub);

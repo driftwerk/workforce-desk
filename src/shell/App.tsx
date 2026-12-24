@@ -40,6 +40,9 @@ import { NewRoom } from "../rooms/NewRoom";
 import { Rooms } from "../rooms/Rooms";
 import { ThreadPanel, useOpenThread } from "../rooms/RoomView";
 import { DmThreadPanel, useOpenDmThread } from "../rooms/DmThread";
+import { linkWith, useTalks } from "../talks/store";
+import { mintSyncToken } from "../hub/boardSync";
+import { TalkPanel } from "../talks/TalkPanel";
 import { agentKey } from "../chat/types";
 import { SearchPanel } from "../rooms/SearchPanel";
 import { OpenRoomDetails } from "../rooms/RoomDetails";
@@ -164,6 +167,7 @@ export function App() {
   useEffect(() => {
     prune(rooms, hubs);
   }, [rooms, hubs]);
+  useEffect(() => linkWith(mintSyncToken), []);
   const { readiness, retry: retryReady } = useDeskReady();
   const hubDown = readiness.kind !== "ready";
   // A grid's window asks for Settings here, the only window that has them.
@@ -386,6 +390,7 @@ export function App() {
   const searching = useUi((u) => u.search !== null);
   const ledger = useUi((u) => u.ledger);
   const ticketOpen = useBoard((s) => s.open !== null);
+  const talkOpen = useTalks((s) => s.open !== null);
   if (thread) {
     panels.push({
       kind: "thread",
@@ -448,6 +453,17 @@ export function App() {
       element: (
         <ErrorBoundary name="ticket">
           <OpenTicket />
+        </ErrorBoundary>
+      ),
+    });
+  }
+  if (talkOpen) {
+    panels.push({
+      kind: "talk",
+      label: "Conversation",
+      element: (
+        <ErrorBoundary name="talk">
+          <TalkPanel />
         </ErrorBoundary>
       ),
     });
