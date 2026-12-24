@@ -81,19 +81,22 @@ export function AllowPhone({
           on={mayRun}
           onChange={onMayRun}
         />
+        <div role="alert" className="phone-allow-no">
+          {problem && <p className="state-blocked">{problem.said}</p>}
+          {noRoom(problem) && (
+            <button type="button" className="btn" onClick={onMakeRoom}>
+              Choose one to remove
+            </button>
+          )}
+        </div>
       </div>
       <footer className="dialog-foot">
         <button type="button" className="btn" onClick={onDecline}>
           Don’t allow
         </button>
-        <span className="dialog-foot-note small state-blocked" role="alert">
-          {problem?.said ?? (unheard ? "Desk isn’t answering just now. Still trying." : null)}
+        <span className="dialog-foot-note small state-blocked" role="status">
+          {unheard && "Desk isn’t answering just now. Still trying."}
         </span>
-        {noRoom(problem) && (
-          <button type="button" className="btn" onClick={onMakeRoom}>
-            Choose one to remove
-          </button>
-        )}
         <button type="button" className="btn btn-signal" aria-disabled={busy || unread} onClick={() => void allow()}>
           {busy ? "Allowing…" : "They match, allow it"}
         </button>
