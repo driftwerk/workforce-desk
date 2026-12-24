@@ -88,6 +88,15 @@ export const saysWhenTurnsEnd = (s: ConversationState): boolean => !!s.features?
  *  on screen, all of it. */
 export const forModel = (answer: string): string => speakable(answer);
 
+/** What `answer` adds to `quick`, a quick reply already said: the rest of
+ *  it when it opens with the quick reply's words, else all of it. */
+export const added = (quick: string, answer: string): string => {
+  const words = (s: string) => s.split(/\s+/).filter(Boolean);
+  const [said, told] = [words(quick), words(answer)];
+  const repeats = said.length > 0 && said.length <= told.length && said.every((w, i) => same(w, told[i]!));
+  return repeats ? told.slice(said.length).join(" ") : answer;
+};
+
 /** What a voice model hears when the agent it named isn't on the roster. */
 export const missingAgent = (named: string | null, roster: string[]): string =>
   named

@@ -9,7 +9,7 @@ import { FakeSocket } from "../testing/sockets";
 import { claimMode, owner, QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { acknowledgement } from "./ack";
-import { bossTold, BOSS_QUIET_MS, endConversation, REPLY_SILENCE_MS, sayInTalk, setSpeed, switchConversation, talkOrEnd, Turns } from "./useVoice";
+import { bossTold, BOSS_QUIET_MS, endConversation, quickTold, REPLY_SILENCE_MS, sayInTalk, setSpeed, switchConversation, talkOrEnd, Turns } from "./useVoice";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/plugin-global-shortcut", () => ({ register: vi.fn(), unregister: vi.fn() }));
@@ -528,6 +528,155 @@ describe("a spoken answer from a boss that runs its DM as one conversation", () 
     made[0]!.heard({ agent: "Atlas", text: "what's blocking the release?" });
     expect(bossTold(key, "m1", "The export is merged.")).toBe(false);
     expect(said()).toEqual([]);
+  });
+});
+
+describe("a quick reply to what was said aloud", () => {
+  const quick = "Prod is checked; staging is next.";
+  const conversation = (endsOwn: boolean, features: string[] = [FEATURES.stream, FEATURES.place, FEATURES.quickVoice]) =>
+    useChat.setState({ conversations: { [key]: { ...emptyConversation(), connected: true, endsOwn, features: new Set(features) } } });
+  const given: ServerMessage = { type: "turn_end", turn_ref: "t1" };
+  /** The hub pushes the quick reply into the live conversation, outside any turn. */
+  const pushed: ServerMessage = { type: "message", id: "q1", content: quick };
+  const meanwhile = () => calls("voice_speak").map(([, a]) => (a as { meanwhile?: boolean }).meanwhile ?? false);
+
+  beforeEach(() => sendsTurn("t1"));
+
+  describe("from a boss that runs its DM as one conversation", () => {
+    beforeEach(() => conversation(true));
+
+    it("is said at once, and its answer after it", () => {
+      fresh().heard({ agent: "Atlas", text: "is staging green?" });
+      frames(given, pushed);
+      expect(said()).toEqual([]);
+      expect(quickTold(key, "q1", quick)).toBe(true);
+      expect(said()).toEqual([quick]);
+      expect(meanwhile()).toEqual([true]);
+      expect(useVoiceStore.getState().waiting).toEqual({ [key]: true });
+      expect(bossTold(key, "m1", "Staging is green too.")).toBe(true);
+      expect(said()).toEqual([quick, "Staging is green too."]);
+    });
+
+    it("says of an answer that opens with it only what the answer adds, and nothing of one that repeats it", () => {
+      const turns = fresh();
+      turns.heard({ agent: "Atlas", text: "is staging green?" });
+      frames(given);
+      quickTold(key, "q1", quick);
+      bossTold(key, "m1", `${quick} Both are green.`);
+      expect(said()).toEqual([quick, "Both are green."]);
+      sendsTurn("t2");
+      turns.heard({ agent: "Atlas", text: "and prod?" });
+      frames({ type: "turn_end", turn_ref: "t2" });
+      quickTold(key, "q2", "Prod is green.");
+      bossTold(key, "m2", "prod is green.");
+      bossTold(key, "m3", "Prod is green.");
+      expect(said()).toEqual([quick, "Both are green.", "Prod is green.", "Prod is green."]);
+    });
+
+    it("is said once, however often it's delivered", () => {
+      fresh().heard({ agent: "Atlas", text: "is staging green?" });
+      frames(given);
+      expect(quickTold(key, "q1", quick)).toBe(true);
+      expect(quickTold(key, "q1", quick)).toBe(true);
+      expect(said()).toEqual([quick]);
+    });
+
+    it("is left to be read as delivered when nothing said aloud waits on it", () => {
+      fresh();
+      expect(quickTold(key, "q1", quick)).toBe(false);
+      expect(said()).toEqual([]);
+    });
+
+    it("isn't said once the conversation ended", () => {
+      const turns = fresh();
+      useMic.setState({ talk: key });
+      turns.heard({ agent: null, text: "is staging green?" });
+      endConversation(key);
+      expect(quickTold(key, "q1", quick)).toBe(true);
+      expect(said()).toEqual([]);
+    });
+
+    it("leaves the rest of the answer unsaid when it's stopped", () => {
+      const turns = fresh();
+      turns.heard({ agent: "Atlas", text: "check my email" });
+      frames(given);
+      quickTold(key, "q1", "Two new, one from Sam.");
+      turns.stopped("barge-in");
+      bossTold(key, "m1", "Sam asks about Friday.");
+      expect(said()).toEqual([ack("check my email"), "Two new, one from Sam."]);
+    });
+
+    it("is said by Desk while a voice model waits, which is given only what the answer adds", () => {
+      useSettings.setState({ voiceEngine: "gpt-live" });
+      fresh().heard({ agent: "Atlas", text: "is staging green?", callId: "fc-1" });
+      frames(given);
+      quickTold(key, "q1", quick);
+      expect(said()).toEqual([quick]);
+      expect(calls("voice_tool_result")).toHaveLength(0);
+      bossTold(key, "m1", `${quick} Both are green.`);
+      frames({ type: "typing" }, { type: "stream_start" }, { type: "stream_end" }, { type: "turn_end", id: "kept-1" });
+      bossTold(key, "kept-1", "Shipping next.");
+      expect(calls("voice_tool_result")).toEqual([["voice_tool_result", { callId: "fc-1", text: "Both are green. Shipping next." }]]);
+    });
+
+    it("tells a voice model there's nothing to add when the answer only repeats it", () => {
+      useSettings.setState({ voiceEngine: "gpt-live" });
+      fresh().heard({ agent: "Atlas", text: "is staging green?", callId: "fc-1" });
+      frames(given);
+      quickTold(key, "q1", quick);
+      vi.advanceTimersByTime(BOSS_QUIET_MS);
+      expect(calls("voice_tool_result")).toEqual([["voice_tool_result", { callId: "fc-1", text: "Atlas had nothing to add." }]]);
+    });
+  });
+
+  describe("from an agent whose turns answer", () => {
+    beforeEach(() => conversation(false));
+
+    it("is said once whether the conversation or the delivery brings it first", () => {
+      const turns = fresh();
+      turns.heard({ agent: "Atlas", text: "is staging green?" });
+      frames(pushed);
+      expect(said()).toEqual([quick]);
+      expect(quickTold(key, "q1", quick)).toBe(true);
+      frames(...streamed("t1", `${quick} Both are green.`));
+      expect(said()).toEqual([quick, "Both are green."]);
+
+      sendsTurn("t2");
+      turns.heard({ agent: "Atlas", text: "and prod?" });
+      expect(quickTold(key, "q2", "Prod is green.")).toBe(true);
+      frames({ type: "message", id: "q2", content: "Prod is green." }, ...streamed("t2", "Deployed at noon."));
+      expect(said()).toEqual([quick, "Both are green.", "Prod is green.", "Deployed at noon."]);
+    });
+
+    it("is said by Desk while a voice model waits, not given it again", () => {
+      useSettings.setState({ voiceEngine: "gpt-live" });
+      fresh().heard({ agent: "Atlas", text: "is staging green?", callId: "fc-1" });
+      frames(pushed);
+      expect(quickTold(key, "q1", quick)).toBe(true);
+      expect(said()).toEqual([quick]);
+      frames(...streamed("t1", "Both are green."), { type: "turn_end", turn_ref: "t1" });
+      expect(calls("voice_tool_result")).toEqual([["voice_tool_result", { callId: "fc-1", text: "Both are green." }]]);
+    });
+  });
+
+  describe("on a hub that doesn't have it heard", () => {
+    it("changes nothing", () => {
+      conversation(true, [FEATURES.stream, FEATURES.place]);
+      const turns = fresh();
+      turns.heard({ agent: "Atlas", text: "is staging green?" });
+      frames(given, pushed);
+      expect(quickTold(key, "q1", quick)).toBe(false);
+      bossTold(key, "m1", `${quick} Both are green.`);
+      expect(said()).toEqual([`${quick} Both are green.`]);
+
+      conversation(false, [FEATURES.stream, FEATURES.place]);
+      sendsTurn("t2");
+      turns.heard({ agent: "Atlas", text: "and prod?" });
+      frames({ type: "message", id: "q2", content: "Prod is green." });
+      expect(quickTold(key, "q2", "Prod is green.")).toBe(false);
+      frames(...streamed("t2", "Prod is green. Deployed at noon."));
+      expect(said()).toEqual([`${quick} Both are green.`, "Prod is green.", "Prod is green. Deployed at noon."]);
+    });
   });
 });
 

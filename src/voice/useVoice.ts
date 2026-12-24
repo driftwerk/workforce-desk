@@ -45,7 +45,7 @@ import { targetDm } from "./dms";
 import { voiceEngine } from "./engines";
 import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, repliesOver, replyStarted, switchTalk, toggleMute, toggleTalk, useMic } from "./mic";
 import type { VoiceSpec } from "../platform";
-import { asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
+import { added, asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 import { ERROR_IN_CHAT, speakable } from "./speakable";
 import { atSpeed, NORMAL, withSpeed } from "./speed";
 import { atNight, heardBy, newsOf, SAMPLE_UPDATE, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
@@ -614,10 +614,25 @@ export const sayInTalk = (key: string, text: string, shown: string): boolean => 
  *  nothing said to it there waits for one. */
 export const bossTold = (key: string, id: string, text: string): boolean => running?.told(key, id, text) ?? false;
 
-/** An answer waited for: `told` takes a boss's own words to you as part of it. */
+/** Takes `text`, a quick reply (message `id`) in conversation `key` to what
+ *  was said aloud there, on a hub that has it heard: said at once, and the
+ *  answer still waited for, said only for what it adds. False when nothing
+ *  said aloud there waits for one, or the hub doesn't have it heard. */
+export const quickTold = (key: string, id: string, text: string): boolean => running?.quick(key, id, text) ?? false;
+
+/** A part of an answer a voice model is given at its end, by the message it
+ *  came in where it has one. */
+interface Part {
+  id?: string;
+  text: string;
+}
+
+/** An answer waited for: `told` takes a boss's own words to you as part of
+ *  it, and `quick` a quick reply ahead of it. */
 interface Wait {
   done: () => void;
   told: (id: string, text: string) => boolean;
+  quick: (id: string, text: string) => boolean;
 }
 
 /** Spoken turns: each utterance goes to its agent's DM through the chat
@@ -680,6 +695,7 @@ export class Turns {
     const agent = mic ? (chat.roster.find((a) => agentKey(a) === mic.agent) ?? null) : resolveAgent(u.agent, chat.roster, this.current, chat.activeAgent);
     const written = !!mic && !u.callId && replyOf(mic.agent) === "written";
     const reply = u.callId ? toModel(u.callId) : written ? inWriting : aloud(agent, !!mic);
+    const quickly = u.callId ? aloud(agent) : reply;
     useVoiceStore.setState({ transcript: u.text, heardBy: agent?.name ?? null, mood: "neutral", error: null, notice: null });
     if (!agent) {
       feel("sorry");
@@ -702,7 +718,7 @@ export class Turns {
     const voice: DeskVoice = written
       ? { reply: "written" }
       : { reply: "spoken", speech: u.callId ? { provider: voiceEngine(useSettings.getState().voiceEngine).id } : speechOf(voiceOf(agent)) };
-    const done = this.awaitAnswer(to, agent.name, reply, Boolean(u.callId), u.text);
+    const done = this.awaitAnswer(to, agent.name, reply, quickly, Boolean(u.callId), u.text);
     if (ack) this.acked.add(to);
     const attempt = (n: number) => {
       if (useChat.getState().send(to, u.text, { voice })) return;
@@ -735,6 +751,11 @@ export class Turns {
     return this.waiting.get(key)?.told(id, text) ?? false;
   }
 
+  /** A quick reply in conversation `key`, `id`, for the answer waited for there. */
+  quick(key: string, id: string, text: string): boolean {
+    return this.waiting.get(key)?.quick(id, text) ?? false;
+  }
+
   /** Waits for the agent to answer, until its turn ends: each part of the
    *  answer is read out as it finishes, or for a voice model, which can take
    *  one result, all of it at the end. A boss that runs its DM as one
@@ -743,15 +764,28 @@ export class Turns {
    *  has been `BOSS_QUIET_MS` without a turn. What was said (`words`) in a
    *  boss's main and moved to one of its work channels is answered there:
    *  where it went is said, and the answer waited for there, after what a
-   *  voice model was given already (`given`). */
-  private awaitAnswer(key: string, name: string, reply: Reply, cloud: boolean, words: string, given: readonly string[] = []): () => void {
+   *  voice model was given already (`given`). A quick reply on a hub that
+   *  has it heard is said at once through `quickly`, and the answer's next
+   *  part only for what it adds. */
+  private awaitAnswer(
+    key: string,
+    name: string,
+    reply: Reply,
+    quickly: Reply,
+    cloud: boolean,
+    words: string,
+    given: readonly Part[] = [],
+  ): () => void {
     this.waiting.get(key)?.done();
     const base = mainKey(key);
     const since = Date.now();
     const baseline = asked(useChat.getState().conversations[key]);
     const kept = key === base ? movedRows(base) : null;
-    const whole: string[] = [...given];
+    const whole: Part[] = [...given];
     const toldIds = new Set<string>();
+    const heardIds = new Set<string>();
+    const quickIds = new Set<string>();
+    let quickSaid: string | null = null;
     let closing: ReturnType<typeof setTimeout> | null = null;
     let closingId: string | undefined;
     let inTurn = false;
@@ -769,18 +803,37 @@ export class Turns {
       if (id !== undefined && toldIds.has(id)) answered();
       else quiet();
     };
-    const hear = (parts: readonly { content: string; speech?: string }[]) => {
-      if (!parts.length) return;
+    const hear = (parts: readonly { id?: string; content: string; speech?: string }[]) => {
+      const fresh = parts.filter((p) => p.id === undefined || !quickIds.has(p.id));
+      if (!fresh.length) return;
+      fresh.forEach((p) => p.id !== undefined && heardIds.add(p.id));
       this.acked.delete(key);
-      feel(moodOf(parts.map((p) => p.content).join(" ")));
-      for (const part of parts) {
-        if (cloud) whole.push(forModel(part.content));
-        else if (!hushed.has(base)) reply.answer(speakable(part.speech ?? part.content));
+      feel(moodOf(fresh.map((p) => p.content).join(" ")));
+      for (const part of fresh) {
+        const text = cloud ? forModel(part.content) : speakable(part.speech ?? part.content);
+        const adds = quickSaid === null ? text : added(quickSaid, text);
+        const repeated = quickSaid !== null && !adds.trim();
+        quickSaid = null;
+        if (repeated) continue;
+        if (cloud) whole.push({ ...(part.id !== undefined ? { id: part.id } : {}), text: adds });
+        else if (!hushed.has(base)) reply.answer(adds);
       }
+    };
+    const quick = (id: string, text: string): boolean => {
+      if (!useChat.getState().conversations[base]?.features?.has(FEATURES.quickVoice)) return false;
+      if (quickIds.has(id)) return true;
+      quickIds.add(id);
+      quickSaid = speakable(text);
+      const given = whole.findIndex((p) => p.id === id);
+      if (given >= 0) whole.splice(given, 1);
+      else if (heardIds.has(id)) return true;
+      this.acked.delete(key);
+      if (!hushed.has(base)) quickly.answer(quickSaid, true);
+      return true;
     };
     const answered = () => {
       done();
-      if (cloud) reply.answer(whole.length ? whole.join(" ") : `${name} had nothing to say.`);
+      if (cloud) reply.answer(whole.length ? whole.map((p) => p.text).join(" ") : `${name} had ${quickIds.size > 0 ? "nothing to add" : "nothing to say"}.`);
     };
     const unsubscribe = useChat.subscribe((s, prev) => {
       const went = kept && s.histories[key] !== prev.histories[key] ? movedTo(base, words, kept) : undefined;
@@ -788,7 +841,7 @@ export class Turns {
         done();
         const where = `Moved to ${titleOf(went)}.`;
         if (!cloud && !hushed.has(base)) reply.answer(where);
-        this.awaitAnswer(threadKey(base, went.anchor), name, reply, cloud, words, cloud ? [...whole, where] : []);
+        this.awaitAnswer(threadKey(base, went.anchor), name, reply, quickly, cloud, words, cloud ? [...whole, { text: where }] : []);
         return;
       }
       const before = prev.conversations[key];
@@ -801,7 +854,7 @@ export class Turns {
       if (failure !== null) {
         feel("sorry");
         done();
-        if (cloud && whole.length) reply.answer(whole.join(" "));
+        if (cloud && whole.length) reply.answer(whole.map((p) => p.text).join(" "));
         else if (!hushed.has(base)) reply.answer(`${name} couldn't answer. ${ERROR_IN_CHAT}`);
         return;
       }
@@ -816,7 +869,7 @@ export class Turns {
       if (!useChat.getState().conversations[key]?.endsOwn) return false;
       if (toldIds.has(id)) return true;
       toldIds.add(id);
-      hear([{ content: text }]);
+      hear([{ id, content: text }]);
       if (id === closingId) answered();
       return true;
     };
@@ -836,7 +889,7 @@ export class Turns {
         return { thinking: this.waiting.size > 0, waiting };
       });
     };
-    const wait: Wait = { done, told };
+    const wait: Wait = { done, told, quick };
     this.waiting.set(key, wait);
     useVoiceStore.setState((s) => ({ thinking: true, waiting: { ...s.waiting, [base]: true } }));
     return done;
