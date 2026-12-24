@@ -93,9 +93,14 @@ export class SharedHub {
   }
 
   private decide(person: string, { at, choice }: { at: DecideRef; choice: string }): Reply {
-    const same = (n: Need) => n.answer.kind === "decide" && JSON.stringify(n.answer.at) === JSON.stringify(at);
+    const { revision, ...asked } = at as DecideRef & { revision?: string };
+    const same = (n: Need) => n.answer.kind === "decide" && JSON.stringify(n.answer.at) === JSON.stringify(asked);
     const need = this.people[person]!.needs.find(same);
     if (!need) return refused(409, "already_answered");
+    if (choice.startsWith("allow") && (asked.kind === "session" || asked.kind === "codex")) {
+      if (!need.request?.whole || !revision) return refused(403, "Allow it in Desk on your computer.", "phone_request_not_shown");
+      if (revision !== need.request.revision) return refused(409, "It asks something else now.", "phone_request_changed");
+    }
     if (choice.startsWith("allow") && this.needFaceId.has(need.id))
       return refused(
         403,
@@ -131,7 +136,8 @@ export class SharedHub {
     if (route === "GET /api/agents") return ok({ agents: mine.agents });
     if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });
     if (route === "POST /api/desk/needs/decide") return this.decide(person, body as { at: DecideRef; choice: string });
-    const boss = mine.bosses[0]?.agent ?? mine.agents.find((a) => a.default)?.id;
+    const [, boss] = /^\/api\/desk\/(?:dm|conversations)\/([^/]+)\/?/.exec(pathname) ?? [];
+    if (boss && !mine.bosses.some((b) => b.agent === boss)) return refused(403, "That isn't a boss.", "phone_not_allowed");
     if (boss && route === `POST /api/desk/dm/${boss}/say`) return this.say(person, body as { id: string; text: string });
     if (boss && route === `POST /api/desk/dm/${boss}/stop`) {
       const stopped = mine.bosses[0]?.state === "working";

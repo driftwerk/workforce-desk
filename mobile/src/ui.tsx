@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import type { Look } from "../../src/floor/background";
 import type { Engine } from "../../src/hub/types";
 import { ENGINE_MARK, markFor, tokenVar } from "../../src/theme/tokens";
@@ -108,7 +108,11 @@ export function TroubleCard({ computer, strip = false }: { computer: Computer; s
 }
 
 /** What the person can do on a screen, at its foot. */
-export const Foot = ({ children }: { children: ReactNode }) => <footer className="foot">{children}</footer>;
+export const Foot = ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLElement> }) => (
+  <footer className="foot" ref={ref}>
+    {children}
+  </footer>
+);
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (

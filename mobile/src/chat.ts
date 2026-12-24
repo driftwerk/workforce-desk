@@ -3,7 +3,7 @@ import { fromHub, keepingSame, prepend, type HubMessage } from "../../src/chat/h
 import { DESK_DM, type ChatMessage } from "../../src/chat/types";
 import { HubError, hubCall } from "../../src/hub/client";
 import { putConversationRead } from "../../src/hubs/surface";
-import { mainBoss, type Boss } from "./boss";
+import { bossOf, type Boss } from "./boss";
 import { computerOf, hubOf, isOnline } from "./computers";
 import { said } from "./errors";
 import { readFloor, useLive, type Desk } from "./live";
@@ -68,14 +68,14 @@ const patchOutbox = async (id: string, change: (box: Outbox) => Outbox): Promise
 };
 
 /** Who answers the person on a computer. */
-export const bossOf = (desk: Desk | undefined): Boss | null => mainBoss(desk?.floor?.bosses) ?? desk?.standIn ?? null;
+export const bossIn = (desk: Desk | undefined): Boss | null => bossOf(desk?.floor?.bosses, desk?.own);
 
 const reached = (id: string): Computer | null => (open.has(id) && isOnline(id) ? (computerOf(id) ?? null) : null);
 
 /** Computer `id` with its boss, while it can be asked. */
 const reachable = (id: string): { computer: Computer; agent: string } | null => {
   const computer = reached(id);
-  const boss = bossOf(useLive.getState().desks[id]);
+  const boss = bossIn(useLive.getState().desks[id]);
   return computer && boss ? { computer, agent: boss.agent } : null;
 };
 
@@ -198,7 +198,7 @@ export const draft = (id: string, text: string): void => patch(id, { draft: text
 
 export const say = async (id: string): Promise<void> => {
   const words = chatOf(id).draft.trim();
-  const boss = bossOf(useLive.getState().desks[id]);
+  const boss = bossIn(useLive.getState().desks[id]);
   if (!words || !boss) return;
   patch(id, { draft: "" });
   await patchOutbox(id, (box) => [...box, outgoing(boss.agent, words, crypto.randomUUID(), new Date().toISOString())]);

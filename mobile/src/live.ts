@@ -2,13 +2,12 @@ import { create } from "zustand";
 import { startOfLocalDay } from "../../src/floor/time";
 import { DeskHub, HubError, hubCall } from "../../src/hub/client";
 import { floorOf } from "../../src/hub/floor";
-import type { HubRef } from "../../src/hub/net";
-import { pairedHub } from "../../src/hub/net";
+import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
 import { HubLink } from "../../src/hubs/link";
 import { needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
-import { mainBoss, type Boss } from "./boss";
+import { mainBoss } from "./boss";
 import { forgetChat, restoreChat, resumeChat } from "./chat";
 import { computerOf, hubOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
@@ -22,9 +21,9 @@ export interface Desk {
   sessions?: Record<string, Session>;
   floor?: FloorView;
   items?: Item[];
-  /** Who answers Chat while no boss is over everything: null when nobody
-   *  does. */
-  standIn?: Boss | null;
+  /** The person's own agent, read while no boss is over everything: null
+   *  when they have none. */
+  own?: string | null;
 }
 
 /** How much of a `Desk` is so now, rather than what was last known. */
@@ -90,17 +89,16 @@ const reading = (what: string, read: (hub: HubRef) => Promise<Partial<Desk>>): (
   });
 
 /** The person's own agent, as the hub picks it. */
-const defaultAgent = async (hub: HubRef): Promise<Boss | null> => {
-  const { agents } = await hubCall<{ agents: { id: string; name?: string | null; default?: boolean }[] }>(hub, "GET", "/api/agents");
-  const own = agents.find((a) => a.default);
-  return own ? { agent: own.id, name: own.name || own.id } : null;
+const defaultAgent = async (hub: HubRef): Promise<string | null> => {
+  const { agents } = await hubCall<{ agents: { id: string; default?: boolean }[] }>(hub, "GET", "/api/agents");
+  return agents.find((a) => a.default)?.id ?? null;
 };
 
 export const readFloor = reading("the floor", async (hub) => {
   const floor = await floorOf(hub).floor(startOfLocalDay());
-  if (mainBoss(floor.bosses)) return { floor, standIn: null };
+  if (!floor.bosses?.length || mainBoss(floor.bosses)) return { floor };
   try {
-    return { floor, standIn: await defaultAgent(hub) };
+    return { floor, own: await defaultAgent(hub) };
   } catch (e) {
     console.warn("the person’s agents couldn’t be read:", e);
     return { floor };
@@ -109,8 +107,8 @@ export const readFloor = reading("the floor", async (hub) => {
 
 const readItems = reading("what needs you", async (hub) => ({ items: await needsOf(hub).list() }));
 
-const readNeeds = async (id: string): Promise<void> => {
-  const read = await Promise.all([readFloor(id), readItems(id)]);
+const readNeeds = async (id: string, floor = readFloor(id)): Promise<void> => {
+  const read = await Promise.all([floor, readItems(id)]);
   freshen(id, { needs: read.every(Boolean) ? "read" : "failed" });
 };
 
@@ -124,7 +122,11 @@ export const refreshNeeds = (): Promise<void> =>
 
 const hear = (computer: Computer): (() => void) => {
   const hub = hubOf(computer);
-  const moved = () => void readNeeds(computer.id).then(() => resumeChat(computer.id));
+  const moved = () => {
+    const floor = readFloor(computer.id);
+    void floor.then(() => resumeChat(computer.id));
+    void readNeeds(computer.id, floor);
+  };
   const stopEvents = new DeskHub(pairedHub(hub)).events(
     (e) => patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) })),
     (sessions) => freshen(computer.id, { sessions }),
@@ -196,8 +198,8 @@ export const followDesks = (): (() => void) => {
   };
 };
 
-const NEEDS_FACE_ID = "phone_needs_face_id";
-const REWORDED = "item_reworded";
+const ONLY_THERE: ReadonlySet<string | undefined> = new Set(["phone_needs_face_id", "phone_request_not_shown"]);
+const CHANGED: ReadonlySet<string | undefined> = new Set(["item_reworded", "phone_request_changed"]);
 
 const answered = (id: string, key: string, how: Answered | null): void => {
   if (!following.has(id)) return;
@@ -220,12 +222,12 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
     answered(id, at, null);
     return true;
   } catch (e) {
-    if (e instanceof HubError && e.code === NEEDS_FACE_ID) {
+    if (e instanceof HubError && ONLY_THERE.has(e.code)) {
       answered(id, at, { state: "useComputer", why: e.message });
       return false;
     }
     await readNeeds(id);
-    if (e instanceof HubError && e.code === REWORDED) {
+    if (e instanceof HubError && CHANGED.has(e.code)) {
       const reread = useLive.getState().fresh[id]?.needs === "read";
       answered(id, at, reread ? null : { state: "failed", why: e.message });
       return false;

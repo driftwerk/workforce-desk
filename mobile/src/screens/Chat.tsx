@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock, dayName } from "../../../src/floor/time";
-import { bossOf, draft, markRead, NO_CHAT, readChat, readEarlier, say, sendAgain, shownIn, stopBoss, takeBack, useChats } from "../chat";
+import { bossIn, draft, markRead, NO_CHAT, readChat, readEarlier, say, sendAgain, shownIn, stopBoss, takeBack, useChats } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { readFloor, useLive } from "../live";
@@ -64,12 +64,12 @@ function Conversation({ computer }: { computer: Computer }) {
   const { id, name } = computer;
   const chat = useChats((s) => s.chats[id] ?? NO_CHAT);
   const desk = useLive((s) => s.desks[id]);
-  const known = useLive((s) => s.fresh[id]?.needs);
-  const boss = bossOf(desk);
+  const known = useLive((s) => s.fresh[id]?.needs) ?? "unread";
+  const boss = bossIn(desk);
   const online = computer.link === "online";
   const messages = shownIn(chat.messages);
   const last = messages.at(-1);
-  const working = known !== undefined && known !== "unread" && boss?.state === "working";
+  const working = known === "read" && boss?.state === "working";
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -85,10 +85,10 @@ function Conversation({ computer }: { computer: Computer }) {
       <main className="screen">
         <Bar title="Chat" note={name} onBack={null} />
         <TroubleCard computer={computer} strip />
-        {desk?.standIn === null ? (
+        {desk?.floor && (desk.own !== undefined || !desk.floor.bosses?.length) ? (
           <Empty title="No boss yet">Set one up in Desk on {name}, and talk to it from here.</Empty>
         ) : (
-          online && (known === "failed" ? <Empty title="Your boss couldn’t be read">Desk keeps trying.</Empty> : <Empty title="Getting your boss…" />)
+          online && (known === "unread" ? <Empty title="Getting your boss…" /> : <Empty title="Your boss couldn’t be read">Desk keeps trying.</Empty>)
         )}
         <Unsent computer={computer} box={chat.outbox} />
       </main>
@@ -110,7 +110,7 @@ function Conversation({ computer }: { computer: Computer }) {
           <Message key={m.id} message={m} day={dayName(m.at) !== dayName(messages[i - 1]?.at ?? "") ? dayName(m.at) : null} />
         ))}
         <Unsent computer={computer} box={chat.outbox} />
-        {boss.paused && <p className="muted note">{boss.paused}</p>}
+        {known === "read" && boss.paused && <p className="muted note">{boss.paused}</p>}
         {stopNews && <p className="muted note">{stopNews}</p>}
         {chat.problem && online && (
           <p className="problem" role="alert">

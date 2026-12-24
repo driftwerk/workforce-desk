@@ -11,6 +11,7 @@ export const followKeyboard = (): (() => void) => {
     if (covered > 0) window.scrollTo(0, 0);
   };
   fit();
-  view.addEventListener("resize", fit);
-  return () => view.removeEventListener("resize", fit);
+  const moves = ["resize", "scroll"];
+  moves.forEach((move) => view.addEventListener(move, fit));
+  return () => moves.forEach((move) => view.removeEventListener(move, fit));
 };

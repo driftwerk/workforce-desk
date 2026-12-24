@@ -1,4 +1,4 @@
-import type { BossView, Need, Session } from "../../src/hub/types";
+import type { BossView, Need, Session, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { Computer } from "../src/native";
 import type { Person } from "./hub";
@@ -35,6 +35,16 @@ export const need = (id: string, over: Partial<Need> = {}): Need => ({
   since: ago(5),
   place: { kind: "agent" } as unknown as Need["place"],
   answer: { kind: "decide", at: { kind: "routed", requestId: id } },
+  ...over,
+});
+
+export const request = (command: string, over: Partial<ShownRequest> = {}): ShownRequest => ({
+  tool: "Bash",
+  cwd: "~/code/shop",
+  fields: [{ name: "command", value: command }],
+  hidden: 0,
+  whole: true,
+  revision: command,
   ...over,
 });
 
@@ -111,6 +121,7 @@ export const sam = (): Person => ({
     need("push", {
       who: { kind: "session", id: "billing-retry", name: "billing-retry", engine: "claude" },
       ask: "Run git push origin main?",
+      request: request("git push origin main"),
       since: ago(4),
       answer: { kind: "decide", at: { kind: "session", sessionId: "billing-retry", approvalId: "p1" } },
     }),

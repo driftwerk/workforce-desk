@@ -1,13 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { since } from "../../../src/floor/time";
-import type { Need } from "../../../src/hub/types";
+import type { Need, ShownRequest } from "../../../src/hub/types";
 import type { Need as Item, NeedAct } from "../../../src/needs/api";
 import { useComputer } from "../computers";
 import { actOn, decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Bar, Button, Empty, Foot, TroubleCard } from "../ui";
-import { askedBy, cameFrom, kindOf, offersOf, phoneMayAllow, sameAsk, titleOf, toneOf, waitingOn } from "../waiting";
+import { answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, sameAsk, titleOf, toneOf, waitingOn, type Waiting } from "../waiting";
 
 /** One thing waiting on the person, as it was when they opened it, and its
  *  answers. One that changes meanwhile is answered only once it's shown
@@ -16,8 +16,8 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
   const computer = useComputer(id);
   const desk = useLive((s) => s.desks[id]);
   const how = useLive((s) => s.answers[`${id}/${needKey}`]);
-  const now = waitingOn(id, desk).find((w) => w.key === needKey);
-  const [seen, see] = useState(now);
+  const [seen, see] = useState<Waiting>();
+  const now = nowAt(needKey, seen, waitingOn(id, desk));
   useEffect(() => {
     if (!seen && now) see(now);
   }, [seen, now]);
@@ -89,7 +89,7 @@ function FloorNeed({ need, command }: { need: Need; command: string | null }) {
   const from = cameFrom(need);
   return (
     <>
-      {command && <pre className="command">{command}</pre>}
+      {need.request ? <Request request={need.request} /> : command && <pre className="command">{command}</pre>}
       {need.why && <p className="muted">{need.why}</p>}
       {!!need.options?.length && (
         <ul className="options">
@@ -106,12 +106,49 @@ function FloorNeed({ need, command }: { need: Need; command: string | null }) {
   );
 }
 
+function Request({ request }: { request: ShownRequest }) {
+  const fields = fieldsOf(request);
+  return (
+    <>
+      {fields.map(({ name, value }) => (
+        <section key={name} className="field">
+          {(fields.length > 1 || name !== "command") && <h3 className="heading">{name}</h3>}
+          <pre className="command">{value}</pre>
+        </section>
+      ))}
+      {request.cwd && <p className="muted">In {request.cwd}</p>}
+      {request.hidden > 0 && <p className="muted">{request.hidden === 1 ? "A secret in it is hidden." : `${request.hidden} secrets in it are hidden.`}</p>}
+    </>
+  );
+}
+
+/** Whether everything above `foot`, which stays in view, has been on the
+ *  screen since `shown` was. */
+const useReadToEnd = (foot: RefObject<HTMLElement | null>, shown: string): boolean => {
+  const [read, setRead] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const look = () => {
+      const last = foot.current?.previousElementSibling;
+      if (last && last.getBoundingClientRect().bottom <= foot.current!.getBoundingClientRect().top + 1) setRead(shown);
+    };
+    look();
+    document.addEventListener("scroll", look, true);
+    window.addEventListener("resize", look);
+    return () => {
+      document.removeEventListener("scroll", look, true);
+      window.removeEventListener("resize", look);
+    };
+  }, [foot, shown]);
+  return read === shown;
+};
+
 /** Why it takes the computer, when allowing or answering it does. */
 const onlyThere = (need: Need, name: string, how: Answered | undefined): string | null => {
   if (how?.state === "useComputer") return how.why;
   const there = `Answer it in Desk on ${name}.`;
   if (need.answer.kind === "terminal") return `This is asked in the session’s own terminal. ${there}`;
   if (need.answer.kind === "reply" || need.options?.length) return there;
+  if (mayAskMore(need, need.answer.at)) return `There may be more to this than shows here. Read it all, and allow it, in Desk on ${name}.`;
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };
 
@@ -119,18 +156,22 @@ function FloorAnswers({ computer, need, at, how, giving }: { computer: Computer;
   const why = onlyThere(need, computer.name, how);
   const offers = offersOf(need).filter((o) => !why || o.choice !== "allow");
   const { answer } = need;
+  const foot = useRef<HTMLElement>(null);
+  const read = useReadToEnd(foot, need.request?.revision ?? "");
+  const unread = !read && offers.some((o) => o.choice === "allow");
   return (
     <>
       {why && <UseComputer>{why}</UseComputer>}
       {answer.kind === "decide" && offers.length > 0 && (
-        <Foot>
+        <Foot ref={foot}>
+          {unread && <p className="muted">Read to the end to allow it.</p>}
           {offers.map(({ choice, label }) => (
             <Button
               key={choice}
               kind={choice === "allow" ? "main" : "plain"}
               busy={giving.busy}
-              disabled={giving.away}
-              onPress={() => giving.settle(decide(computer.id, at, answer.at, choice))}
+              disabled={giving.away || (choice === "allow" && unread)}
+              onPress={() => giving.settle(decide(computer.id, at, answerTo(need, answer.at, choice), choice))}
             >
               {label}
             </Button>

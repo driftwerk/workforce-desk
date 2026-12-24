@@ -1,4 +1,4 @@
-import type { Choice, DecideRef, Need } from "../../src/hub/types";
+import type { Choice, DecideRef, Need, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { Desk } from "./live";
 
@@ -20,8 +20,10 @@ const sameThing = (item: Item, need: Need): boolean => {
   );
 };
 
-/** The command a session asks to run, whole. */
+/** The command a session asks to run: in full where its computer sends
+ *  that, else as much as its session shows. */
 const commandOf = (need: Need, sessions: Desk["sessions"]): string | null => {
+  if (need.request) return need.request.fields.find((f) => f.name === "command")?.value ?? null;
   const at = need.answer.kind === "decide" ? need.answer.at : null;
   if (at?.kind !== "session" && at?.kind !== "codex") return null;
   const pending = sessions?.[at.sessionId]?.pending;
@@ -38,6 +40,19 @@ export const waitingOn = (computer: string, desk: Pick<Desk, "floor" | "items" |
   ].sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
 };
 
+const requestsOf = (w: Waiting): string[] => {
+  if (w.from === "list" || w.need.answer.kind !== "decide") return [];
+  const { at } = w.need.answer;
+  return at.kind === "batch" ? at.requestIds : at.kind === "routed" ? [at.requestId] : [];
+};
+
+/** What the page opened at `key` is about now: that, or once part of it
+ *  was answered elsewhere, what is left of what the person `saw`. */
+export const nowAt = (key: string, saw: Waiting | undefined, waiting: readonly Waiting[]): Waiting | undefined => {
+  const asked = new Set(saw ? requestsOf(saw) : []);
+  return waiting.find((w) => w.key === key) ?? waiting.find((w) => requestsOf(w).some((id) => asked.has(id)));
+};
+
 /** What a computer lets a phone allow only with Face ID, whatever is asked. */
 const COMPUTER_ONLY: ReadonlySet<DecideRef["kind"]> = new Set(["prompt", "config", "breaker", "plan", "hand", "other"]);
 
@@ -45,7 +60,26 @@ const COMPUTER_ONLY: ReadonlySet<DecideRef["kind"]> = new Set(["prompt", "config
  *  allowing it would answer nothing. */
 const isQuestion = (need: Need): boolean => need.kind === "question" || !!need.options?.length;
 
-export const phoneMayAllow = (need: Need, at: DecideRef): boolean => !need.needsFaceId && !isQuestion(need) && !COMPUTER_ONLY.has(at.kind);
+const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" | "codex" }> => at.kind === "session" || at.kind === "codex";
+
+/** Whether a session asks for more than the phone knows it can show. */
+export const mayAskMore = (need: Need, at: DecideRef): boolean => isSessions(at) && !isQuestion(need) && !need.request?.whole;
+
+export const phoneMayAllow = (need: Need, at: DecideRef): boolean =>
+  !need.needsFaceId && !isQuestion(need) && !COMPUTER_ONLY.has(at.kind) && !mayAskMore(need, at);
+
+/** What `choice` answers: allowing a session's request says which one the
+ *  person was shown. */
+export const answerTo = ({ request }: Need, at: DecideRef, choice: Choice): DecideRef =>
+  choice === "allow" && request && isSessions(at) ? { ...at, revision: request.revision } : at;
+
+const FIRST = ["command", "url", "file_path", "path"];
+
+/** A request's values, what it's about first. */
+export const fieldsOf = ({ fields }: ShownRequest): ShownRequest["fields"] => [
+  ...FIRST.flatMap((name) => fields.filter((f) => f.name === name)),
+  ...fields.filter((f) => !FIRST.includes(f.name)),
+];
 
 /** Whether a plan's need is a change to one that runs: an older hub says it
  *  in the ask alone. */
@@ -92,7 +126,7 @@ export const sameAsk = (a: Waiting, b: Waiting): boolean => JSON.stringify(asked
 
 const askedOf = (w: Waiting): unknown[] =>
   w.from === "floor"
-    ? [w.need.ask, w.need.why ?? null, w.need.options ?? null, w.need.answer]
+    ? [w.need.ask, w.need.why ?? null, w.need.options ?? null, w.need.answer, w.need.request?.revision ?? null]
     : [w.item.revision ?? null, w.item.title, w.item.what, w.item.why ?? null, w.item.holdingUp ?? null, w.item.choices, w.item.forYou];
 
 const KINDS: Record<Item["kind"], string> = {

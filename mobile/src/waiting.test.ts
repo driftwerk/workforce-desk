@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { item, need } from "../dev/data";
+import { item, need, request } from "../dev/data";
 import type { DecideRef, FloorView, Need } from "../../src/hub/types";
-import { offersOf, phoneMayAllow, sameAsk, waitingOn } from "./waiting";
+import { answerTo, fieldsOf, nowAt, offersOf, phoneMayAllow, sameAsk, waitingOn } from "./waiting";
 
 const floor = (...needs: FloorView["needs"]): FloorView => ({ needs }) as unknown as FloorView;
 
@@ -38,11 +38,11 @@ describe("answering", () => {
 
   it("may allow from a phone only what a computer can let it", () => {
     const kinds: DecideRef["kind"][] = ["session", "routed", "batch", "codex", "prompt", "config", "breaker", "plan", "hand", "other"];
-    expect(kinds.filter((kind) => phoneMayAllow(need("n"), { kind } as DecideRef))).toEqual(["session", "routed", "batch", "codex"]);
+    expect(kinds.filter((kind) => phoneMayAllow(need("n", { request: request("ls") }), { kind } as DecideRef))).toEqual(["session", "routed", "batch", "codex"]);
   });
 
   it("offers of Codex’s answers only those for this once", () =>
-    expect(labels(asks({ kind: "codex", sessionId: "s", approvalId: "a", choices: ["allow", "allow_for_session", "cancel"] }))).toEqual([
+    expect(labels(asks({ kind: "codex", sessionId: "s", approvalId: "a", choices: ["allow", "allow_for_session", "cancel"] }, { request: request("ls") }))).toEqual([
       "Deny and stop",
       "Allow once",
     ]));
@@ -51,7 +51,36 @@ describe("answering", () => {
     expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { kind: "question", options: ["Yes", "No"] }))).toEqual(["Don’t answer"]));
 
   it("never offers to allow what the computer says takes Face ID", () =>
-    expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { needsFaceId: true }))).toEqual(["Don’t allow"]));
+    expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { request: request("ls"), needsFaceId: true }))).toEqual(["Don’t allow"]));
+
+  const run: DecideRef = { kind: "session", sessionId: "s", approvalId: "a" };
+
+  it("never offers to allow a session’s request that isn’t known to be shown whole", () => {
+    expect(labels(asks(run))).toEqual(["Don’t allow"]);
+    expect(labels(asks(run, { request: request("ls", { whole: false }) }))).toEqual(["Don’t allow"]);
+    expect(labels(asks(run, { request: request("ls") }))).toEqual(["Don’t allow", "Allow once"]);
+  });
+
+  it("says which request it allows, and turns down whatever is asked", () => {
+    const shown = asks(run, { request: request("ls", { revision: "r1" }) });
+    expect(answerTo(shown, run, "allow")).toEqual({ ...run, revision: "r1" });
+    expect(answerTo(shown, run, "deny")).toEqual(run);
+  });
+
+  it("shows what a request is about first, and all of it", () => {
+    const fields = ["old_string", "file_path", "new_string"].map((name) => ({ name, value: "" }));
+    expect(fieldsOf(request("", { fields })).map((f) => f.name)).toEqual(["file_path", "old_string", "new_string"]);
+  });
+
+  it("goes on about what is left once part of a batch was answered elsewhere", () => {
+    const batch = asks({ kind: "batch", batch: "b", requestIds: ["1", "2"] });
+    const [left, other] = ["2", "3"].map((requestId) => need(requestId, { answer: { kind: "decide", at: { kind: "routed", requestId } } }));
+    const [was] = waitingOn("mac", { floor: floor(batch) });
+    const now = waitingOn("mac", { floor: floor(other!, left!) });
+    expect(nowAt(was!.key, was, now)?.key).toBe("floor/2");
+    expect(nowAt(was!.key, undefined, now)).toBeUndefined();
+    expect(nowAt(was!.key, was, waitingOn("mac", { floor: floor(other!) }))).toBeUndefined();
+  });
 
   it("says how many a batch is", () => {
     expect(labels(asks({ kind: "batch", batch: "b", requestIds: ["1", "2", "3"] }))).toEqual(["Deny all", "Approve all 3"]);

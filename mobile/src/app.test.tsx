@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boss, computer, item, need, nobody, priya, sam, session } from "../dev/data";
+import { boss, computer, item, need, nobody, request, priya, sam, session } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
+import type { BossView, Need } from "../../src/hub/types";
 import type { Computer } from "./native";
 
 let native: StubNative;
@@ -111,6 +112,54 @@ describe("what needs the person", () => {
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
     press("Don’t allow");
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
+  });
+
+  const run = (over: Partial<Need> = {}) =>
+    need("a", {
+      ask: "Run npm test…?",
+      who: { kind: "session", id: "s", name: "s", engine: "claude" },
+      answer: { kind: "decide", at: { kind: "session", sessionId: "s", approvalId: "p" } },
+      ...over,
+    });
+
+  it("shows all a session asks to run, and allows just that", async () => {
+    const hub = hubOf({ needs: [run({ request: request("npm test\nrm -rf build", { revision: "r1" }) })] });
+    await open1(hub);
+    fireEvent.click(await screen.findByText("Run this command?"));
+    expect(over().getByText(/rm -rf build/).tagName).toBe("PRE");
+    expect(over().getByText("In ~/code/shop")).toBeDefined();
+    hub.people.sam!.needs = [run({ request: request("npm test\nrm -rf dist", { revision: "r2" }) })];
+    press("Allow once");
+    expect(await screen.findByText("This changed while you had it open.")).toBeDefined();
+    press("Show it as it is now");
+    expect(over().getByText(/rm -rf dist/)).toBeDefined();
+    press("Allow once");
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+  });
+
+  it("only turns down what it may not show whole", async () => {
+    const pending = { id: "p", tool: "Bash", detail: "npm test…", since: "", answerable: true };
+    await open1(hubOf({ sessions: [session("s", { pending })], needs: [run()] }));
+    fireEvent.click(await screen.findByText("Run this command?"));
+    expect(over().getByText(/There may be more to this than shows here/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    press("Don’t allow");
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+  });
+
+  it("allows a long request only once its end was on the screen", async () => {
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.className === "foot" ? new DOMRect(0, 500, 0, 100) : new DOMRect(0, 0, 0, 2_000);
+    });
+    await open1(hubOf({ needs: [run({ request: request("long") })] }));
+    fireEvent.click(await screen.findByText("Run this command?"));
+    const allow = () => screen.getByRole<HTMLButtonElement>("button", { name: "Allow once" });
+    expect(allow().disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Don’t allow" }).disabled).toBe(false);
+    rects.mockRestore();
+    fireEvent.scroll(document.querySelector(".footed")!);
+    expect(allow().disabled).toBe(false);
+    expect(screen.queryByText("Read to the end to allow it.")).toBeNull();
   });
 
   it("never offers to allow what a phone never can", async () => {
@@ -291,6 +340,19 @@ describe("an answer", () => {
     await waitFor(() => expect(hub.people.sam!.needs).toEqual([]));
   });
 
+  it("is asked again when part of what it’s for was answered elsewhere", async () => {
+    const at = { kind: "batch" as const, batch: "b", requestIds: ["1", "2"] };
+    const hub = hubOf({ needs: [need("batch:b", { ask: "archive 2 emails", answer: { kind: "decide", at } })] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Needs you/);
+    fireEvent.click(await screen.findByText("Wants to archive 2 emails"));
+    act(() => hub.change("sam", () => ({ needs: [need("2", { ask: "archive an email" })] })));
+    expect(await screen.findByText("This changed while you had it open.")).toBeDefined();
+    press("Show it as it is now");
+    press("Allow once");
+    await waitFor(() => expect(hub.people.sam!.needs).toEqual([]));
+  });
+
   it("isn’t offered for a session’s question, whose choices are shown", async () => {
     await open([computer("mac"), new SharedHub({ sam: sam() }), "sam"]);
     tab(/Needs you/);
@@ -405,15 +467,43 @@ describe("the chat with the boss", () => {
 
 describe("who the chat is with", () => {
   const withoutBoss = (person: Partial<Person> = {}) => hubOf({ bosses: [], ...person });
+  const inGroup = (over: Partial<BossView>) => boss({ scope: { kind: "group", group: "g" }, ...over });
+  const juno = (over: Partial<Person> = {}) =>
+    hubOf({ agents: [{ id: "juno", name: "Juno", default: true }], bosses: [inGroup({ agent: "juno", name: "Juno" })], ...over });
 
-  it("is the person’s own agent when no boss is over everything", async () => {
-    const hub = withoutBoss({ agents: [{ id: "juno", name: "Juno", default: true }] });
+  it("is the person’s own agent when it’s a boss and none is over everything", async () => {
+    const hub = juno();
     await open([computer("mac"), hub, "sam"]);
     tab(/Chat/);
     await screen.findByText("Say something to Juno");
     write("Hello");
     await waitFor(() => expect(saysSent(hub)).toEqual(["Hello"]));
     expect(native.asked.some((a) => a.path === "/api/desk/dm/juno/say")).toBe(true);
+  });
+
+  it("is nobody when the person’s own agent isn’t a boss", async () => {
+    await open([computer("mac"), juno({ bosses: [inGroup({ agent: "other" })] }), "sam"]);
+    tab(/Chat/);
+    expect(await screen.findByText("No boss yet")).toBeDefined();
+  });
+
+  it("says so when the person’s agents couldn’t be read", async () => {
+    const hub = juno();
+    hub.fails.set("GET /api/agents", { status: 500, body: { error: "unavailable" } });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    expect(await screen.findByText("Your boss couldn’t be read")).toBeDefined();
+  });
+
+  it("neither works nor is paused as last known, once that can’t be read", async () => {
+    const hub = hubOf({ bosses: [boss({ state: "working", paused: "It spent today’s budget." })] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByRole("button", { name: "Stop Desk" });
+    hub.fails.set("GET /api/desk/floor", { status: 500, body: { error: "unavailable" } });
+    act(() => hub.change("sam", () => ({})));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop Desk" })).toBeNull());
+    expect(screen.queryByText("It spent today’s budget.")).toBeNull();
   });
 
   it("keeps showing what waits to go when there is nobody to talk to", async () => {
