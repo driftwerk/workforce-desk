@@ -15,6 +15,7 @@ import { libraryHubs, useLibrary, type Held } from "../library/store";
 import { SEARCH_WAIT_MS } from "../library/Library";
 import { WidgetCard } from "../library/WidgetCard";
 import { makeAsk, sourceOf, statusOf, unreachableText } from "../library/words";
+import { useOverviewReads } from "../overview/store";
 import { LocalSetupCard } from "../setup/LocalSetupCard";
 import { allThemes, useTheme, useThemeStore } from "../theme/store";
 import { cssVariables, derive } from "../theme/tokens";
@@ -402,9 +403,10 @@ export function DashboardView() {
   const hub = useChat(dashboardsHub);
   const { listed, dashboard } = useDashboards(useShallow((s) => ({ listed: s.listed, dashboard: shownDashboard(s) })));
   const { said, run } = useRun();
-  // Where Desk starts: what waits on you is read every minute meanwhile,
-  // from the hubs whose links don't say when it moves.
+  // Where Desk starts: what waits on you (from the hubs whose links don't
+  // say when it moves), the overview and the overseer are read every minute.
   useFloorTick(true);
+  useOverviewReads();
   useEffect(() => {
     if (hub && !listed) void readDashboards().catch((e: unknown) => console.warn("couldn’t read your dashboards:", e));
   }, [hub, listed]);
