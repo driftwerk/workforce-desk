@@ -181,6 +181,7 @@
   flex-direction: column;
 }
 .cal-head {
+  container: cal-head / inline-size;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -202,12 +203,21 @@
 }
 .cal-head-tools {
   margin-left: auto;
+  min-width: 0;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
 }
 .cal-head[data-fit="narrow"] .cal-head-tools {
-  gap: 6px;
+  column-gap: 6px;
+}
+/* Too narrow for one row of tools: the view switch takes the second. */
+@container cal-head (max-width: 360px) {
+  .cal-head .seg {
+    order: 1;
+  }
 }
 .cal-head-steps {
   display: flex;
