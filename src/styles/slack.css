@@ -134,3 +134,144 @@
   padding-top: 4px;
   border-top: 1px solid var(--border);
 }
+
+/* A message an agent asked to post in Slack, waiting for the person. */
+.slack-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 760px;
+  margin: 6px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--signal);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+}
+.slack-draft-note {
+  display: block;
+  border-color: var(--border);
+}
+.slack-draft-note p {
+  margin: 0;
+}
+.slack-draft-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.slack-draft-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.slack-draft-title {
+  font-size: 15px;
+}
+.slack-draft-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.slack-draft-label {
+  color: var(--muted);
+  font-weight: 600;
+}
+.slack-draft-text {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.slack-draft-text-editing {
+  border-color: var(--signal);
+}
+.slack-draft-sign {
+  color: var(--text);
+}
+.slack-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.slack-draft-gap {
+  flex: 1;
+}
+.slack-draft-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.slack-draft-preview summary {
+  cursor: pointer;
+}
+.slack-draft-shown {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.slack-draft-shown-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.slack-draft-done {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 760px;
+  margin: 6px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.slack-draft-done-line {
+  flex: 1;
+}
+.slack-draft-done-sent {
+  border-color: var(--done);
+}
+.slack-draft-done-kept {
+  border-color: var(--working);
+}
+.slack-draft-done-unsure {
+  border-color: var(--blocked);
+  background: var(--blocked-soft);
+}
+
+/* Where agents may post without asking, and the agents' own bots. */
+.slack-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.slack-rule {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.slack-rule-where {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.slack-bot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

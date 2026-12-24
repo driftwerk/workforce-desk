@@ -10,6 +10,9 @@ vi.mock("../chat/BatchCard", () => ({
     <div role="group" aria-label="Approval">{`${hubId} ${batch.id} ${batch.card} ${batch.since}: ${said}`}</div>
   ),
 }));
+vi.mock("../rooms/SlackDraft", () => ({
+  SlackDraftCard: ({ hubId, id, agent }: { hubId: string; id: string; agent: string }) => <div role="group" aria-label="Slack draft">{`${hubId} ${id} by ${agent}`}</div>,
+}));
 vi.mock("../crew/PlanCard", () => ({
   PlanCard: ({ mentioned }: { mentioned: { id: string; revision: number } }) => <div role="group" aria-label="Plan">{`${mentioned.id} at ${mentioned.revision}`}</div>,
 }));
@@ -285,6 +288,13 @@ describe("the card", () => {
     expect(screen.getByRole("group", { name: "Plan" }).textContent).toBe("p1 at 2");
     expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Not needed any more" })).toBeNull();
+  });
+
+  it("is a Slack draft's own card, sent or not only there", async () => {
+    await shown(need("d", { kind: "approval", title: "Robin wants to post to #ops in Acme, as you", source: "Robin", draft: { id: "d1" } }));
+    expect(screen.getByRole("group", { name: "Slack draft" }).textContent).toBe("dw d1 by Robin");
+    for (const settles of ["Answer", "Not needed any more", "You decide, Desk", "Done"]) expect(screen.queryByRole("button", { name: settles })).toBeNull();
+    expect(screen.queryByLabelText("Your own answer")).toBeNull();
   });
 
   it("is a plan kept on another hub, decided here with its own choices and said plainly where it is", async () => {

@@ -15,6 +15,7 @@ import type { Need, NeedAct, Snooze } from "./api";
 import { actOnNeed, allNeeds, needsHubs, pickedNeed, useNeedsYou, type Held } from "./store";
 import { backAt, KIND_LABEL } from "./words";
 import { TalkCard } from "../talks/TalkCard";
+import { SlackDraftCard } from "../rooms/SlackDraft";
 import "../styles/needs.css";
 
 // Needs you: the item you picked, as its own channel. On top its card
@@ -37,7 +38,8 @@ export const answerOf = (picked: string | null, typed: string): string | null =>
 
 /** The decision `need`, kept on `hub`, is, as its own card draws it: an
  *  agent's grouped asks, a plan revision (only this computer's hub's plans
- *  are read whole), or a request to talk; none for any other item. */
+ *  are read whole), a request to talk, or a Slack draft; none for any
+ *  other item. */
 const decisionOf = (hub: HubAccount | undefined, need: Need) =>
   need.approval && hub ? (
     <BatchCard hubId={hub.id} batch={{ id: need.approval.batch, since: need.approval.since, card: need.approval.card }} said={need.title} />
@@ -45,6 +47,8 @@ const decisionOf = (hub: HubAccount | undefined, need: Need) =>
     <PlanCard mentioned={need.plan} />
   ) : need.talk && hub ? (
     <TalkCard talkRef={{ hubId: hub.id, id: need.talk.id }} said={need.title} />
+  ) : need.draft && hub ? (
+    <SlackDraftCard hubId={hub.id} id={need.draft.id} agent={need.source ?? "The agent"} />
   ) : null;
 
 /** The card of `need`, kept on `hubId`: settled, it folds to what came of
@@ -96,7 +100,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const suggested = need.choices.some((c) => c.suggested);
   const menu: MenuEntry[] = SNOOZES.map(({ until, label }) => ({ kind: "item", label, disabled: busy, onSelect: () => void run({ act: "snooze", until }) }));
   const decision = decisionOf(hub, need);
-  const decidedOnly = !!(need.approval || need.plan || need.talk);
+  const decidedOnly = !!(need.approval || need.plan || need.talk || need.draft);
   return (
     <section className="need-card" aria-label={need.title}>
       <div className="need-card-body">
