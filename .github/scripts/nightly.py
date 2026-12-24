@@ -243,11 +243,11 @@ def stuck(jobs, now):
     return [j["name"] for j in jobs if j["status"] in QUEUED and minutes_since(j["created_at"], now) >= STUCK_MINUTES]
 
 
-def gate_verdict(ci, stuck_jobs, requeued_after, can_requeue):
+def gate_verdict(ci, stuck_jobs, requeued, can_requeue):
     """What the gate does next about Desk's CI run `ci` at the commit built: "pass",
     "fail", "requeue" (cancelled, or a job stuck waiting for a runner) or "wait" (also
-    until the run queued again after attempt `requeued_after` shows)."""
-    if not ci or ci.get("run_attempt", 1) <= requeued_after:
+    until the run `requeued`, (id, attempt) or None, shows its next attempt)."""
+    if not ci or (requeued and ci["id"] == requeued[0] and ci.get("run_attempt", 1) <= requeued[1]):
         return "wait"
     if ci["status"] == "completed":
         if ci["conclusion"] == "success":
@@ -269,7 +269,7 @@ def waiting_note(gate, ci, sha):
         return ""
     if ci["status"] != "completed":
         return (f"it waits for Desk's CI at {short(sha)}, still {ci['status']}: {ci['html_url']}. "
-                "Rerun this run's failed jobs once that CI passed, and it is published.")
+                "Rerun this run's failed jobs, and it is published once that CI passed.")
     if ci["conclusion"] == "success":
         return (f"Desk's CI at {short(sha)} has passed since: {ci['html_url']}. "
                 "Rerun this run's failed jobs, and it is published.")
@@ -326,10 +326,10 @@ def release_running(repo, workflows=(RELEASE, WEEKLY_STABLE)):
 
 
 def workflow_runs(repo, workflow, statuses=ACTIVE, query=""):
-    """`workflow`'s runs in any of `statuses`, as they are now."""
-    return [r for status in statuses
-            for r in (gh_api(f"repos/{repo}/actions/workflows/{workflow}/runs?status={status}&per_page=20{query}")
-                      or {}).get("workflow_runs") or []]
+    """`workflow`'s runs in any of `statuses`, as they are now: of its newest hundred, in one
+    request (runs under way are the newest), since the repository's token is shared."""
+    runs = (gh_api(f"repos/{repo}/actions/workflows/{workflow}/runs?per_page=100{query}") or {}).get("workflow_runs")
+    return [r for r in runs or [] if r["status"] in statuses]
 
 
 def run_jobs(repo, run_id):
@@ -399,10 +399,11 @@ def wait_for_ci(repo, sha, appear_minutes=15, workflow=CI, bump=False):
         time.sleep(60)
 
 
-def dispatch_ci(repo, branch, sha):
+def dispatch_ci(repo, branch, default, sha):
     """Desk's CI run by hand on a dry run's `branch` when none of main's kind is at `sha`:
-    a pull request's run there may leave the Mac out, so it never counts."""
-    if not ci_now(repo, sha):
+    a pull request's run there may leave the Mac out, so it never counts. `default` has its
+    push's run."""
+    if branch != default and not ci_now(repo, sha):
         run(["gh", "workflow", "run", CI, "--repo", repo, "--ref", branch])
 
 
@@ -610,7 +611,7 @@ def plan():
     # The bump was gated as it was made; anything else is gated here, on main's tip as it
     # is now. A dry run, on a branch of its own, gates the commit it is on.
     if sha == head and dry:
-        dispatch_ci(repo, branch, sha)
+        dispatch_ci(repo, branch, default, sha)
         if gate_in_release:
             later = gate_later(repo, sha)
         else:
@@ -691,9 +692,11 @@ def mac():
 
 def supersede():
     """ci.yml, on a push to main: main's older CI runs still waiting for a runner give
-    their place to this one, unless a nightly builds their commit (it waits for that CI)."""
+    their place to this one, unless a nightly under way builds their commit (it waits for
+    that CI) or was started at it (before its Build job names the commit)."""
     repo = os.environ["GITHUB_REPOSITORY"]
-    held = waited_on(j["name"] for r in workflow_runs(repo, NIGHTLY_WORKFLOW) for j in run_jobs(repo, r["id"]))
+    nightlies = workflow_runs(repo, NIGHTLY_WORKFLOW)
+    held = {r["head_sha"] for r in nightlies} | waited_on(j["name"] for r in nightlies for j in run_jobs(repo, r["id"]))
     older = superseded(workflow_runs(repo, CI, query="&branch=main&event=push"),
                        int(os.environ["GITHUB_RUN_NUMBER"]), held)
     for ci in older:
@@ -704,20 +707,21 @@ def supersede():
 
 
 def until(fetch, done, minutes):
-    """`fetch()` once `done` with it, asked every 10 seconds for `minutes`; else None."""
+    """`fetch()` once `done` with it, asked every 15 seconds for `minutes`; else None."""
     end = time.time() + minutes * 60
     while time.time() < end:
         found = fetch()
         if found and done(found):
             return found
-        time.sleep(10)
+        time.sleep(15)
     return None
 
 
 def requeue(repo, ci):
     """Queues Desk's CI run `ci` again, cancelled first while it still goes: its failed and
-    cancelled jobs, or all of it when that queues nothing. The attempt it queued again
-    after, or None when the run passed meanwhile."""
+    cancelled jobs, or all of it when GitHub won't rerun those alone. The (id, attempt) it
+    queued again after once its next attempt shows, or None when the run passed meanwhile;
+    RuntimeError when it isn't queued again."""
     rid = str(ci["id"])
 
     def fetch():
@@ -731,50 +735,53 @@ def requeue(repo, ci):
         if ci["conclusion"] == "success":
             return None
     attempt = ci.get("run_attempt", 1)
-    failed = run(["gh", "run", "rerun", rid, "--failed", "--repo", repo], check=False)
-    if failed.returncode != 0 or not until(fetch, lambda r: r.get("run_attempt", 1) > attempt, 2):
+    if run(["gh", "run", "rerun", rid, "--failed", "--repo", repo], check=False).returncode != 0:
         run(["gh", "run", "rerun", rid, "--repo", repo])
-    return attempt
+    if not until(fetch, lambda r: r.get("run_attempt", 1) > attempt, 5):
+        raise RuntimeError(f"Desk's CI run {rid} was rerun but no new attempt showed")
+    return ci["id"], attempt
 
 
 def gate_ci():
     """release.yml's ci-gate: Desk's CI passed at the commit built (SHA), waited for as long
-    as it is queued or runs (GATE_HOURS at most), queued again when stuck or cancelled.
-    Nightlies held behind this one meanwhile are named."""
+    as it is queued or runs (GATE_HOURS at most), queued again when stuck or cancelled
+    (REQUEUES times at most, its own cancel included). Nightlies held behind this one
+    meanwhile are named."""
     repo, sha, own = os.environ["GITHUB_REPOSITORY"], os.environ["SHA"], os.environ.get("GITHUB_RUN_ID", "")
     start = time.time()
-    requeued_after, requeues, held = 0, 0, set()
+    requeued, requeues, held = None, 0, set()
     while True:
         waited = (time.time() - start) / 60
         if waited > GATE_HOURS * 60:
             print(f"::error::Desk's CI at {short(sha)} didn't pass within {GATE_HOURS} hours, so it isn't published "
-                  "yet: rerun this job once it passed.")
+                  "yet: rerun this job, and it waits for that CI again.")
             return 1
         try:
             ci = ci_now(repo, sha)
             jobs = run_jobs(repo, ci["id"]) if ci and ci["status"] != "completed" else []
+            waiting_jobs = stuck(jobs, datetime.datetime.now(datetime.timezone.utc))
+            verdict = gate_verdict(ci, waiting_jobs, requeued, requeues < REQUEUES)
+            if verdict == "pass":
+                summary(f"Desk's CI passed at {short(sha)}: {ci['html_url']}")
+                return 0
+            if verdict == "fail":
+                print(f"::error::Desk's CI at {short(sha)} ended {ci['conclusion']}, so it isn't published: "
+                      f"{ci['html_url']}")
+                return 1
+            if verdict == "requeue":
+                why = "was cancelled" if ci["status"] == "completed" else f"left {', '.join(waiting_jobs)} waiting for a runner"
+                print(f"::warning::Desk's CI at {short(sha)} {why}, so it is queued again: {ci['html_url']}")
+                requeues += 1
+                requeued = requeue(repo, ci) or requeued
+                continue
+            if not ci and waited > 15:
+                print(f"::error::Desk's CI never ran at {short(sha)}, so it isn't published")
+                return 1
+            behind = {r["html_url"] for r in workflow_runs(repo, NIGHTLY_WORKFLOW, QUEUED) if str(r["id"]) != own}
         except RuntimeError as e:
-            print(f"::warning::GitHub didn't answer, so the gate asks again: {e}")
+            print(f"::warning::GitHub didn't do what the gate asked, so it asks again: {e}")
             time.sleep(120)
             continue
-        waiting_jobs = stuck(jobs, datetime.datetime.now(datetime.timezone.utc))
-        verdict = gate_verdict(ci, waiting_jobs, requeued_after, requeues < REQUEUES)
-        if verdict == "pass":
-            summary(f"Desk's CI passed at {short(sha)}: {ci['html_url']}")
-            return 0
-        if verdict == "fail":
-            print(f"::error::Desk's CI at {short(sha)} ended {ci['conclusion']}, so it isn't published: {ci['html_url']}")
-            return 1
-        if verdict == "requeue":
-            why = "was cancelled" if ci["status"] == "completed" else f"left {', '.join(waiting_jobs)} waiting for a runner"
-            print(f"::warning::Desk's CI at {short(sha)} {why}, so it is queued again: {ci['html_url']}")
-            requeued_after = requeue(repo, ci) or requeued_after
-            requeues += 1
-            continue
-        if not ci and waited > 15:
-            print(f"::error::Desk's CI never ran at {short(sha)}, so it isn't published")
-            return 1
-        behind = {r["html_url"] for r in workflow_runs(repo, NIGHTLY_WORKFLOW, QUEUED) if str(r["id"]) != own}
         for url in sorted(behind - held):
             summary(f"A nightly waits for this one, which waits for Desk's CI at {short(sha)}: {url}")
         held |= behind

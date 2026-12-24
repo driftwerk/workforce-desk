@@ -122,8 +122,10 @@ class Releases(unittest.TestCase):
     def test_a_weekly_stable_that_will_publish_holds_the_night_as_a_release_does(self):
         def runs(title):
             def api(path, check=True):
-                found = "/weekly-stable.yml/" in path and "status=in_progress" in path
-                return {"workflow_runs": [{"display_title": title, "html_url": "https://weekly"}] if found else []}
+                found = "/weekly-stable.yml/" in path
+                return {"workflow_runs": [{"display_title": title, "html_url": "https://weekly", "status": "in_progress"},
+                                          {"display_title": "Weekly stable", "html_url": "https://done",
+                                           "status": "completed"}] if found else []}
             return api
 
         with mock.patch.object(nightly, "gh_api", runs("Weekly stable")):
@@ -387,7 +389,7 @@ class MacChecks(unittest.TestCase):
         self.assertFalse(nightly.needs_mac("pull_request", True, None))
 
     def test_every_file_the_rust_workspace_includes_from_outside_takes_the_mac(self):
-        include = re.compile(r'include_(?:str|bytes)!\("([^"]+)"\)')
+        include = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')
         for source in [*ROOT.glob("src-tauri/**/*.rs"), *ROOT.glob("crates/**/*.rs")]:
             for found in include.findall(source.read_text()):
                 path = (source.parent / found).resolve().relative_to(ROOT).as_posix()
@@ -422,11 +424,11 @@ class MainRuns(unittest.TestCase):
 class DryRunCI(unittest.TestCase):
     """A dry run on a branch has its own CI run by hand: a pull request's never counts."""
 
-    def dispatched(self, found):
+    def dispatched(self, found, branch="my-branch"):
         calls = []
         with mock.patch.object(nightly, "ci_now", lambda repo, sha: found), \
              mock.patch.object(nightly, "run", lambda cmd, check=True: calls.append(cmd)):
-            nightly.dispatch_ci("o/r", "my-branch", C)
+            nightly.dispatch_ci("o/r", branch, "main", C)
         return calls
 
     def test_none_of_mains_kind_is_run_by_hand_on_the_branch(self):
@@ -434,6 +436,22 @@ class DryRunCI(unittest.TestCase):
 
     def test_one_there_already_is_waited_for(self):
         self.assertEqual(self.dispatched(going()), [])
+
+    def test_main_has_its_pushs_run(self):
+        self.assertEqual(self.dispatched(None, branch="main"), [])
+
+
+class WorkflowRuns(unittest.TestCase):
+    def test_the_runs_in_a_state_come_from_one_request(self):
+        asked = []
+
+        def api(path, check=True):
+            asked.append(path)
+            return {"workflow_runs": [going("queued", number=3), ended("success"), going(number=4)]}
+
+        with mock.patch.object(nightly, "gh_api", api):
+            self.assertEqual([r["run_number"] for r in nightly.workflow_runs("o/r", "ci.yml", nightly.QUEUED, "&x=1")], [3])
+        self.assertEqual(asked, ["repos/o/r/actions/workflows/ci.yml/runs?per_page=100&x=1"])
 
 
 class Supersede(unittest.TestCase):
@@ -467,23 +485,36 @@ class Supersede(unittest.TestCase):
             nightly.supersede()
         self.assertEqual(cancelled, [5, 7])
 
+    def test_a_nightly_before_its_build_job_holds_the_commit_it_started_at(self):
+        cancelled = []
+        runs = {"nightly.yml": [going(sha=A, number=40)], "ci.yml": [going("queued", sha=A, number=5)]}
+        with mock.patch.object(nightly, "workflow_runs", lambda repo, wf, *a, **k: runs[wf]), \
+             mock.patch.object(nightly, "run_jobs", lambda repo, rid: [job("Plan tonight's nightly", "in_progress")]), \
+             mock.patch.object(nightly, "run", lambda cmd, check=True: cancelled.append(cmd)), \
+             mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_NUMBER": "9"}):
+            nightly.supersede()
+        self.assertEqual(cancelled, [])
+
 
 class Gate(unittest.TestCase):
     """The release waits for Desk's CI as long as it runs, and publishes only once it passed."""
 
     def test_what_the_gate_does_next(self):
-        self.assertEqual(nightly.gate_verdict(None, [], 0, True), "wait")
-        self.assertEqual(nightly.gate_verdict(going(), [], 0, True), "wait")
-        self.assertEqual(nightly.gate_verdict(going(), ["macOS"], 0, True), "requeue")
-        self.assertEqual(nightly.gate_verdict(going(), ["macOS"], 0, False), "wait")
-        self.assertEqual(nightly.gate_verdict(ended("success"), [], 0, True), "pass")
-        self.assertEqual(nightly.gate_verdict(ended("failure"), [], 0, True), "fail")
-        self.assertEqual(nightly.gate_verdict(ended("cancelled"), [], 0, True), "requeue")
-        self.assertEqual(nightly.gate_verdict(ended("cancelled"), [], 0, False), "fail")
+        self.assertEqual(nightly.gate_verdict(None, [], None, True), "wait")
+        self.assertEqual(nightly.gate_verdict(going(), [], None, True), "wait")
+        self.assertEqual(nightly.gate_verdict(going(), ["macOS"], None, True), "requeue")
+        self.assertEqual(nightly.gate_verdict(going(), ["macOS"], None, False), "wait")
+        self.assertEqual(nightly.gate_verdict(ended("success"), [], None, True), "pass")
+        self.assertEqual(nightly.gate_verdict(ended("failure"), [], None, True), "fail")
+        self.assertEqual(nightly.gate_verdict(ended("cancelled"), [], None, True), "requeue")
+        self.assertEqual(nightly.gate_verdict(ended("cancelled"), [], None, False), "fail")
 
     def test_a_run_queued_again_is_waited_for_until_its_new_attempt_shows(self):
-        self.assertEqual(nightly.gate_verdict(ended("cancelled", attempt=1), [], 1, True), "wait")
-        self.assertEqual(nightly.gate_verdict(ended("success", attempt=2), [], 1, True), "pass")
+        self.assertEqual(nightly.gate_verdict(ended("cancelled", attempt=1), [], (9, 1), True), "wait")
+        self.assertEqual(nightly.gate_verdict(ended("success", attempt=2), [], (9, 1), True), "pass")
+
+    def test_another_run_at_the_commit_is_never_held_up_by_the_one_queued_again(self):
+        self.assertEqual(nightly.gate_verdict(ended("success") | {"id": 10}, [], (9, 1), True), "pass")
 
     def test_stuck_is_an_hour_without_a_runner(self):
         jobs = [job("macOS", "queued", None, "2026-12-24T04:59:00Z"), job("Linux", "queued", None, "2026-12-24T05:30:00Z"),
@@ -504,19 +535,21 @@ class Gate(unittest.TestCase):
 
     def test_a_stuck_run_is_cancelled_then_its_failed_jobs_queued_again(self):
         attempt, calls = self.requeue(going(), [going(), ended("cancelled"), ended("cancelled", 2)])
-        self.assertEqual((attempt, calls), (1, [["cancel"], ["rerun", "--failed"]]))
+        self.assertEqual((attempt, calls), ((9, 1), [["cancel"], ["rerun", "--failed"]]))
 
-    def test_a_rerun_of_failed_jobs_that_queues_nothing_reruns_it_all(self):
-        attempt, calls = self.requeue(ended("cancelled"), [ended("cancelled")] * 20)
-        self.assertEqual((attempt, calls), (1, [["rerun", "--failed"], ["rerun"]]))
-        attempt, calls = self.requeue(ended("cancelled"), [], failed_rc=1)
-        self.assertEqual((attempt, calls), (1, [["rerun", "--failed"], ["rerun"]]))
+    def test_github_refusing_to_rerun_failed_jobs_alone_reruns_it_all(self):
+        attempt, calls = self.requeue(ended("cancelled"), [ended("cancelled", 2)], failed_rc=1)
+        self.assertEqual((attempt, calls), ((9, 1), [["rerun", "--failed"], ["rerun"]]))
+
+    def test_a_rerun_whose_new_attempt_never_shows_is_said(self):
+        with self.assertRaises(RuntimeError):
+            self.requeue(ended("cancelled"), [ended("cancelled")] * 100)
 
     def test_a_run_that_passed_while_cancelled_isnt_queued_again(self):
         attempt, calls = self.requeue(going(), [ended("success")])
         self.assertEqual((attempt, calls), (None, [["cancel"]]))
 
-    def gate(self, runs, jobs=(), behind=()):
+    def gate(self, runs, jobs=(), behind=(), requeue=lambda repo, ci: (ci["id"], ci["run_attempt"])):
         runs, said = iter(runs), []
 
         def ci_now(repo, sha):
@@ -528,7 +561,7 @@ class Gate(unittest.TestCase):
         with mock.patch.object(nightly, "ci_now", ci_now), \
              mock.patch.object(nightly, "run_jobs", lambda repo, rid: list(jobs)), \
              mock.patch.object(nightly, "workflow_runs", lambda *a, **k: list(behind)), \
-             mock.patch.object(nightly, "requeue", lambda repo, ci: ci["run_attempt"]), \
+             mock.patch.object(nightly, "requeue", requeue), \
              mock.patch.object(nightly, "summary", said.append), mock.patch.object(nightly, "time") as clock, \
              mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "SHA": C, "GITHUB_RUN_ID": "1"}):
             clock.time.side_effect = range(0, 10**9, 3600)
@@ -547,6 +580,14 @@ class Gate(unittest.TestCase):
     def test_a_cancelled_run_is_queued_again_then_waited_for(self):
         code, _ = self.gate([ended("cancelled"), ended("cancelled"), ended("success", attempt=2)])
         self.assertEqual(code, 0)
+
+    def test_a_requeue_github_wouldnt_do_counts_and_the_gate_asks_again(self):
+        def refused(repo, ci):
+            raise RuntimeError("already running")
+
+        code, _ = self.gate([ended("cancelled"), going(attempt=2), ended("success", attempt=2)], requeue=refused)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.gate([ended("cancelled")] * 3, requeue=refused)[0], 1)
 
     def test_it_queues_again_twice_at_most(self):
         code, _ = self.gate([ended("cancelled"), ended("cancelled", 2), ended("cancelled", 3)])

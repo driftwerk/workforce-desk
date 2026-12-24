@@ -158,6 +158,8 @@ jobs:
       - name: What a build that is ready waits for
         id: waiting
         if: needs.build.result == 'failure' || needs.build.result == 'cancelled'
+        # Only a better issue: GitHub not answering never keeps the issue from being written.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ needs.plan.outputs.ref }}

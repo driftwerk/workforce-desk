@@ -249,8 +249,9 @@ tested by `test_nightly.py`):
    still running is built at once, and `release.yml` (`ci-gate`, once the
    Mac is built) publishes it only once that CI passed, waiting as long as
    it is queued or runs, five hours at most. A run stuck an hour without a
-   runner, or cancelled, is queued again (twice at most); a gate that gave up
-   publishes the build when its failed jobs are rerun after that CI passed.
+   runner, or cancelled, is queued again (twice at most); when a gate gave up,
+   rerunning the run's failed jobs waits for that CI again and publishes the
+   build once it passed.
    Mac runners are the scarce ones, so main's CI always checks the Mac and a
    pull request's only once it is ready for review and changes what the
    macOS job checks (`nightly.py mac`), and a push to `main` cancels `main`'s

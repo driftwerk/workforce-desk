@@ -66,7 +66,7 @@ class Report(unittest.TestCase):
 
     def test_a_build_that_is_ready_but_waits_for_ci_says_so(self):
         waits = ("it waits for Desk's CI at cccccccc, still queued: https://ci/9. "
-                 "Rerun this run's failed jobs once that CI passed, and it is published.")
+                 "Rerun this run's failed jobs, and it is published once that CI passed.")
         calls, body = self.report(BUILD="failure", NAME="Nightly", VERSION="0.2.12-nightly.20261224.7", WAITING=waits,
                                   ATTENTION="Look.")
         self.assertTrue(calls[-1].startswith("issue create"))
