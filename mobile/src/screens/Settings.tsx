@@ -1,20 +1,19 @@
 import { useState } from "react";
-import { MODES, useThemeStore, type Mode } from "../../../src/theme/store";
 import { paired, useComputers } from "../computers";
 import { said } from "../errors";
 import { Icon } from "../icons";
 import { removeComputer, renameComputer, type Computer } from "../native";
 import { push } from "../nav";
-import { chooseTheme } from "../theme";
+import { chooseTheme, useLooks, type Choice } from "../theme";
 import { useChats } from "../chat";
 import { Bar, Button, Sheet } from "../ui";
 import { linkWords, messages } from "../words";
 
-const LOOKS: Record<Mode, string> = { system: "As the iPhone", night: "Night", day: "Day" };
+const LOOKS: Record<Choice, string> = { desk: "As Desk", system: "As the iPhone", night: "Night", day: "Day" };
 
 export function Settings() {
   const computers = paired(useComputers((s) => s.list));
-  const choice = useThemeStore((s) => s.choice);
+  const { offered, choice } = useLooks();
   const [open, setOpen] = useState<string | null>(null);
   const chosen = computers.find((c) => c.id === open);
   return (
@@ -46,7 +45,7 @@ export function Settings() {
       <section className="group">
         <h2 className="heading">Appearance</h2>
         <div className="chips" role="group" aria-label="Appearance">
-          {MODES.map((m) => (
+          {offered.map((m) => (
             <button key={m} type="button" aria-pressed={choice === m} onClick={() => chooseTheme(m)}>
               {LOOKS[m]}
             </button>

@@ -50,11 +50,11 @@ const useHeadingRead = (over: Page | undefined): void => {
 };
 
 export function App() {
-  usePaintedTheme();
+  const painted = usePaintedTheme();
   const list = useComputers((s) => s.list);
   const over = useNav((s) => s.over.at(-1));
   useHeadingRead(over);
-  if (!list) return null;
+  if (!list || !painted) return null;
   const removed = list.find((c) => c.link === "removed");
   if (over?.page === "pair") return <Pair />;
   if (removed) return <Removed computer={removed} />;

@@ -7,6 +7,7 @@ import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
 import { HubLink } from "../../src/hubs/link";
 import { needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
+import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import { mainBoss } from "./boss";
 import { forgetChat, restoreChat, resumeChat } from "./chat";
 import { computerOf, hubOf, isOnline, paired, useComputers } from "./computers";
@@ -25,6 +26,7 @@ export interface Desk {
   /** The person's own agent, read while no boss is over everything: null
    *  when they have none. */
   own?: string | null;
+  appearance?: Appearance | null;
 }
 
 /** How much of a `Desk` is so now, rather than what was last known. */
@@ -47,6 +49,8 @@ export type Answered = { state: "sending" } | { state: "useComputer"; why: strin
 
 interface Live {
   desks: Record<string, Desk>;
+  /** The computers whose last known things were read back, if any were kept. */
+  restored: Record<string, true>;
   /** None for a computer that isn't online. */
   fresh: Record<string, Fresh>;
   /** By `<computer>/<need>`. */
@@ -58,7 +62,7 @@ interface Live {
 const without = <T>(all: Record<string, T>, gone: (key: string) => boolean): Record<string, T> =>
   Object.fromEntries(Object.entries(all).filter(([k]) => !gone(k)));
 
-export const useLive = create<Live>(() => ({ desks: {}, fresh: {}, answers: {}, news: null }));
+export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
 
@@ -116,6 +120,11 @@ const readNeeds = async (id: string, floor = readFloor(id)): Promise<void> => {
   freshen(id, { needs: read.every(Boolean) ? "read" : "failed" });
 };
 
+const readAppearance = reading("how Desk looks", async (hub) => {
+  const { appearance } = await hubCall<{ appearance: unknown }>(hub, "GET", "/api/desk/appearance");
+  return { appearance: appearanceOf(appearance) };
+});
+
 /** Reads what waits on the person again, on every computer online. */
 export const refreshNeeds = (): Promise<void> =>
   Promise.all(
@@ -141,8 +150,9 @@ const hear = (computer: Computer): (() => void) => {
       hello: (features) => {
         freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
         moved();
+        if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
-      changed: moved,
+      changed: (what) => (what === "appearance" ? void readAppearance(computer.id) : moved()),
       delivered: moved,
       closed: () => undefined,
       unavailable: () => undefined,
@@ -162,7 +172,10 @@ const begin = async (id: string): Promise<void> => {
   following.set(id, entry);
   const kept = await restore<Desk>(id, "desk");
   if (following.get(id) !== entry) return;
-  if (kept) useLive.setState(({ desks }) => ({ desks: { ...desks, [id]: { ...kept, ...desks[id] } } }));
+  useLive.setState(({ desks, restored }) => ({
+    desks: kept ? { ...desks, [id]: { ...kept, ...desks[id] } } : desks,
+    restored: { ...restored, [id]: true },
+  }));
   await restoreChat(id);
   resumeChat(id);
 };
@@ -174,8 +187,9 @@ const forget = (id: string): void => {
   forgetChat(id);
   forgetTalks(id);
   leaveComputer(id);
-  useLive.setState(({ desks, fresh, answers }) => ({
+  useLive.setState(({ desks, restored, fresh, answers }) => ({
     desks: without(desks, (k) => k === id),
+    restored: without(restored, (k) => k === id),
     fresh: without(fresh, (k) => k === id),
     answers: without(answers, (k) => k.startsWith(`${id}/`)),
   }));

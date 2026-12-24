@@ -52,6 +52,7 @@ export const DERIVED: readonly [Token, string][] = [
   ["onSignal", "on signal"],
   ["signalSoft", "soft"],
   ["signalSoftText", "soft text"],
+  ["signalText", "signal as text"],
   ["working", "working"],
   ["blocked", "needs you"],
   ["onBlocked", "on needs you"],

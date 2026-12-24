@@ -12,7 +12,13 @@ let stop: () => void;
 /** The app as it opens on `computers`, each with its own hub's person. */
 const open = async (...computers: [Computer, SharedHub, string][]): Promise<void> => {
   computers.forEach(([c, hub, person]) => native.add(c, hub.as(person)));
-  const [{ App }, { listenToComputers, useComputers }, { followDesks }] = await Promise.all([import("./App"), import("./computers"), import("./live")]);
+  const [{ App }, { listenToComputers, useComputers }, { followDesks }, { restoreTheme }] = await Promise.all([
+    import("./App"),
+    import("./computers"),
+    import("./live"),
+    import("./theme"),
+  ]);
+  restoreTheme();
   stop = followDesks();
   await listenToComputers();
   await vi.waitFor(() => expect(useComputers.getState().list).not.toBeNull());
@@ -845,6 +851,55 @@ describe("a computer two people share", () => {
     act(() => native.removedBy("two"));
     await screen.findByText("It was removed in Desk on Two. Everything from that computer has been deleted from this phone.");
     expect(Object.keys(useLive.getState().desks)).toEqual(["one"]);
+  });
+});
+
+describe("how Desk looks on the computer", () => {
+  const plain = (background: string) => ({ background, signal: "#C6F24E", overrides: {} });
+  const ground = () => document.documentElement.style.getPropertyValue("--bg");
+
+  it("is how the phone looks, as it changes, until the person chooses otherwise", async () => {
+    const hub = hubOf({});
+    hub.look({ chosen: plain("#102030"), night: plain("#111111"), day: plain("#EEEEEE") });
+    await open([computer("mac"), hub, "sam"]);
+    await waitFor(() => expect(ground()).toBe("#102030"));
+    act(() => hub.look({ chosen: plain("#203040"), night: plain("#111111"), day: plain("#EEEEEE") }));
+    await waitFor(() => expect(ground()).toBe("#203040"));
+    press("Settings");
+    expect(screen.getByRole("button", { name: "As Desk" }).getAttribute("aria-pressed")).toBe("true");
+    press("Day");
+    expect(ground()).toBe("#FBFAF7");
+    press("As Desk");
+    expect(ground()).toBe("#203040");
+    expect(localStorage.getItem("theme")).toBe("desk");
+  });
+
+  it("is painted from the first, never another before it", async () => {
+    const painted: string[] = [];
+    const paint = vi.spyOn(document.documentElement.style, "setProperty").mockImplementation((name, value) => {
+      if (name === "--bg") painted.push(value!);
+    });
+    native.saved.set("mac/desk", JSON.stringify({ appearance: { chosen: plain("#102030"), night: plain("#111111"), day: plain("#EEEEEE") } }));
+    await open([computer("mac", { link: "asleep" }), hubOf({}), "sam"]);
+    await screen.findByRole("navigation", { name: "Main" });
+    paint.mockRestore();
+    expect(new Set(painted)).toEqual(new Set(["#102030"]));
+  });
+
+  it("is that of the computer paired first", async () => {
+    const [first, second] = [hubOf({}), hubOf({})];
+    second.look({ chosen: plain("#203040"), night: plain("#111111"), day: plain("#EEEEEE") });
+    await open([computer("mac"), first, "sam"], [computer("air"), second, "sam"]);
+    await waitFor(() => expect(ground()).toBe("#203040"));
+    act(() => first.look({ chosen: plain("#102030"), night: plain("#111111"), day: plain("#EEEEEE") }));
+    await waitFor(() => expect(ground()).toBe("#102030"));
+  });
+
+  it("isn’t offered until a computer says how that is", async () => {
+    await open([computer("mac"), hubOf({}), "sam"]);
+    press("Settings");
+    expect(screen.queryByRole("button", { name: "As Desk" })).toBeNull();
+    expect(screen.getByRole("button", { name: "As the iPhone" }).getAttribute("aria-pressed")).toBe("true");
   });
 });
 

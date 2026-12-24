@@ -1,15 +1,18 @@
+import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
 import type { LinkState, Pairing } from "../src/native";
 import { computer, priya, sam } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
-// `?computers=0`, `?pair=words`, `?theme=day`.
+// `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
 const hub = new SharedHub({ sam: sam(), priya: priya() });
 hub.needFaceId.add("push");
+const look = BUILTIN.find((t) => t.id === asked.get("look"));
+if (look) hub.look({ chosen: look, night: NIGHT, day: DAY });
 
 const STEPS: Record<string, Pairing[]> = {
   words: [{ type: "scanned" }, { type: "words", words: ["amber", "kite", "river"] }],

@@ -17,6 +17,9 @@ export interface Person {
   talks: Record<string, Said[]>;
 }
 
+/** How Desk looks on the computer, as its hub hands it to every phone. */
+export type Handed = { chosen: unknown; night: unknown; day: unknown };
+
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const refused = (status: number, error: string, code?: string): Reply => ({ status, body: { error, ...(code ? { code } : {}) } });
 
@@ -32,9 +35,10 @@ export class SharedHub {
   /** What a route's answer, as it was when asked, waits for on its way. */
   readonly holds = new Map<string, Promise<void>>();
   /** What it says it can do. */
-  readonly features = new Set(["desk.conversation"]);
+  readonly features = new Set(["desk.conversation", "desk.appearance"]);
   /** What it answers a session's conversation with, in place of it. */
   readonly talkAnswers: Reply[] = [];
+  private appearance: Handed | null = null;
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
   constructor(readonly people: Record<string, Person>) {}
@@ -70,6 +74,12 @@ export class SharedHub {
       if (path === "/ws/desk") say({ type: "floor_changed" });
       else if (now.sessions !== was.sessions) say({ type: "snapshot", sessions: now.sessions, restore: [], rooms: [] });
     });
+  }
+
+  /** Desk hands over how it looks. */
+  look(appearance: Handed): void {
+    this.appearance = appearance;
+    this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && say({ type: "appearance_changed" })));
   }
 
   private floor({ needs, bosses }: Person): FloorView {
@@ -155,6 +165,7 @@ export class SharedHub {
     if (talk) return this.talk(person, decodeURIComponent(talk[1]!), searchParams);
     if (route === "GET /api/desk/floor") return ok(this.floor(mine));
     if (route === "GET /api/agents") return ok({ agents: mine.agents });
+    if (route === "GET /api/desk/appearance") return ok({ appearance: this.appearance });
     if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });
     if (route === "POST /api/desk/needs/decide") return this.decide(person, body as { at: DecideRef; choice: string });
     const [, boss] = /^\/api\/desk\/(?:dm|conversations)\/([^/]+)\/?/.exec(pathname) ?? [];

@@ -214,7 +214,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
     void readWatched(hub.id);
     void dashboardsMoved(hub);
     void readShownOn(hub.id);
-  } else {
+  } else if (what !== "appearance") {
     if (what !== "pipelines") readFloor([hub.id]);
     void readMoved(hub.id, what);
   }
