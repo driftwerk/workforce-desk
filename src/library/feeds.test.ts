@@ -1,6 +1,8 @@
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
-import type { FeedRead, FeedsRead } from "./api";
+import { LIBRARY_FEATURE, type FeedRead, type FeedsRead } from "./api";
+import { BUILTIN_FEEDS } from "./builtins";
 
 type Asked = { feeds: { id: string; fingerprint?: string }[] };
 const asked = vi.hoisted(() => [] as { hub: string; path: string; body: { feeds: { id: string; fingerprint?: string }[] } }[]);
@@ -14,7 +16,8 @@ vi.mock("../hub/client", async (original) => ({
 }));
 
 const { useChat } = await import("../chat/store");
-const { feedKey, feedRefs, linksOf, feedsBack, feedsGone, feedsUnreachable, READ_MAX, readWatched, resetFeeds, useFeeds, watchFeeds, WATCH_EVERY_MS } = await import("./feeds");
+const { feedKey, feedRefs, linksOf, feedsBack, feedsGone, feedsUnreachable, READ_MAX, readMoved, readWatched, resetFeeds, useFeedRefs, useFeeds, watchFeeds, WATCH_EVERY_MS } =
+  await import("./feeds");
 
 const dw = { id: "dw", url: "http://dw", label: "DW", local: false, revision: "t" } as HubAccount;
 const FRAME = { columns: [{ key: "n", label: "Errors", type: "number" as const }], rows: [[3]] };
@@ -69,6 +72,23 @@ describe("watched feeds", () => {
     await readWatched("dw");
     expect(asked.at(-1)!.body).toEqual({ feeds: [{ id: "a", fingerprint: "fp-a" }] });
     expect(frameOf("a")).toMatchObject({ frame: FRAME, refreshing: true });
+    stop();
+  });
+
+  it("read again only the built-in feeds a change moves", async () => {
+    answering((ids) => ({
+      feeds: ids.map((id) => read(id, id === "sessions" ? { signals: ["floor_changed", "made_up_changed"] } : id === "plans" ? { signals: ["usage_changed"] } : {})),
+      missing: [],
+    }));
+    const stop = watchFeeds("dw", ["sessions", "plans", "errors"]);
+    await vi.waitFor(() => expect(frameOf("plans")?.movedBy).toEqual(["usage"]));
+    expect(frameOf("sessions")?.movedBy).toEqual(["floor"]);
+    expect(frameOf("errors")?.movedBy).toEqual([]);
+    const before = asked.length;
+    await readMoved("dw", "floor");
+    expect(asked.slice(before).map((a) => a.body.feeds.map((f) => f.id))).toEqual([["sessions"]]);
+    await readMoved("dw", "pipelines");
+    expect(asked.length).toBe(before + 1);
     stop();
   });
 
@@ -176,6 +196,56 @@ describe("watched feeds", () => {
     await readWatched("dw");
     expect(frameOf("a")?.frame).toEqual(FRAME);
     stop();
+  });
+
+  describe("built in on this computer's hub", () => {
+    const here = { id: "here", url: "http://here", label: "This computer", local: true, revision: "t" } as HubAccount;
+    const SESSIONS = BUILTIN_FEEDS.sessions;
+    const at = (hub: string, id: string) => useFeeds.getState().frames[feedKey(hub, id)];
+    const reads = () => asked.map((a) => `${a.hub}:${a.body.feeds.map((f) => f.id).join(",")}`);
+
+    beforeEach(() => {
+      useChat.setState({ hubs: [here, dw], hubFeatures: { here: new Set([LIBRARY_FEATURE]), dw: new Set([LIBRARY_FEATURE]) } });
+      answering((ids) => ({
+        feeds: ids.map((id) =>
+          read(id, id === SESSIONS ? { signals: ["floor_changed"], frame: { columns: [{ key: "name", label: "Who", type: "text" }], rows: [["one"]] } } : {}),
+        ),
+        missing: [],
+      }));
+    });
+
+    it("are read on every hub with a Library, and again as each says they moved", async () => {
+      vi.useFakeTimers();
+      const stop = watchFeeds("here", [SESSIONS, "a"]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toEqual([`here:${SESSIONS},a`, `dw:${SESSIONS}`]);
+      expect(at("dw", SESSIONS)?.movedBy).toEqual(["floor"]);
+      asked.length = 0;
+      await readMoved("dw", "floor");
+      expect(reads()).toEqual([`dw:${SESSIONS}`]);
+      asked.length = 0;
+      await feedsBack("dw");
+      expect(reads()).toEqual([`dw:${SESSIONS}`]);
+      asked.length = 0;
+      await vi.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+      expect(reads()).toEqual([`here:${SESSIONS},a`, `dw:${SESSIONS}`]);
+      stop();
+      asked.length = 0;
+      await vi.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+      expect(asked).toEqual([]);
+    });
+
+    it("show every hub's rows, and only their own on another hub", async () => {
+      const { result, unmount } = renderHook(() => useFeedRefs({ [SESSIONS]: { hubId: "here", feedId: SESSIONS }, a: { hubId: "here", feedId: "a" } }));
+      await vi.waitFor(() => expect(result.current.feeds[SESSIONS]?.frame?.rows).toEqual([["one"], ["one"]]));
+      expect(result.current.feeds.a?.frame).toEqual(FRAME);
+      const theirs = renderHook(() => useFeedRefs({ [SESSIONS]: { hubId: "dw", feedId: SESSIONS } }));
+      await vi.waitFor(() => expect(theirs.result.current.feeds[SESSIONS]?.frame?.rows).toEqual([["one"]]));
+      act(() => useChat.setState({ hubFeatures: { here: new Set([LIBRARY_FEATURE]) } }));
+      expect(result.current.feeds[SESSIONS]?.frame?.rows).toEqual([["one"]]);
+      theirs.unmount();
+      unmount();
+    });
   });
 });
 
