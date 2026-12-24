@@ -1,7 +1,7 @@
 name: iPhone app
 
-# Lints the iPhone app and builds it for the simulator, unsigned: this repo
-# has no signing keys. Only for changes to what it is made of, since macOS
+# Lints the iPhone app, starts it on a simulator, and archives it as a release
+# does, unsigned: this repo has no signing keys. Only for changes to what it is made of, since macOS
 # runners are few; its page, and the Rust that isn't for iOS alone, are checked
 # in ci.yml.
 
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   simulator:
     name: iPhone — lint and simulator build
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 90
     permissions:
       contents: read
@@ -49,7 +49,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - run: rustup target add aarch64-apple-ios-sim
+      - run: sudo xcode-select --switch /Applications/Xcode_26.6.app
+      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
       - run: command -v xcodegen || brew install xcodegen
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -89,3 +90,5 @@ jobs:
           name: first-screen
           path: ${{ runner.temp }}/first-screen.png
           if-no-files-found: ignore
+      - name: Archive, as a release does
+        run: scripts/ios-archive.sh "${{ github.run_number }}.${{ github.run_attempt }}" "$RUNNER_TEMP/Desk.tar.gz"
