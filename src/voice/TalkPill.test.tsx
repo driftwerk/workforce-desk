@@ -28,7 +28,7 @@ beforeEach(() => {
   resetShown();
   useMic.setState(QUIET);
   useSettings.setState({ writtenReplies: [], loaded: true, keys: defaultShortcuts("macos") });
-  useVoiceStore.setState({ here: true, status: { state: "listening", conversation: null }, waiting: {}, speakingFor: null });
+  useVoiceStore.setState({ here: true, status: { state: "listening", conversation: null }, waiting: {}, speakingFor: null, audio: [] });
   useChat.setState({
     hubs: [
       { id: "local", label: "This computer", url: "", local: true, revision: "" },
@@ -41,7 +41,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const pill = () => screen.getByRole("group", { name: "Talking with Robin" });
-const status = () => screen.getByRole("button", { name: /Listening|Thinking|Speaking|Muted|Microphone|Paused|Transcribing/ });
+const status = () => screen.getByRole("button", { name: /Listening|Thinking|Speaking|Muted|Microphone (problem|blocked)|Paused|Transcribing|Check your audio/ });
 
 function Dm({ agent }: { agent: string }) {
   const root = useRef<HTMLElement | null>(null);
@@ -219,6 +219,20 @@ describe("the pill's popover", () => {
     expect(screen.getByRole("group", { name: "Talking with Ash" })).toBeTruthy();
   });
 
+  it("says what's amiss with the audio while listening, beside the microphone to choose", () => {
+    const amiss = "Desk hears nothing from Yeti Stereo Microphone: check it’s on and unmuted, or choose another microphone.";
+    act(() => {
+      toggleTalk(key);
+      useVoiceStore.setState({ audio: [amiss] });
+    });
+    render(<TalkPill />);
+    expect(pill().className).toContain("talk-problem");
+    expect(status().textContent).toMatch(/^Check your audio/);
+    const pop = open();
+    expect(within(pop).getByText(amiss)).toBeTruthy();
+    expect(within(pop).getByRole("button", { name: /^Microphone/ })).toBeTruthy();
+  });
+
   it("says what kept the microphone, with a way to try again or dismiss it", () => {
     act(() => {
       toggleTalk(key);
@@ -230,6 +244,7 @@ describe("the pill's popover", () => {
     const pop = open();
     expect(within(pop).getByText("Allow Desk to use the microphone.")).toBeTruthy();
     expect(within(pop).getByRole("button", { name: "Open Microphone settings" })).toBeTruthy();
+    expect(within(pop).getByRole("button", { name: /^Microphone/ }).getAttribute("aria-haspopup")).toBe("menu");
     fireEvent.click(within(pop).getByRole("button", { name: "Try again" }));
     expect(useMic.getState()).toMatchObject({ talk: key, problem: null });
     act(() => micFailed({ agent: key, mode: "talk" }, "no input device"));

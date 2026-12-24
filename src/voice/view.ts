@@ -1,5 +1,5 @@
 import type { ChatMessage } from "../chat/types";
-import type { VoiceStatus } from "./api";
+import type { AudioNow, VoiceStatus } from "./api";
 import type { MicState } from "./mic";
 
 export type Step = "heard" | "transcribing" | "thinking" | "speaking";
@@ -127,9 +127,20 @@ export interface DmVoiceView {
   live: boolean;
 }
 
+/** What's amiss with the audio in use, in the person's words: a microphone
+ *  that hears nothing at all, then what isn't as chosen. */
+export const audioLines = (now: AudioNow | null): string[] =>
+  now
+    ? [
+        ...(now.hearsNothing ? [`Desk hears nothing from ${now.input?.name ?? "the microphone"}: check it’s on and unmuted, or choose another microphone.`] : []),
+        ...(now.notes ?? []),
+      ]
+    : [];
+
 /** The voice bar for agent `key` (`name`), or null when its DM has nothing
  *  to say about voice: it doesn't have the microphone, nothing said to it
- *  is waiting, and it isn't being read aloud. */
+ *  is waiting, and it isn't being read aloud. What's amiss with the audio
+ *  (`audio`) shows while it listens. */
 export const dmVoiceView = (
   key: string,
   name: string,
@@ -138,6 +149,7 @@ export const dmVoiceView = (
   waiting: boolean,
   speakingFor: string | null,
   written: boolean,
+  audio: readonly string[] = [],
 ): DmVoiceView | null => {
   if (mic.problem?.agent === key) return { line: mic.problem.message, detail: null, problem: true, speaking: false, live: false };
   const live = mic.hold === key || (mic.talk === key && !mic.hold);
@@ -152,6 +164,7 @@ export const dmVoiceView = (
     if (mic.hold === key && mic.pressed) return view("Listening — let go to send", answers);
     if (status.state === "transcribing" || mic.hold === key) return view("Transcribing…", answers);
     if (waiting) return view(`${name} is thinking`, answers);
+    if (audio.length) return { ...view(`${name} is listening`, audio[0]!), problem: true };
     return view(`${name} is listening`, answers);
   }
   if (waiting) return view(`${name} is thinking`);
@@ -171,8 +184,8 @@ export interface TalkView {
 
 /** The pill for the spoken conversation, or for why the microphone couldn't
  *  be had for one (`blocked`: the system keeps it from Desk); null with
- *  neither. */
-export const talkView = (mic: MicState, status: VoiceStatus, waiting: boolean, speakingFor: string | null, blocked: boolean): TalkView | null => {
+ *  neither. Listening, it asks for a look when the audio is amiss (`audio`). */
+export const talkView = (mic: MicState, status: VoiceStatus, waiting: boolean, speakingFor: string | null, blocked: boolean, audio: readonly string[] = []): TalkView | null => {
   if (mic.problem?.mode === "talk") return { agent: mic.problem.agent, tone: "problem", line: blocked ? "Microphone blocked — fix" : "Microphone problem — fix", elapsed: false, speaking: false };
   const agent = mic.talk;
   if (!agent) return null;
@@ -185,6 +198,7 @@ export const talkView = (mic: MicState, status: VoiceStatus, waiting: boolean, s
   if (status.state === "transcribing" || mic.hold === agent) return view("busy", "Transcribing…");
   if (mic.muted) return view("muted", "Muted — tap to talk");
   if (mic.hold) return view("muted", "Paused");
+  if (audio.length) return view("problem", "Check your audio", { elapsed: true });
   return view("live", "Listening", { elapsed: true });
 };
 

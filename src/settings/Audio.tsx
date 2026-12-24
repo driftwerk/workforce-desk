@@ -7,6 +7,7 @@ import { MenuPicker } from "../ui/MenuPicker";
 import { SwitchRow } from "../ui/SwitchRow";
 import { useEdited } from "../ui/useEdited";
 import { audioDevices, audioLevel, audioMeter, audioNow, audioTest, type AudioDevice, type AudioDevices, type AudioNow } from "../voice/api";
+import { audioLines } from "../voice/view";
 import { ShortcutField } from "./ShortcutField";
 import { setAudio, useSettings } from "./store";
 
@@ -205,7 +206,7 @@ export function AudioSettings() {
           </button>
         </div>
       </div>
-      {now?.notes.map((note) => (
+      {audioLines(now).map((note) => (
         <p key={note} className="small state-working" role="status">
           {note}
         </p>

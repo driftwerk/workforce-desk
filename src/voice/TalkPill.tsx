@@ -102,6 +102,8 @@ function TalkDetails({ agent, name, view, problem, entries }: { agent: string; n
   const said = useChat(useShallow((s) => lastExchange(since === null ? [] : (s.conversations[agent]?.messages ?? []), since ?? 0)));
   const hold = useHoldButton(agent);
   const muteKeys = useSettings((s) => s.keys.muteTalk);
+  const audio = useVoiceStore((s) => s.audio);
+  const audioEntries = useAudioEntries();
   useEffect(refreshDevices, []);
   return (
     <>
@@ -132,9 +134,15 @@ function TalkDetails({ agent, name, view, problem, entries }: { agent: string; n
               Dismiss
             </button>
           </div>
+          <MenuRows label="Microphone and speaker" entries={audioEntries} />
         </>
       ) : (
         <>
+          {audio.map((line) => (
+            <p key={line} className="small state-working" role="status">
+              {line}
+            </p>
+          ))}
           <div className="talk-pop-said" role="group" aria-label="What was said last">
             {said.you || said.agent ? (
               <>
@@ -208,7 +216,8 @@ export function TalkPill() {
   useEffect(() => {
     if (menu) refreshDevices();
   }, [menu]);
-  const view = talkView(mic, status, waiting, speakingFor, permission !== null);
+  const audio = useVoiceStore((s) => s.audio);
+  const view = talkView(mic, status, waiting, speakingFor, permission !== null, audio);
   if (!here || !view || !agent || !name) return null;
   const toggle = (el: HTMLElement) => setFrom((open) => (open ? null : el));
   const popover = from && pill.current && (

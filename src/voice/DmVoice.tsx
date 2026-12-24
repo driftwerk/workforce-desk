@@ -208,9 +208,10 @@ export function DmVoiceBar({ agent, name }: { agent: string; name: string }) {
   const waiting = useVoiceStore((s) => !!s.waiting[agent]);
   const speakingFor = useVoiceStore((s) => s.speakingFor);
   const written = useSettings((s) => s.writtenReplies.includes(agent));
+  const audio = useVoiceStore((s) => s.audio);
   const here = useVoiceHere();
   if (!here) return null;
-  const view = dmVoiceView(agent, name, mic, status, waiting, speakingFor, written);
+  const view = dmVoiceView(agent, name, mic, status, waiting, speakingFor, written, audio);
   if (!view) return null;
   return (
     <div className={`dm-voice-bar${view.live ? " live" : ""}${view.problem ? " problem" : ""}`} role="status" aria-live="polite">

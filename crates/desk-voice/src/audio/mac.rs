@@ -1,19 +1,23 @@
-//! Microphone and speaker through one AVAudioEngine with voice processing
-//! on: the input node's echo canceller takes the engine's own output as its
-//! reference, so speech played through the player node is removed from what
-//! the microphone hears. The player takes one fixed mono format (a buffer in
-//! any other format makes AVFAudio throw), so speech is resampled to it.
+//! The echo-cancelled microphone and speaker: one AVAudioEngine with voice
+//! processing on, whose input node's echo canceller takes the engine's own
+//! output as its reference, so speech played through the player node is
+//! removed from what the microphone hears. The player takes one fixed mono
+//! format (a buffer in any other format makes AVFAudio throw), so speech is
+//! resampled to it. Without echo cancelling, the microphone and speaker are
+//! opened apart, each on its own device ([`super::cpal_audio`]): a plain
+//! AVAudioEngine's input and output share one I/O unit, which can't span two
+//! devices.
 //!
 //! Some Macs refuse to start voice processing (AVFAudio error -10875). The
 //! microphone is then opened plainly and goes quiet while Desk speaks, and
 //! for a moment after, so Desk never hears itself ([`super::live`]).
 //!
-//! A device other than the system's is set on the engine's I/O unit before
-//! the engine starts (`kAudioOutputUnitProperty_CurrentDevice`). With voice
-//! processing on, both nodes are one voice-processing unit, and the device
-//! goes on its input element (1) and the speaker on its output element (0),
-//! as Chromium's voice-processing capture does. Voice processing makes an
-//! aggregate device of its own, so it isn't tried on an aggregate.
+//! The devices go on the voice-processing unit before the engine starts
+//! (`kAudioOutputUnitProperty_CurrentDevice`): the microphone on its input
+//! element (1) and the speaker on its output element (0), as Chromium's
+//! voice-processing capture does, so the two may be different devices.
+//! Voice processing makes an aggregate device of its own, so it isn't tried
+//! on an aggregate.
 //!
 //! macOS stops an engine whenever the audio device's configuration changes
 //! (another app, a device switch, a voice-processing unit winding down);
@@ -30,8 +34,7 @@ use eyre::{Result, eyre};
 use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2_audio_toolbox::{
-    AudioUnit, AudioUnitGetProperty, AudioUnitSetProperty, kAudioOutputUnitProperty_CurrentDevice,
-    kAudioUnitScope_Global,
+    AudioUnit, AudioUnitSetProperty, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
 };
 use objc2_avf_audio::{
     AVAudioEngine, AVAudioFormat, AVAudioPCMBuffer, AVAudioPlayerNode,
@@ -75,7 +78,7 @@ pub struct MacAudio {
     resampler: Mutex<Option<Resampler>>,
     /// The buffers scheduled and not yet answered.
     waiting: Mutex<Vec<Waiting>>,
-    tap: Option<Tap>,
+    _tap: Tap,
 }
 
 // SAFETY: the engine is behind a `Mutex`; the format is an immutable object.
@@ -98,10 +101,15 @@ pub fn mic_access() -> super::MicAccess {
     }
 }
 
-/// Opens the engine as `attempt` says: the microphone (voice-processed, or
-/// plain) to `to` as mono samples at the hardware rate, and the speaker.
+/// Opens audio as `attempt` says: the echo-cancelled engine when it asks
+/// for echo cancelling, else the microphone and speaker apart.
 pub(crate) fn build(attempt: &Attempt, to: Option<SharedIn>) -> Result<Box<dyn Backend>> {
-    Ok(Box::new(build_engine(attempt, to)?))
+    match to {
+        Some(to) if attempt.listen && attempt.cancel_echo => {
+            Ok(Box::new(voice_processed(attempt, to)?))
+        }
+        to => super::cpal_audio::build(attempt, to),
+    }
 }
 
 /// Voice processing makes an aggregate device of its own, and can't of one
@@ -114,54 +122,65 @@ pub(crate) fn devices() -> Devices {
     hal::devices()
 }
 
-fn build_engine(attempt: &Attempt, to: Option<SharedIn>) -> Result<MacAudio> {
+/// Runs `undo` when dropped, unless kept first.
+struct Unwind<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Unwind<F> {
+    fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for Unwind<F> {
+    fn drop(&mut self) {
+        if let Some(undo) = self.0.take() {
+            undo();
+        }
+    }
+}
+
+/// The engine with voice processing on: the microphone to `to` as mono
+/// samples at the hardware rate, and the speaker. However it fails, the
+/// microphone is left as found: a voice-processing unit left behind keeps
+/// the next engine's microphone from starting, and can stall it for minutes.
+fn voice_processed(attempt: &Attempt, to: SharedIn) -> Result<MacAudio> {
     unsafe {
         let engine = AVAudioEngine::new();
+        let unwind = Unwind(Some(|| {
+            let mic = engine.inputNode();
+            mic.removeTapOnBus(0);
+            let _ = mic.setVoiceProcessingEnabled_error(false);
+            engine.stop();
+            engine.reset();
+        }));
         let format = AVAudioFormat::initStandardFormatWithSampleRate_channels(
             AVAudioFormat::alloc(),
             f64::from(PLAYBACK_RATE),
             1,
         )
         .ok_or_else(|| eyre!("no mono playback format"))?;
-        let tap = match to.filter(|_| attempt.listen) {
-            Some(to) => Some(listen(&engine, to, attempt)?),
-            None => None,
-        };
-        if tap.is_none()
-            && let Some(uid) = &attempt.output
-        {
-            // Without the microphone, the output node is a unit of its own.
-            set_device(engine.outputNode().audioUnit(), 0, uid)?;
-        }
+        let tap = listen(&engine, to, attempt)?;
 
         let player = AVAudioPlayerNode::new();
         engine.attachNode(&player);
         engine.connect_to_format(&player, &engine.mainMixerNode(), Some(&format));
 
         engine.prepare();
-        if let Err(e) = engine.startAndReturnError() {
-            // Leave the microphone as found: a voice-processing unit left
-            // behind keeps the next engine's plain microphone from starting.
-            if tap.is_some() {
-                let mic = engine.inputNode();
-                mic.removeTapOnBus(0);
-                let _ = mic.setVoiceProcessingEnabled_error(false);
-            }
-            engine.stop();
-            engine.reset();
-            return Err(eyre!(
+        engine.startAndReturnError().map_err(|e| {
+            eyre!(
                 "starting audio: {} ({} {})",
                 e.localizedDescription(),
                 e.domain(),
                 e.code()
-            ));
-        }
+            )
+        })?;
+        unwind.keep();
         Ok(MacAudio {
             engine: Mutex::new(Engine { engine, player }),
             format,
             resampler: Mutex::new(None),
             waiting: Mutex::new(Vec::new()),
-            tap,
+            _tap: tap,
         })
     }
 }
@@ -188,73 +207,32 @@ unsafe fn set_device(unit: AudioUnit, element: u32, uid: &str) -> Result<()> {
     Ok(())
 }
 
-/// The device on `unit`'s `element`, as the unit says.
-unsafe fn current_device(unit: AudioUnit, element: u32) -> Option<u32> {
-    if unit.is_null() {
-        return None;
-    }
-    let mut device = 0u32;
-    let mut size = size_of_val(&device) as u32;
-    let status = unsafe {
-        AudioUnitGetProperty(
-            unit,
-            kAudioOutputUnitProperty_CurrentDevice,
-            kAudioUnitScope_Global,
-            element,
-            NonNull::from(&mut device).cast::<c_void>(),
-            NonNull::from(&mut size),
-        )
-    };
-    (status == 0).then_some(device)
-}
-
-/// A tap on the microphone, voice-processed when `attempt` says, on its
-/// device; the speaker's device too, which voice processing shares the
-/// microphone's unit with.
+/// A voice-processed tap on the microphone, on its device; the speaker's
+/// device too, on the same voice-processing unit.
 unsafe fn listen(engine: &AVAudioEngine, to: SharedIn, attempt: &Attempt) -> Result<Tap> {
     unsafe {
         let mic = engine.inputNode();
-        let cancel_echo = attempt.cancel_echo;
-        mic.setVoiceProcessingEnabled_error(cancel_echo)
-            .map_err(|e| {
-                eyre!(
-                    "voice processing: {} ({} {})",
-                    e.localizedDescription(),
-                    e.domain(),
-                    e.code()
-                )
-            })?;
+        mic.setVoiceProcessingEnabled_error(true).map_err(|e| {
+            eyre!(
+                "voice processing: {} ({} {})",
+                e.localizedDescription(),
+                e.domain(),
+                e.code()
+            )
+        })?;
         // The devices go on before the formats are read: the microphone's is
         // the device's own.
-        let (input_element, output_element) = if cancel_echo { (1, 0) } else { (0, 0) };
         if let Some(uid) = &attempt.input {
-            set_device(mic.audioUnit(), input_element, uid)?;
+            set_device(mic.audioUnit(), 1, uid)?;
         }
         if let Some(uid) = &attempt.output {
-            set_device(engine.outputNode().audioUnit(), output_element, uid)?;
-            // Where the microphone and speaker share one unit, the speaker's
-            // device can take the microphone's place: then this pair can't
-            // be had, and the chosen microphone is tried on its own. Only
-            // the plain unit says so truly: voice processing reports the
-            // aggregate it builds of the two, and is trusted to use both
-            // elements' devices as Chromium's capture does.
-            let mic_should_be = match &attempt.input {
-                Some(mic_uid) => hal::device_id(mic_uid),
-                None => hal::default_input(),
-            };
-            if !cancel_echo && current_device(mic.audioUnit(), input_element) != mic_should_be {
-                return Err(eyre!(
-                    "the microphone and speaker can’t be different devices here"
-                ));
-            }
+            set_device(engine.outputNode().audioUnit(), 0, uid)?;
         }
         let format = mic.outputFormatForBus(0);
         if format.sampleRate() == 0.0 || format.channelCount() == 0 {
             return Err(eyre!("no microphone input"));
         }
-        if cancel_echo {
-            match_output_to_microphone(engine)?;
-        }
+        match_output_to_microphone(engine)?;
         let tap: Tap = RcBlock::new(
             move |buffer: NonNull<AVAudioPCMBuffer>, _when: NonNull<AVAudioTime>| {
                 let buffer = buffer.as_ref();
@@ -335,9 +313,6 @@ impl Backend for MacAudio {
     /// What's played reaches the tap after the microphone's own latency, and
     /// up to a tap's buffer later still. The output's latency is in `done`.
     fn lag(&self) -> Duration {
-        if self.tap.is_none() {
-            return Duration::ZERO;
-        }
         let Ok(engine) = self.engine.lock() else {
             return Duration::ZERO;
         };
@@ -419,9 +394,7 @@ impl Drop for MacAudio {
         if let Ok(engine) = self.engine.lock() {
             unsafe {
                 engine.player.stop();
-                if self.tap.is_some() {
-                    engine.engine.inputNode().removeTapOnBus(0);
-                }
+                engine.engine.inputNode().removeTapOnBus(0);
                 engine.engine.stop();
             }
         }
@@ -648,11 +621,11 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
 
-    fn attempt(listen: bool, cancel_echo: bool) -> Attempt {
+    fn attempt(input: Option<&str>, cancel_echo: bool) -> Attempt {
         Attempt {
-            input: None,
+            input: input.map(str::to_string),
             output: None,
-            listen,
+            listen: true,
             cancel_echo,
         }
     }
@@ -663,7 +636,7 @@ mod tests {
     #[ignore = "uses the microphone"]
     fn voice_processing_starts() {
         let input: SharedIn = Arc::new(|_: &[f32], _: u32| {});
-        match build_engine(&attempt(true, true), Some(input)) {
+        match voice_processed(&attempt(None, true), input) {
             Ok(_) => eprintln!("voice processing: started"),
             Err(e) => panic!("voice processing: {e:#}"),
         }
@@ -676,11 +649,8 @@ mod tests {
     fn voice_processing_on_each_microphone() {
         for mic in devices().inputs {
             let input: SharedIn = Arc::new(|_: &[f32], _: u32| {});
-            let a = Attempt {
-                input: Some(mic.id.clone()),
-                ..attempt(true, true)
-            };
-            let r = objc2::rc::autoreleasepool(|_| build_engine(&a, Some(input)).map(drop));
+            let a = attempt(Some(&mic.id), true);
+            let r = objc2::rc::autoreleasepool(|_| voice_processed(&a, input).map(drop));
             eprintln!("{}: {r:?}", mic.name);
             std::thread::sleep(SETTLE);
         }
@@ -736,33 +706,24 @@ mod tests {
         assert!(n > 0 && rate > 0);
     }
 
-    /// Plays through the real output without the microphone (no permission
-    /// needed): each engine's rate must reach the player as its own format.
+    /// Every microphone there is opens without echo cancelling beside the
+    /// system's speaker, whichever device that is, and is heard.
     #[test]
-    #[ignore = "plays a little silence on the default output device"]
-    fn plays_mono_speech_at_each_engines_rate() {
-        let audio = build_engine(&attempt(false, false), None).unwrap();
-        let (tx, rx) = channel();
-        for rate in [16_000, 24_000, 48_000] {
-            let tx = tx.clone();
-            audio.play(
-                &vec![0.0; rate as usize / 10],
-                rate,
-                Box::new(move || tx.send(rate).unwrap()),
-            );
+    #[ignore = "uses every microphone"]
+    fn each_microphone_opens_apart_from_the_speaker() {
+        for mic in devices().inputs {
+            let (tx, rx) = channel();
+            let tx = Mutex::new(tx);
+            let input: SharedIn = Arc::new(move |samples: &[f32], _: u32| {
+                let _ = tx.lock().unwrap().send(samples.len());
+            });
+            let audio = build(&attempt(Some(&mic.id), false), Some(input));
+            let heard = audio
+                .as_ref()
+                .ok()
+                .and_then(|_| rx.recv_timeout(Duration::from_secs(5)).ok());
+            eprintln!("{}: {:?}", mic.name, audio.as_ref().map(|_| heard));
+            assert!(heard.is_some_and(|n| n > 0), "{}", mic.name);
         }
-        let played: Vec<u32> = (0..3)
-            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
-            .collect();
-        assert_eq!(played, [16_000, 24_000, 48_000]);
-        let (tx, rx) = channel();
-        audio.play(
-            &vec![0.0; 48_000],
-            24_000,
-            Box::new(move || tx.send(()).unwrap()),
-        );
-        audio.stop();
-        rx.recv_timeout(Duration::from_secs(1))
-            .expect("stopping completes what was queued");
     }
 }

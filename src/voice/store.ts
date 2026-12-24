@@ -33,6 +33,9 @@ interface VoiceStore {
   /** A cloud voice that couldn't speak and was read by Kokoro instead, until
    *  the person dismisses it. */
   cloudVoice: CloudVoiceProblem | null;
+  /** What's amiss with the audio while a DM has the microphone, in the
+   *  person's words. */
+  audio: string[];
 }
 
 export const useVoiceStore = create<VoiceStore>(() => ({
@@ -51,4 +54,5 @@ export const useVoiceStore = create<VoiceStore>(() => ({
   onlyMyVoice: { state: "off" },
   heard: null,
   cloudVoice: null,
+  audio: [],
 }));

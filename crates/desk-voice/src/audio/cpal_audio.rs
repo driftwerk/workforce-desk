@@ -1,6 +1,7 @@
-//! Microphone and speaker through cpal: WASAPI on Windows; ALSA, which
-//! PulseAudio and PipeWire answer, on Linux, on the device chosen by its
-//! cpal id or the system's. There is no echo canceller, so the microphone
+//! Microphone and speaker through cpal, each a stream of its own on its own
+//! device, chosen by id or the system's: WASAPI on Windows; ALSA, which
+//! PulseAudio and PipeWire answer, on Linux; Core Audio on macOS whenever
+//! echo isn't cancelled. There is no echo canceller here, so the microphone
 //! goes quiet while Desk speaks and for a moment after (in [`super::live`]).
 //! A stream whose device goes away says so, and the audio is built again.
 
@@ -8,6 +9,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_os = "macos"))]
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -15,22 +17,27 @@ use cpal::{ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfi
 use eyre::{Result, eyre};
 
 use super::SharedIn;
+#[cfg(not(target_os = "macos"))]
 use super::devices::{Device, Devices};
 use super::live::{Attempt, Backend, Done};
 use crate::resample::Resampler;
 
 /// No echo canceller here: the microphone goes quiet while Desk speaks.
+#[cfg(not(target_os = "macos"))]
 pub(crate) const HAS_ECHO_CANCELLER: bool = false;
 /// Nothing winds down after a stream closes.
+#[cfg(not(target_os = "macos"))]
 pub(crate) const SETTLE: Duration = Duration::ZERO;
+#[cfg(not(target_os = "macos"))]
 pub(crate) const RETRIES_AFTER_VP: usize = 1;
 /// How often the devices are listed, to follow them. Listing ALSA's opens
 /// each one, so Linux looks less often.
 #[cfg(windows)]
 pub(crate) const POLL: Duration = Duration::from_secs(1);
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) const POLL: Duration = Duration::from_secs(2);
 
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn can_cancel_echo(_: Option<&Device>) -> bool {
     false
 }
@@ -106,6 +113,7 @@ impl Drop for CpalAudio {
 }
 
 /// The devices there are, by cpal's ids, the system's default marked.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn devices() -> Devices {
     let host = cpal::default_host();
     let id = |d: &cpal::Device| d.id().ok().map(|id| id.to_string());
@@ -147,13 +155,24 @@ fn device(host: &cpal::Host, id: Option<&str>, input: bool) -> Result<cpal::Devi
         "no speaker or headphones"
     };
     match id {
-        Some(id) => {
-            let id: cpal::DeviceId = id.parse().map_err(|_| eyre!("{id} isn’t a device id"))?;
-            host.device_by_id(&id)
-                .ok_or_else(|| eyre!("{what} with id {id}"))
-        }
+        Some(id) => host
+            .device_by_id(&cpal_id(id)?)
+            .ok_or_else(|| eyre!("{what} with id {id}")),
         None if input => host.default_input_device().ok_or_else(|| eyre!(what)),
         None => host.default_output_device().ok_or_else(|| eyre!(what)),
+    }
+}
+
+/// cpal's id for the device Desk knows by `id`: on macOS, its Core Audio
+/// UID; elsewhere, cpal's own id.
+fn cpal_id(id: &str) -> Result<cpal::DeviceId> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(cpal::DeviceId::new(cpal::HostId::CoreAudio, id))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        id.parse().map_err(|_| eyre!("{id} isn’t a device id"))
     }
 }
 
@@ -357,6 +376,7 @@ impl Backend for CpalAudio {
 /// Whether Desk may use the microphone: on Windows, Settings → Privacy →
 /// Microphone (for every app, and for desktop apps); elsewhere the system
 /// doesn't say.
+#[cfg(not(target_os = "macos"))]
 pub fn mic_access() -> super::MicAccess {
     #[cfg(windows)]
     {

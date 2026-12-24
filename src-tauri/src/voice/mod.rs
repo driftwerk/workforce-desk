@@ -640,7 +640,14 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
             return Ok(());
         }
         if voice.enabling.swap(true, Ordering::SeqCst) {
-            return Ok(());
+            // Another call is starting an engine. Once it's done, this one
+            // goes on from what that came to: an engine that didn't start is
+            // tried again here, and why it won't is answered here too, so
+            // nobody is left waiting on a microphone that never came.
+            while voice.enabling.load(Ordering::SeqCst) {
+                tokio::time::sleep(STARTING_CHECK).await;
+            }
+            continue;
         }
         let started = loop {
             let Some((kind, _)) = voice.desired() else {
@@ -692,6 +699,9 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
         }
     }
 }
+
+/// How often a call waiting on another's engine start checks it's done.
+const STARTING_CHECK: Duration = Duration::from_millis(50);
 
 /// Turns voice by name on with `engine` ("cascade", "gpt-live",
 /// "gemini-live"; an unknown name is the cascade). Asking for another engine
@@ -1197,10 +1207,20 @@ pub fn voice_status(voice: State<'_, Voice>) -> VoiceState {
 /// The microphones and speakers there are, the system's own marked.
 #[tauri::command]
 pub async fn voice_audio_devices() -> CommandResult<desk_voice::audio::Devices> {
-    tauri::async_runtime::spawn_blocking(desk_voice::audio::devices::list)
-        .await
-        .map_err(|e| e.to_string())
+    tokio::time::timeout(
+        DEVICES_WITHIN,
+        tauri::async_runtime::spawn_blocking(desk_voice::audio::devices::list),
+    )
+    .await
+    .map_err(|_| {
+        "This computer’s audio isn’t answering: the microphones and speakers can’t be listed."
+            .to_string()
+    })?
+    .map_err(|e| e.to_string())
 }
+
+/// How long listing the microphones and speakers may take.
+const DEVICES_WITHIN: Duration = Duration::from_secs(5);
 
 /// The audio in use, and how loud the microphone is now.
 #[derive(serde::Serialize)]
