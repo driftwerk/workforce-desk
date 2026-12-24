@@ -94,7 +94,7 @@ export function ConnectPhone({
         )}
         {step.at === "waiting" && aside !== step.id && held && (
           <p role="alert" className="state-blocked">
-            {step.name} wants to connect. Desk asks you about it as soon as you’re done with what’s open.
+            {step.name} wants to connect. Desk asks you about it once you finish typing or close what’s open.
           </p>
         )}
         {step.at === "paired" && step.unwanted && (

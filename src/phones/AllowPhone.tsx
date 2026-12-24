@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Dialog } from "../ui/Dialog";
 import { SwitchRow } from "../ui/SwitchRow";
-import { noRoom, type Over, type Step } from "./pairing";
+import { type Over, type Step } from "./pairing";
 import { PhoneIcon } from "./PhoneIcon";
 import { MAY_RUN, MAY_RUN_OFF, MAY_RUN_ON } from "./words";
 
@@ -83,7 +83,7 @@ export function AllowPhone({
         />
         <div role="alert" className="phone-allow-no">
           {problem && <p className="state-blocked">{problem.said}</p>}
-          {noRoom(problem) && (
+          {problem?.why === "too_many_phones" && (
             <button type="button" className="btn" onClick={onMakeRoom}>
               Choose one to remove
             </button>
