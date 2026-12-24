@@ -100,7 +100,7 @@ describe("a paired hub, in the app", () => {
 
   it("opens a hub's link through the native side, its path naming no token", () => {
     native.answer = (cmd) => (cmd === "hub_socket_open" ? 4 : undefined);
-    const link = new HubLink(hub, { hello() {}, delivered() {}, changed() {}, closed() {}, unavailable() {} });
+    const link = new HubLink(hub, { hello() {}, delivered() {}, changed() {}, closed() {}, unavailable() {} }, async () => null);
     const open = native.calls.find((x) => x.cmd === "hub_socket_open")!;
     expect(open.args).toMatchObject({ hub: "dw-example-com", path: "/ws/desk" });
     expect(sockets).toEqual([]);

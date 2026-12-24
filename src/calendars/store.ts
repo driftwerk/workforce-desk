@@ -75,6 +75,9 @@ interface CalendarsState {
   moved: Record<string, When>;
   asking: Record<string, Asking>;
   notice: Notice | null;
+  /** How many times the hub said your calendars changed: what's drawn of
+   *  them elsewhere, as a free-time card, reads again when it moves. */
+  seen: number;
 }
 
 export const viewerZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -95,6 +98,7 @@ const initial = (): CalendarsState => ({
   moved: {},
   asking: {},
   notice: null,
+  seen: 0,
 });
 
 export const useCalendars = create<CalendarsState>(initial);
@@ -172,7 +176,12 @@ export async function readWindow(): Promise<void> {
     const calendars = api();
     const [window, slots] = await Promise.all([
       calendars.events(ask),
-      s.free ? calendars.free({ ...ask, minutes: FREE_MINUTES }).catch((e: unknown) => plainError(e)) : null,
+      s.free
+        ? calendars
+            .free({ ...ask, minutes: FREE_MINUTES })
+            .then((found) => found.slots)
+            .catch((e: unknown) => plainError(e))
+        : null,
     ]);
     if (latest.get(key) !== read) return;
     useCalendars.setState((now) => ({
@@ -198,6 +207,7 @@ export async function readAll(): Promise<void> {
  *  Calendars is open, and what became of the changes asked. */
 export async function calendarsMoved(hub: HubAccount): Promise<void> {
   if (calendarsHub(useChat.getState())?.id !== hub.id) return;
+  useCalendars.setState((s) => ({ seen: s.seen + 1 }));
   await Promise.all([useDesk.getState().view === "calendars" ? readAll() : readListed(), settleAsked()]);
 }
 
@@ -206,6 +216,15 @@ export function openCalendars(view: string | null): void {
   useCalendars.setState({ open: view });
   useUi.getState().closeSettings();
   useDesk.getState().setView("calendars");
+}
+
+/** Opens Calendars on Everything, on the week of `day` with Find a free
+ *  time on. */
+export function openFreeOn(day: Day): void {
+  useCalendars.setState({ open: null, anchor: day, mode: "week", free: true });
+  useUi.getState().closeSettings();
+  useDesk.getState().setView("calendars");
+  void readWindow();
 }
 
 /** Opens the add sheet in Calendars, on `pane`. */

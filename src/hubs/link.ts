@@ -2,7 +2,6 @@ import type { DeliveryKind, DeskPlace, HubAccount, ServerMessage } from "../chat
 import { pairedHub } from "../hub/net";
 import { backoff, detach, keepAlive } from "../hub/socket";
 import type { DeskSocket } from "../hub/transport";
-import { whoAmI } from "./pairing";
 
 // The hub link: one socket per paired hub (`/ws/desk`), over which the hub
 // says one of your conversations gained a message outside a live turn — a
@@ -68,20 +67,6 @@ export interface LinkEvents {
  *  the hub's in the handshake's header. */
 export const LINK_PATH = "/ws/desk";
 
-/** Why a link that wouldn't open didn't: the route is missing, the hub
- *  takes this computer for nobody, or neither (try again). A socket can't say
- *  how its upgrade was refused, so the hub is asked over HTTP. */
-export const probeLink = async (hub: HubAccount): Promise<Unlinked | null> => {
-  try {
-    const res = await pairedHub(hub).fetch("GET", LINK_PATH);
-    const page = res.ok && !(res.headers.get("content-type") ?? "").includes("json");
-    if (res.status === 404 || page) return "legacy";
-  } catch {
-    return null;
-  }
-  return (await whoAmI(hub)).state === "nobody" ? "unlinked" : null;
-};
-
 const delivered = (m: ServerMessage): Delivered | null =>
   m.agent_id && m.channel && m.session_id && m.message_id && m.kind && m.place
     ? {
@@ -107,7 +92,7 @@ export class HubLink {
   constructor(
     readonly hub: HubAccount,
     private readonly events: LinkEvents,
-    private readonly probe: (hub: HubAccount) => Promise<Unlinked | null> = probeLink,
+    private readonly probe: (hub: HubAccount) => Promise<Unlinked | null>,
   ) {
     this.open();
   }

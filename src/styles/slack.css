@@ -1,0 +1,136 @@
+/* What agents may read in each Slack workspace, under its connections. */
+.slack-reading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.slack-reading-title {
+  margin: 0;
+  font-size: 13px;
+}
+.slack-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.slack-workspace + .slack-workspace {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.slack-channels {
+  flex-wrap: wrap;
+}
+.slack-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+}
+.slack-chip-remove {
+  padding: 0 2px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  line-height: 1;
+}
+.slack-chip-remove:hover {
+  color: var(--text);
+}
+.slack-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.slack-picker-head {
+  display: flex;
+  gap: 6px;
+}
+.slack-picker-head input {
+  flex: 1;
+  min-width: 0;
+}
+.slack-picker-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.slack-picker-item {
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+.slack-picker-item:hover,
+.slack-picker-item:focus-visible {
+  background: var(--signal-soft);
+}
+
+/* A Slack message an agent quotes in its reply. */
+.slack-quote {
+  display: flex;
+  gap: 10px;
+  margin: 6px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.slack-quote-note {
+  display: block;
+}
+.slack-quote-note p {
+  margin: 0;
+}
+.slack-quote-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.slack-quote-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.slack-quote-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+.slack-quote-open {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.slack-quote-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.slack-quote-why {
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}

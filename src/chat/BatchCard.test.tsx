@@ -2,9 +2,16 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BatchRequest, BatchView, DecisionResult, ViewField } from "./batch";
 
-vi.mock("../hubs/surface", () => ({ readBatch: vi.fn(), decideApprovals: vi.fn(), approvalState: vi.fn(), decideApproval: vi.fn() }));
+vi.mock("../hubs/surface", () => ({
+  readBatch: vi.fn(),
+  decideApprovals: vi.fn(),
+  approvalState: vi.fn(),
+  decideApproval: vi.fn(),
+  readBankAsk: vi.fn(),
+  allowBank: vi.fn(),
+}));
 
-const { decideApprovals, readBatch } = await import("../hubs/surface");
+const { allowBank, decideApprovals, readBankAsk, readBatch } = await import("../hubs/surface");
 const { useChat } = await import("./store");
 const { useFloor } = await import("../floor/store");
 const { useUi } = await import("../shell/ui");
@@ -76,6 +83,8 @@ beforeEach(() => {
   useFloor.setState({ hubs: {} });
   vi.mocked(readBatch).mockReset();
   vi.mocked(decideApprovals).mockReset();
+  vi.mocked(readBankAsk).mockReset();
+  vi.mocked(allowBank).mockReset();
 });
 afterEach(cleanup);
 
@@ -392,6 +401,63 @@ describe("a batch's card", () => {
     await show({ ...two, requests: [...two.requests, { ...two.requests[0]!, request_id: "g2", reason: "Robin made a helper, ci-board. Allow it?" }] });
     expect(card().textContent).toContain("Robin wants to let 2 helpers use their tools.");
     expect(card().textContent).not.toContain("Allow it?");
+  });
+
+  it("asks a helper's bank access by ticking the accounts it may read, Allow waiting for a tick", async () => {
+    const reader = (over: Partial<BatchRequest> = {}): BatchView => ({
+      ...books([
+        request("k1", [{ label: "Helper", value: "expenses", kind: "mono" }], {
+          reason: "Robin made a helper, expenses, that totals suppliers. Allow it?\nIt may use:\n• bank.transactions (reads your bank: only the accounts you tick)",
+          ...over,
+        }),
+      ]),
+      action: { one: "let the helper expenses use its tools", many: "let {n} helpers use their tools", service: "" },
+      connection: null,
+      from: null,
+      columns: ["Helper"],
+      grant: { everyone: false, bank: true },
+    });
+    vi.mocked(readBankAsk).mockResolvedValue({
+      question: "Robin made a helper, expenses. Allow it?",
+      lines: [],
+      accounts: [
+        { connection: "revolut", account: "a1", label: "Business •••• 1111", type: "checking", currency: "GBP" },
+        { connection: "revolut", account: "a2", label: "Personal •••• 2222", type: "checking", currency: "GBP" },
+      ],
+    });
+    await show(reader());
+    expect(readBankAsk).toHaveBeenCalledWith(expect.objectContaining({ id: "dw" }), "k1");
+    expect(card().textContent).toContain("• bank.transactions (reads your bank: only the accounts you tick)");
+    expect(card().textContent).not.toMatch(/£|balance/i);
+    const allow = screen.getByRole("button", { name: "Allow" });
+    expect(allow.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(allow);
+    expect(allowBank).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Business •••• 1111/ }));
+    vi.mocked(allowBank).mockResolvedValue("approved");
+    vi.mocked(readBatch).mockResolvedValue(reader(resolved("approved")));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Allow 1 account" })));
+    expect(vi.mocked(allowBank).mock.calls).toEqual([[expect.objectContaining({ id: "dw" }), "k1", [expect.objectContaining({ connection: "revolut", account: "a1" })]]]);
+    expect(decideApprovals).not.toHaveBeenCalled();
+  });
+
+  it("says in words why a helper's bank access wasn't allowed, and No still turns it down", async () => {
+    vi.mocked(readBankAsk).mockResolvedValue({
+      question: "",
+      lines: [],
+      accounts: [{ connection: "revolut", account: "a1", label: "Business •••• 1111", type: "checking", currency: "GBP" }],
+    });
+    vi.mocked(allowBank).mockRejectedValue(new Error("One of the ticked accounts isn't one of your bank accounts now."));
+    await show({
+      ...books([request("k1", [{ label: "Helper", value: "expenses", kind: "mono" }])]),
+      grant: { everyone: false, bank: true },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Business •••• 1111/ }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Allow 1 account" })));
+    expect(screen.getByRole("alert").textContent).toContain("isn't one of your bank accounts now");
+    vi.mocked(decideApprovals).mockResolvedValue(results(["k1"], "denied"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "No" })));
+    expect(sent()).toEqual([[{ request_id: "k1", choice: "deny_once" }]]);
   });
 
   it("offers Reconnect when its workspace isn't connected any more", () => {
