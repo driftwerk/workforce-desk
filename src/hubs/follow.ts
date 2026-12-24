@@ -180,8 +180,9 @@ const channelsAgain = (hub: HubAccount) => {
 
 /** `hub` says `what` changed, in the conversation `at` when it names one:
  *  a thread read elsewhere reads its boss's channels again, and a channel
- *  turning on its own reads them and that thread too. What the floor, plans
- *  or pipelines show also reads again the built-in feeds that show it. */
+ *  turning on its own reads them and that thread too. What the floor, plans,
+ *  pipelines or calendars show also reads again the built-in feeds that
+ *  show it. */
 function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   const parent = at ? threadParent(at.channel) : undefined;
   if (what === "reads") {
@@ -201,8 +202,10 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   } else if (what === "notices") {
     noticesMoved(hub);
     void needsMoved(hub);
-  } else if (what === "calendars") void calendarsMoved(hub);
-  else if (what === "library") {
+  } else if (what === "calendars") {
+    void calendarsMoved(hub);
+    void readMoved(hub.id, what);
+  } else if (what === "library") {
     void readLibrary(hub);
     void readWatched(hub.id);
     void dashboardsMoved(hub);
