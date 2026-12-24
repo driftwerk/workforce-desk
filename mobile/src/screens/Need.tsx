@@ -7,7 +7,7 @@ import { actOn, decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Bar, Button, Empty, Foot, TroubleCard } from "../ui";
-import { answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, sameAsk, titleOf, toneOf, waitingOn, type Waiting } from "../waiting";
+import { answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, sameAsk, titleOf, tooLongHere, toneOf, waitingOn, type Waiting } from "../waiting";
 
 /** One thing waiting on the person, as it was when they opened it, and its
  *  answers. One that changes meanwhile is answered only once it's shown
@@ -148,6 +148,7 @@ const onlyThere = (need: Need, name: string, how: Answered | undefined): string 
   const there = `Answer it in Desk on ${name}.`;
   if (need.answer.kind === "terminal") return `This is asked in the session’s own terminal. ${there}`;
   if (need.answer.kind === "reply" || need.options?.length) return there;
+  if (tooLongHere(need)) return `This is too long to show here. ${there}`;
   if (mayAskMore(need, need.answer.at)) return `There may be more to this than shows here. Read it all, and allow it, in Desk on ${name}.`;
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };

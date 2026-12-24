@@ -65,6 +65,9 @@ const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" |
 /** Whether a session asks for more than the phone knows it can show. */
 export const mayAskMore = (need: Need, at: DecideRef): boolean => isSessions(at) && !isQuestion(need) && !need.request?.whole;
 
+/** Whether its computer sent none of a request, for being too long. */
+export const tooLongHere = ({ request }: Need): boolean => !!request && !request.whole && !request.revision;
+
 export const phoneMayAllow = (need: Need, at: DecideRef): boolean =>
   !need.needsFaceId && !isQuestion(need) && !COMPUTER_ONLY.has(at.kind) && !mayAskMore(need, at);
 

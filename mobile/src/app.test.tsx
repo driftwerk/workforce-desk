@@ -147,6 +147,15 @@ describe("what needs the person", () => {
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
   });
 
+  it("only turns down what is too long for its computer to send", async () => {
+    await open1(hubOf({ needs: [run({ request: request("", { fields: [], whole: false, revision: "" }) })] }));
+    fireEvent.click(await screen.findByText("Run npm test…?"));
+    expect(over().getByText(/This is too long to show here/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    press("Don’t allow");
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+  });
+
   it("allows a long request only once its end was on the screen", async () => {
     const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       return this.className === "foot" ? new DOMRect(0, 500, 0, 100) : new DOMRect(0, 0, 0, 2_000);
