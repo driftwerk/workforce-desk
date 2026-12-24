@@ -63,6 +63,8 @@ export interface Need {
   approval?: { batch: string; card: string; since: string };
   /** The plan revision waiting on your go-ahead it is: deciding it settles it. */
   plan?: { id: string; revision: number };
+  /** The agent's request to talk to another it is: deciding it settles it. */
+  talk?: { id: string };
 }
 
 /** What can be done with an item. */

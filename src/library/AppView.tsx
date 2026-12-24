@@ -15,6 +15,7 @@ import { useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import { addToDashboard, dashboardsHub } from "../dashboards/store";
+import { openLink } from "../shell/links";
 import { DESK_RICH_HOST } from "../shell/richHost";
 import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
@@ -132,7 +133,7 @@ function AppHead({ held: { hubId, item } }: { held: Held }) {
 function Running({ held, spec }: { held: Held; spec: AppSpec }) {
   const { hubId, item } = held;
   const links = useMemo(() => linksOf(item), [item]);
-  const { frames, lines, stale, grants } = useWidgetFeeds(hubId, spec, links);
+  const { frames, lines, stale, grants, linesOnly } = useWidgetFeeds(hubId, spec, links);
   const runs = useChat((s) => !!s.hubFeatures[hubId]?.has(APPS_FEATURE));
   const unreachable = useFeeds((s) => !!s.unreachable[hubId]);
   const [picks, setPicks] = useState<Record<number, Picks>>({});
@@ -212,7 +213,7 @@ function Running({ held, spec }: { held: Held; spec: AppSpec }) {
       <div className="lib-app-body">
         <section className={`lib-app-card${stale ? " lib-stale" : ""}`} aria-label={spec.title ?? item.name}>
           {spec.title && <b className="lib-widget-title">{spec.title}</b>}
-          <WfWidget spec={spec} frames={frames} picks={picking} />
+          {!linesOnly && <WfWidget spec={spec} frames={frames} picks={picking} open={openLink} />}
           {lines.map((l) => (
             <p key={l} className="small muted lib-feed-line">
               {l}

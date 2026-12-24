@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Sessions } from "./Sessions";
 import "../styles/settings.css";
+import { Agents } from "./Agents";
 import { Appearance } from "./Appearance";
 import { Browser } from "./Browser";
 import { Budgets } from "./Budgets";
@@ -90,6 +91,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       {section === "profile" && <Profile />}
       {section === "appearance" && <Appearance />}
       {section === "chat" && <Chat />}
+      {section === "agents" && <Agents />}
       {section === "hubs" && <Hubs />}
       {section === "computer" && <Computer />}
       {section === "browser" && <Browser />}

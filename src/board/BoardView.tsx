@@ -1,5 +1,5 @@
 import { DragDropProvider, DragOverlay, useDraggable, useDroppable } from "@dnd-kit/react";
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent } from "react";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { useBoss } from "../crew/chargeStore";
@@ -17,6 +17,7 @@ import { useDesk, localSessions } from "../hub/store";
 import type { Board as BoardT, SyncSystem, Ticket, TicketState } from "../hub/types";
 import { useMinute } from "../floor/RightNow";
 import { Menu, type MenuEntry } from "../ui/Menu";
+import { useWidth } from "../ui/useWidth";
 import { leftFilterOf, syncStatus, targetWords } from "../hub/boardSync";
 import { BoardDialog } from "./BoardDialogs";
 import { PlansPanel } from "./PlansPanel";
@@ -93,18 +94,7 @@ export const PANEL_OVERLAY_PX = 640;
 
 /** Whether `el` is under `px` wide, as it resizes; while it can't be
  *  measured (no ResizeObserver), it's taken as narrow. */
-const useNarrow = (el: HTMLElement | null, px = NARROW_PX): boolean => {
-  const [narrow, setNarrow] = useState(true);
-  useLayoutEffect(() => {
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => setNarrow(el.getBoundingClientRect().width < px);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [el, px]);
-  return narrow;
-};
+const useNarrow = (el: HTMLElement | null, px = NARROW_PX): boolean => (useWidth(el) ?? 0) < px;
 
 /** Shift+wheel scrolls a pane's columns (which don't snap) sideways where
  *  the system left it vertical (`deltaX` 0, as on Windows); where it already turned it
