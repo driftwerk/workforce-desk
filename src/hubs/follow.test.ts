@@ -5,7 +5,7 @@ import { DESK_DM, type Agent } from "../chat/types";
 import { announceElsewhere, bossTold, readAloud, readUpdate } from "../voice/useVoice";
 import { useDesk } from "../hub/store";
 import { drainer } from "../rooms/engine";
-import { handled, readDelivered } from "./follow";
+import { deliveryNotice, handled, readDelivered } from "./follow";
 import type { Delivered } from "./link";
 
 vi.mock("../voice/useVoice", () => ({ announceElsewhere: vi.fn(() => false), bossTold: vi.fn(() => false), readAloud: vi.fn(), readUpdate: vi.fn() }));
@@ -109,6 +109,21 @@ describe("taking in a delivery", () => {
     } finally {
       vi.restoreAllMocks();
       useDesk.setState({ error: null });
+    }
+  });
+});
+
+describe("telling you of a quick reply", () => {
+  const quick: HubMessage = { id: "m1", from: "agent", text: "Prod is checked; staging is next.", mark: { delivery: "quick_reply", notify: true } };
+
+  it("names it a quick reply, for you, in the DM and in a thread of it", () => {
+    for (const channel of [DESK_DM, threadChannel("p1")]) {
+      expect(deliveryNotice(hub, delivered({ kind: "quick_reply", channel }), quick, "Allan")).toMatchObject({
+        title: "Allan · Quick reply",
+        urgency: "forYou",
+        quiet: false,
+        body: "Prod is checked; staging is next.",
+      });
     }
   });
 });
