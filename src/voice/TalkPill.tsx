@@ -3,7 +3,7 @@ import { HeardChip, useHeardChip } from "./HeardChip";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
-import { refreshDevices, useLevel } from "../settings/Audio";
+import { AudioAmissLines, refreshDevices, useLevel } from "../settings/Audio";
 import { useSettings } from "../settings/store";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
@@ -102,6 +102,8 @@ function TalkDetails({ agent, name, view, problem, entries }: { agent: string; n
   const said = useChat(useShallow((s) => lastExchange(since === null ? [] : (s.conversations[agent]?.messages ?? []), since ?? 0)));
   const hold = useHoldButton(agent);
   const muteKeys = useSettings((s) => s.keys.muteTalk);
+  const audio = useVoiceStore((s) => s.audio);
+  const audioEntries = useAudioEntries();
   useEffect(refreshDevices, []);
   return (
     <>
@@ -132,9 +134,11 @@ function TalkDetails({ agent, name, view, problem, entries }: { agent: string; n
               Dismiss
             </button>
           </div>
+          <MenuRows label="Microphone and speaker" entries={audioEntries} />
         </>
       ) : (
         <>
+          <AudioAmissLines amiss={audio} />
           <div className="talk-pop-said" role="group" aria-label="What was said last">
             {said.you || said.agent ? (
               <>
@@ -208,7 +212,8 @@ export function TalkPill() {
   useEffect(() => {
     if (menu) refreshDevices();
   }, [menu]);
-  const view = talkView(mic, status, waiting, speakingFor, permission !== null);
+  const audio = useVoiceStore((s) => s.audio);
+  const view = talkView(mic, status, waiting, speakingFor, permission !== null, audio.problems);
   if (!here || !view || !agent || !name) return null;
   const toggle = (el: HTMLElement) => setFrom((open) => (open ? null : el));
   const popover = from && pill.current && (

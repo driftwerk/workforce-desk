@@ -5,6 +5,7 @@ export const SETTINGS_SECTIONS = {
   profile: "Profile",
   appearance: "Appearance",
   chat: "Chat",
+  agents: "Agents",
   hubs: "Workspaces",
   computer: "This computer",
   browser: "Browser",

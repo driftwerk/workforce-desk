@@ -140,49 +140,135 @@ export const dayList = (occurrences: readonly Occurrence[], day: Day, zone: stri
   return [...on.filter((o) => inAllDayRow(o.when)), ...on.filter((o) => !inAllDayRow(o.when))];
 };
 
-export interface Placed {
-  occurrence: Occurrence;
+/** A stretch of a day, in minutes. */
+export interface Span {
   top: number;
   bottom: number;
-  before: boolean;
-  after: boolean;
-  lane: number;
-  lanes: number;
 }
 
-/** Side by side where they overlap: each event takes the first lane free
- *  at its start, and every event of a run of overlapping ones shares that
- *  run's number of lanes. */
-export const inLanes = <T extends { top: number; bottom: number }>(items: readonly T[]): (T & { lane: number; lanes: number })[] => {
-  const drawnEnd = (x: T) => Math.max(x.bottom, x.top + SHORTEST);
-  const sorted = [...items].sort((a, b) => a.top - b.top || drawnEnd(b) - drawnEnd(a));
-  const runs = sorted.reduce<T[][]>((acc, x) => {
-    const run = acc.at(-1);
-    if (run && x.top < Math.max(...run.map(drawnEnd))) run.push(x);
-    else acc.push([x]);
-    return acc;
-  }, []);
-  return runs.flatMap((run) => {
-    const ends: number[] = [];
-    const laned = run.map((x) => {
-      const free = ends.findIndex((e) => e <= x.top);
-      const lane = free < 0 ? ends.length : free;
-      ends[lane] = drawnEnd(x);
-      return { x, lane };
-    });
-    return laned.map(({ x, lane }) => ({ ...x, lane, lanes: ends.length }));
+/** Long events with no guests (working hours or location, holds) drawn as
+ *  a band beside the events they overlap, not as a column of their own. */
+export const BACKDROP_MINUTES = 180;
+/** How wide a band is; the narrowest an event is drawn before the rest
+ *  of its cluster is folded into "+N"; and how wide the strip is that a
+ *  cluster then keeps for its "+N". */
+export const BAND_PX = 10;
+export const NARROWEST_PX = 64;
+export const MORE_PX = 30;
+
+export type Laned<T> = T & {
+  lane: number;
+  /** How many lanes it takes, widened into those free beside it. */
+  span: number;
+  lanes: number;
+  /** The px its cluster keeps clear on the left for bands, and on the
+   *  right for its "+N". */
+  lead: number;
+  trail: number;
+};
+
+export type Banded<T> = T & { band: number };
+
+/** The events of a cluster too many to draw side by side. */
+export interface More<T> extends Span {
+  hidden: T[];
+  /** The width of the strip it is drawn in. */
+  width: number;
+}
+
+export interface Laid<T> {
+  events: Laned<T>[];
+  bands: Banded<T>[];
+  more: More<T>[];
+}
+
+const drawnEnd = (x: Span): number => Math.max(x.bottom, x.top + SHORTEST);
+const overlap = (a: Span, b: Span): boolean => a.top < drawnEnd(b) && b.top < drawnEnd(a);
+
+/** Clusters of events that overlap, one after another, by start. */
+const clusters = <T extends Span>(items: readonly T[]): T[][] =>
+  [...items]
+    .sort((a, b) => a.top - b.top || drawnEnd(b) - drawnEnd(a))
+    .reduce<{ run: T[]; end: number }[]>((acc, x) => {
+      const last = acc.at(-1);
+      if (last && x.top < last.end) {
+        last.run.push(x);
+        last.end = Math.max(last.end, drawnEnd(x));
+      } else acc.push({ run: [x], end: drawnEnd(x) });
+      return acc;
+    }, [])
+    .map((c) => c.run);
+
+/** Each event of a cluster in the first lane free at its start. */
+const lanesOf = <T extends Span>(cluster: readonly T[]): { x: T; lane: number }[] => {
+  const ends: number[] = [];
+  return cluster.map((x) => {
+    const free = ends.findIndex((e) => e <= x.top);
+    const lane = free < 0 ? ends.length : free;
+    ends[lane] = drawnEnd(x);
+    return { x, lane };
   });
 };
 
-export interface Column {
-  day: Day;
-  allDay: Occurrence[];
-  timed: Placed[];
+/** How many lanes from `lane` up to `shown` an event can take before one
+ *  in its way. */
+const widen = <T extends Span>(x: T, lane: number, shown: number, laned: readonly { x: T; lane: number }[]): number => {
+  const blocked = laned.filter((o) => o.lane > lane && o.lane < shown && overlap(o.x, x)).map((o) => o.lane);
+  return Math.min(shown, ...blocked) - lane;
+};
+
+/** A day column's timed events laid out in a column `width` px wide:
+ *  backdrops that overlap other events as bands at the side; the rest in
+ *  clusters, each with only the lanes it needs, every event widened into
+ *  the lanes free beside it, and those past the lanes that fit at
+ *  {@link NARROWEST_PX} left out, to be said as "+N" in a strip kept
+ *  for it at the right. */
+export const laidOut = <T extends Span & { backdrop?: boolean }>(items: readonly T[], width = Infinity): Laid<T> => {
+  const banded = (x: T) => !!x.backdrop && items.some((y) => !y.backdrop && overlap(x, y));
+  const bands = clusters(items.filter(banded)).flatMap((c) => lanesOf(c).map(({ x, lane }) => ({ ...x, band: lane })));
+  const laid = clusters(items.filter((x) => !banded(x))).map((cluster) => {
+    const lead = BAND_PX * Math.max(0, ...bands.filter((b) => cluster.some((x) => overlap(b, x))).map((b) => b.band + 1));
+    const laned = lanesOf(cluster);
+    const needed = Math.max(...laned.map((l) => l.lane)) + 1;
+    const fitting = (room: number) => Math.max(1, Math.floor(room / NARROWEST_PX));
+    const trail = needed > fitting(width - lead) ? MORE_PX : 0;
+    const lanes = Math.min(needed, fitting(width - lead - trail));
+    const events = laned.filter((l) => l.lane < lanes).map(({ x, lane }) => ({ ...x, lane, span: widen(x, lane, lanes, laned), lanes, lead, trail }));
+    const more = clusters(laned.filter((l) => l.lane >= lanes).map((l) => l.x)).map((hidden) => ({
+      top: hidden[0]!.top,
+      bottom: Math.max(...hidden.map(drawnEnd)),
+      hidden,
+      width: trail,
+    }));
+    return { events, more };
+  });
+  return { events: laid.flatMap((l) => l.events), bands, more: laid.flatMap((l) => l.more) };
+};
+
+interface Timed extends Span {
+  occurrence: Occurrence;
+  before: boolean;
+  after: boolean;
+  backdrop: boolean;
 }
 
-/** The day and week grids' columns: each day's all-day row, and its timed
- *  events clipped to the day and laid out in lanes. */
-export const columns = (occurrences: readonly Occurrence[], days: readonly Day[], zone: string): Column[] =>
+export type Placed = Laned<Timed>;
+
+export interface Column extends Laid<Timed> {
+  day: Day;
+  allDay: Occurrence[];
+}
+
+/** The day and week grids' columns, each `width` px wide: each day's
+ *  all-day row, and its timed events clipped to the day and laid out;
+ *  only an event whose calendar `listsGuests` can be a backdrop. */
+export const columns = (
+  occurrences: readonly Occurrence[],
+  days: readonly Day[],
+  zone: string,
+  width = Infinity,
+  listsGuests: (o: Occurrence) => boolean = () => true,
+): Column[] =>
   days.map((day) => {
     const list = dayList(occurrences, day, zone);
     const timed = list
@@ -190,10 +276,20 @@ export const columns = (occurrences: readonly Occurrence[], days: readonly Day[]
       .flatMap((occurrence) => {
         const { start, end } = spanOf(occurrence.when as { start: string; end: string });
         const s = segment(start, end, day, zone);
-        return s ? [{ occurrence, ...s }] : [];
+        return s ? [{ occurrence, ...s, backdrop: s.bottom - s.top >= BACKDROP_MINUTES && !occurrence.attendees?.length && listsGuests(occurrence) }] : [];
       });
-    return { day, allDay: list.filter((o) => inAllDayRow(o.when)), timed: inLanes(timed) };
+    return { day, allDay: list.filter((o) => inAllDayRow(o.when)), ...laidOut(timed, width) };
   });
+
+/** How an event `px` tall shows: its title and time on one line when two
+ *  don't fit, else stacked, with as many whole lines of title as fit
+ *  above its time; never a line cut in half. */
+export const EVENT_LINES = { title: 16, time: 15, padding: 6 } as const;
+export const eventFit = (px: number): { inline: boolean; titleLines: number } => {
+  const room = px - EVENT_LINES.padding;
+  if (room < EVENT_LINES.title + EVENT_LINES.time) return { inline: true, titleLines: 1 };
+  return { inline: false, titleLines: Math.max(1, Math.min(4, Math.floor((room - EVENT_LINES.time) / EVENT_LINES.title))) };
+};
 
 export interface Cell {
   day: Day;

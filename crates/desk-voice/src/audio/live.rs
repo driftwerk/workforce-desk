@@ -6,10 +6,17 @@
 //! listening keeps the same [`AudioOut`] throughout, so a conversation goes
 //! on over the change rather than going silent.
 //!
+//! The microphone is always the one chosen: when it isn't connected or won't
+//! start, Desk says so and offers the choice, and never listens on another
+//! in its place. Opening never hangs: each way of opening runs within a
+//! deadline ([`super::deadline`]), and opening is tried once more before
+//! it's given up.
+//!
 //! Everything the microphone hears passes through one place ([`Hearing`]),
-//! which measures it for the level meter, quiets it while Desk speaks when
-//! there's no echo canceller, holds it back unless push to talk is held when
-//! that's how the person listens, and records it for Test.
+//! which measures it for the level meter (and to tell a microphone that
+//! hears nothing at all), quiets it while Desk speaks when there's no echo
+//! canceller, holds it back unless push to talk is held when that's how the
+//! person listens, and records it for Test.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -18,9 +25,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use eyre::{Result, eyre};
 use serde::Serialize;
 
+use super::deadline::AUDIO;
 use super::devices::{self, Device, Devices, Resolved};
 use super::gate::Speaking;
-use super::prefs::{self, AudioPrefs};
+use super::prefs::{self, AudioPrefs, DeviceChoice};
 use super::{SharedIn, platform};
 use crate::{Audio, AudioIn, AudioOut, SharedAudioOut};
 
@@ -49,9 +57,10 @@ pub(crate) trait Backend: Send + Sync {
     fn healthy(&self) -> bool;
 }
 
-/// The ways to try, best first, for what's wanted: the chosen devices with
-/// the echo canceller, then without it (quiet while Desk speaks), then the
-/// system's speaker, then the system's microphone.
+/// The ways to try, best first: the chosen speaker with the echo canceller,
+/// then without it (quiet while Desk speaks), then the same on the system's
+/// speaker. The microphone is `input` in every one: another is never tried
+/// in its place.
 pub(crate) fn attempts(
     input: Option<&str>,
     output: Option<&str>,
@@ -59,30 +68,87 @@ pub(crate) fn attempts(
     echo_cancel: bool,
     has_canceller: bool,
 ) -> Vec<Attempt> {
-    let at = |input: Option<&str>, output: Option<&str>, cancel_echo| Attempt {
-        input: input.filter(|_| listen).map(str::to_string),
-        output: output.map(str::to_string),
-        listen,
-        cancel_echo: cancel_echo && listen,
-    };
     let canceller = listen && echo_cancel && has_canceller;
-    let mut all = Vec::new();
-    if canceller {
-        all.push(at(input, output, true));
+    std::iter::once(output)
+        .chain(output.is_some().then_some(None))
+        .flat_map(|speaker| {
+            [true, false]
+                .into_iter()
+                .filter(move |vp| !vp || canceller)
+                .map(move |cancel_echo| Attempt {
+                    input: input.filter(|_| listen).map(str::to_string),
+                    output: speaker.map(str::to_string),
+                    listen,
+                    cancel_echo,
+                })
+        })
+        .collect()
+}
+
+/// What kept the audio from opening as wanted, in the person's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Trouble {
+    /// The chosen microphone isn't connected.
+    Away(String),
+    /// None is chosen, and the system has none.
+    NoMicrophone,
+    /// The microphone is there but won't start.
+    WontStart(String),
+    /// The system's audio stopped answering.
+    NotAnswering,
+    /// No speaker would open.
+    Speaker,
+}
+
+impl Trouble {
+    /// Whether trying again may help: not while a device isn't there.
+    fn passing(&self) -> bool {
+        matches!(
+            self,
+            Trouble::WontStart(_) | Trouble::NotAnswering | Trouble::Speaker
+        )
     }
-    all.push(at(input, output, false));
-    all.push(at(input, None, false));
-    if canceller {
-        all.push(at(None, None, true));
-    }
-    all.push(at(None, None, false));
-    let mut tried = Vec::new();
-    for a in all {
-        if !tried.contains(&a) {
-            tried.push(a);
+}
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Trouble::Away(mic) => write!(
+                f,
+                "{mic} isn’t connected: plug it in, or choose another microphone."
+            ),
+            Trouble::NoMicrophone => f.write_str(
+                "Desk can’t find a microphone: plug one in, or choose one in Settings › Voice.",
+            ),
+            Trouble::WontStart(mic) => write!(
+                f,
+                "{mic} won’t start: unplug it and plug it back in, or choose another microphone."
+            ),
+            Trouble::NotAnswering => f.write_str(
+                "This computer’s audio isn’t answering, so the microphone and speaker can’t start. Try again in a moment.",
+            ),
+            Trouble::Speaker => f.write_str(
+                "No speaker or headphones would start: check they’re connected, or choose another speaker.",
+            ),
         }
     }
-    tried
+}
+
+/// The microphone to open: the chosen one, or the system's when none is
+/// chosen. Never another in the chosen one's place.
+fn microphone(chosen: Option<&DeviceChoice>, mic: &Resolved) -> Result<Option<String>, Trouble> {
+    match (mic, chosen) {
+        (Resolved::Chosen(d), _) => Ok(Some(d.id.clone())),
+        (Resolved::System(_), Some(c)) => Err(Trouble::Away(c.name.clone())),
+        (Resolved::System(Some(_)), None) => Ok(None),
+        (Resolved::System(None), None) => Err(Trouble::NoMicrophone),
+    }
+}
+
+/// Why no way of opening worked.
+enum Failed {
+    NotAnswering,
+    Refused(eyre::Report),
 }
 
 /// What the person sees of the audio in use.
@@ -97,76 +163,81 @@ pub struct AudioStatus {
     pub echo_cancelled: bool,
     /// The microphone goes quiet while Desk speaks (no echo canceller).
     pub quiet_while_speaking: bool,
+    /// The open microphone has heard nothing at all for a while: it's muted,
+    /// switched off, or not being worn.
+    pub hears_nothing: bool,
+    /// Why the microphone isn't open, in the person's words.
+    pub problem: Option<String>,
     /// What isn't as chosen, in the person's words.
     pub notes: Vec<String>,
 }
 
-/// The status of audio opened with `attempt` for what was wanted.
+/// The status of audio opened with `attempt` for what was wanted, and what
+/// kept the microphone from it, if anything did.
 fn describe(
     attempt: &Attempt,
     wanted: &AudioPrefs,
     devices: &Devices,
-    input: &Resolved,
-    output: &Resolved,
+    trouble: Option<&Trouble>,
 ) -> AudioStatus {
     let find = |list: &[Device], id: Option<&str>| match id {
         Some(id) => list.iter().find(|d| d.id == id).cloned(),
         None => list.iter().find(|d| d.is_default).cloned(),
     };
-    let mut notes = Vec::new();
-    let mic_in_use = find(&devices.inputs, attempt.input.as_deref());
-    let speaker_in_use = find(&devices.outputs, attempt.output.as_deref());
-    let system = |d: &Option<Device>| {
-        d.as_ref()
-            .map_or("the system’s".to_string(), |d| d.name.clone())
-    };
-    if attempt.listen {
-        if let Some(c) = &wanted.input {
-            if input.missing(Some(c)) {
-                notes.push(format!(
-                    "{} isn’t connected, so Desk is using {} until it’s back.",
-                    c.name,
-                    system(&mic_in_use)
-                ));
-            } else if attempt.input.is_none() {
-                notes.push(format!(
-                    "{} wouldn’t open, so Desk is using {}.",
-                    c.name,
-                    system(&mic_in_use)
-                ));
-            }
-        }
-        if wanted.echo_cancel && platform::HAS_ECHO_CANCELLER && !attempt.cancel_echo {
-            let mic = mic_in_use
-                .as_ref()
-                .map_or("this microphone".to_string(), |d| d.name.clone());
-            notes.push(format!(
-                "Echo cancelling won’t work with {mic}, so Desk quiets the microphone while it speaks."
-            ));
-        }
-    }
-    if let Some(c) = &wanted.output {
-        if output.missing(Some(c)) {
-            notes.push(format!(
-                "{} isn’t connected, so Desk is playing on {} until it’s back.",
-                c.name,
-                system(&speaker_in_use)
-            ));
-        } else if attempt.output.is_none() {
-            notes.push(format!(
-                "{} wouldn’t open, so Desk is playing on {}.",
-                c.name,
-                system(&speaker_in_use)
-            ));
-        }
-    }
+    let mic = attempt
+        .listen
+        .then(|| find(&devices.inputs, attempt.input.as_deref()))
+        .flatten();
+    let speaker = find(&devices.outputs, attempt.output.as_deref());
+    let echo = (attempt.listen
+        && wanted.echo_cancel
+        && platform::HAS_ECHO_CANCELLER
+        && !attempt.cancel_echo)
+        .then(|| {
+            format!(
+                "Echo cancelling won’t work with {}, so Desk quiets the microphone while it speaks.",
+                mic.as_ref()
+                    .map_or("this microphone", |d| d.name.as_str())
+            )
+        });
+    let notes = echo
+        .into_iter()
+        .chain(speaker_note(
+            wanted.output.as_ref(),
+            devices,
+            speaker.as_ref(),
+        ))
+        .collect();
     AudioStatus {
         listening: attempt.listen,
-        input: mic_in_use.filter(|_| attempt.listen),
-        output: speaker_in_use,
+        input: mic,
+        output: speaker,
         echo_cancelled: attempt.cancel_echo,
         quiet_while_speaking: quiet_while_speaking(attempt, wanted),
+        hears_nothing: false,
+        problem: trouble.map(Trouble::to_string),
         notes,
+    }
+}
+
+/// What to say of the speaker in use when it isn't the one chosen.
+fn speaker_note(
+    chosen: Option<&DeviceChoice>,
+    devices: &Devices,
+    in_use: Option<&Device>,
+) -> Option<String> {
+    let chosen = chosen?;
+    let playing = in_use.map_or("the system’s speaker", |d| d.name.as_str());
+    match devices.output(Some(chosen)) {
+        Resolved::Chosen(d) if in_use.is_some_and(|u| u.id == d.id) => None,
+        Resolved::Chosen(_) => Some(format!(
+            "{} wouldn’t open, so Desk is playing on {playing}.",
+            chosen.name
+        )),
+        Resolved::System(_) => Some(format!(
+            "{} isn’t connected, so Desk is playing on {playing} until it’s back.",
+            chosen.name
+        )),
     }
 }
 
@@ -209,6 +280,7 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Keeps how loud `samples` are (root mean square) for the level meter.
 fn measure(samples: &[f32]) {
     if samples.is_empty() {
         return;
@@ -216,6 +288,25 @@ fn measure(samples: &[f32]) {
     let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
     LEVEL.store(rms.to_bits(), Ordering::Relaxed);
     LEVEL_AT.store(now_ms(), Ordering::Relaxed);
+}
+
+/// No sample louder than this (−80 dBFS) is nothing at all: a microphone
+/// that's muted, switched off or not being worn. A worn one in a quiet room
+/// still peaks around 1e-3.
+const SILENT_PEAK: f32 = 1e-4;
+
+/// Whether `samples` hold any sound.
+fn sound(samples: &[f32]) -> bool {
+    samples.iter().any(|s| s.abs() >= SILENT_PEAK)
+}
+/// How long an open microphone hears nothing before Desk says so.
+const SILENT_FOR: Duration = Duration::from_secs(8);
+
+/// Whether a microphone that last heard something at `last_sound` (or was
+/// opened then) has heard nothing at all since, for a while. Not while
+/// Desk speaks: the echo canceller may quiet everything then.
+fn hears_nothing(last_sound: u64, speaking: bool, now: u64) -> bool {
+    !speaking && now.saturating_sub(last_sound) >= SILENT_FOR.as_millis() as u64
 }
 
 /// How loud the open microphone is now (root mean square, 0 to 1), before
@@ -255,11 +346,16 @@ struct Hearing {
     /// Test is recording or playing back: what's heard isn't for anyone.
     testing: AtomicBool,
     recording: Mutex<Option<Recording>>,
+    /// When the microphone last heard more than silence, or was opened.
+    last_sound: AtomicU64,
 }
 
 impl Hearing {
     fn hear(&self, samples: &[f32], rate: u32) {
         measure(samples);
+        if sound(samples) || self.speaking.now() {
+            self.last_sound.store(now_ms(), Ordering::Relaxed);
+        }
         if self.testing.load(Ordering::SeqCst)
             && let Some(r) = lock(&self.recording).as_mut().filter(|r| !r.full())
         {
@@ -302,6 +398,8 @@ struct Current {
     backend: Box<dyn Backend>,
     target: Target,
     prefs: AudioPrefs,
+    /// What kept the microphone from opening: only the speaker is.
+    trouble: Option<Trouble>,
 }
 
 struct Inner {
@@ -331,12 +429,21 @@ const TICK: Duration = Duration::from_millis(250);
 /// The longest it waits between attempts while nothing will open.
 const MOST_BACKOFF: Duration = Duration::from_secs(10);
 const STOPPED: &str = "the audio device stopped";
+const MIC_RETRY: &str = "the microphone wasn’t open";
 /// More stops than this within the window, and it waits a while.
 const STOPS_ALLOWED: usize = 3;
 const STOPS_WINDOW: Duration = Duration::from_secs(10);
+/// How long one way of opening the audio may take.
+const OPEN_WITHIN: Duration = Duration::from_secs(6);
+/// How long closing the audio may take.
+const CLOSE_WITHIN: Duration = Duration::from_secs(3);
+/// How long opening waits before trying once more.
+const RETRY_AFTER: Duration = Duration::from_secs(1);
 
 impl Live {
     /// Opens audio: the microphone too when `listen`, its samples to `to`.
+    /// Tried once more after a moment when it may yet open; refused in the
+    /// person's words when it won't.
     fn open(listen: bool, to: Option<SharedIn>) -> Result<Self> {
         let speaking = Arc::new(Speaking::default());
         let inner = Arc::new(Inner {
@@ -347,6 +454,7 @@ impl Live {
                 gated: AtomicBool::new(false),
                 testing: AtomicBool::new(false),
                 recording: Mutex::new(None),
+                last_sound: AtomicU64::new(now_ms()),
             }),
             speaking,
             current: Mutex::new(None),
@@ -354,7 +462,17 @@ impl Live {
             building: Mutex::new(()),
             alive: AtomicBool::new(true),
         });
-        inner.build("opening")?;
+        inner
+            .build("opening", true)
+            .or_else(|trouble| {
+                if !trouble.passing() {
+                    return Err(trouble);
+                }
+                tracing::warn!("voice: {trouble} Trying once more.");
+                std::thread::sleep(RETRY_AFTER);
+                inner.build("opening again", true)
+            })
+            .map_err(|trouble| eyre!("{trouble}"))?;
         if listen {
             *lock(&MIC) = Some(Arc::downgrade(&inner));
         }
@@ -366,20 +484,74 @@ impl Live {
     }
 }
 
+/// Stops and drops `backend` on a thread of its own, waiting a while only:
+/// speech it was playing is answered as stopped, so nothing waits on it.
+fn close(backend: Box<dyn Backend>, why: &str) {
+    let closed = AUDIO.within(CLOSE_WITHIN, move || {
+        backend.stop();
+        drop(backend);
+    });
+    if closed.is_err() {
+        tracing::warn!(why, "voice: the audio didn’t close within {CLOSE_WITHIN:?}");
+    }
+}
+
+/// Audio just opened, and what it was opened for.
+struct Opened {
+    attempt: Attempt,
+    backend: Box<dyn Backend>,
+    wanted: AudioPrefs,
+    devices: Devices,
+    target: Target,
+    /// What kept the microphone from it: only the speaker is open.
+    trouble: Option<Trouble>,
+}
+
+impl Opened {
+    /// The audio to keep, and what the person sees of it, logged.
+    fn settle(self, why: &str) -> (Current, AudioStatus) {
+        let status = describe(
+            &self.attempt,
+            &self.wanted,
+            &self.devices,
+            self.trouble.as_ref(),
+        );
+        tracing::info!(
+            why,
+            input = status.input.as_ref().map(|d| d.name.as_str()),
+            output = status.output.as_ref().map(|d| d.name.as_str()),
+            echo_cancelled = status.echo_cancelled,
+            quiet_while_speaking = status.quiet_while_speaking,
+            "voice: audio open"
+        );
+        for note in status.problem.iter().chain(&status.notes) {
+            tracing::info!("voice: {note}");
+        }
+        let current = Current {
+            backend: self.backend,
+            target: self.target,
+            prefs: self.wanted,
+            trouble: self.trouble,
+        };
+        (current, status)
+    }
+}
+
 impl Inner {
-    /// Builds the audio for the devices and choices as they are now. The
-    /// one before it, if any, is stopped first: speech it was playing is
-    /// answered as stopped, so nothing waits on it.
-    fn build(&self, why: &str) -> Result<()> {
+    /// Builds the audio for the devices and choices as they are now, the
+    /// one before it, if any, closed first. Its microphone is the one
+    /// chosen or none: when that won't open, `strict` gives up, and
+    /// otherwise only the speaker is opened, the trouble answered, until
+    /// the microphone can be had ([`Self::retry_microphone`]).
+    fn build(&self, why: &str, strict: bool) -> Result<Option<Trouble>, Trouble> {
         let _building = lock(&self.building);
         if !self.alive.load(Ordering::SeqCst) {
-            return Ok(());
+            return Ok(None);
         }
         let old = lock(&self.current).take();
         if let Some(old) = old {
             let lost = self.speaking.pending();
-            old.backend.stop();
-            drop(old);
+            close(old.backend, why);
             self.speaking.stopped();
             if lost > 0 {
                 tracing::warn!(
@@ -392,24 +564,133 @@ impl Inner {
             // next one won't start until it has.
             std::thread::sleep(platform::SETTLE);
         }
+        let opened = self.open_audio(strict).inspect_err(|trouble| {
+            *lock(&self.status) = AudioStatus {
+                problem: Some(trouble.to_string()),
+                ..AudioStatus::default()
+            };
+        })?;
+        let (current, status) = opened.settle(why);
+        let trouble = current.trouble.clone();
+        self.keep(current, status, &mut lock(&self.current));
+        Ok(trouble)
+    }
+
+    /// Tries the microphone again beside the speaker open on its own, which
+    /// plays on meanwhile and gives way only if nothing is being said, so no
+    /// reply is cut short or lost for it.
+    fn retry_microphone(&self) -> Result<Option<Trouble>, Trouble> {
+        let _building = lock(&self.building);
+        if !self.alive.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let opened = self.open_audio(true).inspect_err(|trouble| {
+            if *trouble != Trouble::NotAnswering
+                && let Some(c) = lock(&self.current).as_mut()
+            {
+                c.trouble = Some(trouble.clone());
+                lock(&self.status).problem = Some(trouble.to_string());
+            }
+        })?;
+        let mut current = lock(&self.current);
+        if self.speaking.pending() > 0 {
+            let trouble = current.as_ref().and_then(|c| c.trouble.clone());
+            drop(current);
+            close(opened.backend, "Desk began speaking");
+            return Ok(trouble);
+        }
+        let (new, status) = opened.settle(MIC_RETRY);
+        let old = current.take();
+        self.keep(new, status, &mut current);
+        drop(current);
+        if let Some(old) = old {
+            close(old.backend, MIC_RETRY);
+        }
+        Ok(None)
+    }
+
+    /// Makes `current` the audio in use, as `status` says.
+    fn keep(&self, current: Current, status: AudioStatus, slot: &mut Option<Current>) {
+        self.hearing.last_sound.store(now_ms(), Ordering::Relaxed);
+        *lock(&self.status) = status;
+        *slot = Some(current);
+    }
+
+    /// Opens the audio for the devices and choices as they are now: the
+    /// chosen microphone, or with `strict` off, the speaker alone when it
+    /// won't open.
+    fn open_audio(&self, strict: bool) -> Result<Opened, Trouble> {
         let wanted = prefs::get();
-        let devices = devices::list();
+        let devices = devices::list().ok_or(Trouble::NotAnswering)?;
         let input = devices.input(wanted.input.as_ref());
         let output = devices.output(wanted.output.as_ref());
+        let tries = |mic: Option<&str>, listen: bool| {
+            attempts(
+                mic,
+                output.id(),
+                listen,
+                wanted.echo_cancel,
+                platform::HAS_ECHO_CANCELLER && platform::can_cancel_echo(input.device()),
+            )
+        };
+        let speaker_alone = || {
+            self.first_to_open(&tries(None, false), &wanted)
+                .map_err(|failed| match failed {
+                    Failed::NotAnswering => Trouble::NotAnswering,
+                    Failed::Refused(e) => {
+                        tracing::warn!("voice: no speaker would open: {e:#}");
+                        Trouble::Speaker
+                    }
+                })
+        };
+        let opened = if self.listen {
+            microphone(wanted.input.as_ref(), &input)
+                .and_then(|mic| {
+                    self.first_to_open(&tries(mic.as_deref(), true), &wanted)
+                        .map_err(|failed| match failed {
+                            Failed::NotAnswering => Trouble::NotAnswering,
+                            Failed::Refused(_) => {
+                                Trouble::WontStart(input.device().map_or_else(
+                                    || "The microphone".to_string(),
+                                    |d| d.name.clone(),
+                                ))
+                            }
+                        })
+                })
+                .map(|opened| (opened, None))
+                .or_else(|trouble| match trouble {
+                    Trouble::NotAnswering => Err(trouble),
+                    _ if strict => Err(trouble),
+                    _ => speaker_alone().map(|opened| (opened, Some(trouble))),
+                })
+        } else {
+            speaker_alone().map(|opened| (opened, None))
+        };
+        let ((attempt, backend), trouble) = opened?;
         let target = Target::of(&input, &output);
-        let tries = attempts(
-            input.id(),
-            output.id(),
-            self.listen,
-            wanted.echo_cancel,
-            platform::HAS_ECHO_CANCELLER && platform::can_cancel_echo(input.device()),
-        );
-        let mut errors: Vec<(Attempt, eyre::Report)> = Vec::new();
+        Ok(Opened {
+            attempt,
+            backend,
+            wanted,
+            devices,
+            target,
+            trouble,
+        })
+    }
+
+    /// The first of `tries` to open, each within [`OPEN_WITHIN`]. One that
+    /// overruns ends the trying: the system isn't answering.
+    fn first_to_open(
+        &self,
+        tries: &[Attempt],
+        wanted: &AudioPrefs,
+    ) -> Result<(Attempt, Box<dyn Backend>), Failed> {
+        let mut refused = None;
         // A voice-processing unit that failed winds down in the background:
         // the plain microphone tried next starts only once it has, so that
         // one attempt is given a few tries, `SETTLE` apart.
         let mut winding_down = false;
-        for attempt in &tries {
+        for attempt in tries {
             let rounds = if winding_down && !attempt.cancel_echo {
                 winding_down = false;
                 platform::RETRIES_AFTER_VP
@@ -420,52 +701,41 @@ impl Inner {
             // first buffer the new tap hears.
             self.hearing
                 .gated
-                .store(quiet_while_speaking(attempt, &wanted), Ordering::SeqCst);
+                .store(quiet_while_speaking(attempt, wanted), Ordering::SeqCst);
             for round in 0..rounds {
                 if rounds > 1 {
                     std::thread::sleep(platform::SETTLE);
                 }
-                let to = self.listen.then(|| {
+                if !AUDIO.answering() {
+                    return Err(Failed::NotAnswering);
+                }
+                let to = attempt.listen.then(|| {
                     let hearing = self.hearing.clone();
                     Arc::new(move |s: &[f32], r: u32| hearing.hear(s, r)) as SharedIn
                 });
-                match objc_pool(|| platform::build(attempt, to)) {
-                    Ok(backend) => {
-                        let status = describe(attempt, &wanted, &devices, &input, &output);
-                        tracing::info!(
-                            why,
-                            input = status.input.as_ref().map(|d| d.name.as_str()),
-                            output = status.output.as_ref().map(|d| d.name.as_str()),
-                            echo_cancelled = status.echo_cancelled,
-                            quiet_while_speaking = status.quiet_while_speaking,
-                            "voice: audio open"
-                        );
-                        for note in &status.notes {
-                            tracing::info!("voice: {note}");
-                        }
-                        *lock(&self.status) = status;
-                        *lock(&self.current) = Some(Current {
-                            backend,
-                            target,
-                            prefs: wanted,
-                        });
-                        return Ok(());
-                    }
-                    Err(e) => {
+                let tried = attempt.clone();
+                match AUDIO.within(OPEN_WITHIN, move || {
+                    objc_pool(|| platform::build(&tried, to))
+                }) {
+                    Ok(Ok(backend)) => return Ok((attempt.clone(), backend)),
+                    Ok(Err(e)) => {
                         tracing::warn!(?attempt, "voice: audio won’t open that way: {e:#}");
                         if round + 1 == rounds {
                             winding_down |= attempt.cancel_echo;
-                            errors.push((attempt.clone(), e));
+                            refused = Some(e);
                         }
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            ?attempt,
+                            "voice: audio didn’t open within {OPEN_WITHIN:?}: the system isn’t answering"
+                        );
+                        return Err(Failed::NotAnswering);
                     }
                 }
             }
         }
-        *lock(&self.status) = AudioStatus::default();
-        Err(errors
-            .pop()
-            .map(|(_, e)| e)
-            .unwrap_or_else(|| eyre!("the audio won’t start")))
+        Err(refused.map_or(Failed::NotAnswering, Failed::Refused))
     }
 
     /// Why the audio needs building again, if it does.
@@ -480,6 +750,10 @@ impl Inner {
         let wanted = prefs::get();
         if wanted.rebuilds(&c.prefs) {
             return Some("the audio settings changed");
+        }
+        // A microphone that wouldn't start is tried again, between replies.
+        if c.trouble.as_ref().is_some_and(Trouble::passing) && self.speaking.pending() == 0 {
+            return Some(MIC_RETRY);
         }
         let devices = devices?;
         let target = Target::of(
@@ -499,12 +773,23 @@ impl Inner {
         (target != built).then_some("the audio devices changed")
     }
 
+    /// Whether the open microphone has heard nothing at all for a while.
+    fn hears_nothing(&self) -> bool {
+        lock(&self.status).listening
+            && hears_nothing(
+                self.hearing.last_sound.load(Ordering::Relaxed),
+                self.speaking.now(),
+                now_ms(),
+            )
+    }
+
     /// Until dropped: builds the audio again whenever it's stale.
     fn watch(self: Arc<Self>) {
         let mut last_poll = Instant::now();
         let mut generation = prefs::generation();
         let mut backoff = TICK;
         let mut retry_at: Option<Instant> = None;
+        let mut silent = false;
         // When the audio stopped by itself: a device that stops whatever is
         // built on it is given time rather than rebuilt over and over.
         let mut stops: Vec<Instant> = Vec::new();
@@ -513,15 +798,25 @@ impl Inner {
             if !self.alive.load(Ordering::SeqCst) {
                 break;
             }
+            if self.hears_nothing() != silent {
+                silent = !silent;
+                if silent {
+                    tracing::warn!("voice: the microphone hears nothing");
+                } else {
+                    tracing::info!("voice: the microphone hears sound again");
+                }
+            }
             if retry_at.is_some_and(|at| Instant::now() < at) {
                 continue;
             }
             let poll = last_poll.elapsed() >= platform::POLL || prefs::generation() != generation;
-            let devices = poll.then(|| {
-                last_poll = Instant::now();
-                generation = prefs::generation();
-                devices::list()
-            });
+            let devices = poll
+                .then(|| {
+                    last_poll = Instant::now();
+                    generation = prefs::generation();
+                    devices::list()
+                })
+                .flatten();
             let Some(why) = self.stale(devices.as_ref()) else {
                 continue;
             };
@@ -537,14 +832,26 @@ impl Inner {
                     continue;
                 }
             }
-            match self.build(why) {
-                Ok(()) => {
+            let built = if why == MIC_RETRY {
+                self.retry_microphone()
+            } else {
+                self.build(why, false)
+            };
+            match built {
+                Ok(None) => {
                     backoff = TICK;
                     retry_at = None;
                 }
-                Err(e) => {
+                built => {
                     if backoff == TICK {
-                        tracing::warn!("voice: the audio stopped and won’t open again yet: {e:#}");
+                        match built {
+                            Err(trouble) => tracing::warn!(
+                                "voice: the audio won’t open as wanted yet: {trouble}"
+                            ),
+                            _ => tracing::warn!(
+                                "voice: only the speaker is open; the microphone is tried again"
+                            ),
+                        }
                     }
                     retry_at = Some(Instant::now() + backoff);
                     backoff = (backoff * 2).min(MOST_BACKOFF);
@@ -603,8 +910,9 @@ impl Drop for Live {
     fn drop(&mut self) {
         let _building = lock(&self.inner.building);
         self.inner.alive.store(false, Ordering::SeqCst);
-        if let Some(c) = lock(&self.inner.current).take() {
-            c.backend.stop();
+        let current = lock(&self.inner.current).take();
+        if let Some(c) = current {
+            close(c.backend, "closing");
         }
         self.inner.speaking.stopped();
         let mut mic = lock(&MIC);
@@ -648,7 +956,12 @@ fn mic() -> Option<Arc<Inner>> {
 /// What's in use now: the microphone and speaker, whether echo is
 /// cancelled, and what isn't as chosen. Nothing listening, nothing in use.
 pub fn status() -> AudioStatus {
-    mic().map(|m| lock(&m.status).clone()).unwrap_or_default()
+    mic()
+        .map(|m| AudioStatus {
+            hears_nothing: m.hears_nothing(),
+            ..lock(&m.status).clone()
+        })
+        .unwrap_or_default()
 }
 
 /// Keeps a microphone open for the level meter while `on`, if nothing else
@@ -808,7 +1121,6 @@ pub fn test(seconds: f32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::prefs::DeviceChoice;
 
     fn names(tries: &[Attempt]) -> Vec<String> {
         tries
@@ -828,14 +1140,23 @@ mod tests {
     fn the_chosen_devices_are_tried_with_echo_cancelling_first() {
         assert_eq!(
             names(&attempts(Some("yeti"), Some("speakers"), true, true, true)),
-            [
-                "yeti/speakers vp",
-                "yeti/speakers",
-                "yeti/-",
-                "-/- vp",
-                "-/-"
-            ]
+            ["yeti/speakers vp", "yeti/speakers", "yeti/- vp", "yeti/-"]
         );
+    }
+
+    #[test]
+    fn the_chosen_microphone_is_never_swapped_for_another() {
+        for tries in [
+            attempts(Some("yeti"), Some("speakers"), true, true, true),
+            attempts(Some("yeti"), Some("speakers"), true, false, true),
+            attempts(Some("yeti"), None, true, true, false),
+        ] {
+            assert!(
+                tries.iter().all(|a| a.input.as_deref() == Some("yeti")),
+                "{:?}",
+                names(&tries)
+            );
+        }
     }
 
     #[test]
@@ -848,7 +1169,11 @@ mod tests {
         assert_eq!(names(&attempts(None, None, true, false, true)), ["-/-"]);
         assert_eq!(
             names(&attempts(Some("usb"), None, true, true, false)),
-            ["usb/-", "-/-"]
+            ["usb/-"]
+        );
+        assert_eq!(
+            names(&attempts(Some("yeti"), Some("speakers"), true, false, true)),
+            ["yeti/speakers", "yeti/-"]
         );
     }
 
@@ -867,48 +1192,102 @@ mod tests {
         }
     }
 
-    fn devices() -> Devices {
-        Devices {
-            inputs: vec![
-                device("display", "LG UltraFine Display Audio", true),
-                device("yeti", "Yeti Stereo Microphone", false),
-            ],
-            outputs: vec![device("speakers", "MacBook Pro Speakers", true)],
+    fn choice(id: &str, name: &str) -> DeviceChoice {
+        DeviceChoice {
+            id: id.into(),
+            name: name.into(),
         }
     }
 
-    fn attempt(input: Option<&str>, cancel_echo: bool) -> Attempt {
+    fn devices() -> Devices {
+        Devices {
+            inputs: vec![
+                device("headset-in", "Poly VFOCUS2 Series", true),
+                device("yeti", "Yeti Stereo Microphone", false),
+            ],
+            outputs: vec![
+                device("speakers", "MacBook Pro Speakers", true),
+                device("headset-out", "Poly VFOCUS2 Series", false),
+            ],
+        }
+    }
+
+    fn attempt(input: Option<&str>, output: Option<&str>, cancel_echo: bool) -> Attempt {
         Attempt {
             input: input.map(str::to_string),
-            output: None,
+            output: output.map(str::to_string),
             listen: true,
             cancel_echo,
         }
     }
 
     #[test]
+    fn the_microphone_is_the_chosen_one_or_the_systems_when_none_is_chosen() {
+        let d = devices();
+        let yeti = choice("yeti", "Yeti Stereo Microphone");
+        assert_eq!(
+            microphone(Some(&yeti), &d.input(Some(&yeti))),
+            Ok(Some("yeti".to_string()))
+        );
+        assert_eq!(microphone(None, &d.input(None)), Ok(None));
+        // Unplugged: said, rather than the headset nobody is wearing.
+        let mut away = devices();
+        away.inputs.retain(|m| m.id != "yeti");
+        assert_eq!(
+            microphone(Some(&yeti), &away.input(Some(&yeti))),
+            Err(Trouble::Away("Yeti Stereo Microphone".into()))
+        );
+        assert_eq!(
+            microphone(None, &Devices::default().input(None)),
+            Err(Trouble::NoMicrophone)
+        );
+    }
+
+    #[test]
+    fn what_kept_the_microphone_away_is_said_in_plain_words() {
+        assert_eq!(
+            Trouble::Away("Yeti Stereo Microphone".into()).to_string(),
+            "Yeti Stereo Microphone isn’t connected: plug it in, or choose another microphone."
+        );
+        assert_eq!(
+            Trouble::WontStart("Yeti Stereo Microphone".into()).to_string(),
+            "Yeti Stereo Microphone won’t start: unplug it and plug it back in, or choose another microphone."
+        );
+        assert!(Trouble::WontStart(String::new()).passing());
+        assert!(Trouble::NotAnswering.passing());
+        assert!(!Trouble::Away(String::new()).passing());
+        assert!(!Trouble::NoMicrophone.passing());
+        assert!(Trouble::Speaker.passing());
+    }
+
+    #[test]
     fn the_status_says_what_isnt_as_chosen() {
         let d = devices();
-        let yeti = DeviceChoice {
-            id: "yeti".into(),
-            name: "Yeti Stereo Microphone".into(),
-        };
         let wanted = AudioPrefs {
-            input: Some(yeti.clone()),
+            input: Some(choice("yeti", "Yeti Stereo Microphone")),
+            output: Some(choice("speakers", "MacBook Pro Speakers")),
             ..Default::default()
         };
-        let input = d.input(Some(&yeti));
-        let output = d.output(None);
 
-        let s = describe(&attempt(Some("yeti"), true), &wanted, &d, &input, &output);
+        let s = describe(
+            &attempt(Some("yeti"), Some("speakers"), true),
+            &wanted,
+            &d,
+            None,
+        );
         assert_eq!(s.input.unwrap().name, "Yeti Stereo Microphone");
         assert_eq!(s.output.unwrap().name, "MacBook Pro Speakers");
         assert!(s.echo_cancelled && !s.quiet_while_speaking);
         assert!(s.notes.is_empty(), "{:?}", s.notes);
 
-        // Voice processing refused the Yeti: the gate stands in, and says so
+        // Voice processing refused the pair: the gate stands in, and says so
         // (only where there is an echo canceller to be refused).
-        let s = describe(&attempt(Some("yeti"), false), &wanted, &d, &input, &output);
+        let s = describe(
+            &attempt(Some("yeti"), Some("speakers"), false),
+            &wanted,
+            &d,
+            None,
+        );
         assert!(!s.echo_cancelled && s.quiet_while_speaking);
         assert_eq!(
             s.notes.len(),
@@ -916,32 +1295,62 @@ mod tests {
             "{:?}",
             s.notes
         );
+    }
 
-        // The Yeti wouldn't open at all: the system's microphone, said.
-        let s = describe(&attempt(None, true), &wanted, &d, &input, &output);
-        assert_eq!(s.input.unwrap().name, "LG UltraFine Display Audio");
-        assert_eq!(
-            s.notes,
-            ["Yeti Stereo Microphone wouldn’t open, so Desk is using LG UltraFine Display Audio."]
-        );
-
-        // Unplugged: the system's until it's back.
-        let away = DeviceChoice {
-            id: "airpods".into(),
-            name: "AirPods Pro".into(),
-        };
+    #[test]
+    fn the_system_speaker_that_is_the_chosen_one_says_nothing() {
+        let d = devices();
         let wanted = AudioPrefs {
-            input: Some(away.clone()),
+            output: Some(choice("speakers", "MacBook Pro Speakers")),
+            echo_cancel: false,
             ..Default::default()
         };
-        let input = d.input(Some(&away));
-        let s = describe(&attempt(None, true), &wanted, &d, &input, &output);
+        let s = describe(&attempt(None, None, false), &wanted, &d, None);
+        assert_eq!(s.output.unwrap().name, "MacBook Pro Speakers");
+        assert!(s.notes.is_empty(), "{:?}", s.notes);
+    }
+
+    #[test]
+    fn a_speaker_in_another_ones_place_is_named() {
+        let mut d = devices();
+        let headset = choice("headset-out", "Poly VFOCUS2 Series");
+        let wanted = AudioPrefs {
+            output: Some(headset.clone()),
+            echo_cancel: false,
+            ..Default::default()
+        };
+        let s = describe(&attempt(None, None, false), &wanted, &d, None);
+        assert_eq!(
+            s.notes,
+            ["Poly VFOCUS2 Series wouldn’t open, so Desk is playing on MacBook Pro Speakers."]
+        );
+        d.outputs.retain(|o| o.id != "headset-out");
+        let s = describe(&attempt(None, None, false), &wanted, &d, None);
         assert_eq!(
             s.notes,
             [
-                "AirPods Pro isn’t connected, so Desk is using LG UltraFine Display Audio until it’s back."
+                "Poly VFOCUS2 Series isn’t connected, so Desk is playing on MacBook Pro Speakers until it’s back."
             ]
         );
+    }
+
+    #[test]
+    fn a_microphone_that_wont_open_leaves_the_speaker_and_says_why() {
+        let d = devices();
+        let wanted = AudioPrefs {
+            input: Some(choice("yeti", "Yeti Stereo Microphone")),
+            ..Default::default()
+        };
+        let speaker_alone = Attempt {
+            listen: false,
+            ..attempt(None, None, false)
+        };
+        let trouble = Trouble::WontStart("Yeti Stereo Microphone".into());
+        let s = describe(&speaker_alone, &wanted, &d, Some(&trouble));
+        assert!(!s.listening && s.input.is_none());
+        assert!(!s.quiet_while_speaking);
+        assert_eq!(s.problem, Some(trouble.to_string()));
+        assert!(s.notes.is_empty(), "{:?}", s.notes);
     }
 
     #[test]
@@ -951,15 +1360,24 @@ mod tests {
             echo_cancel: false,
             ..Default::default()
         };
-        let s = describe(
-            &attempt(None, false),
-            &wanted,
-            &d,
-            &d.input(None),
-            &d.output(None),
-        );
+        let s = describe(&attempt(None, None, false), &wanted, &d, None);
         assert!(!s.echo_cancelled && !s.quiet_while_speaking);
         assert!(s.notes.is_empty());
+    }
+
+    #[test]
+    fn a_microphone_hearing_nothing_for_a_while_is_said() {
+        let silent = SILENT_FOR.as_millis() as u64;
+        assert!(!hears_nothing(1_000, false, 1_000 + silent - 1));
+        assert!(hears_nothing(1_000, false, 1_000 + silent));
+        assert!(
+            !hears_nothing(1_000, true, 1_000 + silent * 3),
+            "not while Desk speaks"
+        );
+        assert!(
+            !hears_nothing(5_000, false, 1_000),
+            "a clock that went back"
+        );
     }
 
     #[test]
@@ -976,10 +1394,7 @@ mod tests {
 
     #[test]
     fn a_chosen_device_coming_back_rebuilds_onto_it() {
-        let yeti = DeviceChoice {
-            id: "yeti".into(),
-            name: "Yeti Stereo Microphone".into(),
-        };
+        let yeti = choice("yeti", "Yeti Stereo Microphone");
         let mut d = devices();
         let present = Target::of(&d.input(Some(&yeti)), &d.output(None));
         d.inputs.retain(|m| m.id != "yeti");
@@ -996,7 +1411,29 @@ mod tests {
             gated: AtomicBool::new(false),
             testing: AtomicBool::new(false),
             recording: Mutex::new(None),
+            last_sound: AtomicU64::new(0),
         }
+    }
+
+    #[test]
+    fn sound_or_desk_speaking_keeps_the_microphone_heard() {
+        let h = hearing(Arc::new(|_: &[f32], _| {}));
+        h.hear(&[0.0; 64], 16_000);
+        h.hear(&[-5e-5; 64], 16_000);
+        assert_eq!(
+            h.last_sound.load(Ordering::Relaxed),
+            0,
+            "nothing above the floor isn't sound"
+        );
+        h.hear(&[-1e-3; 64], 16_000);
+        assert!(
+            h.last_sound.load(Ordering::Relaxed) > 0,
+            "a quiet room's hiss is"
+        );
+        h.last_sound.store(0, Ordering::Relaxed);
+        h.speaking.started();
+        h.hear(&[0.0; 64], 16_000);
+        assert!(h.last_sound.load(Ordering::Relaxed) > 0);
     }
 
     #[test]

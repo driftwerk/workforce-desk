@@ -1,7 +1,10 @@
+import type { ReactNode } from "react";
 import { radioKeys } from "./Dialog";
 
 /** A few choices side by side as one radio group, the one picked (if any)
- *  pressed in: Tab reaches the picked one, and the arrow keys move the pick. */
+ *  pressed in: Tab reaches the picked one, and the arrow keys move the pick.
+ *  With `glyphs`, each shows its glyph in place of its name, which it is
+ *  still called by. */
 export function SegRadios<T extends string>({
   label,
   options,
@@ -9,6 +12,7 @@ export function SegRadios<T extends string>({
   onPick,
   disabled = false,
   busy = false,
+  glyphs,
 }: {
   label: string;
   options: readonly (readonly [T, string])[];
@@ -18,6 +22,7 @@ export function SegRadios<T extends string>({
   /** Can't be picked from for a moment, and keeps the keyboard's place,
    *  which `disabled` loses: the caller ignores picks meanwhile. */
   busy?: boolean;
+  glyphs?: Readonly<Record<T, ReactNode>>;
 }) {
   const picked = options.findIndex(([id]) => id === value);
   return (
@@ -33,8 +38,10 @@ export function SegRadios<T extends string>({
           aria-disabled={busy || undefined}
           onClick={() => onPick(id)}
           onKeyDown={(e) => radioKeys(e, options, picked, ([next]) => onPick(next))}
+          aria-label={glyphs ? name : undefined}
+          title={glyphs ? name : undefined}
         >
-          {name}
+          {glyphs ? glyphs[id] : name}
         </button>
       ))}
     </div>
