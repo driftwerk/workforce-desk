@@ -375,8 +375,10 @@ describe("calendars", () => {
     s.receive({ type: "hello", features: [] });
     expect(calendarsMoved).toEqual([]);
     s.receive({ type: "hello", features: ["desk.calendars"] });
+    library.length = 0;
     s.receive({ type: "calendars_changed" });
     expect(calendarsMoved).toEqual(["dw", "dw"]);
+    expect(library).toEqual(["moved calendars dw"]);
     expect(floor.asked).toEqual([]);
   });
 });

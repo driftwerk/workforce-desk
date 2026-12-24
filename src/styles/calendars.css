@@ -975,3 +975,180 @@
 .cal-add-ask input {
   flex: 1;
 }
+
+/* ── Free time in a conversation ────────────────────────────────────────── */
+
+/* Every part keeps one height from reading to drawn: the rows are fixed and
+   the note always holds a line, so the chat never moves under it. */
+.cal-card {
+  --who-w: 132px;
+  --row-h: 34px;
+  max-width: 760px;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.cal-card-day {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cal-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.cal-card-head > b {
+  flex: 1;
+  min-width: 0;
+}
+.cal-card-strip {
+  display: grid;
+  grid-template-columns: var(--who-w) minmax(0, 1fr);
+  grid-template-rows: 16px repeat(var(--rows), var(--row-h));
+}
+.cal-card-hours {
+  position: relative;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.cal-card-hours > span {
+  position: absolute;
+  top: 0;
+}
+.cal-card-row {
+  display: contents;
+}
+.cal-card-who {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding-right: 8px;
+}
+.cal-card-name,
+.cal-card-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cal-card-name {
+  font-size: 12.5px;
+}
+.cal-card-sub {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.cal-card-lane {
+  position: relative;
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
+}
+.cal-card-busy {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--cal);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--cal) 40%, transparent);
+}
+.cal-card-busy.is-theirs {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--faint) 28%, transparent);
+}
+.cal-card-picks {
+  position: relative;
+  grid-column: 2;
+  grid-row: 2 / span var(--rows);
+}
+.cal-card-free {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 4px 0 0;
+  overflow: hidden;
+  border: 1.5px dashed var(--done);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--done) 8%, transparent);
+  color: var(--done);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+}
+.cal-card-free[aria-pressed="true"] {
+  border: 2px solid var(--done);
+  background: color-mix(in srgb, var(--done) 22%, transparent);
+}
+.cal-card-free:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.cal-card-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.cal-card-legend > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-card-key {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--cal);
+}
+.cal-card-key.is-theirs {
+  background: var(--faint);
+}
+.cal-card-key.is-free {
+  box-sizing: border-box;
+  border: 1.5px dashed var(--done);
+  background: transparent;
+}
+.cal-card-note {
+  min-height: 1.45em;
+  margin: 0;
+}
+.cal-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cal-card-on {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-card-on > select {
+  max-width: 200px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.cal-card-hint {
+  margin: 0;
+}
