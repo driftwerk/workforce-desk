@@ -37,11 +37,12 @@ export interface PhoneOffer {
 
 /** How far an offer has come, as `GET /api/desk/phones/offers/{id}` says. */
 export type OfferState =
-  | { state: "opening" | "ready" | "declined" | "expired" | "ended" | "lost" }
+  | { state: "opening" | "ready" }
   | { state: "waiting"; name: string; words: string }
   | { state: "allowed"; name: string }
   | { state: "paired"; phone: string }
-  | { state: "refused"; reason: string };
+  /** `reason` is the relay's name for it, `error` the hub's words. */
+  | { state: "declined" | "expired" | "ended" | "lost" | "refused"; reason?: string; error?: string };
 
 export interface PhonesApi {
   list(): Promise<PhoneList>;

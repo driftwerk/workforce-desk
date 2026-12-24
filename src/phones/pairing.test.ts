@@ -68,7 +68,10 @@ describe("how far a code has come", () => {
     ["is lost by its phone", finishing, { state: "lost" }, over("lost")],
     ["is turned down", waiting, { state: "declined" }, over("declined")],
     ["is refused by the relay", code, { state: "refused", reason: "full" }, over("relay_refused")],
-    ["stays on a state it doesn't know", code, { state: "later" } as unknown as OfferState, code],
+    ["is cut off part way through its scan", code, { state: "refused", reason: "quiet" }, over("cut_off")],
+    ["ends early with a reason", code, { state: "ended", reason: "lost" }, over("cut_off")],
+    ["ends in the hub's words when it gives any", code, { state: "ended", reason: "later", error: "The phone let go." }, { at: "over", why: null, said: "The phone let go.", again: "New code" }],
+    ["never waits on a state it doesn't know", code, { state: "later" } as unknown as OfferState, over("unknown")],
     ["is no more once hidden", { at: "idle" }, { state: "waiting", name: "Pocket", words: "a b c" }, { at: "idle" }],
   ])("%s", (_, step, state, next) => expect(after(step, state)).toEqual(next));
 
@@ -86,12 +89,15 @@ describe("a refusal", () => {
     expect(step.again).toBe("Try again");
   });
 
-  it("Desk has no words for is said as any error is", () => {
-    for (const code of [undefined, "toString"]) {
-      const step = refused(new HubError(500, "boom", code));
-      expect(step.why).toBeNull();
-      expect(step.said).toMatch(/^Something broke/);
-    }
+  it("Desk has no words for is said in the hub's", () => {
+    for (const code of ["too_many_codes", "toString"])
+      expect(refused(new HubError(503, "Too many codes in the last hour.", code))).toEqual({ at: "over", why: null, said: "Too many codes in the last hour.", again: "Try again" });
+  });
+
+  it("without the hub's name for it is said as any error is", () => {
+    const step = refused(new HubError(500, "boom"));
+    expect(step.why).toBeNull();
+    expect(step.said).toMatch(/^Something broke/);
   });
 });
 

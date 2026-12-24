@@ -285,6 +285,19 @@ it("starts again with lost keys only after saying that every phone goes", async 
   expect(text()).toContain("No phones yet");
 });
 
+it("says in the hub's words why it wouldn't make a code or allow a phone, when Desk has none", async () => {
+  api.refuse.offer = new HubError(429, "You've made too many codes in the last hour.", "too_many_codes");
+  await show();
+  await press("Connect a phone");
+  expect(text()).toContain("too many codes in the last hour");
+  api.refuse = { allow: new HubError(409, "There's no room for this phone.", "no_room") };
+  await press("Try again");
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+  await press("They match, allow it");
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain("no room for this phone");
+});
+
 it("says why starting again failed, and offers it still", async () => {
   api.link = { relay: "https://relay.example", connected: false, problem: "noKeys" };
   api.refuse.offer = new HubError(503, "x", "unavailable");

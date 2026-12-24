@@ -24,11 +24,16 @@ const WHY = {
   keys_lost: "The keys this computer knows its phones by are missing or can’t be read, so none of them can connect.",
   relay_unreachable: "Desk couldn’t reach the relay phones connect through. Check that this computer is online, then try again.",
   relay_refused: "The relay phones connect through has no room for another code just now. Try again later.",
+  cut_off: "That code was used but the phone didn’t connect. Make a new one.",
+  unknown: "That code can’t be used any more.",
   unavailable: "Desk couldn’t read or save what it needs just now. Try again in a moment.",
 } as const;
 export type Why = keyof typeof WHY;
 
-const NEW_CODE: readonly Why[] = ["expired", "replaced", "declined", "unanswered", "left", "lost"];
+const NEW_CODE: readonly Why[] = ["expired", "replaced", "declined", "unanswered", "left", "lost", "cut_off", "unknown"];
+
+/** The relay's names for having no room, or asking to wait. */
+const NO_ROOM = ["full", "tooMany", "tooManyNew"];
 
 export interface Over {
   at: "over";
@@ -57,12 +62,17 @@ export const over = (why: Why): Over => ({ at: "over", why, said: WHY[why], agai
 
 const codeOf = (e: unknown): string => (e instanceof HubError ? (e.code ?? "") : "");
 
-/** A refusal in the person's words, by the hub's own name for it. */
+/** A refusal in the person's words, by the hub's own name for it; one Desk
+ *  doesn't know, in the hub's. */
 export const refused = (e: unknown): Over => {
   const code = codeOf(e);
   if (code === "no_offer") return over("replaced");
-  return Object.hasOwn(WHY, code) ? over(code as Why) : { at: "over", why: null, said: plainError(e), again: "Try again" };
+  if (Object.hasOwn(WHY, code)) return over(code as Why);
+  return { at: "over", why: null, said: code && e instanceof HubError ? e.message : plainError(e), again: "Try again" };
 };
+
+/** An offer that ended, in the hub's words when it gives any, else for `why`. */
+const ended = ({ error }: { error?: string }, why: Why): Over => (error ? { at: "over", why: null, said: error, again: "New code" } : over(why));
 
 /** The offer has moved on, or is gone: how far it came says what happened. */
 const movedOn = (e: unknown): boolean => ["not_waiting", "no_offer"].includes(codeOf(e));
@@ -86,6 +96,9 @@ export const after = (step: Step, state: OfferState): Step => {
   if (!("id" in step)) return step;
   const met = step.at === "waiting" || step.at === "finishing";
   switch (state.state) {
+    case "opening":
+    case "ready":
+      return step;
     case "waiting":
       // Once finishing, an answer from before the person's yes.
       return step.at === "finishing" ? step : { at: "waiting", id: step.id, name: state.name, words: state.words.split(/\s+/).filter(Boolean) };
@@ -95,15 +108,15 @@ export const after = (step: Step, state: OfferState): Step => {
       return { at: "paired", name: met ? step.name : "Your phone" };
     case "declined":
     case "lost":
-      return over(state.state);
+      return ended(state, state.state);
     case "expired":
-      return over(met ? "unanswered" : "expired");
+      return ended(state, met ? "unanswered" : "expired");
     case "ended":
-      return over(met ? "left" : "replaced");
+      return ended(state, met ? "left" : state.reason ? "cut_off" : "replaced");
     case "refused":
-      return over("relay_refused");
+      return ended(state, NO_ROOM.includes(state.reason ?? "") ? "relay_refused" : "cut_off");
     default:
-      return step;
+      return ended(state, "unknown");
   }
 };
 
