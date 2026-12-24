@@ -133,6 +133,15 @@
 .phone-allow .switch-row {
   padding: 0;
 }
+.phone-allow-no {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.phone-allow-no:empty {
+  display: none;
+}
 .phone-words {
   display: flex;
   flex-direction: column;
