@@ -243,6 +243,7 @@ describe("a hub link", () => {
     s.receive({ type: "floor_changed" });
     s.receive({ type: "usage_changed" });
     s.receive({ type: "pipelines_changed" });
+    s.receive({ type: "appearance_changed" });
     s.receive({ type: "something_else" });
     s.receive({ type: "toString" });
     expect(floor.asked).toEqual([["dw"], ["dw"]]);
@@ -262,12 +263,14 @@ describe("a hub link", () => {
     s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
     s.receive({ type: "library_changed" });
     s.receive({ type: "pipelines_changed" });
+    s.receive({ type: "appearance_changed" });
     expect(changed.mock.calls).toEqual([
       ["usage", null],
       ["floor", null],
       ["channels", { agentId: "allan", channel: "desk:thread:row-1" }],
       ["library", null],
       ["pipelines", null],
+      ["appearance", null],
     ]);
     s.drop();
     expect(closed).toHaveBeenCalledTimes(1);

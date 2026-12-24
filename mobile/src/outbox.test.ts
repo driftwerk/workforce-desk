@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { canTakeBack, changed, keptOf, leftIn, nextOf, outgoing, reopened, settled } from "./outbox";
+
+const box = [outgoing("desk", "one", "a", "t"), outgoing("desk", "two", "b", "t")];
+
+describe("messages still to go", () => {
+  it("go one at a time, in the order they were written", () => {
+    expect(nextOf(box)?.id).toBe("a");
+    expect(nextOf(changed(box, "a", { state: "sending" }))).toBeNull();
+    expect(nextOf(changed(box, "a", { state: "held" }))?.id).toBe("a");
+    expect(nextOf(changed(box, "a", { state: "kept" }))?.id).toBe("b");
+  });
+
+  it("wait behind one that was refused", () => expect(nextOf(changed(box, "a", { state: "refused" }))).toBeNull());
+
+  it("wait behind one that may have been sent, until the person or the conversation settles it", () => {
+    const unsure = changed(box, "a", { state: "unsure", tried: true });
+    expect(nextOf(reopened(unsure))).toBeNull();
+    expect(canTakeBack(unsure[0]!)).toBe(true);
+    expect(nextOf(settled(unsure, ["theirs:phone:1:a"], keptOf(unsure)))?.id).toBe("b");
+  });
+
+  it("are counted by whether they ever left the phone", () => {
+    expect(leftIn([])).toEqual({ unsent: 0, unsure: 0 });
+    expect(leftIn(changed(box, "a", { tried: true }))).toEqual({ unsent: 1, unsure: 1 });
+    expect(leftIn(changed(box, "a", { state: "kept", tried: true }))).toEqual({ unsent: 1, unsure: 0 });
+  });
+
+  it("can be taken back only while the computer can’t have them", () => {
+    expect(canTakeBack(box[0]!)).toBe(true);
+    expect(canTakeBack({ ...box[0]!, tried: true })).toBe(false);
+    expect(canTakeBack({ ...box[0]!, tried: true, state: "refused" })).toBe(true);
+  });
+
+  it("go again when the app closed while one was on its way", () =>
+    expect(nextOf(reopened(changed(box, "a", { state: "sending", tried: true })))).toMatchObject({ id: "a", tried: true }));
+
+  it("leave once the conversation holds them, by their own id", () => {
+    expect(settled(box, ["theirs:phone:1:a", undefined], new Set()).map((m) => m.id)).toEqual(["b"]);
+    expect(settled(box, ["theirs:xa", "elsewhere"], new Set())).toBe(box);
+  });
+
+  it("leave when the computer had them before the conversation was read, shown there or not", () => {
+    const sent = changed(box, "a", { state: "kept" });
+    expect(settled(sent, [undefined], keptOf(sent)).map((m) => m.id)).toEqual(["b"]);
+    expect(settled(sent, [undefined], keptOf(box))).toBe(sent);
+  });
+});
