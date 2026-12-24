@@ -122,6 +122,9 @@
 .phone-relay p {
   margin: 0;
 }
+.phone-relay .seg button {
+  white-space: nowrap;
+}
 .phone-relay-own {
   align-self: stretch;
   display: flex;

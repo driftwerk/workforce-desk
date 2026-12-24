@@ -99,7 +99,7 @@ export function Relay({ relay, phones, onChoose }: { relay: PhoneRelay & { choic
             </button>
           </form>
         )}
-        {which === "off" && <p className="small muted">No phone can reach this computer or be connected to it.</p>}
+        {which === "default" && <p className="small muted">It’s at {relay.default}.</p>}
         {problem && (
           <p role="alert" className="small state-blocked">
             {problem}
