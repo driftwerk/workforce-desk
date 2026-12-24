@@ -404,12 +404,14 @@ describe("what needs the person", () => {
     expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Yearly" } });
   });
 
-  it("leaves to Desk what only its own card there settles", async () => {
-    const talk = item("i", { title: "Robin wants to talk to Alex’s helper", talk: { id: "t" }, choices: [{ label: "Allow once", suggested: false }] });
-    await open1(hubOf({ items: [talk] }));
-    fireEvent.click(await screen.findByText("Robin wants to talk to Alex’s helper"));
+  it.each([
+    ["a request to talk", { title: "Robin wants to talk to Alex’s helper", talk: { id: "t" }, choices: [{ label: "Allow once", suggested: false }] }],
+    ["a Slack message to send", { title: "Alex’s helper wants to post to #general, as you", draft: { id: "d" }, choices: [{ label: "Send", suggested: false }, { label: "Don't send", suggested: false }] }],
+  ])("leaves to Desk %s, which only its own card there settles", async (_, asked) => {
+    await open1(hubOf({ items: [item("i", asked)] }));
+    fireEvent.click(await screen.findByText(asked.title));
     expect(over().getByText("Answer this in Desk on Sam’s MacBook.")).toBeDefined();
-    expect(over().queryByRole("button", { name: /Answer|Dismiss/ })).toBeNull();
+    expect(over().queryByRole("button", { name: /Answer|Dismiss|Send/i })).toBeNull();
     expect(over().queryByRole("radio")).toBeNull();
     expect(over().getByRole("button", { name: "Tomorrow" })).toBeDefined();
   });
