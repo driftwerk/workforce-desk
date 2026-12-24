@@ -1,11 +1,11 @@
 //! The microphone and the speaker: AVAudioEngine with Apple's echo
-//! canceller on macOS, cpal elsewhere, on the devices the person chose
-//! ([`prefs`]) or the system's, and kept on them as devices come and go
-//! ([`live`]). Without an echo canceller the microphone goes quiet while
-//! Desk speaks ([`gate`]).
+//! canceller on macOS, cpal elsewhere and wherever echo isn't cancelled, on
+//! the devices the person chose ([`prefs`]) or the system's, and kept on
+//! them as devices come and go ([`live`]). Without an echo canceller the
+//! microphone goes quiet while Desk speaks ([`gate`]).
 
-#[cfg(not(target_os = "macos"))]
 mod cpal_audio;
+mod deadline;
 pub mod devices;
 pub mod gate;
 mod live;

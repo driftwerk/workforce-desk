@@ -210,6 +210,11 @@ export interface AudioNow {
   echoCancelled: boolean;
   /** No echo canceller: the microphone goes quiet while Desk speaks. */
   quietWhileSpeaking: boolean;
+  /** The open microphone has heard nothing at all for a while: it's muted,
+   *  switched off, or not being worn. */
+  hearsNothing: boolean;
+  /** Why the microphone isn't open, in the person's words. */
+  problem: string | null;
   /** What isn't as chosen, in the person's words. */
   notes: string[];
   /** Root mean square, 0 to 1. */

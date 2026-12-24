@@ -123,7 +123,10 @@ pub struct Voice {
     idle: Arc<AtomicBool>,
     /// Push-to-talk is held: an engine that starts meanwhile takes it.
     held: AtomicBool,
+    /// An engine is starting ([`Enabling`]).
     enabling: AtomicBool,
+    /// Wakes the calls waiting on an engine's start once it's done.
+    enabled: tokio::sync::Notify,
     /// What the running engine listens for (see [`only::Plan::key`]); `None`
     /// when it hears everyone.
     judging: Mutex<Option<String>>,
@@ -183,6 +186,7 @@ impl Voice {
             idle: Arc::new(AtomicBool::new(true)),
             held: AtomicBool::new(false),
             enabling: AtomicBool::new(false),
+            enabled: tokio::sync::Notify::new(),
             judging: Mutex::new(None),
             face,
             faces: face::Kept::new(paths),
@@ -640,8 +644,16 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
             return Ok(());
         }
         if voice.enabling.swap(true, Ordering::SeqCst) {
-            return Ok(());
+            // Another call is starting an engine: this one goes on from what
+            // that came to, so it too answers why one won't start.
+            let mut enabled = std::pin::pin!(voice.enabled.notified());
+            enabled.as_mut().enable();
+            if voice.enabling.load(Ordering::SeqCst) {
+                enabled.await;
+            }
+            continue;
         }
+        let enabling = Enabling(voice);
         let started = loop {
             let Some((kind, _)) = voice.desired() else {
                 break Ok(None);
@@ -667,7 +679,7 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 Err(e) => break Err(e),
             }
         };
-        voice.enabling.store(false, Ordering::SeqCst);
+        drop(enabling);
         match started {
             Ok(Some(running)) => {
                 running.engine().set_roster(lock(&voice.roster).clone());
@@ -690,6 +702,17 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 return Err(e);
             }
         }
+    }
+}
+
+/// An engine starting, until dropped, however the start ends: then the
+/// calls waiting on it go on.
+struct Enabling<'a>(&'a Voice);
+
+impl Drop for Enabling<'_> {
+    fn drop(&mut self) {
+        self.0.enabling.store(false, Ordering::SeqCst);
+        self.0.enabled.notify_waiters();
     }
 }
 
@@ -1199,7 +1222,11 @@ pub fn voice_status(voice: State<'_, Voice>) -> VoiceState {
 pub async fn voice_audio_devices() -> CommandResult<desk_voice::audio::Devices> {
     tauri::async_runtime::spawn_blocking(desk_voice::audio::devices::list)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            "This computer’s audio isn’t answering: the microphones and speakers can’t be listed."
+                .to_string()
+        })
 }
 
 /// The audio in use, and how loud the microphone is now.

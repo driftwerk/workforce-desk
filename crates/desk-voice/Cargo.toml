@@ -9,6 +9,7 @@ description = "Desk's voice: wake by name, push-to-talk, on-device speech in and
 [dependencies]
 base64 = { workspace = true }
 bzip2 = "0.6.1"
+cpal = "0.18.2"
 desk-core = { workspace = true }
 eyre = { workspace = true }
 serde = { workspace = true }
@@ -30,9 +31,6 @@ objc2-avf-audio = "0.3.2"
 objc2-core-audio = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
-
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-cpal = "0.18.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry"] }
