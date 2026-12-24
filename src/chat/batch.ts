@@ -49,6 +49,9 @@ export interface BatchView {
   trustable: boolean;
   /** Until when you trust it, if you do. */
   trusted_until: string | null;
+  /** A helper's ask to use its tools, and whether you may allow it for
+   *  everyone; none for any other card. */
+  grant?: { everyone: boolean } | null;
 }
 
 /** "Don't ask again today": the batch whose agent, action and connection

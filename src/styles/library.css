@@ -284,6 +284,16 @@
 .lib-feed-line {
   margin: 0;
 }
+/* A feed waiting for its helper's OK: its Allow, then the helper's ask. */
+.lib-grant {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.lib-grant .approval-card {
+  align-self: stretch;
+}
 .lib-feed-table {
   width: 100%;
   border-collapse: collapse;
@@ -327,4 +337,87 @@
 }
 .lib-inline-note {
   color: var(--muted);
+}
+
+/* An app in the main area: its header, its widget with the action bar
+   under it, the form an action asks, and what the last click said. */
+.lib-app {
+  flex-direction: column;
+}
+.lib-app-gone {
+  align-items: flex-start;
+  gap: 12px;
+  padding: calc(var(--title-h) + 2px) 28px 32px;
+}
+.lib-app-gone p {
+  margin: 0;
+}
+.lib-app-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.lib-app-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px;
+}
+.lib-app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.lib-app-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -16px -14px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.lib-app-said {
+  color: var(--muted);
+  min-width: 0;
+}
+.lib-app-form {
+  padding-top: 4px;
+}
+.lib-app-told {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--done) 16%, var(--surface));
+  color: var(--text);
+}
+.lib-app-told-bad {
+  background: var(--blocked-soft);
+}
+.lib-app-told-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The sidebar's Apps: a draft is marked. */
+.side-app-draft {
+  flex: none;
+  margin-left: 6px;
+  color: var(--blocked);
+  font-size: 11px;
+}
+.side-app-all .gi-name {
+  color: var(--faint);
 }
