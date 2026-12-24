@@ -119,6 +119,7 @@ describe("a DM while its agent works", () => {
     const was = form();
     fireEvent.change(box(), { target: { value: "" } });
     await working(s);
+    act(() => useChat.getState().enqueue(KEY, "check prod"));
     fireEvent.change(box(), { target: { value: "and staging" } });
     expect(form()).toBe(was);
     expect(shape()).toEqual(idle);
@@ -127,7 +128,7 @@ describe("a DM while its agent works", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(shape()).toEqual(idle);
     expect(form().querySelector(".composer-queue")).toBeNull();
-    expect(within(line()).getByRole("button", { name: "1 queued" })).toBeTruthy();
+    expect(within(line()).getByRole("button", { name: "2 queued" })).toBeTruthy();
     expect(within(line()).getByRole("button", { name: "Stop Allan" })).toBeTruthy();
   });
 
@@ -231,8 +232,7 @@ describe("a DM while its agent works", () => {
     const s = await open();
     await working(s);
     fireEvent.click(within(line()).getByRole("button", { name: /Details/ }));
-    fireEvent.change(box(), { target: { value: "and staging" } });
-    fireEvent.keyDown(box(), { key: "Enter" });
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     fireEvent.click(within(line()).getByRole("button", { name: "1 queued" }));
     box().focus();
     fireEvent.keyDown(box(), { key: "Escape" });
