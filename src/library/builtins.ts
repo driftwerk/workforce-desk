@@ -1,0 +1,81 @@
+import type { Cell, FeedFrame } from "@workforce/rich";
+import type { HubAccount } from "../chat/types";
+import { LIBRARY_FEATURE, type StreamKey } from "./api";
+import type { FeedState } from "./feeds";
+
+// The feeds every hub comes with, which it serves live as you. This
+// computer's hub's show what every hub Desk is linked to says, as the Floor
+// does: each hub is read as you, and their rows are put together here.
+
+/** Each built-in feed by the stream it shows: the same id on every hub. */
+export const BUILTIN_FEEDS: Readonly<Record<StreamKey, string>> = {
+  sessions: "d980b11e-0000-4000-8000-000000000001",
+  needs: "d980b11e-0000-4000-8000-000000000002",
+  plans: "d980b11e-0000-4000-8000-000000000003",
+  pipelines: "d980b11e-0000-4000-8000-000000000004",
+};
+
+const STREAMS = Object.entries(BUILTIN_FEEDS) as [StreamKey, string][];
+
+/** The stream feed `id` shows, if it is a built-in one. */
+export const streamOf = (id: string): StreamKey | undefined => STREAMS.find(([, feed]) => feed === id)?.[0];
+
+/** The hubs whose built-in feeds Desk shows beside hub `hubId`'s: every
+ *  other hub with a Library, when `hubId` is this computer's. */
+export const besideOf = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }, hubId: string): HubAccount[] =>
+  s.hubs.some((h) => h.id === hubId && h.local) ? s.hubs.filter((h) => h.id !== hubId && s.hubFeatures[h.id]?.has(LIBRARY_FEATURE)) : [];
+
+/** How a stream's rows from every hub are put together: in the order of
+ *  their `since`, as the Floor orders them, and with the column that names
+ *  a row told apart by its hub's name. */
+const TOGETHER: Readonly<Record<StreamKey, { since?: "newest" | "oldest"; named?: string }>> = {
+  sessions: { since: "newest" },
+  needs: { since: "oldest" },
+  plans: { named: "label" },
+  pipelines: { named: "pipeline" },
+};
+
+/** One hub's part of a built-in feed: what Desk has of it there, and the
+ *  hub's name, none for this computer's. */
+export interface Part {
+  state: FeedState | undefined;
+  hub: string | null;
+}
+
+type Framed = { state: FeedState & { frame: FeedFrame }; hub: string | null };
+
+const framed = (p: Part): p is Framed => !!p.state?.frame && !p.state.missing;
+
+const time = (c: Cell | undefined): number => (typeof c === "string" ? Date.parse(c) : Number.NaN);
+
+/** `row` of `frame` in `columns`' order, its name told apart by `hub`. */
+const aligned = (row: readonly Cell[], frame: FeedFrame, columns: FeedFrame["columns"], hub: string | null, named: string | undefined): Cell[] =>
+  columns.map(({ key }) => {
+    const cell = row[frame.columns.findIndex((c) => c.key === key)] ?? null;
+    return hub && key === named && typeof cell === "string" ? `${cell} · ${hub}` : cell;
+  });
+
+/** Built-in feed `stream` as every hub's parts make it, this computer's
+ *  first: that one says whether it's there at all, and the others add their
+ *  rows. An error shows only when no hub has data. */
+export function composed(stream: StreamKey, parts: readonly Part[]): FeedState | undefined {
+  const own = parts[0]?.state;
+  const shown = parts.filter(framed);
+  if (!own || own.missing || !shown.some((p) => p.hub !== null)) return own;
+  const columns = own.frame?.columns ?? shown[0]!.state.frame.columns;
+  const { since, named } = TOGETHER[stream];
+  const at = columns.findIndex((c) => c.key === "since");
+  const rows = shown.flatMap(({ state: { frame }, hub }) => frame.rows.map((row) => aligned(row, frame, columns, hub, named)));
+  const order = since === "newest" ? -1 : 1;
+  return {
+    ...own,
+    frame: {
+      columns,
+      rows: since && at >= 0 ? rows.sort((a, b) => order * ((time(a[at]) || 0) - (time(b[at]) || 0))) : rows,
+      ...(shown.some((p) => p.state.frame.cut) ? { cut: true } : {}),
+    },
+    rows: shown.reduce((n, p) => n + p.state.rows, 0),
+    error: null,
+    refreshing: shown.some((p) => p.state.refreshing),
+  };
+}

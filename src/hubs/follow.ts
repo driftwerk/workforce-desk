@@ -14,7 +14,7 @@ import { needsMoved } from "../needs/store";
 import { CALENDARS_FEATURE } from "../calendars/api";
 import { calendarsMoved } from "../calendars/store";
 import { LIBRARY_FEATURE } from "../library/api";
-import { feedsBack, feedsGone, feedsUnreachable, readWatched } from "../library/feeds";
+import { feedsBack, feedsGone, feedsUnreachable, readMoved, readWatched } from "../library/feeds";
 import { readShownOn, shownGone } from "../library/shown";
 import { libraryGone, readLibrary } from "../library/store";
 import { dashboardsMoved } from "../dashboards/store";
@@ -180,7 +180,8 @@ const channelsAgain = (hub: HubAccount) => {
 
 /** `hub` says `what` changed, in the conversation `at` when it names one:
  *  a thread read elsewhere reads its boss's channels again, and a channel
- *  turning on its own reads them and that thread too. */
+ *  turning on its own reads them and that thread too. What the floor, plans
+ *  or pipelines show also reads again the built-in feeds that show it. */
 function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   const parent = at ? threadParent(at.channel) : undefined;
   if (what === "reads") {
@@ -206,7 +207,10 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
     void readWatched(hub.id);
     void dashboardsMoved(hub);
     void readShownOn(hub.id);
-  } else readFloor([hub.id]);
+  } else {
+    if (what !== "pipelines") readFloor([hub.id]);
+    void readMoved(hub.id, what);
+  }
 }
 
 const links = new Map<string, HubLink>();

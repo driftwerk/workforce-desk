@@ -1,5 +1,5 @@
 import { clock } from "../floor/time";
-import type { Item, ItemKind, Refresh, UsedBy, Wire } from "./api";
+import type { Item, ItemKind, Refresh, StreamKey, UsedBy, Wire } from "./api";
 import type { FeedState } from "./feeds";
 
 // The Library in words: an item's status, what it's wired to, where it's
@@ -8,10 +8,12 @@ import type { FeedState } from "./feeds";
 export type StatusTone = "done" | "working";
 
 /** An item's status as its pill says it, and the pill's tone. */
-export const statusOf = (item: Pick<Item, "status" | "version" | "published">): { text: string; tone: StatusTone } =>
-  item.status === "draft" || item.published === null
-    ? { text: "Draft", tone: "working" }
-    : { text: item.version > item.published ? "Published, with draft changes" : "Published", tone: "done" };
+export const statusOf = (item: Pick<Item, "status" | "version" | "published" | "builtin">): { text: string; tone: StatusTone } =>
+  item.builtin
+    ? { text: "Built in", tone: "done" }
+    : item.status === "draft" || item.published === null
+      ? { text: "Draft", tone: "working" }
+      : { text: item.version > item.published ? "Published, with draft changes" : "Published", tone: "done" };
 
 /** Whether Publish has something to publish: a draft, or changes newer
  *  than what's published. */
@@ -43,16 +45,29 @@ export interface WireRow {
   how: string;
 }
 
+const STREAMS: Record<StreamKey, string> = {
+  sessions: "the sessions at work for you",
+  needs: "what waits on you",
+  plans: "your plans’ usage",
+  pipelines: "the pipelines you can see",
+};
+
+/** How a feed the hub serves itself is read. */
+const LIVE = "live, as whoever looks";
+
 /** `w` as a row of Wired to, a hub named as `hubName` names it. */
 export const wireRow = (w: Wire, hubName: (hubId: string) => string): WireRow => {
   if (w.kind === "tool") return { name: `Reads with ${w.tool}`, how: refreshText(w.refresh) };
+  if (w.kind === "stream") return { name: `This workspace’s own: ${STREAMS[w.stream]}`, how: LIVE };
   if (w.kind === "linked") return { name: `Shows a feed on ${hubName(w.hub)}`, how: "read there by Desk, as you" };
   if (w.kind === "action") return { name: `Action: ${w.label}`, how: [w.tool, w.undo ? `undone with ${w.undo}` : "can’t be undone"].join(" · ") };
   if (w.name === null) return { name: "A feed that was removed from the Library", how: "" };
   const feed = `Feed: ${w.name}`;
   return {
     name: w.input ? `Input “${w.input}”: ${feed}` : feed,
-    how: [w.tool, w.refresh && refreshText(w.refresh), w.linked && `linked from ${hubName(w.linked.hub)}`].filter(Boolean).join(" · "),
+    how: w.stream
+      ? `this workspace · ${LIVE}`
+      : [w.tool, w.refresh && refreshText(w.refresh), w.linked && `linked from ${hubName(w.linked.hub)}`].filter(Boolean).join(" · "),
   };
 };
 
@@ -91,10 +106,13 @@ export const deleteEffect = (item: Pick<Item, "kind" | "used_by">): string => {
   return item.kind === "feed" ? ", and the widgets that show it lose their data" : `, and ${counted(item.used_by)} will say it was removed`;
 };
 
-/** The tools an item's data comes from, each once: "datadog.metrics_query
- *  + github.runs". */
+const sourceName = (w: Wire): string | null =>
+  w.kind === "stream" || (w.kind === "feed" && w.stream) ? "this workspace" : w.kind !== "action" && "tool" in w ? w.tool : null;
+
+/** Where an item's data comes from, each once: its tools ("datadog.metrics_query
+ *  + github.runs"), or this workspace for what it serves itself. */
 export const sourceOf = (wired: readonly Wire[]): string =>
-  [...new Set(wired.map((w) => (w.kind !== "action" && "tool" in w ? w.tool : null)).filter((t): t is string => !!t))].join(" + ");
+  [...new Set(wired.map(sourceName).filter((t): t is string => !!t))].join(" + ");
 
 const sentence = (s: string): string => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
@@ -124,6 +142,11 @@ export const UNLINKED_LINE = `Its data is on ${UNLINKED_HUB}.`;
 /** What a new item is asked of Desk with, in words. */
 export const makeAsk = (kind: ItemKind): string =>
   `I’d like a new ${NOUN[kind][0]} for my Library. Ask me what it should show and where its data comes from, then make it.`;
+
+/** What a widget of your own, made from `item` that the hub called `hub`
+ *  comes with, is asked of Desk with. */
+export const ownAsk = (item: Pick<Item, "kind" | "name">, hub: string): string =>
+  `I’d like a ${NOUN[item.kind][0]} of my own in my Library on ${hub}, made from “${item.name}”, which comes with that workspace. Ask me what mine should show differently, then make it.`;
 
 /** What a change to `item`, kept on the hub called `hub`, is asked of
  *  Desk with. */

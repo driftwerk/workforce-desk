@@ -9,7 +9,7 @@ import { feedRefs, linksOf, useFeedRefs, useFeeds } from "./feeds";
 import { backToDraft, hubNamed, openApp, publishItem, removeItem, type Held } from "./store";
 import { GrantAllow } from "./GrantAllow";
 import { WidgetCard } from "./WidgetCard";
-import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
+import { canPublish, changeAsk, deleteEffect, feedLine, NOUN, ownAsk, sourceOf, statusOf, UNLINKED_LINE, usedByText, wireRow } from "./words";
 
 // The Library's details: the item picked, what it's wired to, where it's
 // used, its look, a live preview, and what can be done with it.
@@ -117,6 +117,7 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
     setBusy(false);
   };
   const off = busy || unreachable;
+  const fixed = !!item.builtin;
   const hubs = useChat((s) => s.hubs);
   const wires = item.wired.map((w) => wireRow(w, (id) => hubNamed(hubs, id)));
   const links = useMemo(() => linksOf(item), [item]);
@@ -157,8 +158,13 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
           {problem}
         </p>
       )}
-      {unreachable && item.mine && <p className="small muted">Can’t reach this workspace right now, so it can’t be changed.</p>}
-      {!item.mine && <p className="small muted">Shared with you. Only the person who made it can change it.</p>}
+      {fixed ? (
+        <p className="small muted">This workspace comes with it, so no one can change or remove it. Desk can make one of your own from it.</p>
+      ) : item.mine ? (
+        unreachable && <p className="small muted">Can’t reach this workspace right now, so it can’t be changed.</p>
+      ) : (
+        <p className="small muted">Shared with you. Only the person who made it can change it.</p>
+      )}
       <div className="lib-aside-actions">
         {item.kind === "app" && (
           <button type="button" className="btn btn-signal" onClick={() => openApp({ hubId, id: item.id })}>
@@ -175,9 +181,9 @@ function Picked({ held: { hubId, item } }: { held: Held }) {
             Back to draft
           </button>
         )}
-        {item.mine && canAsk && (
-          <button type="button" className="btn" onClick={() => askDeskTo(changeAsk(item, hubLabel))}>
-            Change it with Desk
+        {canAsk && (item.mine || fixed) && (
+          <button type="button" className="btn" onClick={() => askDeskTo((fixed ? ownAsk : changeAsk)(item, hubLabel))}>
+            {fixed ? "Make my own with Desk" : "Change it with Desk"}
           </button>
         )}
         {item.mine && (
