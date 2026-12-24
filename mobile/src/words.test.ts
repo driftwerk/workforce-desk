@@ -15,7 +15,7 @@ describe("where a computer stands", () => {
   it("says what is wrong, and offers to try again where that may help", () => {
     const retries = (["offline", "asleep", "unreachable", "refused", "updatePhone", "updateDesk"] as const).map((l) => troubleWith(at(l), NOW)?.retry);
     expect(retries).toEqual([false, true, true, true, false, true]);
-    expect(troubleWith(at("asleep"), NOW)).toMatchObject({ title: "Sam’s MacBook is asleep or off", text: "Last seen 26 min ago. This is what Desk last knew." });
+    expect(troubleWith(at("asleep"), NOW)).toMatchObject({ title: "Sam’s MacBook is asleep or off", text: "Nothing is lost. Anything you send waits on this phone until it’s back. Last seen 26 min ago." });
     expect(linkWords(at("asleep"), NOW)).toBe("Last seen 26 min ago");
   });
 

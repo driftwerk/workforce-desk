@@ -33,7 +33,6 @@ export const saveSoon = (computer: string, name: SavedName, value: () => unknown
   );
 };
 
-/** Keeps nothing more of `computer`. */
 export const forgetSaves = (computer: string): void =>
   [...waiting].forEach(([key, timer]) => {
     if (!key.endsWith(`/${computer}`)) return;

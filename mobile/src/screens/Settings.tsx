@@ -29,8 +29,13 @@ export function Settings() {
                 <Icon name="computer" />
                 <span className="row-words">
                   <b>{c.name}</b>
-                  <span className="muted">{linkWords(c)}</span>
+                  {c.link !== "online" && <span className="muted">{linkWords(c)}</span>}
                 </span>
+                {c.link === "online" && (
+                  <span className="tag" data-tone="done">
+                    Online
+                  </span>
+                )}
                 <Icon name="next" size={18} />
               </button>
             </li>

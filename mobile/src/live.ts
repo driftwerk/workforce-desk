@@ -1,24 +1,42 @@
 import { create } from "zustand";
 import { startOfLocalDay } from "../../src/floor/time";
-import { DeskHub, HubError } from "../../src/hub/client";
+import { DeskHub, HubError, hubCall } from "../../src/hub/client";
 import { floorOf } from "../../src/hub/floor";
+import type { HubRef } from "../../src/hub/net";
 import { pairedHub } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
 import { HubLink } from "../../src/hubs/link";
 import { needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
+import { mainBoss, type Boss } from "./boss";
 import { forgetChat, restoreChat, resumeChat } from "./chat";
-import { computerOf, hubOf, paired, useComputers } from "./computers";
+import { computerOf, hubOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import type { Computer } from "./native";
+import { leaveComputer } from "./nav";
 import { forgetSaves, restore, saveSoon } from "./saved";
+import { takingTurns } from "./turns";
 
 /** What a computer last said of itself. */
 export interface Desk {
   sessions?: Record<string, Session>;
   floor?: FloorView;
   items?: Item[];
+  /** Who answers Chat while no boss is over everything: null when nobody
+   *  does. */
+  standIn?: Boss | null;
 }
+
+/** How much of a `Desk` is so now, rather than what was last known. */
+export interface Fresh {
+  /** Its sessions come in as they change. */
+  sessions: boolean;
+  /** How the last reading of what waits on the person went, since it
+   *  connected. */
+  needs: "unread" | "read" | "failed";
+}
+
+export const STALE: Fresh = { sessions: false, needs: "unread" };
 
 /** How an answer the person gave stands: on its way, one only their
  *  computer can take, or not taken. */
@@ -26,13 +44,18 @@ export type Answered = { state: "sending" } | { state: "useComputer"; why: strin
 
 interface Live {
   desks: Record<string, Desk>;
+  /** None for a computer that isn't online. */
+  fresh: Record<string, Fresh>;
   /** By `<computer>/<need>`. */
   answers: Record<string, Answered>;
   /** What became of the last answer, when it isn't plain to see. */
   news: string | null;
 }
 
-export const useLive = create<Live>(() => ({ desks: {}, answers: {}, news: null }));
+const without = <T>(all: Record<string, T>, gone: (key: string) => boolean): Record<string, T> =>
+  Object.fromEntries(Object.entries(all).filter(([k]) => !gone(k)));
+
+export const useLive = create<Live>(() => ({ desks: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
 
@@ -46,45 +69,65 @@ const patch = (id: string, change: (was: Desk) => Desk): void => {
   saveSoon(id, "desk", () => useLive.getState().desks[id] ?? {});
 };
 
-const quietly = (what: string, call: Promise<unknown>): Promise<void> =>
-  call.then(
-    () => undefined,
-    (e: unknown) => console.warn(`${what} couldn’t be read:`, e),
-  );
+const freshen = (id: string, change: Partial<Fresh>): void => {
+  if (!following.get(id)?.stop) return;
+  useLive.setState(({ fresh }) => ({ fresh: { ...fresh, [id]: { ...(fresh[id] ?? STALE), ...change } } }));
+};
 
-export const readFloor = (computer: Computer): Promise<void> =>
-  quietly(
-    "the floor",
-    floorOf(hubOf(computer))
-      .floor(startOfLocalDay())
-      .then((floor) => patch(computer.id, () => ({ floor }))),
-  );
+/** Reads something of computer `id`; whether it could. */
+const reading = (what: string, read: (hub: HubRef) => Promise<Partial<Desk>>): ((id: string) => Promise<boolean>) =>
+  takingTurns(async (id) => {
+    const computer = computerOf(id);
+    if (!computer) return false;
+    try {
+      const change = await read(hubOf(computer));
+      patch(id, () => change);
+      return true;
+    } catch (e) {
+      console.warn(`${what} couldn’t be read:`, e);
+      return false;
+    }
+  });
 
-const readItems = (computer: Computer): Promise<void> =>
-  quietly(
-    "what needs you",
-    needsOf(hubOf(computer))
-      .list()
-      .then((items) => patch(computer.id, () => ({ items }))),
-  );
+/** The person's own agent, as the hub picks it. */
+const defaultAgent = async (hub: HubRef): Promise<Boss | null> => {
+  const { agents } = await hubCall<{ agents: { id: string; name?: string | null; default?: boolean }[] }>(hub, "GET", "/api/agents");
+  const own = agents.find((a) => a.default);
+  return own ? { agent: own.id, name: own.name || own.id } : null;
+};
 
-const readNeeds = (computer: Computer): Promise<void> =>
-  Promise.all([readFloor(computer), readItems(computer)]).then(() => undefined);
+export const readFloor = reading("the floor", async (hub) => {
+  const floor = await floorOf(hub).floor(startOfLocalDay());
+  if (mainBoss(floor.bosses)) return { floor, standIn: null };
+  try {
+    return { floor, standIn: await defaultAgent(hub) };
+  } catch (e) {
+    console.warn("the person’s agents couldn’t be read:", e);
+    return { floor };
+  }
+});
+
+const readItems = reading("what needs you", async (hub) => ({ items: await needsOf(hub).list() }));
+
+const readNeeds = async (id: string): Promise<void> => {
+  const read = await Promise.all([readFloor(id), readItems(id)]);
+  freshen(id, { needs: read.every(Boolean) ? "read" : "failed" });
+};
 
 /** Reads what waits on the person again, on every computer online. */
 export const refreshNeeds = (): Promise<void> =>
   Promise.all(
     paired(useComputers.getState().list)
       .filter((c) => c.link === "online")
-      .map(readNeeds),
+      .map((c) => readNeeds(c.id)),
   ).then(() => undefined);
 
 const hear = (computer: Computer): (() => void) => {
   const hub = hubOf(computer);
-  const moved = () => void readNeeds(computer).then(() => resumeChat(computer.id));
+  const moved = () => void readNeeds(computer.id).then(() => resumeChat(computer.id));
   const stopEvents = new DeskHub(pairedHub(hub)).events(
     (e) => patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) })),
-    () => undefined,
+    (sessions) => freshen(computer.id, { sessions }),
   );
   const link = new HubLink(
     hub,
@@ -114,9 +157,11 @@ const forget = (id: string): void => {
   following.delete(id);
   forgetSaves(id);
   forgetChat(id);
-  useLive.setState(({ desks, answers }) => ({
-    desks: Object.fromEntries(Object.entries(desks).filter(([k]) => k !== id)),
-    answers: Object.fromEntries(Object.entries(answers).filter(([k]) => !k.startsWith(`${id}/`))),
+  leaveComputer(id);
+  useLive.setState(({ desks, fresh, answers }) => ({
+    desks: without(desks, (k) => k === id),
+    fresh: without(fresh, (k) => k === id),
+    answers: without(answers, (k) => k.startsWith(`${id}/`)),
   }));
 };
 
@@ -128,9 +173,10 @@ const follow = (computers: Computer[]): void => {
     if (!following.has(c.id)) void begin(c.id);
     const entry = following.get(c.id)!;
     if (c.link === "online") entry.stop ??= hear(c);
-    else {
-      entry.stop?.();
+    else if (entry.stop) {
+      entry.stop();
       entry.stop = null;
+      useLive.setState(({ fresh }) => ({ fresh: without(fresh, (k) => k === c.id) }));
     }
   });
 };
@@ -152,37 +198,39 @@ export const followDesks = (): (() => void) => {
 
 const NEEDS_FACE_ID = "phone_needs_face_id";
 
-const answered = (key: string, how: Answered | null): void =>
+const answered = (id: string, key: string, how: Answered | null): void => {
+  if (!following.has(id)) return;
   useLive.setState(({ answers }) => {
-    const { [key]: _was, ...rest } = answers;
+    const rest = without(answers, (k) => k === key);
     return { answers: how ? { ...rest, [key]: how } : rest };
   });
+};
 
 /** Gives an answer, then reads what still waits: whether it's settled. One
  *  answered elsewhere is news, not a failure. */
 const giving = async (id: string, key: string, give: (computer: Computer) => Promise<unknown>): Promise<boolean> => {
   const computer = computerOf(id);
   const at = `${id}/${key}`;
-  if (!computer || useLive.getState().answers[at]?.state === "sending") return false;
-  answered(at, { state: "sending" });
+  if (!computer || !isOnline(id) || useLive.getState().answers[at]?.state === "sending") return false;
+  answered(id, at, { state: "sending" });
   try {
     await give(computer);
-    await readNeeds(computer);
-    answered(at, null);
+    await readNeeds(id);
+    answered(id, at, null);
     return true;
   } catch (e) {
     if (e instanceof HubError && e.code === NEEDS_FACE_ID) {
-      answered(at, { state: "useComputer", why: e.message });
+      answered(id, at, { state: "useComputer", why: e.message });
       return false;
     }
-    await readNeeds(computer);
+    await readNeeds(id);
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) {
-      answered(at, null);
+      answered(id, at, null);
       useLive.setState({ news: "That was already answered." });
       return true;
     }
     const why = unanswered(e) ? "Your computer didn’t say whether it got that. If this still waits, answer it again." : said(e);
-    answered(at, { state: "failed", why });
+    answered(id, at, { state: "failed", why });
     return false;
   }
 };

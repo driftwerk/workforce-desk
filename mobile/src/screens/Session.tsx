@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
-import { heldFor, lookOf, sessionLine } from "../../../src/floor/background";
+import { heldFor, lookOf } from "../../../src/floor/background";
 import { dayClock } from "../../../src/floor/time";
 import { useComputer } from "../computers";
 import { useLive } from "../live";
 import { push } from "../nav";
 import { Bar, Button, Empty, Mark, TroubleCard } from "../ui";
-import { waitingOn } from "../waiting";
+import { titleOf, waitingOn } from "../waiting";
 import { Markdown } from "../Markdown";
+import { lineOf } from "../words";
 import { nameOf } from "./Sessions";
 
 const Part = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -20,6 +21,7 @@ const Part = ({ title, children }: { title: string; children: ReactNode }) => (
 export function SessionPage({ computer: id, id: sessionId }: { computer: string; id: string }) {
   const computer = useComputer(id);
   const desk = useLive((s) => s.desks[id]);
+  const fresh = useLive((s) => !!s.fresh[id]?.sessions);
   const s = desk?.sessions?.[sessionId];
   if (!computer) return null;
   if (!s)
@@ -29,17 +31,17 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
         <Empty title="This session is gone">It was removed in Desk on {computer.name}.</Empty>
       </main>
     );
-  const waits = waitingOn(id, desk.floor, desk.items).find((w) =>
+  const waits = waitingOn(id, desk).find((w) =>
     w.from === "floor" ? w.need.who.kind === "session" && w.need.who.id === s.id : w.item.session === s.id,
   );
   const held = heldFor(s);
   return (
     <main className="screen">
-      <Bar title={nameOf(s)} note={`${sessionLine(s)} · ${computer.name}`} mark={<Mark name={nameOf(s)} engine={s.engine} look={lookOf(s)} small />} />
+      <Bar title={nameOf(s)} note={`${lineOf(s, fresh)} · ${computer.name}`} mark={<Mark name={nameOf(s)} engine={s.engine} look={fresh ? lookOf(s) : undefined} small />} />
       <TroubleCard computer={computer} />
       {waits && (
         <section className="card asks">
-          <p>{waits.from === "floor" ? waits.need.ask : waits.item.title}</p>
+          <p>{titleOf(waits)}</p>
           <Button kind="main" onPress={() => push({ page: "need", computer: id, key: waits.key })}>
             Look at what it asks
           </Button>
@@ -60,7 +62,7 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
           <p className="bubble">{s.lastPrompt}</p>
         </Part>
       )}
-      {s.currentTool && (
+      {fresh && s.currentTool && (
         <Part title="Doing now">
           <p className="state" data-state="working">
             {s.currentTool}

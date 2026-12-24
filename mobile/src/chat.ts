@@ -2,14 +2,15 @@ import { create } from "zustand";
 import { fromHub, keepingSame, prepend, type HubMessage } from "../../src/chat/history";
 import { DESK_DM, type ChatMessage } from "../../src/chat/types";
 import { HubError, hubCall } from "../../src/hub/client";
-import type { BossView } from "../../src/hub/types";
 import { putConversationRead } from "../../src/hubs/surface";
+import { mainBoss, type Boss } from "./boss";
 import { computerOf, hubOf, isOnline } from "./computers";
 import { said } from "./errors";
-import { useLive } from "./live";
+import { readFloor, useLive, type Desk } from "./live";
 import type { Computer } from "./native";
-import { changed, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { changed, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { restore, save, saveSoon } from "./saved";
+import { takingTurns } from "./turns";
 
 /** The person's conversation with a computer's main boss. */
 export interface Chat {
@@ -17,15 +18,12 @@ export interface Chat {
   /** There is more before the first of them. */
   more: boolean;
   outbox: Outbox;
-  /** What the person has begun to write. */
   draft: string;
-  /** Why the boss won't answer yet. */
-  paused: string | null;
   stopping: boolean;
   problem: string | null;
 }
 
-export const NO_CHAT: Chat = { messages: [], more: false, outbox: [], draft: "", paused: null, stopping: false, problem: null };
+export const NO_CHAT: Chat = { messages: [], more: false, outbox: [], draft: "", stopping: false, problem: null };
 
 export const useChats = create<{ chats: Record<string, Chat> }>(() => ({ chats: {} }));
 
@@ -69,15 +67,16 @@ const patchOutbox = async (id: string, change: (box: Outbox) => Outbox): Promise
   });
 };
 
-/** The boss over everything in no group with a boss of its own. */
-export const mainBoss = (bosses: readonly BossView[] | undefined): BossView | null =>
-  bosses?.find((b) => b.scope.kind === "ungrouped") ?? null;
+/** Who answers the person on a computer. */
+export const bossOf = (desk: Desk | undefined): Boss | null => mainBoss(desk?.floor?.bosses) ?? desk?.standIn ?? null;
+
+const reached = (id: string): Computer | null => (open.has(id) && isOnline(id) ? (computerOf(id) ?? null) : null);
 
 /** Computer `id` with its boss, while it can be asked. */
 const reachable = (id: string): { computer: Computer; agent: string } | null => {
-  const computer = computerOf(id);
-  const boss = mainBoss(useLive.getState().desks[id]?.floor?.bosses);
-  return computer && boss && open.has(id) && isOnline(id) ? { computer, agent: boss.agent } : null;
+  const computer = reached(id);
+  const boss = bossOf(useLive.getState().desks[id]);
+  return computer && boss ? { computer, agent: boss.agent } : null;
 };
 
 const dm = (agent: string, act: "say" | "stop"): string => `/api/desk/dm/${encodeURIComponent(agent)}/${act}`;
@@ -102,32 +101,20 @@ export const joined = (
     : { messages: keepingSame(was.messages, page.messages), more: page.more };
 };
 
-const readLatest = async (id: string): Promise<void> => {
+export const readChat = takingTurns(async (id) => {
   const to = reachable(id);
   if (!to) return;
+  const kept = keptOf(chatOf(id).outbox);
   try {
     const page = await readPage(to.computer, to.agent);
     const { messages, more } = joined(chatOf(id), page);
     patchMessages(id, messages, more);
     patch(id, { problem: null });
-    await patchOutbox(id, (box) => settled(box, page.messages.map((m) => m.clientId)));
+    await patchOutbox(id, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
   } catch (e) {
     patch(id, { problem: said(e) });
   }
-};
-
-/** Each conversation's read under way, and the one that follows it for
- *  what was said since that began. */
-const reading = new Map<string, { now: Promise<void>; next: Promise<void> | null }>();
-
-/** Reads the end of the conversation again. */
-export const readChat = (id: string): Promise<void> => {
-  const under = reading.get(id);
-  if (under) return (under.next ??= under.now.then(() => readChat(id)));
-  const now = readLatest(id).finally(() => reading.delete(id));
-  reading.set(id, { now, next: null });
-  return now;
-};
+});
 
 export const readEarlier = async (id: string): Promise<void> => {
   const to = reachable(id);
@@ -158,19 +145,18 @@ export const shownIn = (messages: readonly ChatMessage[]): ChatMessage[] =>
 
 /** Sends `message`: how long until it's worth sending again, or null once
  *  the computer has settled it. */
-const sendOne = async (id: string, computer: Computer, agent: string, message: Outgoing): Promise<number | null> => {
+const sendOne = async (id: string, computer: Computer, message: Outgoing): Promise<number | null> => {
   const now = (change: Partial<Outgoing>) => patchOutbox(id, (box) => changed(box, message.id, change));
   await now({ state: "sending", tried: true, why: undefined });
   try {
     const body = { id: message.id, text: message.text };
-    const { kept, paused } = await hubCall<{ kept: boolean; paused?: string }>(hubOf(computer), "POST", dm(agent, "say"), body);
+    const { kept, paused } = await hubCall<{ kept: boolean; paused?: string }>(hubOf(computer), "POST", dm(message.agent, "say"), body);
     if (!kept) {
       await now({ state: "held" });
       return HELD_MS;
     }
-    patch(id, { paused: paused ?? null });
     await now({ state: "kept" });
-    await readChat(id);
+    await Promise.all([readChat(id), ...(paused ? [readFloor(id)] : [])]);
     return null;
   } catch (e) {
     if (e instanceof HubError && e.status === 429) {
@@ -194,10 +180,10 @@ export const sendWaiting = async (id: string): Promise<void> => {
   sending.add(id);
   try {
     for (;;) {
-      const to = reachable(id);
+      const computer = reached(id);
       const message = nextOf(chatOf(id).outbox);
-      if (!to || !message) return;
-      const again = await sendOne(id, to.computer, to.agent, message);
+      if (!computer || !message) return;
+      const again = await sendOne(id, computer, message);
       if (again !== null) {
         if (open.has(id)) retries.set(id, setTimeout(() => void sendWaiting(id), again));
         return;
@@ -210,12 +196,12 @@ export const sendWaiting = async (id: string): Promise<void> => {
 
 export const draft = (id: string, text: string): void => patch(id, { draft: text });
 
-/** Sends what the person wrote. */
 export const say = async (id: string): Promise<void> => {
   const words = chatOf(id).draft.trim();
-  if (!words) return;
+  const boss = bossOf(useLive.getState().desks[id]);
+  if (!words || !boss) return;
   patch(id, { draft: "" });
-  await patchOutbox(id, (box) => [...box, outgoing(words, crypto.randomUUID(), new Date().toISOString())]);
+  await patchOutbox(id, (box) => [...box, outgoing(boss.agent, words, crypto.randomUUID(), new Date().toISOString())]);
   await sendWaiting(id);
 };
 

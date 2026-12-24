@@ -10,6 +10,8 @@ export interface Person {
   items: Item[];
   bosses: BossView[];
   messages: HubMessage[];
+  /** Their agents, one of them theirs by default. */
+  agents: { id: string; name: string; default: boolean }[];
 }
 
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -22,6 +24,10 @@ export class SharedHub {
   readonly says: (Reply | "lost" | "keptButLost")[] = [];
   /** Requests it takes Face ID to allow. */
   readonly needFaceId = new Set<string>();
+  /** What it answers a route (`GET /api/desk/floor`) with, whatever it holds. */
+  readonly fails = new Map<string, Reply>();
+  /** What a route's answer, as it was when asked, waits for on its way. */
+  readonly holds = new Map<string, Promise<void>>();
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
   constructor(readonly people: Record<string, Person>) {}
@@ -29,7 +35,13 @@ export class SharedHub {
   /** The hub as `person`'s phone is answered. */
   as(person: string): StubHub {
     return {
-      fetch: (method, path, body) => this.answer(person, method, new URL(path, "https://computer.invalid"), body),
+      fetch: async (method, path, body) => {
+        const url = new URL(path, "https://computer.invalid");
+        const route = `${method} ${url.pathname}`;
+        const said = this.fails.get(route) ?? this.answer(person, method, url, body);
+        await this.holds.get(route);
+        return said;
+      },
       socket: (path, say) => {
         const heard = this.listeners.get(person) ?? new Set();
         this.listeners.set(person, heard);
@@ -114,12 +126,13 @@ export class SharedHub {
       return ok({ item });
     }
     if (route === "GET /api/desk/floor") return ok(this.floor(mine));
+    if (route === "GET /api/agents") return ok({ agents: mine.agents });
     if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });
     if (route === "POST /api/desk/needs/decide") return this.decide(person, body as { at: DecideRef; choice: string });
-    const boss = mine.bosses[0]?.agent;
+    const boss = mine.bosses[0]?.agent ?? mine.agents.find((a) => a.default)?.id;
     if (boss && route === `POST /api/desk/dm/${boss}/say`) return this.say(person, body as { id: string; text: string });
     if (boss && route === `POST /api/desk/dm/${boss}/stop`) {
-      const stopped = mine.bosses[0]!.state === "working";
+      const stopped = mine.bosses[0]?.state === "working";
       this.change(person, ({ bosses }) => ({ bosses: bosses.map((b) => ({ ...b, state: "idle" })) }));
       return ok({ stopped });
     }

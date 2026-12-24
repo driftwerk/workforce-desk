@@ -13,7 +13,6 @@ export const listenToComputers = (): Promise<void> => followComputers((list) => 
 
 const NONE: Computer[] = [];
 
-/** The computers this phone is paired with. */
 export const paired = (list: Computer[] | null): Computer[] => {
   const all = list ?? NONE;
   return all.some((c) => c.link === "removed") ? all.filter((c) => c.link !== "removed") : all;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { bossHandles, lookOf, sessionLine, shownState, waitsOnYou } from "../../../src/floor/background";
+import { bossHandles, lookOf, shownState, waitsOnYou } from "../../../src/floor/background";
 import { since } from "../../../src/floor/time";
 import { sortedSessions } from "../../../src/hub/sessions";
 import type { Session } from "../../../src/hub/types";
@@ -8,11 +8,12 @@ import { useLive } from "../live";
 import type { Computer } from "../native";
 import { push } from "../nav";
 import { ComputerLine, Empty, IconButton, Mark, Title, TroubleCard } from "../ui";
+import { isBusy, lineOf } from "../words";
 
 const FILTERS = {
   all: { label: "All", takes: () => true },
-  needs: { label: "Needs you", takes: waitsOnYou },
-  working: { label: "Working", takes: (s: Session) => ["working", "starting"].includes(shownState(s)) || bossHandles(s) },
+  needs: { label: "Needs you", takes: (s: Session, fresh: boolean) => fresh && waitsOnYou(s) },
+  working: { label: "Working", takes: (s: Session, fresh: boolean) => fresh && isBusy(s) },
   done: { label: "Done", takes: (s: Session) => shownState(s) === "done" },
 } as const;
 
@@ -34,10 +35,12 @@ const listed = (sessions: Record<string, Session> | undefined): Session[] => sor
 
 export function Sessions() {
   const computers = paired(useComputers((s) => s.list));
-  const desks = useLive((s) => s.desks);
+  const { desks, fresh } = useLive();
   const [filter, setFilter] = useState<Filter>("all");
-  const all = computers.flatMap((c) => listed(desks[c.id]?.sessions));
-  const count = (f: Filter) => all.filter(FILTERS[f].takes).length;
+  const isFresh = (c: Computer) => !!fresh[c.id]?.sessions;
+  const shown = (c: Computer, f: Filter) => listed(desks[c.id]?.sessions).filter((s) => FILTERS[f].takes(s, isFresh(c)));
+  const count = (f: Filter) => computers.reduce((n, c) => n + shown(c, f).length, 0);
+  const unknown = (filter === "needs" || filter === "working") && !computers.every(isFresh);
   return (
     <main className="screen">
       <Title action={<IconButton icon="settings" label="Settings" onPress={() => push({ page: "settings" })} />}>Sessions</Title>
@@ -50,14 +53,14 @@ export function Sessions() {
         ))}
       </div>
       {computers.map((c) => (
-        <OnComputer key={c.id} computer={c} sessions={listed(desks[c.id]?.sessions).filter(FILTERS[filter].takes)} />
+        <OnComputer key={c.id} computer={c} sessions={shown(c, filter)} fresh={isFresh(c)} />
       ))}
-      {computers.some((c) => desks[c.id]?.sessions) && count(filter) === 0 && <Empty title={NONE[filter]} />}
+      {computers.some((c) => desks[c.id]?.sessions) && count(filter) === 0 && <Empty title={unknown ? "Nothing known of now" : NONE[filter]} />}
     </main>
   );
 }
 
-function OnComputer({ computer, sessions }: { computer: Computer; sessions: Session[] }) {
+function OnComputer({ computer, sessions, fresh }: { computer: Computer; sessions: Session[]; fresh: boolean }) {
   return (
     <section className="group">
       <ComputerLine computer={computer} />
@@ -65,7 +68,7 @@ function OnComputer({ computer, sessions }: { computer: Computer; sessions: Sess
       {sessions.length > 0 && (
         <ul className="card rows">
           {sessions.map((s) => (
-            <Row key={s.id} computer={computer.id} session={s} />
+            <Row key={s.id} computer={computer.id} session={s} fresh={fresh} />
           ))}
         </ul>
       )}
@@ -73,19 +76,19 @@ function OnComputer({ computer, sessions }: { computer: Computer; sessions: Sess
   );
 }
 
-function Row({ computer, session }: { computer: string; session: Session }) {
+function Row({ computer, session, fresh }: { computer: string; session: Session; fresh: boolean }) {
   return (
     <li>
-      <button type="button" className="row" onClick={() => push({ page: "session", computer, id: session.id })}>
-        <Mark name={nameOf(session)} engine={session.engine} look={lookOf(session)} />
+      <button type="button" className={fresh ? "row" : "row past"} onClick={() => push({ page: "session", computer, id: session.id })}>
+        <Mark name={nameOf(session)} engine={session.engine} look={fresh ? lookOf(session) : undefined} />
         <span className="row-words">
           <span className="row-top">
             <b>{nameOf(session)}</b>
             <time>{since(session.updatedAt)}</time>
           </span>
           {session.goal && <span className="muted">{session.goal}</span>}
-          <span className="state" data-state={waitsOnYou(session) ? "blocked" : bossHandles(session) ? "idle" : shownState(session)}>
-            {sessionLine(session)}
+          <span className="state" data-state={!fresh ? undefined : waitsOnYou(session) ? "blocked" : bossHandles(session) ? "idle" : shownState(session)}>
+            {lineOf(session, fresh)}
           </span>
         </span>
       </button>

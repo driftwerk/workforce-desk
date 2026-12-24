@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { listenToComputers } from "./computers";
+import { followKeyboard } from "./keyboard";
 import { followDesks } from "./live";
 import { Failed } from "./Failed";
 import { cameForward } from "./native";
@@ -16,6 +17,7 @@ const loud = (what: string) => (e: unknown) => console.error(`${what} failed:`, 
 
 restoreTheme();
 followDesks();
+followKeyboard();
 listenToComputers().catch(loud("following the computers"));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") cameForward().catch(loud("coming back"));

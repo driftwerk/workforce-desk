@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock, dayName } from "../../../src/floor/time";
-import { draft, mainBoss, markRead, NO_CHAT, readChat, readEarlier, say, sendAgain, shownIn, stopBoss, takeBack, useChats } from "../chat";
+import { bossOf, draft, markRead, NO_CHAT, readChat, readEarlier, say, sendAgain, shownIn, stopBoss, takeBack, useChats } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { readFloor, useLive } from "../live";
 import type { Computer } from "../native";
 import { chatWith, useNav } from "../nav";
-import { canTakeBack, type Outgoing } from "../outbox";
+import { canTakeBack, type Outbox, type Outgoing } from "../outbox";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
 import { Markdown } from "../Markdown";
 
@@ -41,7 +41,7 @@ const useListening = (computer: Computer, on: boolean): void =>
   useEffect(() => {
     if (!on || computer.link !== "online") return;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void Promise.all([readFloor(computer), readChat(computer.id)]);
+      if (document.visibilityState === "visible") void Promise.all([readFloor(computer.id), readChat(computer.id)]);
     }, LISTEN_MS);
     return () => clearInterval(timer);
   }, [computer, on]);
@@ -63,12 +63,13 @@ const useAwaited = (last: ChatMessage | undefined): boolean => {
 function Conversation({ computer }: { computer: Computer }) {
   const { id, name } = computer;
   const chat = useChats((s) => s.chats[id] ?? NO_CHAT);
-  const floor = useLive((s) => s.desks[id]?.floor);
-  const boss = mainBoss(floor?.bosses);
+  const desk = useLive((s) => s.desks[id]);
+  const known = useLive((s) => s.fresh[id]?.needs);
+  const boss = bossOf(desk);
   const online = computer.link === "online";
   const messages = shownIn(chat.messages);
   const last = messages.at(-1);
-  const working = boss?.state === "working";
+  const working = known !== undefined && known !== "unread" && boss?.state === "working";
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -83,12 +84,13 @@ function Conversation({ computer }: { computer: Computer }) {
     return (
       <main className="screen">
         <Bar title="Chat" note={name} onBack={null} />
-        <TroubleCard computer={computer} />
-        {floor ? (
+        <TroubleCard computer={computer} strip />
+        {desk?.standIn === null ? (
           <Empty title="No boss yet">Set one up in Desk on {name}, and talk to it from here.</Empty>
         ) : (
-          online && <Empty title="Getting your boss…" />
+          online && (known === "failed" ? <Empty title="Your boss couldn’t be read">Desk keeps trying.</Empty> : <Empty title="Getting your boss…" />)
         )}
+        <Unsent computer={computer} box={chat.outbox} />
       </main>
     );
   return (
@@ -100,17 +102,15 @@ function Conversation({ computer }: { computer: Computer }) {
         onBack={null}
         action={working && <IconButton icon="stop" label={`Stop ${boss.name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
       />
-      <TroubleCard computer={computer} />
+      <TroubleCard computer={computer} strip />
       <div className="talk" role="log" aria-label={`Conversation with ${boss.name}`}>
         {chat.more && online && <Button onPress={() => void readEarlier(id)}>Earlier messages</Button>}
         {messages.length === 0 && chat.outbox.length === 0 && <Empty title={`Say something to ${boss.name}`}>It runs your sessions and answers here.</Empty>}
         {messages.map((m, i) => (
           <Message key={m.id} message={m} day={dayName(m.at) !== dayName(messages[i - 1]?.at ?? "") ? dayName(m.at) : null} />
         ))}
-        {chat.outbox.map((m) => (
-          <Waiting key={m.id} computer={computer} message={m} />
-        ))}
-        {(chat.paused ?? boss.paused) && <p className="muted note">{chat.paused ?? boss.paused}</p>}
+        <Unsent computer={computer} box={chat.outbox} />
+        {boss.paused && <p className="muted note">{boss.paused}</p>}
         {stopNews && <p className="muted note">{stopNews}</p>}
         {chat.problem && online && (
           <p className="problem" role="alert">
@@ -130,7 +130,7 @@ function Conversation({ computer }: { computer: Computer }) {
               askStop(false);
               void stopBoss(id).then((stopped) => {
                 setStopNews(stopped === null ? null : stopped ? `You stopped ${boss.name}.` : `${boss.name} had already finished.`);
-                return Promise.all([readFloor(computer), readChat(id)]);
+                return Promise.all([readFloor(id), readChat(id)]);
               });
             }}
           >
@@ -168,6 +168,18 @@ const STANDS: Record<Outgoing["state"], string> = {
   refused: "Not sent",
 };
 
+/** What the person wrote that the conversation doesn't show yet. */
+const Unsent = ({ computer, box }: { computer: Computer; box: Outbox }) => (
+  <>
+    {box.map((m) => (
+      <Waiting key={m.id} computer={computer} message={m} />
+    ))}
+    {computer.link !== "online" && box.some((m) => m.state === "waiting") && (
+      <p className="muted note">What waits here goes when {computer.name} is back.</p>
+    )}
+  </>
+);
+
 function Waiting({ computer, message: m }: { computer: Computer; message: Outgoing }) {
   return (
     <div className="outgoing">
@@ -192,6 +204,13 @@ function Waiting({ computer, message: m }: { computer: Computer; message: Outgoi
 
 function Composer({ to, text, onChange, onSay }: { to: string; text: string; onChange: (text: string) => void; onSay: () => void }) {
   const ready = text.trim() !== "";
+  const field = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const { current } = field;
+    if (!current) return;
+    current.style.height = "auto";
+    current.style.height = `${current.scrollHeight}px`;
+  }, [text]);
   return (
     <form
       className="composer"
@@ -200,7 +219,7 @@ function Composer({ to, text, onChange, onSay }: { to: string; text: string; onC
         if (ready) onSay();
       }}
     >
-      <textarea aria-label={`Message ${to}`} placeholder={`Message ${to}`} rows={1} maxLength={20_000} value={text} onChange={(e) => onChange(e.target.value)} />
+      <textarea ref={field} aria-label={`Message ${to}`} placeholder={`Message ${to}`} rows={1} maxLength={20_000} value={text} onChange={(e) => onChange(e.target.value)} />
       <button type="submit" aria-label="Send" disabled={!ready}>
         <Icon name="send" />
       </button>

@@ -1,4 +1,6 @@
+import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
+import type { Session } from "../../src/hub/types";
 import type { Computer, LinkState, PairingEnd } from "./native";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
@@ -6,6 +8,15 @@ export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()
   if (!ago) return "Not seen yet";
   return ago === "just now" ? "Last seen just now" : `Last seen ${ago} ago`;
 };
+
+/** A session's line; what it was, when its computer hasn't said since. */
+export const lineOf = (s: Session, fresh: boolean): string => {
+  if (fresh) return sessionLine(s);
+  if (waitsOnYou(s)) return "Was waiting for you";
+  return isBusy(s) ? "Was working" : sessionLine(s);
+};
+
+export const isBusy = (s: Session): boolean => ["working", "starting"].includes(shownState(s)) || bossHandles(s);
 
 /** A computer's link in a word or two, beside its name. */
 export const linkWords = (c: Computer, now = Date.now()): string => {
@@ -34,7 +45,7 @@ export const troubleWith = (c: Computer, now = Date.now()): Trouble | null => {
     case "offline":
       return { title: "You’re offline", text: "This is what Desk last knew.", retry: false };
     case "asleep":
-      return { title: `${c.name} is asleep or off`, text: `${seenWords(c, now)}. This is what Desk last knew.`, retry: true };
+      return { title: `${c.name} is asleep or off`, text: `Nothing is lost. Anything you send waits on this phone until it’s back. ${seenWords(c, now)}.`, retry: true };
     case "unreachable":
       return { title: `Can’t reach ${c.name}`, text: "The relay between you isn’t answering. Desk keeps trying.", retry: true };
     case "refused":

@@ -35,7 +35,6 @@ export function IconButton({ icon, label, disabled = false, onPress }: { icon: I
   );
 }
 
-/** A tab's heading. */
 export function Title({ children, note, action }: { children: ReactNode; note?: ReactNode; action?: ReactNode }) {
   return (
     <header className="title">
@@ -86,10 +85,17 @@ export function ComputerLine({ computer }: { computer: Computer }) {
   );
 }
 
-/** Why a computer can't be reached, and trying it again. */
-export function TroubleCard({ computer }: { computer: Computer }) {
+/** Why a computer can't be reached, and trying it again; in a `strip` when
+ *  there's nothing the person can do. */
+export function TroubleCard({ computer, strip = false }: { computer: Computer; strip?: boolean }) {
   const trouble = troubleWith(computer);
   if (!trouble) return null;
+  if (strip && !trouble.retry)
+    return (
+      <p className="strip" role="status">
+        {trouble.title}. {trouble.text}
+      </p>
+    );
   return (
     <section className="card trouble" role="status">
       <div>
@@ -100,6 +106,9 @@ export function TroubleCard({ computer }: { computer: Computer }) {
     </section>
   );
 }
+
+/** What the person can do on a screen, at its foot. */
+export const Foot = ({ children }: { children: ReactNode }) => <footer className="foot">{children}</footer>;
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (

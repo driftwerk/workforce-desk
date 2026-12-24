@@ -30,7 +30,7 @@ export const need = (id: string, over: Partial<Need> = {}): Need => ({
   id,
   kind: "approval",
   who: { kind: "agent", id: "desk", name: "Desk", engine: null },
-  ask: `May I ${id}?`,
+  ask: `archive an email: ${id}`,
   options: null,
   since: ago(5),
   place: { kind: "agent" } as unknown as Need["place"],
@@ -73,7 +73,7 @@ export const computer = (id: string, over: Partial<Computer> = {}): Computer => 
   ...over,
 });
 
-export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [] });
+export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], agents: [{ id: "desk", name: "Desk", default: true }] });
 
 const REPLY = `Will do. While you were out:
 
@@ -83,6 +83,7 @@ const REPLY = `Will do. While you were out:
 
 /** A day's work, for the dev page. */
 export const sam = (): Person => ({
+  ...nobody(),
   sessions: [
     session("billing-retry", {
       goal: "Retry failed card payments",
@@ -109,8 +110,7 @@ export const sam = (): Person => ({
   needs: [
     need("push", {
       who: { kind: "session", id: "billing-retry", name: "billing-retry", engine: "claude" },
-      ask: "Push the billing fix to main?",
-      why: "git push origin main",
+      ask: "Run git push origin main?",
       since: ago(4),
       answer: { kind: "decide", at: { kind: "session", sessionId: "billing-retry", approvalId: "p1" } },
     }),
@@ -118,6 +118,20 @@ export const sam = (): Person => ({
       ask: "Desk paused itself: it spent today’s budget",
       since: ago(50),
       answer: { kind: "decide", at: { kind: "breaker", subject: "agent:desk" } },
+    }),
+    need("receipts", {
+      ask: "archive 12 emails",
+      since: ago(90),
+      answer: { kind: "decide", at: { kind: "batch", batch: "receipts", requestIds: Array.from({ length: 12 }, (_, i) => `r${i}`), from: "the scheduled job “Tidy the inbox”" } },
+    }),
+    need("currency", {
+      kind: "question",
+      who: { kind: "session", id: "search-speed", name: "search-speed", engine: "codex" },
+      ask: "Which shops should search cover first?",
+      options: ["The UK shop", "Every shop"],
+      chose: "The UK shop, if nobody answers",
+      since: ago(120),
+      answer: { kind: "decide", at: { kind: "session", sessionId: "search-speed", approvalId: "q1" } },
     }),
   ],
   items: [
@@ -145,6 +159,6 @@ export const sam = (): Person => ({
 export const priya = (): Person => ({
   ...nobody(),
   sessions: [session("price-list", { goal: "Priya’s price list", state: "working" })],
-  needs: [need("priya-asks", { ask: "Send Priya’s price list?" })],
+  needs: [need("priya-asks", { ask: "send an email: Priya’s price list" })],
   messages: [{ id: "p1", from: "assistant", text: "Your price list is nearly done, Priya.", at: ago(3) }],
 });

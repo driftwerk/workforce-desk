@@ -1,6 +1,7 @@
 /** A message to a boss that the conversation doesn't show yet. */
 export interface Outgoing {
   id: string;
+  agent: string;
   text: string;
   at: string;
   /** `waiting` to be sent; `held` by the computer until its boss is free;
@@ -13,7 +14,7 @@ export interface Outgoing {
 
 export type Outbox = readonly Outgoing[];
 
-export const outgoing = (text: string, id: string, at: string): Outgoing => ({ id, text, at, state: "waiting", tried: false });
+export const outgoing = (agent: string, text: string, id: string, at: string): Outgoing => ({ id, agent, text, at, state: "waiting", tried: false });
 
 /** The message to send now, one at a time and in order: none while one is
  *  on its way, or once one was refused. */
@@ -38,8 +39,12 @@ export const reopened = (box: Outbox): Outbox => box.map((m) => (m.state === "se
  *  computer keeps it under the id with a mark of its own before it. */
 const isCopy = (clientId: string | undefined, id: string): boolean => !!clientId && (clientId === id || clientId.endsWith(`:${id}`));
 
-/** `box` without what the conversation holds. */
-export const settled = (box: Outbox, clientIds: readonly (string | undefined)[]): Outbox => {
-  const left = box.filter((m) => !clientIds.some((c) => isCopy(c, m.id)));
+export const keptOf = (box: Outbox): ReadonlySet<string> => new Set(box.filter((m) => m.state === "kept").map((m) => m.id));
+
+/** `box` without what the conversation holds: what it shows under
+ *  `clientIds`, and what the computer had (`kept`) before it was read, which
+ *  may have gone past the part that was. */
+export const settled = (box: Outbox, clientIds: readonly (string | undefined)[], kept: ReadonlySet<string>): Outbox => {
+  const left = box.filter((m) => !kept.has(m.id) && !clientIds.some((c) => isCopy(c, m.id)));
   return left.length === box.length ? box : left;
 };

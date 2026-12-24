@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { paired, useComputers } from "./computers";
 import { Icon, type IconName } from "./icons";
 import { heardNews, useLive } from "./live";
@@ -35,10 +35,25 @@ const Over = ({ page }: { page: Page }) => {
   }
 };
 
+/** Takes VoiceOver to the heading of the screen that opened, or that was
+ *  come back to. */
+const useHeadingRead = (over: Page | undefined): void => {
+  const was = useRef(over);
+  useEffect(() => {
+    if (was.current === over) return;
+    was.current = over;
+    const heading = document.querySelector<HTMLElement>(over ? ".over h1, .screen.plain h1" : ".tabbed h1");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, [over]);
+};
+
 export function App() {
   usePaintedTheme();
   const list = useComputers((s) => s.list);
   const over = useNav((s) => s.over.at(-1));
+  useHeadingRead(over);
   if (!list) return null;
   const removed = list.find((c) => c.link === "removed");
   if (over?.page === "pair") return <Pair />;

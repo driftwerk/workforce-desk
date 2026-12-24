@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { canTakeBack, changed, nextOf, outgoing, reopened, settled } from "./outbox";
+import { canTakeBack, changed, keptOf, nextOf, outgoing, reopened, settled } from "./outbox";
 
-const box = [outgoing("one", "a", "t"), outgoing("two", "b", "t")];
+const box = [outgoing("desk", "one", "a", "t"), outgoing("desk", "two", "b", "t")];
 
 describe("messages still to go", () => {
   it("go one at a time, in the order they were written", () => {
@@ -23,7 +23,13 @@ describe("messages still to go", () => {
     expect(nextOf(reopened(changed(box, "a", { state: "sending", tried: true })))).toMatchObject({ id: "a", tried: true }));
 
   it("leave once the conversation holds them, by their own id", () => {
-    expect(settled(box, ["theirs:phone:1:a", undefined]).map((m) => m.id)).toEqual(["b"]);
-    expect(settled(box, ["theirs:xa", "elsewhere"])).toBe(box);
+    expect(settled(box, ["theirs:phone:1:a", undefined], new Set()).map((m) => m.id)).toEqual(["b"]);
+    expect(settled(box, ["theirs:xa", "elsewhere"], new Set())).toBe(box);
+  });
+
+  it("leave when the computer had them before the conversation was read, shown there or not", () => {
+    const sent = changed(box, "a", { state: "kept" });
+    expect(settled(sent, [undefined], keptOf(sent)).map((m) => m.id)).toEqual(["b"]);
+    expect(settled(sent, [undefined], keptOf(box))).toBe(sent);
   });
 });
