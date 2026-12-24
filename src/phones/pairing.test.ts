@@ -77,6 +77,7 @@ describe("how far a code has come", () => {
     ["is turned down when it ended anyway", declining, { state: "expired" }, over("declined")],
     ["was connected before it was turned down", declining, { state: "paired", phone: "p1" }, { at: "paired", name: "Pocket", phone: "p1", unwanted: true }],
     ["isn't said to be turned down when nobody knows", declining, { state: "gone" }, over("unsure")],
+    ["ends with its relay though allowed", finishing, { state: "ended", reason: "relayChanged", error: "x" }, over("relay_changed")],
     ["is lost by its phone", finishing, { state: "lost" }, over("lost")],
     ["is turned down", waiting, { state: "declined" }, over("declined")],
     ["ends in the hub's words when it gives any", code, { state: "ended", reason: "later", error: "The phone let go." }, { at: "over", why: null, said: "The phone let go.", again: "New code" }],
@@ -122,6 +123,7 @@ describe("a refusal", () => {
     "relay_too_many",
     "relay_too_many_new",
     "relay_full",
+    "relay_unread",
     "desk_only",
     "unavailable",
   ] as const)("%s is said in plain words", (why) => {
