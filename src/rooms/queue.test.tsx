@@ -133,6 +133,20 @@ describe("typing while an agent works", () => {
     expect(screen.getByRole("button", { name: "Stop Allan" })).toBeTruthy();
   });
 
+  it("keeps what you write as the turn ends, which the hub answers as the next turn: nothing is lost or sent again", async () => {
+    const { s, ref } = await working();
+    act(() => type("and the staging one"));
+    const next = s.chats[1]!.turn_ref as string;
+    await ends(s, ref);
+    act(() => s.receive({ type: "typing", session_id: "s-allan", turn_ref: next }));
+    expect(s.chats).toHaveLength(2);
+    expect(useChat.getState().queues[KEY]?.items ?? []).toEqual([]);
+    expect(screen.getByText("and the staging one")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop Allan" })).toBeTruthy();
+    await ends(s, next);
+    expect(s.chats).toHaveLength(2);
+  });
+
   it("queues what you write behind what's queued already, to go together when the turn ends", async () => {
     const { s } = await working();
     act(() => queue("and the staging one"));
