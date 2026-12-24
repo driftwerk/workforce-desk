@@ -45,6 +45,7 @@ vi.mock("../library/feeds", () => ({
 }));
 
 const { HubLink, LINK_PATH } = await import("./link");
+const { probeLink } = await import("./probe");
 const { CATCH_UP_RETRY_MS, followHubs, sinceOf, SINCE_MARGIN_MS } = await import("./follow");
 const { useChat } = await import("../chat/store");
 const { useUnread } = await import("../unread/summary");
@@ -198,7 +199,7 @@ describe("a hub link", () => {
   it("is given up on a hub too old to have one, until it is paired again", async () => {
     const unavailable = vi.fn();
     vi.stubGlobal("fetch", vi.fn(async () => new Response("not found", { status: 404 })));
-    new HubLink(hub, events({ unavailable }));
+    new HubLink(hub, events({ unavailable }), probeLink);
     const s = FakeSocket.find("/ws/desk")!;
     s.drop();
     await vi.waitFor(() => expect(unavailable).toHaveBeenCalledWith("legacy"));
@@ -210,7 +211,7 @@ describe("a hub link", () => {
       "fetch",
       vi.fn(async (u: URL | string) => (new URL(u).pathname === "/api/me" ? new Response("", { status: 401 }) : new Response("", { status: 400 }))),
     );
-    new HubLink(hub, events({ unavailable }));
+    new HubLink(hub, events({ unavailable }), probeLink);
     FakeSocket.find("/ws/desk")!.drop();
     await vi.waitFor(() => expect(unavailable).toHaveBeenCalledWith("unlinked"));
   });
@@ -218,7 +219,7 @@ describe("a hub link", () => {
   it("reconnects after a link that was open drops", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
     const unavailable = vi.fn();
-    new HubLink(hub, events({ unavailable }));
+    new HubLink(hub, events({ unavailable }), probeLink);
     await Promise.resolve();
     FakeSocket.find("/ws/desk")!.drop();
     await Promise.resolve();
@@ -247,7 +248,7 @@ describe("a hub link", () => {
   it("says which change a signal is, and that a link once open dropped", async () => {
     const changed = vi.fn();
     const closed = vi.fn();
-    new HubLink(hub, events({ changed, closed }));
+    new HubLink(hub, events({ changed, closed }), probeLink);
     const s = FakeSocket.find("/ws/desk")!;
     await Promise.resolve();
     s.receive({ type: "usage_changed" });
