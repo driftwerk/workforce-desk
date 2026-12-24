@@ -14,7 +14,7 @@ const NO_LINKS: Readonly<Record<string, Link>> = {};
 /** The columns of links each feed of `spec` gives, by feed. */
 const linkColumns = (spec: WidgetSpec | null): Map<string, string[]> =>
   (spec?.parts ?? []).reduce((found, { feed, view }) => {
-    const link = view.kind === "timeline" || view.kind === "log" ? view.link : undefined;
+    const link = "link" in view ? view.link : undefined;
     return link ? found.set(feed, [...(found.get(feed) ?? []), link]) : found;
   }, new Map<string, string[]>());
 
@@ -30,12 +30,13 @@ const linkedFrom = (hubId: string, frame: FeedFrame, columns: readonly string[])
  *  `links`) read on the hub it links to, and the links another hub's data
  *  gives made ones this computer opens; the lines on how that data stands,
  *  whether a hub it's read on is down or gone, and each helper its feeds
- *  wait for, with a feed that waits for it. */
+ *  wait for, with a feed that waits for it; and whether those lines are
+ *  all there is to show, no feed having data and each saying why. */
 export function useWidgetFeeds(
   hubId: string,
   spec: WidgetSpec | null,
   links: Readonly<Record<string, Link>>,
-): { frames: Record<string, FeedFrame | undefined>; lines: string[]; stale: boolean; grants: [string, FeedRef][] } {
+): { frames: Record<string, FeedFrame | undefined>; lines: string[]; stale: boolean; grants: [string, FeedRef][]; linesOnly: boolean } {
   const localId = useChat((s) => s.hubs.find((h) => h.local)?.id);
   const own = hubId === localId;
   const hubs = useChat((s) => s.hubs);
@@ -66,7 +67,10 @@ export function useWidgetFeeds(
       }),
     ),
   ];
-  return { frames, lines, stale: unreachable.length > 0 || unlinked.length > 0, grants };
+  const refused = ([id, r]: [string, FeedRef]): boolean =>
+    !frames[id] && (unlinked.includes(r.hubId) || unreachable.includes(r.hubId) || !!feeds[id]?.missing || !!feeds[id]?.error);
+  const linesOnly = Object.keys(refs).length > 0 && Object.entries(refs).every(refused);
+  return { frames, lines, stale: unreachable.length > 0 || unlinked.length > 0, grants, linesOnly };
 }
 
 /** A widget as a card: its title, the tools its data comes from and any
@@ -95,7 +99,7 @@ export function WidgetCard({
   children?: ReactNode;
 }) {
   const valid = useMemo(() => validateWidget(spec), [spec]);
-  const { frames, lines, stale, grants } = useWidgetFeeds(hubId, valid.ok ? valid.spec : null, links);
+  const { frames, lines, stale, grants, linesOnly } = useWidgetFeeds(hubId, valid.ok ? valid.spec : null, links);
   const title = (valid.ok && valid.spec.title) || name;
   return (
     <section className={`lib-widget${stale ? " lib-stale" : ""}${className ? ` ${className}` : ""}`} aria-label={title}>
@@ -104,7 +108,7 @@ export function WidgetCard({
         {source && <span className="lib-source">{source}</span>}
         {badge}
       </header>
-      {valid.ok ? <WfWidget spec={valid.spec} frames={frames} open={openLink} /> : <p className="small state-blocked">This widget can’t be shown: {valid.error}</p>}
+      {!valid.ok ? <p className="small state-blocked">This widget can’t be shown: {valid.error}</p> : !linesOnly && <WfWidget spec={valid.spec} frames={frames} open={openLink} />}
       {lines.map((l) => (
         <p key={l} className="small muted lib-feed-line">
           {l}

@@ -133,7 +133,7 @@ function AppHead({ held: { hubId, item } }: { held: Held }) {
 function Running({ held, spec }: { held: Held; spec: AppSpec }) {
   const { hubId, item } = held;
   const links = useMemo(() => linksOf(item), [item]);
-  const { frames, lines, stale, grants } = useWidgetFeeds(hubId, spec, links);
+  const { frames, lines, stale, grants, linesOnly } = useWidgetFeeds(hubId, spec, links);
   const runs = useChat((s) => !!s.hubFeatures[hubId]?.has(APPS_FEATURE));
   const unreachable = useFeeds((s) => !!s.unreachable[hubId]);
   const [picks, setPicks] = useState<Record<number, Picks>>({});
@@ -213,7 +213,7 @@ function Running({ held, spec }: { held: Held; spec: AppSpec }) {
       <div className="lib-app-body">
         <section className={`lib-app-card${stale ? " lib-stale" : ""}`} aria-label={spec.title ?? item.name}>
           {spec.title && <b className="lib-widget-title">{spec.title}</b>}
-          <WfWidget spec={spec} frames={frames} picks={picking} open={openLink} />
+          {!linesOnly && <WfWidget spec={spec} frames={frames} picks={picking} open={openLink} />}
           {lines.map((l) => (
             <p key={l} className="small muted lib-feed-line">
               {l}
