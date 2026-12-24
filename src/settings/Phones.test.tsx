@@ -748,6 +748,37 @@ it("keeps a code that shows while the relay can't be read for a moment", async (
   expect(text()).toContain("may be out of date");
 });
 
+it("offers the choice again when making a code finds that it can't be read", async () => {
+  api.link = KEEPS;
+  await show();
+  api.refuse.offer = new HubError(503, "can't be read", "relay_unread");
+  api.link = new HubError(503, "can't be read", "relay_unread");
+  await press("Connect a phone");
+  expect(text()).toContain("Choose one again, below.");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  api.refuse = {};
+  api.setRelay = async () => (api.link = KEEPS);
+  await pickRelay("Desk’s own");
+  await press("Change it");
+  await press("Connect a phone");
+  expect(code()).toBeTruthy();
+});
+
+it("says the relay was changed when that ends a phone's pairing after Allow", async () => {
+  api.link = KEEPS;
+  await show();
+  await press("Connect a phone");
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+  await pass(UNREAD_MS);
+  await press("They match, allow it");
+  api.states.o1 = { state: "ended", reason: "relayChanged", error: "x" };
+  await pass(LOOK_MS);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(text()).toContain("This computer’s relay was changed. Make a new code.");
+  expect(text()).not.toContain("went away");
+});
+
 it("offers no new choice while the relay only can't be read just now, and keeps trying", async () => {
   api.link = new HubError(503, "no", "unavailable");
   api.phones = [phone()];
