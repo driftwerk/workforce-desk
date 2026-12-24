@@ -1,8 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { HubError } from "../hub/client";
-import type { SlackApi, SlackJoined, SlackReading as Reading, SlackWorkspace } from "../hub/slack";
+import type { AgentBot, SendRule, SlackApi, SlackJoined, SlackReading as Reading, SlackWorkspace } from "../hub/slack";
+import type { HubAccount } from "../chat/types";
+import { useChat } from "../chat/store";
+import { draftsMoved } from "../rooms/SlackDraft";
 import { SlackReading } from "./SlackReading";
+import { SlackBots, botRequest, botState } from "./SlackSending";
 
 const NOTHING: Reading = { dms: false, mentions: false, channels: [] };
 
@@ -13,6 +17,7 @@ const workspace = (w: Partial<SlackWorkspace> = {}): SlackWorkspace => ({
   url: "https://acme.slack.com/",
   connection: "all~~default",
   reading: NOTHING,
+  sends: true,
   ...w,
 });
 
@@ -36,6 +41,21 @@ class FakeSlack implements SlackApi {
   quote = async () => {
     throw new HubError(404, "gone");
   };
+  draft = async () => {
+    throw new HubError(404, "gone");
+  };
+  send = this.draft;
+  discard = this.draft;
+  restore = this.draft;
+  rules = async (): Promise<SendRule[]> => this.ruled;
+  ruled: SendRule[] = [];
+  keptRules: SendRule[] = [];
+  keepRule = async (rule: SendRule) => {
+    this.keptRules.push(rule);
+    this.ruled = rule.rule === "ask" ? this.ruled.filter((r) => r.target !== rule.target) : [rule];
+    return rule;
+  };
+  bots = async (): Promise<{ agents: AgentBot[]; running: boolean }> => ({ agents: [], running: true });
 }
 
 const settled = () => act(async () => new Promise((r) => setTimeout(r, 0)));
@@ -151,4 +171,77 @@ it("is left out on a hub from before Slack reading", async () => {
   const { container } = render(<SlackReading api={slack} signedIn={1} />);
   await settled();
   expect(container.textContent).toBe("");
+});
+
+describe("posting to Slack for the person", () => {
+  const rule: SendRule = { team: "T1", target: "C0OPS", targetName: "#ops", voice: "person", rule: "send" };
+
+  it("says where Desk can't post yet, and lists where it needn't ask", async () => {
+    const slack = new FakeSlack([workspace({ sends: false })]);
+    slack.ruled = [rule];
+    render(<SlackReading api={slack} signedIn={1} sending={{ connections: null, ask: () => true }} />);
+    await settled();
+    expect(screen.getByRole("group", { name: "Let Desk send in Acme" }).textContent).toContain("Desk can’t post for you in Acme yet.");
+    const kind = screen.getByRole("combobox", { name: "Posting to #ops" }) as HTMLSelectElement;
+    expect(kind.value).toBe("send");
+    expect(screen.getByRole("list", { name: "Where agents post without asking, or never post" }).textContent).toContain("Acme · as you");
+    fireEvent.change(kind, { target: { value: "ask" } });
+    await settled();
+    expect(slack.keptRules).toEqual([{ ...rule, rule: "ask" }]);
+    expect(screen.queryByRole("combobox", { name: "Posting to #ops" })).toBeNull();
+  });
+
+  it("reads the rules again when the hub says they moved", async () => {
+    useChat.setState({ hubs: [{ id: "local", url: "http://local", label: "This computer", local: true, revision: "a" } as HubAccount] });
+    const slack = new FakeSlack([workspace()]);
+    render(<SlackReading api={slack} signedIn={1} sending={{ connections: null, ask: () => true }} />);
+    await settled();
+    expect(screen.queryByRole("combobox", { name: "Posting to #ops" })).toBeNull();
+    slack.ruled = [{ ...rule, rule: "never" }];
+    act(() => draftsMoved("local"));
+    await settled();
+    expect((screen.getByRole("combobox", { name: "Posting to #ops" }) as HTMLSelectElement).value).toBe("never");
+  });
+
+  it("is left out where it isn't asked for", async () => {
+    const slack = new FakeSlack([workspace({ sends: false })]);
+    render(<SlackReading api={slack} signedIn={1} />);
+    await settled();
+    expect(screen.queryByRole("region", { name: "Posting to Slack for you" })).toBeNull();
+  });
+});
+
+describe("the agents' own Slack bots", () => {
+  const bot = (b: Partial<AgentBot> = {}): AgentBot => ({ agent: "lattice", name: "Lattice", workspaces: [], pasted: false, ...b });
+
+  it("show connected, pasted keys too, and ask an agent without one to set it up", async () => {
+    const slack = new FakeSlack([]);
+    slack.bots = async () => ({
+      agents: [
+        bot({ workspaces: [{ workspace_id: "acme", connected: true, bot_name: "Lattice", bot_user_id: "U0B", reason: null }] }),
+        bot({ agent: "allan", name: "Allan", pasted: true }),
+        bot({ agent: "kai", name: "Kai" }),
+      ],
+      running: true,
+    });
+    const asked: [string, string][] = [];
+    render(
+      <SlackBots
+        api={slack}
+        ask={(id, text) => {
+          asked.push([id, text]);
+          return true;
+        }}
+      />,
+    );
+    await settled();
+    expect(screen.getByRole("group", { name: "Lattice’s Slack bot" }).textContent).toContain("Connected · Lattice in acme");
+    expect(screen.getByRole("group", { name: "Allan’s Slack bot" }).textContent).toContain("Connected · with the bot token kept for it");
+    expect(screen.queryByRole("button", { name: "Ask Allan to set it up" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask Kai to set it up" }));
+    expect(asked).toEqual([["kai", botRequest]]);
+    expect(botState(bot({ workspaces: [{ workspace_id: "acme", connected: false, bot_name: null, bot_user_id: null, reason: "token revoked" }] }))).toBe(
+      "Not connected · token revoked",
+    );
+  });
 });

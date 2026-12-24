@@ -46,7 +46,7 @@ export const whyRead = (q: SlackQuote): string =>
       ? "Read because it mentions you, which you let agents read."
       : `Read from ${q.channelName ? `#${q.channelName}` : "a channel"}, one of the channels you let agents read.`;
 
-function QuoteCard({ hubId, id, label }: { hubId: string; id: string; label: string }) {
+export function QuoteCard({ hubId, id, label }: { hubId: string; id: string; label: string }) {
   const linked = useChat((s) => s.hubs.some((h) => h.id === hubId));
   const [shown, setShown] = useState<Shown>(null);
 

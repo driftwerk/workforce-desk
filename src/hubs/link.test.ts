@@ -54,6 +54,7 @@ const { probeLink } = await import("./probe");
 const { CATCH_UP_RETRY_MS, followHubs, sinceOf, SINCE_MARGIN_MS } = await import("./follow");
 const { useChat } = await import("../chat/store");
 const { useUnread } = await import("../unread/summary");
+const { useDraftsMoved } = await import("../rooms/SlackDraft");
 
 const hub: HubAccount = { id: "dw", label: "Driftwerk", url: "https://dw.example.com", local: false, revision: "tok" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -243,11 +244,13 @@ describe("a hub link", () => {
     s.receive({ type: "floor_changed" });
     s.receive({ type: "usage_changed" });
     s.receive({ type: "pipelines_changed" });
+    s.receive({ type: "drafts_changed" });
     s.receive({ type: "appearance_changed" });
     s.receive({ type: "something_else" });
     s.receive({ type: "toString" });
     expect(floor.asked).toEqual([["dw"], ["dw"]]);
     expect(library).toEqual(["moved floor dw", "moved usage dw", "moved pipelines dw"]);
+    expect(useDraftsMoved.getState().moved.dw).toBe(1);
     s.drop();
     expect(floor.unheard).toEqual(["dw"]);
   });
@@ -263,6 +266,7 @@ describe("a hub link", () => {
     s.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" });
     s.receive({ type: "library_changed" });
     s.receive({ type: "pipelines_changed" });
+    s.receive({ type: "drafts_changed" });
     s.receive({ type: "appearance_changed" });
     expect(changed.mock.calls).toEqual([
       ["usage", null],
@@ -270,6 +274,7 @@ describe("a hub link", () => {
       ["channels", { agentId: "allan", channel: "desk:thread:row-1" }],
       ["library", null],
       ["pipelines", null],
+      ["drafts", null],
       ["appearance", null],
     ]);
     s.drop();

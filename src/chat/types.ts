@@ -234,6 +234,8 @@ export interface ChatMessage {
   pointer?: ChannelPointer;
   /** Your words, moved to the work channel of this conversation. */
   moved?: string;
+  /** The Slack draft it carries the card of, for you to send or not. */
+  slackDraft?: string;
   /** A command the hub answered itself (`/status`, `cmd: help`, an unknown
    *  `/word`), or its answer: shown as a command, kept nowhere, and so
    *  shown only here, settled. */
@@ -473,6 +475,8 @@ export interface DeskMark {
   /** Your words in a boss's main DM, moved to the work channel of this
    *  conversation: the row is now a line pointing there. */
   moved?: string;
+  /** The Slack draft an agent asked to post, whose card this row carries. */
+  draft?: string;
 }
 
 /** Where a row of a boss's main DM points: the work channel's

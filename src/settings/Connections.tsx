@@ -29,6 +29,7 @@ import { slackOf, type SlackApi } from "../hub/slack";
 import { BankSkills } from "./BankSkills";
 import { CopyOffers } from "./CopyOffers";
 import { SlackReading } from "./SlackReading";
+import { SlackBots } from "./SlackSending";
 
 
 /** `text` ending as a sentence does. */
@@ -137,6 +138,14 @@ export const carryOver = async (
 const localApi = (): ConnectionsApi | null => {
   const hub = useChat.getState().hubs.find((h) => h.local);
   return hub ? connectionsOf(hub) : null;
+};
+
+/** Asks agent `id` to do `text` in its DM, which Settings closes to show;
+ *  whether it could be asked. */
+const askClosing = (id: string, text: string): boolean => {
+  const asked = askAgent(id, text);
+  if (asked) useUi.getState().closeSettings();
+  return asked;
 };
 
 /** What agents read of the person's Slack on the local hub. */
@@ -387,7 +396,8 @@ function ServiceCard({
             </div>
           )}
           {c.id === "bank" && <BankSkills />}
-          {slack && count > 0 && <SlackReading api={slack} signedIn={count} />}
+          {slack && count > 0 && <SlackReading api={slack} signedIn={count} sending={{ connections: { api, connector: c }, ask: askClosing }} />}
+          {slack && <SlackBots api={slack} ask={askClosing} />}
           {adding && (
             <AddConnection
               api={api}

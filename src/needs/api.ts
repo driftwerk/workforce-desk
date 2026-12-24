@@ -65,6 +65,9 @@ export interface Need {
   plan?: { id: string; revision: number };
   /** The agent's request to talk to another it is: deciding it settles it. */
   talk?: { id: string };
+  /** The Slack message an agent drafted for you it is: sending it or not
+   *  settles it. */
+  draft?: { id: string };
   /** Moves when what it asks does; absent from older hubs. */
   revision?: string;
 }

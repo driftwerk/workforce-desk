@@ -31,6 +31,7 @@ import { useDesk } from "../hub/store";
 import { HubLink, type Changed, type ChangedIn, type Delivered } from "./link";
 import { probeLink } from "./probe";
 import { activeConversations } from "./surface";
+import { draftsMoved } from "../rooms/SlackDraft";
 
 // Desk's links to its hubs: one per paired hub, from the main window only.
 // On every `hello` (a link opened, or opened again) each conversation that
@@ -210,6 +211,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
     void calendarsMoved(hub);
     void readMoved(hub.id, what);
   } else if (what === "talks") void talksMoved(hub);
+  else if (what === "drafts") draftsMoved(hub.id);
   else if (what === "library") {
     void readLibrary(hub);
     void readWatched(hub.id);

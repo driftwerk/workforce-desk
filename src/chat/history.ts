@@ -81,6 +81,7 @@ export const fromHub = (m: HubMessage): ChatMessage => {
         }
       : {}),
     ...(typeof m.mark?.moved === "string" ? { moved: m.mark.moved } : {}),
+    ...(typeof m.mark?.draft === "string" && m.from !== "user" ? { slackDraft: m.mark.draft } : {}),
     ...(m.desk && m.from !== "user" ? { desk: m.desk } : {}),
     ...(author ? { author } : {}),
     ...(m.mark?.delivery ? { delivery: m.mark.delivery } : {}),
