@@ -6,7 +6,8 @@ import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
 import { mainKey, threadChannel, threadKey, type ThreadSummary } from "../chat/thread";
-import { canStartThreads, useRepliesInThreads } from "../chat/threadReplies";
+import { canStartThreads, isCommand, useRepliesInThreads } from "../chat/threadReplies";
+import { useHubCommands } from "../chat/commands";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
@@ -21,7 +22,7 @@ import { PendingSetups } from "../chat/SetupCard";
 import { relayedOf } from "../chat/relayed";
 import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
 import { sendWithFiles, unreachable } from "../attachments/send";
-import { DmMessage } from "./Rooms";
+import { DmMessage, waitsInQueue } from "./Rooms";
 import { JumpPill } from "./JumpPill";
 import { repliesText } from "./ThreadBar";
 import { dayClock } from "../floor/time";
@@ -237,11 +238,14 @@ const ThreadComposer = memo(function ThreadComposer({
   const copies = !channel && !(always && canStartThreads(features) && !channelsOn(updates, features));
   const waiting = useChat((s) => !!s.queues[keyOf]?.items.length && !s.queues[keyOf]!.paused);
   const holding = busy || waiting;
+  const hubCommands = useHubCommands(hub);
+  const waits = (text: string, files: boolean) => waitsInQueue({ busy, waiting, followsUp: false, command: isCommand(text, hubCommands), files });
   const [draft, setDraft] = useDraft(draftKey.dm(keyOf));
   const [also, setAlso] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const name = agent.name;
+  const queues = waits(draft, !!files.pending.length);
   const copied = (text: string) => {
     if (also && copies && text) void copyReply(keyOf, text).then((ok) => !ok && setProblem("Your reply is in the thread, but the chat didn’t take a copy."));
   };
@@ -252,7 +256,7 @@ const ThreadComposer = memo(function ThreadComposer({
     if (sending || (!text && !picked.length)) return;
     setProblem(null);
     if (!picked.length) {
-      if (holding) enqueue(keyOf, text);
+      if (waits(text, false)) enqueue(keyOf, text);
       else if (!send(keyOf, text)) return setProblem(unreachable(name));
       setDraft("");
       copied(text);
@@ -260,7 +264,7 @@ const ThreadComposer = memo(function ThreadComposer({
       return;
     }
     setSending(true);
-    sendWithFiles({ hub, agent: agent.id, name, to: keyOf, channel: threadChannel(parent), text, picked, waits: (now) => now.busy || now.waiting })
+    sendWithFiles({ hub, agent: agent.id, name, to: keyOf, channel: threadChannel(parent), text, picked, waits: (now) => waitsInQueue({ ...now, followsUp: false, command: isCommand(text, hubCommands), files: true }) })
       .then(() => {
         setDraft("");
         files.sent(picked);
@@ -296,8 +300,8 @@ const ThreadComposer = memo(function ThreadComposer({
           <input type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} /> Also send to the chat
         </label>
       )}
-      <button type="submit" className="btn btn-signal composer-send" disabled={sending || (!draft.trim() && !files.pending.length) || (!holding && !connected)}>
-        {sending ? "Sending…" : holding ? "Queue" : channel ? "Send" : "Reply"}
+      <button type="submit" className="btn btn-signal composer-send" disabled={sending || (!draft.trim() && !files.pending.length) || (!queues && !connected)}>
+        {sending ? "Sending…" : queues ? "Queue" : channel ? "Send" : "Reply"}
       </button>
       {problem && (
         <p className="composer-note small" role="status">

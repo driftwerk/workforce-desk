@@ -3,7 +3,7 @@ import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
-import { LIBRARY_FEATURE, libraryOf, type Item, type ItemDetail, type LibraryQuery } from "./api";
+import { LIBRARY_FEATURE, libraryOf, type Acted, type Click, type Item, type ItemDetail, type ItemKind, type LibraryQuery, type Undone } from "./api";
 import { UNLINKED_HUB } from "./words";
 
 // Your Library across your hubs: read from each hub that keeps one when its
@@ -28,10 +28,16 @@ interface Library {
   /** Hubs whose last read failed. */
   failed: Record<string, true>;
   query: LibraryQuery;
+  /** The kind of item the Library shows. */
+  kind: ItemKind;
   picked: Picked | null;
+  /** The app open in the Apps view. */
+  app: Picked | null;
 }
 
-export const useLibrary = create<Library>(() => ({ items: {}, failed: {}, query: { status: null, q: "" }, picked: null }));
+const EMPTY = (): Library => ({ items: {}, failed: {}, query: { status: null, q: "" }, kind: "widget", picked: null, app: null });
+
+export const useLibrary = create<Library>(EMPTY);
 
 /** Your hubs that keep a Library. */
 export const libraryHubs = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount[] =>
@@ -42,6 +48,12 @@ export const libraryHubs = (s: { hubs: readonly HubAccount[]; hubFeatures: Recor
 export const hubNamed = (hubs: readonly HubAccount[], id: string): string => hubs.find((h) => h.id === id)?.label ?? UNLINKED_HUB;
 
 const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs.find((h) => h.id === hubId);
+
+const hubFor = (hubId: string): HubAccount => {
+  const hub = hubOf(hubId);
+  if (!hub) throw new Error("That workspace isn’t paired any more.");
+  return hub;
+};
 
 const sameAccount = (a: HubAccount | undefined, b: HubAccount): boolean => !!a && a.url === b.url && a.revision === b.revision;
 
@@ -81,6 +93,7 @@ export const libraryGone = (hubId: string): void =>
     items: without(s.items, hubId),
     failed: without(s.failed, hubId),
     picked: s.picked?.hubId === hubId ? null : s.picked,
+    app: s.app?.hubId === hubId ? null : s.app,
   }));
 
 /** Every item across your hubs, each hub's order kept. */
@@ -94,8 +107,29 @@ export const pickedItem = (s: Pick<Library, "items" | "picked">): Held | null =>
 
 export const pickItem = (picked: Picked | null): void => useLibrary.setState({ picked });
 
-/** Opens the Library. */
-export function openLibrary(): void {
+/** Your apps across your hubs: each hub's published ones and your drafts,
+ *  in its order. */
+export const appsOf = (items: Record<string, Item[]>): Held[] => allItems(items).filter(({ item }) => item.kind === "app");
+
+/** The app open in the Apps view, as it stands. */
+export const openedApp = (s: Pick<Library, "items" | "app">): Held | null => {
+  const item = s.app && s.items[s.app.hubId]?.find((x) => x.id === s.app!.id);
+  return item ? { hubId: s.app!.hubId, item } : null;
+};
+
+/** Opens app `app` in the Apps view. */
+export function openApp(app: Picked): void {
+  useLibrary.setState({ app });
+  useUi.getState().closeSettings();
+  useDesk.getState().setView("apps");
+}
+
+/** Shows the Library's items of kind `kind`. */
+export const showKind = (kind: ItemKind): void => useLibrary.setState({ kind });
+
+/** Opens the Library, on kind `kind` when given. */
+export function openLibrary(kind?: ItemKind): void {
+  if (kind) showKind(kind);
   useUi.getState().closeSettings();
   useDesk.getState().setView("library");
 }
@@ -136,8 +170,7 @@ export async function copyToLibrary(hubId: string, detail: ItemDetail, spec: unk
 /** Does `act` on hub `hubId`, then reads its Library again; the hub's
  *  refusal is thrown in its words. */
 async function acting(hubId: string, act: (api: ReturnType<typeof libraryOf>) => Promise<unknown>): Promise<void> {
-  const hub = hubOf(hubId);
-  if (!hub) throw new Error("That workspace isn’t paired any more.");
+  const hub = hubFor(hubId);
   try {
     await act(libraryOf(hub));
   } finally {
@@ -158,8 +191,14 @@ export async function removeItem(hubId: string, id: string): Promise<void> {
   useLibrary.setState((s) => (s.picked?.hubId === hubId && s.picked.id === id ? { picked: null } : s));
 }
 
+/** Runs `click` on app `id` of hub `hubId`. */
+export const actOn = (hubId: string, id: string, click: Click): Promise<Acted> => libraryOf(hubFor(hubId)).act(id, click);
+
+/** Puts back what click `action` on hub `hubId` did. */
+export const undoClick = (hubId: string, action: string): Promise<Undone> => libraryOf(hubFor(hubId)).undo(action);
+
 /** For a test: forget what was read. */
 export function resetLibrary(): void {
   begun.clear();
-  useLibrary.setState({ items: {}, failed: {}, query: { status: null, q: "" }, picked: null });
+  useLibrary.setState(EMPTY());
 }

@@ -1077,12 +1077,14 @@ describe("a boss's turn answering you in a thread", () => {
     expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
   });
 
-  it("queues what you write while it works only behind a queue, or for a command, or for an agent that isn't a boss", () => {
-    const base = { busy: true, waiting: false, followsUp: true, command: false };
+  it("queues what you write while it works only behind a queue, for a command, or files an agent that isn't a boss can't take mid-turn", () => {
+    const base = { busy: true, waiting: false, followsUp: true, command: false, files: false };
     expect(waitsInQueue(base)).toBe(false);
+    expect(waitsInQueue({ ...base, followsUp: false })).toBe(false);
     expect(waitsInQueue({ ...base, command: true })).toBe(true);
     expect(waitsInQueue({ ...base, busy: false, waiting: true })).toBe(true);
-    expect(waitsInQueue({ ...base, followsUp: false })).toBe(true);
-    expect(waitsInQueue({ ...base, busy: false, followsUp: false })).toBe(false);
+    expect(waitsInQueue({ ...base, files: true })).toBe(false);
+    expect(waitsInQueue({ ...base, followsUp: false, files: true })).toBe(true);
+    expect(waitsInQueue({ ...base, busy: false, followsUp: false, files: true })).toBe(false);
   });
 });
