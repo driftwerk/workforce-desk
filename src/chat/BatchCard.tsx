@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { decideApprovals, readBatch } from "../hubs/surface";
+import { allowBank, decideApprovals, readBatch, type BankChoice } from "../hubs/surface";
 import { useFloorRead } from "../floor/store";
 import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
 import "../styles/computer.css";
 import { Unconnected } from "./Approvals";
+import { BankGrant } from "./bankGrant";
 import { GrantButtons, GrantLines } from "./grant";
 import { cell, changes, folded, outcome, pending, sentence, summary, trusted, trustWords, UNDO, type BatchRequest, type BatchView, type ViewField } from "./batch";
 import { useChat } from "./store";
@@ -192,29 +193,43 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
   }, [done, told]);
   const tick = (ids: readonly string[], on: boolean) =>
     setUnticked((was) => new Set(on ? [...was].filter((id) => !ids.includes(id)) : [...was, ...ids]));
-  const decide = async (requests: readonly BatchRequest[], choice: PermissionChoice) => {
-    if (!hub || !requests.length || deciding.current) return;
+  /** Answers the card with `run`, once at a time, and reads it again. */
+  const answer = async (run: (at: HubAccount) => Promise<{ said: string; problem: string | null }>) => {
+    if (!hub || deciding.current) return;
     deciding.current = true;
     setBusy(true);
-    const approve = choice !== "deny_once";
-    const trust = approve && trustToday && view?.trustable ? { batch: batch.id, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } : undefined;
-    const answered = await decideApprovals(
-      hub,
-      requests.map((r) => ({ request_id: r.request_id, choice })),
-      trust,
-    ).then(
-      (results) => outcome(results, approve),
-      (e: unknown) => {
-        if (trust && e instanceof HubError && e.status === 403) setTrustToday(false);
-        return { said: "", problem: plainError(e) };
-      },
-    );
+    const answered = await run(hub);
     refocus.current = !!group.current?.contains(document.activeElement);
     await reread();
     deciding.current = false;
     setBusy(false);
     setTold(answered);
   };
+  const decide = async (requests: readonly BatchRequest[], choice: PermissionChoice) => {
+    if (!requests.length) return;
+    const approve = choice !== "deny_once";
+    const trust = approve && trustToday && view?.trustable ? { batch: batch.id, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } : undefined;
+    await answer((at) =>
+      decideApprovals(
+        at,
+        requests.map((r) => ({ request_id: r.request_id, choice })),
+        trust,
+      ).then(
+        (results) => outcome(results, approve),
+        (e: unknown) => {
+          if (trust && e instanceof HubError && e.status === 403) setTrustToday(false);
+          return { said: "", problem: plainError(e) };
+        },
+      ),
+    );
+  };
+  const allowAccounts = (request: BatchRequest, accounts: readonly BankChoice[]) =>
+    answer((at) =>
+      allowBank(at, request.request_id, accounts).then(
+        (status) => ({ said: status === "already_resolved" ? "It was already answered." : "", problem: null }),
+        (e: unknown) => ({ said: "", problem: plainError(e) }),
+      ),
+    );
   const grant = view?.grant;
   const alone = view?.requests.length === 1;
   const [question, ...lines] = view?.requests[0]?.reason.trim().split("\n") ?? [];
@@ -223,6 +238,9 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
   const problem = told?.problem ?? unread;
   const careful = view ? UNDO[view.undo] : null;
   const selected = waiting.filter((r) => !unticked.has(r.request_id));
+  /** A helper's ask to read your bank, alone on its card: answered by
+   *  ticking the accounts it may read. */
+  const ticks = grant?.bank && alone ? waiting[0] : undefined;
   return (
     <div ref={group} className="approval-batch" role="group" aria-label={view ? `${view.agent.name}’s requests` : "Approval"}>
       <p className="msg-text">{lead}</p>
@@ -254,7 +272,10 @@ export function BatchCard({ hubId, batch, said }: { hubId: string; batch: DeskBa
             ) : (
               <ApprovalTable view={view} unticked={unticked} onTick={tick} />
             )}
-            {view && grant && <GrantButtons everyone={grant.everyone} busy={busy} onAnswer={(choice) => void decide(alone ? waiting : selected, choice)} />}
+            {view && grant && ticks && (
+              <BankGrant hub={hub} requestId={ticks.request_id} busy={busy} onNo={() => void decide(waiting, "deny_once")} onAllow={(accounts) => void allowAccounts(ticks, accounts)} />
+            )}
+            {view && grant && !ticks && <GrantButtons everyone={grant.everyone} busy={busy} onAnswer={(choice) => void decide(alone ? waiting : selected, choice)} />}
             {view && !grant && (
               <span className="dm-action-buttons approval-buttons">
                 {view.trustable && (
