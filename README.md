@@ -20,6 +20,11 @@ Design: `workforce-public/docs/DESK_DESIGN.md`.
 - **`desk-tuple`** follows Tuple calls; **`desk-voice`** does wake-by-name (or
   listens for the one DM holding the microphone), speech-to-text and
   text-to-speech.
+- **Phones** reach the local hub through a relay, `https://relay.driftwerk.xyz`,
+  which passes on encrypted messages it can't read. The hub connects to it only
+  while a phone is paired or a code is showing (and, once a phone is removed,
+  until that phone was told, at most 30 days), so a Desk that never uses a
+  phone never contacts it.
 - **`@workforce/rich`** (from `workforce-public/packages/rich`) renders agents'
   tables, charts, forms, maps, diagrams and images.
 
@@ -41,8 +46,11 @@ cargo build -p desk-hubd --features dev-overrides
 DESK_HOME=/tmp/desk ./target/debug/desk-hubd --workforce ../workforce-public-desk/target/debug/workforce
 ```
 
-`--workforce` and `--memory` (and finding `workforce` or `vellev` on `PATH`)
-exist only in a build with `dev-overrides`. A release Desk Helper refuses them
+`--relay https://relay.example.com` has that hub's phones come through another
+relay.
+
+`--workforce`, `--memory` and `--relay` (and finding `workforce` or `vellev`
+on `PATH`) exist only in a build with `dev-overrides`. A release Desk Helper refuses them
 and starts only the programs installed beside it, because those programs are
 handed the hub's secrets. On macOS each must pass `codesign --verify --strict`
 against the helper's own team, and a helper signed by no team starts nothing.
