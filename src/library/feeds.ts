@@ -1,20 +1,26 @@
 import type { FeedFrame } from "@workforce/rich";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
+import { changedOf, type Changed } from "../hubs/link";
 import { libraryOf, type FeedRead, type Link, type Wire } from "./api";
+import { besideOf, composed, streamOf } from "./builtins";
 
 // The data of the feeds on screen, by hub and feed. A read is a watch: the
 // hub keeps a watched feed fresh for two minutes, so each hub's watched
 // feeds are read again every minute while any is on screen, and whenever
 // the hub says your Library changed, sending the fingerprints Desk has so
 // only what changed comes back. While a hub's link is down its feeds are
-// marked unreachable, and read again once it's back.
+// marked unreachable, and read again once it's back. A built-in feed, which
+// the hub serves live as you, is also read again whenever its hub says what
+// it shows moved; this computer's hub's are also read on every other hub,
+// and show them all.
 
 /** What Desk has of one feed's data. `missing` once the hub no longer
- *  has the feed; `grant` the helper whose OK, yours, it waits for. */
+ *  has the feed; `grant` the helper whose OK, yours, it waits for;
+ *  `movedBy`, what its hub says after which it's read again. */
 export interface FeedState {
   frame: FeedFrame | null;
   rows: number;
@@ -25,6 +31,7 @@ export interface FeedState {
   refreshing: boolean;
   sealed: boolean;
   missing: boolean;
+  movedBy: Changed[];
 }
 
 interface Feeds {
@@ -44,16 +51,17 @@ export const feedKey = (hubId: string, feedId: string): string => `${hubId}/${fe
 
 /** How many on screen watch each feed, by hub. */
 const watching = new Map<string, Map<string, number>>();
-const timers = new Map<string, ReturnType<typeof setInterval>>();
+let timer: ReturnType<typeof setInterval> | undefined;
 
-const GONE: FeedState = { frame: null, rows: 0, fingerprint: null, error: null, grant: null, fetched_at: null, refreshing: false, sealed: false, missing: true };
+const GONE: FeedState = { frame: null, rows: 0, fingerprint: null, error: null, grant: null, fetched_at: null, refreshing: false, sealed: false, missing: true, movedBy: [] };
 
 /** `got` over what Desk had: the same data keeps the frame it had. */
-const settled = (had: FeedState | undefined, { id: _id, same, frame, grant, ...got }: FeedRead): FeedState => ({
+const settled = (had: FeedState | undefined, { id: _id, same, frame, grant, signals, ...got }: FeedRead): FeedState => ({
   ...got,
   grant: grant ?? null,
   frame: same ? (had?.frame ?? null) : frame,
   missing: false,
+  movedBy: (signals ?? []).map(changedOf).filter((c): c is Changed => c !== undefined),
 });
 
 const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs.find((h) => h.id === hubId);
@@ -92,18 +100,45 @@ async function read(hubId: string, ids: readonly string[]): Promise<void> {
   }
 }
 
-/** Reads every feed watched on hub `hubId` again. */
-export const readWatched = (hubId: string): Promise<void> => read(hubId, [...(watching.get(hubId)?.keys() ?? [])]);
+const watchedOn = (hubId: string): string[] => [...(watching.get(hubId)?.keys() ?? [])];
+
+/** What Desk reads of hub `hubId`: the feeds watched there, and the
+ *  built-in ones watched on a hub that shows `hubId`'s beside its own. */
+const wanted = (hubId: string): string[] => {
+  const s = useChat.getState();
+  const showing = s.hubs.filter((h) => besideOf(s, h.id).some((b) => b.id === hubId));
+  return [...new Set([...watchedOn(hubId), ...showing.flatMap((h) => watchedOn(h.id).filter((id) => streamOf(id)))])];
+};
+
+/** Reads every feed Desk watches on hub `hubId` again. */
+export const readWatched = (hubId: string): Promise<void> => read(hubId, wanted(hubId));
+
+/** Reads again the feeds Desk watches on hub `hubId` that `what` moves. */
+export const readMoved = (hubId: string, what: Changed): Promise<void> => {
+  const { frames } = useFeeds.getState();
+  return read(
+    hubId,
+    wanted(hubId).filter((id) => frames[feedKey(hubId, id)]?.movedBy.includes(what)),
+  );
+};
+
+/** Reads feeds `ids` of hub `hubId`, and the built-in ones on every hub
+ *  shown beside it. */
+function readAll(hubId: string, ids: readonly string[]): void {
+  const builtin = ids.filter((id) => streamOf(id));
+  void read(hubId, ids);
+  besideOf(useChat.getState(), hubId).forEach((h) => void read(h.id, builtin));
+}
 
 /** Watches feeds `ids` of hub `hubId` until the returned call: those no one
- *  watched yet are read at once, and all of the hub's every minute. */
+ *  watched yet are read at once, and everything watched every minute. */
 export function watchFeeds(hubId: string, ids: readonly string[]): () => void {
   const counts = watching.get(hubId) ?? new Map<string, number>();
   watching.set(hubId, counts);
   const fresh = ids.filter((id) => !counts.has(id));
   ids.forEach((id) => counts.set(id, (counts.get(id) ?? 0) + 1));
-  if (!timers.has(hubId)) timers.set(hubId, setInterval(() => void readWatched(hubId), WATCH_EVERY_MS));
-  void read(hubId, fresh);
+  timer ??= setInterval(() => useChat.getState().hubs.forEach((h) => void readWatched(h.id)), WATCH_EVERY_MS);
+  readAll(hubId, fresh);
   return () => {
     ids.forEach((id) => {
       const n = (counts.get(id) ?? 1) - 1;
@@ -112,8 +147,9 @@ export function watchFeeds(hubId: string, ids: readonly string[]): () => void {
     });
     if (counts.size || watching.get(hubId) !== counts) return;
     watching.delete(hubId);
-    clearInterval(timers.get(hubId));
-    timers.delete(hubId);
+    if (watching.size) return;
+    clearInterval(timer);
+    timer = undefined;
   };
 }
 
@@ -161,9 +197,12 @@ const refsKey = (refs: Readonly<Record<string, FeedRef>>): string =>
     .sort()
     .join("\n");
 
+const NONE: readonly HubAccount[] = [];
+
 /** The data of feeds `refs`, by the names they're given, each watched on
- *  its own hub while the caller is on screen; the hubs among them whose
- *  link is down, and those Desk isn't linked to any more. */
+ *  its own hub while the caller is on screen, a built-in one of this
+ *  computer's hub with every hub's shown beside it; the hubs among them
+ *  whose link is down, and those Desk isn't linked to any more. */
 export function useFeedRefs(refs: Readonly<Record<string, FeedRef>>): {
   feeds: Record<string, FeedState | undefined>;
   unreachable: string[];
@@ -180,7 +219,25 @@ export function useFeedRefs(refs: Readonly<Record<string, FeedRef>>): {
     return () => stops.forEach((stop) => stop());
   }, [key]);
   const hubIds = [...new Set(Object.values(refs).map((r) => r.hubId))].sort();
-  const feeds = useFeeds(useShallow((s) => Object.fromEntries(Object.entries(refs).map(([name, r]) => [name, s.frames[feedKey(r.hubId, r.feedId)]]))));
+  const localId = useChat((s) => s.hubs.find((h) => h.local)?.id);
+  const beside = useChat(useShallow((s) => (localId && hubIds.includes(localId) ? besideOf(s, localId) : NONE)));
+  const keys = (r: FeedRef): string[] => [
+    feedKey(r.hubId, r.feedId),
+    ...(r.hubId === localId && streamOf(r.feedId) ? beside.map((h) => feedKey(h.id, r.feedId)) : []),
+  ];
+  const had = useFeeds(useShallow((s) => Object.fromEntries(Object.values(refs).flatMap(keys).map((k) => [k, s.frames[k]]))));
+  const feeds = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(refs).map(([name, r]) => {
+          const own = had[feedKey(r.hubId, r.feedId)];
+          const stream = r.hubId === localId ? streamOf(r.feedId) : undefined;
+          const parts = [{ state: own, hub: null }, ...beside.map((h) => ({ state: had[feedKey(h.id, r.feedId)], hub: h.label }))];
+          return [name, stream && beside.length ? composed(stream, parts) : own];
+        }),
+      ),
+    [had, beside, localId, refs],
+  );
   const unreachable = useFeeds(useShallow((s) => hubIds.filter((h) => s.unreachable[h])));
   const unlinked = useChat(useShallow((s) => hubIds.filter((h) => !s.hubs.some((x) => x.id === h))));
   return { feeds, unreachable, unlinked };
@@ -188,8 +245,8 @@ export function useFeedRefs(refs: Readonly<Record<string, FeedRef>>): {
 
 /** For a test: forget every watch and what was read. */
 export function resetFeeds(): void {
-  timers.forEach(clearInterval);
-  timers.clear();
+  clearInterval(timer);
+  timer = undefined;
   watching.clear();
   useFeeds.setState({ frames: {}, unreachable: {} });
 }

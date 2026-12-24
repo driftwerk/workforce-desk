@@ -16,6 +16,9 @@ export type ItemStatus = "draft" | "published";
 /** When a feed's data is fetched again. */
 export type Refresh = { mode: "live"; every_secs: number } | { mode: "every"; every_secs: number } | { mode: "on_open"; max_age_secs: number };
 
+/** One of the streams a hub serves itself, behind its built-in feeds. */
+export type StreamKey = "sessions" | "needs" | "plans" | "pipelines";
+
 /** A feed on another hub, named by the hub's id, that a linked feed
  *  shows: Desk reads it there, and the hub the linked feed is on never
  *  does. */
@@ -24,14 +27,16 @@ export interface Link {
   feed: string;
 }
 
-/** What an item reads: a feed's own tool, the feed of another hub's a
- *  linked feed shows, or a feed (a widget's, or a feed's input, named
- *  `input`), with where it leads when it's linked. A feed's `name` is null
- *  once it was removed from the Library. */
+/** What an item reads: a feed's own tool, the hub's own stream (a built-in
+ *  feed's), the feed of another hub's a linked feed shows, or a feed (a
+ *  widget's, or a feed's input, named `input`), with the stream it shows
+ *  when it's built in and where it leads when it's linked. A feed's `name`
+ *  is null once it was removed from the Library. */
 export type Wire =
   | { kind: "tool"; tool: string; refresh: Refresh }
+  | { kind: "stream"; stream: StreamKey }
   | ({ kind: "linked" } & Link)
-  | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string; linked?: Link };
+  | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string; stream?: StreamKey; linked?: Link };
 
 /** An item, or one of the reader's dashboards, that uses another. */
 export interface UsedBy {
@@ -43,7 +48,8 @@ export interface UsedBy {
 /** One item of your Library, as its hub lists it. `version` is its latest
  *  version, `published` the one others see (none while a draft); `spec` is
  *  the published one's, else the latest's. `mine` when you own it: only
- *  then can you publish, change or delete it. */
+ *  then can you publish, change or delete it. `builtin` when the hub comes
+ *  with it (absent from older hubs): no one can change it. */
 export interface Item {
   id: string;
   kind: ItemKind;
@@ -56,6 +62,7 @@ export interface Item {
   mine: boolean;
   agent: string;
   updated_at: string;
+  builtin?: boolean;
   spec: Record<string, unknown>;
   wired: Wire[];
   used_by: UsedBy[];
@@ -90,7 +97,8 @@ export interface Copy {
 
 /** A feed's data as a read returns it: `same` when it matches the
  *  fingerprint sent, and then without its frame. `grant` names the helper
- *  whose OK it waits for, which only you, its owner, can give. */
+ *  whose OK it waits for, which only you, its owner, can give. A built-in
+ *  feed names the link frames after which it's read again (`floor_changed`…). */
 export interface FeedRead {
   id: string;
   frame: FeedFrame | null;
@@ -102,6 +110,7 @@ export interface FeedRead {
   refreshing: boolean;
   sealed: boolean;
   same?: true;
+  signals?: string[];
 }
 
 /** What a read of feeds answers: the feeds it found, and those it didn't. */
