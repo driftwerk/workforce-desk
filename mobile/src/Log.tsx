@@ -16,21 +16,23 @@ export function Log({
 }: {
   label: string;
   first: string | undefined;
+  /** The last thing the person wrote that isn't in it yet: a new one is
+   *  followed. */
   own?: string;
   /** Whether its end is in view, each time that changes. */
   onEnd?: (inView: boolean) => void;
   children: ReactNode;
 }) {
   const log = useRef<HTMLDivElement>(null);
-  const seen = useRef({ atEnd: true, height: 0, first, own });
+  const seen = useRef({ atEnd: true, height: 0, first, owns: new Set([own]) });
   useLayoutEffect(() => {
     const el = log.current!;
     const was = seen.current;
-    const atEnd = was.atEnd || own !== was.own;
+    const atEnd = was.atEnd || (own !== undefined && !was.owns.has(own));
     if (atEnd) el.scrollTop = el.scrollHeight;
     else if (first !== was.first) el.scrollTop += el.scrollHeight - was.height;
     if (atEnd !== was.atEnd) onEnd?.(atEnd);
-    seen.current = { atEnd, height: el.scrollHeight, first, own };
+    seen.current = { atEnd, height: el.scrollHeight, first, owns: was.owns.add(own) };
   });
   useEffect(() => {
     const el = log.current!;
