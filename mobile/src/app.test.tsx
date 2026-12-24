@@ -147,6 +147,16 @@ describe("what needs the person", () => {
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
   });
 
+  it("only turns down what its computer keeps for itself, such as reading a bank", async () => {
+    const answer: Need["answer"] = { kind: "decide", at: { kind: "batch", batch: "b", requestIds: ["r"] } };
+    await open1(hubOf({ needs: [need("a", { ask: "read your bank", answer, needsFaceId: true })] }));
+    fireEvent.click(await screen.findByText("Wants to read your bank"));
+    expect(over().getByText(/Allowing this takes your computer/)).toBeDefined();
+    expect(over().queryByRole("button", { name: /Allow|Approve/ })).toBeNull();
+    press("Don’t allow");
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+  });
+
   it("only turns down what is too long for its computer to send", async () => {
     await open1(hubOf({ needs: [run({ request: request("", { fields: [], whole: false, revision: "" }) })] }));
     fireEvent.click(await screen.findByText("Run npm test…?"));
