@@ -290,11 +290,14 @@ fn measure(samples: &[f32]) {
     LEVEL_AT.store(now_ms(), Ordering::Relaxed);
 }
 
-/// Whether `samples` hold any sound: a microphone that's muted, switched
-/// off or not allowed gives exact zeros, where even a quiet room's hiss
-/// isn't.
+/// No sample louder than this (−80 dBFS) is nothing at all: a microphone
+/// that's muted, switched off or not being worn. A worn one in a quiet room
+/// still peaks around 1e-3.
+const SILENT_PEAK: f32 = 1e-4;
+
+/// Whether `samples` hold any sound.
 fn sound(samples: &[f32]) -> bool {
-    samples.iter().any(|s| *s != 0.0)
+    samples.iter().any(|s| s.abs() >= SILENT_PEAK)
 }
 /// How long an open microphone hears nothing before Desk says so.
 const SILENT_FOR: Duration = Duration::from_secs(8);
@@ -1416,12 +1419,13 @@ mod tests {
     fn sound_or_desk_speaking_keeps_the_microphone_heard() {
         let h = hearing(Arc::new(|_: &[f32], _| {}));
         h.hear(&[0.0; 64], 16_000);
+        h.hear(&[-5e-5; 64], 16_000);
         assert_eq!(
             h.last_sound.load(Ordering::Relaxed),
             0,
-            "digital silence isn't sound"
+            "nothing above the floor isn't sound"
         );
-        h.hear(&[1e-7; 64], 16_000);
+        h.hear(&[-1e-3; 64], 16_000);
         assert!(
             h.last_sound.load(Ordering::Relaxed) > 0,
             "a quiet room's hiss is"

@@ -3,6 +3,7 @@
 //! the person when it does. Without a calibration of this microphone it is
 //! paused, never half on: Desk listens as it used to, and says so.
 
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use desk_voice::audio::{self, prefs};
@@ -100,11 +101,18 @@ pub fn decide(
 }
 
 /// The microphone in use now, by name: the one chosen, or the system's.
+/// While the system's audio isn't answering, the last one known, so the
+/// plan doesn't change under a running engine.
 pub fn input_name() -> Option<String> {
-    audio::devices::list()?
-        .input(prefs::get().input.as_ref())
-        .device()
-        .map(|d| d.name.clone())
+    static LAST: Mutex<Option<String>> = Mutex::new(None);
+    let mut last = super::lock(&LAST);
+    if let Some(devices) = audio::devices::list() {
+        *last = devices
+            .input(prefs::get().input.as_ref())
+            .device()
+            .map(|d| d.name.clone());
+    }
+    last.clone()
 }
 
 /// Whether Only my voice applies now, and with what.
