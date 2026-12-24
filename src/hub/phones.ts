@@ -29,6 +29,9 @@ export interface PhoneRelay {
   choice?: RelayChoice["choice"];
   /** The one this computer came with. */
   default?: string | null;
+  /** How many phones a change of relay cuts off: everyone's on this computer,
+   *  and any being connected. */
+  phonesAffected?: number;
 }
 
 /** The relay a person has phones come through. */

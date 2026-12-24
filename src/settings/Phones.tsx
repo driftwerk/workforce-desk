@@ -179,11 +179,13 @@ function PhonesOn({ api }: { api: PhonesApi }) {
       {relay?.choice && (
         <Relay
           relay={{ ...relay, choice: relay.choice }}
-          phones={phones.length}
-          onChoose={(choice) => {
-            pairing.stop();
-            return change(() => api.setRelay(choice));
-          }}
+          onRead={api.relay}
+          onChoose={(choice) =>
+            change(async () => {
+              await api.setRelay(choice);
+              pairing.stop();
+            })
+          }
         />
       )}
       {removing && (
