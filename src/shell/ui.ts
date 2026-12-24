@@ -9,6 +9,7 @@ export const SETTINGS_SECTIONS = {
   computer: "This computer",
   browser: "Browser",
   machines: "Machines",
+  phones: "Phones",
   providers: "Providers",
   connections: "Connections",
   engines: "Engines",

@@ -1,0 +1,407 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { StrictMode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HubError } from "../hub/client";
+import type { OfferState, Phone, PhoneRelay, PhonesApi } from "../hub/phones";
+import { useOverview } from "../overview/store";
+import { CODE_MS, LOOK_MS } from "../phones/pairing";
+import { Phones, WATCH_MS } from "./Phones";
+
+vi.mock("@tauri-apps/plugin-notification", () => ({}));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.0") }));
+
+const SECRET = "the-one-time-secret";
+const phone = (p: Partial<Phone> = {}): Phone => ({ id: "p1", name: "Sam’s iPhone", mayRun: true, pairedAt: "2026-12-12T09:00:00Z", lastSeenAt: null, ...p });
+
+/** A hub's phones, as a test has them. */
+class FakePhones implements PhonesApi {
+  phones: Phone[] = [];
+  all = true;
+  link: PhoneRelay | HubError = { relay: "https://relay.example", connected: false, problem: null };
+  states: Record<string, OfferState | HubError> = {};
+  refuse: Partial<Record<"offer" | "allow" | "change" | "remove" | "decline" | "list", HubError>> = {};
+  /** Holds the next code back until it is called. */
+  hold: Promise<void> | null = null;
+  named: { computer?: string | null } = {};
+  asked: string[] = [];
+  #offers = 0;
+
+  #does(what: keyof FakePhones["refuse"], said: string) {
+    this.asked.push(said);
+    const no = this.refuse[what];
+    if (no) throw no;
+  }
+  list = async () => {
+    if (this.refuse.list) throw this.refuse.list;
+    return { mayRun: this.all, phones: this.phones };
+  };
+  relay = async () => {
+    if (this.link instanceof HubError) throw this.link;
+    return this.link;
+  };
+  change = async (id: string, change: { name?: string; mayRun?: boolean }) => {
+    this.#does("change", `change ${id} ${JSON.stringify(change)}`);
+    this.phones = this.phones.map((p) => (p.id === id ? { ...p, ...change } : p));
+    return this.phones.find((p) => p.id === id)!;
+  };
+  remove = async (id: string) => {
+    this.#does("remove", `remove ${id}`);
+    this.phones = this.phones.filter((p) => p.id !== id);
+  };
+  allMayRun = async (on: boolean) => {
+    this.#does("change", `all ${on}`);
+    this.all = on;
+  };
+  offer = async (startAgain: boolean) => {
+    if (startAgain) this.phones = [];
+    this.#does("offer", `offer${startAgain ? " again" : ""}`);
+    const id = `o${++this.#offers}`;
+    this.states[id] ??= { state: "ready" };
+    await this.hold;
+    return { id, expiresAt: new Date(Date.now() + CODE_MS).toISOString(), code: { ...this.named, offer: id, secret: SECRET } };
+  };
+  offerState = async (id: string) => {
+    const state = this.states[id]!;
+    if (state instanceof HubError) throw state;
+    return state;
+  };
+  allow = async (id: string, mayRun: boolean) => this.#does("allow", `allow ${id} ${mayRun}`);
+  decline = async (id: string) => this.#does("decline", `decline ${id}`);
+}
+
+let api: FakePhones;
+beforeEach(() => {
+  vi.useFakeTimers();
+  api = new FakePhones();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  useOverview.setState({ manager: null });
+});
+
+const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const press = async (name: string | RegExp) => {
+  fireEvent.click(screen.getByRole("button", { name }));
+  await pass(0);
+};
+const show = async () => {
+  const shown = render(<Phones api={api} />, { wrapper: StrictMode });
+  await pass(0);
+  return shown;
+};
+const text = () => document.body.textContent ?? "";
+const code = () => screen.queryByRole("img", { name: "Code to scan with your phone" });
+const WAITING: OfferState = { state: "waiting", name: "Sam’s iPhone", words: "amber kite river" };
+const comes = async () => {
+  await show();
+  await press("Connect a phone");
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+};
+
+it("connects a phone: the code when asked, the words, the yes, and the phone in the list", async () => {
+  await show();
+  expect(api.asked).toEqual([]);
+  expect(code()).toBeNull();
+  await press("Connect a phone");
+  expect(code()).toBeTruthy();
+  expect(text()).toContain("2:00");
+
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+  expect(code()).toBeNull();
+  const dialog = screen.getByRole("dialog", { name: "Allow Sam’s iPhone?" });
+  expect(within(dialog).getAllByRole("listitem").map((w) => w.textContent)).toEqual(["amber", "kite", "river"]);
+  expect(within(dialog).getByRole("switch", { name: "Start work and type in terminals" }).getAttribute("aria-checked")).toBe("true");
+  // Enter, as it comes up, allows no one.
+  expect(document.activeElement).toBe(dialog);
+
+  await press("They match, allow it");
+  expect(api.asked).toEqual(["offer", "allow o1 true"]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(text()).toContain("Connecting Sam’s iPhone…");
+
+  api.states.o1 = { state: "paired", phone: "p1" };
+  api.phones = [phone()];
+  await pass(LOOK_MS);
+  expect(text()).toContain("Sam’s iPhone is connected.");
+  expect(within(screen.getByRole("list", { name: "Connected phones" })).getByText("Sam’s iPhone")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Connect a phone" }));
+});
+
+it("allows a phone without starting work when the person turns that off", async () => {
+  await comes();
+  fireEvent.click(screen.getByRole("switch", { name: "Start work and type in terminals" }));
+  expect(text()).toContain("an agent may act on what it’s sent");
+  await press("They match, allow it");
+  expect(api.asked).toContain("allow o1 false");
+});
+
+it("turns a phone down with the button and with Escape", async () => {
+  await comes();
+  await press("Don’t allow");
+  expect(api.asked).toEqual(["offer", "decline o1"]);
+  expect(text()).toContain("You didn’t allow that phone");
+  await press("New code");
+  api.states.o2 = WAITING;
+  await pass(LOOK_MS);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await pass(0);
+  expect(api.asked.at(-1)).toBe("decline o2");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("says a phone turned down is connected when an earlier yes had reached the hub", async () => {
+  await comes();
+  api.refuse.allow = new HubError(503, "lost on the way", "unavailable");
+  await press("They match, allow it");
+  expect(screen.getByRole("dialog").textContent).toContain("Try again in a moment");
+  api.refuse.decline = new HubError(409, "no", "not_waiting");
+  api.states.o1 = { state: "paired", phone: "p1" };
+  await press("Don’t allow");
+  expect(text()).toContain("Sam’s iPhone is connected.");
+});
+
+it("keeps asking when the hub refuses the yes, and says why", async () => {
+  await comes();
+  api.refuse.allow = new HubError(409, "x", "too_many_phones");
+  await press("They match, allow it");
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain("as many phones as you can connect");
+});
+
+it.each<[string, OfferState, RegExp]>([
+  ["went away before the yes", { state: "ended" }, /went away before you allowed it/],
+  ["waited too long", { state: "expired" }, /waited too long/],
+])("closes the question when the phone %s", async (_, state, said) => {
+  await comes();
+  api.states.o1 = state;
+  await pass(LOOK_MS);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getAllByRole("status").some((s) => said.test(s.textContent ?? ""))).toBe(true);
+  expect(screen.getByRole("button", { name: "New code" })).toBeTruthy();
+});
+
+it("says a phone was lost after the yes", async () => {
+  await comes();
+  await press("They match, allow it");
+  api.states.o1 = { state: "lost" };
+  await pass(LOOK_MS);
+  expect(text()).toContain("went away before it finished connecting");
+});
+
+it("takes the code down after two minutes and never makes another by itself, though the hub can't be heard", async () => {
+  await show();
+  await press("Connect a phone");
+  api.states.o1 = new HubError(502, "away");
+  await pass(CODE_MS + 1_000);
+  expect(code()).toBeNull();
+  expect(text()).toContain("ran out before a phone used it");
+  api.states.o1 = WAITING;
+  await pass(LOOK_MS);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  await pass(10 * CODE_MS);
+  expect(api.asked).toEqual(["offer"]);
+});
+
+it("ends a code that is hidden, replaced or left behind", async () => {
+  const shown = await show();
+  await press("Connect a phone");
+  await press("Hide code");
+  expect(code()).toBeNull();
+  await press("Connect a phone");
+  await press("New code");
+  shown.unmount();
+  expect(api.asked).toEqual(["offer", "decline o1", "offer", "decline o2", "offer", "decline o3"]);
+});
+
+it("ends a code that comes after the person left", async () => {
+  let go = () => {};
+  api.hold = new Promise((r) => (go = r));
+  const shown = await show();
+  await press("Connect a phone");
+  shown.unmount();
+  go();
+  await pass(0);
+  expect(api.asked).toEqual(["offer", "decline o1"]);
+});
+
+it("leaves a phone being connected when the person goes", async () => {
+  await comes();
+  await press("They match, allow it");
+  cleanup();
+  expect(api.asked).toEqual(["offer", "allow o1 true"]);
+});
+
+it("keeps the code's secret out of the page's words, storage and log", async () => {
+  const log = (["log", "info", "warn", "error", "debug"] as const).map((k) => vi.spyOn(console, k));
+  await show();
+  await press("Connect a phone");
+  const kept = () => document.documentElement.outerHTML + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
+  expect(kept()).not.toContain(SECRET);
+  const drawn = code()!.querySelector("path")!.getAttribute("d")!;
+  await press("Hide code");
+  expect(kept()).not.toContain(drawn);
+  expect(JSON.stringify(log.flatMap((l) => l.mock.calls))).not.toContain(SECRET);
+  log.forEach((l) => l.mockRestore());
+});
+
+it("says what the phone will call this computer only when the hub does", async () => {
+  await show();
+  for (const [named, said] of [[{}, false], [{ computer: null }, false], [{ computer: "Studio" }, true]] as const) {
+    api.named = named;
+    await press(/Connect a phone|New code/);
+    expect(text().includes("Your phone will call this computer “Studio”.")).toBe(said);
+  }
+});
+
+it("says a relay it can't reach, and tries again when asked", async () => {
+  api.refuse.offer = new HubError(503, "The relay couldn't be reached.", "relay_unreachable");
+  await show();
+  await press("Connect a phone");
+  expect(text()).toContain("Desk couldn’t reach the relay");
+  api.refuse = {};
+  await press("Try again");
+  expect(code()).toBeTruthy();
+});
+
+it("offers no code with no relay set, and hands setting it up to Desk's agent when there is one", async () => {
+  api.link = { relay: null, connected: false, problem: null };
+  await show();
+  expect(text()).toContain("the relay they come through isn’t set up");
+  expect(screen.queryByRole("button", { name: "Connect a phone" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask Desk to set it up" })).toBeNull();
+  await act(async () => useOverview.setState({ manager: { agentId: "desk" } as never }));
+  expect(screen.getByRole("button", { name: "Ask Desk to set it up" })).toBeTruthy();
+});
+
+it("starts again with lost keys only after saying that every phone goes", async () => {
+  api.phones = [phone()];
+  api.link = { relay: "https://relay.example", connected: false, problem: "noKeys" };
+  await show();
+  expect(screen.getByRole("alert").textContent).toContain("missing or can’t be read");
+  await press("Start again…");
+  expect(api.asked).toEqual([]);
+  expect(screen.getByRole("dialog").textContent).toContain("Every phone connected to this computer is removed");
+  api.link = { relay: "https://relay.example", connected: false, problem: null };
+  await press("Remove every phone");
+  expect(api.asked).toEqual(["offer again"]);
+  expect(code()).toBeTruthy();
+  expect(text()).toContain("No phones yet");
+});
+
+it("offers to start again when making a code finds the keys lost", async () => {
+  api.refuse.offer = new HubError(409, "x", "keys_lost");
+  await show();
+  await press("Connect a phone");
+  expect(screen.getByRole("button", { name: "Start again…" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+it("renames, switches and removes a phone", async () => {
+  api.phones = [phone(), phone({ id: "p2", name: "Pixel" })];
+  await show();
+  await press("Rename Pixel");
+  const field = screen.getByRole("textbox", { name: "Name of Pixel" });
+  fireEvent.change(field, { target: { value: " Work phone " } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await pass(0);
+  expect(api.asked).toEqual(['change p2 {"name":"Work phone"}']);
+
+  fireEvent.click(screen.getByRole("switch", { name: "Start work and type in terminals from Work phone" }));
+  await pass(0);
+  expect(api.asked.at(-1)).toBe('change p2 {"mayRun":false}');
+
+  await press("Remove Work phone");
+  expect(api.asked).toHaveLength(2);
+  await act(async () => fireEvent.click(within(screen.getByRole("dialog", { name: "Remove Work phone?" })).getByRole("button", { name: "Remove" })));
+  await pass(0);
+  expect(screen.queryByText("Work phone")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Connected phones" }));
+});
+
+it("leaves a name as it was on Escape, when emptied, or unchanged", async () => {
+  api.phones = [phone()];
+  await show();
+  for (const [value, key] of [["Other", "Escape"], [" ", "Enter"], ["Sam’s iPhone", "Enter"]] as const) {
+    await press("Rename Sam’s iPhone");
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value } });
+    fireEvent.keyDown(field, { key });
+    await pass(0);
+  }
+  expect(api.asked).toEqual([]);
+});
+
+it("takes a phone already removed elsewhere as removed, and says any other failure", async () => {
+  api.phones = [phone()];
+  await show();
+  const yes = async () => {
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" })));
+    await pass(0);
+  };
+  await press("Remove Sam’s iPhone");
+  api.refuse.remove = new HubError(500, "boom");
+  await yes();
+  expect(screen.getByRole("dialog").textContent).toContain("Something broke");
+  api.refuse.remove = new HubError(404, "That phone isn't paired with this computer.");
+  api.phones = [];
+  await yes();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(text()).toContain("No phones yet");
+});
+
+it("turns every phone's work off with one switch, which its own then goes by", async () => {
+  api.phones = [phone()];
+  await show();
+  fireEvent.click(screen.getByRole("switch", { name: "Let phones start work and type in terminals" }));
+  await pass(0);
+  expect(api.asked).toEqual(["all false"]);
+  const own = screen.getByRole("switch", { name: "Start work and type in terminals from Sam’s iPhone" });
+  expect([own.getAttribute("aria-checked"), own.hasAttribute("disabled")]).toEqual(["false", true]);
+  expect(text()).toContain("an agent may act on what it’s sent");
+});
+
+it("says when paired phones can't come through, and nothing when there is no phone to come", async () => {
+  api.link = { relay: "https://relay.example", connected: false, problem: "lost" };
+  await show();
+  expect(text()).not.toContain("connection to the relay");
+  api.phones = [phone()];
+  await pass(WATCH_MS);
+  expect(text()).toContain("its connection to the relay they come through is down");
+  api.link = { relay: "https://relay.example", connected: true, problem: null };
+  await pass(WATCH_MS);
+  expect(text()).not.toContain("connection to the relay");
+});
+
+it("shows nothing broken on an older hub: none of it, or the phones it lists without connecting more", async () => {
+  api.refuse.list = new HubError(405, "Method Not Allowed");
+  await show();
+  expect(text()).toContain("This version of Desk can’t connect phones yet");
+  cleanup();
+  api = new FakePhones();
+  api.phones = [phone()];
+  api.link = new HubError(405, "Method Not Allowed");
+  await show();
+  expect(text()).toContain("can’t connect a new phone yet");
+  expect(screen.getByRole("button", { name: "Remove Sam’s iPhone" })).toBeTruthy();
+});
+
+it("says it couldn't read the phones, and keeps showing them when a later read fails", async () => {
+  api.refuse.list = new HubError(503, "away");
+  await show();
+  expect(screen.getByRole("alert").textContent).toContain("Desk couldn’t read your phones just now");
+  api.refuse = {};
+  api.phones = [phone()];
+  await press("Try again");
+  expect(text()).toContain("Sam’s iPhone");
+  api.refuse.list = new HubError(503, "away");
+  await pass(WATCH_MS);
+  expect(text()).toContain("Sam’s iPhone");
+  expect(text()).toContain("this may be out of date");
+});
+
+it("waits for Desk", async () => {
+  render(<Phones />);
+  expect(text()).toContain("Desk isn’t ready yet.");
+});
