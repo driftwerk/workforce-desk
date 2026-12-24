@@ -246,8 +246,17 @@ tested by `test_nightly.py`):
 4. Skips when there are no new commits on `main` and no hub bump.
 5. Publishes only a commit whose Desk CI passed, at that exact commit:
    `main`'s tip, taken afresh once any bump is settled. A tip whose CI is
-   still running is built at once, and `release.yml` (`ci_gate`) publishes
-   it only once that CI passed. If the tip's CI is red, it builds
+   still running is built at once, and `release.yml` (`ci-gate`, once the
+   Mac is built) publishes it only once that CI passed, waiting as long as
+   it is queued or runs, five hours at most. A run stuck an hour without a
+   runner, or cancelled, is queued again (twice at most); when a gate gave up,
+   rerunning the run's failed jobs waits for that CI again and publishes the
+   build once it passed.
+   Mac runners are the scarce ones, so main's CI always checks the Mac and a
+   pull request's only once it is ready for review and changes what the
+   macOS job checks (`nightly.py mac`), and a push to `main` cancels `main`'s
+   older CI runs still waiting for a runner, except at a commit a nightly
+   builds (its Build job is named for it). If the tip's CI is red, it builds
    the newest commit of `main` whose CI passed, when that is newer than the
    last nightly, and says so; else it skips and says why in the run's
    summary and the night's issue.
@@ -268,7 +277,8 @@ tested by `test_nightly.py`):
 A night that fails, skips because Desk's CI is red, cancelled or stuck, or
 leaves a hub bump out, opens an issue labelled `nightly` (or comments on the
 open one), saying which platforms were published when only part of the build
-failed; the next good night closes it. "Nothing changed" and "a release is
+failed, or that the build is ready and signed but waits for Desk's CI (and
+how to publish it); the next good night closes it. "Nothing changed" and "a release is
 running" are quiet skips.
 
 **Dry run.** Run **Nightly** from the Actions tab with **dry_run**: it plans,
@@ -277,6 +287,9 @@ publishes nothing. It commits nothing to `main` either: a hub bump it would
 make is built from the hub commit as it is (`hub_ref`), and printed. What it
 would have published, `latest-nightly.json` and the notes, is the run's
 `nightly-dry-run` artifact. A run that isn't on `main` must be a dry run.
+It gates the commit it is on with a run of Desk's CI on that branch, started
+by hand when there is none: a pull request's run may leave the Mac out, so
+it never counts.
 
 ## Weekly stable
 

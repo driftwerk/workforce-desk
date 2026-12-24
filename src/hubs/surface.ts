@@ -109,6 +109,41 @@ export const decideApprovals = async (
   }, Promise.resolve([]));
 };
 
+/** One of your bank accounts, as a helper's card offers it to tick. */
+export interface BankChoice {
+  connection: string;
+  account: string;
+  /** Its name and the end of its number: "Current •••• 1234". */
+  label: string;
+  type: string;
+  currency: string;
+}
+
+/** A helper's ask to read your bank: its question, what it may do, and
+ *  your accounts to tick, read live and without balances. */
+export interface BankAsk {
+  question: string;
+  lines: string[];
+  accounts: BankChoice[];
+}
+
+const bankPath = (requestId: string): string => `/api/approvals/${encodeURIComponent(requestId)}/bank`;
+
+/** What the helper asking `requestId` would read of your bank, for its card. */
+export const readBankAsk = async (hub: HubAccount, requestId: string): Promise<BankAsk> => {
+  const res = await call(hub, "GET", bankPath(requestId));
+  if (!res.ok) throw await refusal(res);
+  return (await res.json()) as BankAsk;
+};
+
+/** Lets the helper asking `requestId` read `accounts` of your bank, and
+ *  nothing else of it. */
+export const allowBank = async (hub: HubAccount, requestId: string, accounts: readonly Pick<BankChoice, "connection" | "account">[]): Promise<Decided> => {
+  const res = await call(hub, "POST", bankPath(requestId), { accounts: accounts.map(({ connection, account }) => ({ connection, account })) });
+  if (!res.ok) throw await refusal(res);
+  return ((await res.json()) as { status: Decided }).status;
+};
+
 /** Where a routed approval stands now; null where the hub can't say (an
  *  older one, or a request that isn't yours to read). */
 export const approvalState = async (hub: HubAccount, requestId: string): Promise<RequestState | null> => {

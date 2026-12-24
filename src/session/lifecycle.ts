@@ -4,6 +4,7 @@ import { close, sessionKeyIn, type Pane } from "../grids/engine";
 import { changePanes, useGrids, writes } from "../grids/store";
 import { engineListeners, hubOf as engineOf, useDesk } from "../hub/store";
 import type { Removed } from "../hub/types";
+import { machineName } from "../hub/engines";
 import { keyOf, LOCAL, machineOf, splitKey, type MachineId } from "../hub/machines";
 
 /** What Desk is asking before it changes a session's life. */
@@ -153,9 +154,30 @@ export async function endSessionNow(key: string): Promise<void> {
   markEnded(key);
 }
 
-/** Removes every session finished more than `days` ago, or only counts
- *  them. */
-export async function clearFinished(days: number, dryRun: boolean, transcripts = false): Promise<number> {
-  const done = await hubOf().clearFinished({ olderThanDays: days, dryRun, transcripts });
-  return done.removed;
+/** What clearing finished sessions did, or would do: how many, on this
+ *  computer and every machine Desk drives, and each engine that didn't
+ *  answer, by name. */
+export interface Cleared {
+  removed: number;
+  unreached: string[];
+}
+
+/** Removes every session finished more than `days` ago, on this computer
+ *  and on each machine whose engine has said what it has, or only counts
+ *  them: all at once, never holding up the rest. One that doesn't answer,
+ *  or hasn't said what it has yet, is said by name. */
+export async function clearFinished(days: number, dryRun: boolean, transcripts = false): Promise<Cleared> {
+  const { engines } = useDesk.getState();
+  const others = Object.keys(engines).filter((m) => m !== LOCAL);
+  const machines = [LOCAL, ...others.filter((m) => engines[m]?.loaded)];
+  const loading = others.filter((m) => !engines[m]?.loaded).map(machineName);
+  const tried = await Promise.allSettled(machines.map(async (m) => hubOf(m).clearFinished({ olderThanDays: days, dryRun, transcripts })));
+  const done = tried.reduce<Cleared>(
+    (c, r, i) =>
+      r.status === "fulfilled"
+        ? { ...c, removed: c.removed + r.value.removed }
+        : { ...c, unreached: [...c.unreached, machines[i] === LOCAL ? "this computer" : machineName(machines[i]!)] },
+    { removed: 0, unreached: [] },
+  );
+  return { ...done, unreached: [...done.unreached, ...loading] };
 }

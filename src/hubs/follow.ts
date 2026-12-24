@@ -26,6 +26,7 @@ import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
 import { HubLink, type Changed, type ChangedIn, type Delivered } from "./link";
+import { probeLink } from "./probe";
 import { activeConversations } from "./surface";
 
 // Desk's links to its hubs: one per paired hub, from the main window only.
@@ -180,8 +181,9 @@ const channelsAgain = (hub: HubAccount) => {
 
 /** `hub` says `what` changed, in the conversation `at` when it names one:
  *  a thread read elsewhere reads its boss's channels again, and a channel
- *  turning on its own reads them and that thread too. What the floor, plans
- *  or pipelines show also reads again the built-in feeds that show it. */
+ *  turning on its own reads them and that thread too. What the floor, plans,
+ *  pipelines or calendars show also reads again the built-in feeds that
+ *  show it. */
 function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   const parent = at ? threadParent(at.channel) : undefined;
   if (what === "reads") {
@@ -201,8 +203,10 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   } else if (what === "notices") {
     noticesMoved(hub);
     void needsMoved(hub);
-  } else if (what === "calendars") void calendarsMoved(hub);
-  else if (what === "library") {
+  } else if (what === "calendars") {
+    void calendarsMoved(hub);
+    void readMoved(hub.id, what);
+  } else if (what === "library") {
     void readLibrary(hub);
     void readWatched(hub.id);
     void dashboardsMoved(hub);
@@ -239,35 +243,39 @@ export function followHubs(hubs: readonly HubAccount[]) {
     if (links.has(hub.id) || unlinked.get(hub.id) === hub.revision) continue;
     unlinked.delete(hub.id);
     cachedDms(hub);
-    const link: HubLink = new HubLink(hub, {
-      hello: (features) => {
-        floorHeard(hub.id, features);
-        useChat.getState().learnFeatures(hub.id, features);
-        void hubBack(hub);
-        void catchUp(hub, link);
-        if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
-        if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
-        if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
-        if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
-        if (features.has(LIBRARY_FEATURE)) {
-          void readLibrary(hub);
-          void feedsBack(hub.id);
-          void dashboardsMoved(hub);
-          void readShownOn(hub.id);
-        }
+    const link: HubLink = new HubLink(
+      hub,
+      {
+        hello: (features) => {
+          floorHeard(hub.id, features);
+          useChat.getState().learnFeatures(hub.id, features);
+          void hubBack(hub);
+          void catchUp(hub, link);
+          if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
+          if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
+          if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
+          if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
+          if (features.has(LIBRARY_FEATURE)) {
+            void readLibrary(hub);
+            void feedsBack(hub.id);
+            void dashboardsMoved(hub);
+            void readShownOn(hub.id);
+          }
+        },
+        delivered: (d) => void handled(hub, d),
+        changed: (what, at) => changedOn(hub, what, at),
+        closed: () => {
+          stopRetrying(hub.id);
+          floorUnheard(hub.id);
+          feedsUnreachable(hub.id);
+        },
+        unavailable: () => {
+          unfollow(hub.id);
+          unlinked.set(hub.id, hub.revision);
+        },
       },
-      delivered: (d) => void handled(hub, d),
-      changed: (what, at) => changedOn(hub, what, at),
-      closed: () => {
-        stopRetrying(hub.id);
-        floorUnheard(hub.id);
-        feedsUnreachable(hub.id);
-      },
-      unavailable: () => {
-        unfollow(hub.id);
-        unlinked.set(hub.id, hub.revision);
-      },
-    });
+      probeLink,
+    );
     links.set(hub.id, link);
   }
 }

@@ -233,7 +233,7 @@ def same_build(sha):
 
 def ci_passed(repo):
     def passed(sha):
-        latest = nightly.newest_run(nightly.ci_runs(repo, sha))
+        latest = nightly.ci_now(repo, sha)
         return bool(latest) and latest["status"] == "completed" and latest["conclusion"] == "success"
     return passed
 

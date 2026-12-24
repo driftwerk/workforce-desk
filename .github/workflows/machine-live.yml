@@ -5,9 +5,12 @@ name: Machines live-check tool
 # a real machine before machines ship (designs/desk-remote-machines-design.md
 # §12). Built where the person runs it, since only a Mac's own ssh is what
 # Desk uses there. It publishes nothing but a short-lived workflow artifact.
+# A draft pull request waits until it is ready for review: Mac runners are
+# few, and Desk's releases wait for them.
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - crates/desk-machine/**
       - crates/desk-core/src/machine.rs
@@ -25,6 +28,7 @@ concurrency:
 jobs:
   build:
     name: machine-live for macOS
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

@@ -235,6 +235,23 @@ describe("watched feeds", () => {
       expect(asked).toEqual([]);
     });
 
+    it("read the agenda on this computer's hub alone, and again as your calendars change", async () => {
+      const AGENDA = BUILTIN_FEEDS.agenda;
+      answering((ids) => ({ feeds: ids.map((id) => read(id, { signals: ["calendars_changed"] })), missing: [] }));
+      vi.useFakeTimers();
+      const stop = watchFeeds("here", [AGENDA]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toEqual([`here:${AGENDA}`]);
+      expect(at("here", AGENDA)?.movedBy).toEqual(["calendars"]);
+      asked.length = 0;
+      await readMoved("here", "calendars");
+      expect(reads()).toEqual([`here:${AGENDA}`]);
+      asked.length = 0;
+      await vi.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+      expect(reads()).toEqual([`here:${AGENDA}`]);
+      stop();
+    });
+
     it("show every hub's rows, and only their own on another hub", async () => {
       const { result, unmount } = renderHook(() => useFeedRefs({ [SESSIONS]: { hubId: "here", feedId: SESSIONS }, a: { hubId: "here", feedId: "a" } }));
       await vi.waitFor(() => expect(result.current.feeds[SESSIONS]?.frame?.rows).toEqual([["one"], ["one"]]));
