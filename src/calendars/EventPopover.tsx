@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { openUrl } from "../platform";
 import { writeToDesk } from "../ui/askDesk";
+import { plural } from "../unread/rows";
 import { changeable } from "./acting";
 import type { Calendar, Occurrence } from "./api";
 import { calColour } from "./colour";
@@ -43,8 +44,6 @@ export const whereBeside = (calendar: Calendar): string =>
     .split(" · ")
     .filter((part) => part !== calendar.name)
     .join(" · ");
-
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** An event's details: its title, when, the calendars it is on, the call
  *  it invites you to, its notes and guests; Edit for one of a calendar you
@@ -92,8 +91,8 @@ export function EventPopover({
           <details className="cal-pop-fold">
             <summary className="small">Dial in</summary>
             <ul className="small muted">
-              {meeting.dialIn.map((line) => (
-                <li key={line}>{line}</li>
+              {meeting.dialIn.map((line, i) => (
+                <li key={i}>{line}</li>
               ))}
             </ul>
           </details>
@@ -102,8 +101,8 @@ export function EventPopover({
           <details className="cal-pop-fold">
             <summary className="small">{plural(guests.length, "guest", "guests")}</summary>
             <ul className="small muted">
-              {guests.map((a) => (
-                <li key={a.email}>{a.name ?? a.email}</li>
+              {guests.map((a, i) => (
+                <li key={i}>{a.name ?? a.email}</li>
               ))}
             </ul>
           </details>

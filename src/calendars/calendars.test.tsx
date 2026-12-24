@@ -918,13 +918,26 @@ describe("a readable day and week", () => {
     act(() => useThemeStore.setState({ custom: [], choice: "system" }));
   });
 
-  it("draws a long block without guests as a band beside the events it overlaps", async () => {
-    hub.events = [occ("Dentist", { calendar: "work" }), occ("Working", { calendar: "work", when: { start: "2026-12-22T09:00:00Z", end: "2026-12-22T17:00:00Z" } })];
+  it("draws a long block without guests as a band beside the events it overlaps, which still opens to be changed", async () => {
+    hub.calendars = [{ ...WORK, writable: true }, { ...PLANS }];
+    hub.events = [
+      occ("Dentist", { calendar: "work" }),
+      occ("Working", { calendar: "work", editable: true, revision: 1, when: { start: "2026-12-22T09:00:00Z", end: "2026-12-22T17:00:00Z" } }),
+    ];
     await shown();
     const band = screen.getByRole("button", { name: "Working, 09:00 to 17:00, Work" });
     expect([band.className, band.title, band.textContent]).toEqual(["cal-event cal-band", "Working, 09:00 to 17:00, Work", ""]);
     const dentist = screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" });
     expect([dentist.style.left, dentist.style.width]).toEqual(["calc(12px + 0 * (100% - 10px))", "calc(-4px + 1 * (100% - 10px))"]);
+    fireEvent.click(band);
+    const pop = screen.getByRole("dialog", { name: "Event details" });
+    expect(within(pop).getByRole("button", { name: "Edit" })).toBeTruthy();
+  });
+
+  it("keeps a long block as an event where its calendar doesn't say who the guests are", async () => {
+    hub.events = [occ("Dentist", { calendar: "plans" }), occ("Workshop", { calendar: "plans", when: { start: "2026-12-22T09:00:00Z", end: "2026-12-22T17:00:00Z" } })];
+    await shown();
+    expect(screen.getByRole("button", { name: "Workshop, 09:00 to 17:00, Plans" }).className).toBe("cal-event");
   });
 
   it("folds what doesn't fit at a readable width into +N, which lists them", async () => {
@@ -955,6 +968,17 @@ describe("a readable day and week", () => {
     const both = hub.events[0]!;
     expect(store.shownOccurrences([both], [{ ...WORK, shown: false }, PLANS])).toEqual([both]);
     expect(store.shownOccurrences([both], [{ ...WORK, shown: false }, { ...PLANS, shown: false }])).toEqual([]);
+  });
+
+  it("changes an event shown once for two calendars on the one it is shown from, and says so", async () => {
+    hub.events = [occ("Launch", { calendar: "plans", elsewhere: ["work"], editable: true, revision: 1 })];
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Launch, 11:00 to 12:00, Plans" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await settled();
+    expect(changes().at(-1)?.body).toEqual({ delete: { calendar: "plans", event: "Launch", revision: 1 } });
+    expect(screen.getByRole("status").textContent).toContain("Deleted from Plans.");
   });
 
   it("names a calendar's place without repeating its name", async () => {

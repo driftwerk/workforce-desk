@@ -12,6 +12,9 @@ export const HOUR_PX: Readonly<Record<Density, number>> = { compact: 96, cozy: 1
 const WORKDAY_STARTS = 8;
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const widthOf = (e: PointerEvent<HTMLElement>, column: string): number => e.currentTarget.closest(column)?.getBoundingClientRect().width ?? 0;
+/** Whether a calendar's events say their guests, so one without any is
+ *  a block of time rather than a meeting whose guests weren't read. */
+const listsGuests = (calendar: Calendar | undefined): boolean => calendar?.source.kind === "google" || calendar?.source.kind === "mac";
 
 /** How an event is read out: its title, times and calendar. */
 export const eventLabel = (o: Occurrence, day: Day, zone: string, calendar: Calendar | undefined): string =>
@@ -67,7 +70,7 @@ export function WeekGrid(props: WeekGridProps) {
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = WORKDAY_STARTS * hourPx - 6;
   }, [hourPx, days.length]);
-  const cols = columns(occurrences, days, zone, width === null ? Infinity : width / days.length);
+  const cols = columns(occurrences, days, zone, width === null ? Infinity : width / days.length, (o) => listsGuests(calendars.get(o.calendar)));
   const at = ({ top, bottom }: Span) => ({ top: px(top) + 1, height: Math.max(px(bottom - top), px(SHORTEST)) - 2 });
   const chip = (o: Occurrence, day: Day) => (
     <button

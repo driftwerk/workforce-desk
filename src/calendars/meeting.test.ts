@@ -74,6 +74,13 @@ describe("an event's call", () => {
   it("joins only on Google Meet's and Zoom's own sites", () => {
     expect(meetingOf({ notes: "Join: https://zoom.us.example.org/j/1 or https://example.org/zoom.us/j/2" }).join).toBeNull();
     expect(meetingOf({ location: "http://meet.google.com/abc-defg-hij" }).join).toBeNull();
+    expect(meetingOf({ location: "https://meet.google.com.example.org/abc-defg-hij" }).join).toBeNull();
+    expect(meetingOf({ location: "http://zoom.us/j/123" }).join).toBeNull();
+    expect(meetingOf({ link: "https://example.org/go?to=https%3A%2F%2Fzoom.us%2Fj%2F1" }).join).toBeNull();
+    expect(meetingOf({ link: "https://example.org/go?to=https://meet.google.com/abc-defg-hij" }).join).toEqual({
+      on: "Google Meet",
+      url: "https://meet.google.com/abc-defg-hij",
+    });
   });
 
   it("leaves notes with no call as they are", () => {

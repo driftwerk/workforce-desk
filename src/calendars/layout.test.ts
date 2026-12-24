@@ -186,6 +186,13 @@ describe("the week grid", () => {
     ]);
   });
 
+  it("never makes a backdrop of an event whose calendar doesn't list guests", () => {
+    const working = occ("Working", timed("2026-12-22T09:00:00Z", "2026-12-22T17:00:00Z"));
+    const standup = occ("Standup", timed("2026-12-22T09:30:00Z", "2026-12-22T09:45:00Z"));
+    const [day] = columns([working, standup], ["2026-12-22"], "UTC", Infinity, () => false);
+    expect([day!.bands, day!.events.map((e) => e.occurrence.key)]).toEqual([[], ["Working", "Standup"]]);
+  });
+
   it("shows a short event's title and time on one line, and a longer one's whole lines of title", () => {
     expect(eventFit(24)).toEqual({ inline: true, titleLines: 1 });
     expect(eventFit(36)).toEqual({ inline: true, titleLines: 1 });

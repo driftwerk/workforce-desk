@@ -260,8 +260,15 @@ export interface Column extends Laid<Timed> {
 }
 
 /** The day and week grids' columns, each `width` px wide: each day's
- *  all-day row, and its timed events clipped to the day and laid out. */
-export const columns = (occurrences: readonly Occurrence[], days: readonly Day[], zone: string, width = Infinity): Column[] =>
+ *  all-day row, and its timed events clipped to the day and laid out;
+ *  only an event whose calendar `listsGuests` can be a backdrop. */
+export const columns = (
+  occurrences: readonly Occurrence[],
+  days: readonly Day[],
+  zone: string,
+  width = Infinity,
+  listsGuests: (o: Occurrence) => boolean = () => true,
+): Column[] =>
   days.map((day) => {
     const list = dayList(occurrences, day, zone);
     const timed = list
@@ -269,7 +276,7 @@ export const columns = (occurrences: readonly Occurrence[], days: readonly Day[]
       .flatMap((occurrence) => {
         const { start, end } = spanOf(occurrence.when as { start: string; end: string });
         const s = segment(start, end, day, zone);
-        return s ? [{ occurrence, ...s, backdrop: s.bottom - s.top >= BACKDROP_MINUTES && !occurrence.attendees?.length }] : [];
+        return s ? [{ occurrence, ...s, backdrop: s.bottom - s.top >= BACKDROP_MINUTES && !occurrence.attendees?.length && listsGuests(occurrence) }] : [];
       });
     return { day, allDay: list.filter((o) => inAllDayRow(o.when)), ...laidOut(timed, width) };
   });

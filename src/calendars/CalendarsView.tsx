@@ -8,6 +8,7 @@ import { Popover } from "../ui/Popover";
 import { plainError } from "../ui/plainError";
 import { SegRadios } from "../ui/Segmented";
 import { useWidth } from "../ui/useWidth";
+import { plural } from "../unread/rows";
 import { changeable, updating, writableOf } from "./acting";
 import type { Calendar, Occurrence, Scope, When } from "./api";
 import { AddCalendar } from "./AddCalendar";
@@ -123,8 +124,6 @@ function NoticeLine({ hub, notice }: { hub: string; notice: Notice }) {
   );
 }
 
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-
 /** "7 calendars from 4 places": the calendars ticked in a view, and how
  *  many places they come from. */
 export const countText = (calendars: readonly Calendar[]): string => {
@@ -171,6 +170,9 @@ export function CalendarsView() {
   const [head, setHead] = useState<HTMLElement | null>(null);
   const fit = headFit(useWidth(head));
   const [tucked, setTucked] = useState<{ at: { x: number; y: number }; from: HTMLElement } | null>(null);
+  useEffect(() => {
+    if (fit === "wide") setTucked(null);
+  }, [fit]);
 
   const inView = useMemo(() => calendarsIn({ calendars: all, views, open }), [all, views, open]);
   const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all]);
@@ -319,7 +321,7 @@ export function CalendarsView() {
               {fit === "narrow" ? "+" : "+ New event"}
             </button>
           </div>
-          {tucked && fit !== "wide" && (
+          {tucked && (
             <Menu
               label="More"
               at={tucked.at}
