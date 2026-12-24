@@ -139,20 +139,26 @@ impl<F: FnOnce()> Drop for Unwind<F> {
     }
 }
 
+/// Stops `engine` and leaves the microphone as found: a voice-processing
+/// unit left behind keeps the next microphone from starting, and can stall
+/// it for minutes.
+unsafe fn teardown(engine: &AVAudioEngine) {
+    unsafe {
+        let mic = engine.inputNode();
+        mic.removeTapOnBus(0);
+        engine.stop();
+        let _ = mic.setVoiceProcessingEnabled_error(false);
+        engine.reset();
+    }
+}
+
 /// The engine with voice processing on: the microphone to `to` as mono
-/// samples at the hardware rate, and the speaker. However it fails, the
-/// microphone is left as found: a voice-processing unit left behind keeps
-/// the next engine's microphone from starting, and can stall it for minutes.
+/// samples at the hardware rate, and the speaker. However it fails, it's
+/// torn down.
 fn voice_processed(attempt: &Attempt, to: SharedIn) -> Result<MacAudio> {
     unsafe {
         let engine = AVAudioEngine::new();
-        let unwind = Unwind(Some(|| {
-            let mic = engine.inputNode();
-            mic.removeTapOnBus(0);
-            let _ = mic.setVoiceProcessingEnabled_error(false);
-            engine.stop();
-            engine.reset();
-        }));
+        let unwind = Unwind(Some(|| teardown(&engine)));
         let format = AVAudioFormat::initStandardFormatWithSampleRate_channels(
             AVAudioFormat::alloc(),
             f64::from(PLAYBACK_RATE),
@@ -394,8 +400,7 @@ impl Drop for MacAudio {
         if let Ok(engine) = self.engine.lock() {
             unsafe {
                 engine.player.stop();
-                engine.engine.inputNode().removeTapOnBus(0);
-                engine.engine.stop();
+                teardown(&engine.engine);
             }
         }
     }

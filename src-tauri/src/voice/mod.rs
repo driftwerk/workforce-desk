@@ -123,7 +123,10 @@ pub struct Voice {
     idle: Arc<AtomicBool>,
     /// Push-to-talk is held: an engine that starts meanwhile takes it.
     held: AtomicBool,
+    /// An engine is starting ([`Enabling`]).
     enabling: AtomicBool,
+    /// Wakes the calls waiting on an engine's start once it's done.
+    enabled: tokio::sync::Notify,
     /// What the running engine listens for (see [`only::Plan::key`]); `None`
     /// when it hears everyone.
     judging: Mutex<Option<String>>,
@@ -183,6 +186,7 @@ impl Voice {
             idle: Arc::new(AtomicBool::new(true)),
             held: AtomicBool::new(false),
             enabling: AtomicBool::new(false),
+            enabled: tokio::sync::Notify::new(),
             judging: Mutex::new(None),
             face,
             faces: face::Kept::new(paths),
@@ -640,15 +644,16 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
             return Ok(());
         }
         if voice.enabling.swap(true, Ordering::SeqCst) {
-            // Another call is starting an engine. Once it's done, this one
-            // goes on from what that came to: an engine that didn't start is
-            // tried again here, and why it won't is answered here too, so
-            // nobody is left waiting on a microphone that never came.
-            while voice.enabling.load(Ordering::SeqCst) {
-                tokio::time::sleep(STARTING_CHECK).await;
+            // Another call is starting an engine: this one goes on from what
+            // that came to, so it too answers why one won't start.
+            let mut enabled = std::pin::pin!(voice.enabled.notified());
+            enabled.as_mut().enable();
+            if voice.enabling.load(Ordering::SeqCst) {
+                enabled.await;
             }
             continue;
         }
+        let enabling = Enabling(voice);
         let started = loop {
             let Some((kind, _)) = voice.desired() else {
                 break Ok(None);
@@ -674,7 +679,7 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
                 Err(e) => break Err(e),
             }
         };
-        voice.enabling.store(false, Ordering::SeqCst);
+        drop(enabling);
         match started {
             Ok(Some(running)) => {
                 running.engine().set_roster(lock(&voice.roster).clone());
@@ -700,8 +705,16 @@ async fn reconcile(app: AppHandle, voice: &Voice) -> CommandResult<()> {
     }
 }
 
-/// How often a call waiting on another's engine start checks it's done.
-const STARTING_CHECK: Duration = Duration::from_millis(50);
+/// An engine starting, until dropped, however the start ends: then the
+/// calls waiting on it go on.
+struct Enabling<'a>(&'a Voice);
+
+impl Drop for Enabling<'_> {
+    fn drop(&mut self) {
+        self.0.enabling.store(false, Ordering::SeqCst);
+        self.0.enabled.notify_waiters();
+    }
+}
 
 /// Turns voice by name on with `engine` ("cascade", "gpt-live",
 /// "gemini-live"; an unknown name is the cascade). Asking for another engine
@@ -1207,20 +1220,14 @@ pub fn voice_status(voice: State<'_, Voice>) -> VoiceState {
 /// The microphones and speakers there are, the system's own marked.
 #[tauri::command]
 pub async fn voice_audio_devices() -> CommandResult<desk_voice::audio::Devices> {
-    tokio::time::timeout(
-        DEVICES_WITHIN,
-        tauri::async_runtime::spawn_blocking(desk_voice::audio::devices::list),
-    )
-    .await
-    .map_err(|_| {
-        "This computer’s audio isn’t answering: the microphones and speakers can’t be listed."
-            .to_string()
-    })?
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(desk_voice::audio::devices::list)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            "This computer’s audio isn’t answering: the microphones and speakers can’t be listed."
+                .to_string()
+        })
 }
-
-/// How long listing the microphones and speakers may take.
-const DEVICES_WITHIN: Duration = Duration::from_secs(5);
 
 /// The audio in use, and how loud the microphone is now.
 #[derive(serde::Serialize)]

@@ -144,7 +144,7 @@ export const audioAmiss = (now: AudioNow | null): AudioAmiss =>
           ...(now.problem ? [now.problem] : []),
           ...(now.hearsNothing ? [`Desk hears nothing from ${now.input?.name ?? "the microphone"}: check it’s on and unmuted, or choose another microphone.`] : []),
         ],
-        notes: now.notes ?? [],
+        notes: now.notes,
       }
     : NOTHING_AMISS;
 

@@ -899,19 +899,25 @@ const AUDIO_MS = 1000;
 
 /** Keeps the voice store's `audio` current while a DM has the microphone. */
 const watchAudio = (): (() => void) => {
+  let reading = false;
   const t = setInterval(() => {
     const { talk, hold } = useMic.getState();
     if (!talk && !hold) {
       if (useVoiceStore.getState().audio !== NOTHING_AMISS) useVoiceStore.setState({ audio: NOTHING_AMISS });
       return;
     }
-    void Promise.resolve()
+    if (reading) return;
+    reading = true;
+    Promise.resolve()
       .then(audioNow)
       .then((now) => {
         const audio = audioAmiss(now);
         if (JSON.stringify(audio) !== JSON.stringify(useVoiceStore.getState().audio)) useVoiceStore.setState({ audio });
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        reading = false;
+      });
   }, AUDIO_MS);
   return () => clearInterval(t);
 };

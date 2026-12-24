@@ -3,7 +3,7 @@ import { HeardChip, useHeardChip } from "./HeardChip";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
-import { refreshDevices, useLevel } from "../settings/Audio";
+import { AudioAmissLines, refreshDevices, useLevel } from "../settings/Audio";
 import { useSettings } from "../settings/store";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
@@ -138,16 +138,7 @@ function TalkDetails({ agent, name, view, problem, entries }: { agent: string; n
         </>
       ) : (
         <>
-          {audio.problems.map((line) => (
-            <p key={line} className="small state-blocked" role="status">
-              {line}
-            </p>
-          ))}
-          {audio.notes.map((line) => (
-            <p key={line} className="small state-working" role="status">
-              {line}
-            </p>
-          ))}
+          <AudioAmissLines amiss={audio} />
           <div className="talk-pop-said" role="group" aria-label="What was said last">
             {said.you || said.agent ? (
               <>

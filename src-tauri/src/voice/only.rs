@@ -101,7 +101,7 @@ pub fn decide(
 
 /// The microphone in use now, by name: the one chosen, or the system's.
 pub fn input_name() -> Option<String> {
-    audio::devices::list()
+    audio::devices::list()?
         .input(prefs::get().input.as_ref())
         .device()
         .map(|d| d.name.clone())

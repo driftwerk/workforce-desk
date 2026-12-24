@@ -7,7 +7,7 @@ import { MenuPicker } from "../ui/MenuPicker";
 import { SwitchRow } from "../ui/SwitchRow";
 import { useEdited } from "../ui/useEdited";
 import { audioDevices, audioLevel, audioMeter, audioNow, audioTest, type AudioDevice, type AudioDevices, type AudioNow } from "../voice/api";
-import { audioAmiss } from "../voice/view";
+import { audioAmiss, type AudioAmiss } from "../voice/view";
 import { ShortcutField } from "./ShortcutField";
 import { setAudio, useSettings } from "./store";
 
@@ -117,6 +117,25 @@ type Testing = { state: "idle" } | { state: "testing" } | { state: "done" } | { 
 /** Settings › Voice's microphone and speaker: which of each, with a live
  *  level, echo cancelling, how readily speech is heard, push to talk only,
  *  and a test that records a moment and plays it back. */
+/** What's amiss with the audio: what keeps Desk from hearing you, then what
+ *  isn't as chosen. */
+export function AudioAmissLines({ amiss }: { amiss: AudioAmiss }) {
+  return (
+    <>
+      {amiss.problems.map((line) => (
+        <p key={line} className="small state-blocked" role="status">
+          {line}
+        </p>
+      ))}
+      {amiss.notes.map((line) => (
+        <p key={line} className="small state-working" role="status">
+          {line}
+        </p>
+      ))}
+    </>
+  );
+}
+
 export function AudioSettings() {
   const audio = useSettings((s) => s.audio);
   // The meter opens a microphone: only once voice is on, so looking at
@@ -207,16 +226,7 @@ export function AudioSettings() {
           </button>
         </div>
       </div>
-      {amiss.problems.map((problem) => (
-        <p key={problem} className="small state-blocked" role="status">
-          {problem}
-        </p>
-      ))}
-      {amiss.notes.map((note) => (
-        <p key={note} className="small state-working" role="status">
-          {note}
-        </p>
-      ))}
+      <AudioAmissLines amiss={amiss} />
       <SwitchRow label="Echo cancelling" sub={echoSub} on={audio.echoCancel} onChange={(echoCancel) => set({ echoCancel })} />
       <div className="audio-sense">
         <label htmlFor={senseId}>

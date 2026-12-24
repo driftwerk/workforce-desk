@@ -42,19 +42,14 @@ impl Calls {
         limit: Duration,
         f: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Overran> {
-        let state = Arc::new(AtomicU8::new(RUNNING));
+        let call = Arc::new(Call::new(self));
         let (tx, rx) = mpsc::sync_channel(1);
-        let finishing = Finishing {
-            state: state.clone(),
-            calls: self,
-        };
+        let finishing = Finishing(call.clone());
         std::thread::Builder::new()
             .name("voice-audio-call".into())
             .spawn(move || {
                 let answer = f();
-                if finishing.finish() {
-                    drop(answer);
-                } else {
+                if !finishing.0.finish() {
                     let _ = tx.send(answer);
                 }
             })
@@ -63,27 +58,46 @@ impl Calls {
             Ok(answer) => Ok(answer),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(Overran),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.overrunning.fetch_add(1, Ordering::SeqCst);
-                if state.swap(LEFT, Ordering::SeqCst) == FINISHED {
-                    self.overrunning.fetch_sub(1, Ordering::SeqCst);
-                    rx.recv().map_err(|_| Overran)
-                } else {
+                if call.leave() {
                     Err(Overran)
+                } else {
+                    rx.recv().map_err(|_| Overran)
                 }
             }
         }
     }
 }
 
-/// A call's end, however it comes (a panic too): one that was left stops
-/// counting as overrunning.
-struct Finishing {
-    state: Arc<AtomicU8>,
+/// One call: running until it finishes, or until it's left to finish by
+/// itself, counted as overrunning till then.
+struct Call {
+    state: AtomicU8,
     calls: &'static Calls,
 }
 
-impl Finishing {
-    /// Marks the call finished: whether it had been left.
+impl Call {
+    const fn new(calls: &'static Calls) -> Self {
+        Self {
+            state: AtomicU8::new(RUNNING),
+            calls,
+        }
+    }
+
+    /// Stops waiting on the call: whether it was still running.
+    fn leave(&self) -> bool {
+        self.calls.overrunning.fetch_add(1, Ordering::SeqCst);
+        let left = self
+            .state
+            .compare_exchange(RUNNING, LEFT, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok();
+        if !left {
+            self.calls.overrunning.fetch_sub(1, Ordering::SeqCst);
+        }
+        left
+    }
+
+    /// Marks the call finished, once however often it's said: whether it
+    /// had been left.
     fn finish(&self) -> bool {
         let left = self.state.swap(FINISHED, Ordering::SeqCst) == LEFT;
         if left {
@@ -93,11 +107,12 @@ impl Finishing {
     }
 }
 
+/// A call's end, however it comes (a panic too).
+struct Finishing(Arc<Call>);
+
 impl Drop for Finishing {
     fn drop(&mut self) {
-        if self.state.load(Ordering::SeqCst) != FINISHED {
-            self.finish();
-        }
+        self.0.finish();
     }
 }
 
@@ -151,6 +166,29 @@ mod tests {
         assert!(!CALLS.answering());
         release.send(()).unwrap();
         wait_for(|| CALLS.answering());
+        assert!(CALLS.answering());
+    }
+
+    #[test]
+    fn a_call_finishing_as_its_wait_runs_out_counts_once() {
+        static CALLS: Calls = Calls::new();
+        // Finished just before the wait ran out: answered, never counted.
+        let call = Finishing(Arc::new(Call::new(&CALLS)));
+        assert!(!call.0.finish());
+        assert!(!call.0.leave());
+        drop(call);
+        assert!(CALLS.answering());
+        // Left, then finished: counted until then, and only once.
+        let call = Finishing(Arc::new(Call::new(&CALLS)));
+        assert!(call.0.leave());
+        assert!(!CALLS.answering());
+        assert!(call.0.finish());
+        drop(call);
+        assert!(CALLS.answering());
+        // Left, then ended by a panic.
+        let call = Finishing(Arc::new(Call::new(&CALLS)));
+        assert!(call.0.leave());
+        drop(call);
         assert!(CALLS.answering());
     }
 
