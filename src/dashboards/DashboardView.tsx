@@ -399,8 +399,8 @@ function Board({ dashboard }: { dashboard: Dashboard }) {
 }
 
 /** The Dashboards view: the dashboard picked, else the Overview (see
- *  `shownDashboard`); without Desk's own hub, what needs you on the others
- *  (see `startsOnNeeds`); else a way to one. */
+ *  `shownDashboard`); on a computer without a hub of its own, what needs
+ *  you on the others (see `startsOnNeeds`); else a way to one. */
 export function DashboardView() {
   const hub = useChat(dashboardsHub);
   const needs = useChat(startsOnNeeds);

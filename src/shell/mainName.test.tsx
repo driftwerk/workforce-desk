@@ -33,7 +33,7 @@ describe("useMainKey", () => {
     expect(renderHook(() => useMainName()).result.current).toBe("Overview");
   });
 
-  it("names Needs you where Desk starts while its own hub keeps no dashboards", () => {
+  it("names Needs you where Desk starts on a computer without a hub of its own", () => {
     useDashboards.setState({ dashboards: [], open: null });
     useChat.setState({ hubs: [{ id: "w", url: "https://w", label: "Work", local: false, revision: "t" }], hubFeatures: { w: new Set([NEEDS_FEATURE]) } });
     useDesk.setState({ view: "dashboard" });

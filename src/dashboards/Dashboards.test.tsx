@@ -445,6 +445,13 @@ describe("a Desk without its own hub", () => {
     expect(view().getAttribute("aria-label")).toBe("Overview");
   });
 
+  it("waits for its own hub while it starts, rather than flashing what needs you", () => {
+    useChat.setState({ hubs: [local, remote], hubFeatures: { w: new Set([NEEDS_FEATURE]) } });
+    shell();
+    expect(screen.getByText("Dashboards need Desk’s own hub, which isn’t running just now.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Nothing needs you" })).toBeNull();
+  });
+
   it("keeps the Overview's row, saying why, while no hub lists what needs you", () => {
     useChat.setState({ hubs: [remote], hubFeatures: {} });
     shell();

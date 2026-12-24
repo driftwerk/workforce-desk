@@ -54,11 +54,12 @@ export const FIRST_NAME = "My dashboard";
 export const dashboardsHub = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount | undefined =>
   s.hubs.find((h) => h.local && s.hubFeatures[h.id]?.has(LIBRARY_FEATURE));
 
-/** Where Desk starts while its own hub keeps no dashboards and other hubs
- *  list what needs you: there, so their work shows rather than a setup
- *  card. */
+/** Where Desk starts on a computer with no hub of its own (Windows before
+ *  WSL, a Desk only linked to others) while another hub lists what needs
+ *  you: there, so their work shows rather than a setup card. A hub of its
+ *  own still starting is waited for. */
 export const startsOnNeeds = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): boolean =>
-  !dashboardsHub(s) && needsHubs(s).length > 0;
+  !s.hubs.some((h) => h.local) && needsHubs(s).length > 0;
 
 const api = () => {
   const hub = dashboardsHub(useChat.getState());
