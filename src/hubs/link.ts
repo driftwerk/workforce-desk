@@ -29,11 +29,11 @@ export type Unlinked = "legacy" | "unlinked";
 /** What a hub says changed of yours, beyond your conversations: its
  *  floor, plans' usage, how far you've read a DM or a thread of one (on
  *  another Desk), your notifications, a boss's work channels (one began a
- *  turn you didn't start there), your calendars, or your Library (an item,
- *  or the data of a feed you watch). */
-export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library";
+ *  turn you didn't start there), your calendars, your Library (an item,
+ *  or the data of a feed you watch), or its pipelines (one moved). */
+export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library" | "pipelines";
 
-const CHANGED: Record<string, Changed> = {
+const CHANGED: Readonly<Record<string, Changed>> = {
   floor_changed: "floor",
   usage_changed: "usage",
   read_changed: "reads",
@@ -41,7 +41,11 @@ const CHANGED: Record<string, Changed> = {
   channels_changed: "channels",
   calendars_changed: "calendars",
   library_changed: "library",
+  pipelines_changed: "pipelines",
 };
+
+/** What the link frame `frame` says changed, if it says a change. */
+export const changedOf = (frame: string): Changed | undefined => (Object.hasOwn(CHANGED, frame) ? CHANGED[frame] : undefined);
 
 /** The conversation a change is in, where its frame names one. */
 export interface ChangedIn {
@@ -126,7 +130,7 @@ export class HubLink {
       if (m.type === "hello") this.events.hello(new Set(m.features ?? []));
       const d = m.type === "desk_delivered" ? delivered(m) : null;
       if (d) this.events.delivered(d);
-      const changed = CHANGED[m.type];
+      const changed = changedOf(m.type);
       if (changed) this.events.changed(changed, m.agent_id && m.channel ? { agentId: m.agent_id, channel: m.channel } : null);
     };
     ws.onclose = () => {

@@ -4,6 +4,7 @@ import { shownState } from "../floor/background";
 import { useDesk, type EngineEvent } from "../hub/store";
 import type { Room, RoomMessage, SessionState, Urgency } from "../hub/types";
 import { notificationFor, notify } from "../shell/notify";
+import { isCliDialog } from "../session/pending";
 import type { Place } from "./places";
 import { levelOf, type NotifyLevel } from "./prefs";
 import { laterPoint, pointOf } from "./reads";
@@ -111,7 +112,9 @@ export function noticesFrom(e: EngineEvent): void {
         urgency: state === "blocked" ? "needs" : "forYou",
         id: `session:${key}:${state}:${e.session.updatedAt}`,
       };
-      const holding = bossHolds(key, state === "done" ? "finished" : "needs_you");
+      // Its CLI's own dialog is only the person's to answer, and holds up its start: never kept for a roundup.
+      const dialog = !!e.session.pending && isCliDialog(e.session.pending);
+      const holding = dialog ? null : bossHolds(key, state === "done" ? "finished" : "needs_you");
       if (holding) void holding.then((held) => held || notifyPlace(notice));
       else notifyPlace(notice);
     }
