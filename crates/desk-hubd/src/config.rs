@@ -55,22 +55,16 @@ pub enum Mode {
     Machine,
 }
 
-/// What the hub's config says of where it runs, the same for as long as this
-/// helper does.
 #[derive(Debug, Clone)]
 pub struct Setup {
     pub keys: KeyStore,
     pub mode: Mode,
-    /// What this computer is called, when its system can't say: Windows'
-    /// name for it, which the Linux inside doesn't know.
     pub computer: Option<String>,
 }
 
-/// The computer's name whoever started the helper passed in, if they did.
 pub fn computer_passed_in(env: &BTreeMap<String, String>) -> Option<String> {
     env.get(desk_core::host::COMPUTER_NAME_ENV)
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
+        .and_then(|name| desk_core::trimmed_name(name))
 }
 
 /// The memory store's tenant: everything this computer remembers.
