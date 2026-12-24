@@ -40,6 +40,7 @@ import { DeskVersion } from "./DeskVersion";
 import { NoticesRow } from "../notices/NoticesRow";
 import { NeedsSection } from "../needs/NeedsSection";
 import { CalendarsSection } from "../calendars/CalendarsSection";
+import { AppsSection } from "../library/AppsSection";
 import { LibraryRow } from "../library/LibraryRow";
 import { DashboardsSection } from "../dashboards/DashboardsSection";
 
@@ -316,6 +317,7 @@ export function Sidebar({
           {deletingRoom && roomsById[deletingRoom] && <DeleteRoom room={roomsById[deletingRoom]!} onClose={() => setDeletingRoom(null)} />}
           <BoardsSection />
           <CalendarsSection />
+          <AppsSection />
           <LibraryRow />
           <SidebarGroups onNewSession={onNewSession} />
           <EndedSection />

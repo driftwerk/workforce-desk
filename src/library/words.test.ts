@@ -69,6 +69,12 @@ describe("the Library's words", () => {
       name: "Feed: Stages",
       how: "linked from Team",
     });
+    expect(wireRow({ kind: "action", name: "explain", label: "Explain", tool: "bank.explain", for: "picked", undo: "bank.unexplain" }, NAMED)).toEqual({
+      name: "Action: Explain",
+      how: "bank.explain · undone with bank.unexplain",
+    });
+    expect(wireRow({ kind: "action", name: "pay", label: "Pay", tool: "bank.pay", for: "row", undo: null }, NAMED).how).toBe("bank.pay · can’t be undone");
+    expect(sourceOf([{ kind: "feed", id: "a", name: "A", tool: "x.y", refresh: null }, { kind: "action", name: "p", label: "P", tool: "bank.pay", for: "none", undo: null }])).toBe("x.y");
     expect(sourceOf([{ kind: "feed", id: "a", name: "A", tool: "x.y", refresh: null }, { kind: "feed", id: "b", name: "B", tool: "x.y", refresh: null }, { kind: "feed", id: "c", name: null, tool: null, refresh: null }])).toBe("x.y");
   });
 

@@ -1173,11 +1173,24 @@ function EditLast({ name, editing, onCancel, onSave }: { name: string; editing: 
 type Files = ReturnType<typeof usePendingFiles>;
 
 /** Whether what you send an agent waits in its queue: behind what's queued
- *  already, or while it works, but for a boss that runs its DM as one
- *  conversation (`followsUp`), whose running turn takes your words in. A
- *  command still waits for it: the hub runs one as a turn of its own. */
-export const waitsInQueue = ({ busy, waiting, followsUp, command }: { busy: boolean; waiting: boolean; followsUp: boolean; command: boolean }): boolean =>
-  waiting || (busy && (!followsUp || command));
+ *  already, and otherwise never just because it works. Its running turn
+ *  takes your words in and answers them as it goes, never stopping. A
+ *  command still waits for it, as the hub runs one as a turn of its own, and
+ *  so do files, which only a boss that runs its DM as one conversation
+ *  (`followsUp`) takes in mid-turn. */
+export const waitsInQueue = ({
+  busy,
+  waiting,
+  followsUp,
+  command,
+  files,
+}: {
+  busy: boolean;
+  waiting: boolean;
+  followsUp: boolean;
+  command: boolean;
+  files: boolean;
+}): boolean => waiting || (busy && (command || (files && !followsUp)));
 
 /** What you type to an agent: on its own, so a keystroke renders the box
  *  and not the conversation above it, and what the conversation is sent
@@ -1287,9 +1300,9 @@ const DmComposer = memo(function DmComposer({
     commands: hubCommands,
   });
   const listing = commands.open ? commands : emoji.open ? emoji : null;
-  const waits = (text: string) => waitsInQueue({ busy, waiting, followsUp, command: isCommand(text, hubCommands) });
+  const waits = (text: string, files: boolean) => waitsInQueue({ busy, waiting, followsUp, command: isCommand(text, hubCommands), files });
   // A new thread runs beside whatever the DM is doing: it never waits for it.
-  const queues = (!threading || isCommand(draft, hubCommands)) && waits(draft);
+  const queues = (!threading || isCommand(draft, hubCommands)) && waits(draft, !!files.pending.length);
   const voiceEntries = useDmVoiceEntries(to, agent.name);
   const always = useRepliesInThreads(to);
   const threadEntries: MenuEntry[] = canThread
@@ -1342,10 +1355,10 @@ const DmComposer = memo(function DmComposer({
     // Always in a thread: a new message starts its own. A command acts on
     // the chat it's typed in, so stays in the DM.
     if (threading && !isCommand(text, hubCommands)) return startOne(text, picked);
-    // While the agent works, what you send waits for its next turn: Stop
-    // (or Esc) stops it, and a queued message can be sent at once.
+    // While the agent works, what you send joins its turn, which answers it
+    // and carries on: only Stop (or Esc) stops it.
     if (!picked.length) {
-      if (waits(text)) {
+      if (waits(text, false)) {
         enqueue(to, text);
         setDraft("");
       } else if (send(to, text)) {
@@ -1357,7 +1370,7 @@ const DmComposer = memo(function DmComposer({
     if (!hub) return;
     setSending(true);
     // Still working once the files are up: they wait with the rest.
-    sendWithFiles({ hub, agent: agent.id, name: agent.name, to, channel: DESK_DM, text, picked, waits: (now) => waitsInQueue({ ...now, followsUp, command: isCommand(text, hubCommands) }) })
+    sendWithFiles({ hub, agent: agent.id, name: agent.name, to, channel: DESK_DM, text, picked, waits: (now) => waitsInQueue({ ...now, followsUp, command: isCommand(text, hubCommands), files: true }) })
       .then((sent) => {
         if (sent) onSent();
         setDraft("");

@@ -5,6 +5,7 @@ import { direct } from "../hub/transport";
 import type { DeskEvent, Room } from "../hub/types";
 import { useDashboards } from "../dashboards/store";
 import { useGrids } from "../grids/store";
+import { useLibrary } from "../library/store";
 import { useUi } from "../shell/ui";
 import { followHub, restore, restoreBeforeRender } from "./boot";
 import { DeskStateStore, type LocalState, type StateEntry } from "./store";
@@ -49,6 +50,7 @@ const saved: MainUi = {
   panelWidths: { session: 640 },
   panelFocus: { kind: "session", beside: "thread" },
   inbox: false,
+  app: { hubId: "office", id: "a1" },
   dashboard: "d1",
 };
 
@@ -81,6 +83,7 @@ const reset = () => {
   useChat.setState({ activeAgent: null, panelAgent: null, hubs: [], roster: [], rosterErrors: {}, rosterRead: false });
   useUi.setState({ settings: null, agentTabs: {}, scroll: {}, agentFiles: {}, roomThreads: {}, channels: {}, anchors: {}, panelWidths: {}, panelFocus: null });
   useGrids.setState({ active: null });
+  useLibrary.setState({ app: null });
   useDashboards.setState({ open: null });
 };
 
@@ -96,6 +99,8 @@ describe("ui.main", () => {
     expect(sanitize({ ...saved, view: "needs" }).view).toBe("needs");
     expect(sanitize({ ...saved, view: "calendars" }).view).toBe("calendars");
     expect(sanitize({ ...saved, view: "library" }).view).toBe("library");
+    expect(sanitize({ ...saved, view: "apps" }).view).toBe("apps");
+    expect(sanitize({ ...saved, app: { hubId: "office" } }).app).toBeNull();
     expect(sanitize({ ...saved, view: "dashboard" }).view).toBe("dashboard");
     // The Floor, as an older Desk kept it, opens the Overview; what it kept of Activity is let go.
     expect(sanitize({ ...saved, view: "floor" })).toEqual({ ...saved, view: "dashboard", dashboard: null });
@@ -103,9 +108,10 @@ describe("ui.main", () => {
     expect(sanitize({ v: 1, view: "floor" })).toEqual(DEFAULT_UI);
     expect(DEFAULT_UI.view).toBe("dashboard");
     expect(sanitize({ ...saved, view: "elsewhere" }).view).toBe(DEFAULT_UI.view);
-    const { inbox: _older, channels: _none, dashboard: _before, ...fromOlderDesk } = saved;
+    const { inbox: _older, channels: _none, dashboard: _before, app: _app, ...fromOlderDesk } = saved;
     expect(sanitize(fromOlderDesk).inbox).toBe(false);
     expect(sanitize(fromOlderDesk).dashboard).toBeNull();
+    expect(sanitize(fromOlderDesk).app).toBeNull();
     expect(sanitize(fromOlderDesk).channels).toEqual({});
     expect(
       sanitize({
@@ -148,6 +154,7 @@ describe("ui.main", () => {
       panelFocus: { kind: "session", beside: "thread" },
     });
     useGrids.setState({ active: "g2" });
+    useLibrary.setState({ app: { hubId: "office", id: "a1" } });
     useDashboards.setState({ open: "d1" });
     const ui = capture();
     expect(ui).toEqual(saved);
