@@ -232,7 +232,7 @@ export function useFeedRefs(refs: Readonly<Record<string, FeedRef>>): {
         Object.entries(refs).map(([name, r]) => {
           const own = had[feedKey(r.hubId, r.feedId)];
           const stream = r.hubId === localId ? streamOf(r.feedId) : undefined;
-          const parts = [{ state: own, hub: null }, ...beside.map((h) => ({ state: had[feedKey(h.id, r.feedId)], hub: h.label }))];
+          const parts = [{ state: own, hub: null }, ...beside.map((h) => ({ state: had[feedKey(h.id, r.feedId)], hub: { id: h.id, label: h.label } }))];
           return [name, stream && beside.length ? composed(stream, parts) : own];
         }),
       ),

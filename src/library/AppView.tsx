@@ -15,6 +15,7 @@ import { useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import { addToDashboard, dashboardsHub } from "../dashboards/store";
+import { openLink } from "../shell/links";
 import { DESK_RICH_HOST } from "../shell/richHost";
 import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import { plainError } from "../ui/plainError";
@@ -212,7 +213,7 @@ function Running({ held, spec }: { held: Held; spec: AppSpec }) {
       <div className="lib-app-body">
         <section className={`lib-app-card${stale ? " lib-stale" : ""}`} aria-label={spec.title ?? item.name}>
           {spec.title && <b className="lib-widget-title">{spec.title}</b>}
-          <WfWidget spec={spec} frames={frames} picks={picking} />
+          <WfWidget spec={spec} frames={frames} picks={picking} open={openLink} />
           {lines.map((l) => (
             <p key={l} className="small muted lib-feed-line">
               {l}

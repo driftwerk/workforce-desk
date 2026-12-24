@@ -9,6 +9,8 @@ const { useDesk } = await import("../hub/store");
 const { deskLink, linkParts, openLink, parseDeskLink, parseLibraryLink, parseSetupLink, parseTicketLink, ticketLink } = await import("./links");
 const { useBoard } = await import("../board/store");
 const { useLibrary } = await import("../library/store");
+const { useChat } = await import("../chat/store");
+const { linkFrom, parseAgentLink, parseSessionLink } = await import("./hubLinks");
 
 const ROOM = "6f1c2a4e-0b7d-4c55-9a51-3d2e8f9b1c07";
 const MSG = "11111111-2222-4333-8444-555555555555";
@@ -83,5 +85,54 @@ describe("links in plain text", () => {
       { kind: "text", text: "." },
     ]);
     expect(linkParts("no links here")).toEqual([{ kind: "text", text: "no links here" }]);
+  });
+});
+
+describe("a hub's links", () => {
+  const SESSION = "5b0e6a4c-0000-4000-8000-000000000001";
+
+  it("name a session or an agent, and nothing else", () => {
+    expect(parseSessionLink(`desk://session/${SESSION.toUpperCase()}`)).toBe(SESSION);
+    expect(parseSessionLink("desk://session/nope")).toBeNull();
+    expect(parseAgentLink("desk://agent/atlas")).toEqual({ hub: null, agent: "atlas" });
+    expect(parseAgentLink("desk://agent/Team/atlas")).toEqual({ hub: "team", agent: "atlas" });
+    expect(parseAgentLink("desk://agent/a/b/c")).toBeNull();
+    expect(parseAgentLink(`desk://session/${SESSION}`)).toBeNull();
+  });
+
+  it("from another hub keep the web and its agents, and drop what only its own Desk has", () => {
+    expect(linkFrom("team", "https://example.com/run/1")).toBe("https://example.com/run/1");
+    expect(linkFrom("team", "desk://agent/atlas")).toBe("desk://agent/team/atlas");
+    expect(linkFrom("team", "desk://agent/lab/atlas")).toBe("desk://agent/lab/atlas");
+    expect(linkFrom("team", `desk://session/${SESSION}`)).toBeNull();
+    expect(linkFrom("team", `desk://room/${ROOM}/msg/${MSG}`)).toBeNull();
+  });
+
+  it("open a session on this computer, and say so of one that isn't", () => {
+    useDesk.setState({ sessions: { [SESSION]: { id: SESSION } as never }, error: null });
+    openLink(`desk://session/${SESSION}`);
+    expect(openTarget).toHaveBeenCalledWith({ kind: "session", sessionId: SESSION });
+    vi.mocked(openTarget).mockClear();
+    useDesk.setState({ sessions: {} });
+    openLink(`desk://session/${SESSION}`);
+    expect(openTarget).not.toHaveBeenCalled();
+    expect(useDesk.getState().error).toBeTruthy();
+  });
+
+  it("open an agent on the hub it names, this computer's when it names none", () => {
+    useChat.setState({
+      hubs: [{ id: "local", local: true } as never, { id: "team", local: false } as never],
+      roster: [{ hubId: "local", id: "atlas" } as never, { hubId: "team", id: "scout" } as never],
+    });
+    openLink("desk://agent/atlas");
+    expect(openTarget).toHaveBeenLastCalledWith({ kind: "agent", key: "local/atlas" });
+    openLink("desk://agent/team/scout");
+    expect(openTarget).toHaveBeenLastCalledWith({ kind: "agent", key: "team/scout" });
+    vi.mocked(openTarget).mockClear();
+    useDesk.setState({ error: null });
+    openLink("desk://agent/scout");
+    expect(openTarget).not.toHaveBeenCalled();
+    expect(useDesk.getState().error).toBeTruthy();
+    expect(openUrl).not.toHaveBeenCalled();
   });
 });
