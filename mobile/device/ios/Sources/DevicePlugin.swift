@@ -20,6 +20,9 @@ class DevicePlugin: Plugin {
 
   override func load(webview: WKWebView) {
     self.webview = webview
+    // The page keeps clear of the notch and the home bar itself. iOS doing it
+    // too would end the page short of the bottom.
+    webview.scrollView.contentInsetAdjustmentBehavior = .never
     cover.backgroundColor = .systemBackground
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     let center = NotificationCenter.default
