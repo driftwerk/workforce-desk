@@ -234,6 +234,8 @@ export interface ChatMessage {
   pointer?: ChannelPointer;
   /** Your words, moved to the work channel of this conversation. */
   moved?: string;
+  /** The Slack draft it carries the card of, for you to send or not. */
+  slackDraft?: string;
   /** A command the hub answered itself (`/status`, `cmd: help`, an unknown
    *  `/word`), or its answer: shown as a command, kept nowhere, and so
    *  shown only here, settled. */
@@ -312,6 +314,9 @@ export const FEATURES = {
   /** A quick reply to what was said aloud while the agent works is said
    *  at once, and its answer after it only for what it adds. */
   quickVoice: "desk_quick_voice",
+  /** It keeps the theme Desk is drawn in, for the person's phones
+   *  (../theme/handOver.ts). */
+  appearance: "desk.appearance",
 } as const;
 
 export type DeliveryKind =
@@ -473,6 +478,8 @@ export interface DeskMark {
   /** Your words in a boss's main DM, moved to the work channel of this
    *  conversation: the row is now a line pointing there. */
   moved?: string;
+  /** The Slack draft an agent asked to post, whose card this row carries. */
+  draft?: string;
 }
 
 /** Where a row of a boss's main DM points: the work channel's

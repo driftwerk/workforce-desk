@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { HubError } from "../hub/client";
+import type { ConnectionsApi, Connector } from "../hub/connections";
 import type { SlackApi, SlackChannel, SlackJoined, SlackReading as Reading, SlackWorkspace } from "../hub/slack";
+import { SlackSending } from "./SlackSending";
 import { SwitchRow } from "../ui/SwitchRow";
 import { plainError } from "../ui/plainError";
 import "../styles/slack.css";
@@ -9,8 +11,17 @@ import "../styles/slack.css";
  *  their direct messages, the messages that mention them, and the channels
  *  they choose. Nothing is read until they say; any other channel stays
  *  closed, even one they can see. `signedIn` changes as workspaces are
- *  signed in to or out of. */
-export function SlackReading({ api, signedIn }: { api: SlackApi; signedIn: number }) {
+ *  signed in to or out of. With `sending`, where agents may post for them
+ *  follows. */
+export function SlackReading({
+  api,
+  signedIn,
+  sending,
+}: {
+  api: SlackApi;
+  signedIn: number;
+  sending?: { connections: { api: ConnectionsApi; connector: Connector } | null; ask: (id: string, text: string) => boolean };
+}) {
   const [workspaces, setWorkspaces] = useState<SlackWorkspace[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -41,13 +52,16 @@ export function SlackReading({ api, signedIn }: { api: SlackApi; signedIn: numbe
   if (!workspaces) return <p className="small faint">Looking…</p>;
   if (workspaces.length === 0) return null;
   return (
-    <section className="slack-reading" aria-label="What agents may read in Slack">
-      <h3 className="slack-reading-title">What agents may read</h3>
-      {workspaces.map((ws) => (
-        <WorkspaceReading key={ws.team} api={api} workspace={ws} titled={workspaces.length > 1} />
-      ))}
-      <p className="small muted">Other channels stay closed to agents, even ones you can see.</p>
-    </section>
+    <>
+      <section className="slack-reading" aria-label="What agents may read in Slack">
+        <h3 className="slack-reading-title">What agents may read</h3>
+        {workspaces.map((ws) => (
+          <WorkspaceReading key={ws.team} api={api} workspace={ws} titled={workspaces.length > 1} />
+        ))}
+        <p className="small muted">Other channels stay closed to agents, even ones you can see.</p>
+      </section>
+      {sending && <SlackSending api={api} workspaces={workspaces} connections={sending.connections} onApproved={load} ask={sending.ask} />}
+    </>
   );
 }
 

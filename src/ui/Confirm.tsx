@@ -14,6 +14,7 @@ export function Confirm({
   onClose,
   disabled = false,
   tone = "danger",
+  say = plainError,
 }: {
   title: string;
   children: ReactNode;
@@ -26,6 +27,8 @@ export function Confirm({
   /** "signal" for something asked about that removes nothing: the button is
    *  the signal's, not red. */
   tone?: "danger" | "signal";
+  /** A failure in the person's words. */
+  say?: (e: unknown) => string;
 }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -36,7 +39,7 @@ export function Confirm({
       await onConfirm();
       onClose();
     } catch (e) {
-      setProblem(plainError(e));
+      setProblem(say(e));
       setBusy(false);
     }
   };

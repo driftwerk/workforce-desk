@@ -1734,9 +1734,10 @@ export type Place =
   | { kind: "slack"; team: string | null; channel: string; thread: string | null }
   | { kind: "elsewhere" };
 
-/** What a need's Allow answers, passed back to the hub as it gave it. */
+/** What a need's Allow answers, passed back to the hub as it gave it; for a
+ *  session's request, a phone adds the `revision` of the one it showed. */
 export type DecideRef =
-  | { kind: "session"; sessionId: string; approvalId: string }
+  | { kind: "session"; sessionId: string; approvalId: string; revision?: string }
   | { kind: "prompt"; agentId: string; sessionId: string; requestId: string }
   /** A routed approval; `chat` is the agent whose conversation its card is
    *  in, when not the one that asked (an older hub never says); `from` is
@@ -1748,7 +1749,7 @@ export type DecideRef =
    *  approval's. */
   | { kind: "batch"; batch: string; requestIds: string[]; chat?: string; from?: string }
   /** A Codex session's request, with the answers Codex offers for it. */
-  | { kind: "codex"; sessionId: string; approvalId: string; choices: Choice[] }
+  | { kind: "codex"; sessionId: string; approvalId: string; choices: Choice[]; revision?: string }
   /** What Desk's breaker holds (`session:<id>`, `agent:<id>`, `pool:desk`,
    *  `pool:group:<id>`): allow is Continue, deny is Keep paused. */
   | { kind: "breaker"; subject: string }
@@ -1786,6 +1787,22 @@ export interface Who {
 
 export type NeedKind = "approval" | "question";
 
+/** Everything a session gives the tool it asks to use, with its secrets
+ *  hidden. */
+export interface ShownRequest {
+  tool: string;
+  /** Where it runs, when the engine says. */
+  cwd?: string;
+  /** Each value, by its path in what the tool is given. */
+  fields: { name: string; value: string }[];
+  /** How many secrets were hidden in it. */
+  hidden: number;
+  /** Whether this is all of it, as it is. */
+  whole: boolean;
+  /** Moves when what is asked does. */
+  revision: string;
+}
+
 /** Something still waiting on the person. */
 export interface Need {
   id: string;
@@ -1801,6 +1818,14 @@ export interface Need {
   since: string;
   place: Place;
   answer: Answer;
+  /** What a plan's need asks: to run it, to run it as changed, or to go on
+   *  after its tickets kept failing. Absent otherwise, and from older hubs. */
+  plan?: "new" | "change" | "paused";
+  /** A phone's floor only: allowing it takes the person's Face ID. */
+  needsFaceId?: boolean;
+  /** A phone's floor only: what a session's need asks, in full; absent from
+   *  older hubs. */
+  request?: ShownRequest;
   /** The sidebar group it is in now, as this computer's hub stamps its own
    *  items for the person who holds its Desk; absent when ungrouped, and
    *  from other hubs and older ones. */

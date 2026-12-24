@@ -1,0 +1,12 @@
+{
+  "name": "desk-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "cd .. && vite --config mobile/vite.config.ts",
+    "build": "cd .. && npm run phone:build",
+    "ios:init": "tauri ios init --ci && npm run ios:icon",
+    "ios:icon": "scripts/ios-icon.sh"
+  }
+}

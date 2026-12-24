@@ -3,7 +3,7 @@ import { LOCAL, machineOf, sessionKey, type MachineId } from "../hub/machines";
 import { hubFor, hubOf } from "../hub/store";
 import type { LineMessage, Session } from "../hub/types";
 import { plainError } from "../ui/plainError";
-import { useNow } from "../chat/WorkingRow";
+import { useNow } from "../ui/useNow";
 import { PANEL_HEIGHT, PANEL_MIN, useLinePanel } from "./panel";
 import { anyOpen, barText, discussText, headlineOf, openOf, statusOf } from "./questions";
 import { QuestionDetails } from "./QuestionDetails";

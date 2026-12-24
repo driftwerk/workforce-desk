@@ -17,7 +17,8 @@
 #   - --stop stops the hub and Postgres but leaves the holder (its
 #     terminals outlive the helper);
 #   - --remove-everything ends the holder and deletes the folder;
-#   - this computer's hub has its Desk agent, the overseer.
+#   - this computer's hub has its Desk agent, the overseer, and starts with
+#     the computer's name passed in, as WSL's launcher passes Windows'.
 #
 # With --machine it runs the backend as a machine runs it (a Linux box Desk
 # drives over SSH): installed as a version under DESK_HOME/bin with
@@ -81,6 +82,7 @@ fi
 ln -s "$version" "$DESK_HOME/bin/current"
 helper="$DESK_HOME/bin/current/desk-helper"
 start=("$helper")
+[ -n "$machine" ] || export DESK_COMPUTER_NAME="Smoke's PC"
 if [ -n "$machine" ]; then
   cp -R "$bin/claude-plugin" "$DESK_HOME/bin/$version/claude-plugin"
   start=("$helper" --machine)
@@ -198,6 +200,12 @@ say "the hub knows Desk's device"
 until_ok 60 api "$device" /api/me || fail "the hub's gateway didn't answer at $gateway"
 me=$(api "$device" /api/me)
 [ -n "$(jq -r '.id // empty' <<<"$me")" ] || fail "/api/me answered $me"
+
+if [ -z "$machine" ]; then
+  say "the hub started with the computer's name in its config"
+  grep -qx "computer = \"Smoke's PC\"" "$DESK_HOME/hub/workforce.toml" ||
+    fail "workforce.toml doesn't have the computer's name"
+fi
 
 say "the hub settles on its memories"
 # The memory store's model arrives in the background, and once it does the

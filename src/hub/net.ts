@@ -9,7 +9,7 @@
 // this is the window's own fetch and WebSocket, with a token of the preview's.
 
 import { invoke } from "@tauri-apps/api/core";
-import { BridgedSocket } from "./broker";
+import { BridgedSocket, once } from "./broker";
 import { devToken } from "./devTokens";
 import { direct, type Body, type DeskTransport } from "./transport";
 
@@ -32,12 +32,13 @@ const bytesOf = async (body: Body | undefined): Promise<Uint8Array> => {
 };
 
 /** The native side's answer: the length of its head (four bytes,
- *  big-endian), the head's JSON, then the body's bytes. */
-export const unframe = (frame: ArrayBuffer): Response => {
-  const view = new DataView(frame);
-  const n = view.getUint32(0);
-  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(frame, 4, n))) as { status: number; contentType: string | null };
-  const body = frame.slice(4 + n);
+ *  big-endian), the head's JSON, then the body's bytes. They come as a list
+ *  of numbers once Tauri's own way to send bytes has failed. */
+export const unframe = (frame: ArrayBuffer | number[]): Response => {
+  const bytes = new Uint8Array(frame);
+  const n = new DataView(bytes.buffer).getUint32(0);
+  const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + n))) as { status: number; contentType: string | null };
+  const body = bytes.slice(4 + n);
   return new Response(EMPTY.has(meta.status) ? null : body, {
     status: meta.status,
     headers: meta.contentType ? { "content-type": meta.contentType } : {},
@@ -47,14 +48,15 @@ export const unframe = (frame: ArrayBuffer): Response => {
 const native = (hub: HubRef): DeskTransport => ({
   fetch: async (method, path, body) => {
     const headers: Record<string, string> = {
+      ...once(),
       "x-desk-hub": encodeURIComponent(hub.id),
       "x-desk-method": encodeURIComponent(method),
       "x-desk-path": encodeURIComponent(path),
     };
     if (body) headers["x-desk-type"] = encodeURIComponent(body.type);
-    return unframe(await invoke<ArrayBuffer>("hub_fetch", await bytesOf(body), { headers }));
+    return unframe(await invoke<ArrayBuffer | number[]>("hub_fetch", await bytesOf(body), { headers }));
   },
-  socket: (path) => new BridgedSocket((events) => invoke<number>("hub_socket_open", { hub: hub.id, path, events })),
+  socket: (path) => new BridgedSocket((events) => invoke<number>("hub_socket_open", { hub: hub.id, path, events }, { headers: once() })),
 });
 
 /** Hub `hub`, as the page reaches it. */

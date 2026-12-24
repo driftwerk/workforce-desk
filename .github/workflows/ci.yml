@@ -82,6 +82,44 @@ jobs:
           python3 -I .github/scripts/test_nightly.py
           python3 -I .github/scripts/test_report_issue.py
 
+  # The phone app's own workspace, which Desk's builds never compile.
+  mobile-link:
+    name: Phone — lint and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: desk/mobile
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          path: desk
+          persist-credentials: false
+      - name: Read the hub ref
+        id: hub
+        run: echo "ref=$(tr -d '[:space:]' < ../hub.ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          repository: driftwerk/workforce
+          ref: ${{ steps.hub.outputs.ref }}
+          path: workforce-public-desk
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: desk/mobile
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        with:
+          tool: cargo-deny@0.20.2
+      - run: cargo fmt --all --check
+      # The rest is for iOS alone: mobile-ios.yml builds it.
+      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link --all-targets -- -D warnings
+      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link
+      - run: cargo deny --config ../deny.toml check licenses
+
   mac:
     name: Does this need a Mac
     runs-on: ubuntu-latest
@@ -191,6 +229,10 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: desk
         run: npx tsc --noEmit && npx vitest run
+      - name: The phone's page
+        if: runner.os == 'Linux'
+        working-directory: desk
+        run: npm run phone:build
       - name: macOS app icon
         if: runner.os == 'macOS'
         run: desk/scripts/mac-icon.sh check

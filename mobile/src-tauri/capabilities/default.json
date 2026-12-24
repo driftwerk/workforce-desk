@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The page has only the app's own commands",
+  "windows": ["main"],
+  "permissions": []
+}

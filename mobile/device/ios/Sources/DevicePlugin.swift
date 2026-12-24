@@ -1,0 +1,165 @@
+import AVFoundation
+import Network
+import Tauri
+import UIKit
+import WebKit
+
+private struct Follow: Decodable { let events: Channel }
+private struct Awake: Decodable { let on: Bool }
+private struct Style: Decodable { let style: String }
+private struct Path: Decodable { let path: String }
+private struct Address: Decodable { let url: String }
+
+class DevicePlugin: Plugin {
+  private weak var webview: WKWebView?
+  private let cover = UIView()
+  private let network = NWPathMonitor()
+  private var active: Channel?
+  private var asked: Invoke?
+  private var scanner: Scanner?
+
+  override func load(webview: WKWebView) {
+    self.webview = webview
+    // The page keeps clear of the notch and the home bar itself. iOS doing it
+    // too would end the page short of the bottom.
+    webview.scrollView.contentInsetAdjustmentBehavior = .never
+    cover.backgroundColor = .systemBackground
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    let center = NotificationCenter.default
+    center.addObserver(
+      self, selector: #selector(hide), name: UIApplication.didEnterBackgroundNotification,
+      object: nil)
+    center.addObserver(
+      self, selector: #selector(unhide), name: UIApplication.willEnterForegroundNotification,
+      object: nil)
+    center.addObserver(
+      self, selector: #selector(activated), name: UIApplication.didBecomeActiveNotification,
+      object: nil)
+  }
+
+  /// iOS keeps a picture of the app as it leaves, for the app switcher.
+  @objc private func hide() {
+    guard let window = webview?.window else { return }
+    cover.frame = window.bounds
+    window.addSubview(cover)
+  }
+
+  @objc private func unhide() { cover.removeFromSuperview() }
+
+  @objc private func activated() {
+    let nothing: JsonObject = [:]
+    active?.send(nothing)
+  }
+
+  @objc func followActive(_ invoke: Invoke) throws {
+    let events = try invoke.parseArgs(Follow.self).events
+    DispatchQueue.main.async { self.active = events }
+    invoke.resolve()
+  }
+
+  @objc func scan(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      self.end(["type": "cancelled"])
+      self.asked = invoke
+      AVCaptureDevice.requestAccess(for: .video) { allowed in
+        DispatchQueue.main.async { self.look(for: invoke, allowed: allowed) }
+      }
+    }
+  }
+
+  private func look(for invoke: Invoke, allowed: Bool) {
+    guard asked === invoke else { return }
+    if allowed, let webview {
+      scanner = Scanner(behind: webview) { [weak self] text in
+        self?.end(["type": "seen", "text": text])
+      }
+    }
+    if scanner == nil { end(["type": "noCamera"]) }
+  }
+
+  @objc func stopScan(_ invoke: Invoke) {
+    DispatchQueue.main.async { self.end(["type": "cancelled"]) }
+    invoke.resolve()
+  }
+
+  private func end(_ outcome: JsonObject) {
+    scanner?.stop()
+    scanner = nil
+    asked?.resolve(outcome)
+    asked = nil
+  }
+
+  @objc func followNetwork(_ invoke: Invoke) throws {
+    let events = try invoke.parseArgs(Follow.self).events
+    let kinds: [(NWInterface.InterfaceType, String)] = [
+      (.wifi, "wifi"), (.cellular, "cellular"), (.wiredEthernet, "wired"),
+    ]
+    network.pathUpdateHandler = { path in
+      let over = kinds.first { path.usesInterfaceType($0.0) }?.1 ?? "other"
+      let now: JsonObject = path.status == .satisfied ? ["over": over] : [:]
+      events.send(now)
+    }
+    network.start(queue: DispatchQueue(label: "desk.network"))
+    invoke.resolve()
+  }
+
+  @objc func keepAwake(_ invoke: Invoke) throws {
+    let on = try invoke.parseArgs(Awake.self).on
+    DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = on }
+    invoke.resolve()
+  }
+
+  /// The status bar, the keyboard and the page's own idea of light and dark.
+  @objc func setStyle(_ invoke: Invoke) throws {
+    let styles: [String: UIUserInterfaceStyle] = ["light": .light, "dark": .dark]
+    let style = styles[try invoke.parseArgs(Style.self).style] ?? .unspecified
+    DispatchQueue.main.async {
+      self.webview?.window?.overrideUserInterfaceStyle = style
+      invoke.resolve()
+    }
+  }
+
+  @objc func open(_ invoke: Invoke) throws {
+    guard let url = URL(string: try invoke.parseArgs(Address.self).url) else {
+      return invoke.reject("That isn't an address.")
+    }
+    go(to: url, invoke)
+  }
+
+  @objc func openSettings(_ invoke: Invoke) {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else {
+      return invoke.reject("The iPhone's Settings have no address.")
+    }
+    go(to: url, invoke)
+  }
+
+  private func go(to url: URL, _ invoke: Invoke) {
+    DispatchQueue.main.async {
+      UIApplication.shared.open(url) { opened in
+        opened ? invoke.resolve() : invoke.reject("The iPhone couldn't open that.")
+      }
+    }
+  }
+
+  @objc func keepOutOfBackups(_ invoke: Invoke) throws {
+    var folder = URL(fileURLWithPath: try invoke.parseArgs(Path.self).path, isDirectory: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try folder.setResourceValues(values)
+    invoke.resolve()
+  }
+
+  @objc func model(_ invoke: Invoke) {
+    var system = utsname()
+    uname(&system)
+    let machine = withUnsafeBytes(of: &system.machine) {
+      String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+    }
+    let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
+    invoke.resolve(["model": simulated ?? machine])
+  }
+}
+
+@_cdecl("init_plugin_desk_device")
+func initPlugin() -> Plugin { DevicePlugin() }
