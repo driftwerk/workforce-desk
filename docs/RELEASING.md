@@ -286,6 +286,9 @@ publishes nothing. It commits nothing to `main` either: a hub bump it would
 make is built from the hub commit as it is (`hub_ref`), and printed. What it
 would have published, `latest-nightly.json` and the notes, is the run's
 `nightly-dry-run` artifact. A run that isn't on `main` must be a dry run.
+It gates the commit it is on with a run of Desk's CI on that branch, started
+by hand when there is none: a pull request's run may leave the Mac out, so
+it never counts.
 
 ## Weekly stable
 

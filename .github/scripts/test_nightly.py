@@ -398,14 +398,17 @@ class MacChecks(unittest.TestCase):
 
         def run(cmd, check=True):
             calls.append(cmd)
-            return mock.Mock(returncode=0, stdout="src/App.tsx\n")
+            return mock.Mock(returncode=0, stdout="src/App.tsx\ndocs/lib.rs\n")
 
         with mock.patch.object(nightly, "run", run), mock.patch.object(nightly, "output") as out, \
              mock.patch.object(nightly, "summary"), \
              mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request", "DRAFT": "false"}):
             nightly.mac()
-        self.assertEqual(calls, [["git", "diff", "--name-only", "HEAD^1", "HEAD"]])
+        self.assertEqual(calls, [["git", "diff", "--no-renames", "--name-only", "HEAD^1", "HEAD"]])
         out.assert_called_once_with(mac="false")
+
+    def test_a_file_moved_out_of_what_the_mac_checks_takes_the_mac(self):
+        self.assertTrue(nightly.needs_mac("pull_request", False, ["docs/lib.rs", "src-tauri/src/lib.rs"]))
 
 
 class MainRuns(unittest.TestCase):
@@ -414,6 +417,23 @@ class MainRuns(unittest.TestCase):
         self.assertEqual([r["run_number"] for r in nightly.main_runs(runs)], [8, 7])
         with mock.patch.object(nightly, "ci_runs", lambda *a, **k: [ended("success") | {"event": "pull_request"}]):
             self.assertIsNone(nightly.ci_now("o/r", C))
+
+
+class DryRunCI(unittest.TestCase):
+    """A dry run on a branch has its own CI run by hand: a pull request's never counts."""
+
+    def dispatched(self, found):
+        calls = []
+        with mock.patch.object(nightly, "ci_now", lambda repo, sha: found), \
+             mock.patch.object(nightly, "run", lambda cmd, check=True: calls.append(cmd)):
+            nightly.dispatch_ci("o/r", "my-branch", C)
+        return calls
+
+    def test_none_of_mains_kind_is_run_by_hand_on_the_branch(self):
+        self.assertEqual(self.dispatched(None), [["gh", "workflow", "run", "ci.yml", "--repo", "o/r", "--ref", "my-branch"]])
+
+    def test_one_there_already_is_waited_for(self):
+        self.assertEqual(self.dispatched(going()), [])
 
 
 class Supersede(unittest.TestCase):
@@ -520,8 +540,9 @@ class Gate(unittest.TestCase):
         self.assertIn("A nightly waits for this one, which waits for Desk's CI at cccccccc: https://n/2", said)
         self.assertEqual(len([s for s in said if "waits for this one" in s]), 1)
 
-    def test_github_not_answering_is_asked_again(self):
+    def test_github_not_answering_is_asked_again_within_the_cap(self):
         self.assertEqual(self.gate([RuntimeError("502"), ended("success")])[0], 0)
+        self.assertEqual(self.gate([RuntimeError("502")] * (nightly.GATE_HOURS + 2))[0], 1)
 
     def test_a_cancelled_run_is_queued_again_then_waited_for(self):
         code, _ = self.gate([ended("cancelled"), ended("cancelled"), ended("success", attempt=2)])
@@ -549,6 +570,7 @@ class Waiting(unittest.TestCase):
         self.assertIn("waits for Desk's CI at cccccccc, still queued: https://ci/9",
                       nightly.waiting_note("failure", going("queued"), C))
         self.assertIn("has passed since", nightly.waiting_note("cancelled", ended("success"), C))
+        self.assertIn("still in_progress", nightly.waiting_note("timed_out", going(), C))
 
     def test_anything_else_is_no_wait(self):
         self.assertEqual(nightly.waiting_note("failure", ended("failure"), C), "")

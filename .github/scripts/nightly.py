@@ -265,7 +265,7 @@ def waiting_note(gate, ci, sha):
     """What a nightly that was built and signed (its gate ran once the builds were done)
     waits for when its gate gave up while Desk's CI at `sha` ran or since passed; empty
     when the gate didn't give up waiting."""
-    if gate not in ("failure", "cancelled") or not ci:
+    if gate not in ("failure", "cancelled", "timed_out") or not ci:
         return ""
     if ci["status"] != "completed":
         return (f"it waits for Desk's CI at {short(sha)}, still {ci['status']}: {ci['html_url']}. "
@@ -397,6 +397,13 @@ def wait_for_ci(repo, sha, appear_minutes=15, workflow=CI, bump=False):
             raise Skip(f"{workflow} at {short(sha)} was still running after {minutes} minutes: {where}",
                        attention=True)
         time.sleep(60)
+
+
+def dispatch_ci(repo, branch, sha):
+    """Desk's CI run by hand on a dry run's `branch` when none of main's kind is at `sha`:
+    a pull request's run there may leave the Mac out, so it never counts."""
+    if not ci_now(repo, sha):
+        run(["gh", "workflow", "run", CI, "--repo", repo, "--ref", branch])
 
 
 def ci_now(repo, sha):
@@ -603,6 +610,7 @@ def plan():
     # The bump was gated as it was made; anything else is gated here, on main's tip as it
     # is now. A dry run, on a branch of its own, gates the commit it is on.
     if sha == head and dry:
+        dispatch_ci(repo, branch, sha)
         if gate_in_release:
             later = gate_later(repo, sha)
         else:
@@ -673,7 +681,7 @@ def mac():
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     changed = None
     if event == "pull_request":
-        diff = run(["git", "diff", "--name-only", "HEAD^1", "HEAD"], check=False)
+        diff = run(["git", "diff", "--no-renames", "--name-only", "HEAD^1", "HEAD"], check=False)
         changed = diff.stdout.splitlines() if diff.returncode == 0 else None
     needed = needs_mac(event, os.environ.get("DRAFT") == "true", changed)
     output(mac=str(needed).lower())
@@ -737,6 +745,11 @@ def gate_ci():
     start = time.time()
     requeued_after, requeues, held = 0, 0, set()
     while True:
+        waited = (time.time() - start) / 60
+        if waited > GATE_HOURS * 60:
+            print(f"::error::Desk's CI at {short(sha)} didn't pass within {GATE_HOURS} hours, so it isn't published "
+                  "yet: rerun this job once it passed.")
+            return 1
         try:
             ci = ci_now(repo, sha)
             jobs = run_jobs(repo, ci["id"]) if ci and ci["status"] != "completed" else []
@@ -758,13 +771,8 @@ def gate_ci():
             requeued_after = requeue(repo, ci) or requeued_after
             requeues += 1
             continue
-        waited = (time.time() - start) / 60
         if not ci and waited > 15:
             print(f"::error::Desk's CI never ran at {short(sha)}, so it isn't published")
-            return 1
-        if waited > GATE_HOURS * 60:
-            print(f"::error::Desk's CI at {short(sha)} was still {ci['status']} after {GATE_HOURS} hours, so it "
-                  f"isn't published yet: rerun this job once it passed. {ci['html_url']}")
             return 1
         behind = {r["html_url"] for r in workflow_runs(repo, NIGHTLY_WORKFLOW, QUEUED) if str(r["id"]) != own}
         for url in sorted(behind - held):
