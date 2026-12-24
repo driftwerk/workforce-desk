@@ -168,6 +168,12 @@ describe("a DM turn the overseer sent on", () => {
 });
 
 describe("what's delivered into a DM", () => {
+  it("marks a quick reply the agent gave while it works as one", () => {
+    show(history({ messages: [{ ...msg("h1", "assistant", "Yes, staging is next once prod is checked.", "2026-10-28T09:00:00Z"), delivery: "quick_reply" }] }));
+    expect(screen.getByText("Quick reply")).toBeTruthy();
+    expect(screen.getByText("Yes, staging is next once prod is checked.")).toBeTruthy();
+  });
+
   it("badges a reminder, shows a delivered file, and asks a prompt's choices", () => {
     show(
       history({

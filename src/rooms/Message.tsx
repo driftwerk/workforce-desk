@@ -40,6 +40,7 @@ export const DELIVERY_BADGES: Partial<Record<DeliveryKind, string>> = {
   approval: "Approval",
   monitor: "Monitor",
   notification: "Notification",
+  quick_reply: "Quick reply",
 };
 
 /** What a boss's update is labelled, after its time: a word, not a
