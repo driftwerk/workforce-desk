@@ -71,6 +71,7 @@ function Card({ waiting, on }: { waiting: Waiting; on: string }) {
         <time>{since(waiting.since)}</time>
       </span>
       <b>{titleOf(waiting)}</b>
+      {waiting.from === "floor" && waiting.command && <code className="command one-line">{waiting.command}</code>}
       <span className="who">
         <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
         <span className="muted">

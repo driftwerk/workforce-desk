@@ -184,7 +184,7 @@ describe("what is only last known", () => {
     expect(document.querySelector("[data-state='working'], [data-look]")).toBeNull();
     press("Working");
     expect(screen.queryByText("a")).toBeNull();
-    expect(screen.getByText("Nothing known of now")).toBeDefined();
+    expect(screen.getByText("Nothing to show while a computer is away")).toBeDefined();
   });
 
   it("shows kept sessions as they were until the computer has sent its own", async () => {

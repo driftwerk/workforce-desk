@@ -55,7 +55,7 @@ export function Sessions() {
       {computers.map((c) => (
         <OnComputer key={c.id} computer={c} sessions={shown(c, filter)} fresh={isFresh(c)} />
       ))}
-      {computers.some((c) => desks[c.id]?.sessions) && count(filter) === 0 && <Empty title={unknown ? "Nothing known of now" : NONE[filter]} />}
+      {computers.some((c) => desks[c.id]?.sessions) && count(filter) === 0 && <Empty title={unknown ? "Nothing to show while a computer is away" : NONE[filter]} />}
     </main>
   );
 }
