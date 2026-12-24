@@ -887,6 +887,7 @@ async fn run_helper(
         keys: keys.store(),
         mode,
         computer: config::computer_passed_in(&process_env),
+        relay: crate::programs::relay().unwrap_or_else(|| config::PHONE_RELAY.into()),
     };
     write_config(&paths, &ports, memories, &setup)?;
     // This computer's Desk agent renders every rich block and oversees the

@@ -55,6 +55,11 @@ pub enum Mode {
     Machine,
 }
 
+/// The relay Desk's phones come through, free for everyone with Desk. It
+/// can't read what it passes on, and the hub connects to it only while it has
+/// a phone or a code to show.
+pub const PHONE_RELAY: &str = "https://relay.driftwerk.xyz";
+
 /// What the hub's config says of where it runs, the same for as long as this
 /// helper does.
 #[derive(Debug, Clone)]
@@ -64,6 +69,9 @@ pub struct Setup {
     /// What this computer is called, when its system can't say: Windows'
     /// name for it, which the Linux inside doesn't know.
     pub computer: Option<String>,
+    /// The relay its phones come through: [`PHONE_RELAY`], but in
+    /// development.
+    pub relay: String,
 }
 
 /// The computer's name whoever started the helper passed in, if they did.
@@ -563,9 +571,9 @@ pub fn render(paths: &Paths, ports: &HubPorts, memories: Memories, setup: &Setup
         desk.push(("agents", Value::Boolean(false)));
         desk.push(("forget_agents", Value::Array(vec![s(DESK_AGENT)])));
     }
-    if let Some(computer) = &setup.computer {
-        desk.push(("phones", table(&[("computer", s(computer))])));
-    }
+    let mut phones = vec![("relay", s(&setup.relay))];
+    phones.extend(setup.computer.as_deref().map(|name| ("computer", s(name))));
+    desk.push(("phones", table(&phones)));
     doc.insert("desk".into(), table(&desk));
     // A job or workflow made in Desk that needs the person's approval asks
     // them in Desk, where they decide it; nothing else is routed without
@@ -693,6 +701,7 @@ mod tests {
             keys,
             mode,
             computer: None,
+            relay: PHONE_RELAY.into(),
         }
     }
 
@@ -716,16 +725,32 @@ mod tests {
             .unwrap()
         };
         let unnamed = config(&[]);
-        assert!(unnamed["desk"].get("phones").is_none());
+        assert!(unnamed["desk"]["phones"].get("computer").is_none());
         assert_eq!(config(&[("DESK_COMPUTER_NAME", "  ")]), unnamed);
 
         let mut named = config(&[("DESK_COMPUTER_NAME", " Sam's \"big\" PC ")]);
-        let phones = named["desk"].as_table_mut().unwrap().remove("phones");
-        assert_eq!(
-            phones.unwrap()["computer"].as_str(),
-            Some("Sam's \"big\" PC")
-        );
+        let phones = named["desk"]["phones"].as_table_mut().unwrap();
+        assert_eq!(phones.remove("computer"), Some(s("Sam's \"big\" PC")));
         assert_eq!(named, unnamed, "nothing else differs");
+    }
+
+    #[test]
+    fn every_hub_desk_runs_is_told_its_phones_relay() {
+        let relay = |setup: &Setup| {
+            let paths = Paths::at("/home/sam/.local/share/Desk");
+            let doc: Table =
+                toml::from_str(&render(&paths, &ports(), Memories::Sqlite, setup)).unwrap();
+            doc["desk"]["phones"]["relay"].as_str().unwrap().to_string()
+        };
+        for mode in [Mode::Desktop, Mode::Machine] {
+            let setup = setup(KeyStore::File, mode);
+            assert_eq!(relay(&setup), "https://relay.driftwerk.xyz");
+            let another = Setup {
+                relay: "https://relay.example.com".into(),
+                ..setup
+            };
+            assert_eq!(relay(&another), "https://relay.example.com");
+        }
     }
 
     fn rendered(memories: Memories) -> Table {
