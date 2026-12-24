@@ -3,7 +3,6 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HubError } from "../hub/client";
 import type { OfferState, Phone, PhoneRelay, PhonesApi } from "../hub/phones";
-import { useOverview } from "../overview/store";
 import { CODE_MS, LOOK_MS } from "../phones/pairing";
 import { Phones, WATCH_MS } from "./Phones";
 
@@ -77,7 +76,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  useOverview.setState({ manager: null });
 });
 
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -265,14 +263,11 @@ it("says a relay it can't reach, and tries again when asked", async () => {
   expect(code()).toBeTruthy();
 });
 
-it("offers no code with no relay set, and hands setting it up to Desk's agent when there is one", async () => {
+it("offers no code with no relay set, and says why", async () => {
   api.link = { relay: null, connected: false, problem: null };
   await show();
   expect(text()).toContain("the relay they come through isn’t set up");
   expect(screen.queryByRole("button", { name: "Connect a phone" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Ask Desk to set it up" })).toBeNull();
-  await act(async () => useOverview.setState({ manager: { agentId: "desk" } as never }));
-  expect(screen.getByRole("button", { name: "Ask Desk to set it up" })).toBeTruthy();
 });
 
 it("starts again with lost keys only after saying that every phone goes", async () => {

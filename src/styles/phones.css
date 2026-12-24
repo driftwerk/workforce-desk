@@ -72,10 +72,6 @@
   border-radius: var(--radius);
   background: var(--card-fill);
 }
-.phone-none p {
-  flex: 1 1 260px;
-  margin: 0;
-}
 .phone-icon {
   flex: none;
   color: var(--muted);

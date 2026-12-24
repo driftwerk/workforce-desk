@@ -6,23 +6,14 @@ import { ConnectPhone } from "../phones/ConnectPhone";
 import { over, usePairing } from "../phones/pairing";
 import { PhoneRow } from "../phones/PhoneRow";
 import { ALL_MAY_RUN, ALL_MAY_RUN_OFF, ALL_MAY_RUN_ON } from "../phones/words";
-import { useUi } from "../shell/ui";
-import { askDesk, useCanAskDesk } from "../ui/askDesk";
 import { Confirm } from "../ui/Confirm";
 import { plainError } from "../ui/plainError";
-import type { Problem } from "../ui/problem";
 import { SwitchRow } from "../ui/SwitchRow";
 import { useFocusAfter } from "../ui/useFocusAfter";
 import "../styles/phones.css";
 
 /** How often the phones and their relay are read again while they show. */
 export const WATCH_MS = 5_000;
-
-const NO_RELAY: Problem = {
-  plain: over("no_relay").said,
-  details: "This computer's hub has no `relay` under `[desk.phones]` in its settings.",
-  what: "connecting my phone in Settings → Phones",
-};
 
 const gone = (e: unknown): boolean => e instanceof HubError && e.status === 404;
 
@@ -137,7 +128,7 @@ function PhonesOn({ api }: { api: PhonesApi }) {
       {!relay ? (
         <p className="muted small">This version of Desk can’t connect a new phone yet. Update Desk to use it.</p>
       ) : relay.relay === null ? (
-        <NoRelay />
+        <p className="phone-none">{over("no_relay").said}</p>
       ) : (
         <ConnectPhone pairing={pairing} allMayRun={mayRun} keysLost={keysLost} />
       )}
@@ -204,25 +195,5 @@ function PhonesOn({ api }: { api: PhonesApi }) {
         </Confirm>
       )}
     </>
-  );
-}
-
-function NoRelay() {
-  const canAsk = useCanAskDesk();
-  return (
-    <div className="phone-actions phone-none">
-      <p>{NO_RELAY.plain}</p>
-      {canAsk && (
-        <button
-          type="button"
-          className="btn btn-sm btn-signal"
-          onClick={() => {
-            if (askDesk(NO_RELAY)) useUi.getState().closeSettings();
-          }}
-        >
-          Ask Desk to set it up
-        </button>
-      )}
-    </div>
   );
 }

@@ -3924,12 +3924,12 @@ button.thread-bar:hover {
     opacity: 1;
   }
 }
-.confirm-body {
+.dialog-body.confirm-body {
   display: block;
   padding: 0 28px 18px;
   max-width: 460px;
 }
-.confirm-body p {
+.confirm-body :where(p) {
   margin: 0;
   line-height: 1.5;
 }
