@@ -188,7 +188,7 @@ fn once(
         } = &invoke;
         let id = message.headers().get("x-desk-once");
         let id = id.and_then(|id| Uuid::try_parse_ascii(id.as_bytes()).ok());
-        if id.is_none_or(|id| message.state_ref().get::<Calls>().is_new(id)) {
+        if id.is_none_or(|id| message.webview_ref().state::<Calls>().is_new(id)) {
             return handler(invoke);
         }
         match message.command() {
