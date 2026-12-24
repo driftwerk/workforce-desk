@@ -4,6 +4,8 @@
 //! take them; and every agent learning and checking its work as Driftwerk's
 //! do, each of which an agent's own `config.toml` can turn off.
 
+use std::collections::BTreeMap;
+
 use desk_core::{HubPorts, KeyStore, Paths, Secret};
 use toml::{Table, Value};
 
@@ -51,6 +53,24 @@ pub enum Memories {
 pub enum Mode {
     Desktop,
     Machine,
+}
+
+/// What the hub's config says of where it runs, the same for as long as this
+/// helper does.
+#[derive(Debug, Clone)]
+pub struct Setup {
+    pub keys: KeyStore,
+    pub mode: Mode,
+    /// What this computer is called, when its system can't say: Windows'
+    /// name for it, which the Linux inside doesn't know.
+    pub computer: Option<String>,
+}
+
+/// The computer's name whoever started the helper passed in, if they did.
+pub fn computer_passed_in(env: &BTreeMap<String, String>) -> Option<String> {
+    env.get(desk_core::host::COMPUTER_NAME_ENV)
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
 }
 
 /// The memory store's tenant: everything this computer remembers.
@@ -437,13 +457,8 @@ fn s(v: &str) -> Value {
     Value::String(v.to_string())
 }
 
-pub fn render(
-    paths: &Paths,
-    ports: &HubPorts,
-    memories: Memories,
-    keys: KeyStore,
-    mode: Mode,
-) -> String {
+pub fn render(paths: &Paths, ports: &HubPorts, memories: Memories, setup: &Setup) -> String {
+    let mode = setup.mode;
     let mut doc = Table::new();
     doc.insert(
         "hub".into(),
@@ -526,7 +541,7 @@ pub fn render(
             "pty_holder_token",
             s(&format!("${{{}}}", Secret::GatewayToken.env())),
         ),
-        ("accounts", accounts(paths, keys)),
+        ("accounts", accounts(paths, setup.keys)),
         // Sessions' memory is indexed in the background: slowly enough
         // that a first launch, with weeks of sessions to read, never takes
         // the computer over.
@@ -547,6 +562,9 @@ pub fn render(
         desk.push(("restore", s("auto")));
         desk.push(("agents", Value::Boolean(false)));
         desk.push(("forget_agents", Value::Array(vec![s(DESK_AGENT)])));
+    }
+    if let Some(computer) = &setup.computer {
+        desk.push(("phones", table(&[("computer", s(computer))])));
     }
     doc.insert("desk".into(), table(&desk));
     // A job or workflow made in Desk that needs the person's approval asks
@@ -670,14 +688,53 @@ mod tests {
         }
     }
 
+    fn setup(keys: KeyStore, mode: Mode) -> Setup {
+        Setup {
+            keys,
+            mode,
+            computer: None,
+        }
+    }
+
+    #[test]
+    fn phones_are_told_the_computers_name_only_when_it_was_passed_in() {
+        let config = |env: &[(&str, &str)]| -> Table {
+            let env = env
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let setup = Setup {
+                computer: computer_passed_in(&env),
+                ..setup(KeyStore::File, Mode::Desktop)
+            };
+            toml::from_str(&render(
+                &Paths::at("/home/sam/.local/share/Desk"),
+                &ports(),
+                Memories::Store,
+                &setup,
+            ))
+            .unwrap()
+        };
+        let unnamed = config(&[]);
+        assert!(unnamed["desk"].get("phones").is_none());
+        assert_eq!(config(&[("DESK_COMPUTER_NAME", "  ")]), unnamed);
+
+        let mut named = config(&[("DESK_COMPUTER_NAME", " Sam's \"big\" PC ")]);
+        let phones = named["desk"].as_table_mut().unwrap().remove("phones");
+        assert_eq!(
+            phones.unwrap()["computer"].as_str(),
+            Some("Sam's \"big\" PC")
+        );
+        assert_eq!(named, unnamed, "nothing else differs");
+    }
+
     fn rendered(memories: Memories) -> Table {
         let paths = Paths::at("/Users/k/Library/Application Support/Desk");
         toml::from_str(&render(
             &paths,
             &ports(),
             memories,
-            KeyStore::File,
-            Mode::Desktop,
+            &setup(KeyStore::File, Mode::Desktop),
         ))
         .unwrap()
     }
@@ -691,8 +748,7 @@ mod tests {
             &paths,
             &ports(),
             Memories::Store,
-            KeyStore::File,
-            Mode::Machine,
+            &setup(KeyStore::File, Mode::Machine),
         ))
         .unwrap();
         assert_eq!(
@@ -741,8 +797,7 @@ mod tests {
             &paths,
             &ports(),
             Memories::Store,
-            KeyStore::File,
-            Mode::Desktop,
+            &setup(KeyStore::File, Mode::Desktop),
         ))
         .unwrap();
         assert!(desktop_on_the_same_paths.remove("agents").is_some());
@@ -926,8 +981,7 @@ mod tests {
                 &paths,
                 &ports(),
                 Memories::Store,
-                keys,
-                Mode::Desktop,
+                &setup(keys, Mode::Desktop),
             ))
             .unwrap();
             doc["desk"]["accounts"].clone()
@@ -1084,8 +1138,7 @@ mod tests {
             &paths,
             &ports(),
             Memories::Store,
-            KeyStore::File,
-            Mode::Desktop,
+            &setup(KeyStore::File, Mode::Desktop),
         );
         ensure_rich(dir.path()).unwrap();
         ensure_oversight(dir.path()).unwrap();
