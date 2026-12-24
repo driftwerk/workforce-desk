@@ -307,6 +307,9 @@ export const FEATURES = {
    *  together; the Floor shows each batch as one need, its ask the action
    *  in words. */
   approvalBatches: "desk.approval_batches",
+  /** It keeps the theme Desk is drawn in, for the person's phones
+   *  (../theme/handOver.ts). */
+  appearance: "desk.appearance",
 } as const;
 
 export type DeliveryKind =
