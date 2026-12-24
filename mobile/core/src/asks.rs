@@ -11,7 +11,7 @@ pub fn asks_for_desk(target: &str) -> bool {
         let part: Cow<'_, str> = percent_decode_str(part).decode_utf8_lossy();
         part == "." || part == ".." || part.contains(['/', '\\'])
     };
-    path == "/ws/desk"
+    matches!(path, "/ws/desk" | "/api/agents")
         || path
             .strip_prefix("/api/desk/")
             .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(climbs))
@@ -25,6 +25,7 @@ mod tests {
     fn what_the_screens_use_is_asked_for() {
         for target in [
             "/ws/desk",
+            "/api/agents",
             "/api/desk/events",
             "/api/desk/dm/a%20b/say",
             "/api/desk/sessions/s1/conversation?limit=50&before=../x",
