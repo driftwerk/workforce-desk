@@ -301,7 +301,7 @@ describe("a DM at its newest message", () => {
     act(() => type("check the deploy"));
     const ref = s.chats[0]!.turn_ref as string;
     await streams(s, ref, "a1", ["working"]);
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     // The queue takes room from the pane.
     VIEW = 220;
     resized();
@@ -382,7 +382,7 @@ describe("a DM scrolled up", () => {
     const was = offsetOf("k9");
     await streams(s, ref, "a1", ["working"]);
     // Queued while scrolled up: nothing moves.
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     act(() => type("then tell me"));
     expect(offsetOf("k9")).toBe(was);
     VIEW = 200;

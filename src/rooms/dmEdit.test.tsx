@@ -117,7 +117,7 @@ describe("↑ with queued messages", () => {
   it("edits the last queued message in place, and nothing is asked again", async () => {
     const s = await open();
     busy(s);
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     act(() => type("then tell me"));
     act(() => up());
     showQueue();
@@ -134,7 +134,7 @@ describe("↑ with queued messages", () => {
   it("skips a queued message already on its way", async () => {
     const s = await open();
     const ref = busy(s);
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     // The turn ends: the queue goes, and is on its way until the hub takes it.
     await act(async () => {
       s.receive({ type: "turn_end", session_id: "s-allan", turn_ref: ref });
@@ -149,7 +149,7 @@ describe("↑ with queued messages", () => {
   it("doesn't let your last sent message be edited while queued messages wait behind it", async () => {
     const s = await open();
     const ref = busy(s);
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     // Stopped: the turn ends, and what's queued waits, paused, behind your
     // latest sent message.
     act(() => useChat.getState().cancel(KEY));

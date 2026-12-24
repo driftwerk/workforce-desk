@@ -177,7 +177,7 @@ describe("searching with the queue", () => {
     act(() => type("check the deploy"));
     const ref = s.chats[0]!.turn_ref as string;
     act(() => s.receive({ type: "typing", session_id: "s-allan", turn_ref: ref }));
-    act(() => type("and staging"));
+    act(() => useChat.getState().enqueue(KEY, "and staging"));
     const field = await find("ledger");
     fireEvent.keyDown(field, { key: "ArrowDown" });
     fireEvent.keyDown(field, { key: "ArrowDown" });
