@@ -56,15 +56,13 @@ export const useStaleNote = (item: Tagged): string | undefined => {
 };
 
 /** One row of the floor: who, when, and what, opening where it is (when
- *  it opens anywhere here); `tabbed` false leaves it to a button beside it
- *  to open it from the keyboard. */
+ *  it opens anywhere here); from the keyboard, a button beside it opens it. */
 export function FloorRow({
   item,
   look,
   time,
   children,
   onOpen,
-  tabbed = true,
 }: {
   item: Tagged & { who: Who };
   /** Its dot. */
@@ -72,7 +70,6 @@ export function FloorRow({
   time: string;
   children: ReactNode;
   onOpen?: () => void;
-  tabbed?: boolean;
 }) {
   const name = useWhoName(item);
   const stale = useStaleNote(item);
@@ -89,7 +86,7 @@ export function FloorRow({
   );
   const className = `floor-item ${item.stale ? "floor-stale" : ""}`;
   return onOpen ? (
-    <button type="button" className={className} title={stale} tabIndex={tabbed ? undefined : -1} onClick={onOpen}>
+    <button type="button" className={className} title={stale} tabIndex={-1} onClick={onOpen}>
       {body}
     </button>
   ) : (

@@ -96,14 +96,14 @@
 
 /* ── What needs you, answered in place ──────────────────────────────────── */
 
-.floor-need-acts {
+.floor-need {
   border: 1px solid color-mix(in srgb, var(--blocked) 40%, var(--border));
   border-radius: var(--radius-sm);
   background: var(--blocked-soft);
   padding-bottom: 8px;
 }
 /* Gone ahead without you: it no longer needs you, so it isn't amber. */
-.floor-need-acts.floor-went-ahead {
+.floor-need.floor-went-ahead {
   border-color: var(--border);
   background: var(--surface);
 }

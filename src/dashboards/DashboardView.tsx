@@ -15,8 +15,8 @@ import { libraryHubs, useLibrary, type Held } from "../library/store";
 import { SEARCH_WAIT_MS } from "../library/Library";
 import { WidgetCard } from "../library/WidgetCard";
 import { makeAsk, sourceOf, statusOf, unreachableText } from "../library/words";
+import { NeedsView } from "../needs/NeedsView";
 import { useOverviewReads } from "../overview/store";
-import { LocalSetupCard } from "../setup/LocalSetupCard";
 import { allThemes, useTheme, useThemeStore } from "../theme/store";
 import { cssVariables, derive } from "../theme/tokens";
 import { dimVariables } from "../theme/xterm";
@@ -37,6 +37,7 @@ import {
   setEditing,
   setTheme,
   shownDashboard,
+  startsOnNeeds,
   unparkArea,
   useDashboards,
 } from "./store";
@@ -398,9 +399,11 @@ function Board({ dashboard }: { dashboard: Dashboard }) {
 }
 
 /** The Dashboards view: the dashboard picked, else the Overview (see
- *  `shownDashboard`), else a way to one. */
+ *  `shownDashboard`); without Desk's own hub, what needs you on the others
+ *  (see `startsOnNeeds`); else a way to one. */
 export function DashboardView() {
   const hub = useChat(dashboardsHub);
+  const needs = useChat(startsOnNeeds);
   const { listed, dashboard } = useDashboards(useShallow((s) => ({ listed: s.listed, dashboard: shownDashboard(s) })));
   const { said, run } = useRun();
   // Where Desk starts: what waits on you (from the hubs whose links don't
@@ -411,6 +414,7 @@ export function DashboardView() {
     if (hub && !listed) void readDashboards().catch((e: unknown) => console.warn("couldn’t read your dashboards:", e));
   }, [hub, listed]);
   if (dashboard) return <Board key={dashboard.id} dashboard={dashboard} />;
+  if (needs) return <NeedsView />;
   const words = !hub
     ? "Dashboards need Desk’s own hub, which isn’t running just now."
     : !listed
@@ -419,7 +423,6 @@ export function DashboardView() {
   return (
     <main className="screen dashboard dash-none" aria-label="Dashboards">
       <p className="muted">{words}</p>
-      {!hub && <LocalSetupCard />}
       {hub && listed && (
         <button type="button" className="btn btn-signal" onClick={() => void run(newDashboard)}>
           New dashboard

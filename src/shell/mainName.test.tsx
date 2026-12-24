@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
 
+const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { useDashboards } = await import("../dashboards/store");
 const { useLibrary } = await import("../library/store");
+const { NEEDS_FEATURE } = await import("../needs/api");
 const { useMainKey, useMainName } = await import("./mainName");
 type Dashboard = import("../dashboards/api").Dashboard;
 
@@ -29,5 +31,14 @@ describe("useMainKey", () => {
     useDesk.setState({ view: "dashboard" });
     expect(renderHook(() => useMainKey()).result.current).toBe("dashboard:d0");
     expect(renderHook(() => useMainName()).result.current).toBe("Overview");
+  });
+
+  it("names Needs you where Desk starts while its own hub keeps no dashboards", () => {
+    useDashboards.setState({ dashboards: [], open: null });
+    useChat.setState({ hubs: [{ id: "w", url: "https://w", label: "Work", local: false, revision: "t" }], hubFeatures: { w: new Set([NEEDS_FEATURE]) } });
+    useDesk.setState({ view: "dashboard" });
+    expect(renderHook(() => useMainName()).result.current).toBe("Needs you");
+    act(() => useChat.setState({ hubFeatures: {} }));
+    expect(renderHook(() => useMainName()).result.current).toBe("Dashboards");
   });
 });

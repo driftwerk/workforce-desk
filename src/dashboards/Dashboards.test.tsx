@@ -76,6 +76,7 @@ const { useChat } = await import("../chat/store");
 const { useFloorTick } = await import("../floor/store");
 const { useDesk } = await import("../hub/store");
 const { LIBRARY_FEATURE } = await import("../library/api");
+const { NEEDS_FEATURE } = await import("../needs/api");
 const { resetLibrary } = await import("../library/store");
 const { resetFeeds } = await import("../library/feeds");
 const { dropOnGrid, moveGridDrag, startPaneDrag, useGridDrag } = await import("../grids/drag");
@@ -418,9 +419,36 @@ describe("the Overview, where Desk starts", () => {
     expect(useFloorTick).toHaveBeenCalled();
   });
 
-  it("says how to set up local agents where Desk's own hub can't run yet", async () => {
-    useChat.setState({ hubs: [], hubFeatures: {} });
-    render(<DashboardView />);
+});
+
+describe("a Desk without its own hub", () => {
+  const remote = { id: "w", url: "https://w", label: "Work", local: false, revision: "t" } as HubAccount;
+  const shell = () =>
+    render(
+      <>
+        <DashboardsSection />
+        <DashboardView />
+      </>,
+    );
+
+  it("starts on what needs you on its other hubs, and on the Overview once its own hub is there", async () => {
+    useChat.setState({ hubs: [remote], hubFeatures: { w: new Set([NEEDS_FEATURE]) } });
+    act(() => openOverview());
+    shell();
+    expect(view().getAttribute("aria-label")).toBe("Needs you");
+    expect(screen.getByRole("heading", { name: "Nothing needs you" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Dashboards" })).toBeNull();
+    hub.dashboards = [dashboard("d0", "Overview")];
+    act(() => useChat.setState({ hubs: [local, remote], hubFeatures: { local: new Set([LIBRARY_FEATURE]), w: new Set([NEEDS_FEATURE]) } }));
+    await settled();
+    await settled();
+    expect(view().getAttribute("aria-label")).toBe("Overview");
+  });
+
+  it("keeps the Overview's row, saying why, while no hub lists what needs you", () => {
+    useChat.setState({ hubs: [remote], hubFeatures: {} });
+    shell();
     expect(screen.getByText("Dashboards need Desk’s own hub, which isn’t running just now.")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Dashboards" })).getByRole("button", { name: "Overview" })).toBeTruthy();
   });
 });

@@ -241,7 +241,7 @@ describe("a plan's budget", () => {
     await show();
     expect(within(card()).getByText("Spent $41 of $40 in all · 102%, shared by the plan's sessions")).toBeTruthy();
     expect(card().textContent).toContain(
-      "New starts are held: Refunds is over its budget for the whole plan. Continue in Needs you lets them start again. Continued while it is over a budget for the whole plan, the plan runs uncapped for the rest of its run.",
+      "New starts are held: Refunds is over its budget for the whole plan. Continue on the Unread page lets them start again. Continued while it is over a budget for the whole plan, the plan runs uncapped for the rest of its run.",
     );
     expect(card().textContent).toContain("· held: over the plan's budget");
     // A total never resets: no time is given for it.

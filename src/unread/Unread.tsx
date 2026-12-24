@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { NeedRow } from "../floor/NeedRow";
-import { useFloorTick, useMerged, useNeeds } from "../floor/store";
+import { useFloorTick, useMerged } from "../floor/store";
 import { AccountNeeds } from "../floor/AccountNeeds";
 import { WentAheadRow } from "../floor/WentAheadRow";
 import { dayClock, durationOf, since, useMinute } from "../floor/time";
@@ -122,7 +122,7 @@ function StuckRow({ room, draft }: { room: string; draft: RoomDraft }) {
   const name = author(draft.member).name;
   const word = draft.state === "stopped" ? "was stopped" : "failed";
   return (
-    <div className="floor-need floor-need-acts" role="listitem">
+    <div className="floor-need" role="listitem">
       <button type="button" className="floor-item" onClick={() => openTarget({ kind: "room", roomId: room, threadId: draft.threadId })}>
         <span className="floor-item-head">
           <span className="dot dot-failed" aria-hidden="true" />
@@ -328,8 +328,7 @@ function useRowKeys(page: RefObject<HTMLElement | null>): void {
 /** The Unread page. */
 export function Unread() {
   const now = useMinute();
-  const needs = useNeeds();
-  const wentAhead = useMerged().wentAhead;
+  const { needs, wentAhead } = useMerged();
   // What needs you is read every minute while it's listed here.
   useFloorTick(true);
   const local = useLocalUnread();

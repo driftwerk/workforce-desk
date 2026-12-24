@@ -25,6 +25,7 @@ const { WindowsSetup } = await import("./WindowsSetup");
 const { LocalSetupCard } = await import("./LocalSetupCard");
 const { useSetup } = await import("./store");
 const { DEFAULT_HOST, useHost } = await import("../shell/host");
+const { useDesk } = await import("../hub/store");
 const { LOOK_AGAIN_MS, START_SOON_MS } = await import("./wsl");
 
 const probe = { arch: "x86_64", kernel: "6.6.36.6-microsoft-standard-WSL2", user: "sarah", home: "/home/sarah", automount: "/mnt/", glibc: "2.39" };
@@ -47,6 +48,7 @@ beforeEach(() => {
   platform.wslUserName.mockReset().mockResolvedValue("sarah");
   useSetup.setState({ open: true, skipped: false });
   useHost.setState({ ...DEFAULT_HOST, platform: "windows", host: null });
+  useDesk.setState({ view: "dashboard" });
 });
 afterEach(() => {
   cleanup();
@@ -222,7 +224,7 @@ describe("Windows' setup carries on by itself", () => {
 });
 
 describe("Not now", () => {
-  it("leaves a Floor card to set local agents up later", async () => {
+  it("leaves a card where Desk starts to set local agents up later", async () => {
     render(
       <>
         <WindowsSetup />
@@ -237,6 +239,16 @@ describe("Not now", () => {
     expect(screen.getByRole("region", { name: "Set up local agents" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Set it up" }));
     expect(useSetup.getState()).toMatchObject({ open: true, skipped: false });
+  });
+
+  it("shows only where Desk starts", () => {
+    useSetup.setState({ skipped: true });
+    useHost.setState({ ...DEFAULT_HOST, platform: "windows", host: null });
+    useDesk.setState({ view: "library" });
+    render(<LocalSetupCard />);
+    expect(screen.queryByRole("region", { name: "Set up local agents" })).toBeNull();
+    act(() => useDesk.setState({ view: "dashboard" }));
+    expect(screen.getByRole("region", { name: "Set up local agents" })).toBeTruthy();
   });
 
   it("isn't offered once Desk runs in WSL", () => {

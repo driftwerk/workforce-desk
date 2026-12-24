@@ -211,7 +211,7 @@ export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
   // Beside the main view, even when a grid shows it.
   const open = target ? () => openTarget(target, { beside: true }) : undefined;
   return (
-    <div ref={ref} className="floor-need floor-need-acts">
+    <div ref={ref} className="floor-need">
       <FloorRow
         item={need}
         look="blocked"
@@ -219,7 +219,6 @@ export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
           line ? `waiting ${durationOf(need.since, now)} · it’s paused until you answer` : `waiting ${durationOf(need.since, now)} · since ${dayClock(need.since, now)}`
         }
         onOpen={open}
-        tabbed={false}
       >
         {approvals === null ? need.ask : `wants to ${need.ask}`}
         {need.chose && <span className="faint"> It chose: {need.chose}</span>}

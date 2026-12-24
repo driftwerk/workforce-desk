@@ -743,7 +743,7 @@ export type BreakerLevel =
   | { level: "steered"; reason: BreakerReason; at: string }
   | { level: "held"; reason: BreakerReason; since: string; until: string; kept: boolean };
 
-/** One of Desk's breakers: what it holds, and what Needs you asks of it. */
+/** One of Desk's breakers: what it holds, and what the Unread page asks of it. */
 export interface BreakerView {
   /** `session:<id>`, `agent:<id>`, `pool:desk`, `pool:group:<id>`. */
   subject: string;
@@ -2680,8 +2680,8 @@ export interface BossPlan {
   /** What it may spend: as approved, or as proposed before it is; none is
    *  no budget of its own. Absent from hubs before plan budgets. */
   budget?: PlanBudget | null;
-  /** What holds its new starts while Desk's breaker does, in Needs you's
-   *  words: Continue in Needs you. */
+  /** What holds its new starts while Desk's breaker does, until the person
+   *  says Continue on the Unread page. */
   held?: string | null;
   /** How many sessions it runs at once: its own limit within its boss's,
    *  as the hub's runner counts them; null while no boss of it oversees,

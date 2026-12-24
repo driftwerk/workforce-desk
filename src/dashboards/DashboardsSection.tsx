@@ -10,7 +10,7 @@ import { Confirm } from "../ui/Confirm";
 import { Menu } from "../ui/Menu";
 import { RenameField } from "../ui/RenameField";
 import type { Dashboard } from "./api";
-import { OVERVIEW, dashboardsHub, deleteDashboard, newDashboard, openDashboard, openOverview, renameDashboard, shownDashboard, useDashboards } from "./store";
+import { OVERVIEW, dashboardsHub, deleteDashboard, newDashboard, openDashboard, openOverview, renameDashboard, shownDashboard, startsOnNeeds, useDashboards } from "./store";
 import "../styles/dashboards.css";
 
 /** Go to's first number, which opens the Overview. */
@@ -71,15 +71,16 @@ function Unhubbed() {
 
 /** The sidebar's Dashboards: each of yours, then a new one; while Desk's
  *  own hub isn't there to keep them, the Overview's row alone, whose view
- *  says why (and, on Windows, how to set it up). */
+ *  says why, or nothing while Desk starts on Needs you instead. */
 export function DashboardsSection() {
   const hub = useChat(dashboardsHub);
+  const needs = useChat(startsOnNeeds);
   const dashboards = useDashboards((s) => s.dashboards);
   const [menu, setMenu] = useState<{ dashboard: Dashboard; at: { x: number; y: number }; from: HTMLElement } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Dashboard | null>(null);
   const { said, run } = useRun();
-  if (!hub) return <Unhubbed />;
+  if (!hub) return needs ? null : <Unhubbed />;
   const add = () => void run(newDashboard);
   return (
     <SideSection id="dashboards" label="Dashboards" newLabel="New dashboard" onNew={add}>

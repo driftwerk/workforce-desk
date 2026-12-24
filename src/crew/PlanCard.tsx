@@ -528,7 +528,7 @@ function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: Boss
       {plan.held && !ended && (
         <div className="pc-notice-line" role="status">
           <span>
-            New starts are held: {plan.held}. Continue in Needs you lets them start again.
+            New starts are held: {plan.held}. Continue on the Unread page lets them start again.
             {detail.spend?.period === "total" && detail.spend.status === "over"
               ? " Continued while it is over a budget for the whole plan, the plan runs uncapped for the rest of its run."
               : ""}

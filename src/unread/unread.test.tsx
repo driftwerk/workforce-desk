@@ -24,7 +24,8 @@ vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const { useChat } = await import("../chat/store");
 const { useFloor } = await import("../floor/store");
-const { approval, ready, view } = await import("../floor/testing");
+const { approval, need, ready, session, view } = await import("../floor/testing");
+const { useLine } = await import("../line/store");
 const { useDesk } = await import("../hub/store");
 const { useOverview } = await import("../overview/store");
 const { useUpdates } = await import("../updates/store");
@@ -204,5 +205,54 @@ describe("the Unread page", () => {
     field.focus();
     key("j");
     expect(document.activeElement).toBe(field);
+  });
+
+  it("answers a breaker’s hold and a settings file changed outside Desk in place", async () => {
+    const decide = vi.fn(async (_hub: string, _need: { id: string }, _choice: string) => {});
+    useFloor.setState({
+      decide,
+      hubs: {
+        local: ready(
+          view({
+            needs: [
+              need("b1", session("s1", "acme-web"), { kind: "approval", ask: "Spent its day's budget", answer: { kind: "decide", at: { kind: "breaker", subject: "session:s1" } } }),
+              need("c1", session("s1", "acme-web"), { kind: "approval", ask: "Use the settings file changed outside Desk?", answer: { kind: "decide", at: { kind: "config", agentId: "scout", hash: "h1" } } }),
+            ],
+          }),
+        ),
+      },
+    });
+    render(<Unread />);
+    const needs = within(section("Needs you"));
+    fireEvent.click(needs.getByRole("button", { name: /^Continue “Spent/ }));
+    fireEvent.click(needs.getByRole("button", { name: /^Deny “Use the settings/ }));
+    expect(decide.mock.calls.map(([, n, choice]) => [n.id, choice])).toEqual([
+      ["b1", "allow"],
+      ["c1", "deny"],
+    ]);
+    expect(needs.getByRole("button", { name: /^Keep paused “Spent/ })).toBeTruthy();
+    expect(needs.getByRole("button", { name: /^Allow “Use the settings/ })).toBeTruthy();
+  });
+
+  it("lists the questions a session went ahead without apart, with Go to session, until they're dismissed", () => {
+    useLine.setState({ asked: {} });
+    useFloor.setState({
+      hubs: {
+        local: ready(
+          view({
+            wentAhead: [{ id: "line:q2", who: session("s1", "acme-web"), ask: "Retire the legacy routes?", chose: "keep both routes for now.", askedAt: at(3), wentAheadAt: at(4) }],
+          }),
+        ),
+      },
+    });
+    render(<Unread />);
+    const went = within(section("It went ahead without you"));
+    expect(went.getByText("Retire the legacy routes?")).toBeTruthy();
+    expect(went.getByText(/It chose: keep both routes for now\./)).toBeTruthy();
+    fireEvent.click(went.getByRole("button", { name: "Go to acme-web" }));
+    expect(opened).toContainEqual([{ kind: "session", sessionId: "s1" }, { beside: true }]);
+    expect(went.getByRole("button", { name: "Dismiss “Retire the legacy routes?” from acme-web" })).toBeTruthy();
+    act(() => useLine.setState({ asked: { q2: "dismissed" } }));
+    expect(screen.queryByRole("region", { name: "It went ahead without you" })).toBeNull();
   });
 });

@@ -18,6 +18,7 @@ import {
   type Zone,
 } from "../grids/engine";
 import { useDesk } from "../hub/store";
+import { needsHubs } from "../needs/store";
 import { LIBRARY_FEATURE } from "../library/api";
 import { useUi } from "../shell/ui";
 import { plainError } from "../ui/plainError";
@@ -52,6 +53,12 @@ export const FIRST_NAME = "My dashboard";
 /** Desk's own hub, when it keeps your Library (and so your dashboards). */
 export const dashboardsHub = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount | undefined =>
   s.hubs.find((h) => h.local && s.hubFeatures[h.id]?.has(LIBRARY_FEATURE));
+
+/** Where Desk starts while its own hub keeps no dashboards and other hubs
+ *  list what needs you: there, so their work shows rather than a setup
+ *  card. */
+export const startsOnNeeds = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): boolean =>
+  !dashboardsHub(s) && needsHubs(s).length > 0;
 
 const api = () => {
   const hub = dashboardsHub(useChat.getState());

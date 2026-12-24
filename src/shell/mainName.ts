@@ -3,7 +3,7 @@ import { agentKey } from "../chat/types";
 import { shownGrid, useGrids } from "../grids/store";
 import { useDesk } from "../hub/store";
 import { openedApp, useLibrary } from "../library/store";
-import { shownDashboard, useDashboards } from "../dashboards/store";
+import { shownDashboard, startsOnNeeds, useDashboards } from "../dashboards/store";
 
 /** What the main area shows, as the breadcrumb back to it says: the room or
  *  agent open in Rooms, the grid, or the dashboard. */
@@ -14,13 +14,14 @@ export function useMainName(): string {
   const grid = useGrids((s) => shownGrid(s)?.name);
   const app = useLibrary((s) => openedApp(s)?.item.name);
   const dashboard = useDashboards((s) => shownDashboard(s)?.name);
+  const needs = useChat(startsOnNeeds);
   if (view === "board") return "Board";
   if (view === "notices") return "Notifications";
   if (view === "needs") return "Needs you";
   if (view === "calendars") return "Calendars";
   if (view === "library") return "Library";
   if (view === "apps") return app ?? "Apps";
-  if (view === "dashboard") return dashboard ?? "Dashboards";
+  if (view === "dashboard") return dashboard ?? (needs ? "Needs you" : "Dashboards");
   if (view === "grids") return grid ?? "Grids";
   return room ?? agent ?? "Rooms";
 }

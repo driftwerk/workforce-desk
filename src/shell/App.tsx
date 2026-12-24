@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { SetupLauncher } from "../setup/SetupLauncher";
 import { SetupNotice } from "../setup/slot";
+import { LocalSetupCard } from "../setup/LocalSetupCard";
 import { RestoreBanner } from "../session/RestoreBanner";
 import { ShareAsk } from "../rooms/share";
 import { useChat } from "../chat/store";
@@ -506,6 +507,7 @@ export function App() {
                   <UpdateNotice />
                   <div className="stage-notes">
                     <SetupNotice />
+                    <LocalSetupCard />
                     <RestoreBanner />
                   </div>
                   <SetupDock />
