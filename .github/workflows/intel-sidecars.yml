@@ -1,13 +1,15 @@
 # The Intel Mac sidecars built the way the release builds them, without a
 # release: on pull requests that change how they are built or where their
 # memory store comes from (Desk 0.2.10's, pinned: scripts/intel-memory.sh),
-# and by hand:
+# once they are ready for review (Mac runners are few: Desk's releases wait
+# for them), and by hand:
 #
 #   gh workflow run intel-sidecars.yml --ref <branch>
 name: Intel sidecars
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - scripts/intel-memory.sh
       - scripts/build-sidecars.sh
@@ -18,11 +20,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: intel-sidecars-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   SHERPA_ONNX_ARCHIVE_DIR: ${{ github.workspace }}/sherpa-onnx
 
 jobs:
   intel:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-latest
     timeout-minutes: 180
     steps:

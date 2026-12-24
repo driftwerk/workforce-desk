@@ -805,6 +805,19 @@ button.fsec-tile-head {
   color: var(--text);
   overflow-wrap: anywhere;
 }
+/* The bank accounts a helper may read, to tick on its card. */
+.bank-ticks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text);
+}
+.bank-tick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
 .approval-trust {
   display: flex;
   align-items: center;
