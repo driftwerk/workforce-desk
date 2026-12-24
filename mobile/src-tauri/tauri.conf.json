@@ -29,7 +29,7 @@
     "icon": ["../../src-tauri/icons/icon.png"],
     "iOS": {
       "minimumSystemVersion": "16.0",
-      "template": "project.yml"
+      "template": "src-tauri/project.yml"
     }
   }
 }
