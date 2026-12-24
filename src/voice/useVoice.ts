@@ -11,6 +11,7 @@ import type { HubRef } from "../hub/net";
 import { useSettings } from "../settings/store";
 import { useAppHold, useAppShortcut, useGlobalShortcut } from "../shortcuts/manager";
 import {
+  audioNow,
   claimVoice,
   disableVoice,
   enableVoice,
@@ -49,6 +50,7 @@ import { ERROR_IN_CHAT, speakable } from "./speakable";
 import { atSpeed, NORMAL, withSpeed } from "./speed";
 import { atNight, heardBy, newsOf, SAMPLE_UPDATE, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 import { useVoiceStore } from "./store";
+import { audioAmiss, NOTHING_AMISS } from "./view";
 import { moodOf, type Mood } from "../face/mood";
 import { failureKey, whoseVoice, type CloudVoiceFailed } from "./cloudVoice";
 
@@ -891,6 +893,35 @@ const followMic = (): (() => void) => {
   };
 };
 
+/** How often what's amiss with the audio is read while a DM has the
+ *  microphone. */
+const AUDIO_MS = 1000;
+
+/** Keeps the voice store's `audio` current while a DM has the microphone. */
+const watchAudio = (): (() => void) => {
+  let reading = false;
+  const t = setInterval(() => {
+    const { talk, hold } = useMic.getState();
+    if (!talk && !hold) {
+      if (useVoiceStore.getState().audio !== NOTHING_AMISS) useVoiceStore.setState({ audio: NOTHING_AMISS });
+      return;
+    }
+    if (reading) return;
+    reading = true;
+    Promise.resolve()
+      .then(audioNow)
+      .then((now) => {
+        const audio = audioAmiss(now);
+        if (JSON.stringify(audio) !== JSON.stringify(useVoiceStore.getState().audio)) useVoiceStore.setState({ audio });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        reading = false;
+      });
+  }, AUDIO_MS);
+  return () => clearInterval(t);
+};
+
 /** Voice, while `enabled`: wake on roster names, push-to-talk on the
  *  `pushToTalk` shortcut, requests to the named agent, answers read
  *  aloud or handed back to the cloud voice model, on the engine Desk's
@@ -951,6 +982,7 @@ export function useVoice(enabled: boolean) {
       }),
     ];
     const unfollow = followMic();
+    const unwatchAudio = watchAudio();
     // A talk with an agent its hub no longer lists, or whose hub is gone,
     // ends; one whose hub couldn't be read goes on.
     const unwatchRoster = useChat.subscribe((s, prev) => {
@@ -972,6 +1004,7 @@ export function useVoice(enabled: boolean) {
     return () => {
       turns.stop();
       unfollow();
+      unwatchAudio();
       unwatchRoster();
       useVoiceStore.setState({ here: false });
       for (const stop of stops) void stop.then((f) => f());
