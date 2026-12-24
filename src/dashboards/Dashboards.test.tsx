@@ -70,7 +70,10 @@ vi.mock("../hub/client", async (original) => ({
   hubCall: vi.fn(async (hub: { id: string }, method: string, path: string, body?: unknown) => hubs.get(hub.id)!.held(method, path, body)),
 }));
 
+vi.mock("../floor/store", async (original) => ({ ...(await original<typeof import("../floor/store")>()), useFloorTick: vi.fn() }));
+
 const { useChat } = await import("../chat/store");
+const { useFloorTick } = await import("../floor/store");
 const { useDesk } = await import("../hub/store");
 const { LIBRARY_FEATURE } = await import("../library/api");
 const { resetLibrary } = await import("../library/store");
@@ -405,6 +408,14 @@ describe("the Overview, where Desk starts", () => {
     const side = screen.getByRole("list", { name: "Dashboards" });
     expect(within(side).getByRole("button", { name: "Overview" }).getAttribute("aria-keyshortcuts")).toBe("Meta+1");
     expect(within(side).getByRole("button", { name: "Money" }).getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("reads what waits on you every minute while it shows, as Desk's start", async () => {
+    vi.mocked(useFloorTick).mockClear();
+    hub.dashboards = [dashboard("d0", "Overview")];
+    await mount(null);
+    expect(vi.mocked(useFloorTick).mock.calls.every(([on]) => on)).toBe(true);
+    expect(useFloorTick).toHaveBeenCalled();
   });
 
   it("says how to set up local agents where Desk's own hub can't run yet", async () => {

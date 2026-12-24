@@ -6,6 +6,7 @@ import { useChat } from "../chat/store";
 import { Said, useRun } from "../calendars/run";
 import { paneJustDragged, startPaneDrag, useDragPress, useGridDrag } from "../grids/drag";
 import { laidOut, splitterKey, splitters, STEPS, type LibraryContent, type Pane, type Rect } from "../grids/engine";
+import { useFloorTick } from "../floor/store";
 import { PresetRadios, SplitterHandle } from "../grids/GridView";
 import { libraryOf, type Item } from "../library/api";
 import { linksOf } from "../library/feeds";
@@ -401,6 +402,9 @@ export function DashboardView() {
   const hub = useChat(dashboardsHub);
   const { listed, dashboard } = useDashboards(useShallow((s) => ({ listed: s.listed, dashboard: shownDashboard(s) })));
   const { said, run } = useRun();
+  // Where Desk starts: what waits on you is read every minute meanwhile,
+  // from the hubs whose links don't say when it moves.
+  useFloorTick(true);
   useEffect(() => {
     if (hub && !listed) void readDashboards().catch((e: unknown) => console.warn("couldn’t read your dashboards:", e));
   }, [hub, listed]);
