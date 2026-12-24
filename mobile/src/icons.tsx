@@ -1,0 +1,33 @@
+const PATHS = {
+  back: "m14.5 5-7 7 7 7",
+  settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4.8v4.4M8 14.8v4.4",
+  needs: "M6 10a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6M10 19.5a2 2 0 0 0 4 0",
+  sessions: "M4 5h16v14H4zM7.5 9.5l2.5 2.5-2.5 2.5M12.5 15H16",
+  chat: "M4.5 5h15v11h-8l-4 3.5V16h-3z",
+  computer: "M5 5h14v10H5zM2.5 19h19",
+  send: "M12 19V5M6 11l6-6 6 6",
+  stop: "M7 7h10v10H7z",
+  next: "m9.5 5 7 7-7 7",
+  phone: "M8 3h8v18H8zM11 18h2",
+  check: "m5 12.5 4.5 4.5L19 7.5",
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}

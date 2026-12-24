@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DAY, NIGHT } from "./builtin";
+import { BUILTIN, DAY, NIGHT } from "./builtin";
 import { contrast, contrastChecks, derive, SERIES_MARK_TOKENS, type Palette, type Token } from "./tokens";
 
 /** Every text/ground pair the Day design lists (designs: tokens.md, "Key
@@ -53,6 +53,25 @@ const PAIRS: [fg: Token, bg: Token, bar: number][] = [
 ];
 
 const ratio = (c: Palette, fg: Token, bg: Token) => contrast(c[fg], c[bg]);
+
+const GROUNDS = ["bg", "surface", "raised", "sunken"] as const;
+
+describe("the signal as text", () => {
+  it("is the signal itself in the built-in themes", () => {
+    for (const spec of BUILTIN) {
+      const c = derive(spec).colors;
+      expect(c.signalText, spec.name).toBe(c.signal);
+    }
+  });
+
+  it("reads on every panel, whatever the signal", () => {
+    for (const signal of ["#FFE600", "#161714", "#FFFFFF", "#808080", "#D4FF3A"])
+      for (const background of ["#FBFAF7", "#111210", "#FFFFFF", "#203040"]) {
+        const c = derive({ ...DAY, overrides: {}, background, signal }).colors;
+        for (const g of GROUNDS) expect(ratio(c, "signalText", g), `${signal} on ${g} of ${background}`).toBeGreaterThanOrEqual(4.5);
+      }
+  });
+});
 
 describe("the built-in themes read", () => {
   for (const spec of [NIGHT, DAY]) {

@@ -15,8 +15,8 @@ use eyre::{Context, Result};
 /// What the helper was started to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
-    /// Keep the hub running (no arguments, or `--workforce` / `--memory`);
-    /// with `--machine`, as a machine's ([`crate::config::Mode::Machine`]).
+    /// Keep the hub running (no arguments, or
+    /// [`crate::programs::OVERRIDES`]); with `--machine`, as a machine's ([`crate::config::Mode::Machine`]).
     Run {
         machine: bool,
     },
@@ -208,10 +208,12 @@ mod tests {
     fn each_command_is_read_from_its_arguments() {
         let desktop = Command::Run { machine: false };
         assert_eq!(Command::parse(&args(&[])).unwrap(), desktop);
-        assert_eq!(
-            Command::parse(&args(&["--workforce", "/x/workforce"])).unwrap(),
-            desktop
-        );
+        for overrides in [
+            ["--workforce", "/x/workforce"],
+            ["--relay", "https://relay.example.com"],
+        ] {
+            assert_eq!(Command::parse(&args(&overrides)).unwrap(), desktop);
+        }
         let machine = Command::parse(&args(&["--machine"]));
         if cfg!(target_os = "linux") {
             assert_eq!(machine.unwrap(), Command::Run { machine: true });

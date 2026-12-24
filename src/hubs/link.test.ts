@@ -46,6 +46,9 @@ vi.mock("../library/feeds", () => ({
   feedsGone: (id: string) => void library.push(`feeds gone ${id}`),
 }));
 
+const themed = vi.hoisted(() => [] as string[]);
+vi.mock("../theme/handOver", () => ({ themeWanted: (h: HubAccount) => void themed.push(`wanted ${h.id}`), themeUnwanted: () => void themed.push("unwanted") }));
+
 const { HubLink, LINK_PATH } = await import("./link");
 const { probeLink } = await import("./probe");
 const { CATCH_UP_RETRY_MS, followHubs, sinceOf, SINCE_MARGIN_MS } = await import("./follow");
@@ -75,6 +78,7 @@ beforeEach(() => {
   floor.unheard.length = 0;
   floor.asked.length = 0;
   library.length = 0;
+  themed.length = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (u: URL | string) => {
@@ -241,6 +245,7 @@ describe("a hub link", () => {
     s.receive({ type: "usage_changed" });
     s.receive({ type: "pipelines_changed" });
     s.receive({ type: "drafts_changed" });
+    s.receive({ type: "appearance_changed" });
     s.receive({ type: "something_else" });
     s.receive({ type: "toString" });
     expect(floor.asked).toEqual([["dw"], ["dw"]]);
@@ -262,6 +267,7 @@ describe("a hub link", () => {
     s.receive({ type: "library_changed" });
     s.receive({ type: "pipelines_changed" });
     s.receive({ type: "drafts_changed" });
+    s.receive({ type: "appearance_changed" });
     expect(changed.mock.calls).toEqual([
       ["usage", null],
       ["floor", null],
@@ -269,6 +275,7 @@ describe("a hub link", () => {
       ["library", null],
       ["pipelines", null],
       ["drafts", null],
+      ["appearance", null],
     ]);
     s.drop();
     expect(closed).toHaveBeenCalledTimes(1);
@@ -278,6 +285,30 @@ describe("a hub link", () => {
     await link();
     followHubs([]);
     expect(floor.unheard).toEqual(["dw"]);
+  });
+
+  it("hands Desk's theme to the hub on this computer alone, when it keeps one, for as long as its link is open", async () => {
+    const hello = { type: "hello", features: ["desk.appearance"] };
+    const remote = await link();
+    remote.receive(hello);
+    remote.drop();
+    followHubs([]);
+    expect(themed).toEqual([]);
+
+    FakeSocket.reset();
+    const here: HubAccount = { ...hub, id: "local", local: true };
+    followHubs([here]);
+    await vi.waitFor(() => expect(FakeSocket.find("/ws/desk")).toBeDefined());
+    const s = FakeSocket.find("/ws/desk")!;
+    s.receive({ type: "hello", features: ["desk.floor"] });
+    expect(themed).toEqual([]);
+    s.receive(hello);
+    s.drop();
+    expect(themed).toEqual(["wanted local", "unwanted"]);
+
+    themed.length = 0;
+    followHubs([{ ...here, revision: "another" }]);
+    expect(themed).toEqual(["unwanted"]);
   });
 
   it("looks back a little before when it last looked", () => {

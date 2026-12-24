@@ -3,7 +3,8 @@
 //! build only ever starts the ones installed beside it, and on macOS only
 //! when they are signed by the same team as the helper itself. Choosing
 //! others (`--workforce <path>`, `--memory <path>`, development names, and
-//! `PATH`) is for development builds alone: `--features dev-overrides`.
+//! `PATH`) is for development builds alone: `--features dev-overrides`. So is
+//! another relay for its phones (`--relay <address>`).
 
 use std::path::{Path, PathBuf};
 
@@ -11,15 +12,15 @@ use desk_core::{HUB_EXECUTABLE, MEMORY_EXECUTABLE};
 use eyre::Result;
 
 /// What a release build says of an override it was given.
-pub const DEV_ONLY: &str = "--workforce and --memory are only for development builds of Desk Helper (built with --features dev-overrides)";
+pub const DEV_ONLY: &str = "--workforce, --memory and --relay are only for development builds of Desk Helper (built with --features dev-overrides)";
 
-/// The flags that choose another program to start.
-pub const OVERRIDES: [&str; 2] = ["--workforce", "--memory"];
+/// The flags that choose another program to start, or another relay.
+pub const OVERRIDES: [&str; 3] = ["--workforce", "--memory", "--relay"];
 
 /// Whether this build takes [`OVERRIDES`].
 pub const TAKES_OVERRIDES: bool = cfg!(feature = "dev-overrides");
 
-/// Refuses `args` that choose another program, unless this is a
+/// Refuses `args` that have one of [`OVERRIDES`], unless this is a
 /// development build.
 pub fn check_args(args: &[String]) -> Result<()> {
     if !TAKES_OVERRIDES && args.iter().any(|a| OVERRIDES.contains(&a.as_str())) {
@@ -112,6 +113,16 @@ pub fn memory() -> Option<PathBuf> {
             }
         }
     }
+}
+
+/// The relay `--relay <address>` names, in a development build.
+pub fn relay() -> Option<String> {
+    #[cfg(feature = "dev-overrides")]
+    {
+        given("--relay").map(|address| address.to_string_lossy().into_owned())
+    }
+    #[cfg(not(feature = "dev-overrides"))]
+    None
 }
 
 /// On macOS, that `program` passes `codesign --verify --strict` against a

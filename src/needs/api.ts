@@ -68,6 +68,8 @@ export interface Need {
   /** The Slack message an agent drafted for you it is: sending it or not
    *  settles it. */
   draft?: { id: string };
+  /** Moves when what it asks does; absent from older hubs. */
+  revision?: string;
 }
 
 /** What can be done with an item. */
@@ -78,8 +80,9 @@ export const needsOf = (hub: HubRef) => ({
   /** Every item waiting on you, and those settled lately, in the hub's
    *  order: blocking first, then follow-ups, snoozed last. */
   list: async (): Promise<Need[]> => (await hubCall<{ items: Need[] }>(hub, "GET", "/api/desk/needs-you")).items,
-  /** Does `act` with item `id`: the item as it stands after. */
-  act: async (id: string, act: NeedAct): Promise<Need> => {
+  /** Does `act` with item `id`: the item as it stands after. With the
+   *  `revision` the person read, nothing is done to one that has moved on. */
+  act: async (id: string, act: NeedAct & { revision?: string }): Promise<Need> => {
     const { act: name, ...body } = act;
     return (await hubCall<{ item: Need }>(hub, "POST", `/api/desk/needs-you/${encodeURIComponent(id)}/${name}`, body)).item;
   },

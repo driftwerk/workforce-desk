@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-export const nonApp = ["**/.worktrees/**", "**/target/**", "**/extension/dist/**", "**/designs/**"];
+export const nonApp = ["**/.worktrees/**", "**/target/**", "**/extension/dist/**", "**/designs/**", "**/mobile/**"];
 
 export default defineConfig({
   plugins: [react()],

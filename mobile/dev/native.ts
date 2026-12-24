@@ -1,0 +1,198 @@
+import type { Computer, Pairing } from "../src/native";
+
+// The app's native side, stood in for: the same commands, answered by
+// computers held in the page. The dev page and the tests run the app on it.
+
+/** What a computer answers a request with. */
+export interface Reply {
+  status: number;
+  body?: unknown;
+}
+
+/** What a computer says down a socket the page opened. */
+export type Say = (frame: unknown) => void;
+
+/** A computer's hub, as one phone paired with it is answered. */
+export interface StubHub {
+  fetch: (method: string, path: string, body: unknown) => Reply | Promise<Reply>;
+  /** A socket opened; what to do when it closes. */
+  socket: (path: string, say: Say) => () => void;
+}
+
+type Args = Record<string, unknown>;
+type Raw = { id: number };
+
+const frame = ({ status, body }: Reply): ArrayBuffer => {
+  const text = new TextEncoder();
+  const head = text.encode(JSON.stringify({ status, contentType: body === undefined ? null : "application/json" }));
+  const rest = text.encode(body === undefined ? "" : JSON.stringify(body));
+  const out = new Uint8Array(4 + head.length + rest.length);
+  new DataView(out.buffer).setUint32(0, head.length);
+  out.set(head, 4);
+  out.set(rest, 4 + head.length);
+  return out.buffer;
+};
+
+const parsed = (bytes: unknown): unknown => {
+  const text = ArrayBuffer.isView(bytes) ? new TextDecoder().decode(bytes) : "";
+  return text ? (JSON.parse(text) as unknown) : undefined;
+};
+
+export class StubNative {
+  readonly hubs = new Map<string, StubHub>();
+  readonly saved = new Map<string, string>();
+  readonly opened: string[] = [];
+  readonly asked: { computer: string; method: string; path: string; body: unknown }[] = [];
+  /** What scanning a code comes to, step by step. */
+  pairing: Pairing[] = [];
+  computers: Computer[] = [];
+  /** Whether the iPhone keeps the app from its keys. */
+  locked = false;
+  /** What the phone called itself as it last scanned. */
+  phone = "";
+  /** What the iPhone's own parts were last told to be. */
+  style = "system";
+  private readonly callbacks = new Map<number, (said: unknown) => void>();
+  private readonly sockets = new Map<number, { computer: string; end: (code: number) => void }>();
+  private follower: ((said: unknown) => void) | null = null;
+  private next = 1;
+
+  install(): this {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: (f: (said: unknown) => void) => {
+          const id = this.next++;
+          this.callbacks.set(id, f);
+          return id;
+        },
+        unregisterCallback: (id: number) => this.callbacks.delete(id),
+        invoke: (cmd: string, args: unknown, options?: { headers?: Record<string, string> }) => this.invoke(cmd, args, options?.headers ?? {}),
+      },
+    });
+    return this;
+  }
+
+  /** Changes a computer, as its link or the person would. */
+  set(id: string, change: Partial<Computer>): void {
+    this.computers = this.computers.map((c) => (c.id === id ? { ...c, ...change } : c));
+    if (change.link && change.link !== "online")
+      [...this.sockets.values()].filter((s) => s.computer === id).forEach((s) => s.end(1006));
+    this.tell();
+  }
+
+  /** `id` removed this phone: what the native side does before the page is
+   *  told. */
+  removedBy(id: string): void {
+    const outbox = JSON.parse(this.saved.get(`${id}/outbox`) ?? "[]") as { state: string; tried: boolean }[];
+    const left = (tried: boolean) => outbox.filter((m) => m.state !== "kept" && m.tried === tried).length;
+    this.erase(id);
+    this.set(id, { link: "removed", unsent: left(false), unsure: left(true) });
+  }
+
+  add(computer: Computer, hub: StubHub): void {
+    this.hubs.set(computer.id, hub);
+    this.computers = [...this.computers.filter((c) => c.id !== computer.id), computer];
+    this.tell();
+  }
+
+  private tell(): void {
+    this.follower?.(this.locked ? null : this.computers);
+  }
+
+  private erase(id: string): void {
+    [...this.saved.keys()].filter((k) => k.startsWith(`${id}/`)).forEach((k) => this.saved.delete(k));
+  }
+
+  /** Sends to a page's Channel, in order. */
+  private channel(events: unknown): (message: unknown) => void {
+    const id = (events as Raw).id;
+    let index = 0;
+    return (message) => {
+      const at = index++;
+      setTimeout(() => this.callbacks.get(id)?.({ index: at, message }), 0);
+    };
+  }
+
+  private online(id: string): StubHub {
+    const hub = this.hubs.get(id);
+    if (!hub || this.computers.find((c) => c.id === id)?.link !== "online") throw "That computer isn’t connected.";
+    return hub;
+  }
+
+  private open({ hub: computer, path, events }: Args): number {
+    const hub = this.online(computer as string);
+    const id = this.next++;
+    const send = this.channel(events);
+    send({ type: "open" });
+    const stop = hub.socket(path as string, (said) => {
+      const data = JSON.stringify(said);
+      send({ type: "text", data, n: data.length });
+    });
+    const end = (code: number) => {
+      if (!this.sockets.delete(id)) return;
+      stop();
+      send({ type: "close", code, reason: "", clean: code !== 1006 });
+    };
+    this.sockets.set(id, { computer: computer as string, end });
+    return id;
+  }
+
+  private async invoke(cmd: string, raw: unknown, headers: Record<string, string>): Promise<unknown> {
+    const args = (raw ?? {}) as Args;
+    const id = args.id as string;
+    const key = `${args.computer as string}/${args.name as string}`;
+    switch (cmd) {
+      case "computers_follow":
+        this.follower = this.channel(args.events);
+        return this.tell();
+      case "computers_open":
+        this.locked = false;
+        return this.tell();
+      case "computer_rename":
+        return this.set(id, { name: args.name as string });
+      case "computer_remove":
+        this.erase(id);
+        this.computers = this.computers.filter((c) => c.id !== id);
+        return this.tell();
+      case "computer_reconnect":
+      case "open_settings":
+      case "pair_cancel":
+        return;
+      case "phone_name":
+        return "iPhone 16 Pro";
+      case "pair_scan": {
+        this.phone = args.name as string;
+        const say = this.channel(args.events);
+        this.pairing.forEach(say);
+        return;
+      }
+      case "style_set":
+        this.style = args.style as string;
+        return;
+      case "open_link":
+        this.opened.push(args.url as string);
+        return;
+      case "saved_read":
+        return this.saved.get(key) ?? null;
+      case "saved_write":
+        if (this.computers.some((c) => c.id === args.computer && c.link !== "removed")) this.saved.set(key, args.value as string);
+        return;
+      case "hub_fetch": {
+        const [computer, method, path] = ["hub", "method", "path"].map((h) => decodeURIComponent(headers[`x-desk-${h}`]!)) as [string, string, string];
+        const body = parsed(raw);
+        const hub = this.online(computer);
+        this.asked.push({ computer, method, path, body });
+        return frame(await hub.fetch(method, path, body));
+      }
+      case "hub_socket_open":
+        return this.open(args);
+      case "socket_close":
+        return this.sockets.get(args.id as number)?.end(1000);
+      case "socket_send":
+      case "socket_ack":
+        return;
+      default:
+        throw new Error(`the stub has no ${cmd}`);
+    }
+  }
+}

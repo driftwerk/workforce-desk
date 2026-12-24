@@ -1,0 +1,183 @@
+import type { BossView, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
+import type { Need as Item } from "../../src/needs/api";
+import type { HubMessage } from "../../src/chat/history";
+import type { Said } from "../src/talk";
+import type { Reply, Say, StubHub } from "./native";
+
+/** What a computer's hub holds for one person. */
+export interface Person {
+  sessions: Session[];
+  needs: Need[];
+  items: Item[];
+  bosses: BossView[];
+  messages: HubMessage[];
+  /** Their agents, one of them theirs by default. */
+  agents: { id: string; name: string; default: boolean }[];
+  /** What was said in each session, by its id. */
+  talks: Record<string, Said[]>;
+}
+
+/** How Desk looks on the computer, as its hub hands it to every phone. */
+export type Handed = { chosen: unknown; night: unknown; day: unknown };
+
+const ok = (body: unknown): Reply => ({ status: 200, body });
+const refused = (status: number, error: string, code?: string): Reply => ({ status, body: { error, ...(code ? { code } : {}) } });
+
+/** A hub that several people share, answering each phone as its own
+ *  person alone. */
+export class SharedHub {
+  /** What it does with the next messages, in place of keeping them. */
+  readonly says: (Reply | "lost" | "keptButLost")[] = [];
+  /** Requests it takes Face ID to allow. */
+  readonly needFaceId = new Set<string>();
+  /** What it answers a route (`GET /api/desk/floor`) with, whatever it holds. */
+  readonly fails = new Map<string, Reply>();
+  /** What a route's answer, as it was when asked, waits for on its way. */
+  readonly holds = new Map<string, Promise<void>>();
+  /** What it says it can do. */
+  readonly features = new Set(["desk.conversation", "desk.appearance"]);
+  /** What it answers a session's conversation with, in place of it. */
+  readonly talkAnswers: Reply[] = [];
+  private appearance: Handed | null = null;
+  private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
+
+  constructor(readonly people: Record<string, Person>) {}
+
+  /** The hub as `person`'s phone is answered. */
+  as(person: string): StubHub {
+    return {
+      fetch: async (method, path, body) => {
+        const url = new URL(path, "https://computer.invalid");
+        const route = `${method} ${url.pathname}`;
+        const said = this.fails.get(route) ?? this.answer(person, method, url, body);
+        await this.holds.get(route);
+        return said;
+      },
+      socket: (path, say) => {
+        const heard = this.listeners.get(person) ?? new Set();
+        this.listeners.set(person, heard);
+        const socket = { path, say };
+        heard.add(socket);
+        if (path === "/api/desk/events") say({ type: "snapshot", sessions: this.people[person]!.sessions, restore: [], rooms: [] });
+        if (path === "/ws/desk") say({ type: "hello", features: [...this.features] });
+        return () => heard.delete(socket);
+      },
+    };
+  }
+
+  /** Changes what `person` has, and says so to their phones. */
+  change(person: string, change: (was: Person) => Partial<Person>): void {
+    const was = this.people[person]!;
+    const now = { ...was, ...change(was) };
+    this.people[person] = now;
+    this.listeners.get(person)?.forEach(({ path, say }) => {
+      if (path === "/ws/desk") say({ type: "floor_changed" });
+      else if (now.sessions !== was.sessions) say({ type: "snapshot", sessions: now.sessions, restore: [], rooms: [] });
+    });
+  }
+
+  /** Desk hands over how it looks. */
+  look(appearance: Handed): void {
+    this.appearance = appearance;
+    this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && say({ type: "appearance_changed" })));
+  }
+
+  private floor({ needs, bosses }: Person): FloorView {
+    return {
+      asOf: new Date().toISOString(),
+      needs,
+      bosses,
+      working: [],
+      done: [],
+      lanes: [],
+      counts: {} as FloorView["counts"],
+      more: { done: 0, lanes: 0 },
+    };
+  }
+
+  private say(person: string, { id, text }: { id: string; text: string }): Reply {
+    const next = this.says.shift();
+    if (next === "lost") throw "The connection was lost.";
+    if (next && next !== "keptButLost") return next;
+    const client_id = `theirs:phone:0:${id}`;
+    this.change(person, ({ messages }) => ({
+      messages: messages.some((m) => m.client_id === client_id)
+        ? messages
+        : [...messages, { id: `row-${messages.length}`, from: "user", text, at: new Date().toISOString(), client_id }],
+    }));
+    if (next === "keptButLost") throw "The connection was lost.";
+    return ok({ kept: true });
+  }
+
+  private decide(person: string, { at, choice }: { at: DecideRef; choice: string }): Reply {
+    const { revision, ...asked } = at as DecideRef & { revision?: string };
+    const same = (n: Need) => n.answer.kind === "decide" && JSON.stringify(n.answer.at) === JSON.stringify(asked);
+    const need = this.people[person]!.needs.find(same);
+    if (!need) return refused(409, "already_answered");
+    if (choice.startsWith("allow") && (asked.kind === "session" || asked.kind === "codex")) {
+      if (!need.request?.whole || !revision) return refused(403, "Allow it in Desk on your computer.", "phone_request_not_shown");
+      if (revision !== need.request.revision) return refused(409, "It asks something else now.", "phone_request_changed");
+    }
+    if (choice.startsWith("allow") && this.needFaceId.has(need.id))
+      return refused(
+        403,
+        "This can't be undone, or Desk can't tell what it does, so it can't be allowed from a phone yet. Allow it in Desk on your computer.",
+        "phone_needs_face_id",
+      );
+    this.change(person, ({ needs }) => ({ needs: needs.filter((n) => n !== need) }));
+    return { status: 204 };
+  }
+
+  private page(person: string, query: URLSearchParams): Reply {
+    const { messages } = this.people[person]!;
+    const before = query.get("before");
+    const until = before ? messages.findIndex((m) => m.id === before) : messages.length;
+    const from = Math.max(0, until - Number(query.get("limit") ?? 50));
+    return ok({ messages: messages.slice(from, until), more: from > 0 });
+  }
+
+  private talk(person: string, session: string, query: URLSearchParams): Reply {
+    const next = this.talkAnswers.shift();
+    if (next) return next;
+    if (!this.people[person]!.sessions.some((s) => s.id === session)) return refused(404, "There's no such session.", "no_session");
+    const said = this.people[person]!.talks[session] ?? [];
+    const before = query.get("before");
+    const until = before ? said.findIndex((m) => m.id === before) : said.length;
+    if (until < 0) return refused(409, "That record was replaced.", "transcript_replaced");
+    const from = Math.max(0, until - Number(query.get("limit") ?? 50));
+    return ok({ messages: said.slice(from, until), before: from > 0 ? said[from]!.id : null });
+  }
+
+  private answer(person: string, method: string, { pathname, searchParams }: URL, body: unknown): Reply {
+    const mine = this.people[person]!;
+    const route = `${method} ${pathname}`;
+    const act = /^POST \/api\/desk\/needs-you\/([^/]+)\/(\w+)$/.exec(route);
+    if (act) {
+      const id = decodeURIComponent(act[1]!);
+      const item = mine.items.find((i) => i.id === id);
+      if (!item) return refused(404, "That is gone.");
+      const { revision } = body as { revision?: string };
+      if (revision && revision !== item.revision) return refused(409, "This changed since you read it: read it again, then answer.", "item_reworded");
+      this.change(person, ({ items }) => ({ items: items.filter((i) => i !== item) }));
+      return ok({ item });
+    }
+    const talk = /^GET \/api\/desk\/sessions\/([^/]+)\/conversation$/.exec(route);
+    if (talk) return this.talk(person, decodeURIComponent(talk[1]!), searchParams);
+    if (route === "GET /api/desk/floor") return ok(this.floor(mine));
+    if (route === "GET /api/agents") return ok({ agents: mine.agents });
+    if (route === "GET /api/desk/appearance") return ok({ appearance: this.appearance });
+    if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });
+    if (route === "POST /api/desk/needs/decide") return this.decide(person, body as { at: DecideRef; choice: string });
+    const [, boss] = /^\/api\/desk\/(?:dm|conversations)\/([^/]+)\/?/.exec(pathname) ?? [];
+    if (boss && !mine.bosses.some((b) => b.agent === boss)) return refused(403, "That isn't a boss.", "phone_not_allowed");
+    if (boss && route === `POST /api/desk/dm/${boss}/say`) return this.say(person, body as { id: string; text: string });
+    if (boss && route === `POST /api/desk/dm/${boss}/stop`) {
+      const stopped = mine.bosses[0]?.state === "working";
+      this.change(person, ({ bosses }) => ({ bosses: bosses.map((b) => ({ ...b, state: "idle" })) }));
+      return ok({ stopped });
+    }
+    if (boss && route === `GET /api/desk/conversations/${boss}`) return this.page(person, searchParams);
+    if (boss && route === `PUT /api/desk/conversations/${boss}/read`) return { status: 204 };
+    return refused(403, "This phone can't do that.", "phone_not_allowed");
+  }
+}

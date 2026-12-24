@@ -11,7 +11,7 @@ use desk_core::backend_install::PLUGIN;
 use desk_core::host::Host;
 use desk_core::install::Install;
 use desk_core::logs::{self, LOG_LIMIT, append_log};
-use desk_core::{HubPorts, KeyStore, Paths, Secret, Secrets, read_ports, write_ports};
+use desk_core::{HubPorts, Paths, Secret, Secrets, read_ports, write_ports};
 use eyre::{Context, Result};
 use postgresql_embedded::{PostgreSQL, Settings};
 use tokio::process::{Child, Command};
@@ -883,8 +883,13 @@ async fn run_helper(
         config::Memories::Sqlite
     };
     let keys = Secrets::for_host(&paths, &Host::running_here(&process_env))?;
-    let key_store = keys.store();
-    write_config(&paths, &ports, memories, key_store, mode)?;
+    let setup = config::Setup {
+        keys: keys.store(),
+        mode,
+        computer: config::computer_passed_in(&process_env),
+        relay: crate::programs::relay().unwrap_or_else(|| config::PHONE_RELAY.into()),
+    };
+    write_config(&paths, &ports, memories, &setup)?;
     // This computer's Desk agent renders every rich block and oversees the
     // crew. A machine's hub serves no agents: the one an earlier version
     // made there is removed before the hub starts.
@@ -970,8 +975,7 @@ async fn run_helper(
     let mut switch_pending = node.is_some() && memories == config::Memories::Sqlite;
     if switch_pending && *model_rx.borrow() {
         switch_pending = false;
-        memories =
-            switch_to_store(&workforce, &paths, &ports, &env, &secrets, key_store, mode).await;
+        memories = switch_to_store(&workforce, &paths, &ports, &env, &secrets, &setup).await;
     }
 
     tracing::info!(gateway = %ports.gateway_url(), ?memories, "local hub starting");
@@ -1024,7 +1028,7 @@ async fn run_helper(
                     if ready.is_ok() {
                         tracing::info!("the memory store's model is here; moving memories into the store");
                         stop(&mut hub, Duration::from_secs(20)).await;
-                        memories = switch_to_store(&workforce, &paths, &ports, &env, &secrets, key_store, mode).await;
+                        memories = switch_to_store(&workforce, &paths, &ports, &env, &secrets, &setup).await;
                         tracing::info!(?memories, "local hub starting again");
                         continue 'run;
                     }
@@ -1066,12 +1070,11 @@ fn write_config(
     paths: &Paths,
     ports: &HubPorts,
     memories: config::Memories,
-    keys: KeyStore,
-    mode: config::Mode,
+    setup: &config::Setup,
 ) -> Result<()> {
     desk_core::write_private(
         &paths.hub_config(),
-        &config::render(paths, ports, memories, keys, mode),
+        &config::render(paths, ports, memories, setup),
     )
 }
 
@@ -1085,15 +1088,14 @@ async fn switch_to_store(
     ports: &HubPorts,
     env: &BTreeMap<String, String>,
     secrets: &HubSecrets,
-    keys: KeyStore,
-    mode: config::Mode,
+    setup: &config::Setup,
 ) -> config::Memories {
     let url = memory::url(ports);
     let key = secrets.get(Secret::MemoryKey);
     let moved = async {
         memory::ready(&url, Duration::from_secs(120)).await?;
         memory::ensure_tenant(&url, key).await?;
-        write_config(paths, ports, config::Memories::Store, keys, mode)?;
+        write_config(paths, ports, config::Memories::Store, setup)?;
         moving::move_sqlite(workforce, paths, env, secrets).await
     }
     .await;
@@ -1104,7 +1106,7 @@ async fn switch_to_store(
         }
         Err(e) => {
             tracing::error!(error = %format!("{e:#}"), "could not move memories into the memory store; staying on SQLite");
-            if let Err(e) = write_config(paths, ports, config::Memories::Sqlite, keys, mode) {
+            if let Err(e) = write_config(paths, ports, config::Memories::Sqlite, setup) {
                 tracing::error!(error = %e, "could not write the hub's config");
             }
             config::Memories::Sqlite
@@ -1143,6 +1145,7 @@ mod tests {
         assert!(missing.starts_with("could not run it"), "{missing}");
     }
     use super::*;
+    use desk_core::KeyStore;
     use std::cell::RefCell;
     use std::collections::HashMap;
 

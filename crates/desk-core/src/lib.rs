@@ -602,9 +602,13 @@ pub const POSTGRES_PASSWORD_NEXT_ACCOUNT: &str = "hub-postgres-password-next";
 
 /// A name the system gave, if it gave one that says anything.
 fn named<E>(name: std::result::Result<String, E>) -> Option<String> {
-    name.ok()
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
+    name.ok().as_deref().and_then(trimmed_name)
+}
+
+/// `name` without the space around it, if it says anything.
+pub fn trimmed_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// What this computer is called, as its system names it to people: the

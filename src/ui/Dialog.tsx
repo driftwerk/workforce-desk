@@ -27,11 +27,17 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   const again = useRef(refocus);
   again.current = refocus;
   useEffect(() => {
+    const root = ref.current;
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     (ref.current?.querySelector<HTMLElement>("[data-autofocus]") ?? ref.current)?.focus();
     // A click leaves focus on the page itself in WebKit (a button isn't
     // focused by it): that's as good as lost.
-    return () => (before && before !== document.body && before.isConnected ? before : (again.current?.() ?? before))?.focus();
+    return () => {
+      // Another dialog that came up over this one has it.
+      const at = document.activeElement;
+      if (at && at !== document.body && !root?.contains(at)) return;
+      (before && before !== document.body && before.isConnected ? before : (again.current?.() ?? before))?.focus();
+    };
   }, [ref]);
   return (e) => {
     if (e.key === "Escape") {
@@ -52,12 +58,15 @@ export function Dialog({
   title,
   onClose,
   wide = false,
+  describedBy,
   children,
 }: {
   /** Renders the heading; gets the id the dialog is labelled by. */
   title: (id: string) => ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** The ids of what a screen reader says of it as it opens. */
+  describedBy?: string;
   children: ReactNode;
 }) {
   const id = useId();
@@ -65,7 +74,7 @@ export function Dialog({
   const onKeyDown = useModal(ref, onClose);
   return (
     <div className="sheet-backdrop sheet-backdrop-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={onKeyDown}>
-      <div ref={ref} className={`dialog ${wide ? "dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1}>
+      <div ref={ref} className={`dialog ${wide ? "dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={id} aria-describedby={describedBy} tabIndex={-1}>
         {title(id)}
         {children}
       </div>
@@ -81,7 +90,11 @@ export const radioKeys = <T,>(e: React.KeyboardEvent, items: readonly T[], curre
   const next = (Math.max(current, 0) + step + items.length) % items.length;
   pick(items[next]!);
   const group = (e.currentTarget as HTMLElement).closest('[role="radiogroup"]');
-  requestAnimationFrame(() => group?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus());
+  requestAnimationFrame(() => {
+    // A dialog the pick opened may have it by now.
+    const at = document.activeElement;
+    if (at === document.body || group?.contains(at)) group?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
+  });
 };
 
 export function CloseButton({ onClose, autoFocus = false }: { onClose: () => void; autoFocus?: boolean }) {

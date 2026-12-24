@@ -29,9 +29,9 @@ export type Unlinked = "legacy" | "unlinked";
  *  floor, plans' usage, how far you've read a DM or a thread of one (on
  *  another Desk), your notifications, a boss's work channels (one began a
  *  turn you didn't start there), your calendars, your Library (an item,
- *  or the data of a feed you watch), its pipelines (one moved), or your
- *  talks between agents, or your Slack drafts. */
-export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library" | "pipelines" | "talks" | "drafts";
+ *  or the data of a feed you watch), its pipelines (one moved), your talks
+ *  between agents, your Slack drafts, or how Desk looks on its computer. */
+export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library" | "pipelines" | "talks" | "drafts" | "appearance";
 
 const CHANGED: Readonly<Record<string, Changed>> = {
   floor_changed: "floor",
@@ -44,6 +44,7 @@ const CHANGED: Readonly<Record<string, Changed>> = {
   pipelines_changed: "pipelines",
   talks_changed: "talks",
   drafts_changed: "drafts",
+  appearance_changed: "appearance",
 };
 
 /** What the link frame `frame` says changed, if it says a change. */

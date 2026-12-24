@@ -10,6 +10,7 @@ const WORDS: Record<SettingsSection, string> = {
   computer: "this computer helper login items permissions access folders",
   browser: "browser chrome web pages",
   machines: "machine machines server devbox ssh build box remote",
+  phones: "phone phones mobile iphone android app connect pair pairing qr code scan",
   providers: "plan plans claude chatgpt api key keys model models brain sign in openai anthropic bedrock",
   connections: "github jira linear slack google notion services connect integrations tokens",
   engines: "claude code codex devin gemini cursor engines cli install sign in accounts",

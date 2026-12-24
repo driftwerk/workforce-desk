@@ -11,6 +11,8 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "tauri": "tauri",
+    "phone": "vite --config mobile/vite.config.ts --open /dev.html",
+    "phone:build": "vite build --config mobile/vite.config.ts",
     "extension": "vite build --config extension/vite.config.ts",
     "extension:check": "tsc -p extension --noEmit",
     "extension:e2e": "node extension/test/e2e.mjs"
@@ -36,6 +38,7 @@
     "emojibase": "17.0.0",
     "emojibase-data": "17.0.0",
     "frimousse": "0.4.0",
+    "qr": "0.7.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "smol-toml": "1.9.1",

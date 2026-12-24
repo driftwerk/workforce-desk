@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Desk uses the camera to scan the code your computer shows, to connect to it.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Desk looks on your network only for a relay you run yourself, to reach your computer through it.</string>
+</dict>
+</plist>

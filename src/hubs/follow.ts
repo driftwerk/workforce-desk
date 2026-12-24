@@ -21,6 +21,7 @@ import { dashboardsMoved } from "../dashboards/store";
 import { TALKS_FEATURE } from "../talks/api";
 import { talksMoved } from "../talks/store";
 import { drainer } from "../rooms/engine";
+import { themeUnwanted, themeWanted } from "../theme/handOver";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
 import { announceElsewhere, bossTold, readAloud, readUpdate } from "../voice/useVoice";
@@ -216,7 +217,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
     void readWatched(hub.id);
     void dashboardsMoved(hub);
     void readShownOn(hub.id);
-  } else {
+  } else if (what !== "appearance") {
     if (what !== "pipelines") readFloor([hub.id]);
     void readMoved(hub.id, what);
   }
@@ -242,6 +243,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
     const now = hubs.find((h) => h.id === id);
     if (now && now.revision === link.hub.revision && now.url === link.hub.url) continue;
     unfollow(id);
+    if (link.hub.local) themeUnwanted();
     floorUnheard(id);
   }
   for (const hub of hubs) {
@@ -261,6 +263,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
           if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
           if (features.has(TALKS_FEATURE)) void talksMoved(hub);
           if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
+          if (hub.local && features.has(FEATURES.appearance)) themeWanted(hub);
           if (features.has(LIBRARY_FEATURE)) {
             void readLibrary(hub);
             void feedsBack(hub.id);
@@ -272,6 +275,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
         changed: (what, at) => changedOn(hub, what, at),
         closed: () => {
           stopRetrying(hub.id);
+          if (hub.local) themeUnwanted();
           floorUnheard(hub.id);
           feedsUnreachable(hub.id);
         },
