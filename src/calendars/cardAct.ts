@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { DeskBatch, HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { plainError } from "../ui/plainError";
@@ -35,19 +35,12 @@ const answered = (answer: ActAnswer, done: string): CardActState =>
         asking: { id: answer.asking.act, done },
       };
 
-export function useCardAct(hub: HubAccount | undefined) {
+export function useCardAct(hub: HubAccount) {
   const [state, setState] = useState<CardActState>(IDLE);
   const seen = useCalendars((s) => s.seen);
   const asking = state.asking;
-  const live = useRef(true);
-  useEffect(
-    () => () => {
-      live.current = false;
-    },
-    [],
-  );
   useEffect(() => {
-    if (!hub || !asking) return;
+    if (!asking) return;
     let stale = false;
     calendarsOf(hub)
       .acted(asking.id)
@@ -68,15 +61,17 @@ export function useCardAct(hub: HubAccount | undefined) {
     setState((s) => ({ ...s, busy: true, problem: null }));
     try {
       const answer = await ask();
-      if (live.current) setState(answered(answer, done));
+      setState(answered(answer, done));
     } catch (e) {
-      if (live.current) setState((s) => ({ ...s, busy: false, problem: plainError(e) }));
+      setState((s) => ({ ...s, busy: false, problem: plainError(e) }));
     }
   };
   return {
     ...state,
-    make: (act: Act, done: string) => (hub ? run(() => calendarsOf(hub).act(act), done) : Promise.resolve()),
-    undo: () => (hub && state.undo ? run(() => calendarsOf(hub).undo(state.undo!), "Taken back.") : Promise.resolve()),
-    dismiss: () => setState(IDLE),
+    make: (act: Act, done: string) => run(() => calendarsOf(hub).act(act), done),
+    undo: () => {
+      const id = state.undo;
+      return id ? run(() => calendarsOf(hub).undo(id), "Taken back.") : Promise.resolve();
+    },
   };
 }

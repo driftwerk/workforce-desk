@@ -2,6 +2,7 @@ import type { Directive } from "@workforce/rich";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
+import type { HubAccount } from "../chat/types";
 import { plainError } from "../ui/plainError";
 import { calendarsOf, type FreeAnswer, type Slot } from "./api";
 import { useCardAct } from "./cardAct";
@@ -42,7 +43,7 @@ export function FreeCard({ attributes, label }: { attributes: Readonly<Record<st
     const day = wall(Date.parse(ask.to) - 1, ask.zone).day;
     return <Note label={label}>This was for {longDayName(day)}, which has passed.</Note>;
   }
-  return <Card ask={ask} label={label} />;
+  return <Card ask={ask} label={label} hub={hub} />;
 }
 
 function StripView({ strip, picked, onPick }: { strip: Strip; picked: Slot | null; onPick: (slot: Slot) => void }) {
@@ -82,8 +83,7 @@ function StripView({ strip, picked, onPick }: { strip: Strip; picked: Slot | nul
   );
 }
 
-function Card({ ask, label }: { ask: CardAsk; label: string }) {
-  const hub = useChat(calendarsHub)!;
+function Card({ ask, label, hub }: { ask: CardAsk; label: string; hub: HubAccount }) {
   const calendars = useCalendars((s) => s.calendars);
   const views = useCalendars((s) => s.views);
   const listed = useCalendars((s) => s.listed);

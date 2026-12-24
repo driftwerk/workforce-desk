@@ -22,27 +22,35 @@ const STREAMS = Object.entries(BUILTIN_FEEDS) as [StreamKey, string][];
 /** The stream feed `id` shows, if it is a built-in one. */
 export const streamOf = (id: string): StreamKey | undefined => STREAMS.find(([, feed]) => feed === id)?.[0];
 
-/** The stream feed `id` shows, if it is a built-in one every hub's rows
- *  show together. */
-export const togetherOf = (id: string): StreamKey | undefined => {
-  const stream = streamOf(id);
-  return stream && TOGETHER[stream] ? stream : undefined;
-};
 
 /** The hubs whose built-in feeds Desk shows beside hub `hubId`'s: every
  *  other hub with a Library, when `hubId` is this computer's. */
 export const besideOf = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }, hubId: string): HubAccount[] =>
   s.hubs.some((h) => h.id === hubId && h.local) ? s.hubs.filter((h) => h.id !== hubId && s.hubFeatures[h.id]?.has(LIBRARY_FEATURE)) : [];
 
+interface Together {
+  since?: "newest" | "oldest";
+  named?: string;
+}
+
 /** How a stream's rows from every hub are put together: in the order of
  *  their `since`, as the Floor orders them, and with the column that names
- *  a row told apart by its hub's name; null for one shown alone. */
-const TOGETHER: Readonly<Record<StreamKey, { since?: "newest" | "oldest"; named?: string } | null>> = {
+ *  a row told apart by its hub's name. The agenda isn't: it is shown alone. */
+const TOGETHER = {
   sessions: { since: "newest" },
   needs: { since: "oldest" },
   plans: { named: "label" },
   pipelines: { named: "pipeline" },
-  agenda: null,
+} as const satisfies Readonly<Partial<Record<StreamKey, Together>>>;
+
+/** A built-in stream every hub's rows show together. */
+export type TogetherKey = keyof typeof TOGETHER;
+
+/** The stream feed `id` shows, if it is a built-in one every hub's rows
+ *  show together. */
+export const togetherOf = (id: string): TogetherKey | undefined => {
+  const stream = streamOf(id);
+  return stream && stream in TOGETHER ? (stream as TogetherKey) : undefined;
 };
 
 /** One hub's part of a built-in feed: what Desk has of it there, and the
@@ -68,13 +76,12 @@ const aligned = (row: readonly Cell[], frame: FeedFrame, columns: FeedFrame["col
 /** Built-in feed `stream` as every hub's parts make it, this computer's
  *  first: that one says whether it's there at all, and the others add their
  *  rows. An error shows only when no hub has data. */
-export function composed(stream: StreamKey, parts: readonly Part[]): FeedState | undefined {
+export function composed(stream: TogetherKey, parts: readonly Part[]): FeedState | undefined {
   const own = parts[0]?.state;
-  const together = TOGETHER[stream];
   const shown = parts.filter(framed);
-  if (!together || !own || own.missing || !shown.some((p) => p.hub !== null)) return own;
+  if (!own || own.missing || !shown.some((p) => p.hub !== null)) return own;
   const columns = own.frame?.columns ?? shown[0]!.state.frame.columns;
-  const { since, named } = together;
+  const { since, named }: Together = TOGETHER[stream];
   const at = columns.findIndex((c) => c.key === "since");
   const rows = shown.flatMap(({ state: { frame }, hub }) => frame.rows.map((row) => aligned(row, frame, columns, hub, named)));
   const order = since === "newest" ? -1 : 1;

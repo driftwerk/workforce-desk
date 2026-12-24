@@ -92,7 +92,7 @@ export function cardAsk(attributes: Readonly<Record<string, string>>): CardAsk |
   const calendars = list(at("calendars"));
   if ((view && !ID.test(view)) || calendars.some((c) => !ID.test(c))) return refused("the calendars it names aren’t ones.");
   const title = at("title");
-  if (title.length > CARD_TITLE) return refused(`its title is over ${CARD_TITLE} characters.`);
+  if ([...title].length > CARD_TITLE) return refused(`its title is over ${CARD_TITLE} characters.`);
   return {
     ...span,
     minutes,

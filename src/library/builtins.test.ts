@@ -33,18 +33,6 @@ describe("the built-in feeds", () => {
   it("show the agenda from this computer's hub alone, since your calendars are kept there", () => {
     expect(togetherOf(BUILTIN_FEEDS.sessions)).toBe("sessions");
     expect(togetherOf(BUILTIN_FEEDS.agenda)).toBeUndefined();
-    const columns = [
-      { key: "start", label: "Starts", type: "date" as const },
-      { key: "title", label: "What", type: "text" as const },
-    ];
-    const own = state({ columns, rows: [["2026-12-24T11:00:00Z", "Dentist"]] });
-    const team = state({ columns, rows: [["2026-12-24T09:00:00Z", "Standup"]] });
-    expect(
-      composed("agenda", [
-        { state: own, hub: null },
-        { state: team, hub: "Team" },
-      ]),
-    ).toBe(own);
   });
 
   it("of this computer's hub show every other hub with a Library beside it", () => {
