@@ -7,6 +7,7 @@ mod chrome_host;
 #[cfg(test)]
 mod commands;
 mod crew_relay;
+mod custom_frame;
 mod drops;
 mod edit_menu;
 mod face_window;
@@ -1413,6 +1414,7 @@ pub fn run() {
         .manage(drops::Copies::default())
         .manage(drops::Pastes::default())
         .register_asynchronous_uri_scheme_protocol(attachments::SCHEME, attachments::protocol)
+        .register_uri_scheme_protocol(custom_frame::SCHEME, custom_frame::protocol)
         .setup(|app| {
             let paths = Paths::new()?;
             // Kept under its limit for as long as Desk runs, not only at
