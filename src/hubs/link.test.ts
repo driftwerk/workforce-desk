@@ -24,6 +24,8 @@ vi.mock("../shell/notify", () => ({ notify: async (n: { title: string; body: str
 vi.mock("../voice/useVoice", () => ({ announceElsewhere: () => false, readAloud: (_agent: unknown, text: string) => void spoken.push(text), readUpdate: () => undefined }));
 const calendarsMoved = vi.hoisted(() => [] as string[]);
 vi.mock("../calendars/store", () => ({ calendarsMoved: async (h: HubAccount) => void calendarsMoved.push(h.id) }));
+const talksMoved = vi.hoisted(() => [] as string[]);
+vi.mock("../talks/store", () => ({ talksMoved: async (h: HubAccount) => void talksMoved.push(h.id) }));
 const floor = vi.hoisted(() => ({ heard: [] as [string, string[]][], unheard: [] as string[], asked: [] as string[][] }));
 vi.mock("../floor/store", () => ({
   floorHeard: (hubId: string, features: ReadonlySet<string>) => void floor.heard.push([hubId, [...features]]),
@@ -380,6 +382,18 @@ describe("calendars", () => {
     s.receive({ type: "calendars_changed" });
     expect(calendarsMoved).toEqual(["dw", "dw"]);
     expect(library).toEqual(["moved calendars dw"]);
+    expect(floor.asked).toEqual([]);
+  });
+});
+
+describe("talks between agents", () => {
+  it("are read when a hub that keeps them links, and again when it says they changed, never the floor", async () => {
+    const s = await link();
+    s.receive({ type: "hello", features: [] });
+    expect(talksMoved).toEqual([]);
+    s.receive({ type: "hello", features: ["desk.talks"] });
+    s.receive({ type: "talks_changed" });
+    expect(talksMoved).toEqual(["dw", "dw"]);
     expect(floor.asked).toEqual([]);
   });
 });

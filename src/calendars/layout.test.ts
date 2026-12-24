@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Occurrence, When } from "./api";
 import {
+  BAND_PX,
+  MORE_PX,
+  NARROWEST_PX,
   agendaDays,
   columns,
   daysShown,
   draftAt,
   draftOf,
+  eventFit,
   freeOn,
-  inLanes,
+  laidOut,
   instantOf,
   monthCells,
   sameWhen,
@@ -76,34 +80,133 @@ describe("days and instants", () => {
 });
 
 describe("the week grid", () => {
-  it("puts overlapping events side by side, and gives a run its number of lanes", () => {
-    const laid = inLanes([
+  const lanesOf = <T extends { id: string; lane: number; span: number; lanes: number }>(events: T[]) => events.map((x) => [x.id, x.lane, x.span, x.lanes]);
+
+  it("gives each cluster of overlapping events only the lanes it needs", () => {
+    const { events, bands, more } = laidOut([
       { id: "a", top: 600, bottom: 690 },
       { id: "b", top: 660, bottom: 720 },
       { id: "c", top: 700, bottom: 760 },
       { id: "d", top: 800, bottom: 860 },
     ]);
-    expect(laid.map((x) => [x.id, x.lane, x.lanes])).toEqual([
-      ["a", 0, 2],
-      ["b", 1, 2],
-      ["c", 0, 2],
-      ["d", 0, 1],
+    expect(lanesOf(events)).toEqual([
+      ["a", 0, 1, 2],
+      ["b", 1, 1, 2],
+      ["c", 0, 1, 2],
+      ["d", 0, 1, 1],
+    ]);
+    expect([bands, more]).toEqual([[], []]);
+  });
+
+  it("widens an event into the lanes free beside it", () => {
+    const { events } = laidOut([
+      { id: "review", top: 540, bottom: 720 },
+      { id: "call", top: 540, bottom: 600 },
+      { id: "sync", top: 560, bottom: 620 },
+      { id: "chat", top: 630, bottom: 700 },
+    ]);
+    expect(lanesOf(events)).toEqual([
+      ["review", 0, 1, 3],
+      ["call", 1, 1, 3],
+      ["sync", 2, 1, 3],
+      ["chat", 1, 2, 3],
     ]);
   });
 
   it("gives a very short event room enough to be seen when laying out", () => {
-    const laid = inLanes([
+    const { events } = laidOut([
       { id: "a", top: 600, bottom: 600 },
       { id: "b", top: 610, bottom: 640 },
     ]);
-    expect(laid.map((x) => x.lane)).toEqual([0, 1]);
+    expect(events.map((x) => x.lane)).toEqual([0, 1]);
+  });
+
+  it("draws a long backdrop beside the events it overlaps, which keep their width", () => {
+    const { events, bands } = laidOut([
+      { id: "working", top: 540, bottom: 1020, backdrop: true },
+      { id: "location", top: 480, bottom: 1080, backdrop: true },
+      { id: "call", top: 600, bottom: 630 },
+      { id: "lunch", top: 720, bottom: 780 },
+    ]);
+    expect(bands.map((b) => [b.id, b.band])).toEqual([
+      ["location", 0],
+      ["working", 1],
+    ]);
+    expect(events.map((e) => [e.id, e.lane, e.span, e.lanes, e.lead, e.trail])).toEqual([
+      ["call", 0, 1, 1, 2 * BAND_PX, 0],
+      ["lunch", 0, 1, 1, 2 * BAND_PX, 0],
+    ]);
+  });
+
+  it("keeps a backdrop that overlaps nothing else as an event", () => {
+    const { events, bands } = laidOut([
+      { id: "working", top: 540, bottom: 1020, backdrop: true },
+      { id: "evening", top: 1100, bottom: 1160 },
+    ]);
+    expect(bands).toEqual([]);
+    expect(events.map((e) => [e.id, e.lanes, e.lead])).toEqual([
+      ["working", 1, 0],
+      ["evening", 1, 0],
+    ]);
+  });
+
+  it("leaves out the events past the lanes that fit at the narrowest readable width, keeping a strip for their +N", () => {
+    const five = ["a", "b", "c", "d", "e"].map((id, i) => ({ id, top: 600 + i, bottom: 660 }));
+    const wide = laidOut(five, 5 * NARROWEST_PX);
+    expect([wide.events.map((e) => e.trail), wide.more]).toEqual([[0, 0, 0, 0, 0], []]);
+    const { events, more } = laidOut([...five, { id: "later", top: 900, bottom: 960 }], 2 * NARROWEST_PX + MORE_PX);
+    expect(events.map((e) => [e.id, e.lane, e.span, e.lanes, e.trail])).toEqual([
+      ["a", 0, 1, 2, MORE_PX],
+      ["b", 1, 1, 2, MORE_PX],
+      ["later", 0, 1, 1, 0],
+    ]);
+    expect(more.map((m) => [m.top, m.bottom, m.width, m.hidden.map((h) => h.id)])).toEqual([[602, 660, MORE_PX, ["c", "d", "e"]]]);
+    expect(laidOut(five, 10).events.map((e) => [e.id, e.lanes])).toEqual([["a", 1]]);
+  });
+
+  it("leaves room for the bands when working out how many lanes fit", () => {
+    const items = [
+      { id: "hold", top: 540, bottom: 1020, backdrop: true },
+      { id: "a", top: 600, bottom: 660 },
+      { id: "b", top: 600, bottom: 660 },
+    ];
+    expect(laidOut(items, 2 * NARROWEST_PX).more.map((m) => m.hidden.map((h) => h.id))).toEqual([["b"]]);
+    expect(laidOut(items, 2 * NARROWEST_PX + BAND_PX).more).toEqual([]);
+  });
+
+  it("marks long events without guests as backdrops, and keeps meetings as events", () => {
+    const working = occ("Working", timed("2026-12-22T09:00:00Z", "2026-12-22T17:00:00Z"));
+    const workshop = occ("Workshop", timed("2026-12-22T09:00:00Z", "2026-12-22T13:00:00Z"), { attendees: [{ email: "a@example.com" }] });
+    const standup = occ("Standup", timed("2026-12-22T09:30:00Z", "2026-12-22T09:45:00Z"));
+    const [day] = columns([working, workshop, standup], ["2026-12-22"], "UTC");
+    expect(day!.bands.map((b) => b.occurrence.key)).toEqual(["Working"]);
+    expect(day!.events.map((e) => [e.occurrence.key, e.lane, e.lanes, e.lead])).toEqual([
+      ["Workshop", 0, 2, BAND_PX],
+      ["Standup", 1, 2, BAND_PX],
+    ]);
+  });
+
+  it("never makes a backdrop of an event whose calendar doesn't list guests", () => {
+    const working = occ("Working", timed("2026-12-22T09:00:00Z", "2026-12-22T17:00:00Z"));
+    const standup = occ("Standup", timed("2026-12-22T09:30:00Z", "2026-12-22T09:45:00Z"));
+    const [day] = columns([working, standup], ["2026-12-22"], "UTC", Infinity, () => false);
+    expect([day!.bands, day!.events.map((e) => e.occurrence.key)]).toEqual([[], ["Working", "Standup"]]);
+  });
+
+  it("shows a short event's title and time on one line, and a longer one's whole lines of title", () => {
+    expect(eventFit(24)).toEqual({ inline: true, titleLines: 1 });
+    expect(eventFit(36)).toEqual({ inline: true, titleLines: 1 });
+    expect(eventFit(37)).toEqual({ inline: false, titleLines: 1 });
+    expect(eventFit(46)).toEqual({ inline: false, titleLines: 1 });
+    expect(eventFit(53)).toEqual({ inline: false, titleLines: 2 });
+    expect(eventFit(400)).toEqual({ inline: false, titleLines: 4 });
   });
 
   it("clips an event over midnight into both days", () => {
     const o = occ("late", timed("2026-12-22T22:00:00Z", "2026-12-23T02:00:00Z"));
     const [tue, wed] = columns([o], ["2026-12-22", "2026-12-23"], LONDON);
-    expect(tue!.timed[0]).toMatchObject({ top: 22 * 60, bottom: 1440, before: false, after: true });
-    expect(wed!.timed[0]).toMatchObject({ top: 0, bottom: 120, before: true, after: false });
+    expect(tue!.events[0]).toMatchObject({ top: 22 * 60, bottom: 1440, before: false, after: true });
+    expect(wed!.events[0]).toMatchObject({ top: 0, bottom: 120, before: true, after: false });
     expect(timesOn(o.when, "2026-12-23", LONDON)).toBe("00:00–02:00");
   });
 
@@ -114,7 +217,7 @@ describe("the week grid", () => {
     expect(wed!.allDay.map((o) => o.key)).toEqual(["Away"]);
     expect(thu!.allDay.map((o) => o.key)).toEqual(["Away"]);
     expect(fri!.allDay.map((o) => o.key)).toEqual(["Christmas Day"]);
-    expect(fri!.timed).toEqual([]);
+    expect(fri!.events).toEqual([]);
   });
 
   it("says a long timed event's times on the days it starts and ends, and All day between", () => {

@@ -1,19 +1,24 @@
+import type { ReactNode } from "react";
 import { radioKeys } from "./Dialog";
 
 /** A few choices side by side as one radio group, the one picked pressed
- *  in: Tab reaches the picked one, and the arrow keys move the pick. */
+ *  in: Tab reaches the picked one, and the arrow keys move the pick. With
+ *  `glyphs`, each shows its glyph in place of its name, which it is still
+ *  called by. */
 export function SegRadios<T extends string>({
   label,
   options,
   value,
   onPick,
   disabled = false,
+  glyphs,
 }: {
   label: string;
   options: readonly (readonly [T, string])[];
   value: T;
   onPick: (value: T) => void;
   disabled?: boolean;
+  glyphs?: Readonly<Record<T, ReactNode>>;
 }) {
   const picked = options.findIndex(([id]) => id === value);
   return (
@@ -28,8 +33,10 @@ export function SegRadios<T extends string>({
           disabled={disabled}
           onClick={() => onPick(id)}
           onKeyDown={(e) => radioKeys(e, options, picked, ([next]) => onPick(next))}
+          aria-label={glyphs ? name : undefined}
+          title={glyphs ? name : undefined}
         >
-          {name}
+          {glyphs ? glyphs[id] : name}
         </button>
       ))}
     </div>
