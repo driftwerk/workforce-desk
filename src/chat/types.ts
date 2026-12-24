@@ -329,6 +329,9 @@ export type DeliveryKind =
   | "away"
   /** What one of your monitors saw, in its agent's DM. */
   | "monitor"
+  /** An agent's quick reply to what you wrote while it works: its turn
+   *  carries on and still takes your words in. */
+  | "quick_reply"
   /** What an agent's `notify` pops up for you, now (`DeskMark.notification`). */
   | "notification"
   | "other";
