@@ -192,7 +192,7 @@ jobs:
         working-directory: desk
         run: npx tsc --noEmit && npx vitest run
       - name: The phone's page
-        if: matrix.frontend
+        if: runner.os == 'Linux'
         working-directory: desk
         run: npm run phone:build
       - name: macOS app icon

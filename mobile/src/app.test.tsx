@@ -216,6 +216,16 @@ describe("what needs the person", () => {
     expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Yearly" } });
   });
 
+  it("leaves to Desk what only its own card there settles", async () => {
+    const talk = item("i", { title: "Robin wants to talk to Alex’s helper", talk: { id: "t" }, choices: [{ label: "Allow once", suggested: false }] });
+    await open1(hubOf({ items: [talk] }));
+    fireEvent.click(await screen.findByText("Robin wants to talk to Alex’s helper"));
+    expect(over().getByText("Answer this in Desk on Sam’s MacBook.")).toBeDefined();
+    expect(over().queryByRole("button", { name: /Answer|Dismiss/ })).toBeNull();
+    expect(over().queryByRole("radio")).toBeNull();
+    expect(over().getByRole("button", { name: "Tomorrow" })).toBeDefined();
+  });
+
   it("answers an item only as it was read", async () => {
     const asked = (title: string, revision: string) => item("i", { title, revision, choices: [{ label: "Yes", suggested: true }] });
     const hub = hubOf({ items: [asked("Hide it for a day?", "r1")] });

@@ -194,7 +194,8 @@ const ItemWords = ({ item }: { item: Item }) => (
 function ItemAnswers({ computer, item, at, giving: { busy, away, settle } }: { computer: Computer; item: Item; at: string; giving: Giving }) {
   const [picked, pick] = useState<string | null>(item.choices.find((c) => c.suggested)?.label ?? null);
   const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
-  const elsewhere = !!item.approval || !!item.plan || !!item.session;
+  const decidedOnly = !!(item.approval || item.plan || item.talk);
+  const elsewhere = decidedOnly || !!item.session;
   const chosen = item.choices.some((c) => c.label === picked) ? picked : null;
   return (
     <>
@@ -218,9 +219,11 @@ function ItemAnswers({ computer, item, at, giving: { busy, away, settle } }: { c
         <Button busy={busy} disabled={away} onPress={() => act({ act: "snooze", until: "tomorrow" })}>
           Tomorrow
         </Button>
-        <Button busy={busy} disabled={away} onPress={() => act({ act: "dismiss" })}>
-          Dismiss
-        </Button>
+        {!decidedOnly && (
+          <Button busy={busy} disabled={away} onPress={() => act({ act: "dismiss" })}>
+            Dismiss
+          </Button>
+        )}
       </div>
       {!elsewhere && (item.choices.length > 0 || item.forYou) && (
         <Foot>
