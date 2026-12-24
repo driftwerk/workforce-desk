@@ -27,6 +27,7 @@ import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
 import { HubLink, type Changed, type ChangedIn, type Delivered } from "./link";
+import { probeLink } from "./probe";
 import { activeConversations } from "./surface";
 
 // Desk's links to its hubs: one per paired hub, from the main window only.
@@ -244,37 +245,41 @@ export function followHubs(hubs: readonly HubAccount[]) {
     if (links.has(hub.id) || unlinked.get(hub.id) === hub.revision) continue;
     unlinked.delete(hub.id);
     cachedDms(hub);
-    const link: HubLink = new HubLink(hub, {
-      hello: (features) => {
-        floorHeard(hub.id, features);
-        useChat.getState().learnFeatures(hub.id, features);
-        void hubBack(hub);
-        void catchUp(hub, link);
-        if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
-        if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
-        if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
-        if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
-        if (hub.local && features.has(FEATURES.appearance)) themeWanted(hub);
-        if (features.has(LIBRARY_FEATURE)) {
-          void readLibrary(hub);
-          void feedsBack(hub.id);
-          void dashboardsMoved(hub);
-          void readShownOn(hub.id);
-        }
+    const link: HubLink = new HubLink(
+      hub,
+      {
+        hello: (features) => {
+          floorHeard(hub.id, features);
+          useChat.getState().learnFeatures(hub.id, features);
+          void hubBack(hub);
+          void catchUp(hub, link);
+          if (features.has(NOTICES_FEATURE)) noticesMoved(hub);
+          if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
+          if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
+          if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
+          if (hub.local && features.has(FEATURES.appearance)) themeWanted(hub);
+          if (features.has(LIBRARY_FEATURE)) {
+            void readLibrary(hub);
+            void feedsBack(hub.id);
+            void dashboardsMoved(hub);
+            void readShownOn(hub.id);
+          }
+        },
+        delivered: (d) => void handled(hub, d),
+        changed: (what, at) => changedOn(hub, what, at),
+        closed: () => {
+          stopRetrying(hub.id);
+          if (hub.local) themeUnwanted();
+          floorUnheard(hub.id);
+          feedsUnreachable(hub.id);
+        },
+        unavailable: () => {
+          unfollow(hub.id);
+          unlinked.set(hub.id, hub.revision);
+        },
       },
-      delivered: (d) => void handled(hub, d),
-      changed: (what, at) => changedOn(hub, what, at),
-      closed: () => {
-        stopRetrying(hub.id);
-        if (hub.local) themeUnwanted();
-        floorUnheard(hub.id);
-        feedsUnreachable(hub.id);
-      },
-      unavailable: () => {
-        unfollow(hub.id);
-        unlinked.set(hub.id, hub.revision);
-      },
-    });
+      probeLink,
+    );
     links.set(hub.id, link);
   }
 }
