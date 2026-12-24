@@ -18,7 +18,7 @@ export const discussBlocked = (s: Session): string | null => {
   return null;
 };
 
-/** Sets questions aside unanswered: each leaves the Floor, the bar and the
+/** Sets questions aside unanswered: each leaves Needs you, the bar and the
  *  panel, and nothing is sent to the session. */
 export const dismissQuestions = async (ids: readonly string[], machine: MachineId = LOCAL): Promise<void> => {
   const hub = hubOf(machine);

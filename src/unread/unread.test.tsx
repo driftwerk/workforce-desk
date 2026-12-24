@@ -102,7 +102,7 @@ const nothing = () =>
   });
 
 describe("the Unread page", () => {
-  it("is cards: what needs you with the Floor's actions, what's unread for you first, and what's in flight", () => {
+  it("is cards: what needs you with its actions, what's unread for you first, and what's in flight", () => {
     render(<Unread />);
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Needs you", "Unread", "In flight"]);
     expect(screen.getByRole("heading", { level: 1, name: "Unread" })).toBeTruthy();

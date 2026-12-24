@@ -10,7 +10,7 @@ export interface HubAccount {
   url: string;
   local: boolean;
   /** The machine whose engine this is (see hub/machines.ts), reached with
-   *  its device token for chat, the Floor and its link; none for every
+   *  its device token for chat, the floor and its link; none for every
    *  other hub. Only its boss is shown of its agents. */
   machine?: string;
   /** Changes whenever Desk's token for the hub does (paired again, or
@@ -304,7 +304,7 @@ export const FEATURES = {
    *  line of the room's, from Desk. */
   roster: "desk.roster",
   /** Routed approvals are asked a batch to a card, read live and decided
-   *  together; the Floor shows each batch as one need, its ask the action
+   *  together; what needs you shows each batch as one need, its ask the action
    *  in words. */
   approvalBatches: "desk.approval_batches",
 } as const;

@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { create } from "zustand";
 import { useChat } from "../chat/store";
 import type { Agent } from "../chat/types";
+import { useDesk } from "../hub/store";
 import { useSettings } from "../settings/store";
 
 /** The setup's views, put here by the main window: only it runs the setup
@@ -9,8 +10,8 @@ import { useSettings } from "../settings/store";
  *  grid's window, which imports this and not them, shows none of it. */
 export const useSetupViews = create<{
   inDm: ComponentType<{ agent: Agent }> | null;
-  onFloor: ComponentType | null;
-}>(() => ({ inDm: null, onFloor: null }));
+  onDashboard: ComponentType | null;
+}>(() => ({ inDm: null, onDashboard: null }));
 
 /** Desk's own agent: this computer's hub's default one, else its first. */
 export const useDeskAgent = (): Agent | undefined => {
@@ -29,8 +30,10 @@ export function SetupInDm({ agent }: { agent: Agent }) {
   return View && open && desk === agent ? <View agent={agent} /> : null;
 }
 
-/** The setup on the Floor, where the main window shows it. */
-export function SetupFloor() {
-  const View = useSetupViews((s) => s.onFloor);
-  return View ? <View /> : null;
+/** The setup above the dashboard view, where Desk starts, as the main
+ *  window shows it. */
+export function SetupNotice() {
+  const View = useSetupViews((s) => s.onDashboard);
+  const shown = useDesk((s) => s.view === "dashboard");
+  return View && shown ? <View /> : null;
 }

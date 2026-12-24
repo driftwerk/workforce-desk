@@ -1,17 +1,24 @@
 import { forgetPlace, usePlansUi } from "../floor/planLinks";
-import { windowLabel } from "../floor/PlanCards";
+import { AccountNeeds } from "../floor/AccountNeeds";
+import { PlanCards, windowLabel } from "../floor/PlanCards";
 import { useTopBarAccounts } from "../floor/TopBarUsage";
 import { barsOf, moveInTopBar, placed, setTopBarPercent, setTopBarSide, showInTopBar, showLimit, useTopBarUi, type Side } from "../floor/topBar";
+import { WorkUsageCard } from "../floor/WorkUsageCard";
 import { SwitchRow } from "../ui/SwitchRow";
 
-/** The Plans board's hidden places ("Don't ask"), to bring back. */
+/** Your plans: what your accounts need, one card per account and what
+ *  your work used of them, the top bar's meters, and the places you said
+ *  not to ask about ("Don't ask"), to bring back. */
 export function Plans() {
   const ui = usePlansUi();
   const hidden = Object.entries(ui.links).flatMap(([key, l]) => ("hidden" in l ? [{ key, label: l.label }] : []));
   return (
     <section className="settings-pane" aria-label="Plans">
       <h1 className="display-lg">Plans</h1>
-      <p className="muted">The Floor shows one card per account you use, Claude or ChatGPT, and every place it's used.</p>
+      <p className="muted">One card per account you use, Claude or ChatGPT, and every place it's used.</p>
+      <AccountNeeds />
+      <PlanCards />
+      <WorkUsageCard />
       <TopBar />
       <section className="prov-section" aria-label="Hidden">
         <h2 className="field-label">Hidden</h2>

@@ -58,7 +58,7 @@ describe("rows that would squeeze a name", () => {
     expect(rule(appCss, ".gi-name")).toMatch(/flex:\s*1 1 auto/);
     expect(rule(appCss, ".gi-name")).toMatch(/min-width:\s*9ch/);
   });
-  it("keep the Floor row's name a minimum width, with its state and time wrapping under it", () => {
+  it("keep a need row's name a minimum width, with its state and time wrapping under it", () => {
     expect(rule(floorCss, ".floor-item-head")).toMatch(/flex-wrap:\s*wrap/);
     expect(rule(floorCss, ".floor-item-head b")).toMatch(/min-width:/);
   });

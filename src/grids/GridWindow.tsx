@@ -65,7 +65,7 @@ export function GridWindow({ gridId }: { gridId: string }) {
   // What its panes show is read here too: sessions by what the summary says
   // they did since, with the points every window writes.
   useEffect(() => startUnread(), []);
-  // A room, a board or the Floor in it reads the floor (what needs you, and
+  // A room or a board in it reads the floor (what needs you, and
   // what waits on you), as the main window does.
   const views = useGrids((s) => !!s.grids[gridId]?.panes.some((p) => isView(p.content)));
   useEffect(() => (views ? watchFloor() : undefined), [views]);

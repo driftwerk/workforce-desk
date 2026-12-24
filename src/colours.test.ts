@@ -24,8 +24,6 @@ const SOURCES: Record<string, string> = Object.fromEntries(
 /** Colours written in on purpose, each with why. A snippet no longer found
  *  fails too, so the list stays true. */
 const ALLOWED: { file: string; snippet: string; why: string }[] = [
-  { file: "styles/app.css", snippet: "linear-gradient(#000 0 0) content-box", why: "a mask's shape; its colour is never drawn" },
-  { file: "styles/app.css", snippet: "linear-gradient(#000 0 0);", why: "a mask's shape; its colour is never drawn" },
   { file: "emoji/data.ts", snippet: 'pixels("#00f")', why: "a probe drawn off screen to tell colour emoji from text" },
   { file: "emoji/data.ts", snippet: 'pixels("#f00")', why: "a probe drawn off screen to tell colour emoji from text" },
   { file: "theme/toml.ts", snippet: 'like "#112233"', why: "an example in an error message" },

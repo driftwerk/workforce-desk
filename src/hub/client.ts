@@ -647,7 +647,7 @@ export class DeskHub {
   setPlan = (plan: PlanSetting): Promise<unknown> => this.call("PUT", "/api/desk/breaker/plan", plan);
   /** Lets what a breaker holds go on. */
   breakerContinue = (subject: string): Promise<BreakerView> => this.call("POST", "/api/desk/breakers/continue", { subject });
-  /** Leaves what a breaker holds paused; its Floor need goes. */
+  /** Leaves what a breaker holds paused; its need goes. */
   breakerKeep = (subject: string): Promise<BreakerView> => this.call("POST", "/api/desk/breakers/keep", { subject });
   /** The ledger's calls in `period`, newest first, a page from `before`. */
   ledger = (q: { period: SpendPeriod; session?: string; before?: string }): Promise<LedgerPage> => {

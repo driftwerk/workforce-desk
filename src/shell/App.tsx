@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { SetupLauncher } from "../setup/SetupLauncher";
+import { SetupNotice } from "../setup/slot";
+import { RestoreBanner } from "../session/RestoreBanner";
 import { ShareAsk } from "../rooms/share";
 import { useChat } from "../chat/store";
-import { Dashboard } from "../dashboard/Dashboard";
 import { watchFloor } from "../floor/store";
 import { TitleRow } from "../floor/TopBarUsage";
 import { useSideWidth } from "./sideWidth";
@@ -350,7 +351,7 @@ export function App() {
   }, []);
   useGridWindows(useGrids((s) => s.ready));
 
-  // ⌘1 to ⌘9: the Dashboard, then the sidebar's rows; from Settings too.
+  // ⌘1 to ⌘9: the Overview, then the sidebar's rows; from Settings too.
   useSidebarJumps();
   useAppShortcut("newSession", () => setNewSession({}));
   useAppShortcut("newTerminal", () => {
@@ -502,14 +503,16 @@ export function App() {
               notice={
                 <>
                   <UpdateNotice />
+                  <div className="stage-notes">
+                    <SetupNotice />
+                    <RestoreBanner />
+                  </div>
                   <SetupDock />
                 </>
               }
               main={
                 <ErrorBoundary name="main">
-                  {view === "floor" ? (
-                    <Dashboard onNewSession={() => setNewSession({})} />
-                  ) : view === "grids" ? (
+                  {view === "grids" ? (
                     <GridsMain />
                   ) : view === "board" ? (
                     <Board chrome={BOARD_CHROME} />
@@ -521,10 +524,10 @@ export function App() {
                     <CalendarsView />
                   ) : view === "library" ? (
                     <Library />
-                  ) : view === "dashboard" ? (
-                    <DashboardView />
-                  ) : (
+                  ) : view === "rooms" ? (
                     <Rooms />
+                  ) : (
+                    <DashboardView />
                   )}
                 </ErrorBoundary>
               }
@@ -561,7 +564,7 @@ export function App() {
 }
 
 /** The restart into a ready update follows most of Desk's stores (every
- *  session, timeline and Floor read). Run here, a change to what they read
+ *  session, timeline and floor read). Run here, a change to what they read
  *  redraws only this, not the whole window. */
 function Watchers() {
   useRestartWhenIdle();

@@ -29,15 +29,15 @@ afterEach(cleanup);
 
 const tagged = { hubId: "local", local: true, stale: false };
 
-describe("a session's question on the Floor", () => {
+describe("a session's question in Needs you", () => {
   it("offers Go to session and Dismiss, not an answer", async () => {
     const n = { ...need("line:q1", who("s1", "acme-web"), { ask: "May I push to main?" }), ...tagged, key: "local/line:q1" };
-    render(<NeedRow need={n} now={Date.now()} actions />);
+    render(<NeedRow need={n} now={Date.now()} />);
     expect(screen.getByText(/it’s paused until you answer/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Reply/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open acme-web" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Go to acme-web" }));
-    // Beside the Floor, never in a grid, with its questions shown.
+    // Beside the main view, never in a grid, with its questions shown.
     expect(openTarget).toHaveBeenCalledWith({ kind: "session", sessionId: "s1" }, { beside: true });
     expect(useLinePanel.getState().shown.s1).toBe("questions");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss “May I push to main?” from acme-web" }));
@@ -73,7 +73,7 @@ describe("a session's question on the Floor", () => {
       ...tagged,
       key: "local/line:w7",
     };
-    const { container } = render(<NeedRow need={n} now={Date.now()} actions />);
+    const { container } = render(<NeedRow need={n} now={Date.now()} />);
     expect(container.textContent).toContain("Should PR 2 include the stub service?");
     expect(container.textContent).toContain("It chose: include it, as the design says");
     expect(container.querySelector("details")).toBeNull();

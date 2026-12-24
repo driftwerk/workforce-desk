@@ -166,7 +166,7 @@ export const followMoves =
     });
   };
 
-/** `key`'s boss, `agent` on `hub`, as the Floor shows it while `shown`: its
+/** `key`'s boss, `agent` on `hub`, as its conversation shows it while `shown`: its
  *  state, and, while it is a conversation, its work lists and watches,
  *  read once, again as its state moves and every `BOSS_STATE_EVERY_MS`,
  *  however many views show it. A classic boss has no work here. */

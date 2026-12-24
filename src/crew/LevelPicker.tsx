@@ -2,7 +2,7 @@ import { radioKeys } from "../ui/Dialog";
 import { PRESETS, PRESET_NAME, presetDesc, type Preset } from "./presets";
 
 /** How much an overseer does on its own, as four presets, each with the
- *  switches it implies: the same choice on the Floor's card and in its
+ *  switches it implies: the same choice in the setup and in its
  *  Settings. */
 export function LevelPicker({
   value,

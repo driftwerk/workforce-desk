@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { Agent } from "../chat/types";
-import { Tile } from "../floor/SessionTile";
 import { useDesk } from "../hub/store";
 import type { Session } from "../hub/types";
 import { SessionCard } from "../session/SessionCard";
@@ -165,11 +164,8 @@ describe("groups in the sidebar", () => {
     expect(lastSaved().sessionNames).toEqual({ s1: "date picker" });
   });
 
-  it("a renamed session shows its new name on the Floor and in its header", () => {
+  it("a renamed session shows its new name in its header", () => {
     useSettings.setState({ sessionNames: { s1: "date picker" } });
-    render(<Tile session={useDesk.getState().sessions.s1!} now={Date.now()} />);
-    expect(screen.getByText("date picker", { selector: ".tile-title" })).toBeTruthy();
-    cleanup();
     render(<SessionCard session={useDesk.getState().sessions.s1!} />);
     expect(screen.getByRole("complementary", { name: "Session date picker" })).toBeTruthy();
     expect(screen.queryByText("api-e7")).toBeNull();
@@ -334,7 +330,7 @@ describe("sessions and agents in grids", () => {
   beforeEach(() => {
     useGrids.setState({ ready: false, role: { kind: "main" }, order: [], grids: {}, active: MAIN_GRID, focus: {}, open: {}, undo: {}, flash: null });
     startGrids(memory(), { kind: "main" }, { deliver: vi.fn(), rename: vi.fn() });
-    useDesk.setState({ view: "floor", openId: null });
+    useDesk.setState({ view: "dashboard", openId: null });
     useChat.setState({ activeAgent: null });
   });
   const contentOf = (gridId: string) => useGrids.getState().grids[gridId]!.panes.filter((p) => p.rect).map((p) => p.content);
@@ -357,7 +353,7 @@ describe("sessions and agents in grids", () => {
     expect(s.focus[other]).toBe(pane.id);
     expect(useDesk.getState().openId).toBeNull();
 
-    useDesk.setState({ view: "floor" });
+    useDesk.setState({ view: "dashboard" });
     fireEvent.click(row("Ada"));
     expect(useDesk.getState().view).toBe("grids");
     expect(useGrids.getState().flash?.paneIds).toEqual([useGrids.getState().grids[other]!.panes.find((p) => p.content?.kind === "agent")!.id]);
@@ -374,7 +370,7 @@ describe("sessions and agents in grids", () => {
     groups();
     fireEvent.click(row("web-release"));
     expect(useDesk.getState().openId).toBe("s2");
-    // As before, but where you are (the Floor too): a session opens as a
+    // As before, but where you are (a dashboard too): a session opens as a
     // column beside what's shown.
     expect(useDesk.getState().view).toBe(view);
     expect(useGrids.getState().flash).toBeNull();
@@ -449,7 +445,7 @@ describe("sessions and agents in grids", () => {
       // Another grid: its focused pane, a terminal web-release runs in.
       act(() => setActive(other));
       expect(lit()).toEqual(["web-release"]);
-      act(() => useDesk.setState({ view: "floor" }));
+      act(() => useDesk.setState({ view: "dashboard" }));
       expect(lit()).toEqual([]);
       act(() => useDesk.setState({ view: "grids" }));
       // No pane focused there any more.

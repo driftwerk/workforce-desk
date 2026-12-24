@@ -41,14 +41,13 @@ const saved: MainUi = {
   grid: "g2",
   settings: "shortcuts",
   agentTabs: { "local/scout": "files" },
-  scroll: { sidebar: 120, floor: 40 },
+  scroll: { sidebar: 120, unread: 40 },
   agentFiles: { "local/scout": "AGENTS.md" },
   roomThreads: { r1: "m7" },
   channels: { "local/scout": "row-2" },
   anchors: { "dm:local/scout": { id: "m3", offset: -12 } },
   panelWidths: { session: 640 },
   panelFocus: { kind: "session", beside: "thread" },
-  activity: false,
   inbox: false,
   dashboard: "d1",
 };
@@ -78,9 +77,9 @@ class FakeSocket {
 const latest = () => FakeSocket.all.at(-1)!;
 
 const reset = () => {
-  useDesk.setState({ view: "floor", activeRoom: null, openId: null, rooms: {}, sessions: {}, connected: false, hub: null, loaded: false });
+  useDesk.setState({ view: "dashboard", activeRoom: null, openId: null, rooms: {}, sessions: {}, connected: false, hub: null, loaded: false });
   useChat.setState({ activeAgent: null, panelAgent: null, hubs: [], roster: [], rosterErrors: {}, rosterRead: false });
-  useUi.setState({ settings: null, agentTabs: {}, scroll: {}, agentFiles: {}, roomThreads: {}, channels: {}, anchors: {}, panelWidths: {}, panelFocus: null, activityOpen: true });
+  useUi.setState({ settings: null, agentTabs: {}, scroll: {}, agentFiles: {}, roomThreads: {}, channels: {}, anchors: {}, panelWidths: {}, panelFocus: null });
   useGrids.setState({ active: null });
   useDashboards.setState({ open: null });
 };
@@ -98,6 +97,11 @@ describe("ui.main", () => {
     expect(sanitize({ ...saved, view: "calendars" }).view).toBe("calendars");
     expect(sanitize({ ...saved, view: "library" }).view).toBe("library");
     expect(sanitize({ ...saved, view: "dashboard" }).view).toBe("dashboard");
+    // The Floor, as an older Desk kept it, opens the Overview; what it kept of Activity is let go.
+    expect(sanitize({ ...saved, view: "floor" })).toEqual({ ...saved, view: "dashboard", dashboard: null });
+    expect(sanitize({ ...saved, activity: true })).toEqual(saved);
+    expect(sanitize({ v: 1, view: "floor" })).toEqual(DEFAULT_UI);
+    expect(DEFAULT_UI.view).toBe("dashboard");
     expect(sanitize({ ...saved, view: "elsewhere" }).view).toBe(DEFAULT_UI.view);
     const { inbox: _older, channels: _none, dashboard: _before, ...fromOlderDesk } = saved;
     expect(sanitize(fromOlderDesk).inbox).toBe(false);
@@ -109,7 +113,7 @@ describe("ui.main", () => {
         room: 7,
         settings: "nowhere",
         agentTabs: { a: "files", b: "zzz" },
-        scroll: { sidebar: -3, floor: Number.NaN, other: 5 },
+        scroll: { sidebar: -3, unread: Number.NaN, other: 5 },
         agentFiles: { a: "SOUL.md", b: 3 },
         roomThreads: { r: "", s: "m1" },
         channels: { "local/scout": "", "local/ada": 3, "local/ledger": "row-1" },
@@ -135,14 +139,13 @@ describe("ui.main", () => {
     useUi.setState({
       settings: "shortcuts",
       agentTabs: { "local/scout": "files" },
-      scroll: { sidebar: 120, floor: 40 },
+      scroll: { sidebar: 120, unread: 40 },
       agentFiles: { "local/scout": "AGENTS.md" },
       roomThreads: { r1: "m7" },
       channels: { "local/scout": "row-2" },
       anchors: { "dm:local/scout": { id: "m3", offset: -12 } },
       panelWidths: { session: 640 },
       panelFocus: { kind: "session", beside: "thread" },
-      activityOpen: false,
     });
     useGrids.setState({ active: "g2" });
     useDashboards.setState({ open: "d1" });
@@ -154,7 +157,7 @@ describe("ui.main", () => {
   });
 });
 
-describe("the DM put back beside the Floor", () => {
+describe("the DM put back beside the dashboard", () => {
   const LOCAL = { id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" };
   const OFFICE = { id: "office", label: "Office", url: "http://127.0.0.1:2", local: false, revision: "t" };
   /** Each hub's agents, as `/api/agents` lists them; a hub missing here
@@ -171,7 +174,7 @@ describe("the DM put back beside the Floor", () => {
 
   const launch = async (panelAgent: string, lists: Record<string, string[]>, hubs = [LOCAL, OFFICE]) => {
     agentsOn(lists);
-    mainUi.write({ ...saved, view: "floor", panelAgent });
+    mainUi.write({ ...saved, view: "dashboard", panelAgent });
     expect(useChat.getState().panelAgent).toBe(panelAgent);
     useChat.getState().setHubs(hubs);
     await vi.waitFor(() => expect(useChat.getState().rosterRead).toBe(true));
@@ -236,7 +239,8 @@ describe("restoring on launch", () => {
     const store = new DeskStateStore(file());
     restore(store, mainUi);
     await store.heard(MAIN_UI_KEY, { ...saved, view: "floor", room: null });
-    expect(useDesk.getState()).toMatchObject({ view: "floor", activeRoom: null, openId: "s1" });
+    expect(useDesk.getState()).toMatchObject({ view: "dashboard", activeRoom: null, openId: "s1" });
+    expect(useDashboards.getState().open).toBeNull();
   });
 });
 

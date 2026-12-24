@@ -6,7 +6,6 @@ import type { RoomMessage, RoomSummary, Session } from "../hub/types";
 import { unreadRows, type RowSources } from "./rows";
 import {
   badgeOfDm,
-  badgeOfFloor,
   badgeOfGroup,
   badgeOfRoom,
   badgeOfSession,
@@ -77,11 +76,9 @@ describe("badges", () => {
     expect(badgeOfRoom(undefined, [draft("live", 2)], [], () => false).count).toBe(2);
   });
 
-  it("sums a group's or grid's items, and the Floor's needs, brief and Activity", () => {
+  it("sums a group's or grid's items", () => {
     expect(badgeOfGroup([{ count: 2, dot: false }, { count: 0, dot: true }])).toEqual({ count: 2, dot: false });
     expect(badgeOfGroup([{ count: 0, dot: true }])).toEqual({ count: 0, dot: true });
-    expect(badgeOfFloor([dmNeed], { count: 4, lastAt: null }, "2026-10-30T08:00:00Z")).toEqual({ count: 2, dot: false });
-    expect(badgeOfFloor([], { count: 4, lastAt: null }, null)).toEqual({ count: 0, dot: true });
   });
 
   it("totals each item once, as the Unread page lists it, with a dot only for a listed row that's only new", () => {

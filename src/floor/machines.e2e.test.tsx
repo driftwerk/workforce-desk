@@ -15,12 +15,13 @@ import { useSettings } from "../settings/store";
 import { Sidebar } from "../shell/Sidebar";
 import { defaultShortcuts } from "../shortcuts/keys";
 import { FakeSocket } from "../testing/sockets";
-import { Floor } from "./Floor";
+import { Unread } from "../unread/Unread";
 import { SETTLE_MS, TICK_MS, useFloor, watchFloor } from "./store";
 import { NOW, approval, at, fakeFetch, fakeHub, hub, session, view, work, type FakeHub } from "./testing";
 
-// The Floor with two engines: this computer's and a machine's (devbox),
-// each a fake hub of its own, the machine's sessions on its own engine.
+// What needs you with two engines: this computer's and a machine's
+// (devbox), each a fake hub of its own, the machine's sessions on its own
+// engine.
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
@@ -84,7 +85,7 @@ const shell = async () => {
   render(
     <>
       <Sidebar onAsk={() => {}} onNewSession={() => {}} onNewRoom={() => {}} onNewCrew={() => {}} onSettings={() => {}} />
-      <Floor onNewSession={() => {}} />
+      <Unread />
     </>,
   );
   await settle();
@@ -116,7 +117,7 @@ beforeEach(async () => {
   useGrids.setState({ ready: false, role: { kind: "main" }, order: [], grids: {}, active: MAIN_GRID, focus: {}, open: {}, undo: {}, flash: null });
   startGrids(memory(), { kind: "main" }, { deliver: vi.fn(), rename: vi.fn() });
   useDesk.setState({
-    view: "floor",
+    view: "dashboard",
     rooms: {},
     sessions: { s1: live("s1", "api-e7") },
     engines: {},
@@ -130,7 +131,7 @@ beforeEach(async () => {
   });
   useOverview.setState({ overview: null, overviewSupport: "unknown", activitySupport: "unknown", feeds: {}, manager: null });
   useFloor.setState({ hubs: {}, deciding: {}, problems: {}, answered: {} });
-  // devbox's engine is a hub account too, read with its device token for the Floor.
+  // devbox's engine is a hub account too, read with its device token for its floor.
   useChat.setState({ hubs: [hub("local"), hub("devbox", { label: "devbox", machine: "devbox" })], roster: [] });
   stops = [useDesk.getState().connectMachine("devbox", devboxEngine()), watchFloor()];
   await act(async () => {
@@ -139,7 +140,7 @@ beforeEach(async () => {
   devboxSays({ type: "snapshot", sessions: [live("s1", "web-d2"), live("s2", "worker-b4", { state: "working" })], restore: [], rooms: [] });
 });
 afterEach(async () => {
-  // What a test left to read once things settle is read (the Floor's reads
+  // What a test left to read once things settle is read (the floor's reads
   // wait on a timer of their own, which must not outlive the test's clock).
   await settle();
   stops.forEach((s) => s());
@@ -148,20 +149,18 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const rail = () => screen.getByRole("complementary", { name: "Activity" });
-const needsTab = () => within(rail()).getByRole("radio", { name: /Needs you/ });
-const counts = () => document.querySelector(".crew-floor-counts")?.textContent;
+const card = () => screen.getByRole("region", { name: "Needs you" });
+const shown = () => card().querySelector("h2")?.textContent;
 const sidebarNames = () => [...document.querySelectorAll("[data-item] .gi-name")].map((n) => n.textContent);
 const needRow = (name: string) =>
-  within(rail())
+  within(card())
     .getAllByRole("button")
-    .find((b) => b.querySelector("b")?.textContent === name)!;
+    .find((b) => b.classList.contains("floor-item") && b.textContent?.includes(name))!;
 
-describe("the Floor with a machine's engine", () => {
+describe("what needs you with a machine's engine", () => {
   it("sums what needs you over both engines, and lists the machine's sessions in the same groups, tagged", async () => {
     await shell();
-    expect(counts()).toBe("1 working · 2 need you · 3 done today");
-    expect(within(needsTab()).getByText("2")).toBeTruthy();
+    expect(shown()).toBe("Needs you · 2");
     // The same session id on each engine is two sessions, and two rows.
     expect(Object.keys(useDesk.getState().sessions).sort()).toEqual(["devbox/s1", "devbox/s2", "s1"]);
     expect(sidebarNames()).toEqual(expect.arrayContaining(["api-e7", "web-d2", "worker-b4"]));
@@ -175,7 +174,6 @@ describe("the Floor with a machine's engine", () => {
 
   it("opens the machine's session, not this computer's with the same id", async () => {
     await shell();
-    fireEvent.click(needsTab());
     fireEvent.click(needRow("web-d2"));
     expect(useDesk.getState().openId).toBe("devbox/s1");
     fireEvent.click(needRow("api-e7"));
@@ -184,11 +182,10 @@ describe("the Floor with a machine's engine", () => {
 
   it("allows on the machine's own floor, and this computer's on its own", async () => {
     await shell();
-    fireEvent.click(needsTab());
-    await act(async () => fireEvent.click(within(rail()).getByRole("button", { name: /^Allow “Run cargo build\?” / })));
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: /^Allow “Run cargo build\?” / })));
     expect(hubs.devbox!.decided).toEqual([{ at: { kind: "session", sessionId: "s1", approvalId: "wait:t4:ap-9" }, choice: "allow" }]);
     expect(hubs.local!.decided).toEqual([]);
-    await act(async () => fireEvent.click(within(rail()).getByRole("button", { name: /^Allow “Run npm test\?” / })));
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: /^Allow “Run npm test\?” / })));
     expect(hubs.local!.decided).toHaveLength(1);
   });
 
@@ -207,24 +204,22 @@ describe("the Floor with a machine's engine", () => {
     const dismissAsked = vi.fn(() => Promise.resolve(live("s1", "api-e7")));
     useDesk.setState((d) => ({ hub: { ...d.hub, dismissAsked } as unknown as DeskHub }));
     await shell();
-    fireEvent.click(needsTab());
-    await act(async () => fireEvent.click(within(rail()).getByRole("button", { name: "Allow this command for this session and continue: web-d2" })));
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: "Allow this command for this session and continue: web-d2" })));
     expect(asked).toContain("POST /api/desk/sessions/s1/asked/allow");
     expect(dismissAsked).not.toHaveBeenCalled();
   });
 
   it("marks the machine's needs stale while it can't be reached, and leaves this computer's be", async () => {
     await shell();
-    fireEvent.click(needsTab());
     hubs.devbox!.down = true;
     await act(() => vi.advanceTimersByTimeAsync(TICK_MS + SETTLE_MS));
-    const allows = within(rail()).getAllByRole("button", { name: /^Allow “/ }) as HTMLButtonElement[];
+    const allows = within(card()).getAllByRole("button", { name: /^Allow “/ }) as HTMLButtonElement[];
     const theirs = allows.find((b) => b.getAttribute("aria-label")!.includes("cargo build"))!;
     const mine = allows.find((b) => b.getAttribute("aria-label")!.includes("npm test"))!;
     expect(theirs.disabled).toBe(true);
     expect(theirs.title).toMatch(/^devbox unreachable since /);
     expect(mine.disabled).toBe(false);
-    expect(counts()).toBe("1 working · 2 need you · 3 done today");
+    expect(shown()).toBe("Needs you · 2");
   });
 
   it("lets the machine's sessions go with its engine", async () => {

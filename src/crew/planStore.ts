@@ -32,11 +32,11 @@ interface PlanState {
    *  the newest is shown whole. */
   cards: Record<string, number[]>;
   /** The newest revision of each plan the person has seen whole on its
-   *  card in this window, by id: the Floor approves no other. */
+   *  card in this window, by id: Needs you approves no other. */
   seen: Record<string, number>;
   /** The person sees revision `revision` of plan `id` whole. */
   saw: (id: string, revision: number) => void;
-  /** Plans the person asked to look at from the Floor: their card scrolls
+  /** Plans the person asked to look at from Needs you: their card scrolls
    *  itself into view. */
   looking: Record<string, true>;
   look: (id: string) => void;
@@ -46,7 +46,7 @@ interface PlanState {
   fetch: (id: string) => Promise<void>;
   /** A card for plan `id` at `revision` is shown; the function forgets it. */
   showCard: (id: string, revision: number) => () => void;
-  /** The person's answer to plan `id` as of `revision`, as the Floor gives
+  /** The person's answer to plan `id` as of `revision`, as Needs you gives
    *  it (their device's, never Desk's own token): allow approves it (or
    *  the change of scope waiting, or goes on after its starts kept
    *  failing); deny turns a waiting change down. */

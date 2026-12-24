@@ -9,7 +9,6 @@ import { CheckNow } from "./CheckNow";
 import { ask, useBoard, useFloor } from "./store";
 import { clock, dayClock, durationOf } from "./time";
 import { fullness, nextChange, pace, projection, windowNow, type PlanCard } from "./usage";
-import { useSubHeading } from "./FloorShell";
 
 export const NAME: Record<PlanKind, string> = { claude: "Claude", chatgpt: "ChatGPT" };
 
@@ -111,7 +110,6 @@ export function PlanCards() {
 }
 
 function Card({ card, title, now }: { card: AccountCard; title: string; now: number }) {
-  const H = useSubHeading();
   const sub = [NAME[card.kind], card.plan && capitalised(card.plan), card.isDefault && "default"].filter(Boolean).join(" · ");
   const w = card.reading && shownWindow(card.reading.windows);
   const many = card.usedOn.length > 1;
@@ -119,7 +117,7 @@ function Card({ card, title, now }: { card: AccountCard; title: string; now: num
   return (
     <section className="floor-card plan-card" aria-label={`${title} usage`}>
       <div className="floor-card-head">
-        <H className="display floor-card-title">{title}</H>
+        <h2 className="display floor-card-title">{title}</h2>
         <span className="muted small plan-card-sub">{sub}</span>
       </div>
       {card.state === "reading" && card.reading && w ? (
@@ -199,7 +197,6 @@ const pickable = (c: AccountCard): boolean => c.state !== "signed-out" && !c.key
 
 /** A hub's places that haven't said which account they are, to say. */
 function NotMatched({ rows, cards, title, now }: { rows: Unmatched[]; cards: AccountCard[]; title: (c: AccountCard) => string; now: number }) {
-  const H = useSubHeading();
   const ui = usePlansUi();
   if (rows.length === 0) return null;
   const n = rows.length;
@@ -214,14 +211,14 @@ function NotMatched({ rows, cards, title, now }: { rows: Unmatched[]; cards: Acc
     );
   return (
     <section className="plan-unmatched" aria-label="Not matched to an account yet">
-      <H className="plan-unmatched-head">
+      <h2 className="plan-unmatched-head">
         <button type="button" className="plan-unmatched-fold" aria-expanded onClick={() => setFolded(true)}>
           <span aria-hidden="true">▾</span>
           Not matched to an account yet · {n}
         </button>
-      </H>
+      </h2>
       <p className="muted small">
-        These hubs use a plan but haven’t said which account. Say which, and they join its card; or choose “Don’t ask” and they stay off the Floor.
+        These hubs use a plan but haven’t said which account. Say which, and they join its card; or choose “Don’t ask” and they stay out of Needs you.
       </p>
       <table className="plan-unmatched-table">
         <thead>

@@ -4,7 +4,7 @@ import { LIBRARY_FEATURE, type StreamKey } from "./api";
 import type { FeedState } from "./feeds";
 
 // The feeds every hub comes with, which it serves live as you. This
-// computer's hub's show what every hub Desk is linked to says, as the Floor
+// computer's hub's show what every hub Desk is linked to says, as the floor
 // does: each hub is read as you, and their rows are put together here.
 
 /** Each built-in feed by the stream it shows: the same id on every hub. */
@@ -26,7 +26,7 @@ export const besideOf = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<s
   s.hubs.some((h) => h.id === hubId && h.local) ? s.hubs.filter((h) => h.id !== hubId && s.hubFeatures[h.id]?.has(LIBRARY_FEATURE)) : [];
 
 /** How a stream's rows from every hub are put together: in the order of
- *  their `since`, as the Floor orders them, and with the column that names
+ *  their `since`, as the floor orders them, and with the column that names
  *  a row told apart by its hub's name. */
 const TOGETHER: Readonly<Record<StreamKey, { since?: "newest" | "oldest"; named?: string }>> = {
   sessions: { since: "newest" },

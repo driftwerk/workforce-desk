@@ -69,8 +69,6 @@ interface UiState {
   panelWidths: Partial<Record<PanelKind, number>>;
   /** The panel filling the main area, else null. */
   panelFocus: PanelFocus | null;
-  /** The Floor's Activity list is open, not docked as a tab. */
-  activityOpen: boolean;
   /** A room's details, while they're open; `rename` puts focus on its name. */
   roomDetails: { room: string; rename: boolean } | null;
   setRoomDetails: (open: { room: string; rename: boolean } | null) => void;
@@ -84,7 +82,6 @@ interface UiState {
   /** A message just jumped to, shown flashing for a moment. */
   flash: { id: string; at: number } | null;
   setFlash: (id: string | null) => void;
-  setActivityOpen: (open: boolean) => void;
   /** Kind `kind`'s width; null puts back its default. */
   setPanelWidth: (kind: PanelKind, width: number | null) => void;
   /** Panel `kind` fills the main area; what was beside it stays docked. */
@@ -124,7 +121,6 @@ export const useUi = create<UiState>((set) => ({
   anchors: {},
   panelWidths: {},
   panelFocus: null,
-  activityOpen: true,
   roomDetails: null,
   setRoomDetails: (roomDetails) => set({ roomDetails }),
   search: null,
@@ -133,7 +129,6 @@ export const useUi = create<UiState>((set) => ({
   setLedger: (ledger) => set({ ledger }),
   flash: null,
   setFlash: (id) => set({ flash: id ? { id, at: Date.now() } : null }),
-  setActivityOpen: (activityOpen) => set((s) => (s.activityOpen === activityOpen ? s : { activityOpen })),
   setPanelWidth: (kind, width) =>
     set((s) => {
       if (s.panelWidths[kind] === (width ?? undefined)) return s;

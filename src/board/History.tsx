@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { LOCAL, machineOf, type MachineId } from "../hub/machines";
 import { engineListeners, useHubOf, type EngineEvent } from "../hub/store";
 import type { ActivityEvent } from "../hub/types";
-import { ActivityRow, useRowWords } from "../overview/ActivityRail";
+import { ActivityRow, useRowWords } from "../overview/ActivityRow";
 import { plainError } from "../ui/plainError";
 
 /** What a session or an agent did, and had done to it, newest first, as

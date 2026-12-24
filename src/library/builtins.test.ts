@@ -39,7 +39,7 @@ describe("the built-in feeds", () => {
     expect(besideOf(s, "team")).toEqual([]);
   });
 
-  it("put every hub's rows together in the Floor's order", () => {
+  it("put every hub's rows together in the floor's order", () => {
     const own = state({ columns: SESSIONS, rows: [["Fix the login loop", "2026-12-23T09:05:00Z"]] });
     const team = state({ columns: [...SESSIONS].reverse(), rows: [["2026-12-23T09:10:00Z", "Release notes"]] }, { refreshing: true });
     const both = composed("sessions", [

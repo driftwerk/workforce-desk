@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useMinute } from "../floor/RightNow";
+import { useMinute } from "../floor/time";
 import { SortList, SortRow } from "../groups/rows";
 import { useDesk } from "../hub/store";
 import type { Ticket } from "../hub/types";

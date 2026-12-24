@@ -10,10 +10,10 @@ import { EMPTY_LAYOUT } from "../groups/model";
 import { SidebarGroups } from "../groups/SidebarGroups";
 import { useDesk } from "../hub/store";
 import type { Session } from "../hub/types";
-import { ItemTile } from "../overview/ItemTile";
 import { Stage, type OpenPanel } from "../panels/Stage";
 import { SessionCard } from "../session/SessionCard";
 import { useSettings } from "../settings/store";
+import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
 import { AgentPanel, openAgentBeside, useAgentPanel } from "./AgentPanel";
 import { DirectMessage } from "./Rooms";
@@ -78,7 +78,7 @@ function Desk() {
   return (
     <>
       <SidebarGroups />
-      <Stage main={<div>main</div>} mainKey="floor" mainName="Floor" panels={panels} />
+      <Stage main={<div>main</div>} mainKey="dashboard" mainName="Overview" panels={panels} />
     </>
   );
 }
@@ -96,7 +96,7 @@ beforeEach(() => {
     panelAgent: null,
     rosterRead: true,
   });
-  useDesk.setState({ view: "floor", activeRoom: null, openId: null, sessions: { s1: session }, rooms: {} });
+  useDesk.setState({ view: "dashboard", activeRoom: null, openId: null, sessions: { s1: session }, rooms: {} });
   useSettings.setState({ loaded: true, groups: [], ungrouped: EMPTY_LAYOUT.ungrouped, sessionNames: {} });
   useUi.setState({ panelWidths: {}, panelFocus: null });
   useGrids.setState({ ready: false, role: { kind: "main" }, order: [], grids: {}, active: MAIN_GRID, focus: {}, open: {}, undo: {}, flash: null });
@@ -111,40 +111,30 @@ const row = (name: string) => screen.getAllByRole("button").find((b) => b.datase
 const panel = () => document.querySelector<HTMLElement>('[data-panel="agent"]');
 const shownIn = (el: HTMLElement | null) => (el ? within(el).getByRole("complementary").getAttribute("aria-label") : null);
 
-describe("an agent clicked on the Floor", () => {
-  it("opens their DM beside the Floor, and the Floor stays", () => {
+describe("an agent opened from the dashboard", () => {
+  it("opens their DM beside the dashboard, and the dashboard stays", () => {
     render(<Desk />);
     fireEvent.click(row("Scout"));
-    expect(useDesk.getState().view).toBe("floor");
+    expect(useDesk.getState().view).toBe("dashboard");
     expect(useChat.getState()).toMatchObject({ panelAgent: "local/scout", activeAgent: null });
     expect(shownIn(panel())).toBe("Scout");
     expect(within(panel()!).getByPlaceholderText("Message Scout")).toBeTruthy();
     expect(row("Scout").getAttribute("aria-current")).toBe("true");
   });
 
-  it("from a Floor tile too", () => {
-    render(
-      <>
-        <ItemTile item={{ kind: "agent", id: "scout", name: "Scout", state: "working", task: "Deploying" }} now={Date.now()} />
-        <Desk />
-      </>,
-    );
-    fireEvent.click(screen.getByRole("button", { name: /Scout.*working/ }));
-    expect(useDesk.getState().view).toBe("floor");
+  it("from a dashboard's card too", () => {
+    render(<Desk />);
+    act(() => openTarget({ kind: "agent", key: "local/scout" }, { beside: true }));
+    expect(useDesk.getState().view).toBe("dashboard");
     expect(shownIn(panel())).toBe("Scout");
   });
 
-  it("from a Floor tile, beside the Floor even when a grid shows the agent", () => {
+  it("from a dashboard's card, beside the dashboard even when a grid shows the agent", () => {
     layOut(MAIN_GRID, "halves");
     deliver(MAIN_GRID, { kind: "agent", agent: "local/scout" });
-    render(
-      <>
-        <ItemTile item={{ kind: "agent", id: "scout", name: "Scout", state: "working", task: "Deploying" }} now={Date.now()} />
-        <Desk />
-      </>,
-    );
-    fireEvent.click(screen.getByRole("button", { name: /Scout.*working/ }));
-    expect(useDesk.getState().view).toBe("floor");
+    render(<Desk />);
+    act(() => openTarget({ kind: "agent", key: "local/scout" }, { beside: true }));
+    expect(useDesk.getState().view).toBe("dashboard");
     expect(useGrids.getState().flash).toBeNull();
     expect(shownIn(panel())).toBe("Scout");
   });
@@ -180,12 +170,12 @@ describe("an agent clicked on the Floor", () => {
     expect(useChat.getState()).toMatchObject({ panelAgent: null, activeAgent: null });
   });
 
-  it("is only beside the Floor: away from it the panel is out of sight, and back on it, it's there again", () => {
+  it("is only beside the dashboard: away from it the panel is out of sight, and back on it, it's there again", () => {
     render(<Desk />);
     fireEvent.click(row("Scout"));
     act(() => useDesk.getState().setView("grids"));
     expect(panel()).toBeNull();
-    act(() => useDesk.getState().setView("floor"));
+    act(() => useDesk.getState().setView("dashboard"));
     expect(shownIn(panel())).toBe("Scout");
   });
 });
@@ -201,7 +191,7 @@ describe("an agent clicked in Rooms or Grids", () => {
   });
 });
 
-describe("the DM beside the Floor", () => {
+describe("the DM beside the dashboard", () => {
   const opened = () => {
     render(<Desk />);
     fireEvent.click(row("Scout"));

@@ -80,7 +80,7 @@ const { useThemeStore } = await import("../theme/store");
 const { DashboardView } = await import("./DashboardView");
 const { DashboardsSection } = await import("./DashboardsSection");
 const { resetShown } = await import("../library/shown");
-const { addToDashboard, changeDashboard, dashboardsMoved, openDashboard, readDashboards, resetDashboards, setEditing, useDashboards } = await import("./store");
+const { addToDashboard, changeDashboard, dashboardsMoved, openDashboard, openOverview, readDashboards, resetDashboards, setEditing, shownDashboard, useDashboards } = await import("./store");
 
 const AT = "2026-12-23T09:00:00Z";
 const FEED_ID = "0b8f6a3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -370,15 +370,46 @@ describe("dashboards", () => {
     expect(saves()).toEqual([]);
   });
 
-  it("deletes a dashboard once asked to confirm", async () => {
-    hub.dashboards = [dashboard("d1", "Money")];
+  it("deletes a dashboard once asked to confirm, and shows the Overview in its place", async () => {
+    hub.dashboards = [dashboard("d0", "Overview"), dashboard("d1", "Money")];
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Money options" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete dashboard…" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete dashboard" }));
     await settled();
     expect(hub.calls).toContainEqual({ method: "DELETE", path: "/api/desk/dashboards/d1", body: undefined });
-    expect(useDashboards.getState().dashboards).toEqual([]);
-    expect(useDesk.getState().view).toBe("library");
+    expect(useDashboards.getState().dashboards.map((d) => d.id)).toEqual(["d0"]);
+    expect(useDesk.getState().view).toBe("dashboard");
+    expect(view().getAttribute("aria-label")).toBe("Overview");
+  });
+});
+
+describe("the Overview, where Desk starts", () => {
+  it("is what shows while no dashboard is picked: the one named Overview, else the first", () => {
+    const overview = dashboard("d0", "Overview");
+    const money = dashboard("d1", "Money");
+    expect(shownDashboard({ dashboards: [money, overview], open: null })?.id).toBe("d0");
+    expect(shownDashboard({ dashboards: [money, overview], open: "d1" })?.id).toBe("d1");
+    expect(shownDashboard({ dashboards: [money, overview], open: "gone" })?.id).toBe("d0");
+    expect(shownDashboard({ dashboards: [money], open: null })?.id).toBe("d1");
+    expect(shownDashboard({ dashboards: [], open: null })).toBeUndefined();
+  });
+
+  it("opens from anywhere, Settings closed, and carries ⌘1 in the sidebar", async () => {
+    hub.dashboards = [dashboard("d1", "Money"), dashboard("d0", "Overview")];
+    await mount();
+    act(() => openOverview());
+    expect(useDesk.getState().view).toBe("dashboard");
+    expect(useDashboards.getState().open).toBeNull();
+    expect(view().getAttribute("aria-label")).toBe("Overview");
+    const side = screen.getByRole("list", { name: "Dashboards" });
+    expect(within(side).getByRole("button", { name: "Overview" }).getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+    expect(within(side).getByRole("button", { name: "Money" }).getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("says how to set up local agents where Desk's own hub can't run yet", async () => {
+    useChat.setState({ hubs: [], hubFeatures: {} });
+    render(<DashboardView />);
+    expect(screen.getByText("Dashboards need Desk’s own hub, which isn’t running just now.")).toBeTruthy();
   });
 });

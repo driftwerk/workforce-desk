@@ -88,8 +88,7 @@ input[type="range"] {
   font-weight: 600;
 }
 .display-md,
-.display-lg,
-.display-xl {
+.display-lg {
   font-family: var(--font-display);
   margin: 0;
 }
@@ -102,11 +101,6 @@ input[type="range"] {
   font-weight: 700;
   font-size: 26px;
   letter-spacing: -0.02em;
-}
-.display-xl {
-  font-weight: 800;
-  font-size: 40px;
-  letter-spacing: -0.03em;
 }
 .small {
   font-size: 12px;
@@ -1001,9 +995,8 @@ body.side-resizing * {
   min-width: 0;
 }
 
-/* ── Floor ──────────────────────────────────────────────────────────────── */
+/* ── A page of the main area, and what it says above it ─────────────────── */
 
-.floor,
 .room {
   flex: 1;
   min-width: 0;
@@ -1011,133 +1004,10 @@ body.side-resizing * {
   flex-direction: column;
   overflow-y: auto;
 }
-.floor {
-  padding: calc(var(--title-h) + 6px) 32px 24px;
-  gap: 22px;
-}
-.floor-head {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-wrap: wrap;
-}
 .floor-summary {
   color: var(--muted);
   font-size: 16px;
 }
-.floor-group {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.floor-group h2,
-.floor-group h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--faint);
-}
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-  gap: var(--gap);
-}
-.tile {
-  padding: var(--pad);
-  border-radius: var(--radius-lg);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  background: var(--raised);
-  border: 1px solid var(--border);
-}
-.tile-blocked {
-  background: var(--blocked-soft);
-  border-color: var(--blocked);
-}
-.tile-working,
-.tile-starting,
-.ov-tile-working,
-.tile-background,
-.ov-tile-background {
-  position: relative;
-  border-color: transparent;
-}
-/* The band of light is a conic gradient on an element turning inside the
-   ring's mask: the compositor turns it, so nothing is painted again each
-   frame (an animated gradient angle repainted the ring every frame). */
-.tile-flow {
-  display: none;
-}
-.tile-working > .tile-flow,
-.tile-starting > .tile-flow,
-.ov-tile-working > .tile-flow,
-.tile-background > .tile-flow,
-.ov-tile-background > .tile-flow {
-  display: block;
-  position: absolute;
-  inset: -1px;
-  padding: 1px;
-  border-radius: inherit;
-  overflow: hidden;
-  container-type: size;
-  pointer-events: none;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-.tile-flow::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 150cqmax;
-  height: 150cqmax;
-  margin: -75cqmax 0 0 -75cqmax;
-  background: conic-gradient(var(--border) 0 70%, var(--working) 85%, var(--border) 100%);
-  animation: desk-flow 3s linear infinite;
-}
-.tile-background > .tile-flow,
-.ov-tile-background > .tile-flow {
-  opacity: 0.5;
-}
-.tile-background > .tile-flow::before,
-.ov-tile-background > .tile-flow::before {
-  animation-duration: 6s;
-}
-.tile-open {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border: 0;
-  background: none;
-  padding: 0;
-  text-align: left;
-}
-.tile-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.tile-title {
-  font-size: 15px;
-  font-weight: 500;
-}
-.tile-state {
-  font-size: 12px;
-  font-weight: 600;
-}
-.tile-task {
-  color: var(--muted);
-  min-height: 40px;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.tile-log,
 .transcript-tail {
   margin: 0;
   padding: 10px 12px;
@@ -3308,8 +3178,7 @@ button.thread-bar:hover {
   .dot-starting::after,
   .dot-background::after,
   .ring-working::before,
-  .ring-background::before,
-  .tile-flow::before {
+  .ring-background::before {
     animation: none;
   }
 }
@@ -3348,6 +3217,23 @@ button.thread-bar:hover {
    however many lines it takes (measured into --update-band-bottom). */
 .app:has(.update-notice) .hub-down {
   top: calc(var(--update-band-bottom, 82px) + 12px);
+}
+/* What Desk says on starting (the setup, sessions to restore): below the
+   update notice, scrolling in itself rather than pushing the page away. */
+.stage-notes {
+  flex: none;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: calc(var(--title-h) + 2px) 16px 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.stage-notes:empty {
+  display: none;
+}
+.update-notice + .stage-notes {
+  margin-top: 10px;
 }
 .update-notice-text {
   flex: 1 1 280px;
@@ -4044,8 +3930,6 @@ samp,
 .ticket-need-title,
 .dec-text,
 .approval-text,
-.ov-ask-text,
-.ov-detail,
 .line-question-text,
 .msg-undelivered-note,
 .hub-down-text,
@@ -4059,9 +3943,6 @@ samp,
 .dm-action-text,
 .pc-notice-line,
 .brief-text,
-.right-now-summary,
-.floor-entry-purpose,
-.floor-answered,
 .floor-need-why,
 .line-row-text,
 .queued-text,
@@ -4979,42 +4860,6 @@ button.activity-open:hover .activity-more {
   font-weight: 650;
   color: var(--text);
 }
-/* The Dashboard's row, above the sections: lit as a room's row is while
-   the Dashboard shows. */
-.side-dash {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  margin-top: 8px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  color: var(--text);
-  font-weight: 600;
-  text-align: left;
-}
-.side-dash > .gi-name {
-  flex: 1;
-}
-.side-dash-icon {
-  flex: none;
-  color: var(--muted);
-}
-.side-dash:hover,
-.side-dash.on {
-  background: var(--raised);
-}
-.side-dash.on {
-  box-shadow:
-    0 0 0 1px var(--edge),
-    0 1px 2px var(--lift);
-}
-.side-dash.on .side-dash-icon {
-  color: var(--signal);
-}
 /* A count of what waits on you, in the colour waiting on you is. */
 .badge.badge-needs {
   background: var(--blocked);
@@ -5044,86 +4889,7 @@ button.activity-open:hover .activity-more {
   background: var(--working);
   border-color: var(--working);
 }
-/* ── The Dashboard: a title, then its sections (the Floor, for now) ────────── */
-
-.floor-page {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-  padding: 40px 48px;
-  overflow-y: auto;
-}
-.floor-page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  flex: none;
-}
-.floor-page-title {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.floor-page-title h1 {
-  font-size: 34px;
-  font-weight: 800;
-  letter-spacing: -0.03em;
-}
-.dash-line {
-  margin: 0;
-}
-/* Add a widget, until widgets come: a quiet raised pill, disabled at full
-   strength (its label says it's to come). */
-.btn.dash-add,
-.btn.dash-add:disabled {
-  opacity: 1;
-  min-height: 36px;
-  padding: 6px 14px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--raised);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: 0 0 0 1px var(--border);
-}
-/* One section, a card: the only one fills what's left, and what's in it
-   scrolls inside it as it did on its own page. */
-.dash-section {
-  flex: 1;
-  min-height: 240px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 0 0 1px var(--border);
-}
-.dash-section-title {
-  margin: 0;
-  flex: 1;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-/* The Floor in a section fills it, and what's in it scrolls inside, as
-   on its own page: without a min-height it would grow to its content. */
-.crew-floor.floor-in {
-  flex: 1;
-  min-height: 0;
-}
-.floor-in .crew-floor-head {
-  padding: 24px 28px 14px;
-}
-.floor.floor-in {
-  padding: 24px 28px;
-}
-/* ── The Unread page: the Floor's cards, with two-line rows ─────────────── */
+/* ── The Unread page: its cards, with two-line rows ─────────────────────── */
 
 .unread-page {
   overflow: hidden;
@@ -5388,9 +5154,6 @@ button.urow-open {
 .unread-empty-art {
   color: var(--done);
   margin-bottom: 6px;
-}
-.brief-new {
-  margin-left: 6px;
 }
 
 /* ── Search ─────────────────────────────────────────────────────────────── */

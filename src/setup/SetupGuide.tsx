@@ -216,5 +216,5 @@ function OverseerStep() {
         </button>
       </>
     );
-  return <OverseerCard inSetup />;
+  return <OverseerCard />;
 }

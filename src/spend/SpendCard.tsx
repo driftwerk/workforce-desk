@@ -15,7 +15,8 @@ const TOP = 5;
 const PERIOD: Record<FloorPeriod, string> = { day: "Today", week: "This week" };
 
 /** The sessions that spent most today or this week, from the hub's ledger:
- *  tokens and API-equivalent dollars; a row opens its session. */
+ *  tokens and API-equivalent dollars; a row opens its session. Desk's own
+ *  budget is the one Settings → Budgets, around it, reads. */
 export function SpendCard() {
   const hub = useDesk((s) => s.hub);
   const load = useSpend((s) => s.load);
@@ -24,14 +25,9 @@ export function SpendCard() {
   const [period, setPeriod] = useState<FloorPeriod>("day");
   const view = useSpend((s) => s.views[period]);
   const budgets = useBudgets((s) => s.view);
-  const budgetsKept = useBudgets((s) => s.supported);
-  const loadBudgets = useBudgets((s) => s.load);
   useEffect(() => {
-    if (hub) {
-      void load();
-      void loadBudgets();
-    }
-  }, [hub, load, loadBudgets]);
+    if (hub) void load();
+  }, [hub, load]);
   if (supported === false || (!view && !failed)) return null;
   const rows = view?.rows.slice(0, TOP) ?? [];
   const unpriced = view && unpricedText(view.total);
@@ -66,7 +62,7 @@ export function SpendCard() {
         </>
       )}
       {limit && <Limit budget={limit} />}
-      <SpendLinks budgeted={!!budgets && budgets.budgets.length > 0} kept={budgetsKept !== false} />
+      <LedgerLink />
     </section>
   );
 }
@@ -116,20 +112,14 @@ function Limit({ budget }: { budget: BudgetView }) {
   );
 }
 
-/** Where the numbers go further: the ledger's calls, and the budgets. */
-function SpendLinks({ budgeted, kept }: { budgeted: boolean; kept: boolean }) {
-  const openSettings = useUi((u) => u.openSettings);
+/** Where the numbers go further: the ledger's calls. */
+function LedgerLink() {
   const setLedger = useUi((u) => u.setLedger);
   return (
     <p className="spend-links small">
       <button type="button" className="link" onClick={() => setLedger(true)}>
         Ledger
       </button>
-      {kept && (
-        <button type="button" className="link" onClick={() => openSettings("budgets")}>
-          {budgeted ? "Budgets" : "Set a budget"}
-        </button>
-      )}
     </p>
   );
 }

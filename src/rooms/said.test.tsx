@@ -465,19 +465,19 @@ describe("the roundup's card", () => {
     expect(screen.getByText(/settled by you/)).toBeTruthy();
   });
 
-  it("says what waits on the Floor in its own words when needs-you is off", () => {
+  it("says what waits in Needs you in its own words when needs-you is off", () => {
     const off: DeskExtras = {
       update: {
         headline: "Quiet hour.",
         roundup: {
           since: "2026-12-16T12:00:00Z",
-          sections: [{ key: "upToYou", title: "Up to you", lines: [{ kind: "needs_you", headline: "2 things wait on you · on the Floor" }] }],
+          sections: [{ key: "upToYou", title: "Up to you", lines: [{ kind: "needs_you", headline: "2 things wait on you · in Needs you" }] }],
         },
       },
     };
     showCard(off);
     const needs = screen.getByRole("region", { name: "Needs you" });
-    expect(within(needs).getByText("2 things wait on you · on the Floor")).toBeTruthy();
+    expect(within(needs).getByText("2 things wait on you · in Needs you")).toBeTruthy();
     expect(within(needs).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("list", { name: "In this roundup" })).toBeNull();
   });

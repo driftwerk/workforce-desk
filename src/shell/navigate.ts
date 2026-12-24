@@ -65,7 +65,7 @@ const openRoom = async (roomId: string, threadId: string | null): Promise<boolea
 };
 
 /** Takes the person to `t`: where it shows in a grid, else where it opens;
- *  with `beside`, a session's card or an agent's DM opens beside the Floor
+ *  with `beside`, a session's card or an agent's DM opens beside the dashboard
  *  even when a grid shows it (the card says where, with a way there), and a
  *  room or Slack, which the side panel can't show, opens where it is; with
  *  `reply`, its composer (or terminal) takes focus, beside too. */

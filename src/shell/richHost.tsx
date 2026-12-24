@@ -16,7 +16,7 @@ export const DESK_RICH_HOST = {
 } as const satisfies RichHost;
 
 /** Around both windows' roots, so markdown with no host of its own (a reply as it
- *  streams, the Floor's brief, a session's last reply) follows the same rules. */
+ *  streams, the overseer's brief, a session's last reply) follows the same rules. */
 export function DeskRichHost({ children }: { children: ReactNode }) {
   return <RichHostProvider host={DESK_RICH_HOST}>{children}</RichHostProvider>;
 }

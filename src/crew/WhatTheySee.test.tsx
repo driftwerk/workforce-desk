@@ -168,7 +168,7 @@ describe("What they see", () => {
     await show();
     const hand = () => screen.getByRole("switch", { name: "Hand your boss requests" });
     expect(hand().getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText(/Not said yet: the first time you ask Ledger elsewhere .* Desk asks you on the Floor/)).toBeTruthy();
+    expect(screen.getByText(/Not said yet: the first time you ask Ledger elsewhere .* Desk asks you in Needs you/)).toBeTruthy();
     fireEvent.click(hand());
     await waitFor(() => expect(api.setHand).toHaveBeenLastCalledWith("local/ledger", true));
     await waitFor(() => expect(hand().getAttribute("aria-checked")).toBe("true"));

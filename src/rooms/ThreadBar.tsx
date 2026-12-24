@@ -15,7 +15,7 @@ export type ThreadLive = { kind: "needs" | "answering" | "queued" | "failed"; te
 
 const listed = (names: string[]) => [...new Set(names)].join(", ");
 
-/** Someone needs you there (a Floor need or a draft's prompt), else who is
+/** Someone needs you there (a need or a draft's prompt), else who is
  *  answering, who's queued, whose answer failed. */
 export const threadLive = (
   drafts: readonly RoomDraft[],
@@ -59,7 +59,7 @@ export const ThreadBar = memo(function ThreadBar({
   drafts: readonly RoomDraft[];
   /** Who wrote its replies, latest first. */
   authors: readonly string[];
-  /** The Floor's needs placed in the room. */
+  /** The needs placed in the room. */
   needs: readonly FloorNeed[];
   opens?: boolean;
 }) {

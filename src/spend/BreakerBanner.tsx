@@ -5,7 +5,7 @@ import { heldFor, heldSession } from "./budgets";
 import { useBreakers, useBudgets } from "./budgetStore";
 
 /** While Desk's breaker holds a session: why, and Continue (and Keep
- *  paused, while its Floor need is open). Its turn finished; from its next
+ *  paused, while its need is open). Its turn finished; from its next
  *  one its tool calls wait for you. */
 export function BreakerBanner({ sessionId, compact = false }: { sessionId: string; compact?: boolean }) {
   const breaker = heldSession(useBreakers(), sessionId);

@@ -217,7 +217,7 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
     return by;
   }, [all]);
   const byThread = useMemo(() => draftsByThread(drafts, all), [drafts, all]);
-  // The Floor's needs placed in the room, read once for every thread's bar.
+  // The needs placed in the room, read once for every thread's bar.
   const floorNeeds = useNeeds();
   const needs = useMemo(() => inRoom(floorNeeds, room.id), [floorNeeds, room.id]);
   const here = byThread.get(thread) ?? NO_DRAFTS;

@@ -76,7 +76,7 @@ describe("going to a parked pane in a grid's own window", () => {
   });
 });
 
-describe("showing a room, a board or the Floor from the sidebar", () => {
+describe("showing a room or a board from the sidebar", () => {
   it("goes to the grid it is in, and points its pane out", () => {
     const grid = createGrid();
     layOut(grid, "halves");

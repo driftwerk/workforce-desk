@@ -16,8 +16,8 @@ const IDLE_MS = 4000;
 const MOST_MS = 60_000;
 
 /** The setups of this computer's agents that no message on screen shows:
- *  each one's card, at the top of whatever the person is looking at (the
- *  Floor, a board, another agent's chat), so a setup waiting on them is never
+ *  each one's card, at the top of whatever the person is looking at (a
+ *  dashboard, a board, another agent's chat), so a setup waiting on them is never
  *  out of sight. A message that shows it takes it back. */
 export function SetupDock() {
   const hub = useChat((s) => s.hubs.find((h) => h.local));

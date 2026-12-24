@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { deskListeners, useDesk } from "../hub/store";
 import type { SpendPeriod, SpendView } from "../hub/types";
 
-/** The Floor's periods: today and this week, in the hub's timezone. */
+/** The floor's periods: today and this week, in the hub's timezone. */
 export type FloorPeriod = Extract<SpendPeriod, "day" | "week">;
 
 /** Sessions read for each period: enough for every session card's strip. */

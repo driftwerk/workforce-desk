@@ -233,7 +233,7 @@ function UseMine({
 
 /** "This computer's sign-in is Kingsley Gmail (matched by its usage)": which
  *  of the person's accounts the engine's own Claude Code is signed in to,
- *  so it is that account on the Floor and in every switch, never one more.
+ *  so it is that account on the plan cards and in every switch, never one more.
  *  The person's answer is kept, and always wins over a match by usage. */
 export function OwnSignIn({ engine, accounts, machine }: { engine: EngineInfo; accounts: EngineAccount[]; machine: MachineId }) {
   const hub = useHubOf(machine);

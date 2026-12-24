@@ -62,8 +62,16 @@ const api = () => {
 const byName = (a: Dashboard, b: Dashboard): number => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 
 /** Dashboard `id` as Desk has it. */
-export const dashboardIn = (s: Pick<DashboardsState, "dashboards">, id: string | null): Dashboard | undefined =>
+const dashboardIn = (s: Pick<DashboardsState, "dashboards">, id: string | null): Dashboard | undefined =>
   id === null ? undefined : s.dashboards.find((d) => d.id === id);
+
+/** The name of the dashboard every person starts with: the hub's own. */
+export const OVERVIEW = "Overview";
+
+/** The dashboard the view shows: the one picked, else the Overview, else
+ *  the first. */
+export const shownDashboard = (s: Pick<DashboardsState, "dashboards" | "open">): Dashboard | undefined =>
+  dashboardIn(s, s.open) ?? s.dashboards.find((d) => d.name === OVERVIEW) ?? s.dashboards[0];
 
 /** The plans waiting to be saved, by dashboard, and the dashboards being
  *  saved now. */
@@ -76,7 +84,7 @@ const busy = (id: string): boolean => waiting.has(id) || saving.has(id);
 const keep = (d: Dashboard): void =>
   useDashboards.setState((s) => ({ dashboards: [...s.dashboards.filter((x) => x.id !== d.id), d].sort(byName) }));
 
-const say = (id: string, said: string | null): void => useDashboards.setState((s) => (s.open === id ? { said } : s));
+const say = (id: string, said: string | null): void => useDashboards.setState((s) => (shownDashboard(s)?.id === id ? { said } : s));
 
 /** Reads your dashboards again; those with changes not yet saved stay as
  *  they are here. */
@@ -141,7 +149,18 @@ export const changeAreas = (id: string, change: (panes: Pane[]) => Pane[] | null
 
 /** Opens dashboard `id`. */
 export function openDashboard(id: string): void {
-  useDashboards.setState((s) => ({ open: id, editing: s.open === id && s.editing, said: s.open === id ? s.said : null }));
+  useDashboards.setState((s) => {
+    const same = shownDashboard(s)?.id === id;
+    return { open: id, editing: same && s.editing, said: same ? s.said : null };
+  });
+  useUi.getState().closeSettings();
+  useDesk.getState().setView("dashboard");
+}
+
+/** Opens the Overview: where Desk starts, ⌘1, and what a kept Floor pane
+ *  opens. */
+export function openOverview(): void {
+  useDashboards.setState({ open: null, editing: false, said: null });
   useUi.getState().closeSettings();
   useDesk.getState().setView("dashboard");
 }
@@ -186,7 +205,6 @@ export async function deleteDashboard(id: string): Promise<void> {
     dashboards: s.dashboards.filter((d) => d.id !== id),
     ...(s.open === id ? { open: null, editing: false, said: null } : {}),
   }));
-  if (useDashboards.getState().open === null && useDesk.getState().view === "dashboard") useDesk.getState().setView("library");
 }
 
 /** Shows `shown` on dashboard `id`: in its first empty area, else beside

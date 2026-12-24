@@ -5,13 +5,11 @@ import { useChat } from "../chat/store";
 import type { Agent } from "../chat/types";
 import { useDesk } from "../hub/store";
 import type { BossStanding, BossWatch, BossWork, BossWorkItem, Session } from "../hub/types";
-import { useOverview } from "../overview/store";
 import { servePictures } from "../pictures/testing";
 import { useBossStates, useBossWorks } from "../rooms/bossState";
-import { holdingsOf, watchWords } from "./BossWork";
-import { OverseerCard } from "./OverseerCard";
+import { BossConversationWork } from "../rooms/BossConversation";
+import { Holding, holdingsOf, watchWords } from "./BossWork";
 import { dayClock } from "./time";
-import { Tile } from "./SessionTile";
 
 vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
@@ -104,7 +102,6 @@ const serve = (state: () => Response, listed: () => Response) =>
 
 beforeEach(() => {
   useChat.setState({ hubs: [{ id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" }], roster: [desk] });
-  useOverview.setState({ manager: { agentId: "desk", level: "act" }, managerSupport: "yes" });
   useDesk.setState({ sessions: { [HELD]: session() } });
   useBossStates.setState({}, true);
   useBossWorks.setState({}, true);
@@ -135,13 +132,13 @@ describe("what a session holds of a boss's work list", () => {
     expect(holdingsOf({ ...works }, states)).not.toBe(holdingsOf(works, states));
   });
 
-  it("shows on its tile while it holds it", () => {
-    const { unmount } = render(<Tile session={session()} now={Date.now()} />);
+  it("shows on its session while it holds it", () => {
+    const { unmount } = render(<Holding session={HELD} />);
     expect(document.querySelector(".boss-holding")).toBeNull();
     unmount();
     useBossWorks.setState({ "local/desk": work() });
     useBossStates.setState({ "local/desk": { runtime: "conversation", conversations: [standing] } });
-    render(<Tile session={session()} now={Date.now()} />);
+    render(<Holding session={HELD} />);
     const chip = document.querySelector(".boss-holding")!;
     expect(chip.textContent).toBe("holding: Build the CSV writer");
     expect(chip.getAttribute("title")).toBe("On Desk’s work list");
@@ -149,12 +146,12 @@ describe("what a session holds of a boss's work list", () => {
     expect(document.querySelector(".boss-holding")).toBeNull();
   });
 
-  it("shows the item it holds past what the Floor is shown of the list, as the hub sends it", () => {
+  it("shows the item it holds past what Desk is shown of the list, as the hub sends it", () => {
     const shown = Array.from({ length: 250 }, (_, n) => item(`Item ${n + 1}`));
     const held = item("Ship the export", { holder: { kind: "session", session: HELD } });
     useBossWorks.setState({ "local/desk": work([item("Plan", { kind: "goal", children: [...shown, held] })], [], 125) });
     useBossStates.setState({ "local/desk": { runtime: "conversation", conversations: [standing] } });
-    render(<Tile session={session()} now={Date.now()} />);
+    render(<Holding session={HELD} />);
     expect(document.querySelector(".boss-holding")?.textContent).toBe("holding: Ship the export");
   });
 });
@@ -174,47 +171,46 @@ describe("a watch, in words", () => {
   });
 });
 
-describe("the overseer's card, on the Floor", () => {
-  it("shows a conversing boss's standing, work list and watches in plain words, with no ids", async () => {
+describe("a boss's work, above its conversation", () => {
+  const shown = () => <BossConversationWork chatKey="local/desk" hub={useChat.getState().hubs[0]!} boss={desk} shown />;
+
+  it("shows a conversing boss's work list and watches in plain words, with no ids", async () => {
     serve(
       () => json({ runtime: "conversation", conversations: [standing] }),
       () => json(work()),
     );
-    render(<OverseerCard />);
-    const card = await screen.findByRole("region", { name: "Desk oversees your crew" });
-    expect(within(card).getByRole("status", { name: "Where Desk is" }).textContent).toContain("Waiting on 1 watch and 3 open items.");
-    const list = await within(card).findByRole("group", { name: "Desk’s work list" });
+    render(shown());
+    const list = await screen.findByRole("group", { name: "Desk’s work list" });
     await waitFor(() => expect(list.textContent).toContain("Build the CSV writer"));
+    expect(document.querySelector("summary")?.textContent).toBe("Desk’s work here · 3 open");
     expect(list.textContent).toContain("Work list · 3 open");
     expect(list.textContent).toContain("doing · held by export-csv · waits on review");
     expect(list.textContent).toContain("to do · held by you");
     expect(list.textContent).toContain("PR 12 merged");
     expect(list.textContent).toContain("ACM-3");
-    const watches = within(card).getByRole("group", { name: "Desk’s watches" });
+    const watches = screen.getByRole("group", { name: "Desk’s watches" });
     expect(watches.textContent).toContain("PR #12 in acme/web, until it merges or closes");
     expect(watches.textContent).toContain("Start the docs once it merges");
-    expect(within(card).getByRole("button", { name: "Message Desk" })).toBeTruthy();
-    expect(card.textContent).not.toContain(HELD);
+    expect(document.body.textContent).not.toContain(HELD);
   });
 
-  it("shows nothing for a classic boss, as before", async () => {
+  it("reads no work list of a classic boss", async () => {
     const fetch = serve(
       () => json({ runtime: "classic", conversations: [] }),
       () => json(work()),
     );
-    render(<OverseerCard />);
+    render(shown());
     await waitFor(() => expect(useBossStates.getState()["local/desk"]?.runtime).toBe("classic"));
-    expect(screen.queryByRole("region")).toBeNull();
     expect(fetch.mock.calls.some((call: unknown[]) => String(call[0]).endsWith("/work"))).toBe(false);
   });
 
   it("counts the open items the hub counts, and says how many more there are past what it shows", async () => {
-    const shown = Array.from({ length: 250 }, (_, n) => item(`Item ${n + 1}`, { holder: { kind: "outside", who: "Acme support" } }));
+    const items = Array.from({ length: 250 }, (_, n) => item(`Item ${n + 1}`, { holder: { kind: "outside", who: "Acme support" } }));
     serve(
       () => json({ runtime: "conversation", conversations: [{ ...standing, openWork: 375 }] }),
-      () => json(work(shown, [], 125)),
+      () => json(work(items, [], 125)),
     );
-    render(<OverseerCard />);
+    render(shown());
     const list = await screen.findByRole("group", { name: "Desk’s work list" });
     await waitFor(() => expect(list.textContent).toContain("Item 250"));
     expect(within(list).getByRole("heading").textContent).toBe("Work list · 375 open");
@@ -223,14 +219,13 @@ describe("the overseer's card, on the Floor", () => {
     expect(list.querySelector(".boss-work-more")?.textContent).toBe("and 125 more");
   });
 
-  it("shows where it stands alone on a hub that can't list its work", async () => {
+  it("lists nothing on a hub that can't list its work", async () => {
     serve(
       () => json({ runtime: "conversation", conversations: [standing] }),
       () => json({ error: "not found" }, 404),
     );
-    render(<OverseerCard />);
-    const card = await screen.findByRole("region", { name: "Desk oversees your crew" });
+    render(shown());
     await waitFor(() => expect(useBossWorks.getState()["local/desk"]).toBeNull());
-    expect(within(card).queryByRole("group", { name: "Desk’s work list" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Desk’s work list" })).toBeNull();
   });
 });

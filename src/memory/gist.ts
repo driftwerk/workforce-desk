@@ -1,7 +1,7 @@
 import { useFloor } from "../floor/store";
 import type { Gist, Work } from "../hub/types";
 
-/** What the Floor last said a session is for and where it is: the latest
+/** What the floor last said a session is for and where it is: the latest
  *  turn of its that its hub wrote a gist of, on any hub's floor. */
 export const gistOf = (hubs: ReturnType<typeof useFloor.getState>["hubs"], session: string): Gist | null => {
   let best: Gist | null = null;
@@ -15,5 +15,5 @@ export const gistOf = (hubs: ReturnType<typeof useFloor.getState>["hubs"], sessi
   return best;
 };
 
-/** The session's gist, as the Floor has it. */
+/** The session's gist, as the floor has it. */
 export const useSessionGist = (session: string): Gist | null => useFloor((s) => gistOf(s.hubs, session));

@@ -190,7 +190,7 @@ export const PAUSED_WHY: Record<BossPlanPaused, string> = {
   plan_limit: "by plan limit",
 };
 
-/** Why a plan is paused, as its card and the Floor have it. */
+/** Why a plan is paused, as its card and Needs you have it. */
 type Paused = { paused?: BossPlan["paused"]; pausedWhy?: string | null };
 
 /** Why `p` is paused, after "Paused: ": the hub's own words when it says

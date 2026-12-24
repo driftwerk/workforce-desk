@@ -64,15 +64,6 @@ it("says Desk is using the browser, where and in which, and Stop stops it", asyn
   expect(useBrowser.getState().live).toEqual([]);
 });
 
-it("on the overseer's card shows only its own browser, and stops only that", async () => {
-  useBrowser.setState({ live: [live({ agent: "ben" }), live({ agent: "allan", host: "docs.example" })] });
-  render(<BrowserPill agent="allan" place="card" />);
-  expect(screen.getByRole("status").textContent).toContain("docs.example");
-  expect(screen.getByRole("status").textContent).not.toContain("more");
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop" })));
-  expect(stops()).toEqual([{ hub: "local", method: "POST", path: "/api/desk/browser/stop", body: { agent: "allan" } }]);
-});
-
 it("opens Settings → Browser to show what it did", () => {
   useBrowser.setState({ live: [live(), live({ agent: "ben" })] });
   render(<BrowserPill place="band" />);

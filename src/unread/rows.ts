@@ -207,10 +207,11 @@ export const unreadRows = (s: RowSources): UnreadRow[] => {
       count: 1,
       at: s.local.brief,
       title: "Desk report",
-      where: by && by !== "Desk" ? `From ${by}` : "On the Floor",
+      where: `From ${by || "Desk"}`,
       line: firstLine(s.brief.text),
       mark: { kind: "desk" },
-      open: null,
+      // Said in the overseer's DM, where it's read and answered.
+      open: local ? { kind: "agent", key: `${local.id}/${s.brief.by.id}` } : null,
       read: { at: s.local.brief, message: null },
       unread: before(s.local.brief),
     });

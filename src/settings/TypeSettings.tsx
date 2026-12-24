@@ -58,7 +58,7 @@ export function TypeSettings({ spec, onEdit }: { spec: ThemeSpec; onEdit: (patch
         <span className="small faint">Each kind of text is sized on its own, and saved with the theme.</span>
       </div>
       <div className="type-preview" aria-label="Type preview" data-testid="type-preview">
-        <span style={{ fontFamily: faceOf(f.display), fontSize: 22, fontWeight: 650 }}>Floor</span>
+        <span style={{ fontFamily: faceOf(f.display), fontSize: 22, fontWeight: 650 }}>Overview</span>
         <span className="muted" style={{ fontFamily: faceOf(f.ui), fontSize: f.size }}>
           4 working · 3 need you · 9 done today
         </span>

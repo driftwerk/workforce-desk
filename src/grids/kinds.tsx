@@ -1,47 +1,37 @@
-// Rooms, boards and the Floor in a grid's pane, beside sessions, agents and
-// terminals: each the view Desk already has (the room with its composer, the
-// board with its filters and drag, the Floor's main column), shown under the
-// pane's own header, which says what it is.
+// Rooms and boards in a grid's pane, beside sessions, agents and terminals:
+// each the view Desk already has (the room with its composer, the board with
+// its filters and drag), shown under the pane's own header, which says what
+// it is. A pane the Floor was put in, kept as saved, points to the Overview.
 
-import { createContext, useContext, useEffect, useId, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { Board, NARROW_PX } from "../board/BoardView";
 import { FILTERS, type BoardFilter } from "../board/board";
 import { useBoard } from "../board/store";
 import { hubNameOf, useSyncHubs } from "../board/syncStore";
 import { useChat } from "../chat/store";
-import { useFloorReads } from "../floor/Floor";
-import { FloorIds, FloorScope } from "../floor/scope";
-import { layoutSettled, useLayout } from "../groups/store";
-import { useHubLayout } from "../groups/hubLayout";
-import { useSettings } from "../settings/store";
 import { SYSTEM_TITLE, syncStatus, targetWords } from "../hub/boardSync";
 import { useDesk } from "../hub/store";
-import { useCrewFloor, FloorColumn, type CrewFloorRead } from "../overview/CrewFloor";
-import { useOverview } from "../overview/store";
 import { RoomPaneContext, type RoomPane } from "../rooms/inPane";
 import { useAuthor } from "../rooms/names";
 import { memberKey } from "../rooms/routing";
 import { RoomView } from "../rooms/RoomView";
 import { Marks, useRoomMarker } from "../unread/Marks";
-import type { Overview } from "../hub/types";
 import type { PaneContent } from "./engine";
 import { openInMain } from "./elsewhere";
 
 export type ViewKind = "room" | "board" | "floor";
 
-/** Below this width (px) a board's pane shows a column at a time, and the
- *  Floor's plan meters fold to a line each (grids.css, kept in step by
- *  kinds.test.tsx). */
+/** Below this width (px) a board's pane shows a column at a time
+ *  (grids.css, kept in step by kinds.test.tsx). */
 export const NARROW_PANE = NARROW_PX;
-/** Below this height (px) a board's pane shows its counts, and the Floor's
- *  how many are working, need you and are done. */
+/** Below this height (px) a board's pane shows its counts. */
 export const SHORT_PANE = 240;
 
 export const isView = (c: PaneContent | null | undefined): c is Extract<PaneContent, { kind: ViewKind }> =>
   c?.kind === "room" || c?.kind === "board" || c?.kind === "floor";
 
-/** A room, a board or the Floor, drawn small in its pane's header. */
+/** A room, a board or a kept Floor pane, drawn small in its pane's header. */
 export function KindIcon({ kind }: { kind: ViewKind }) {
   return (
     <svg className="gpane-kind" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -65,12 +55,12 @@ export function KindIcon({ kind }: { kind: ViewKind }) {
   );
 }
 
-/** What a room's, a board's or the Floor's pane header says. */
+/** What a room's, a board's or a Floor pane's header says. */
 export interface ViewLabel {
   kind: ViewKind;
   name: string;
   meta: string;
-  /** What it shows is gone: the room or board deleted, the group removed. */
+  /** What it shows is gone: the room or board deleted, or the retired Floor. */
   gone: boolean;
 }
 
@@ -81,7 +71,7 @@ const syncLine = (b: NonNullable<ReturnType<typeof useBoard.getState>["boards"][
   return `${SYSTEM_TITLE[b.sync.system]} ${targetWords(b.sync.system, b.sync.target)} · ${status.kind === "synced" ? "synced" : status.kind === "paused" ? "paused" : "sync problem"}`;
 };
 
-/** The header of a pane showing a room, a board or the Floor; null for
+/** The header of a pane showing a room, a board or a kept Floor; null for
  *  any other. */
 export function useViewLabel(content: PaneContent | null): ViewLabel | null {
   const room = useDesk((s) => (content?.kind === "room" ? s.rooms[content.room] : undefined));
@@ -94,8 +84,6 @@ export function useViewLabel(content: PaneContent | null): ViewLabel | null {
   );
   const kept = useSyncHubs((s) => s.hubs);
   const paired = useChat((s) => s.hubs);
-  const groups = useLayout().groups;
-  const settled = useLayoutSettled();
   if (content?.kind === "room") {
     if (!room) return { kind: "room", name: "Room", meta: roomsLoaded ? "no longer here" : "", gone: roomsLoaded };
     const members = room.members.map((m) => author(memberKey(m)).name);
@@ -111,25 +99,9 @@ export function useViewLabel(content: PaneContent | null): ViewLabel | null {
       gone: false,
     };
   }
-  if (content?.kind === "floor") {
-    if (!content.group) return { kind: "floor", name: "Floor", meta: "", gone: false };
-    const g = groups.find((x) => x.id === content.group);
-    // Joined so a name cut short in a narrow header keeps its space.
-    if (g) return { kind: "floor", name: `Floor ›\u00a0${g.name}`, meta: "", gone: false };
-    // The groups not read yet: no "removed group" for a moment.
-    return settled ? { kind: "floor", name: "Floor ›\u00a0a removed group", meta: "", gone: true } : { kind: "floor", name: "Floor", meta: "", gone: false };
-  }
+  if (content?.kind === "floor") return { kind: "floor", name: "Floor", meta: "now the Overview", gone: true };
   return null;
 }
-
-/** Whether the sidebar's groups are known for sure (see `layoutSettled`):
- *  until then a group's Floor isn't said to be of a removed group. */
-const useLayoutSettled = (): boolean => {
-  useHubLayout((s) => s.kept);
-  useHubLayout((s) => s.layout);
-  useSettings((s) => s.loaded);
-  return layoutSettled();
-};
 
 // ── Each kind's header extras ──────────────────────────────────────────────
 
@@ -170,43 +142,6 @@ export function BoardChips({ gridId, paneId }: { gridId: string; paneId: string 
 /** A room pane's badge: what's unread in it, as its sidebar row says. */
 export function RoomPaneMarks({ room }: { room: string }) {
   return <Marks badge={useRoomMarker(room)} />;
-}
-
-/** What a Floor pane reads, once for its header, its column and its short
- *  counts (none until the overview is read). */
-const FloorRead = createContext<CrewFloorRead | null>(null);
-
-/** Around a Floor pane, header and all: its group's scope, the Floor's
- *  reads (one for every Floor shown; see `useFloorReads`), and what it
- *  shows, worked out once. */
-export function FloorPaneScope({ group, children }: { group: string | null; children: ReactNode }) {
-  useFloorReads();
-  const overview = useOverview((s) => s.overview);
-  return (
-    <FloorScope.Provider value={group}>
-      {overview ? <ReadFloor overview={overview}>{children}</ReadFloor> : children}
-    </FloorScope.Provider>
-  );
-}
-
-function ReadFloor({ overview, children }: { overview: Overview; children: ReactNode }) {
-  return <FloorRead.Provider value={useCrewFloor(overview)}>{children}</FloorRead.Provider>;
-}
-
-/** "3 working · 1 needs you · 4 done today", of the Floor a pane shows. */
-export function FloorMeta({ id }: { id?: string }) {
-  const read = useContext(FloorRead);
-  if (!read) return null;
-  const { counts } = read;
-  return (
-    <span id={id} className="gpane-meta">
-      {counts.working} working ·{" "}
-      <span className={counts.needsYou ? "state-blocked strong" : undefined}>
-        {counts.needsYou} need{counts.needsYou === 1 ? "s" : ""} you
-      </span>{" "}
-      · {counts.doneToday} done today
-    </span>
-  );
 }
 
 // ── Bodies ─────────────────────────────────────────────────────────────────
@@ -260,59 +195,15 @@ export function BoardPaneBody({ gridId, paneId, board }: { gridId: string; paneI
   return <Board pane={pane} />;
 }
 
-/** The Floor's main column in a pane: everything's, or one group's. A
- *  short pane says how many are working, need you and are done. */
-export function FloorPaneBody({ group }: { group: string | null }) {
-  const overview = useOverview((s) => s.overview);
-  const read = useContext(FloorRead);
-  const groups = useLayout().groups;
-  const settled = useLayoutSettled();
-  const ids = useId();
-  if (group && !groups.some((g) => g.id === group) && !settled) {
-    return (
-      <div className="pane-note">
-        <p className="muted small">Reading the Floor…</p>
-      </div>
-    );
-  }
-  if (group && !groups.some((g) => g.id === group)) {
-    return (
-      <div className="pane-note">
-        <p className="muted small">This group is no longer in the sidebar, so its Floor has nothing to show.</p>
-      </div>
-    );
-  }
-  if (!overview || !read) {
-    return (
-      <div className="pane-note">
-        <p className="muted small">Reading the Floor…</p>
-      </div>
-    );
-  }
+/** A pane the Floor was put in: the Floor is the Overview now, a
+ *  dashboard the main window shows. */
+export function FloorPaneBody() {
   return (
-    <FloorIds.Provider value={`${ids}-`}>
-      <FloorColumn overview={overview} read={read} scrollKey={null} className="crew-floor-main floor-in-pane" />
-      <FloorShort counts={read.counts} />
-    </FloorIds.Provider>
-  );
-}
-
-/** The Floor in a short pane: its counts, each with its dot. */
-function FloorShort({ counts }: { counts: CrewFloorRead["counts"] }) {
-  return (
-    <ul className="floor-short" aria-label="Counts">
-      <li>
-        <span className="dot dot-working" aria-hidden="true" />
-        {counts.working} working
-      </li>
-      <li>
-        <span className="dot dot-blocked" aria-hidden="true" />
-        {counts.needsYou} need{counts.needsYou === 1 ? "s" : ""} you
-      </li>
-      <li>
-        <span className="dot dot-done" aria-hidden="true" />
-        {counts.doneToday} done
-      </li>
-    </ul>
+    <div className="pane-note">
+      <p className="muted small">The Floor is now the Overview: a dashboard of what runs and what waits on you.</p>
+      <button type="button" className="btn btn-sm" onClick={() => openInMain({ kind: "overview" })}>
+        Open the Overview
+      </button>
+    </div>
   );
 }

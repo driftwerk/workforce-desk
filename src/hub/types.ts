@@ -545,7 +545,7 @@ export interface AccountSide {
   name: string;
 }
 
-/** A Floor need about the person's accounts. */
+/** A need about the person's accounts. */
 export type AccountNeed =
   | { kind: "limit"; id: string; engine: Engine; from: AccountSide; to: AccountSide; sessions: string[]; resetsAt: string | null }
   | { kind: "allFull"; id: string; engine: Engine; resets: [AccountSide, string | null][] }
@@ -743,7 +743,7 @@ export type BreakerLevel =
   | { level: "steered"; reason: BreakerReason; at: string }
   | { level: "held"; reason: BreakerReason; since: string; until: string; kept: boolean };
 
-/** One of Desk's breakers: what it holds, and what the Floor asks of it. */
+/** One of Desk's breakers: what it holds, and what Needs you asks of it. */
 export interface BreakerView {
   /** `session:<id>`, `agent:<id>`, `pool:desk`, `pool:group:<id>`. */
   subject: string;
@@ -1128,7 +1128,7 @@ export interface BossWatch {
   failures: number;
 }
 
-/** One of your conversations with a boss, as the Floor shows it. */
+/** One of your conversations with a boss, as the floor reads it. */
 export interface BossWorkOf {
   /** `main`, or the bossed group's key: never shown. */
   scope: string;
@@ -1743,7 +1743,7 @@ export type DecideRef =
    *  the unattended work that asked it, in words ("the scheduled job
    *  “Daily books”"). */
   | { kind: "routed"; requestId: string; chat?: string; from?: string }
-  /** A batch of routed approvals, by the requests of it the Floor shows:
+  /** A batch of routed approvals, by the requests of it Needs you shows:
    *  the answer is given to each. `chat` and `from` are as a routed
    *  approval's. */
   | { kind: "batch"; batch: string; requestIds: string[]; chat?: string; from?: string }
@@ -1776,7 +1776,7 @@ export type Answer = { kind: "decide"; at: DecideRef } | { kind: "terminal" } | 
 
 /** An agent (its id), a Desk session (its id) on a hub, or Desk itself
  *  (what its breaker holds new sessions for: `pool:…`). A boss, as a plan's
- *  need names it, is `manager`: the Floor reads it as the agent it is. */
+ *  need names it, is `manager`: Desk reads it as the agent it is. */
 export interface Who {
   kind: "agent" | "session" | "desk" | "manager";
   id: string;
@@ -1904,7 +1904,7 @@ export interface FloorView {
  *  boss's), or one sidebar group. */
 export type Scope = { kind: "ungrouped" } | { kind: "group"; group: string };
 
-/** An overseer, as the Floor shows it at the head of its section. */
+/** An overseer, as the floor reads it for its section. */
 export interface BossView {
   scope: Scope;
   agent: string;
@@ -1963,7 +1963,7 @@ export interface PlanTally {
   holding?: string[];
 }
 
-/** A plan as the Floor shows it in its group's section. */
+/** A plan as the floor reads it for its group's section. */
 export interface PlanProgress {
   id: string;
   goal: string;
@@ -2640,7 +2640,7 @@ export interface TicketStartText {
 
 // ── A boss's plans: a goal broken into tickets, approved before it runs ──
 
-/** The Floor's names for the same: a plan's state and its tickets' tally. */
+/** The floor's names for the same: a plan's state and its tickets' tally. */
 export type BossPlanState = PlanState;
 
 /** Why a plan that would run starts nothing. */
@@ -2680,8 +2680,8 @@ export interface BossPlan {
   /** What it may spend: as approved, or as proposed before it is; none is
    *  no budget of its own. Absent from hubs before plan budgets. */
   budget?: PlanBudget | null;
-  /** What holds its new starts while Desk's breaker does, in the Floor's
-   *  words: Continue on the Floor. */
+  /** What holds its new starts while Desk's breaker does, in Needs you's
+   *  words: Continue in Needs you. */
   held?: string | null;
   /** How many sessions it runs at once: its own limit within its boss's,
    *  as the hub's runner counts them; null while no boss of it oversees,

@@ -1,5 +1,5 @@
-/* The Floor's Right now, plan and Today cards, and the needs Activity
-   answers in place. Every colour comes from the theme's tokens. */
+/* The cards of what needs you, the plans, spend and the boss's work, and
+   their rows. Every colour comes from the theme's tokens. */
 
 .floor-card {
   border: 1px solid var(--border);
@@ -33,36 +33,9 @@
   white-space: nowrap;
 }
 
-/* ── Right now ──────────────────────────────────────────────────────────── */
+/* ── A row ──────────────────────────────────────────────────────────────── */
 
-.right-now-summary {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.55;
-}
-.right-now-col {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.right-now-col .ov-label {
-  margin-bottom: 4px;
-}
-/* A long list scrolls under its label rather than lengthening the page. */
-.right-now-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: min(440px, 55vh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  min-width: 0;
-}
 /* What an agent or session is for reads first, in the text's own colour. */
-.floor-entry-purpose {
-  color: var(--text);
-}
 .floor-item {
   display: flex;
   flex-direction: column;
@@ -121,14 +94,8 @@
   border-color: var(--ansi-red);
 }
 
-/* ── Needs, answered in Activity ────────────────────────────────────────── */
+/* ── What needs you, answered in place ──────────────────────────────────── */
 
-.activity-needs {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 0;
-}
 .floor-need-acts {
   border: 1px solid color-mix(in srgb, var(--blocked) 40%, var(--border));
   border-radius: var(--radius-sm);
@@ -170,20 +137,6 @@
   padding: 0 11px;
   font-size: 12px;
   font-weight: 600;
-}
-.floor-answered {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-}
-.ev-open .ev-reason {
-  color: var(--blocked);
-}
-.ev-resolved .ev-text {
-  color: var(--muted);
 }
 
 /* ── Plans ──────────────────────────────────────────────────────────────── */
@@ -553,79 +506,6 @@
   flex-wrap: wrap;
 }
 
-/* ── Today ──────────────────────────────────────────────────────────────── */
-
-.today-legend {
-  display: flex;
-  gap: 12px;
-  margin-left: auto;
-}
-.today-key {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  vertical-align: -1px;
-}
-.today-grid {
-  display: grid;
-  grid-template-columns: minmax(90px, 160px) minmax(0, 1fr);
-  gap: 6px 12px;
-  align-items: center;
-}
-.today-name {
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.today-lane {
-  position: relative;
-  height: 14px;
-  border-radius: 4px;
-  background: var(--sunken);
-}
-.today-span {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-radius: 4px;
-}
-.span-working {
-  background: var(--working);
-}
-.span-waiting {
-  background: var(--blocked);
-}
-.span-background {
-  background: repeating-linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--working) 55%, transparent) 0 4px,
-    color-mix(in srgb, var(--working) 20%, transparent) 4px 8px
-  );
-}
-.today-now {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  right: 0;
-  width: 2px;
-  background: var(--signal);
-}
-.today-axis {
-  position: relative;
-  height: 16px;
-}
-.today-axis span {
-  position: absolute;
-  transform: translateX(-50%);
-}
-.today-axis .today-now-label {
-  right: 0;
-  transform: none;
-  color: var(--text);
-}
-
 /* ── Ledger ─────────────────────────────────────────────────────────────── */
 
 .ledger-panel .rpanel-body,
@@ -680,9 +560,6 @@
 
 /* ── Who oversees the crew ──────────────────────────────────────────────── */
 
-.floor-card-head .floor-card-close {
-  margin-left: auto;
-}
 .overseer-who {
   display: flex;
   align-items: center;
@@ -694,9 +571,6 @@
 .overseer-foot {
   display: flex;
   justify-content: flex-end;
-}
-.overseer-work .boss-banner {
-  margin: 0;
 }
 
 /* ── A conversing boss's work list and watches ──────────────────────────── */

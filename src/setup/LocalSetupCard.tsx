@@ -2,7 +2,7 @@ import { useHost } from "../shell/host";
 import { useSetup } from "./store";
 
 /** On Windows before Desk is set up in WSL, once the person chose "Not
- *  now": local agents and sessions can't run yet, and the Floor says so
+ *  now": local agents and sessions can't run yet, and Dashboards say so
  *  with the way back, rather than leaving them quietly dead. */
 export function LocalSetupCard() {
   const needed = useHost((h) => h.platform === "windows" && h.host === null);

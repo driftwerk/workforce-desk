@@ -1,7 +1,7 @@
 // A boss that runs as one conversation keeps a work list (what it owes, who
 // holds each piece, what it waits on) and watches (the waits it started
-// itself). The Floor shows them beside its plans, and a session's tile says
-// which item of it the session holds.
+// itself). Its conversation shows them, and a session says which item of it
+// the session holds.
 
 import { useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
@@ -9,9 +9,7 @@ import { agentKey, type Agent } from "../chat/types";
 import { useSessionName } from "../groups/names";
 import { useDesk } from "../hub/store";
 import type { BossHolder, BossState, BossWatch, BossWork, BossWorkItem } from "../hub/types";
-import { useLocalAgent } from "../overview/people";
-import { useOutOfSight } from "../panels/Stage";
-import { conversing, shownStanding, useBossStates, useBossWork, useBossWorks } from "../rooms/bossState";
+import { conversing, useBossStates, useBossWorks } from "../rooms/bossState";
 import { dayClock } from "./time";
 
 const OPEN: ReadonlySet<BossWorkItem["state"]> = new Set(["open", "doing", "waiting"]);
@@ -56,7 +54,7 @@ export const useHolding = (session: string | null | undefined): Held | null => {
   return session ? (holdingsOf(works, states).get(session.toLowerCase()) ?? null) : null;
 };
 
-/** A tile's word that its session holds an item of a boss's work list. */
+/** A session's word that it holds an item of a boss's work list. */
 export function Holding({ session }: { session: string | null | undefined }) {
   const held = useHolding(session);
   const boss = useChat((s) => (held ? s.roster.find((a) => agentKey(a) === splitKey(held.boss).agent)?.name : undefined));
@@ -67,18 +65,6 @@ export function Holding({ session }: { session: string | null | undefined }) {
     </span>
   );
 }
-
-/** A conversing boss of this computer's hub, as the Floor shows it while
- *  in sight: its agent, where its conversation stands, its work and how
- *  many of its items are open, as the hub counts them. */
-export const useLocalBossWork = (id: string | null | undefined) => {
-  const agent = useLocalAgent(id);
-  const hub = useChat((s) => s.hubs.find((h) => h.local));
-  const shown = !useOutOfSight();
-  const { state, work } = useBossWork(agent ? agentKey(agent) : null, hub, agent?.id, shown);
-  const open = conversing(state) ? state.conversations.reduce((n, c) => n + c.openWork, 0) : 0;
-  return { agent, hub, conversing: conversing(state), standing: shownStanding(state), work, open };
-};
 
 const STATE_WORDS: Record<BossWorkItem["state"], string> = {
   open: "to do",
@@ -187,7 +173,7 @@ function Watch({ watch, now }: { watch: BossWatch; now: number }) {
 
 /** A conversing boss's work lists and open watches, in all its
  *  conversations with you: `open` of its items open, as the hub counts
- *  them, past those the Floor is shown. */
+ *  them, past those Desk is shown. */
 export function BossWorkLists({ work, open, boss, now }: { work: BossWork | null | undefined; open: number; boss: Agent; now: number }) {
   if (work === null) return null;
   const items = work?.conversations.flatMap((c) => c.work) ?? [];

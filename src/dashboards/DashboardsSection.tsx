@@ -3,21 +3,38 @@ import { useChat } from "../chat/store";
 import { Said, useRun } from "../calendars/run";
 import { MoreIcon } from "../groups/rows";
 import { useDesk } from "../hub/store";
+import { useSettings } from "../settings/store";
 import { SideSection } from "../shell/SideSection";
+import { ariaKeys, shortcutLabel, withDigit } from "../shortcuts/keys";
 import { Confirm } from "../ui/Confirm";
 import { Menu } from "../ui/Menu";
 import { RenameField } from "../ui/RenameField";
 import type { Dashboard } from "./api";
-import { dashboardsHub, deleteDashboard, newDashboard, openDashboard, renameDashboard, useDashboards } from "./store";
+import { OVERVIEW, dashboardsHub, deleteDashboard, newDashboard, openDashboard, openOverview, renameDashboard, shownDashboard, useDashboards } from "./store";
 import "../styles/dashboards.css";
+
+/** Go to's first number, which opens the Overview. */
+function useOverviewKey(): string | null {
+  const goTo = useSettings((s) => s.keys.goTo);
+  return goTo ? withDigit(goTo, 1) : null;
+}
+
+/** A row's lit state and its Go to key, as `title` and `aria-keyshortcuts`. */
+const rowProps = (name: string, on: boolean, key: string | null) => ({
+  className: `gi dash-row${on ? " on" : ""}`,
+  "aria-current": on ? ("page" as const) : undefined,
+  title: key ? `${name} (${shortcutLabel(key)})` : undefined,
+  "aria-keyshortcuts": key ? ariaKeys(key) : undefined,
+});
 
 function Row({ dashboard, onMenu }: { dashboard: Dashboard; onMenu: (at: { x: number; y: number }, from: HTMLElement) => void }) {
   const shown = useDesk((s) => s.view === "dashboard");
-  const picked = useDashboards((s) => s.open === dashboard.id);
-  const on = shown && picked;
+  const picked = useDashboards((s) => shownDashboard(s)?.id === dashboard.id);
+  const overview = useDashboards((s) => shownDashboard({ dashboards: s.dashboards, open: null })?.id === dashboard.id);
+  const key = useOverviewKey();
   return (
     <li className="gi-wrap side-item">
-      <button type="button" className={`gi dash-row${on ? " on" : ""}`} aria-current={on ? "page" : undefined} onClick={() => openDashboard(dashboard.id)}>
+      <button type="button" {...rowProps(dashboard.name, shown && picked, overview ? key : null)} onClick={() => openDashboard(dashboard.id)}>
         <span className="gi-name">{dashboard.name}</span>
       </button>
       <button
@@ -36,8 +53,25 @@ function Row({ dashboard, onMenu }: { dashboard: Dashboard; onMenu: (at: { x: nu
   );
 }
 
-/** The sidebar's Dashboards: each of yours, then a new one. Shown when
- *  Desk's own hub keeps your Library. */
+function Unhubbed() {
+  const on = useDesk((s) => s.view === "dashboard");
+  const key = useOverviewKey();
+  return (
+    <SideSection id="dashboards" label="Dashboards">
+      <ul className="grp-items" aria-label="Dashboards">
+        <li className="gi-wrap side-item">
+          <button type="button" {...rowProps(OVERVIEW, on, key)} onClick={openOverview}>
+            <span className="gi-name">{OVERVIEW}</span>
+          </button>
+        </li>
+      </ul>
+    </SideSection>
+  );
+}
+
+/** The sidebar's Dashboards: each of yours, then a new one; while Desk's
+ *  own hub isn't there to keep them, the Overview's row alone, whose view
+ *  says why (and, on Windows, how to set it up). */
 export function DashboardsSection() {
   const hub = useChat(dashboardsHub);
   const dashboards = useDashboards((s) => s.dashboards);
@@ -45,7 +79,7 @@ export function DashboardsSection() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Dashboard | null>(null);
   const { said, run } = useRun();
-  if (!hub) return null;
+  if (!hub) return <Unhubbed />;
   const add = () => void run(newDashboard);
   return (
     <SideSection id="dashboards" label="Dashboards" newLabel="New dashboard" onNew={add}>

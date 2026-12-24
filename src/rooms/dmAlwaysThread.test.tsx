@@ -48,6 +48,7 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 /** A boss that runs as one conversation, with its work channels as `channels` says. */
 const boss = (channels: string | undefined) => ({
   "/state": { runtime: "conversation", conversations: [] },
+  "/work": { runtime: "conversation", conversations: [] },
   "/updates": {
     settings: channels === undefined ? {} : { channels },
     preset: "balanced",

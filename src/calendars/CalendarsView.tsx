@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
-import { useMinute } from "../floor/RightNow";
+import { useMinute } from "../floor/time";
 import { Popover } from "../ui/Popover";
 import { plainError } from "../ui/plainError";
 import { SegRadios } from "../ui/Segmented";

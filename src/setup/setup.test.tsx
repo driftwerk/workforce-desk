@@ -29,10 +29,10 @@ const { useOverview } = await import("../overview/store");
 const { NO_SETUP, useSettings } = await import("../settings/store");
 const { useUi } = await import("../shell/ui");
 const { SetupGuide, helpText } = await import("./SetupGuide");
-const { SetupLauncher, SetupOnFloor } = await import("./SetupLauncher");
+const { SetupLauncher, SetupOnDashboard } = await import("./SetupLauncher");
 const { leftOf, useFacts, watchFacts } = await import("./steps");
 const { laterSetup } = await import("../settings/store");
-const { SetupInDm, useSetupViews } = await import("./slot");
+const { SetupInDm, SetupNotice, useSetupViews } = await import("./slot");
 const { searchSections } = await import("../settings/search");
 
 const desk = {
@@ -184,9 +184,9 @@ describe("first-run setup", () => {
     });
   });
 
-  it("shows in Desk's agent's DM and on the Floor only once the main window put it there", () => {
+  it("shows in Desk's agent's DM and above the dashboard only once the main window put it there", () => {
     useSettings.getState().set({ setup: { started: true, closed: false, skipped: [] } });
-    useSetupViews.setState({ inDm: null, onFloor: null });
+    useSetupViews.setState({ inDm: null, onDashboard: null });
     const { unmount } = render(<SetupInDm agent={desk} />);
     expect(screen.queryByRole("article", { name: "Set up Desk" })).toBeNull();
     unmount();
@@ -197,14 +197,26 @@ describe("first-run setup", () => {
     expect(screen.getByRole("article", { name: "Set up Desk" })).toBeTruthy();
   });
 
-  it("on the Floor, says it in full without an agent, else offers to go back to it", () => {
+  it("above the dashboard, and only there, without an agent", () => {
     useSettings.getState().set({ setup: { started: true, closed: false, skipped: [] } });
-    const { unmount } = render(<SetupOnFloor />);
+    useChat.setState({ roster: [] });
+    render(<SetupLauncher />);
+    act(() => useDesk.setState({ view: "rooms" }));
+    const { unmount } = render(<SetupNotice />);
+    expect(screen.queryByRole("article", { name: "Set up Desk" })).toBeNull();
+    act(() => useDesk.setState({ view: "dashboard" }));
+    expect(screen.getByRole("article", { name: "Set up Desk" })).toBeTruthy();
+    unmount();
+  });
+
+  it("above the dashboard, says it in full without an agent, else offers to go back to it", () => {
+    useSettings.getState().set({ setup: { started: true, closed: false, skipped: [] } });
+    const { unmount } = render(<SetupOnDashboard />);
     fireEvent.click(screen.getByRole("button", { name: "Continue with Desk" }));
     expect(useChat.getState().panelAgent).toBe("local/desk");
     unmount();
     useChat.setState({ roster: [] });
-    render(<SetupOnFloor />);
+    render(<SetupOnDashboard />);
     expect(screen.getByRole("article", { name: "Set up Desk" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Ask .* to help/ })).toBeNull();
   });

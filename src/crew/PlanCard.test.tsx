@@ -18,7 +18,7 @@ vi.mock("../platform", async (real) => ({ ...(await real<typeof import("../platf
 
 let plans: PlanHub;
 let viewport: FakeViewport;
-/** Each decide the card sent, as the Floor sends them. */
+/** Each decide the card sent, as Needs you sends them. */
 let decided: unknown[];
 const allow = (revision: number) => ({ at: { kind: "plan", plan: PLAN, revision }, choice: "allow" });
 
@@ -241,7 +241,7 @@ describe("a plan's budget", () => {
     await show();
     expect(within(card()).getByText("Spent $41 of $40 in all · 102%, shared by the plan's sessions")).toBeTruthy();
     expect(card().textContent).toContain(
-      "New starts are held: Refunds is over its budget for the whole plan. Continue on the Floor lets them start again. Continued while it is over a budget for the whole plan, the plan runs uncapped for the rest of its run.",
+      "New starts are held: Refunds is over its budget for the whole plan. Continue in Needs you lets them start again. Continued while it is over a budget for the whole plan, the plan runs uncapped for the rest of its run.",
     );
     expect(card().textContent).toContain("· held: over the plan's budget");
     // A total never resets: no time is given for it.
@@ -415,7 +415,7 @@ describe("a running plan", () => {
     expect(usePlans.getState().seen[PLAN]).toBe(2);
   });
 
-  it("scrolls to the card the Floor's Look asked for, and counts it seen", async () => {
+  it("scrolls to the card Needs you's Look asked for, and counts it seen", async () => {
     viewport.visible = false;
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;

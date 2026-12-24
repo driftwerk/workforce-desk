@@ -166,7 +166,7 @@ describe("under a terminal session", () => {
     expect(useLine.getState().asked.q1).toBe("dismissed");
   });
 
-  it("goes when the question is dismissed elsewhere (the Floor), as the hub says", async () => {
+  it("goes when the question is dismissed elsewhere (Needs you), as the hub says", async () => {
     thread = [went("q1", "Keep the old table?")];
     const { container } = await show();
     expect(screen.getByRole("status")).toBeTruthy();
