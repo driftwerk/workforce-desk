@@ -125,6 +125,15 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(why) = device.follow_network(move |over| hears.network(over)) {
         tracing::warn!(error = %why, "the phone's network can't be followed");
     }
+    let hears = Arc::clone(&computers);
+    let uncovered = move || {
+        hears.uncovered();
+        let computers = Arc::clone(&hears);
+        spawn(async move { computers.open() });
+    };
+    if let Err(why) = device.follow_active(uncovered) {
+        tracing::warn!(error = %why, "the app can't tell when it is used again");
+    }
     app.manage(computers);
     open_page(app.handle())?;
     Ok(())
@@ -138,7 +147,10 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
                 if load.event() == PageLoadEvent::Started {
                     window.state::<Calls>().forget();
                     window.state::<Sockets>().close_all();
-                    if let Err(why) = window.state::<Pairing>().stop(&window.state()) {
+                    if let Err(why) = window
+                        .state::<Pairing>()
+                        .stop(&window.state::<Device<Wry>>())
+                    {
                         tracing::warn!(error = %why, "the camera couldn't be stopped");
                     }
                 }
@@ -158,10 +170,6 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
         WindowEvent::Resumed => {
             computers.returns();
             spawn(async move { computers.came_forward() });
-        }
-        WindowEvent::Focused(true) => {
-            computers.uncovered();
-            spawn(async move { computers.open() });
         }
         _ => {}
     }

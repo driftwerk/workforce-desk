@@ -34,6 +34,11 @@ pub enum Style {
     System,
 }
 
+#[derive(Serialize)]
+struct Follow {
+    events: Channel,
+}
+
 pub struct Device<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> Device<R> {
@@ -55,10 +60,6 @@ impl<R: Runtime> Device<R> {
         &self,
         hears: impl Fn(Option<String>) + Send + Sync + 'static,
     ) -> Result<()> {
-        #[derive(Serialize)]
-        struct Follow {
-            events: Channel,
-        }
         #[derive(Deserialize)]
         struct Path {
             over: Option<String>,
@@ -71,6 +72,18 @@ impl<R: Runtime> Device<R> {
         });
         self.0
             .run_mobile_plugin::<IgnoredAny>("followNetwork", Follow { events })
+            .map(drop)
+    }
+
+    /// Tells `hears` each time the app is what the person uses again: come to
+    /// the front, or no longer covered by Control Center or a call.
+    pub fn follow_active(&self, hears: impl Fn() + Send + Sync + 'static) -> Result<()> {
+        let events = Channel::new(move |_| {
+            hears();
+            Ok(())
+        });
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("followActive", Follow { events })
             .map(drop)
     }
 

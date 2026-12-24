@@ -14,6 +14,7 @@ class DevicePlugin: Plugin {
   private weak var webview: WKWebView?
   private let cover = UIView()
   private let network = NWPathMonitor()
+  private var active: Channel?
   private var asked: Invoke?
   private var scanner: Scanner?
 
@@ -28,6 +29,9 @@ class DevicePlugin: Plugin {
     center.addObserver(
       self, selector: #selector(unhide), name: UIApplication.willEnterForegroundNotification,
       object: nil)
+    center.addObserver(
+      self, selector: #selector(activated), name: UIApplication.didBecomeActiveNotification,
+      object: nil)
   }
 
   /// iOS keeps a picture of the app as it leaves, for the app switcher.
@@ -38,6 +42,17 @@ class DevicePlugin: Plugin {
   }
 
   @objc private func unhide() { cover.removeFromSuperview() }
+
+  @objc private func activated() {
+    let nothing: JsonObject = [:]
+    active?.send(nothing)
+  }
+
+  @objc func followActive(_ invoke: Invoke) throws {
+    let events = try invoke.parseArgs(Follow.self).events
+    DispatchQueue.main.async { self.active = events }
+    invoke.resolve()
+  }
 
   @objc func scan(_ invoke: Invoke) {
     DispatchQueue.main.async {

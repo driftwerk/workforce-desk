@@ -70,3 +70,22 @@ jobs:
         run: npm run tauri ios build -- --debug --target aarch64-sim --ci -- --locked
       - name: Simulator build, as released
         run: npm run tauri ios build -- --target aarch64-sim --ci -- --locked
+      - name: It starts
+        timeout-minutes: 10
+        run: |
+          phone=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          log="$RUNNER_TEMP/desk.log"
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl install "$phone" src-tauri/gen/apple/build/arm64-sim/Desk.app
+          pid=$(xcrun simctl launch --stdout="$log" --stderr="$log" "$phone" xyz.driftwerk.desk.mobile | awk '{ print $NF }')
+          sleep 20
+          xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/first-screen.png"
+          cat "$log"
+          kill -0 "$pid" || { echo "::error::Desk is gone after starting"; exit 1; }
+          ! grep -E "panicked at|Fatal error" "$log"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: ${{ !cancelled() }}
+        with:
+          name: first-screen
+          path: ${{ runner.temp }}/first-screen.png
+          if-no-files-found: ignore
