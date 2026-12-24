@@ -147,6 +147,24 @@ describe("what needs the person", () => {
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
     expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Yearly" } });
   });
+
+  it("answers an item only as it was read", async () => {
+    const asked = (title: string, revision: string) => item("i", { title, revision, choices: [{ label: "Yes", suggested: true }] });
+    const hub = hubOf({ items: [asked("Hide it for a day?", "r1")] });
+    await open1(hub);
+    fireEvent.click(await screen.findByText("Hide it for a day?"));
+    hub.people.sam!.items = [asked("Hide it for good?", "r2")];
+    press("Answer");
+    press(await over().findByRole("button", { name: "Show it as it is now" }).then((b) => b.textContent!));
+    expect(over().getByText("Hide it for good?")).toBeDefined();
+    expect(hub.people.sam!.items).toHaveLength(1);
+    press("Answer");
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+    expect(native.asked.filter((a) => a.path.endsWith("/i/answer")).map((a) => a.body)).toEqual([
+      { answer: "Yes", revision: "r1" },
+      { answer: "Yes", revision: "r2" },
+    ]);
+  });
 });
 
 describe("what is only last known", () => {

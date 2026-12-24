@@ -197,6 +197,7 @@ export const followDesks = (): (() => void) => {
 };
 
 const NEEDS_FACE_ID = "phone_needs_face_id";
+const REWORDED = "item_reworded";
 
 const answered = (id: string, key: string, how: Answered | null): void => {
   if (!following.has(id)) return;
@@ -224,6 +225,11 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
       return false;
     }
     await readNeeds(id);
+    if (e instanceof HubError && e.code === REWORDED) {
+      const reread = useLive.getState().fresh[id]?.needs === "read";
+      answered(id, at, reread ? null : { state: "failed", why: e.message });
+      return false;
+    }
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) {
       answered(id, at, null);
       useLive.setState({ news: "That was already answered." });
@@ -238,7 +244,7 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
 export const decide = (id: string, key: string, at: DecideRef, choice: Choice): Promise<boolean> =>
   giving(id, key, (c) => floorOf(hubOf(c)).decide(at, choice));
 
-export const actOn = (id: string, key: string, item: string, act: NeedAct): Promise<boolean> =>
-  giving(id, key, (c) => needsOf(hubOf(c)).act(item, act));
+export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promise<boolean> =>
+  giving(id, key, (c) => needsOf(hubOf(c)).act(item.id, { ...act, revision: item.revision }));
 
 export const heardNews = (): void => useLive.setState({ news: null });

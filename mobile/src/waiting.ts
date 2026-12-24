@@ -45,11 +45,11 @@ const COMPUTER_ONLY: ReadonlySet<DecideRef["kind"]> = new Set(["prompt", "config
  *  allowing it would answer nothing. */
 const isQuestion = (need: Need): boolean => need.kind === "question" || !!need.options?.length;
 
-export const phoneMayAllow = (need: Need, at: DecideRef): boolean => !isQuestion(need) && !COMPUTER_ONLY.has(at.kind);
+export const phoneMayAllow = (need: Need, at: DecideRef): boolean => !need.needsFaceId && !isQuestion(need) && !COMPUTER_ONLY.has(at.kind);
 
-/** Whether a plan's need is a change to one that runs: the hub says it in
- *  the ask alone. */
-const isPlanChange = (need: Need): boolean => need.ask.startsWith("Plan change:");
+/** Whether a plan's need is a change to one that runs: an older hub says it
+ *  in the ask alone. */
+const isPlanChange = ({ plan, ask }: Need): boolean => (plan ? plan === "change" : ask.startsWith("Plan change:"));
 
 /** How many requests one answer settles. */
 const manyOf = (at: DecideRef): number => (at.kind === "batch" ? at.requestIds.length : 1);
@@ -93,7 +93,7 @@ export const sameAsk = (a: Waiting, b: Waiting): boolean => JSON.stringify(asked
 const askedOf = (w: Waiting): unknown[] =>
   w.from === "floor"
     ? [w.need.ask, w.need.why ?? null, w.need.options ?? null, w.need.answer]
-    : [w.item.title, w.item.what, w.item.why ?? null, w.item.choices, w.item.forYou];
+    : [w.item.revision ?? null, w.item.title, w.item.what, w.item.why ?? null, w.item.holdingUp ?? null, w.item.choices, w.item.forYou];
 
 const KINDS: Record<Item["kind"], string> = {
   decision: "Decision",

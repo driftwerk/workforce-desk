@@ -50,6 +50,9 @@ describe("answering", () => {
   it("never offers to allow a question, which that wouldn’t answer", () =>
     expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { kind: "question", options: ["Yes", "No"] }))).toEqual(["Don’t answer"]));
 
+  it("never offers to allow what the computer says takes Face ID", () =>
+    expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { needsFaceId: true }))).toEqual(["Don’t allow"]));
+
   it("says how many a batch is", () => {
     expect(labels(asks({ kind: "batch", batch: "b", requestIds: ["1", "2", "3"] }))).toEqual(["Deny all", "Approve all 3"]);
     expect(labels(asks({ kind: "batch", batch: "b", requestIds: ["1"] }))).toEqual(["Don’t allow", "Allow once"]);
@@ -57,6 +60,8 @@ describe("answering", () => {
 
   it("turns down a change to a plan, and never a new one, which that would leave waiting", () => {
     expect(labels(asks(plan, { ask: "Plan change: two more tickets" }))).toEqual(["Turn down the change"]);
+    expect(labels(asks(plan, { ask: "Two more tickets", plan: "change" }))).toEqual(["Turn down the change"]);
+    for (const kind of ["new", "paused"] as const) expect(labels(asks(plan, { ask: "Plan change: its own name", plan: kind }))).toEqual([]);
     expect(labels(asks(plan, { ask: "Approve Desk's plan: Faster search" }))).toEqual([]);
     expect(labels(asks(plan, { ask: "Desk's plan is paused: a ticket keeps failing to start" }))).toEqual([]);
   });

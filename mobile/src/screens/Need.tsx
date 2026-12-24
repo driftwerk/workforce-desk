@@ -151,7 +151,7 @@ const ItemWords = ({ item }: { item: Item }) => (
 
 function ItemAnswers({ computer, item, at, giving: { busy, away, settle } }: { computer: Computer; item: Item; at: string; giving: Giving }) {
   const [picked, pick] = useState<string | null>(item.choices.find((c) => c.suggested)?.label ?? null);
-  const act = (what: NeedAct) => settle(actOn(computer.id, at, item.id, what));
+  const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
   const elsewhere = !!item.approval || !!item.plan || !!item.session;
   const chosen = item.choices.some((c) => c.label === picked) ? picked : null;
   return (

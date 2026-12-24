@@ -1801,6 +1801,11 @@ export interface Need {
   since: string;
   place: Place;
   answer: Answer;
+  /** What a plan's need asks: to run it, to run it as changed, or to go on
+   *  after its tickets kept failing. Absent otherwise, and from older hubs. */
+  plan?: "new" | "change" | "paused";
+  /** A phone's floor only: allowing it takes the person's Face ID. */
+  needsFaceId?: boolean;
   /** The sidebar group it is in now, as this computer's hub stamps its own
    *  items for the person who holds its Desk; absent when ungrouped, and
    *  from other hubs and older ones. */

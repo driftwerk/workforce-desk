@@ -122,6 +122,8 @@ export class SharedHub {
       const id = decodeURIComponent(act[1]!);
       const item = mine.items.find((i) => i.id === id);
       if (!item) return refused(404, "That is gone.");
+      const { revision } = body as { revision?: string };
+      if (revision && revision !== item.revision) return refused(409, "This changed since you read it: read it again, then answer.", "item_reworded");
       this.change(person, ({ items }) => ({ items: items.filter((i) => i !== item) }));
       return ok({ item });
     }
