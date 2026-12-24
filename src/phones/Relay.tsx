@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import type { PhoneRelay, RelayChoice } from "../hub/phones";
 import { Confirm } from "../ui/Confirm";
 import { SegRadios } from "../ui/Segmented";
-import { refused, unavailable } from "./pairing";
+import { codeOf, refused } from "./pairing";
 
 type Which = RelayChoice["choice"];
 
@@ -50,7 +50,7 @@ export function Relay({ relay, onRead, onChoose }: { relay: (PhoneRelay & { choi
     setSaving(true);
     try {
       const now = await onRead().catch((e: unknown) => {
-        if (unavailable(e)) return null;
+        if (codeOf(e) === "relay_unread") return null;
         throw e;
       });
       const next = choice.choice === "own" ? choice.relay : now?.default ?? null;
@@ -64,12 +64,14 @@ export function Relay({ relay, onRead, onChoose }: { relay: (PhoneRelay & { choi
     }
   };
   const pick = (next: Which) => {
+    if (saving) return;
     setProblem(null);
     if (next === relay?.choice) settle();
     else if (next === "own") setPicked("own");
     else void choose({ choice: next });
   };
   const save = () => {
+    if (saving) return;
     const at = relayAddress(address);
     if (at) void choose({ choice: "own", relay: at });
     else setProblem("That isn’t a relay’s address. It looks like https://relay.example.com, with nothing after it.");
@@ -88,7 +90,7 @@ export function Relay({ relay, onRead, onChoose }: { relay: (PhoneRelay & { choi
           options={[...(!relay || relay.default ? [["default", "Desk’s own"] as const] : []), ["own", "My own"], ["off", "Off"]]}
           value={which}
           onPick={pick}
-          disabled={saving}
+          busy={saving}
         />
         {which === "own" && (
           <form
@@ -104,7 +106,7 @@ export function Relay({ relay, onRead, onChoose }: { relay: (PhoneRelay & { choi
               </label>
               <input id={field} value={address} placeholder="https://relay.example.com" spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => setTyped(e.target.value)} />
             </div>
-            <button type="submit" className="btn" disabled={saving || !address.trim() || address.trim() === own}>
+            <button type="submit" className="btn" aria-disabled={saving} disabled={!address.trim() || address.trim() === own}>
               Save
             </button>
           </form>

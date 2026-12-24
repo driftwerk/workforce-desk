@@ -722,7 +722,7 @@ it("says that phones, other people's too, have to be connected again before it c
 });
 
 it("keeps the page when the choice can't be read, and lets the person choose again", async () => {
-  api.link = new HubError(503, "reading which relay was chosen", "unavailable");
+  api.link = new HubError(503, "reading which relay was chosen", "relay_unread");
   api.phones = [phone()];
   await show();
   expect(text()).toContain("Sam’s iPhone");
@@ -746,6 +746,41 @@ it("keeps a code that shows while the relay can't be read for a moment", async (
   await pass(WATCH_MS);
   expect(code()).toBeTruthy();
   expect(text()).toContain("may be out of date");
+});
+
+it("offers no new choice while the relay only can't be read just now, and keeps trying", async () => {
+  api.link = new HubError(503, "no", "unavailable");
+  api.phones = [phone()];
+  await show();
+  expect(text()).toContain("Sam’s iPhone");
+  expect(text()).toContain("just now. Still trying.");
+  expect(text()).not.toContain("Choose one again");
+  expect(screen.queryByRole("radiogroup", { name: "Relay" })).toBeNull();
+  api.link = KEEPS;
+  await pass(WATCH_MS);
+  expect(radio("Desk’s own").getAttribute("aria-checked")).toBe("true");
+  api.link = new HubError(503, "no", "unavailable");
+  await pickRelay("Off");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Try again in a moment");
+  expect(api.asked).toEqual([]);
+});
+
+it("keeps the keyboard's place among the relays when Off is reached by an arrow and not wanted, and picks nothing meanwhile", async () => {
+  api.link = KEEPS;
+  await show();
+  const own = radio("Desk’s own");
+  own.focus();
+  fireEvent.keyDown(own, { key: "ArrowLeft" });
+  expect(radio("Off").getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(radio("My own"));
+  await pass(50);
+  const dialog = screen.getByRole("dialog", { name: "Turn the relay off?" });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await press("Cancel");
+  expect(screen.getByRole("radiogroup", { name: "Relay" }).contains(document.activeElement)).toBe(true);
+  expect(own.getAttribute("aria-checked")).toBe("true");
+  expect(api.asked).toEqual([]);
 });
 
 it("ends no code when what is chosen comes to the relay already in force", async () => {

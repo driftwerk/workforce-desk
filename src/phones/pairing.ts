@@ -152,10 +152,8 @@ export const over = (why: Why, wait?: number): Over => {
   return { at: "over", why, said: passes ? `${WHY[why]} Try again ${wait ? waitText(wait) : passes}.` : WHY[why], again: NEW_CODE.has(why) ? "New code" : "Try again" };
 };
 
-const codeOf = (e: unknown): string => (e instanceof HubError ? (e.code ?? "") : "");
-
-/** The hub couldn't read what it was asked for. */
-export const unavailable = (e: unknown): boolean => codeOf(e) === "unavailable";
+/** The hub's own name for a refusal, if it gave one. */
+export const codeOf = (e: unknown): string => (e instanceof HubError ? (e.code ?? "") : "");
 
 /** A refusal in the person's words, by the hub's own name for it; one Desk
  *  doesn't know, in the hub's. */

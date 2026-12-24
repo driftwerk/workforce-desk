@@ -90,7 +90,11 @@ export const radioKeys = <T,>(e: React.KeyboardEvent, items: readonly T[], curre
   const next = (Math.max(current, 0) + step + items.length) % items.length;
   pick(items[next]!);
   const group = (e.currentTarget as HTMLElement).closest('[role="radiogroup"]');
-  requestAnimationFrame(() => group?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus());
+  requestAnimationFrame(() => {
+    // A dialog the pick opened may have it by now.
+    const at = document.activeElement;
+    if (at === document.body || group?.contains(at)) group?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
+  });
 };
 
 export function CloseButton({ onClose, autoFocus = false }: { onClose: () => void; autoFocus?: boolean }) {
