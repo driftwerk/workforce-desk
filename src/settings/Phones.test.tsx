@@ -285,6 +285,16 @@ it("starts again with lost keys only after saying that every phone goes", async 
   expect(text()).toContain("No phones yet");
 });
 
+it("says why starting again failed, and offers it still", async () => {
+  api.link = { relay: "https://relay.example", connected: false, problem: "noKeys" };
+  api.refuse.offer = new HubError(503, "x", "unavailable");
+  await show();
+  await press("Start again…");
+  await press("Remove every phone");
+  expect(text()).toContain("Try again in a moment");
+  expect(screen.getByRole("button", { name: "Start again…" })).toBeTruthy();
+});
+
 it("offers to start again when making a code finds the keys lost", async () => {
   api.refuse.offer = new HubError(409, "x", "keys_lost");
   await show();

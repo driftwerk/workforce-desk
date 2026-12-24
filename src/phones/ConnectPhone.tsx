@@ -66,7 +66,7 @@ export function ConnectPhone({ pairing, allMayRun, keysLost }: { pairing: Pairin
           step.at === "idle" && !lost && <p className="muted">Desk shows a code for your phone to scan, then asks you before letting it in.</p>
         )}
         <p role="status" className={step.at === "code" ? "sr-only" : step.at === "paired" ? "state-done" : undefined}>
-          {step.at === "code" ? "The code is ready to scan. It works for 2 minutes." : lost ? "" : saidOf(step, unheard)}
+          {step.at === "code" ? "The code is ready to scan. It works for 2 minutes." : step.at === "over" && step.why === "keys_lost" ? "" : saidOf(step, unheard)}
         </p>
         {lost && (
           <div role="alert" className="phone-lost">
