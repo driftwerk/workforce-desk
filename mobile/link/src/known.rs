@@ -60,7 +60,7 @@ mod private {
     use crate::key32;
 
     pub(super) fn serialize<S: Serializer>(keys: &LinkKeys, s: S) -> Result<S::Ok, S::Error> {
-        key32::serialize(&keys.private(), s)
+        key32::serialize(keys.private(), s)
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<LinkKeys, D::Error> {
