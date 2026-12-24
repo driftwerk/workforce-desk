@@ -6,7 +6,7 @@ import { askDeskTo, useCanAskDesk } from "../ui/askDesk";
 import type { ItemKind, ItemStatus } from "./api";
 import { LibraryCard } from "./Card";
 import { Details } from "./Details";
-import { allItems, libraryHubs, pickedItem, pickItem, readAllLibraries, setLibraryQuery, useLibrary, type Held } from "./store";
+import { allItems, libraryHubs, pickedItem, pickItem, readAllLibraries, setLibraryQuery, showKind, useLibrary, type Held } from "./store";
 import { makeAsk } from "./words";
 import "../styles/library.css";
 
@@ -75,10 +75,10 @@ export function Library() {
   const hubs = useChat(useShallow(libraryHubs));
   const allHubs = useChat((s) => s.hubs);
   const { items, failed, query, picked } = useLibrary(useShallow((s) => ({ items: s.items, failed: s.failed, query: s.query, picked: s.picked })));
-  const [kind, setKind] = useState<ItemKind>("widget");
+  const kind = useLibrary((s) => s.kind);
   const pickedKind = useLibrary((s) => pickedItem(s)?.item.kind);
   useEffect(() => {
-    if (pickedKind) setKind(pickedKind);
+    if (pickedKind) showKind(pickedKind);
   }, [picked, pickedKind]);
   const canAsk = useCanAskDesk();
   const tabsId = useId();
@@ -88,7 +88,7 @@ export function Library() {
     const to = TAB_KEYS[e.key]?.(at);
     if (to === undefined) return;
     e.preventDefault();
-    setKind(TABS[to]![0]);
+    showKind(TABS[to]![0]);
     document.getElementById(tabId(TABS[to]![0]))?.focus();
   };
   const ids = hubs.map((h) => h.id).join(" ");
@@ -121,7 +121,7 @@ export function Library() {
                 aria-selected={k === kind}
                 aria-controls={panel.id}
                 tabIndex={k === kind ? 0 : -1}
-                onClick={() => setKind(k)}
+                onClick={() => showKind(k)}
                 onKeyDown={(e) => tabKeys(e, i)}
               >
                 {label} <span className="faint">{held.filter((h) => h.item.kind === k).length}</span>
