@@ -24,6 +24,7 @@ const phones = phonesOf({ id: "local", url: "http://127.0.0.1" });
 it("asks each route the way the hub takes it", async () => {
   await phones.list();
   await phones.relay();
+  await phones.setRelay({ choice: "own", relay: "https://relay.example.com" });
   await phones.change("p/1", { name: "Mine" });
   await phones.remove("p1");
   await phones.allMayRun(false);
@@ -34,6 +35,7 @@ it("asks each route the way the hub takes it", async () => {
   expect(asked).toEqual([
     { method: "GET", path: "/api/desk/phones", body: undefined },
     { method: "GET", path: "/api/desk/phones/relay", body: undefined },
+    { method: "PUT", path: "/api/desk/phones/relay", body: { choice: "own", relay: "https://relay.example.com" } },
     { method: "PATCH", path: "/api/desk/phones/p%2F1", body: { name: "Mine" } },
     { method: "DELETE", path: "/api/desk/phones/p1", body: undefined },
     { method: "PUT", path: "/api/desk/phones/may-run", body: { mayRun: false } },

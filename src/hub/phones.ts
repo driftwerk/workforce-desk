@@ -22,10 +22,18 @@ export interface PhoneList {
  *  only while there is a phone to come, so not being connected is wrong only
  *  with a `problem`. */
 export interface PhoneRelay {
+  /** The one in force; none when it is off or was never set. */
   relay: string | null;
   connected: boolean;
   problem: string | null;
+  /** What the person chose, on a hub that keeps it. */
+  choice?: RelayChoice["choice"];
+  /** The one this computer came with. */
+  default?: string | null;
 }
+
+/** The relay a person has phones come through. */
+export type RelayChoice = { choice: "default" | "off" } | { choice: "own"; relay: string };
 
 export interface PhoneOffer {
   id: string;
@@ -47,6 +55,7 @@ export type OfferState =
 export interface PhonesApi {
   list(): Promise<PhoneList>;
   relay(): Promise<PhoneRelay>;
+  setRelay(choice: RelayChoice): Promise<PhoneRelay>;
   change(id: string, change: { name?: string; mayRun?: boolean }): Promise<Phone>;
   remove(id: string): Promise<void>;
   allMayRun(on: boolean): Promise<void>;
@@ -66,6 +75,7 @@ const offerPath = (id: string) => `${PHONES}/offers/${encodeURIComponent(id)}`;
 export const phonesOf = (hub: HubRef): PhonesApi => ({
   list: () => hubCall(hub, "GET", PHONES),
   relay: () => hubCall(hub, "GET", `${PHONES}/relay`),
+  setRelay: (choice) => hubCall(hub, "PUT", `${PHONES}/relay`, choice),
   change: (id, change) => hubCall(hub, "PATCH", phonePath(id), change),
   remove: (id) => hubCall(hub, "DELETE", phonePath(id)),
   allMayRun: (mayRun) => hubCall(hub, "PUT", `${PHONES}/may-run`, { mayRun }),

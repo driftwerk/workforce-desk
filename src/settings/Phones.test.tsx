@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HubError } from "../hub/client";
-import type { OfferState, Phone, PhoneRelay, PhonesApi } from "../hub/phones";
+import type { OfferState, Phone, PhoneRelay, PhonesApi, RelayChoice } from "../hub/phones";
 import { CODE_MS, LOOK_MS } from "../phones/pairing";
 import { Phones, WATCH_MS } from "./Phones";
 
@@ -12,13 +12,16 @@ vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.0") }
 const SECRET = "the-one-time-secret";
 const phone = (p: Partial<Phone> = {}): Phone => ({ id: "p1", name: "Sam’s iPhone", mayRun: true, pairedAt: "2026-12-12T09:00:00Z", lastSeenAt: null, ...p });
 
+/** The relay on a hub that keeps the person's choice of it. */
+const KEEPS = { relay: "https://relay.example", default: "https://relay.example", choice: "default", connected: false, problem: null } as const;
+
 /** A hub's phones, as a test has them. */
 class FakePhones implements PhonesApi {
   phones: Phone[] = [];
   all = true;
   link: PhoneRelay | HubError = { relay: "https://relay.example", connected: false, problem: null };
   states: Record<string, OfferState | HubError> = {};
-  refuse: Partial<Record<"offer" | "allow" | "change" | "remove" | "decline" | "list", HubError>> = {};
+  refuse: Partial<Record<"offer" | "allow" | "change" | "remove" | "decline" | "list" | "relay", HubError>> = {};
   /** Holds the next code back until it is called. */
   hold: Promise<void> | null = null;
   named: { computer?: string | null } = {};
@@ -36,6 +39,11 @@ class FakePhones implements PhonesApi {
   };
   relay = async () => {
     if (this.link instanceof HubError) throw this.link;
+    return this.link;
+  };
+  setRelay = async (to: RelayChoice) => {
+    this.#does("relay", `relay ${JSON.stringify(to)}`);
+    this.link = { ...KEEPS, choice: to.choice, relay: to.choice === "own" ? to.relay : to.choice === "off" ? null : KEEPS.default };
     return this.link;
   };
   change = async (id: string, change: { name?: string; mayRun?: boolean }) => {
@@ -390,6 +398,100 @@ it("says when paired phones can't come through, and nothing when there is no pho
   api.link = { relay: "https://relay.example", connected: true, problem: null };
   await pass(WATCH_MS);
   expect(text()).not.toContain("connection to the relay");
+});
+
+const radio = (name: string) => screen.getByRole("radio", { name });
+const pickRelay = async (name: string) => {
+  fireEvent.click(radio(name));
+  await pass(0);
+};
+const typeRelay = async (address: string) => {
+  fireEvent.change(screen.getByRole("textbox", { name: "Your relay’s address" }), { target: { value: address } });
+  await press("Save");
+};
+
+it("has no choice of relay on a hub that doesn't keep one", async () => {
+  await show();
+  expect(screen.queryByRole("radiogroup", { name: "Relay" })).toBeNull();
+});
+
+it("turns the relay off and on again at once with no phone connected, ending a code that shows", async () => {
+  api.link = KEEPS;
+  await show();
+  await press("Connect a phone");
+  await pickRelay("Off");
+  expect(api.asked).toEqual(["offer", "decline o1", 'relay {"choice":"off"}']);
+  expect(code()).toBeNull();
+  expect(text()).toContain("the relay they come through is off, below");
+  expect(screen.queryByRole("button", { name: "Connect a phone" })).toBeNull();
+  await pickRelay("Desk’s own");
+  expect(api.asked.at(-1)).toBe('relay {"choice":"default"}');
+  expect(screen.getByRole("button", { name: "Connect a phone" })).toBeTruthy();
+});
+
+it("changes nothing for My own until an address that can be one is saved", async () => {
+  api.link = KEEPS;
+  await show();
+  await pickRelay("My own");
+  expect(radio("My own").getAttribute("aria-checked")).toBe("true");
+  await typeRelay("http://relay.example.org");
+  expect(screen.getByRole("alert").textContent).toContain("isn’t a relay’s address");
+  expect(api.asked).toEqual([]);
+  await typeRelay(" relay.example.org/ ");
+  expect(api.asked).toEqual(['relay {"choice":"own","relay":"https://relay.example.org"}']);
+  expect((screen.getByRole("textbox", { name: "Your relay’s address" }) as HTMLInputElement).value).toBe("https://relay.example.org");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("goes back to what is kept when My own is left without saving", async () => {
+  api.link = KEEPS;
+  await show();
+  await pickRelay("My own");
+  await pickRelay("Desk’s own");
+  expect(api.asked).toEqual([]);
+  expect(screen.queryByRole("textbox", { name: "Your relay’s address" })).toBeNull();
+});
+
+it("says that phones have to be connected again before it changes their relay", async () => {
+  api.link = KEEPS;
+  api.phones = [phone()];
+  await show();
+  await pickRelay("My own");
+  await typeRelay("https://relay.example.org");
+  expect(api.asked).toEqual([]);
+  expect(screen.getByRole("dialog", { name: "Change the relay?" }).textContent).toContain("connect each one again with a new code");
+  await press("Cancel");
+  expect(api.asked).toEqual([]);
+  await press("Save");
+  await press("Change it");
+  expect(api.asked).toEqual(['relay {"choice":"own","relay":"https://relay.example.org"}']);
+  expect(text()).toContain("Sam’s iPhone");
+  await pickRelay("Off");
+  expect(screen.getByRole("dialog", { name: "Turn the relay off?" })).toBeTruthy();
+  await press("Turn it off");
+  await pickRelay("Desk’s own");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.asked.at(-1)).toBe('relay {"choice":"default"}');
+});
+
+it("doesn't ask when the relay stays the same one", async () => {
+  api.link = KEEPS;
+  api.phones = [phone()];
+  await show();
+  await pickRelay("My own");
+  await typeRelay(KEEPS.relay);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.asked).toHaveLength(1);
+});
+
+it("says why the hub wouldn't keep a relay, and keeps what was typed", async () => {
+  api.link = KEEPS;
+  api.refuse.relay = new HubError(400, "a relay's address is https:// and a host, with nothing after it", "bad_relay");
+  await show();
+  await pickRelay("My own");
+  await typeRelay("https://relay.example.org");
+  expect(screen.getByRole("alert").textContent).toContain("https:// and a host");
+  expect((screen.getByRole("textbox", { name: "Your relay’s address" }) as HTMLInputElement).value).toBe("https://relay.example.org");
 });
 
 it("shows nothing broken on an older hub: none of it, or the phones it lists without connecting more", async () => {

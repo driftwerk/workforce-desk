@@ -5,6 +5,7 @@ import { phonesOf, type Phone, type PhoneList, type PhoneRelay, type PhonesApi }
 import { ConnectPhone } from "../phones/ConnectPhone";
 import { over, usePairing } from "../phones/pairing";
 import { PhoneRow } from "../phones/PhoneRow";
+import { Relay } from "../phones/Relay";
 import { ALL_MAY_RUN, ALL_MAY_RUN_OFF, ALL_MAY_RUN_ON } from "../phones/words";
 import { Confirm } from "../ui/Confirm";
 import { plainError } from "../ui/plainError";
@@ -128,7 +129,7 @@ function PhonesOn({ api }: { api: PhonesApi }) {
       {!relay ? (
         <p className="muted small">This version of Desk can’t connect a new phone yet. Update Desk to use it.</p>
       ) : relay.relay === null ? (
-        <p className="phone-none">{over("no_relay").said}</p>
+        <p className="phone-none">{over(relay.choice === "off" ? "relay_off" : "no_relay").said}</p>
       ) : (
         <ConnectPhone pairing={pairing} allMayRun={mayRun} keysLost={keysLost} />
       )}
@@ -175,6 +176,16 @@ function PhonesOn({ api }: { api: PhonesApi }) {
           on={mayRun}
           saving={saving}
           onChange={(on) => save(() => api.allMayRun(on))}
+        />
+      )}
+      {relay?.choice && (
+        <Relay
+          relay={{ ...relay, choice: relay.choice }}
+          phones={phones.length}
+          onChoose={(choice) => {
+            pairing.stop();
+            return change(() => api.setRelay(choice));
+          }}
         />
       )}
       {removing && (

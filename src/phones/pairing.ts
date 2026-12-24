@@ -19,6 +19,7 @@ const WHY = {
   left: "The phone went away before you allowed it. Keep Desk open on it and scan a new code.",
   lost: "The phone went away before it finished connecting. Keep Desk open on it and scan a new code.",
   no_relay: "Phones can’t connect to this computer yet: the relay they come through isn’t set up.",
+  relay_off: "Phones can’t connect to this computer: the relay they come through is off, below.",
   too_many_phones: "You have as many phones as you can connect. Remove one below, then try again.",
   full: "This computer has as many phones as it can have, counting everyone who uses it. One has to be removed first.",
   keys_lost: "The keys this computer knows its phones by are missing or can’t be read, so none of them can connect.",
