@@ -12,6 +12,7 @@ bytes = { workspace = true }
 desk-mobile-link = { workspace = true }
 futures-util = { workspace = true }
 humantime = "2.3.0"
+percent-encoding = { workspace = true }
 rand = "0.10.3"
 ring = "0.17.14"
 serde = { workspace = true }

@@ -106,14 +106,14 @@ impl<R: Runtime> Device<R> {
             .map(drop)
     }
 
-    /// What the iPhone calls itself.
-    pub async fn name(&self) -> Result<String> {
+    /// Which model of iPhone this is, as iOS has it: `iPhone17,1`.
+    pub async fn model(&self) -> Result<String> {
         #[derive(Deserialize)]
-        struct Named {
-            name: String,
+        struct Known {
+            model: String,
         }
-        let named: Named = self.0.run_mobile_plugin_async("name", ()).await?;
-        Ok(named.name)
+        let known: Known = self.0.run_mobile_plugin_async("model", ()).await?;
+        Ok(known.model)
     }
 
     async fn does(&self, command: &str, args: impl Serialize) -> Result<()> {

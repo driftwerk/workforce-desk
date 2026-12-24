@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use desk_mobile_core::{Computers, Frame, Sockets, framed};
+use desk_mobile_core::{Computers, Frame, Sockets, asks_for_desk, framed};
+use desk_mobile_link::Link;
 use percent_encoding::percent_decode_str;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
@@ -20,6 +21,14 @@ fn header(request: &Request<'_>, name: &str) -> Option<String> {
 
 fn asked(request: &Request<'_>, name: &str) -> Command<String> {
     header(request, name).ok_or_else(|| format!("The request has no {name}."))
+}
+
+/// The link to `hub`, for a page that asks for one of Desk's own paths there.
+fn link(computers: &Computers, hub: Uuid, path: &str) -> Command<Arc<Link>> {
+    match asks_for_desk(path) {
+        true => computers.link_to(hub).map_err(said),
+        false => Err("The page may not ask a computer for that.".into()),
+    }
 }
 
 fn body(request: &Request<'_>) -> Bytes {
@@ -39,7 +48,7 @@ pub async fn hub_fetch(
     let path = asked(&request, "x-desk-path")?;
     let kind = header(&request, "x-desk-type");
     let body = kind.as_deref().map(|kind| (kind, body(&request)));
-    let link = computers.link_to(hub).map_err(said)?;
+    let link = link(&computers, hub, &path)?;
     let answer = link.request(&method, &path, body).await.map_err(said)?;
     let kind = answer.content_type.as_deref();
     Ok(Response::new(framed(answer.status, kind, &answer.body)))
@@ -53,7 +62,7 @@ pub async fn hub_socket_open(
     path: String,
     events: Channel<InvokeResponseBody>,
 ) -> Command<u32> {
-    let link = computers.link_to(hub).map_err(said)?;
+    let link = link(&computers, hub, &path)?;
     let gives = Box::new(move |frame| {
         let _ = events.send(match frame {
             Frame::Text(event) => InvokeResponseBody::Json(event),

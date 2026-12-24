@@ -125,8 +125,14 @@ class DevicePlugin: Plugin {
     invoke.resolve()
   }
 
-  @objc func name(_ invoke: Invoke) {
-    DispatchQueue.main.async { invoke.resolve(["name": UIDevice.current.name]) }
+  @objc func model(_ invoke: Invoke) {
+    var system = utsname()
+    uname(&system)
+    let machine = withUnsafeBytes(of: &system.machine) {
+      String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+    }
+    let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
+    invoke.resolve(["model": simulated ?? machine])
   }
 }
 

@@ -65,7 +65,12 @@ export const renameComputer = (id: string, name: string): Promise<void> => invok
 /** Deletes a computer's keys and everything kept of it. */
 export const removeComputer = (id: string): Promise<void> => invoke("computer_remove", { id });
 
-export const scanAndPair = (heard: (said: Pairing) => void): Promise<void> => invoke("pair_scan", { events: listening(heard) });
+/** What a computer is told this phone is, unless the person says otherwise:
+ *  its model. */
+export const phoneName = (): Promise<string> => invoke("phone_name");
+
+export const scanAndPair = (name: string, heard: (said: Pairing) => void): Promise<void> =>
+  invoke("pair_scan", { name, events: listening(heard) });
 
 export const cancelPairing = (): Promise<void> => invoke("pair_cancel");
 

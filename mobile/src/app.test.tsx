@@ -67,6 +67,18 @@ describe("a phone with no computer", () => {
     expect(await screen.findByText("Pick up where you left off")).toBeDefined();
   });
 
+  it("goes by its model, or the name the person gives it first", async () => {
+    await open();
+    press("Connect my computer");
+    fireEvent.click(await screen.findByRole("button", { name: /iPhone 16 Pro/ }));
+    expect(native.phone).toBe("iPhone 16 Pro");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: " Sam’s phone " } });
+    native.pairing = [{ type: "words", words: ["amber", "kite", "river"] }];
+    press("Save the name");
+    expect(await screen.findByText("kite")).toBeDefined();
+    expect(native.phone).toBe("Sam’s phone");
+  });
+
   it("says why a code didn’t work, and scans again", async () => {
     await open();
     native.pairing = [{ type: "ended", why: "expired" }];

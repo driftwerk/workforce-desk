@@ -185,7 +185,8 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 
 .scan { gap: 20px; }
 .viewfinder { width: min(72vw, 280px); aspect-ratio: 1; margin: auto; border: 3px solid var(--signal); border-radius: 28px; }
-.scan h1, .scan > .muted { padding: 8px 14px; border-radius: 14px; background: var(--bg); }
+.scan h1 { padding: 8px 14px; border-radius: 14px; background: var(--bg); }
+.scan > .button { background: var(--surface); }
 .between { display: flex; align-items: center; gap: 12px; margin-top: 8vh; color: var(--muted); }
 .between span { flex: 1; border-top: 2px dashed var(--border); }
 .three-words { display: flex; flex-wrap: wrap; gap: 8px; }

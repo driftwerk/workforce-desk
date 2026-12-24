@@ -179,6 +179,7 @@ pub fn run() {
             open_settings,
             pairing::pair_cancel,
             pairing::pair_scan,
+            pairing::phone_name,
             saved_read,
             saved_write,
             style_set,

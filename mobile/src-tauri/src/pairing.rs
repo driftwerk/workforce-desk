@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use desk_mobile_core::Computers;
-use desk_mobile_link::{Code, NotPaired};
+use desk_mobile_core::{Computers, model_name};
+use desk_mobile_link::{Code, NotPaired, shown_name};
 use serde::Serialize;
 use tauri::async_runtime::spawn;
 use tauri::ipc::Channel;
@@ -55,11 +55,18 @@ impl End {
     }
 }
 
+/// What this phone is called on a computer, unless the person says otherwise.
 #[tauri::command]
-pub fn pair_scan(app: AppHandle, pairing: State<'_, Pairing>, events: Channel<Step>) {
+pub async fn phone_name(device: Phone<'_>) -> Command<&'static str> {
+    let model = device.model().await.map_err(said)?;
+    Ok(model_name(&model))
+}
+
+#[tauri::command]
+pub fn pair_scan(app: AppHandle, pairing: State<'_, Pairing>, name: String, events: Channel<Step>) {
     pairing.0.stop();
     pairing.0.replace(spawn(async move {
-        let last = match paired(&app, &events).await {
+        let last = match paired(&app, &name, &events).await {
             Ok(computer) => Step::Paired { computer },
             Err(why) => Step::Ended { why },
         };
@@ -73,7 +80,7 @@ pub fn pair_cancel(device: Phone<'_>, pairing: State<'_, Pairing>) -> Command {
     device.stop_scan().map_err(said)
 }
 
-async fn paired(app: &AppHandle, events: &Channel<Step>) -> Result<Uuid, End> {
+async fn paired(app: &AppHandle, name: &str, events: &Channel<Step>) -> Result<Uuid, End> {
     let device = app.state::<Device<Wry>>();
     let failed = |why| {
         tracing::error!(error = %why, "a code couldn't be scanned");
@@ -85,7 +92,7 @@ async fn paired(app: &AppHandle, events: &Channel<Step>) -> Result<Uuid, End> {
         Scan::NoCamera => return Err(End::NoCamera),
     };
     let code = Code::read(&text).ok_or(End::NotACode)?;
-    let phone = device.name().await.map_err(failed)?;
+    let phone = shown_name(name).unwrap_or_else(|_| model_name("").into());
     let tell = |step| {
         let _ = events.send(step);
     };

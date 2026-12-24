@@ -46,6 +46,8 @@ export class StubNative {
   /** What scanning a code comes to, step by step. */
   pairing: Pairing[] = [];
   computers: Computer[] = [];
+  /** What the phone called itself as it last scanned. */
+  phone = "";
   /** What the iPhone's own parts were last told to be. */
   style = "system";
   private readonly callbacks = new Map<number, (said: unknown) => void>();
@@ -151,7 +153,10 @@ export class StubNative {
       case "open_settings":
       case "pair_cancel":
         return;
+      case "phone_name":
+        return "iPhone 16 Pro";
       case "pair_scan": {
+        this.phone = args.name as string;
         const say = this.channel(args.events);
         this.pairing.forEach(say);
         return;

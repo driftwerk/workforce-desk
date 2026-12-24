@@ -684,6 +684,7 @@ dependencies = [
  "desk-mobile-link",
  "futures-util",
  "humantime",
+ "percent-encoding",
  "rand 0.10.5",
  "ring",
  "serde",

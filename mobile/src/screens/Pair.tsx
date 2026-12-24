@@ -3,7 +3,8 @@ import { useComputer } from "../computers";
 import { Icon } from "../icons";
 import { cancelPairing, openSettings, scanAndPair, type Pairing } from "../native";
 import { back, show } from "../nav";
-import { Button, IconButton } from "../ui";
+import { readPhoneName, usePhoneName } from "../phone";
+import { Button, IconButton, Sheet } from "../ui";
 import { PAIRING_ENDS } from "../words";
 
 export function Welcome({ onConnect }: { onConnect: () => void }) {
@@ -24,17 +25,48 @@ const pairingEnded = (e: unknown): Pairing => {
   return { type: "ended", why: "failed" };
 };
 
+/** What this phone is called on the computer. */
+function NamePhone({ name, onClose }: { name: string; onClose: () => void }) {
+  const [draft, setDraft] = useState(name);
+  const words = draft.trim();
+  const save = () => {
+    usePhoneName.getState().set(words);
+    onClose();
+  };
+  return (
+    <Sheet title="This phone’s name" onClose={onClose}>
+      <label className="field">
+        Shown on your computer
+        <input value={draft} maxLength={64} autoCapitalize="words" onChange={(e) => setDraft(e.target.value)} />
+      </label>
+      <Button kind="main" disabled={!words} onPress={save}>
+        Save the name
+      </Button>
+      <Button onPress={onClose}>Close</Button>
+    </Sheet>
+  );
+}
+
 /** Scanning a computer's code, comparing the three words, and connected. */
 export function Pair() {
   const [step, setStep] = useState<Pairing | null>(null);
-  const scan = useCallback(() => {
-    setStep(null);
-    scanAndPair(setStep).catch((e: unknown) => setStep(pairingEnded(e)));
-  }, []);
+  const [tries, setTries] = useState(0);
+  const [naming, setNaming] = useState(false);
+  const name = usePhoneName((s) => s.name);
+  const scan = useCallback(() => setTries((n) => n + 1), []);
+  useEffect(() => void readPhoneName(), []);
+  // The code may be in sight already: nothing is scanned under an old name.
   useEffect(() => {
-    scan();
-    return () => void cancelPairing();
-  }, [scan]);
+    if (name === null || naming) return;
+    let over = false;
+    const heard = (said: Pairing) => over || setStep(said);
+    setStep(null);
+    scanAndPair(name, heard).catch((e: unknown) => heard(pairingEnded(e)));
+    return () => {
+      over = true;
+      cancelPairing().catch((e: unknown) => console.warn("pairing wasn’t stopped:", e));
+    };
+  }, [name, naming, tries]);
   useEffect(() => {
     document.documentElement.toggleAttribute("data-camera", step === null);
     return () => document.documentElement.removeAttribute("data-camera");
@@ -55,7 +87,10 @@ export function Pair() {
             Open <b>Settings</b>, then <b>Phones</b>, then <b>Connect a phone</b>.
           </p>
         </section>
-        <p className="muted">It carries on by itself once it sees the code.</p>
+        {name !== null && (
+          <Button onPress={() => setNaming(true)}>This phone is “{name}”. Change its name</Button>
+        )}
+        {naming && name !== null && <NamePhone name={name} onClose={() => setNaming(false)} />}
       </main>
     );
   if (step.type === "paired") return <Connected id={step.computer} />;
