@@ -5,17 +5,24 @@ name: CI
 # builds against the hub commit in hub.ref (its rich renderers come from the
 # hub's packages/rich). Nightly (nightly.yml) runs it by hand on its
 # hub.ref bump, which a push with the job's own token wouldn't start.
+#
+# Macs are the runners a nightly waits for (release.yml's ci-gate), so main
+# and runs by hand always check the Mac, and a pull request only once it is
+# ready for review and changes what the macOS job checks (nightly.py mac);
+# Linux and Windows check every change. A push to main cancels main's older
+# runs still waiting for a runner, unless a nightly builds their commit.
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions: {}
 
-# A pull request's runs replace each other; main's each finish, since a
-# nightly may be waiting on that commit's (release.yml's ci_gate).
+# A pull request's runs replace each other; main's are each its own (the
+# supersede job below cancels those no nightly waits for).
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -59,9 +66,10 @@ jobs:
           tool: cargo-deny@0.20.2
       - run: cargo deny check licenses
 
-  # The security scan's own tests: what it checks, and what counts as action.
+  # The scripts' own tests: the security scan's (what it checks, and what
+  # counts as action), and the nightly's, which this workflow runs too.
   scripts:
-    name: Security scan tests
+    name: Workflow script tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,10 +77,55 @@ jobs:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           persist-credentials: false
-      - run: python3 -I .github/scripts/test_security_scan.py -v
+      - run: |
+          python3 -I .github/scripts/test_security_scan.py -v
+          python3 -I .github/scripts/test_nightly.py
+          python3 -I .github/scripts/test_report_issue.py
 
+  mac:
+    name: Does this need a Mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      needed: ${{ steps.mac.outputs.mac }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: mac
+        env:
+          DRAFT: ${{ github.event.pull_request.draft || false }}
+        run: python3 -I .github/scripts/nightly.py mac
+
+  supersede:
+    name: Older runs on main give up their runners
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/nightly.py supersede
+
+  # The frontend is the same everywhere (what differs by platform takes the
+  # platform as an argument), so it is checked once, on Linux: macOS runners
+  # are few (Desk's releases wait for them), so the macOS job keeps to what
+  # needs a Mac, and to the Chrome extension's end-to-end test, which runs in
+  # a desktop Chrome. Windows also builds its installers, which need the page.
+  # The macOS job is left out of a pull request that doesn't need it (the mac
+  # job), so the matrix is the runners alone and each one's checks follow
+  # from runner.os.
   check:
-    name: ${{ matrix.name }}
+    name: ${{ fromJSON('{"macos-latest":"macOS — lint, tests and the Chrome extension","ubuntu-24.04":"Linux — format, lint, types and tests","windows-latest":"Windows — lint, tests and installers"}')[matrix.os] }}
+    needs: mac
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     permissions:
@@ -80,31 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The frontend is the same everywhere (what differs by platform
-          # takes the platform as an argument), so it is checked once, on
-          # Linux: macOS runners are few (Desk's releases wait for them), so
-          # the macOS job keeps to what needs a Mac, and to the Chrome
-          # extension's end-to-end test, which runs in a desktop Chrome.
-          # Windows also builds its installers, which need the page.
-          - os: macos-latest
-            name: macOS — lint, tests and the Chrome extension
-            frontend: false
-            extension: true
-            page: true
-            bundle: false
-          - os: ubuntu-24.04
-            name: Linux — format, lint, types and tests
-            frontend: true
-            extension: false
-            page: true
-            bundle: false
-          - os: windows-latest
-            name: Windows — lint, tests and installers
-            frontend: false
-            extension: false
-            page: true
-            bundle: true
+        os: ${{ fromJSON(needs.mac.outputs.needed == 'true' && '["macos-latest", "ubuntu-24.04", "windows-latest"]' || '["ubuntu-24.04", "windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -125,18 +154,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev pkg-config
       - name: Read the hub ref
-        if: matrix.page
         id: hub
         run: echo "ref=$(tr -d '[:space:]' < desk/hub.ref)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        if: matrix.page
         with:
           repository: driftwerk/workforce
           ref: ${{ steps.hub.outputs.ref }}
           path: workforce-public-desk
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: matrix.page
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -156,15 +182,13 @@ jobs:
         working-directory: desk
         run: scripts/sherpa-onnx.sh prepare
       - name: Build the rich renderers
-        if: matrix.page
         working-directory: workforce-public-desk/packages/rich
         run: npm ci && npm run build
       - name: Install
-        if: matrix.page
         working-directory: desk
         run: npm ci
       - name: Types and frontend tests
-        if: matrix.frontend
+        if: runner.os == 'Linux'
         working-directory: desk
         run: npx tsc --noEmit && npx vitest run
       - name: macOS app icon
@@ -173,7 +197,7 @@ jobs:
       # Desk's Chrome extension: its types, its build, and end to end in
       # Chrome for Testing with a throwaway profile.
       - name: Chrome extension
-        if: matrix.extension
+        if: runner.os == 'macOS'
         working-directory: desk
         run: |
           npm run extension:check
@@ -204,7 +228,7 @@ jobs:
             cp -R resources/claude-plugin "$backend/claude-plugin"
           fi
       - name: Format
-        if: matrix.frontend
+        if: runner.os == 'Linux'
         working-directory: desk
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -216,7 +240,7 @@ jobs:
       # The installers, with the real Desk Helper.exe (unsigned, and without
       # the updater's signature: that key is the release's).
       - name: NSIS and MSI installers
-        if: matrix.bundle
+        if: runner.os == 'Windows'
         working-directory: desk
         run: |
           cargo build --locked -p desk-wsl --bin desk-wsl-helper

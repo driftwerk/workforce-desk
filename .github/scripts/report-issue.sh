@@ -11,6 +11,8 @@
 #                        a run that publishes nothing (hub-follow.yml)
 #   PLAN, BUILD          the plan and build jobs' results
 #   VERSION, ATTENTION, AGAIN  the plan's outputs
+#   WAITING              what a build that is ready waits for before it is published
+#                        (nightly.py waiting), when its gate gave up waiting
 #   ONCE                 true: what the open issue already says last isn't said again
 
 set -euo pipefail
@@ -24,6 +26,8 @@ if [ "$PLAN" != success ] || [ "${BUILD:-}" = failure ] || [ "${BUILD:-}" = canc
     # Linux or Windows failing leaves the rest published: say which.
     if [ -z "${FEED:-}" ]; then
         what="$NAME failed: see the run."
+    elif [ -n "${WAITING:-}" ]; then
+        what="$NAME $VERSION is built and signed but not published yet: $WAITING"
     elif fed=$(curl -fsSL "$FEED") && [ -n "${VERSION:-}" ] && [ "$(jq -r .version <<<"$fed")" = "$VERSION" ]; then
         what="$NAME $VERSION was published (for $(jq -r '.platforms | keys | join(", ")' <<<"$fed")), but a job or a check after it failed: see the run."
     else

@@ -26,6 +26,7 @@ import { askAgent, askDeskTo } from "../ui/askDesk";
 import { ApproveAgain } from "../connections/ApproveAgain";
 import { AppForm, message, SAVED_WHERE, useFlow, useSetUpAgent, WaitingFor } from "../connections/flow";
 import { slackOf, type SlackApi } from "../hub/slack";
+import { BankSkills } from "./BankSkills";
 import { CopyOffers } from "./CopyOffers";
 import { SlackReading } from "./SlackReading";
 import { SlackBots } from "./SlackSending";
@@ -394,6 +395,7 @@ function ServiceCard({
               ))}
             </div>
           )}
+          {c.id === "bank" && <BankSkills />}
           {slack && count > 0 && <SlackReading api={slack} signedIn={count} sending={{ connections: { api, connector: c }, ask: askClosing }} />}
           {slack && <SlackBots api={slack} ask={askClosing} />}
           {adding && (
