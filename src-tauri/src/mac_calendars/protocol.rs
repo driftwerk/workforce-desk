@@ -2,6 +2,8 @@
 //! calls the hub queues, and the calendars and events answered, in the
 //! hub's own words and shapes.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use chrono::{DateTime, Days, FixedOffset, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +30,49 @@ pub enum Access {
     NotAsked,
     /// Not a Mac: there are no such calendars here.
     Unsupported,
+}
+
+/// What the person answered when asked, while Desk runs: the system's own
+/// status may keep saying they were never asked for a while after.
+#[derive(Debug, Default)]
+pub struct Answered(AtomicU8);
+
+const UNANSWERED: u8 = 0;
+const YES: u8 = 1;
+const NO: u8 = 2;
+
+impl Answered {
+    pub const fn new() -> Self {
+        Self(AtomicU8::new(UNANSWERED))
+    }
+
+    pub fn said(&self, granted: bool) {
+        self.0
+            .store(if granted { YES } else { NO }, Ordering::Release);
+    }
+
+    /// Desk's access as the `system` says it, or as the person answered
+    /// while it still says they were never asked. Once the system says
+    /// anything else the answer is forgotten, so a later revoke or reset
+    /// is believed.
+    pub fn access(&self, system: Access) -> Access {
+        match (system, self.0.load(Ordering::Acquire)) {
+            (Access::NotAsked, YES) => Access::Granted,
+            (Access::NotAsked, NO) => Access::Denied,
+            (Access::NotAsked, _) => Access::NotAsked,
+            (other, _) => {
+                self.0.store(UNANSWERED, Ordering::Release);
+                other
+            }
+        }
+    }
+}
+
+/// Whether a store made under `made_under` is made again now Desk's access
+/// is `now`, or after it `lapsed` since: one made before Desk was allowed
+/// (here, or in System Settings) may keep showing no calendars.
+pub fn remade(made_under: Access, lapsed: bool, now: Access) -> bool {
+    now == Access::Granted && (lapsed || made_under != Access::Granted)
 }
 
 /// What kind of account a calendar is kept in, as the hub groups them.
@@ -388,6 +433,18 @@ pub enum Op {
     },
     Save(SaveCall),
     Remove(RemoveCall),
+}
+
+impl Op {
+    /// The call's name, as the hub says it.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Calendars => "calendars",
+            Self::Events { .. } => "events",
+            Self::Save(_) => "save",
+            Self::Remove(_) => "remove",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
