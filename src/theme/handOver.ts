@@ -1,4 +1,4 @@
-import { hubCall } from "../hub/client";
+import { HubError, hubCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useSettings } from "../settings/store";
 import { DAY, NIGHT } from "./builtin";
@@ -33,10 +33,19 @@ export const appearanceOf = (choice: ThemeChoice, custom: readonly ThemeSpec[]):
  *  dragged is many themes. */
 export const SETTLED_MS = 500;
 
+/** How long until a theme the hub couldn't take just now is handed over
+ *  again, after `times` in a row. */
+export const againMs = (times: number): number => Math.min(5_000 * 2 ** times, 300_000);
+
+/** A 4xx is the hub's answer to this theme, and would be the same again. */
+const refusal = (e: unknown): boolean => e instanceof HubError && e.status >= 400 && e.status < 500;
+
 let to: HubRef | null = null;
-/** What `to` was last given on this connection, whatever came of it. */
+/** What `to` was last given on this connection, unless it couldn't take it. */
 let given: string | null = null;
 let settling: ReturnType<typeof setTimeout> | undefined;
+/** How many times in a row `to` couldn't take it. */
+let failed = 0;
 let handing = false;
 let unwatch = () => {};
 
@@ -56,17 +65,27 @@ const handOver = async () => {
   handing = true;
   for (let next = due(); to && next; next = due()) {
     given = next;
-    await hubCall(to, "PUT", "/api/desk/appearance", JSON.parse(next)).catch((e: unknown) => console.warn("the theme wasn't handed over for the phones:", e));
+    try {
+      await hubCall(to, "PUT", "/api/desk/appearance", JSON.parse(next));
+      failed = 0;
+    } catch (e) {
+      console.warn("the theme wasn't handed over for the phones:", e);
+      if (refusal(e) || given !== next || due()) continue;
+      given = null;
+      settling ??= setTimeout(settled, againMs(failed++));
+    }
   }
   handing = false;
 };
 
+const settled = () => {
+  settling = undefined;
+  void handOver();
+};
+
 const changed = () => {
   clearTimeout(settling);
-  settling = setTimeout(() => {
-    settling = undefined;
-    void handOver();
-  }, SETTLED_MS);
+  settling = setTimeout(settled, SETTLED_MS);
 };
 
 /** `hub`'s link opened, and it keeps a theme: it is handed Desk's, now and at
@@ -85,4 +104,5 @@ export const themeUnwanted = (): void => {
   settling = undefined;
   to = null;
   given = null;
+  failed = 0;
 };

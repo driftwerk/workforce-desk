@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HubError } from "../hub/client";
 import { useSettings } from "../settings/store";
 import { DAY, HARBOUR, NIGHT } from "./builtin";
-import { appearanceOf, SETTLED_MS, themeUnwanted, themeWanted, type Appearance } from "./handOver";
+import { againMs, appearanceOf, SETTLED_MS, themeUnwanted, themeWanted, type Appearance } from "./handOver";
 import { useThemeStore } from "./store";
 import type { ThemeSpec } from "./tokens";
 
@@ -107,15 +108,59 @@ it("hands it over again to a hub that comes back, or to another account, never b
 it("logs a refusal, and tries again only at the next change or connection", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   themeWanted(HUB);
-  await answer(new Error("refused"));
+  await answer(new HubError(400, "refused"));
   expect(warn).toHaveBeenCalledOnce();
-  await pass(60_000);
+  await pass(againMs(9));
   expect(asked).toHaveLength(1);
   theme.setChoice("day");
   await pass(SETTLED_MS);
-  await answer(new Error("refused"));
+  await answer(new HubError(403, "refused"));
   themeWanted(HUB);
   expect(chosen()).toEqual([null, DAY.background, DAY.background]);
+  warn.mockRestore();
+});
+
+it("tries again, less and less often, what the hub couldn't take or never heard, until it takes it", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  themeWanted(HUB);
+  for (const [times, e] of [new HubError(500, "no"), new Error("unreachable"), new HubError(503, "busy")].entries()) {
+    await answer(e);
+    await pass(againMs(times) - 1);
+    expect(asked).toHaveLength(times + 1);
+    await pass(1);
+    expect(asked).toHaveLength(times + 2);
+  }
+  await answer();
+  await pass(againMs(9));
+  expect(asked).toHaveLength(4);
+  theme.setChoice("night");
+  await pass(SETTLED_MS);
+  await answer(new HubError(500, "no"));
+  await pass(againMs(0));
+  expect(chosen()).toEqual([null, null, null, null, NIGHT.background, NIGHT.background]);
+  warn.mockRestore();
+});
+
+it("hands over a newer theme in place of the one that failed, and nothing once the link is gone", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  themeWanted(HUB);
+  theme.setChoice("night");
+  await pass(SETTLED_MS);
+  await answer(new HubError(500, "no"));
+  expect(chosen()).toEqual([null, NIGHT.background]);
+  await answer(new HubError(500, "no"));
+  theme.setChoice("day");
+  await pass(SETTLED_MS);
+  expect(chosen()).toEqual([null, NIGHT.background, DAY.background]);
+  await answer(new HubError(500, "no"));
+  themeUnwanted();
+  await pass(againMs(9));
+  expect(asked).toHaveLength(3);
+  themeWanted(HUB);
+  themeUnwanted();
+  await answer(new HubError(500, "no"));
+  await pass(againMs(9));
+  expect(asked).toHaveLength(4);
   warn.mockRestore();
 });
 
