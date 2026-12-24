@@ -65,6 +65,7 @@ export const PAIRING_ENDS: Record<Exclude<PairingEnd, "cancelled">, { title: str
   notACode: { title: "That isn’t a Desk code", text: "In Desk on your computer, open Settings, then Phones, then Connect a phone." },
   expired: { title: "That code has run out", text: "A code works once, for two minutes. Make a new one on your computer." },
   declined: { title: "Your computer said no", text: "Someone chose Decline there. Make a new code to try again." },
+  late: { title: "Nobody allowed it in time", text: "Your computer waits ten minutes for someone to answer. Make a new code to try again." },
   offline: { title: "You’re offline", text: "Connect to Wi-Fi or mobile data, then scan the code again." },
   unreachable: { title: "Can’t reach your computer", text: "The relay between you didn’t answer. Try again in a moment." },
   updatePhone: { title: "This app is too old", text: "Update it, then scan the code again." },
@@ -72,4 +73,11 @@ export const PAIRING_ENDS: Record<Exclude<PairingEnd, "cancelled">, { title: str
   failed: { title: "Something went wrong", text: "Nothing was connected. Make a new code and try again." },
 };
 
-export const messages = (n: number): string => (n === 1 ? "1 message" : `${n} messages`);
+const messages = (n: number): string => (n === 1 ? "1 message" : `${n} messages`);
+
+/** What becomes of what the person wrote, as a computer goes. */
+export const lostWords = ({ unsent, unsure }: { unsent: number; unsure: number }): string =>
+  [
+    ...(unsent > 0 ? [`${messages(unsent)} you wrote ${unsent === 1 ? "was" : "were"} never sent.`] : []),
+    ...(unsure > 0 ? [`${messages(unsure)} you wrote may not have been sent.`] : []),
+  ].join(" ");

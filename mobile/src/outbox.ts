@@ -5,8 +5,10 @@ export interface Outgoing {
   text: string;
   at: string;
   /** `waiting` to be sent; `held` by the computer until its boss is free;
-   *  `kept`, until the conversation shows it; or `refused`. */
-  state: "waiting" | "sending" | "held" | "kept" | "refused";
+   *  `kept`, until the conversation shows it; `refused`; or `unsure`, sent
+   *  before its computer was paired again, which can't tell whether it has
+   *  it: the native side marks it so. */
+  state: "waiting" | "sending" | "held" | "kept" | "refused" | "unsure";
   /** It has left the phone at least once, so it may have arrived. */
   tried: boolean;
   why?: string;
@@ -17,7 +19,7 @@ export type Outbox = readonly Outgoing[];
 export const outgoing = (agent: string, text: string, id: string, at: string): Outgoing => ({ id, agent, text, at, state: "waiting", tried: false });
 
 /** The message to send now, one at a time and in order: none while one is
- *  on its way, or once one was refused. */
+ *  on its way, or while one is the person's to settle. */
 export const nextOf = (box: Outbox): Outgoing | null => {
   const first = box.find((m) => m.state !== "kept");
   return first && (first.state === "waiting" || first.state === "held") ? first : null;
@@ -28,8 +30,11 @@ export const changed = (box: Outbox, id: string, change: Partial<Outgoing>): Out
 
 export const without = (box: Outbox, id: string): Outbox => box.filter((m) => m.id !== id);
 
-/** Whether it can be taken back: the computer can't have it. */
-export const canTakeBack = (m: Outgoing): boolean => m.state === "refused" || (m.state === "waiting" && !m.tried);
+/** Whether it's for the person to say what becomes of it. */
+export const isTheirs = (m: Outgoing): boolean => m.state === "refused" || m.state === "unsure";
+
+/** Whether it can be taken back: the computer can't have it, or can't say. */
+export const canTakeBack = (m: Outgoing): boolean => isTheirs(m) || (m.state === "waiting" && !m.tried);
 
 /** `box` as the app finds it when it opens: what was on its way may not
  *  have arrived, so it goes again under the same id. */
@@ -38,6 +43,14 @@ export const reopened = (box: Outbox): Outbox => box.map((m) => (m.state === "se
 /** Whether a kept message known as `clientId` is the one sent as `id`: a
  *  computer keeps it under the id with a mark of its own before it. */
 const isCopy = (clientId: string | undefined, id: string): boolean => !!clientId && (clientId === id || clientId.endsWith(`:${id}`));
+
+/** How many `box` holds that never left the phone, and how many were sent
+ *  without an answer. */
+export const leftIn = (box: Outbox): { unsent: number; unsure: number } => {
+  const left = box.filter((m) => m.state !== "kept");
+  const unsure = left.filter((m) => m.tried).length;
+  return { unsent: left.length - unsure, unsure };
+};
 
 export const keptOf = (box: Outbox): ReadonlySet<string> => new Set(box.filter((m) => m.state === "kept").map((m) => m.id));
 

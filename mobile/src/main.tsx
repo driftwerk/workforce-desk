@@ -9,7 +9,6 @@ import { listenToComputers } from "./computers";
 import { followKeyboard } from "./keyboard";
 import { followDesks } from "./live";
 import { Failed } from "./Failed";
-import { cameForward } from "./native";
 import { restoreTheme } from "./theme";
 import "./styles.css";
 
@@ -19,9 +18,6 @@ restoreTheme();
 followDesks();
 followKeyboard();
 listenToComputers().catch(loud("following the computers"));
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") cameForward().catch(loud("coming back"));
-});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

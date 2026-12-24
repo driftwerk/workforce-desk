@@ -6,14 +6,15 @@ use std::time::Duration;
 use desk_mobile_link::{Failed, Link, Socket};
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::json;
-use tokio::sync::{Notify, mpsc};
-use tokio::time::timeout;
+use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::Message;
 
 /// The most the page is given that it hasn't taken yet.
 const WINDOW: usize = 1024 * 1024;
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 const WAITING: usize = 64;
+/// How long a socket the page closed has to send the last of what it was given.
 const FAREWELL: Duration = Duration::from_secs(2);
 /// How a socket that broke is said to have closed.
 const BROKE: u16 = 1006;
@@ -38,8 +39,9 @@ pub struct Sockets {
 }
 
 struct Open {
-    /// Dropped, the socket closes.
+    /// Dropped with `closes`, the socket closes.
     says: mpsc::Sender<Frame>,
+    _closes: oneshot::Sender<()>,
     credit: Arc<Credit>,
 }
 
@@ -74,15 +76,17 @@ impl Sockets {
     pub fn open(&self, link: Arc<Link>, path: String, gives: Gives) -> u32 {
         let id = self.last.fetch_add(1, Ordering::Relaxed);
         let (says, said) = mpsc::channel(WAITING);
+        let (closes, closed) = oneshot::channel();
         let credit = Arc::new(Credit::default());
         let open = Open {
             says,
+            _closes: closes,
             credit: Arc::clone(&credit),
         };
         self.open_now().insert(id, open);
         let all = Arc::clone(&self.open);
         tokio::spawn(async move {
-            relay(link, &path, said, &gives, &credit).await;
+            relay(link, &path, said, closed, &gives, &credit).await;
             all.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
@@ -129,6 +133,7 @@ async fn relay(
     link: Arc<Link>,
     path: &str,
     mut said: mpsc::Receiver<Frame>,
+    is_closed: oneshot::Receiver<()>,
     gives: &Gives,
     credit: &Credit,
 ) {
@@ -137,7 +142,15 @@ async fn relay(
     match opened {
         Ok(socket) => {
             gives(event(&json!({ "type": "open" })));
-            let (code, reason) = pump(socket, &mut said, gives, credit).await;
+            let left = async {
+                let _ = is_closed.await;
+                sleep(FAREWELL).await;
+                (NO_CODE, String::new())
+            };
+            let (code, reason) = tokio::select! {
+                ended = pump(socket, &mut said, gives, credit) => ended,
+                ended = left => ended,
+            };
             gives(closed(code, &reason));
         }
         Err(why) => {
@@ -147,7 +160,8 @@ async fn relay(
     }
 }
 
-/// Carries both ways until either side closes: the close's code and reason.
+/// Carries both ways until the other end closes, or has answered the page's
+/// closing it: the close's code and reason.
 /// Neither way waits for the other, or a hub that sends more than the page
 /// takes would never hear from it.
 async fn pump(
@@ -196,8 +210,8 @@ async fn pump(
                 return broke();
             }
         }
-        let _ = timeout(FAREWELL, goes.close()).await;
-        (NO_CODE, String::new())
+        let _ = goes.close().await;
+        std::future::pending().await
     };
     tokio::select! {
         ended = hears => ended,
@@ -205,18 +219,11 @@ async fn pump(
     }
 }
 
-/// An answer as the page reads it: the length of its head, big-endian in four
-/// bytes, the head's JSON, then the body.
-pub fn framed(status: u16, content_type: Option<&str>, body: &[u8]) -> Vec<u8> {
-    let head = json!({ "status": status, "contentType": content_type }).to_string();
-    let length = u32::try_from(head.len()).unwrap_or(u32::MAX);
-    [&length.to_be_bytes(), head.as_bytes(), body].concat()
-}
-
 #[cfg(test)]
 mod tests {
     use desk_mobile_link::testing::Computer;
     use tokio::sync::mpsc::UnboundedReceiver;
+    use tokio::time::timeout;
 
     use super::*;
 
@@ -229,7 +236,7 @@ mod tests {
     impl Page {
         fn new() -> Self {
             let computer = Computer::new([]);
-            let link = Link::keep(computer.known(), computer.dial(), Arc::new(|| true));
+            let link = Link::keep(computer.known(), computer.dial(), Arc::new(|| true), false);
             Self {
                 sockets: Sockets::default(),
                 link: Arc::new(link),
@@ -293,6 +300,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_closed_as_the_computer_reads_nothing_is_let_go() {
+        let page = Page::new();
+        let (id, mut given) = page.open("/ws/deaf");
+        assert_eq!(next(&mut given).await, event(&json!({ "type": "open" })));
+        let frame = || Frame::Binary(vec![1; 1 << 20]);
+        page.sockets.send(id, frame()).await;
+        page.sockets.send(id, frame()).await;
+        page.sockets.close(id);
+        assert_eq!(next(&mut given).await, closed(NO_CODE, ""));
+    }
+
+    #[tokio::test]
     async fn the_page_is_given_no_more_than_it_takes() {
         const FRAME: usize = 256 * 1024;
         let page = Page::new();
@@ -309,15 +328,5 @@ mod tests {
         page.sockets.took(id, WINDOW);
         next(&mut given).await;
         next(&mut given).await;
-    }
-
-    #[test]
-    fn an_answer_is_framed_as_the_page_reads_it() {
-        let framed = framed(200, Some("text/plain"), b"body");
-        let (length, rest) = framed.split_first_chunk::<4>().unwrap();
-        let (head, body) = rest.split_at(u32::from_be_bytes(*length) as usize);
-        let head: serde_json::Value = serde_json::from_slice(head).unwrap();
-        assert_eq!(head, json!({ "status": 200, "contentType": "text/plain" }));
-        assert_eq!(body, b"body");
     }
 }

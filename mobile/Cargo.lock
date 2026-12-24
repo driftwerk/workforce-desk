@@ -724,7 +724,6 @@ dependencies = [
 name = "desk-mobile-core"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "bytes",
  "desk-mobile-link",
  "futures-util",

@@ -1,13 +1,15 @@
 name: iPhone app
 
 # Lints the iPhone app and builds it for the simulator, unsigned: this repo
-# has no signing keys. Only for changes to it, since macOS runners are few;
-# its page, and the Rust that isn't for iOS alone, are checked in ci.yml.
+# has no signing keys. Only for changes to what it is made of, since macOS
+# runners are few; its page, and the Rust that isn't for iOS alone, are checked
+# in ci.yml.
 
 on:
   pull_request:
     paths:
       - mobile/**
+      - src/**
       - hub.ref
       - package-lock.json
       - .github/workflows/mobile-ios.yml
@@ -61,8 +63,10 @@ jobs:
       - name: The page
         run: npm run build
       - name: Clippy
-        run: cargo clippy --workspace --target aarch64-apple-ios-sim -- -D warnings
+        run: cargo clippy --locked --workspace --target aarch64-apple-ios-sim -- -D warnings
       - name: The Xcode project
         run: npm run ios:init
       - name: Simulator build
-        run: npm run tauri ios build -- --debug --target aarch64-sim --ci
+        run: npm run tauri ios build -- --debug --target aarch64-sim --ci -- --locked
+      - name: Simulator build, as released
+        run: npm run tauri ios build -- --target aarch64-sim --ci -- --locked

@@ -5,11 +5,14 @@ import { followComputers, type Computer } from "./native";
 interface Computers {
   /** None until the native side has said which there are. */
   list: Computer[] | null;
+  /** Whether it said that it can't read them yet. */
+  locked: boolean;
 }
 
-export const useComputers = create<Computers>(() => ({ list: null }));
+export const useComputers = create<Computers>(() => ({ list: null, locked: false }));
 
-export const listenToComputers = (): Promise<void> => followComputers((list) => useComputers.setState({ list }));
+export const listenToComputers = (): Promise<void> =>
+  followComputers((list) => useComputers.setState({ list, locked: list === null }));
 
 const NONE: Computer[] = [];
 

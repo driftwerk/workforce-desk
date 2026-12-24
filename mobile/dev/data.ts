@@ -81,6 +81,7 @@ export const computer = (id: string, over: Partial<Computer> = {}): Computer => 
   mayRun: false,
   seenAt: ago(0),
   unsent: 0,
+  unsure: 0,
   ...over,
 });
 

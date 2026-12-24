@@ -2,13 +2,14 @@ import { Icon } from "../icons";
 import { removeComputer, type Computer } from "../native";
 import { push } from "../nav";
 import { Button } from "../ui";
-import { messages } from "../words";
+import { lostWords } from "../words";
 
 const failed = (e: unknown): void => console.warn("a computer couldn’t be let go:", e);
 
 /** A computer removed this phone: what that did. */
 export function Removed({ computer }: { computer: Computer }) {
-  const { id, name, unsent } = computer;
+  const { id, name } = computer;
+  const lost = lostWords(computer);
   return (
     <main className="screen plain">
       <div className="bottom" />
@@ -17,11 +18,9 @@ export function Removed({ computer }: { computer: Computer }) {
       </span>
       <h1>This phone was disconnected</h1>
       <p className="muted lead">It was removed in Desk on {name}. Everything from that computer has been deleted from this phone.</p>
-      {unsent > 0 && (
+      {lost && (
         <section className="card">
-          <p>
-            {messages(unsent)} you wrote {unsent === 1 ? "was" : "were"} never sent, and {unsent === 1 ? "is" : "are"} deleted too.
-          </p>
+          <p>{lost} What you wrote here is deleted too.</p>
         </section>
       )}
       <div className="bottom" />

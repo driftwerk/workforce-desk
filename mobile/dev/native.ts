@@ -46,6 +46,8 @@ export class StubNative {
   /** What scanning a code comes to, step by step. */
   pairing: Pairing[] = [];
   computers: Computer[] = [];
+  /** Whether the iPhone keeps the app from its keys. */
+  locked = false;
   /** What the phone called itself as it last scanned. */
   phone = "";
   /** What the iPhone's own parts were last told to be. */
@@ -81,9 +83,10 @@ export class StubNative {
   /** `id` removed this phone: what the native side does before the page is
    *  told. */
   removedBy(id: string): void {
-    const outbox = JSON.parse(this.saved.get(`${id}/outbox`) ?? "[]") as { state: string }[];
+    const outbox = JSON.parse(this.saved.get(`${id}/outbox`) ?? "[]") as { state: string; tried: boolean }[];
+    const left = (tried: boolean) => outbox.filter((m) => m.state !== "kept" && m.tried === tried).length;
     this.erase(id);
-    this.set(id, { link: "removed", unsent: outbox.filter((m) => m.state !== "kept").length });
+    this.set(id, { link: "removed", unsent: left(false), unsure: left(true) });
   }
 
   add(computer: Computer, hub: StubHub): void {
@@ -93,7 +96,7 @@ export class StubNative {
   }
 
   private tell(): void {
-    this.follower?.(this.computers);
+    this.follower?.(this.locked ? null : this.computers);
   }
 
   private erase(id: string): void {
@@ -142,6 +145,9 @@ export class StubNative {
       case "computers_follow":
         this.follower = this.channel(args.events);
         return this.tell();
+      case "computers_open":
+        this.locked = false;
+        return this.tell();
       case "computer_rename":
         return this.set(id, { name: args.name as string });
       case "computer_remove":
@@ -149,7 +155,6 @@ export class StubNative {
         this.computers = this.computers.filter((c) => c.id !== id);
         return this.tell();
       case "computer_reconnect":
-      case "app_came_forward":
       case "open_settings":
       case "pair_cancel":
         return;

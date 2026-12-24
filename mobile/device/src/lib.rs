@@ -74,6 +74,17 @@ impl<R: Runtime> Device<R> {
             .map(drop)
     }
 
+    /// Whether the screen stays on by itself.
+    pub fn keep_awake(&self, on: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Awake {
+            on: bool,
+        }
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("keepAwake", Awake { on })
+            .map(drop)
+    }
+
     pub async fn set_style(&self, style: Style) -> Result<()> {
         #[derive(Serialize)]
         struct Args {
@@ -82,7 +93,6 @@ impl<R: Runtime> Device<R> {
         self.does("setStyle", Args { style }).await
     }
 
-    /// Opens an address outside the app.
     pub async fn open(&self, url: &str) -> Result<()> {
         #[derive(Serialize)]
         struct Address<'a> {

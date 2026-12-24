@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canTakeBack, changed, keptOf, nextOf, outgoing, reopened, settled } from "./outbox";
+import { canTakeBack, changed, keptOf, leftIn, nextOf, outgoing, reopened, settled } from "./outbox";
 
 const box = [outgoing("desk", "one", "a", "t"), outgoing("desk", "two", "b", "t")];
 
@@ -12,6 +12,19 @@ describe("messages still to go", () => {
   });
 
   it("wait behind one that was refused", () => expect(nextOf(changed(box, "a", { state: "refused" }))).toBeNull());
+
+  it("wait behind one that may have been sent, until the person or the conversation settles it", () => {
+    const unsure = changed(box, "a", { state: "unsure", tried: true });
+    expect(nextOf(reopened(unsure))).toBeNull();
+    expect(canTakeBack(unsure[0]!)).toBe(true);
+    expect(nextOf(settled(unsure, ["theirs:phone:1:a"], keptOf(unsure)))?.id).toBe("b");
+  });
+
+  it("are counted by whether they ever left the phone", () => {
+    expect(leftIn([])).toEqual({ unsent: 0, unsure: 0 });
+    expect(leftIn(changed(box, "a", { tried: true }))).toEqual({ unsent: 1, unsure: 1 });
+    expect(leftIn(changed(box, "a", { state: "kept", tried: true }))).toEqual({ unsent: 1, unsure: 0 });
+  });
 
   it("can be taken back only while the computer can’t have them", () => {
     expect(canTakeBack(box[0]!)).toBe(true);

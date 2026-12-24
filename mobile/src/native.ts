@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { once } from "../../src/hub/broker";
 
 /** Where the link to a computer stands, as the app's native side has it. */
 export type LinkState =
@@ -23,8 +24,10 @@ export interface Computer {
   mayRun: boolean | null;
   /** When it was last online; null before the first time. */
   seenAt: string | null;
-  /** On one that removed this phone: the messages it never got. */
+  /** On one that removed this phone: the messages that never left, and those
+   *  sent without an answer. */
   unsent: number;
+  unsure: number;
 }
 
 /** Why pairing ended without a computer. */
@@ -34,6 +37,7 @@ export type PairingEnd =
   | "notACode"
   | "expired"
   | "declined"
+  | "late"
   | "offline"
   | "unreachable"
   | "updatePhone"
@@ -51,14 +55,15 @@ export type SavedName = "desk" | "chat" | "outbox";
 
 const listening = <T>(heard: (said: T) => void): Channel<T> => new Channel<T>(heard);
 
-/** Every computer, now and each time one changes. */
-export const followComputers = (heard: (computers: Computer[]) => void): Promise<void> =>
-  invoke("computers_follow", { events: listening(heard) });
+/** Every computer, now and each time one changes; null while the iPhone
+ *  doesn't let the app read which there are. */
+export const followComputers = (heard: (computers: Computer[] | null) => void): Promise<void> =>
+  invoke("computers_follow", { events: listening(heard) }, { headers: once() });
+
+/** Tries again to read which computers there are. */
+export const openComputers = (): Promise<void> => invoke("computers_open");
 
 export const reconnect = (id: string): Promise<void> => invoke("computer_reconnect", { id });
-
-/** The app came to the front: every link is dialled again. */
-export const cameForward = (): Promise<void> => invoke("app_came_forward");
 
 export const renameComputer = (id: string, name: string): Promise<void> => invoke("computer_rename", { id, name });
 
@@ -70,7 +75,7 @@ export const removeComputer = (id: string): Promise<void> => invoke("computer_re
 export const phoneName = (): Promise<string> => invoke("phone_name");
 
 export const scanAndPair = (name: string, heard: (said: Pairing) => void): Promise<void> =>
-  invoke("pair_scan", { name, events: listening(heard) });
+  invoke("pair_scan", { name, events: listening(heard) }, { headers: once() });
 
 export const cancelPairing = (): Promise<void> => invoke("pair_cancel");
 
@@ -86,4 +91,4 @@ export const openLink = (url: string): Promise<void> => invoke("open_link", { ur
 export const readSaved = (computer: string, name: SavedName): Promise<string | null> => invoke("saved_read", { computer, name });
 
 export const writeSaved = (computer: string, name: SavedName, value: string): Promise<void> =>
-  invoke("saved_write", { computer, name, value });
+  invoke("saved_write", { computer, name, value }, { headers: once() });

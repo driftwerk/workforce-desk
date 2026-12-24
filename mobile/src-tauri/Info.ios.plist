@@ -4,5 +4,7 @@
 <dict>
   <key>NSCameraUsageDescription</key>
   <string>Desk uses the camera to scan the code your computer shows, to connect to it.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Desk looks on your network only for a relay you run yourself, to reach your computer through it.</string>
 </dict>
 </plist>

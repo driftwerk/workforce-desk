@@ -5,11 +5,10 @@ use security_framework::passwords::{
     PasswordOptions, delete_generic_password, generic_password, set_generic_password,
     set_generic_password_options,
 };
+use security_framework_sys::base::errSecItemNotFound;
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "computers";
-/// `errSecItemNotFound`.
-const NOT_FOUND: i32 = -25300;
 
 /// The iPhone's Keychain. What is put there never leaves this phone, and is
 /// read only while it is unlocked.
@@ -22,7 +21,7 @@ fn unreadable(why: Error) -> Unreadable {
 fn found<T>(item: Result<T, Error>) -> Result<Option<T>, Unreadable> {
     match item {
         Ok(item) => Ok(Some(item)),
-        Err(why) if why.code() == NOT_FOUND => Ok(None),
+        Err(why) if why.code() == errSecItemNotFound => Ok(None),
         Err(why) => Err(unreadable(why)),
     }
 }

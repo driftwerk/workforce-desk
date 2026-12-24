@@ -31,7 +31,7 @@ impl From<&State> for LinkState {
         match state {
             State::Connecting => Self::Connecting,
             State::Online(_) => Self::Online,
-            State::Down(Reason::Away | Reason::Quiet) => Self::Asleep,
+            State::Down(Reason::Away) => Self::Asleep,
             State::Down(Reason::Refused) => Self::Refused,
             State::Down(_) => Self::Unreachable,
             State::UpdatePhone => Self::UpdatePhone,
@@ -51,6 +51,17 @@ pub struct Computer {
     pub may_run: Option<bool>,
     pub seen_at: Option<String>,
     pub unsent: u32,
+    pub unsure: u32,
+}
+
+/// How many of the person's messages a computer that removed this phone may
+/// not have.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Unsent {
+    /// Those that never left the phone.
+    pub(crate) never: u32,
+    /// Those sent without an answer.
+    pub(crate) unsure: u32,
 }
 
 /// How long nothing was heard, counted rather than subtracted: the phone's
@@ -77,7 +88,7 @@ pub(crate) struct Record {
     silence: Silence,
     /// Set as its data starts to be erased, since it removed this phone: how
     /// many messages it never got.
-    pub(crate) unsent: Option<u32>,
+    pub(crate) unsent: Option<Unsent>,
 }
 
 impl Record {
@@ -98,11 +109,9 @@ impl Record {
         }
     }
 
-    /// Whether this is what is kept of the computer in `known`, and not of
-    /// one that removed this phone.
-    pub(crate) fn is_of(&self, known: &Known) -> bool {
-        let ours = self.known.as_ref();
-        self.unsent.is_none() && ours.is_some_and(|ours| ours.same_computer(known))
+    /// How it is reached, unless it removed this phone.
+    pub(crate) fn paired(&self) -> Option<&Known> {
+        self.known.as_ref().filter(|_| self.unsent.is_none())
     }
 
     /// Keeps the name the person gave `old`, the same computer before it was
@@ -153,6 +162,7 @@ impl Record {
     }
 
     pub(crate) fn shown(&self, link: LinkState) -> Computer {
+        let Unsent { never, unsure } = self.unsent.unwrap_or_default();
         Computer {
             id: self.id,
             name: self
@@ -165,7 +175,8 @@ impl Record {
             seen_at: self.seen_at.map(|at| {
                 humantime::format_rfc3339_millis(at.max(SystemTime::UNIX_EPOCH)).to_string()
             }),
-            unsent: self.unsent.unwrap_or(0),
+            unsent: never,
+            unsure,
         }
     }
 }

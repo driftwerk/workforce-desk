@@ -4,10 +4,11 @@ import { said } from "../errors";
 import { Icon } from "../icons";
 import { removeComputer, renameComputer, type Computer } from "../native";
 import { push } from "../nav";
+import { leftIn } from "../outbox";
 import { chooseTheme, useLooks, type Choice } from "../theme";
 import { useChats } from "../chat";
 import { Bar, Button, Sheet } from "../ui";
-import { linkWords, messages } from "../words";
+import { linkWords, lostWords } from "../words";
 
 const LOOKS: Record<Choice, string> = { desk: "As Desk", system: "As the iPhone", night: "Night", day: "Day" };
 
@@ -61,13 +62,13 @@ function ComputerSheet({ computer, onClose }: { computer: Computer; onClose: () 
   const [name, setName] = useState(computer.name);
   const [removing, setRemoving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const unsent = useChats((s) => s.chats[computer.id]?.outbox.filter((m) => m.state !== "kept").length ?? 0);
+  const lost = useChats((s) => lostWords(leftIn(s.chats[computer.id]?.outbox ?? [])));
   const done = (call: Promise<void>) => call.then(onClose, (e: unknown) => setProblem(said(e)));
   const words = name.trim();
   if (removing)
     return (
       <Sheet title={`Remove ${computer.name}?`} onClose={onClose}>
-        <p>Everything from it is deleted from this phone.{unsent > 0 && ` ${messages(unsent)} you wrote won’t be sent.`}</p>
+        <p>Everything from it is deleted from this phone. {lost}</p>
         <p>Remove this phone in Desk there too: Settings, then Phones. Until then it stays on that list.</p>
         {problem && (
           <p className="problem" role="alert">

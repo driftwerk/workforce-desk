@@ -7,7 +7,6 @@ publish.workspace = true
 description = "What the phone app knows and keeps: its computers, their saved data, and what the page is told of them"
 
 [dependencies]
-base64 = { workspace = true }
 bytes = { workspace = true }
 desk-mobile-link = { workspace = true }
 futures-util = { workspace = true }

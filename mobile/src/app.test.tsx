@@ -21,7 +21,7 @@ const open = async (...computers: [Computer, SharedHub, string][]): Promise<void
   restoreTheme();
   stop = followDesks();
   await listenToComputers();
-  await vi.waitFor(() => expect(useComputers.getState().list).not.toBeNull());
+  await vi.waitFor(() => expect(useComputers.getState().list !== null || native.locked).toBe(true));
   await act(async () => void render(<App />));
 };
 
@@ -795,6 +795,30 @@ describe("moving about", () => {
   });
 });
 
+describe("a phone that keeps the app from its keys", () => {
+  it("says so, and opens once it doesn’t", async () => {
+    native.locked = true;
+    await open([computer("mac"), new SharedHub({ sam: sam() }), "sam"]);
+    expect(await screen.findByText("Desk can’t open yet")).toBeDefined();
+    press("Try again");
+    expect(await screen.findByText("search-speed")).toBeDefined();
+  });
+});
+
+describe("a message sent before its computer was paired again", () => {
+  it("goes again only when the person says so", async () => {
+    const text = "Tidy up";
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "m1", agent: "desk", text, at: "2026-12-01T10:00:00Z", state: "unsure", tried: true }]));
+    await open([computer("mac"), new SharedHub({ sam: sam() }), "sam"]);
+    tab(/Chat/);
+    expect(await screen.findByText("May already have been sent")).toBeDefined();
+    const sent = () => native.asked.filter((a) => a.path.endsWith("/say"));
+    expect(sent()).toEqual([]);
+    press("Send again");
+    await waitFor(() => expect(sent().map((a) => a.body)).toEqual([{ id: "m1", text }]));
+  });
+});
+
 describe("a computer that removes this phone", () => {
   it("leaves nothing of it here, and says what was never sent", async () => {
     const hub = new SharedHub({ sam: sam() });
@@ -808,7 +832,7 @@ describe("a computer that removes this phone", () => {
     await waitFor(() => expect(JSON.parse(native.saved.get("mac/outbox") ?? "[]")).toHaveLength(2));
     act(() => native.removedBy("mac"));
     expect(await screen.findByText("This phone was disconnected")).toBeDefined();
-    expect(screen.getByText("2 messages you wrote were never sent, and are deleted too.")).toBeDefined();
+    expect(screen.getByText("2 messages you wrote were never sent. What you wrote here is deleted too.")).toBeDefined();
     const [{ useLive }, { useChats }] = await Promise.all([import("./live"), import("./chat")]);
     expect(useLive.getState().desks).toEqual({});
     expect(useChats.getState().chats).toEqual({});

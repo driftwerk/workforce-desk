@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { paired, useComputers } from "./computers";
+import { openComputers } from "./native";
 import { Icon, type IconName } from "./icons";
 import { heardNews, useLive } from "./live";
 import { push, show, useNav, type Page, type Tab } from "./nav";
@@ -12,6 +13,7 @@ import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { Settings } from "./screens/Settings";
 import { usePaintedTheme } from "./theme";
+import { Button } from "./ui";
 import { LinkGuard } from "./Markdown";
 
 const TABS: Record<Tab, { label: string; icon: IconName; screen: () => ReactNode }> = {
@@ -52,8 +54,10 @@ const useHeadingRead = (over: Page | undefined): void => {
 export function App() {
   const painted = usePaintedTheme();
   const list = useComputers((s) => s.list);
+  const locked = useComputers((s) => s.locked);
   const over = useNav((s) => s.over.at(-1));
   useHeadingRead(over);
+  if (locked) return <Locked />;
   if (!list || !painted) return null;
   const removed = list.find((c) => c.link === "removed");
   if (over?.page === "pair") return <Pair />;
@@ -69,6 +73,22 @@ export function App() {
       )}
       <News />
     </LinkGuard>
+  );
+}
+
+/** The iPhone keeps the app from the keys to its computers: it does while it
+ *  is locked, and as it unlocks. */
+function Locked() {
+  return (
+    <main className="screen plain">
+      <div className="bottom" />
+      <h1>Desk can’t open yet</h1>
+      <p className="muted lead">The iPhone hasn’t given Desk its keys to your computers. Nothing is lost. If it’s unlocked, try again.</p>
+      <div className="bottom" />
+      <Button kind="main" onPress={() => void openComputers().catch((e: unknown) => console.warn("the computers couldn’t be read:", e))}>
+        Try again
+      </Button>
+    </main>
   );
 }
 

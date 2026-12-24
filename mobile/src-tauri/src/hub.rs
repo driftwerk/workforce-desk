@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use desk_mobile_core::{Computers, Frame, Sockets, asks_for_desk, framed};
+use desk_mobile_core::{Computers, Frame, Sockets, asks_for_desk, framed, listed_bytes};
 use desk_mobile_link::Link;
 use percent_encoding::percent_decode_str;
 use tauri::State;
@@ -24,18 +24,19 @@ fn asked(request: &Request<'_>, name: &str) -> Command<String> {
 }
 
 /// The link to `hub`, for a page that asks for one of Desk's own paths there.
-fn link(computers: &Computers, hub: Uuid, path: &str) -> Command<Arc<Link>> {
-    match asks_for_desk(path) {
+fn link(computers: &Computers, hub: Uuid, method: &str, path: &str) -> Command<Arc<Link>> {
+    match asks_for_desk(method, path) {
         true => computers.link_to(hub).map_err(said),
         false => Err("The page may not ask a computer for that.".into()),
     }
 }
 
-fn body(request: &Request<'_>) -> Bytes {
+fn body(request: &Request<'_>) -> Command<Vec<u8>> {
     match request.body() {
-        InvokeBody::Raw(bytes) => Bytes::copy_from_slice(bytes),
-        InvokeBody::Json(_) => Bytes::new(),
+        InvokeBody::Raw(bytes) => Some(bytes.clone()),
+        InvokeBody::Json(list) => listed_bytes(list),
     }
+    .ok_or_else(|| "The request's body isn't bytes.".into())
 }
 
 #[tauri::command]
@@ -47,8 +48,9 @@ pub async fn hub_fetch(
     let method = asked(&request, "x-desk-method")?;
     let path = asked(&request, "x-desk-path")?;
     let kind = header(&request, "x-desk-type");
-    let body = kind.as_deref().map(|kind| (kind, body(&request)));
-    let link = link(&computers, hub, &path)?;
+    let bytes = Bytes::from(body(&request)?);
+    let body = kind.as_deref().map(|kind| (kind, bytes));
+    let link = link(&computers, hub, &method, &path)?;
     let answer = link.request(&method, &path, body).await.map_err(said)?;
     let kind = answer.content_type.as_deref();
     Ok(Response::new(framed(answer.status, kind, &answer.body)))
@@ -62,7 +64,7 @@ pub async fn hub_socket_open(
     path: String,
     events: Channel<InvokeResponseBody>,
 ) -> Command<u32> {
-    let link = link(&computers, hub, &path)?;
+    let link = link(&computers, hub, "GET", &path)?;
     let gives = Box::new(move |frame| {
         let _ = events.send(match frame {
             Frame::Text(event) => InvokeResponseBody::Json(event),
@@ -75,7 +77,7 @@ pub async fn hub_socket_open(
 #[tauri::command]
 pub async fn socket_send(sockets: State<'_, Sockets>, request: Request<'_>) -> Command {
     let id: u32 = asked(&request, "x-desk-socket")?.parse().map_err(said)?;
-    let bytes = body(&request).to_vec();
+    let bytes = body(&request)?;
     let frame = match asked(&request, "x-desk-frame")?.as_str() {
         "text" => Frame::Text(String::from_utf8(bytes).map_err(said)?),
         _ => Frame::Binary(bytes),

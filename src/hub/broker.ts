@@ -21,6 +21,11 @@ const bytesOf = async (body: Body | undefined): Promise<Uint8Array> => {
   return new Uint8Array(await body.data.arrayBuffer());
 };
 
+/** Marks a call that must not be done twice. Tauri makes a call again when
+ *  the way it went fails (iOS putting the app away), and the phone's native
+ *  side knows the second by this. */
+export const once = (): Record<string, string> => ({ "x-desk-once": crypto.randomUUID() });
+
 /** How a request reaches the native side: its body's bytes and the headers
  *  that say what it is, answered as `local_hub_fetch` answers. */
 type Send = (bytes: Uint8Array, headers: Record<string, string>) => Promise<Answer>;
@@ -111,7 +116,7 @@ export class BridgedSocket implements DeskSocket {
         ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
         : new Uint8Array(data).slice();
     this.then((id) =>
-      invoke("socket_send", bytes, { headers: { "x-desk-socket": String(id), "x-desk-frame": text ? "text" : "binary" } }),
+      invoke("socket_send", bytes, { headers: { ...once(), "x-desk-socket": String(id), "x-desk-frame": text ? "text" : "binary" } }),
     );
   }
 

@@ -5,6 +5,7 @@ import UIKit
 import WebKit
 
 private struct Follow: Decodable { let events: Channel }
+private struct Awake: Decodable { let on: Bool }
 private struct Style: Decodable { let style: String }
 private struct Path: Decodable { let path: String }
 private struct Address: Decodable { let url: String }
@@ -81,6 +82,12 @@ class DevicePlugin: Plugin {
       events.send(now)
     }
     network.start(queue: DispatchQueue(label: "desk.network"))
+    invoke.resolve()
+  }
+
+  @objc func keepAwake(_ invoke: Invoke) throws {
+    let on = try invoke.parseArgs(Awake.self).on
+    DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = on }
     invoke.resolve()
   }
 

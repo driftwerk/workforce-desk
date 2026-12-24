@@ -5,6 +5,7 @@ use desk_mobile_link::{Code, NotPaired, shown_name};
 use serde::Serialize;
 use tauri::async_runtime::spawn;
 use tauri::ipc::Channel;
+use tauri::plugin::mobile::PluginInvokeError;
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_desk_device::{Device, Scan};
 use uuid::Uuid;
@@ -12,11 +13,18 @@ use uuid::Uuid;
 use crate::latest::Latest;
 use crate::{Command, Phone, said};
 
-/// The pairing under way, if there is one.
+/// The pairing under way.
 #[derive(Default)]
 pub struct Pairing(Latest);
 
-/// What the page is told of it, step by step.
+impl Pairing {
+    /// Stops it, and the camera.
+    pub fn stop(&self, device: &Device<Wry>) -> Result<(), PluginInvokeError> {
+        self.0.stop();
+        device.stop_scan()
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Step {
@@ -34,6 +42,7 @@ pub enum End {
     NotACode,
     Expired,
     Declined,
+    Late,
     Offline,
     Unreachable,
     UpdatePhone,
@@ -46,6 +55,7 @@ impl End {
         match why {
             NotPaired::Expired => Self::Expired,
             NotPaired::Declined => Self::Declined,
+            NotPaired::Late => Self::Late,
             NotPaired::Unreachable if offline => Self::Offline,
             NotPaired::Unreachable => Self::Unreachable,
             NotPaired::UpdatePhone => Self::UpdatePhone,
@@ -76,12 +86,36 @@ pub fn pair_scan(app: AppHandle, pairing: State<'_, Pairing>, name: String, even
 
 #[tauri::command]
 pub fn pair_cancel(device: Phone<'_>, pairing: State<'_, Pairing>) -> Command {
-    pairing.0.stop();
-    device.stop_scan().map_err(said)
+    pairing.stop(&device).map_err(said)
+}
+
+/// Keeps the screen on until it is dropped: the person looks from it to the
+/// computer meanwhile, and a phone that locks loses its connection.
+struct Awake<'a>(&'a Device<Wry>);
+
+impl<'a> Awake<'a> {
+    fn keep(device: &'a Device<Wry>) -> Self {
+        let awake = Self(device);
+        awake.set(true);
+        awake
+    }
+
+    fn set(&self, on: bool) {
+        if let Err(why) = self.0.keep_awake(on) {
+            tracing::warn!(error = %why, on, "whether the screen stays on couldn't be set");
+        }
+    }
+}
+
+impl Drop for Awake<'_> {
+    fn drop(&mut self) {
+        self.set(false);
+    }
 }
 
 async fn paired(app: &AppHandle, name: &str, events: &Channel<Step>) -> Result<Uuid, End> {
     let device = app.state::<Device<Wry>>();
+    let _awake = Awake::keep(&device);
     let failed = |why| {
         tracing::error!(error = %why, "a code couldn't be scanned");
         End::Failed

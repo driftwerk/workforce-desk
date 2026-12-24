@@ -2,10 +2,9 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use desk_mobile_link::key32;
 use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -48,20 +47,13 @@ impl DataKey {
 
 impl Serialize for DataKey {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&Zeroizing::new(URL_SAFE_NO_PAD.encode(self.0.as_slice())))
+        key32::serialize(&self.0, s)
     }
 }
 
 impl<'de> Deserialize<'de> for DataKey {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let text = Zeroizing::new(String::deserialize(d)?);
-        URL_SAFE_NO_PAD
-            .decode(text.as_bytes())
-            .map(Zeroizing::new)
-            .ok()
-            .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
-            .map(|bytes| Self(Zeroizing::new(bytes)))
-            .ok_or_else(|| de::Error::custom("expected 32 bytes in base64url"))
+        key32::deserialize(d).map(Self)
     }
 }
 
@@ -151,26 +143,51 @@ impl Saved {
             .try_for_each(|name| gone(fs::remove_file(self.path(computer, name))))
     }
 
-    /// Deletes everything but what is of `computers`.
-    pub(crate) fn forget_others(&self, computers: &[Uuid]) -> io::Result<()> {
-        let entries = match fs::read_dir(&self.0) {
-            Err(why) if why.kind() == ErrorKind::NotFound => return Ok(()),
-            entries => entries?,
-        };
-        for entry in entries {
-            let entry = entry?;
-            let of = entry.file_name().to_str().and_then(|n| n.parse().ok());
-            if of.is_none_or(|of| !computers.contains(&of)) {
-                gone(fs::remove_dir_all(entry.path()))?;
+    fn aside(&self) -> PathBuf {
+        self.0.with_file_name("aside")
+    }
+
+    /// Puts aside everything but what is of `computers`. What was put aside
+    /// the last time is deleted now, unless it is of one of them after all.
+    pub(crate) fn set_aside_others(&self, computers: &[Uuid]) -> io::Result<()> {
+        let ours = |of: &Option<Uuid>| of.is_some_and(|of| computers.contains(&of));
+        let aside = self.aside();
+        for (of, path) in folders(&aside)? {
+            let back = self.0.join(path.file_name().unwrap_or_default());
+            if ours(&of) && !back.try_exists()? {
+                fs::create_dir_all(&self.0)?;
+                fs::rename(path, back)?;
+            } else {
+                gone(fs::remove_dir_all(path))?;
             }
+        }
+        for (_, path) in folders(&self.0)?.into_iter().filter(|(of, _)| !ours(of)) {
+            fs::create_dir_all(&aside)?;
+            fs::rename(&path, aside.join(path.file_name().unwrap_or_default()))?;
         }
         Ok(())
     }
 
     /// Deletes everything of every computer.
     pub(crate) fn forget_all(&self) -> io::Result<()> {
+        gone(fs::remove_dir_all(self.aside()))?;
         gone(fs::remove_dir_all(&self.0))
     }
+}
+
+/// What is in `folder`, by the computer each is of.
+fn folders(folder: &Path) -> io::Result<Vec<(Option<Uuid>, PathBuf)>> {
+    let entries = match fs::read_dir(folder) {
+        Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    entries
+        .map(|entry| {
+            let entry = entry?;
+            let of = entry.file_name().to_str().and_then(|n| n.parse().ok());
+            Ok((of, entry.path()))
+        })
+        .collect()
 }
 
 fn gone(removed: io::Result<()>) -> io::Result<()> {
@@ -259,12 +276,37 @@ mod tests {
         saved.forget_received(MAC).unwrap();
         assert_eq!(saved.read(MAC, Name::Desk, &key).unwrap(), None);
         assert!(saved.read(MAC, Name::Outbox, &key).unwrap().is_some());
-        saved.forget_others(&[OTHER]).unwrap();
         saved.forget(MAC).unwrap();
         assert_eq!(saved.read(MAC, Name::Outbox, &key).unwrap(), None);
         assert!(saved.read(OTHER, Name::Desk, &key).unwrap().is_some());
         saved.forget_all().unwrap();
         saved.forget_all().unwrap();
         assert_eq!(saved.read(OTHER, Name::Desk, &key).unwrap(), None);
+    }
+
+    #[test]
+    fn what_is_of_no_computer_is_kept_aside_once() {
+        let (_folder, saved, key) = saved();
+        let keep = || {
+            for computer in [MAC, OTHER] {
+                saved.write(computer, Name::Desk, &key, "desk").unwrap();
+            }
+        };
+        let has = |computer| saved.read(computer, Name::Desk, &key).unwrap().is_some();
+        saved.set_aside_others(&[]).unwrap();
+        keep();
+        saved.set_aside_others(&[OTHER]).unwrap();
+        assert!(!has(MAC) && has(OTHER));
+        saved.set_aside_others(&[MAC, OTHER]).unwrap();
+        assert!(has(MAC) && has(OTHER));
+
+        saved.set_aside_others(&[]).unwrap();
+        saved.set_aside_others(&[OTHER]).unwrap();
+        saved.set_aside_others(&[MAC, OTHER]).unwrap();
+        assert!(!has(MAC) && has(OTHER));
+        saved.set_aside_others(&[]).unwrap();
+        saved.forget_all().unwrap();
+        saved.set_aside_others(&[OTHER]).unwrap();
+        assert!(!has(OTHER));
     }
 }

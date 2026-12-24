@@ -8,7 +8,7 @@ import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
 import type { Computer } from "../native";
 import { chatWith, useNav } from "../nav";
-import { canTakeBack, type Outbox, type Outgoing } from "../outbox";
+import { canTakeBack, isTheirs, type Outbox, type Outgoing } from "../outbox";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
 import { Markdown } from "../Markdown";
 
@@ -174,6 +174,7 @@ const STANDS: Record<Outgoing["state"], string> = {
   held: "On its way: your boss is busy",
   kept: "Sent",
   refused: "Not sent",
+  unsure: "May already have been sent",
 };
 
 /** What the person wrote that the conversation doesn't show yet. */
@@ -192,18 +193,18 @@ function Waiting({ computer, message: m }: { computer: Computer; message: Outgoi
   return (
     <div className="outgoing">
       <p className="bubble">{m.text}</p>
-      <p className={m.state === "refused" ? "problem" : "muted"} role="status">
+      <p className={isTheirs(m) ? "problem" : "muted"} role="status">
         {STANDS[m.state]}
         {m.why && `: ${m.why}`}
       </p>
-      {m.state === "refused" && (
+      {isTheirs(m) && (
         <button type="button" className="link" onClick={() => void sendAgain(computer.id, m.id)}>
-          Try again
+          {m.state === "unsure" ? "Send again" : "Try again"}
         </button>
       )}
       {canTakeBack(m) && (
         <button type="button" className="link" onClick={() => void takeBack(computer.id, m.id)}>
-          Don’t send
+          {m.state === "unsure" ? "Leave it" : "Don’t send"}
         </button>
       )}
     </div>

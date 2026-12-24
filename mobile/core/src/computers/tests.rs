@@ -121,7 +121,7 @@ impl App {
     }
 
     fn save_all(&self, id: Uuid) {
-        let outbox = r#"[{"state":"waiting"},{"state":"kept"},{"state":"unsure"}]"#;
+        let outbox = r#"[{"state":"waiting"},{"state":"kept"},{"state":"waiting","tried":true}]"#;
         for (name, value) in [
             (Name::Desk, "{}"),
             (Name::Chat, "[]"),
@@ -195,8 +195,13 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
     assert_ne!(before, again);
     let all = app.until(|all| all.len() == 1 && all[0].id == again).await;
     assert_eq!(all[0].name, "Work");
-    assert!(app.has(again, Name::Outbox));
+    let outbox = app.computers.read(again, Name::Outbox).unwrap().unwrap();
+    let outbox: Vec<Value> = serde_json::from_str(&outbox).unwrap();
+    let states = outbox.iter().map(|m| m["state"].as_str().unwrap());
+    assert_eq!(states.collect::<Vec<_>>(), ["waiting", "kept", "unsure"]);
     assert!(!app.has(again, Name::Chat));
+    let introduced = phone.desk.introduced.lock().unwrap().clone();
+    assert_eq!(introduced[0], introduced[1]);
     assert!(!app.has(before, Name::Outbox));
     assert_eq!(phone.items(), 2);
 }
@@ -225,7 +230,8 @@ async fn one_that_removes_this_phone_is_erased_but_said_until_let_go() {
     let app = phone.start();
     let id = app.pair(&phone).await;
     let computer = app.until_link(LinkState::Removed).await;
-    assert_eq!((computer.unsent, computer.name.as_str()), (0, "Studio"));
+    assert_eq!((computer.unsent, computer.unsure), (0, 0));
+    assert_eq!(computer.name, "Studio");
     phone.until_unreachable(id).await;
     assert!(app.computers.save(id, Name::Chat, "[]").is_err());
     assert_eq!(app.computers.link_to(id).err(), Some(Unknown));
@@ -247,7 +253,8 @@ async fn what_was_never_sent_is_counted_as_it_is_erased() {
     app.until_link(LinkState::Online).await;
     app.save_all(id);
     app.computers.reconnect(id).unwrap();
-    assert_eq!(app.until_link(LinkState::Removed).await.unsent, 2);
+    let computer = app.until_link(LinkState::Removed).await;
+    assert_eq!((computer.unsent, computer.unsure), (1, 1));
     for name in [Name::Desk, Name::Chat, Name::Outbox] {
         assert!(!app.has(id, name), "{name:?}");
     }
@@ -298,12 +305,109 @@ async fn a_locked_phone_is_never_taken_for_an_empty_one() {
     let app = phone.start();
     assert_eq!(app.now(), None);
     let code = phone.desk.code();
+    let dialed = phone.desk.dialed();
     let failed = app.computers.pair(&code, "Phone", |_| {}).await;
-    assert_eq!(failed.err(), Some(desk_mobile_link::NotPaired::Failed));
+    assert_eq!(failed.err(), Some(NotPaired::Failed));
+    assert_eq!(phone.desk.dialed(), dialed);
     phone.keychain.locked.store(false, Ordering::SeqCst);
     app.computers.came_forward();
     assert_eq!(app.until_link(LinkState::Online).await.id, id);
     assert!(app.has(id, Name::Chat));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_locks_as_it_is_allowed_keeps_the_computer_once_it_can() {
+    let phone = Phone::new([]);
+    let app = phone.start();
+    let lock = |locked| phone.keychain.locked.store(locked, Ordering::SeqCst);
+    let code = phone.desk.code();
+    let pairing = app.computers.pair(&code, "Phone", |_| lock(true));
+    let unlocking = async {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(app.now(), Some(0));
+        lock(false);
+    };
+    let (paired, ()) = tokio::join!(pairing, unlocking);
+    let computer = app.until_link(LinkState::Online).await;
+    assert_eq!(computer.id, paired.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_removed_this_phone_knows_it_as_new() {
+    let phone = Phone::new([paired(), removed()]);
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.until_link(LinkState::Removed).await;
+    phone.until_unreachable(id).await;
+    let again = app.pair(&phone).await;
+    app.until(|all| {
+        all.iter()
+            .any(|c| c.id == again && c.link == LinkState::Online)
+    })
+    .await;
+    let introduced = phone.desk.introduced.lock().unwrap();
+    assert_ne!(introduced[0], introduced[1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_erase_that_fails_is_tried_until_it_is_done() {
+    let phone = Phone::new([paired(), Next::Welcomed(ready(None)), removed(), removed()]);
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.until_link(LinkState::Online).await;
+    app.save_all(id);
+    let key = || {
+        let items = phone.keychain.items.lock().unwrap();
+        let record: Value = serde_json::from_slice(&items[&item(id)]).unwrap();
+        record["key"].clone()
+    };
+    let before = key();
+    phone.keychain.locked.store(true, Ordering::SeqCst);
+    app.computers.reconnect(id).unwrap();
+    app.until_link(LinkState::Removed).await;
+    assert!(!phone.desk.erased.load(Ordering::SeqCst));
+    phone.keychain.locked.store(false, Ordering::SeqCst);
+    phone.until_unreachable(id).await;
+    assert!(!app.has(id, Name::Outbox));
+    assert_ne!(key(), before);
+}
+
+#[tokio::test]
+async fn a_list_the_keychain_loses_once_loses_nothing() {
+    let phone = Phone::new([]);
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.save_all(id);
+    drop(app);
+    let list = phone.keychain.items.lock().unwrap().remove(LIST).unwrap();
+    assert_eq!(phone.start().now(), Some(0));
+    phone
+        .keychain
+        .items
+        .lock()
+        .unwrap()
+        .insert(LIST.into(), list);
+    let app = phone.start();
+    assert_eq!(app.until_link(LinkState::Online).await.id, id);
+    assert!(app.has(id, Name::Chat));
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_covered_for_a_moment_is_still_online_and_one_come_back_to_isnt() {
+    let phone = Phone::new([]);
+    let app = phone.start();
+    app.pair(&phone).await;
+    app.until_link(LinkState::Online).await;
+    app.computers.put_away();
+    app.computers.uncovered();
+    app.computers.returns();
+    app.until_link(LinkState::Online).await;
+    app.computers.put_away();
+    app.computers.returns();
+    let now = app.shown.borrow().clone().unwrap();
+    assert_eq!(now[0].link, LinkState::Connecting);
+    app.computers.came_forward();
+    app.until_link(LinkState::Online).await;
 }
 
 #[tokio::test]

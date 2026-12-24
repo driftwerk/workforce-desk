@@ -10,20 +10,21 @@ mod pairing;
 
 use std::sync::Arc;
 
-use desk_mobile_core::{Computer, Computers, Name, Saved, Sockets};
+use desk_mobile_core::{Calls, Computer, Computers, Name, Saved, Sockets};
 use desk_mobile_link::over_the_relay;
 use latest::Latest;
 use pairing::Pairing;
 use tauri::async_runtime::{block_on, spawn};
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, Invoke};
 use tauri::webview::{PageLoadEvent, WebviewWindowBuilder};
-use tauri::{App, AppHandle, Manager, State, WindowEvent, Wry};
+use tauri::{App, AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tauri_plugin_desk_device::{Device, Style};
 use url::Url;
 use uuid::Uuid;
 
 type Shared<'a> = State<'a, Arc<Computers>>;
 type Phone<'a> = State<'a, Device<Wry>>;
+
 /// The page being told of the computers.
 #[derive(Default)]
 struct Following(Latest);
@@ -42,15 +43,13 @@ fn said(why: impl ToString) -> String {
 fn computers_follow(
     computers: Shared<'_>,
     following: State<'_, Following>,
-    events: Channel<Vec<Computer>>,
+    events: Channel<Option<Vec<Computer>>>,
 ) {
     let mut shown = computers.shown();
     following.0.replace(spawn(async move {
         loop {
             let all = shown.borrow_and_update().clone();
-            if let Some(all) = all {
-                let _ = events.send(all);
-            }
+            let _ = events.send(all);
             if shown.changed().await.is_err() {
                 return;
             }
@@ -88,8 +87,8 @@ fn saved_write(computers: Shared<'_>, computer: Uuid, name: Name, value: String)
 }
 
 #[tauri::command]
-async fn app_came_forward(computers: Shared<'_>) -> Command {
-    computers.came_forward();
+async fn computers_open(computers: Shared<'_>) -> Command {
+    computers.open();
     Ok(())
 }
 
@@ -137,7 +136,11 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
             .on_navigation(|to| to.scheme() == "tauri" || cfg!(dev))
             .on_page_load(|window, load| {
                 if load.event() == PageLoadEvent::Started {
+                    window.state::<Calls>().forget();
                     window.state::<Sockets>().close_all();
+                    if let Err(why) = window.state::<Pairing>().stop(&window.state()) {
+                        tracing::warn!(error = %why, "the camera couldn't be stopped");
+                    }
                 }
             })
             .build()?;
@@ -145,27 +148,69 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn on_window(window: &Window<Wry>, event: &WindowEvent) {
+    let Some(computers) = window.try_state::<Arc<Computers>>() else {
+        return;
+    };
+    let computers = Arc::clone(computers.inner());
+    match event {
+        WindowEvent::Suspended => computers.put_away(),
+        WindowEvent::Resumed => {
+            computers.returns();
+            spawn(async move { computers.came_forward() });
+        }
+        WindowEvent::Focused(true) => {
+            computers.uncovered();
+            spawn(async move { computers.open() });
+        }
+        _ => {}
+    }
+}
+
+/// `handler` for the first of each of the page's calls that has an id. When
+/// Tauri's own way for the page to call fails, as it does while iOS puts the
+/// app away, it makes the same call again another way: what the first came to
+/// isn't known then, and it is never done twice.
+fn once(
+    handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let Invoke {
+            message, resolver, ..
+        } = &invoke;
+        let id = message.headers().get("x-desk-once");
+        let id = id.and_then(|id| Uuid::try_parse_ascii(id.as_bytes()).ok());
+        if id.is_none_or(|id| message.state_ref().get::<Calls>().is_new(id)) {
+            return handler(invoke);
+        }
+        match message.command() {
+            "hub_fetch" | "hub_socket_open" => {
+                resolver.clone().reject("What came of it isn't known.");
+            }
+            _ => resolver.clone().resolve(()),
+        }
+        true
+    }
+}
+
 #[tauri::mobile_entry_point]
 pub fn run() {
     tracing_subscriber::fmt().with_ansi(false).init();
     tauri::Builder::default()
         .plugin(tauri_plugin_desk_device::init())
+        .manage(Calls::default())
         .manage(Sockets::default())
         .manage(Pairing::default())
         .manage(Following::default())
         .setup(set_up)
-        .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Suspended) {
-                window.state::<Arc<Computers>>().put_away();
-            }
-        })
+        .on_window_event(on_window)
         .on_web_content_process_terminate(|webview| {
             if let Err(why) = webview.reload() {
                 tracing::error!(error = %why, "the page couldn't be opened again");
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            app_came_forward,
+        .invoke_handler(once(tauri::generate_handler![
+            computers_open,
             computer_reconnect,
             computer_remove,
             computer_rename,
@@ -183,7 +228,7 @@ pub fn run() {
             saved_read,
             saved_write,
             style_set,
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("Desk couldn't start");
 }
