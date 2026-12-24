@@ -50,6 +50,9 @@ const STREAMS: Record<StreamKey, string> = {
   needs: "what waits on you",
   plans: "your plans’ usage",
   pipelines: "the pipelines you can see",
+  agenda: "your calendars",
+  timeline: "your day’s work",
+  activity: "what happened on your Desk",
 };
 
 /** How a feed the hub serves itself is read. */

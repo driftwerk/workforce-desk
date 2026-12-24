@@ -86,6 +86,7 @@ export const fromHub = (m: HubMessage): ChatMessage => {
     ...(m.mark?.delivery ? { delivery: m.mark.delivery } : {}),
     ...(m.mark?.request_id ? { requestId: m.mark.request_id } : {}),
     ...(m.mark?.batch ? { batch: m.mark.batch } : {}),
+    ...(m.mark?.talk ? { talk: m.mark.talk } : {}),
     ...(m.attachments?.length ? { attachments: m.attachments.map(({ hub: _hub, agent: _agent, ...file }) => file) } : {}),
   };
 };

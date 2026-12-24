@@ -1,12 +1,12 @@
 import { create } from "zustand";
-import { shownState } from "../floor/background";
 import type { Prompt, Working } from "../chat/conversation";
 import type { Attachment, ToolCall } from "../chat/types";
 import { useChat } from "../chat/store";
 import { DeskHub, HubError, ROOM_PAGE } from "./client";
 import { explain, type ExplainOptions, type Problem } from "../ui/problem";
+import { apply, onMachine, othersThan } from "./sessions";
 import type { DeskTransport } from "./transport";
-import { keyOf, LOCAL, machineOf, splitKey, type MachineId } from "./machines";
+import { keyOf, LOCAL, machineOf, type MachineId } from "./machines";
 import { byTime, later } from "../rooms/time";
 import { afterPage, inWindow, isLive, ofPlace, placeKey, shown, type PageDir, type PlaceKey, type Window } from "../rooms/window";
 import type { DeskEvent, Room, RoomMessage, Session } from "./types";
@@ -185,19 +185,6 @@ export const stampEvent = (e: DeskEvent, machine: MachineId): EngineEvent => {
   }
 };
 
-/** Whether key `k` is one of `machine`'s sessions. */
-const onMachine = (k: string, machine: MachineId): boolean => splitKey(k).machine === machine;
-
-/** Every session but `machine`'s. */
-const others = (sessions: Record<string, Session>, machine: MachineId): Record<string, Session> =>
-  Object.values(sessions).some((s) => machineOf(s) === machine)
-    ? Object.fromEntries(Object.entries(sessions).filter(([k]) => !onMachine(k, machine)))
-    : sessions;
-
-/** Every session but this computer's, by key. */
-const remoteOf = (sessions: Record<string, Session>): Record<string, Session> =>
-  Object.fromEntries(Object.entries(sessions).filter(([k]) => !onMachine(k, LOCAL)));
-
 /** The engine `machine` (this computer when none), while the page talks to
  *  it: this computer's is `hub`, as it has always been. */
 const engineIn = (s: DeskState, machine?: MachineId | null): DeskHub | null =>
@@ -292,26 +279,6 @@ const applyRooms = (rooms: Record<string, Room>, e: DeskEvent): Record<string, R
     }
     default:
       return rooms;
-  }
-};
-
-/** `sessions` once `machine`'s engine said `e` (already stamped): its
- *  snapshot replaces its own sessions, and only those. */
-export const apply = (sessions: Record<string, Session>, e: DeskEvent, machine: MachineId = LOCAL): Record<string, Session> => {
-  switch (e.type) {
-    case "snapshot": {
-      const mine = Object.fromEntries(e.sessions.map((s) => [keyOf(machine, s.id), s]));
-      // This computer's first, as before machines.
-      return machine === LOCAL ? { ...mine, ...remoteOf(sessions) } : { ...others(sessions, machine), ...mine };
-    }
-    case "session":
-      return { ...sessions, [keyOf(machine, e.session.id)]: e.session };
-    case "removed": {
-      const { [keyOf(machine, e.id)]: _gone, ...rest } = sessions;
-      return rest;
-    }
-    default:
-      return sessions;
   }
 };
 
@@ -474,7 +441,7 @@ export const useDesk = create<DeskState>((set, get) => ({
       if (!mine()) return;
       set((s) => {
         const { [machine]: _gone, ...engines } = s.engines;
-        return { engines, sessions: others(s.sessions, machine), openId: s.openId && onMachine(s.openId, machine) ? null : s.openId };
+        return { engines, sessions: othersThan(s.sessions, machine), openId: s.openId && onMachine(s.openId, machine) ? null : s.openId };
       });
     };
   },
@@ -564,20 +531,3 @@ export const useDesk = create<DeskState>((set, get) => ({
   fail: (e, opts) => set({ error: explain(e, { localDown: !get().connected, ...opts }) }),
   clearError: () => set({ error: null }),
 }));
-
-const RANK: Record<Session["state"], number> = {
-  blocked: 0,
-  asking: 0,
-  working: 1,
-  starting: 1,
-  done: 2,
-  interrupted: 3,
-  idle: 4,
-  stopped: 5,
-  closed: 6,
-};
-
-export const sortedSessions = (sessions: Record<string, Session>): Session[] =>
-  Object.values(sessions).sort(
-    (a, b) => RANK[shownState(a)] - RANK[shownState(b)] || b.updatedAt.localeCompare(a.updatedAt),
-  );

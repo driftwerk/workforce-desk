@@ -81,6 +81,8 @@ export interface Occurrence {
   revision?: number;
   /** Where else it is, in the hub's words. */
   also?: string;
+  /** The other calendars it is on, shown once for all of them. */
+  elsewhere?: string[];
 }
 
 export interface Problem {
@@ -188,6 +190,36 @@ export interface FreeAsk extends Ask {
   day_start?: string;
   day_end?: string;
   weekends?: boolean;
+  /** Only these calendars, by id, shown or not. */
+  calendars?: string[];
+  /** Teammates by address, whose Google free/busy counts too. */
+  people?: string[];
+  /** The Google account their free/busy is read through. */
+  account?: string;
+}
+
+/** A busy time of yours, from one of your calendars. */
+export interface Busy extends Slot {
+  title: string;
+  calendar: string;
+}
+
+/** A teammate's busy times, or why Google couldn't say them. */
+export interface Teammate {
+  email: string;
+  busy: Slot[];
+  problem?: string;
+}
+
+/** Free time found: the slots, the working hours the hub used, your busy
+ *  times and each teammate's. */
+export interface FreeAnswer {
+  slots: Slot[];
+  day_start: string;
+  day_end: string;
+  busy: Busy[];
+  teammates: Teammate[];
+  problems: Problem[];
 }
 
 export interface EventFields {
@@ -213,9 +245,13 @@ export interface Which {
   revision?: number;
 }
 
+/** A new event: a hold is busy and titled as one, with no guests; on a
+ *  Google calendar, `invite` sends invitations. */
+export type NewEvent = Omit<EventFields, "title"> & { title?: string; calendar: string; invite?: string[]; hold?: boolean };
+
 /** A change made on the screen to an event of any calendar you can write to. */
 export type Act =
-  | { create: EventFields & { calendar: string } }
+  | { create: NewEvent }
   | { update: EventChange & { calendar: string; event: string; series?: string } }
   | { delete: Which & { calendar: string; event: string; series?: string } };
 
@@ -253,7 +289,7 @@ export const calendarsOf = (hub: HubRef) => ({
   connectIcloud: (body: { apple_id: string; password: string }): Promise<ICloud> => hubCall<ICloud>(hub, "POST", at("icloud"), body),
   disconnectIcloud: (account: string): Promise<ICloud> => hubCall<ICloud>(hub, "DELETE", `${at("icloud")}${query({ account })}`),
   events: ({ from, to, zone, view }: Ask): Promise<Window> => hubCall<Window>(hub, "GET", `${at("events")}${query({ from, to, zone, view })}`),
-  free: async (body: FreeAsk): Promise<Slot[]> => (await hubCall<{ slots: Slot[] }>(hub, "POST", at("free"), body)).slots,
+  free: (body: FreeAsk): Promise<FreeAnswer> => hubCall<FreeAnswer>(hub, "POST", at("free"), body),
   act: (body: Act): Promise<ActAnswer> => hubCall<ActAnswer>(hub, "POST", at("act"), body),
   acted: async (id: string): Promise<Acted> => (await hubCall<{ act: Acted }>(hub, "GET", at("acts", id))).act,
   undo: (id: string): Promise<ActAnswer> => hubCall<ActAnswer>(hub, "POST", at("acts", id, "undo")),

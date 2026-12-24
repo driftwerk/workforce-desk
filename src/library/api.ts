@@ -19,7 +19,7 @@ export type ItemStatus = "draft" | "published";
 export type Refresh = { mode: "live"; every_secs: number } | { mode: "every"; every_secs: number } | { mode: "on_open"; max_age_secs: number };
 
 /** One of the streams a hub serves itself, behind its built-in feeds. */
-export type StreamKey = "sessions" | "needs" | "plans" | "pipelines";
+export type StreamKey = "sessions" | "needs" | "plans" | "pipelines" | "agenda" | "timeline" | "activity";
 
 /** A feed on another hub, named by the hub's id, that a linked feed
  *  shows: Desk reads it there, and the hub the linked feed is on never

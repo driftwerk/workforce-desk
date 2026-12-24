@@ -6,7 +6,7 @@ import type { Session } from "../hub/types";
 import { Confirm } from "../ui/Confirm";
 import { plainError } from "../ui/plainError";
 import { runs } from "./actions";
-import { clearFinished, closeLifecycle, endSessionNow, removeSession, useLifecycle } from "./lifecycle";
+import { clearFinished, closeLifecycle, endSessionNow, removeSession, useLifecycle, type Cleared } from "./lifecycle";
 import { sessionKey } from "../hub/machines";
 
 /** The confirms a session's life asks before it changes: ending one that
@@ -78,7 +78,7 @@ const MAX_DAYS = 36500;
  *  saying how many that is. */
 export function ClearFinished({ onClose }: { onClose: () => void }) {
   const [days, setDays] = useState(DEFAULT_DAYS);
-  const [count, setCount] = useState<number | null>(null);
+  const [cleared, setCleared] = useState<Cleared | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState(false);
   const daysId = useId();
@@ -86,10 +86,10 @@ export function ClearFinished({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!valid) return;
     let current = true;
-    setCount(null);
+    setCleared(null);
     const t = setTimeout(() => {
       clearFinished(days, true)
-        .then((n) => current && (setCount(n), setProblem(null)))
+        .then((c) => current && (setCleared(c), setProblem(null)))
         .catch((e) => current && setProblem(plainError(e)));
     }, 200);
     return () => {
@@ -97,16 +97,21 @@ export function ClearFinished({ onClose }: { onClose: () => void }) {
       clearTimeout(t);
     };
   }, [days, valid]);
-  const label = count === null ? "Clear" : `Clear ${count} session${count === 1 ? "" : "s"}`;
+  const n = cleared?.removed ?? null;
+  const label = n === null ? "Clear" : `Clear ${n} session${n === 1 ? "" : "s"}`;
+  const unread = cleared?.unreached.length ? ` ${cleared.unreached.join(", ")} couldn't be read, so none there are counted.` : "";
   return (
     <Confirm
       title="Clear finished sessions?"
       action={label}
-      disabled={!valid || !count}
-      onConfirm={async () => void (await clearFinished(days, false, transcripts))}
+      disabled={!valid || !n}
+      onConfirm={async () => {
+        const done = await clearFinished(days, false, transcripts);
+        if (done.unreached.length) throw new Error(`Cleared ${done.removed}; ${done.unreached.join(", ")} couldn't be reached, so none there were cleared.`);
+      }}
       onClose={onClose}
     >
-      <p className="muted">Removes every session that stopped or was closed before then, as Remove does: Desk forgets them and won't pick them up again.</p>
+      <p className="muted">Removes every session that stopped or was closed before then, on this computer and your machines, as Remove does: Desk forgets them and won't pick them up again.</p>
       <label className="confirm-days small" htmlFor={daysId}>
         <span>Finished more than</span>
         <input id={daysId} type="number" min={0} max={MAX_DAYS} step={1} value={Number.isNaN(days) ? "" : days} onChange={(e) => setDays(e.target.valueAsNumber)} />
@@ -117,7 +122,7 @@ export function ClearFinished({ onClose }: { onClose: () => void }) {
         <span>Also delete their transcripts{transcripts ? " — they can't be resumed after this" : ""}</span>
       </label>
       <p className="faint small" aria-live="polite">
-        {problem ?? (!valid ? "Say how many days." : count === null ? "Counting…" : count === 0 ? "None finished that long ago." : `${count} to clear.`)}
+        {problem ?? (!valid ? "Say how many days." : n === null ? "Counting…" : (n === 0 ? "None finished that long ago." : `${n} to clear.`) + unread)}
       </p>
     </Confirm>
   );

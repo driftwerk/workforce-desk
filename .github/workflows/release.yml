@@ -771,38 +771,30 @@ jobs:
           if-no-files-found: error
 
   # Nightly builds a commit while Desk's CI still runs there: nothing is
-  # published until that CI passed, and nothing whose CI failed.
+  # published until that CI passed, and nothing whose CI failed. Checked once
+  # the Mac is built, and waited for as long as that CI is queued or runs:
+  # stuck without a runner or cancelled, it is queued again (nightly.py
+  # gate). Rerunning this job once that CI passed publishes the build.
   ci-gate:
     if: inputs.ci_gate
-    needs: version
+    needs: [version, macos]
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # nightly.py's GATE_HOURS (5), and the time to say why it stopped.
+    timeout-minutes: 330
     permissions:
-      actions: read
+      contents: read
+      # Desk's CI run at the commit built, queued again when it is stuck.
+      actions: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - name: Desk's CI passed at the commit built
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
           SHA: ${{ inputs.ref || github.sha }}
-        run: |
-          appear=$((SECONDS + 15 * 60))
-          while :; do
-            run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=20" \
-              --jq '.workflow_runs | sort_by(.created_at) | last | select(.) | "\(.status) \(.conclusion) \(.html_url)"')
-            if [ -n "$run" ]; then
-              read -r status conclusion url <<<"$run"
-              if [ "$status" = completed ]; then
-                [ "$conclusion" = success ] && { echo "Desk's CI passed at $SHA: $url"; exit 0; }
-                echo "::error::Desk's CI at $SHA ended $conclusion, so it isn't published: $url"
-                exit 1
-              fi
-            elif [ "$SECONDS" -gt "$appear" ]; then
-              echo "::error::Desk's CI never ran at $SHA, so it isn't published"
-              exit 1
-            fi
-            sleep 30
-          done
+        run: python3 -I .github/scripts/nightly.py gate
 
   # A nightly's Mac app goes out as soon as it is signed: on its release,
   # with the machines' backends it installs (built well before the Mac),
@@ -815,7 +807,7 @@ jobs:
     if: >-
       always() && needs.version.outputs.channel == 'nightly' &&
       needs.version.result == 'success' && needs.macos.result == 'success' &&
-      (needs.ci-gate.result == 'success' || needs.ci-gate.result == 'skipped')
+      (needs.ci-gate.result == 'success' || !inputs.ci_gate)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
@@ -922,7 +914,7 @@ jobs:
     if: >-
       always() && needs.version.result == 'success' &&
       needs.macos.result == 'success' && needs.backend.result == 'success' &&
-      (needs.ci-gate.result == 'success' || needs.ci-gate.result == 'skipped')
+      (needs.ci-gate.result == 'success' || !inputs.ci_gate)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7

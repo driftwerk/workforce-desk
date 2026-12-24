@@ -1,0 +1,403 @@
+/* Talks between agents (DW-1020): the request card and the conversation's
+   card in the chat, the conversation in full beside it, and Settings →
+   Agents. Every height that changes while they talk is fixed, so nothing in
+   the chat moves when a message comes. */
+
+.talk-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 760px;
+}
+.talk-row-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.talk-said {
+  margin: 0;
+}
+
+.talk-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--faint);
+  flex: none;
+}
+
+/* A request to talk: what for, what is shared and not, and the answers. */
+.talk-ask {
+  gap: 12px;
+  border-color: color-mix(in srgb, var(--blocked) 45%, var(--border));
+  background: color-mix(in srgb, var(--blocked-soft) 55%, var(--surface));
+}
+.talk-ask-top,
+.talk-ask-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.talk-ask-what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.talk-ask-title {
+  font-size: 15px;
+}
+.talk-shares {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.talk-share {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+.talk-share ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.talk-share li {
+  display: flex;
+  gap: 8px;
+}
+.talk-share-yes::before,
+.talk-share-no::before {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-weight: 700;
+}
+.talk-share-yes::before {
+  content: "✓";
+  color: var(--done);
+}
+.talk-share-no::before {
+  content: "×";
+  color: var(--faint);
+}
+.talk-ask-note {
+  margin: 0;
+  line-height: 1.45;
+}
+.talk-ask-buttons {
+  align-items: center;
+}
+.talk-ask-where {
+  margin-left: auto;
+}
+.talk-split {
+  display: inline-flex;
+}
+.talk-split > .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.talk-split-more {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 0;
+  padding-inline: 8px;
+}
+
+.talk-answered {
+  display: flex;
+}
+.talk-answered-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The conversation, folded out: its head, three message lines that keep
+   their room, one activity line, and its buttons. */
+.talk-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.talk-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+}
+.talk-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.talk-card-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.talk-card-title > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talk-recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.talk-recent-line {
+  display: flex;
+  gap: 8px;
+  block-size: 1.5em;
+  line-height: 1.5;
+  min-width: 0;
+}
+.talk-recent-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.talk-recent .talk-who {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talk-who-agent {
+  color: var(--signal-soft-text);
+}
+.talk-who-peer {
+  color: var(--working);
+}
+.talk-who-person {
+  color: var(--text);
+}
+.talk-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  block-size: 22px;
+  min-width: 0;
+  color: var(--muted);
+}
+.talk-activity .status-dot {
+  margin-inline: 3px;
+}
+.talk-activity-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: activity-in 220ms ease-out;
+}
+.talk-card-folded {
+  padding: 0 14px 10px;
+}
+.talk-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk-activity-words {
+    animation: none;
+  }
+}
+
+/* The conversation in full, beside the chat. */
+.talk-full-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.talk-full-sides {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.talk-full-shared {
+  margin-left: auto;
+}
+.talk-full-shared summary {
+  cursor: pointer;
+}
+.talk-full-shared ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.talk-full-problem,
+.talk-full-empty {
+  margin: 8px 16px 0;
+}
+.talk-full-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+.talk-full-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.talk-msg {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.talk-msg-person .talk-msg-body {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--signal-soft);
+}
+.talk-msg-dropped .talk-msg-text {
+  color: var(--faint);
+}
+.talk-msg-hub {
+  flex: 1;
+  text-align: center;
+}
+.talk-msg-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.talk-msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.talk-msg-time {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.talk-msg-text {
+  margin: 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.talk-full-activity {
+  flex: none;
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
+  block-size: 36px;
+}
+.talk-step-in {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border);
+}
+.talk-step-in-row {
+  display: flex;
+  gap: 8px;
+}
+.talk-step-in-box {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Settings → Agents. */
+.talk-pairs-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.talk-pairs-head p {
+  margin: 2px 0 0;
+}
+.talk-pairs {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-fill);
+  font-size: 13.5px;
+}
+.talk-pairs th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--faint);
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.talk-pairs td {
+  padding: 10px 14px;
+  vertical-align: middle;
+}
+.talk-pairs tr + tr td {
+  border-top: 1px solid var(--border);
+}
+.talk-pair-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.talk-pair-act {
+  text-align: right;
+}
+.talk-pair-gone td:not(.talk-pair-act) {
+  opacity: 0.7;
+}
+.talk-pairs-said {
+  min-block-size: 1.5em;
+  margin: 0;
+}
+.talk-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+.talk-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-fill);
+}
+.talk-rule p {
+  margin: 0;
+}

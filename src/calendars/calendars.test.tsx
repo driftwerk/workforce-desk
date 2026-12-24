@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
-import type { Act, ActState, Calendar, GoogleAccount, ICloud, Listing, MacListing, Occurrence, SavedView, Slot } from "./api";
+import type { Act, ActState, Busy, Calendar, GoogleAccount, ICloud, Listing, MacListing, Occurrence, SavedView, Slot, Teammate } from "./api";
 import type { Pane } from "./store";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, setSoon: () => undefined, remove: () => undefined, watch: () => () => undefined } }));
@@ -65,6 +65,8 @@ class CalendarsHub {
   macDown: string | null = null;
   icloud: ICloud = { accounts: [] };
   slots: Slot[] = [];
+  busy: Busy[] = [];
+  teammates: Teammate[] = [];
   /** Whether where a change stands can't be read just now. */
   actsDown = false;
   calls: { method: string; path: string; body?: unknown }[] = [];
@@ -138,7 +140,7 @@ class CalendarsHub {
       return structuredClone(this.icloud);
     }
     if (a === "events") return { occurrences: structuredClone(this.events.filter((o) => this.calendars.find((x) => x.id === o.calendar)?.shown)), problems: [], cut: false };
-    if (a === "free") return { slots: this.slots };
+    if (a === "free") return structuredClone({ slots: this.slots, day_start: "09:00", day_end: "17:00", busy: this.busy, teammates: this.teammates, problems: [] });
     if (a === "act") return this.act(b_ as Act);
     if (a === "acts") {
       if (this.actsDown) throw new HubError(503, "The hub is busy.");
@@ -192,6 +194,12 @@ const { CalendarsSection } = await import("./CalendarsSection");
 const { CalendarsView, countText } = await import("./CalendarsView");
 const { grouped } = await import("./Aside");
 const { askAbout, webLink } = await import("./EventPopover");
+const { HOUR_PX } = await import("./WeekGrid");
+const HOUR = HOUR_PX.cozy;
+const { useThemeStore } = await import("../theme/store");
+const { BUILTIN } = await import("../theme/builtin");
+const { FreeCard } = await import("./FreeCard");
+const { conversationDirective } = await import("../rooms/directives");
 
 const local = { id: "me", url: "http://me", label: "This computer", local: true } as HubAccount;
 const remote = { id: "dw", url: "http://dw", label: "DW", local: false } as HubAccount;
@@ -535,7 +543,7 @@ describe("event details", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" }));
     const pop = screen.getByRole("dialog", { name: "Event details" });
     expect(pop.textContent).toContain("Tue 22 Dec · 11:00–12:00");
-    expect(pop.textContent).toContain("From Work · Google · Work");
+    expect(within(pop).getByRole("list", { name: "Calendar" }).textContent).toBe("WorkGoogle");
     expect(within(pop).queryByRole("button", { name: "Edit" })).toBeNull();
     fireEvent.click(within(pop).getByRole("button", { name: "Ask Desk" }));
     expect(asked.written).toEqual(["About “Dentist” (Tue 22 Dec · 11:00–12:00, on my Work calendar): "]);
@@ -717,7 +725,7 @@ describe("a new event", () => {
   it("starts from an empty slot clicked in the week, and from a day in the month", async () => {
     await shown();
     const columns = document.querySelectorAll(".cal-week-col");
-    fireEvent.click(columns[1]!, { clientY: 10 * 56 + 10 });
+    fireEvent.click(columns[1]!, { clientY: 10 * HOUR + 10 });
     expect(screen.getByRole("dialog", { name: "New event" }).textContent).toContain("New event · Tue 22 Dec");
     expect((screen.getByLabelText("From time") as HTMLInputElement).value).toBe("10:00");
     expect(document.querySelector(".cal-ghost")).toBeTruthy();
@@ -750,7 +758,7 @@ describe("dragging an event", () => {
 
   it("moves it at once, and the hub makes it", async () => {
     await shown();
-    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), 56);
+    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), HOUR);
     expect(screen.getByRole("button", { name: "Launch, 10:00 to 11:00, Plans" })).toBeTruthy();
     await settled();
     expect(changes()[0]?.body).toEqual({
@@ -772,7 +780,7 @@ describe("dragging an event", () => {
     await shown();
     hub.events.find((o) => o.id === "Launch")!.revision = 2;
     hub.events.find((o) => o.id === "Launch")!.title = "Launch party";
-    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), 56);
+    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), HOUR);
     await settled();
     expect(screen.getByRole("button", { name: "Launch party, 09:00 to 10:00, Plans" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("It changed meanwhile");
@@ -782,7 +790,7 @@ describe("dragging an event", () => {
     await shown();
     const dentist = screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" });
     expect(dentist.getAttribute("data-movable")).toBeNull();
-    drag(dentist, 56);
+    drag(dentist, HOUR);
     await settled();
     expect(changes()).toEqual([]);
     const launch = screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" });
@@ -823,7 +831,7 @@ describe("dragging an event", () => {
 
   it("opens the next event clicked after a drag", async () => {
     await shown();
-    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), 56);
+    drag(screen.getByRole("button", { name: "Launch, 09:00 to 10:00, Plans" }), HOUR);
     await settled();
     fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" }));
     expect(screen.getByRole("dialog", { name: "Event details" })).toBeTruthy();
@@ -836,7 +844,7 @@ describe("dragging an event", () => {
       occ("work/g1_22", { calendar: "work", id: "g1_22", series: "g1", title: "Review", occurrence: "2026-12-22T14:00:00Z", recurring: true, editable: true, when: { start: "2026-12-22T14:00:00Z", end: "2026-12-22T15:00:00Z" } }),
     ];
     await shown();
-    drag(screen.getByRole("button", { name: "Standup, 09:30 to 09:45, Plans" }), 56);
+    drag(screen.getByRole("button", { name: "Standup, 09:30 to 09:45, Plans" }), HOUR);
     const desk = screen.getByRole("dialog", { name: "Move a repeating event" });
     expect(within(desk).getAllByRole("button").map((b) => b.textContent)).toEqual(["This event", "This and following", "All events", ""]);
     expect(screen.getByRole("button", { name: "Standup, 10:30 to 10:45, Plans" })).toBeTruthy();
@@ -844,7 +852,7 @@ describe("dragging an event", () => {
     await settled();
     expect(changes()[0]?.body).toMatchObject({ update: { event: "standup", scope: "all", occurrence: "2026-12-22T09:30:00Z", when: { start: "2026-12-22T10:30:00.000Z" } } });
 
-    drag(screen.getByRole("button", { name: "Review, 14:00 to 15:00, Work" }), 56);
+    drag(screen.getByRole("button", { name: "Review, 14:00 to 15:00, Work" }), HOUR);
     const google = screen.getByRole("dialog", { name: "Move a repeating event" });
     expect(within(google).queryByRole("button", { name: "This and following" })).toBeNull();
     expect(google.textContent).toContain("Asks you first, then saves to Google · Work.");
@@ -861,6 +869,169 @@ describe("dragging an event", () => {
     await act(() => store.calendarsMoved(local));
     expect(screen.getByRole("button", { name: "Review, 14:00 to 15:00, Work" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("You said no to it");
+  });
+});
+
+/** Widths the grid and the header measure: the header's, and the day
+ *  columns' together. */
+const measured = (widths: { head?: number; cols?: number }) => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly changed: () => void) {}
+      observe() {
+        this.changed();
+      }
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const width = this.classList.contains("cal-head") ? widths.head : this.classList.contains("cal-week-cols") ? widths.cols : undefined;
+    return { x: 0, y: 0, top: 0, left: 0, right: width ?? 0, bottom: 0, width: width ?? 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  });
+};
+
+const menuItems = () => [...document.querySelectorAll('[role^="menuitem"]')].map((m) => m.textContent);
+
+describe("a readable day and week", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("fits the header: everything when wide, glyphs and a menu when narrower, + when narrowest", async () => {
+    measured({ head: 1000 });
+    await shown();
+    expect(screen.getByRole("radio", { name: "Week" }).textContent).toBe("Week");
+    expect(screen.getByRole("button", { name: "Today" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Find a free time" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ New event" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    cleanup();
+
+    measured({ head: 700 });
+    await shown();
+    expect(screen.getByRole("radio", { name: "Week" }).textContent).toBe("");
+    expect(screen.getByRole("button", { name: "Today" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Find a free time" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(menuItems()).toEqual(["Find a free time"]);
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Find a free time" }));
+    expect(store.useCalendars.getState().free).toBe(true);
+    cleanup();
+
+    measured({ head: 400 });
+    await shown();
+    expect(screen.queryByRole("button", { name: "Today" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New event" }).textContent).toBe("+");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(menuItems()).toEqual(["Today", "Find a free time✓"]);
+  });
+
+  it("gives hours room by the theme's density, and shows a short event's title and time on one line when two don't fit", async () => {
+    hub.events = [occ("Dentist", { calendar: "work" }), weekly("22")];
+    await shown();
+    const standup = () => screen.getByRole("button", { name: "Standup, 09:30 to 09:45, Plans" });
+    expect(document.querySelector<HTMLElement>(".cal-week-body")!.style.height).toBe(`${24 * HOUR_PX.cozy}px`);
+    expect([standup().dataset.inline, standup().style.height]).toEqual([undefined, "38px"]);
+    const hour = screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" });
+    expect([hour.dataset.inline, hour.style.getPropertyValue("--title-lines")]).toEqual([undefined, "4"]);
+    act(() => useThemeStore.setState({ custom: [{ ...BUILTIN[0]!, id: "tight", density: "compact" }], choice: "tight" }));
+    expect(document.querySelector<HTMLElement>(".cal-week-body")!.style.height).toBe(`${24 * HOUR_PX.compact}px`);
+    expect([standup().dataset.inline, standup().style.height]).toEqual(["true", "30px"]);
+    act(() => useThemeStore.setState({ custom: [], choice: "system" }));
+  });
+
+  it("draws a long block without guests as a band beside the events it overlaps, which still opens to be changed", async () => {
+    hub.calendars = [{ ...WORK, writable: true }, { ...PLANS }];
+    hub.events = [
+      occ("Dentist", { calendar: "work" }),
+      occ("Working", { calendar: "work", editable: true, revision: 1, when: { start: "2026-12-22T09:00:00Z", end: "2026-12-22T17:00:00Z" } }),
+    ];
+    await shown();
+    const band = screen.getByRole("button", { name: "Working, 09:00 to 17:00, Work" });
+    expect([band.className, band.title, band.textContent]).toEqual(["cal-event cal-band", "Working, 09:00 to 17:00, Work", ""]);
+    const dentist = screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" });
+    expect([dentist.style.left, dentist.style.width]).toEqual(["calc(12px + 0 * (100% - 10px))", "calc(-4px + 1 * (100% - 10px))"]);
+    fireEvent.click(band);
+    const pop = screen.getByRole("dialog", { name: "Event details" });
+    expect(within(pop).getByRole("button", { name: "Edit" })).toBeTruthy();
+  });
+
+  it("keeps a long block as an event where its calendar doesn't say who the guests are", async () => {
+    hub.events = [occ("Dentist", { calendar: "plans" }), occ("Workshop", { calendar: "plans", when: { start: "2026-12-22T09:00:00Z", end: "2026-12-22T17:00:00Z" } })];
+    await shown();
+    expect(screen.getByRole("button", { name: "Workshop, 09:00 to 17:00, Plans" }).className).toBe("cal-event");
+  });
+
+  it("folds what doesn't fit at a readable width into +N, which lists them", async () => {
+    measured({ cols: 7 * 170 });
+    hub.events = ["Dentist", "Call", "Review", "Retro"].map((title) => occ(title, { calendar: "work" }));
+    await shown();
+    expect(screen.getAllByRole("button", { name: /, 11:00 to 12:00, Work$/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Call, 11:00 to 12:00, Work",
+      "Dentist, 11:00 to 12:00, Work",
+    ]);
+    const chip = screen.getByRole("button", { name: "2 more events from 11:00" });
+    expect([chip.textContent, chip.style.width]).toEqual(["+2", "26px"]);
+    fireEvent.click(chip);
+    const more = screen.getByRole("dialog", { name: "More events" });
+    expect(within(more).getAllByRole("button", { name: /Tue 22 Dec/ }).map((b) => b.textContent)).toEqual(["RetroTue 22 Dec · 11:00–12:00", "ReviewTue 22 Dec · 11:00–12:00"]);
+    fireEvent.click(within(more).getByRole("button", { name: /^Review/ }));
+    expect(screen.getByRole("dialog", { name: "Event details" }).textContent).toContain("Review");
+  });
+
+  it("shows an event on two calendars once, from both", async () => {
+    hub.events = [occ("Dentist", { calendar: "work", elsewhere: ["plans"], also: "Also on Plans" })];
+    await shown();
+    expect(screen.getAllByRole("button", { name: /^Dentist/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" }));
+    const sources = within(screen.getByRole("dialog", { name: "Event details" })).getByRole("list", { name: "Calendars" });
+    expect(within(sources).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["WorkGoogle", "PlansDesk calendar"]);
+    expect(screen.getByRole("dialog", { name: "Event details" }).textContent).not.toContain("Also on Plans");
+    const both = hub.events[0]!;
+    expect(store.shownOccurrences([both], [{ ...WORK, shown: false }, PLANS])).toEqual([both]);
+    expect(store.shownOccurrences([both], [{ ...WORK, shown: false }, { ...PLANS, shown: false }])).toEqual([]);
+  });
+
+  it("changes an event shown once for two calendars on the one it is shown from, and says so", async () => {
+    hub.events = [occ("Launch", { calendar: "plans", elsewhere: ["work"], editable: true, revision: 1 })];
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Launch, 11:00 to 12:00, Plans" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await settled();
+    expect(changes().at(-1)?.body).toEqual({ delete: { calendar: "plans", event: "Launch", revision: 1 } });
+    expect(screen.getByRole("status").textContent).toContain("Deleted from Plans.");
+  });
+
+  it("names a calendar's place without repeating its name", async () => {
+    const account = cal("acct", { name: "sam@example.com", source: { kind: "mac", source: "sam@example.com", calendar: "x" }, where: "This Mac · sam@example.com", group: "This Mac" });
+    hub.calendars = [...hub.calendars, account];
+    hub.events = [occ("Dentist", { calendar: "acct" })];
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, sam@example.com" }));
+    expect(within(screen.getByRole("dialog", { name: "Event details" })).getByRole("list", { name: "Calendar" }).textContent).toBe("sam@example.comThis Mac");
+  });
+
+  it("folds a call's boilerplate into Join and Dial in, guests into a count, and keeps the rest", async () => {
+    const notes = ["Bring the draft.", "", "-::~:~::~:~::-", "Join with Google Meet: https://meet.google.com/abc-defg-hij", "Or dial: (GB) +44 20 0000 0000 PIN: 1#", "Please do not edit this section.", "-::~:~::~:~::-"].join("\n");
+    const attendees = ["ann@example.com", "bo@example.com", "cy@example.com"].map((email) => ({ email }));
+    hub.events = [occ("Dentist", { calendar: "work", notes, attendees, link: "https://meet.google.com/abc-defg-hij" })];
+    await shown();
+    fireEvent.click(screen.getByRole("button", { name: "Dentist, 11:00 to 12:00, Work" }));
+    const pop = screen.getByRole("dialog", { name: "Event details" });
+    expect(within(pop).getByRole("button", { name: "Join on Google Meet" }).textContent).toBe("Join");
+    expect(within(pop).queryByRole("button", { name: "Open it" })).toBeNull();
+    expect(pop.querySelector(".cal-pop-note")?.textContent).toBe("Bring the draft.");
+    expect(pop.textContent).not.toContain("Please do not edit");
+    const folds = [...pop.querySelectorAll("details")];
+    expect(folds.map((d) => [d.querySelector("summary")?.textContent, d.open])).toEqual([
+      ["Dial in", false],
+      ["3 guests", false],
+    ]);
+    expect(folds[0]!.querySelector("li")?.textContent).toBe("(GB) +44 20 0000 0000 PIN: 1#");
+    expect(pop.querySelector(".cal-pop-body")).toBeTruthy();
   });
 });
 
@@ -1157,5 +1328,145 @@ describe("adding a calendar", () => {
     act(() => store.openAdding("ics"));
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Add a calendar" }), { key: "Escape" });
     expect(store.useCalendars.getState().adding).toBeNull();
+  });
+});
+
+describe("free time shown in a conversation", () => {
+  const ME = "0b8f6d1e-2c3a-4b5d-8e9f-0a1b2c3d4e5f";
+  const card = {
+    from: "2026-12-24T00:00:00+00:00",
+    to: "2026-12-25T00:00:00+00:00",
+    zone: "Europe/London",
+    minutes: "60",
+    people: "sam@example.com",
+  };
+  const frees = () => hub.calls.filter((c) => c.path === "/api/desk/calendars/free");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-24T08:00:00Z"));
+    hub.calendars = [{ ...WORK, writable: true }, { ...PLANS }, { ...HOLIDAYS }];
+    hub.slots = [
+      { start: "2026-12-24T10:00:00Z", end: "2026-12-24T12:00:00Z" },
+      { start: "2026-12-24T15:00:00Z", end: "2026-12-24T16:00:00Z" },
+    ];
+    hub.busy = [{ start: "2026-12-24T09:00:00Z", end: "2026-12-24T10:00:00Z", title: "Standup", calendar: "work" }];
+    hub.teammates = [{ email: "sam@example.com", busy: [{ start: "2026-12-24T13:00:00Z", end: "2026-12-24T15:00:00Z" }] }];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const drawn = async (attributes: Record<string, string> = card) => {
+    render(<FreeCard attributes={attributes} label="Free time, Thursday 24 December" />);
+    await settled();
+    return screen.getByRole("region", { name: "Free time, Thursday 24 December" });
+  };
+
+  it("draws the day from your calendars and your teammates', with the times free for everyone", async () => {
+    const shownCard = await drawn();
+    expect(frees()[0]?.body).toEqual({
+      from: "2026-12-24T00:00:00.000Z",
+      to: "2026-12-25T00:00:00.000Z",
+      zone: "Europe/London",
+      weekends: false,
+      minutes: 60,
+      people: ["sam@example.com"],
+    });
+    expect(shownCard.textContent).toContain("Thu 24 December · 09:00–17:00");
+    expect(shownCard.textContent).not.toContain("times in");
+    expect(shownCard.querySelector(".cal-card-busy")?.getAttribute("title")).toBe("Standup · Work");
+    expect(shownCard.querySelector(".cal-card-busy.is-theirs")).toBeTruthy();
+    expect(within(shownCard).getByRole("button", { name: "Free for everyone, 10:00–12:00" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(shownCard).getByRole("button", { name: "Hold 10:00–11:00" })).toBeTruthy();
+    expect(within(shownCard).getByRole("combobox")).toHaveProperty("value", "work");
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Free for everyone, 15:00–16:00" }));
+    expect(within(shownCard).getByRole("button", { name: "Hold 15:00–16:00" })).toBeTruthy();
+  });
+
+  it("holds the time picked at once on a Desk calendar, with Undo", async () => {
+    const shownCard = await drawn({ ...card, people: "", calendar: `desk:${ME}`, title: "Focus" });
+    fireEvent.change(within(shownCard).getByRole("combobox"), { target: { value: "plans" } });
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Hold 10:00–11:00" }));
+    await settled();
+    expect(changes()[0]?.body).toEqual({
+      create: { calendar: "plans", when: { start: "2026-12-24T10:00:00Z", end: "2026-12-24T11:00:00.000Z", zone: "Europe/London" }, title: "Focus", hold: true },
+    });
+    expect(shownCard.querySelector(".cal-done")?.textContent).toContain("Held Thu 24 December, 10:00–11:00 on Plans.");
+    expect(hub.events.some((o) => o.title === "Focus")).toBe(true);
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(hub.events.some((o) => o.title === "Focus")).toBe(false);
+    expect(shownCard.querySelector(".cal-done")?.textContent).toContain("Taken back.");
+  });
+
+  it("asks before inviting from a Google calendar, and says so once you let it", async () => {
+    const shownCard = await drawn({ ...card, title: "Planning" });
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Send invite" }));
+    await settled();
+    expect(changes()[0]?.body).toMatchObject({ create: { calendar: "work", title: "Planning", invite: ["sam@example.com"] } });
+    expect(shownCard.querySelector(".cal-asking")?.textContent).toContain("Waiting for your go-ahead: invited sam@example.com");
+    hub.decide("act-1", true);
+    await act(() => store.calendarsMoved(local));
+    await settled();
+    expect(shownCard.querySelector(".cal-asking")).toBeNull();
+    expect(shownCard.querySelector(".cal-done")?.textContent).toContain("Invited sam@example.com to Thu 24 December, 10:00–11:00 on Work.");
+  });
+
+  it("invites only from a Google calendar", async () => {
+    const shownCard = await drawn();
+    fireEvent.change(within(shownCard).getByRole("combobox"), { target: { value: "plans" } });
+    expect(within(shownCard).getByRole("button", { name: "Send invite" })).toHaveProperty("disabled", true);
+    expect(shownCard.textContent).toContain("Invitations go from a Google calendar.");
+  });
+
+  it("reads again when your calendars change, and not as its message draws again", async () => {
+    const view = render(<FreeCard attributes={card} label="Free time" />);
+    await settled();
+    view.rerender(<FreeCard attributes={{ ...card }} label="Free time" />);
+    await settled();
+    expect(frees()).toHaveLength(1);
+    hub.busy = [];
+    await act(() => store.calendarsMoved(local));
+    await settled();
+    expect(frees()).toHaveLength(2);
+    expect(document.querySelector(".cal-card-busy:not(.is-theirs)")).toBeNull();
+  });
+
+  it("says who Google can't see, and when there's no free time", async () => {
+    hub.slots = [];
+    hub.teammates = [{ email: "sam@example.com", busy: [], problem: "Google can't see when sam@example.com is busy, so they aren't counted." }];
+    const shownCard = await drawn();
+    expect(shownCard.textContent).toContain("No free time of 60 minutes for everyone then. Google can't see when sam@example.com is busy");
+    expect(within(shownCard).getByRole("button", { name: "Hold" })).toHaveProperty("disabled", true);
+  });
+
+  it("gives its times in the zone it asks for when that isn't yours", async () => {
+    const shownCard = await drawn({ ...card, zone: "America/New_York" });
+    expect(shownCard.textContent).toContain("times in America/New_York");
+  });
+
+  it("says what's wrong with a card it can't draw, and one for a day gone by", async () => {
+    render(<FreeCard attributes={{ ...card, zone: "Mars/Olympus" }} label="Free time" />);
+    expect(screen.getByRole("region", { name: "Free time" }).textContent).toBe("This free-time card can’t be drawn: “Mars/Olympus” isn’t a time zone Desk knows.");
+    cleanup();
+    vi.setSystemTime(new Date("2026-12-26T08:00:00Z"));
+    render(<FreeCard attributes={card} label="Free time" />);
+    expect(screen.getByRole("region", { name: "Free time" }).textContent).toBe("This was for Thu 24 December, which has passed.");
+    expect(frees()).toEqual([]);
+  });
+
+  it("opens Calendars on its week with Find a free time on", async () => {
+    useDesk.setState({ view: "home" } as never);
+    const shownCard = await drawn();
+    fireEvent.click(within(shownCard).getByRole("button", { name: "Open in Calendars" }));
+    expect(useDesk.getState().view).toBe("calendars");
+    expect(store.useCalendars.getState()).toMatchObject({ anchor: "2026-12-24", mode: "week", free: true });
+  });
+
+  it("is drawn from an agent's reply, a Library item's directive left to Library", () => {
+    const draw = conversationDirective("dw");
+    const leaf = (name: string) => ({ kind: "leaf", name, attributes: card, labelText: "Free time" }) as never;
+    render(<>{draw(leaf("calendar"))}</>);
+    expect(screen.getByRole("region", { name: "Free time" })).toBeTruthy();
+    expect(draw({ ...(leaf("calendar") as object), kind: "container" } as never)).toBeNull();
   });
 });

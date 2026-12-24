@@ -6,7 +6,7 @@ import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { changedOf, type Changed } from "../hubs/link";
 import { libraryOf, type FeedRead, type Link, type Wire } from "./api";
-import { besideOf, composed, streamOf } from "./builtins";
+import { besideOf, composed, togetherOf } from "./builtins";
 
 // The data of the feeds on screen, by hub and feed. A read is a watch: the
 // hub keeps a watched feed fresh for two minutes, so each hub's watched
@@ -107,7 +107,7 @@ const watchedOn = (hubId: string): string[] => [...(watching.get(hubId)?.keys() 
 const wanted = (hubId: string): string[] => {
   const s = useChat.getState();
   const showing = s.hubs.filter((h) => besideOf(s, h.id).some((b) => b.id === hubId));
-  return [...new Set([...watchedOn(hubId), ...showing.flatMap((h) => watchedOn(h.id).filter((id) => streamOf(id)))])];
+  return [...new Set([...watchedOn(hubId), ...showing.flatMap((h) => watchedOn(h.id).filter((id) => togetherOf(id)))])];
 };
 
 /** Reads every feed Desk watches on hub `hubId` again. */
@@ -125,7 +125,7 @@ export const readMoved = (hubId: string, what: Changed): Promise<void> => {
 /** Reads feeds `ids` of hub `hubId`, and the built-in ones on every hub
  *  shown beside it. */
 function readAll(hubId: string, ids: readonly string[]): void {
-  const builtin = ids.filter((id) => streamOf(id));
+  const builtin = ids.filter((id) => togetherOf(id));
   void read(hubId, ids);
   besideOf(useChat.getState(), hubId).forEach((h) => void read(h.id, builtin));
 }
@@ -223,7 +223,7 @@ export function useFeedRefs(refs: Readonly<Record<string, FeedRef>>): {
   const beside = useChat(useShallow((s) => (localId && hubIds.includes(localId) ? besideOf(s, localId) : NONE)));
   const keys = (r: FeedRef): string[] => [
     feedKey(r.hubId, r.feedId),
-    ...(r.hubId === localId && streamOf(r.feedId) ? beside.map((h) => feedKey(h.id, r.feedId)) : []),
+    ...(r.hubId === localId && togetherOf(r.feedId) ? beside.map((h) => feedKey(h.id, r.feedId)) : []),
   ];
   const had = useFeeds(useShallow((s) => Object.fromEntries(Object.values(refs).flatMap(keys).map((k) => [k, s.frames[k]]))));
   const feeds = useMemo(
@@ -231,8 +231,8 @@ export function useFeedRefs(refs: Readonly<Record<string, FeedRef>>): {
       Object.fromEntries(
         Object.entries(refs).map(([name, r]) => {
           const own = had[feedKey(r.hubId, r.feedId)];
-          const stream = r.hubId === localId ? streamOf(r.feedId) : undefined;
-          const parts = [{ state: own, hub: null }, ...beside.map((h) => ({ state: had[feedKey(h.id, r.feedId)], hub: h.label }))];
+          const stream = r.hubId === localId ? togetherOf(r.feedId) : undefined;
+          const parts = [{ state: own, hub: null }, ...beside.map((h) => ({ state: had[feedKey(h.id, r.feedId)], hub: { id: h.id, label: h.label } }))];
           return [name, stream && beside.length ? composed(stream, parts) : own];
         }),
       ),
