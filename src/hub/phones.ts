@@ -28,7 +28,8 @@ export interface PhoneRelay {
 
 export interface PhoneOffer {
   id: string;
-  expiresAt: string;
+  /** How long a phone may still scan it. */
+  secondsLeft: number;
   /** What the QR code says, whole: the hub's to add to and the phone's to
    *  read. Its secret is answered this once, and is never kept or logged. */
   code: Readonly<Record<string, unknown>>;
@@ -43,6 +44,9 @@ export type OfferState =
   /** `reason` is the hub's name for why, `error` its words. */
   | { state: "declined" | "expired" | "ended" | "lost" | "refused"; reason?: string; error?: string };
 
+/** An offer that isn't over. Its code can't be shown again. */
+export type OpenOffer = OfferState & { id: string };
+
 export interface PhonesApi {
   list(): Promise<PhoneList>;
   relay(): Promise<PhoneRelay>;
@@ -52,6 +56,8 @@ export interface PhonesApi {
   /** A new code. `startAgain` makes new keys when this computer's are lost,
    *  which removes every phone. */
   offer(startAgain: boolean): Promise<PhoneOffer>;
+  /** The person's own offers that aren't over, the newest first. */
+  openOffers(): Promise<{ offers: OpenOffer[] }>;
   offerState(id: string): Promise<OfferState>;
   allow(id: string, mayRun: boolean): Promise<void>;
   decline(id: string): Promise<void>;
@@ -69,6 +75,7 @@ export const phonesOf = (hub: HubRef): PhonesApi => ({
   remove: (id) => hubCall(hub, "DELETE", phonePath(id)),
   allMayRun: (mayRun) => hubCall(hub, "PUT", `${PHONES}/may-run`, { mayRun }),
   offer: (startAgain) => hubCall(hub, "POST", `${PHONES}/offers`, { startAgain }),
+  openOffers: () => hubCall(hub, "GET", `${PHONES}/offers`),
   offerState: (id) => hubCall(hub, "GET", offerPath(id)),
   allow: (id, mayRun) => hubCall(hub, "POST", `${offerPath(id)}/allow`, { mayRun }),
   decline: (id) => hubCall(hub, "POST", `${offerPath(id)}/decline`),

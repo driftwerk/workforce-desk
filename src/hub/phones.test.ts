@@ -28,6 +28,7 @@ it("asks each route the way the hub takes it", async () => {
   await phones.remove("p1");
   await phones.allMayRun(false);
   await phones.offer(false);
+  await phones.openOffers();
   await phones.offerState("o1");
   await phones.allow("o1", true);
   await phones.decline("o1");
@@ -38,6 +39,7 @@ it("asks each route the way the hub takes it", async () => {
     { method: "DELETE", path: "/api/desk/phones/p1", body: undefined },
     { method: "PUT", path: "/api/desk/phones/may-run", body: { mayRun: false } },
     { method: "POST", path: "/api/desk/phones/offers", body: { startAgain: false } },
+    { method: "GET", path: "/api/desk/phones/offers", body: undefined },
     { method: "GET", path: "/api/desk/phones/offers/o1", body: undefined },
     { method: "POST", path: "/api/desk/phones/offers/o1/allow", body: { mayRun: true } },
     { method: "POST", path: "/api/desk/phones/offers/o1/decline", body: undefined },

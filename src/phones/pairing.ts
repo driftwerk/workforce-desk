@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { HubError } from "../hub/client";
-import type { OfferState, PhoneOffer, PhonesApi } from "../hub/phones";
+import type { OfferState, OpenOffer, PhoneOffer, PhonesApi } from "../hub/phones";
 import { plainError } from "../ui/plainError";
 import { useNow } from "../ui/useNow";
 import { useStable } from "../ui/useStable";
@@ -46,7 +46,7 @@ const WHY = {
   relay_not_accepted: "The relay phones connect through didn’t accept this computer. Its address may be wrong.",
   relay_too_many: "This computer has tried to reach the relay phones connect through too often.",
   relay_too_many_new: "The relay phones connect through has let in as many new computers from your network as it does for now.",
-  relay_refused: "The relay phones connect through has no room for another code just now. Try again later.",
+  relay_full: "The relay phones connect through has no room for another code just now. Try again later.",
   unavailable: "Desk couldn’t read or save what it needs just now. Try again in a moment.",
   slow: "Desk didn’t answer in time. Try again.",
 } as const;
@@ -87,7 +87,7 @@ const ENDED: Readonly<Record<string, Why>> = {
   updateComputer: "update_computer",
   computerBusy: "computer_busy",
   computerUnavailable: "computer_unavailable",
-  relayFull: "relay_refused",
+  relayFull: "relay_full",
   relayRefused: "unknown",
 };
 
@@ -174,16 +174,14 @@ const soon = async <T>(asked: Promise<T>): Promise<T> => {
   }
 };
 
-/** `offer` as it is shown from `now`, by this page's clock: the hub's may be
- *  another's (Windows' own Linux), whose time isn't quite this one. */
+/** `offer` as it is shown from `now`, by this page's clock. */
 export const shown = (offer: PhoneOffer, now: number): Step => {
-  const left = Date.parse(offer.expiresAt) - now;
   const { computer } = offer.code;
   return {
     at: "code",
     id: offer.id,
     code: JSON.stringify(offer.code),
-    until: now + (left > 0 && left < CODE_MS ? left : CODE_MS),
+    until: now + Math.min(offer.secondsLeft * 1000, CODE_MS),
     computer: typeof computer === "string" && computer ? computer : null,
   };
 };
@@ -247,6 +245,10 @@ export const after = (step: Step, state: Heard): Step => {
   }
 };
 
+/** Refusals of a yes that leave the phone waiting: with one phone removed, it
+ *  can be allowed. */
+export const noRoom = (o: Over | null): boolean => o?.why === "too_many_phones" || o?.why === "computer_full";
+
 export interface Pairing {
   step: Step;
   /** Seconds the code is still shown for. */
@@ -282,6 +284,18 @@ export function usePairing(api: PhonesApi, changed: () => void): Pairing {
     if ("id" in step && step.at !== "finishing" && (declining || yes.current !== step.id)) end(step.id);
   });
   useEffect(() => leave, [leave]);
+
+  // After a reload: a phone that waits is asked about again, and a code that
+  // can't be shown any more is ended.
+  const resume = useStable(async () => {
+    const mine = run.current;
+    const { offers } = await soon(api.openOffers()).catch(() => ({ offers: [] as OpenOffer[] }));
+    if (run.current !== mine) return;
+    const met = offers.find((o) => o.state === "waiting" || o.state === "allowed");
+    offers.filter((o) => o !== met).forEach((o) => end(o.id));
+    if (met) setStep((s) => (s.at === "idle" ? after({ at: "spent", id: met.id }, met) : s));
+  });
+  useEffect(() => void resume(), [resume]);
 
   const look = useStable((offer: string) =>
     soon(api.offerState(offer)).catch((e: unknown): Heard | null => (codeOf(e) === "no_offer" ? { state: "gone" } : null)),
@@ -342,7 +356,10 @@ export function usePairing(api: PhonesApi, changed: () => void): Pairing {
       await soon(api.allow(id, mayRun));
       setStep((s) => (s.at === "waiting" && s.id === id ? { at: "finishing", id, name } : s));
     } catch (e) {
-      if (!movedOn(e)) return refused(e);
+      if (movedOn(e)) return null;
+      const no = refused(e);
+      if (noRoom(no)) yes.current = null;
+      return no;
     }
     return null;
   };

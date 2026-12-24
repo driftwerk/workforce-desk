@@ -2,9 +2,10 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HubError } from "../hub/client";
-import type { OfferState, Phone, PhoneRelay, PhonesApi } from "../hub/phones";
+import type { OfferState, OpenOffer, Phone, PhoneRelay, PhonesApi } from "../hub/phones";
 import { UNREAD_MS } from "../phones/AllowPhone";
 import { ANSWER_MS, CODE_MS, LOOK_MS } from "../phones/pairing";
+import { Dialog } from "../ui/Dialog";
 import { Phones, WATCH_MS } from "./Phones";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -58,8 +59,10 @@ class FakePhones implements PhonesApi {
     const id = `o${++this.#offers}`;
     this.states[id] ??= { state: "ready" };
     await this.hold;
-    return { id, expiresAt: new Date(Date.now() + CODE_MS).toISOString(), code: { ...this.named, offer: id, secret: SECRET } };
+    return { id, secondsLeft: CODE_MS / 1000, code: { ...this.named, offer: id, secret: SECRET } };
   };
+  open: OpenOffer[] = [];
+  openOffers = async () => ({ offers: this.open });
   offerState = async (id: string) => {
     const state = this.states[id]!;
     if (state instanceof HubError) throw state;
@@ -232,13 +235,55 @@ it("holds the question while another dialog is open, says so, and keeps what was
   expect(text()).not.toContain("wants to connect.");
 
   fireEvent.click(screen.getByRole("switch", { name: "Start work and type in terminals" }));
-  const over = document.body.appendChild(document.createElement("div"));
-  over.className = "sheet-backdrop";
+  const over = render(
+    <Dialog onClose={() => {}} title={(id) => <h1 id={id}>Ask Desk</h1>}>
+      <input aria-label="Ask" data-autofocus />
+    </Dialog>,
+  );
   await pass(0);
   expect(screen.queryByRole("dialog", { name: "Allow Sam’s iPhone?" })).toBeNull();
-  over.remove();
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Ask" }));
+  over.unmount();
   await pass(0);
   expect(screen.getByRole("switch", { name: "Start work and type in terminals" }).getAttribute("aria-checked")).toBe("false");
+});
+
+it("lets a phone be removed while another waits for room, and then allowed", async () => {
+  api.phones = [phone({ id: "p2", name: "Pixel" })];
+  await comes();
+  api.refuse.allow = new HubError(409, "x", "too_many_phones");
+  await press("They match, allow it");
+  await press("Choose one to remove");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(text()).toContain("Sam’s iPhone is still waiting.");
+  await press("Remove Pixel");
+  await act(async () => fireEvent.click(within(screen.getByRole("dialog", { name: "Remove Pixel?" })).getByRole("button", { name: "Remove" })));
+  await pass(0);
+  api.refuse = {};
+  await press("Allow Sam’s iPhone…");
+  await pass(UNREAD_MS);
+  await press("They match, allow it");
+  expect(api.asked).toEqual(["offer", "allow o1 true", "remove p2", "allow o1 true"]);
+  expect(text()).toContain("Connecting Sam’s iPhone…");
+});
+
+it("turns down a phone there was no room for when the person goes", async () => {
+  await comes();
+  api.refuse.allow = new HubError(409, "x", "computer_full");
+  await press("They match, allow it");
+  cleanup();
+  expect(api.asked.at(-1)).toBe("decline o1");
+});
+
+it("asks again after a reload about a phone that waits, and ends a code it can't show", async () => {
+  api.open = [{ id: "o9", state: "ready" }, { ...WAITING, id: "o8" }];
+  api.states = { o8: WAITING };
+  await show();
+  expect(api.asked).toEqual(["decline o9"]);
+  expect(screen.getByRole("dialog", { name: "Allow Sam’s iPhone?" })).toBeTruthy();
+  await pass(UNREAD_MS);
+  await press("They match, allow it");
+  expect(api.asked.at(-1)).toBe("allow o8 true");
 });
 
 it("holds the question while a name is being edited", async () => {

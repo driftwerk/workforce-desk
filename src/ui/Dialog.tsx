@@ -27,11 +27,17 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   const again = useRef(refocus);
   again.current = refocus;
   useEffect(() => {
+    const root = ref.current;
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     (ref.current?.querySelector<HTMLElement>("[data-autofocus]") ?? ref.current)?.focus();
     // A click leaves focus on the page itself in WebKit (a button isn't
     // focused by it): that's as good as lost.
-    return () => (before && before !== document.body && before.isConnected ? before : (again.current?.() ?? before))?.focus();
+    return () => {
+      // Another dialog that came up over this one has it.
+      const at = document.activeElement;
+      if (at && at !== document.body && !root?.contains(at)) return;
+      (before && before !== document.body && before.isConnected ? before : (again.current?.() ?? before))?.focus();
+    };
   }, [ref]);
   return (e) => {
     if (e.key === "Escape") {

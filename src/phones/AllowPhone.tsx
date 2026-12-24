@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Dialog } from "../ui/Dialog";
 import { SwitchRow } from "../ui/SwitchRow";
-import type { Over, Step } from "./pairing";
+import { noRoom, type Over, type Step } from "./pairing";
 import { PhoneIcon } from "./PhoneIcon";
 import { MAY_RUN, MAY_RUN_OFF, MAY_RUN_ON } from "./words";
 
@@ -20,6 +20,7 @@ export function AllowPhone({
   onMayRun,
   onAllow,
   onDecline,
+  onMakeRoom,
 }: {
   phone: Extract<Step, { at: "waiting" }>;
   mayRun: boolean;
@@ -28,10 +29,12 @@ export function AllowPhone({
   onMayRun: (on: boolean) => void;
   onAllow: (mayRun: boolean) => Promise<Over | null>;
   onDecline: () => void;
+  /** Sets the question aside, the phone still waiting, to remove another. */
+  onMakeRoom: () => void;
 }) {
   const [unread, setUnread] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Over | null>(null);
   const id = useId();
   useEffect(() => {
     const read = setTimeout(() => setUnread(false), UNREAD_MS);
@@ -41,7 +44,7 @@ export function AllowPhone({
     if (busy || unread) return;
     setBusy(true);
     setProblem(null);
-    setProblem((await onAllow(mayRun))?.said ?? null);
+    setProblem(await onAllow(mayRun));
     setBusy(false);
   };
   return (
@@ -84,8 +87,13 @@ export function AllowPhone({
           Don’t allow
         </button>
         <span className="dialog-foot-note small state-blocked" role="alert">
-          {problem ?? (unheard ? "Desk isn’t answering just now. Still trying." : null)}
+          {problem?.said ?? (unheard ? "Desk isn’t answering just now. Still trying." : null)}
         </span>
+        {noRoom(problem) && (
+          <button type="button" className="btn" onClick={onMakeRoom}>
+            Choose one to remove
+          </button>
+        )}
         <button type="button" className="btn btn-signal" aria-disabled={busy || unread} onClick={() => void allow()}>
           {busy ? "Allowing…" : "They match, allow it"}
         </button>
