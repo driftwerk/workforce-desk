@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { LIBRARY_FEATURE } from "./api";
-import { besideOf, BUILTIN_FEEDS, composed, streamOf } from "./builtins";
+import { besideOf, BUILTIN_FEEDS, composed, streamOf, togetherOf } from "./builtins";
 import type { FeedState } from "./feeds";
 
 const state = (frame: FeedState["frame"], over: Partial<FeedState> = {}): FeedState => ({
@@ -29,6 +29,12 @@ describe("the built-in feeds", () => {
   it("are known by the same ids on every hub", () => {
     expect(streamOf(BUILTIN_FEEDS.plans)).toBe("plans");
     expect(streamOf("d980b11e-0000-4000-8000-000000000101")).toBeUndefined();
+    expect(streamOf(BUILTIN_FEEDS.agenda)).toBe("agenda");
+  });
+
+  it("show the agenda from this computer's hub alone, since your calendars are kept there", () => {
+    expect(togetherOf(BUILTIN_FEEDS.sessions)).toBe("sessions");
+    expect(togetherOf(BUILTIN_FEEDS.agenda)).toBeUndefined();
   });
 
   it("of this computer's hub show every other hub with a Library beside it", () => {
