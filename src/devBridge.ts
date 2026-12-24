@@ -456,6 +456,7 @@ const previewAudio = () => {
     echoCancelled: settings.audio.echoCancel,
     quietWhileSpeaking: false,
     hearsNothing: false,
+    problem: null,
     notes: [] as string[],
     level,
   };

@@ -13,6 +13,7 @@ import { resetShown, useDmPresence } from "./dms";
 import { micFailed, QUIET, toggleTalk, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { TalkPill } from "./TalkPill";
+import { NOTHING_AMISS } from "./view";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
@@ -28,7 +29,7 @@ beforeEach(() => {
   resetShown();
   useMic.setState(QUIET);
   useSettings.setState({ writtenReplies: [], loaded: true, keys: defaultShortcuts("macos") });
-  useVoiceStore.setState({ here: true, status: { state: "listening", conversation: null }, waiting: {}, speakingFor: null, audio: [] });
+  useVoiceStore.setState({ here: true, status: { state: "listening", conversation: null }, waiting: {}, speakingFor: null, audio: NOTHING_AMISS });
   useChat.setState({
     hubs: [
       { id: "local", label: "This computer", url: "", local: true, revision: "" },
@@ -41,7 +42,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const pill = () => screen.getByRole("group", { name: "Talking with Robin" });
-const status = () => screen.getByRole("button", { name: /Listening|Thinking|Speaking|Muted|Microphone (problem|blocked)|Paused|Transcribing|Check your audio/ });
+const status = () => screen.getByRole("button", { name: /Listening|Thinking|Speaking|Muted|Microphone (problem|blocked)|Paused|Transcribing|Check the microphone/ });
 
 function Dm({ agent }: { agent: string }) {
   const root = useRef<HTMLElement | null>(null);
@@ -219,17 +220,21 @@ describe("the pill's popover", () => {
     expect(screen.getByRole("group", { name: "Talking with Ash" })).toBeTruthy();
   });
 
-  it("says what's amiss with the audio while listening, beside the microphone to choose", () => {
+  it("says what keeps Desk from hearing you, beside the microphone to choose", () => {
     const amiss = "Desk hears nothing from Yeti Stereo Microphone: check it’s on and unmuted, or choose another microphone.";
+    const echo = "Echo cancelling won’t work with Yeti Stereo Microphone, so Desk quiets the microphone while it speaks.";
     act(() => {
       toggleTalk(key);
-      useVoiceStore.setState({ audio: [amiss] });
+      useVoiceStore.setState({ audio: { problems: [], notes: [echo] } });
     });
     render(<TalkPill />);
+    expect(pill().className).toContain("talk-live");
+    act(() => useVoiceStore.setState({ audio: { problems: [amiss], notes: [echo] } }));
     expect(pill().className).toContain("talk-problem");
-    expect(status().textContent).toMatch(/^Check your audio/);
+    expect(status().textContent).toMatch(/^Check the microphone/);
     const pop = open();
     expect(within(pop).getByText(amiss)).toBeTruthy();
+    expect(within(pop).getByText(echo)).toBeTruthy();
     expect(within(pop).getByRole("button", { name: /^Microphone/ })).toBeTruthy();
   });
 

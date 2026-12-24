@@ -50,7 +50,7 @@ import { ERROR_IN_CHAT, speakable } from "./speakable";
 import { atSpeed, NORMAL, withSpeed } from "./speed";
 import { atNight, heardBy, newsOf, SAMPLE_UPDATE, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 import { useVoiceStore } from "./store";
-import { audioLines } from "./view";
+import { audioAmiss, NOTHING_AMISS } from "./view";
 import { moodOf, type Mood } from "../face/mood";
 import { failureKey, whoseVoice, type CloudVoiceFailed } from "./cloudVoice";
 
@@ -902,13 +902,13 @@ const watchAudio = (): (() => void) => {
   const t = setInterval(() => {
     const { talk, hold } = useMic.getState();
     if (!talk && !hold) {
-      if (useVoiceStore.getState().audio.length) useVoiceStore.setState({ audio: [] });
+      if (useVoiceStore.getState().audio !== NOTHING_AMISS) useVoiceStore.setState({ audio: NOTHING_AMISS });
       return;
     }
     void Promise.resolve()
       .then(audioNow)
       .then((now) => {
-        const audio = audioLines(now);
+        const audio = audioAmiss(now);
         if (JSON.stringify(audio) !== JSON.stringify(useVoiceStore.getState().audio)) useVoiceStore.setState({ audio });
       })
       .catch(() => undefined);

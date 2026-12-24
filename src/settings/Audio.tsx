@@ -7,7 +7,7 @@ import { MenuPicker } from "../ui/MenuPicker";
 import { SwitchRow } from "../ui/SwitchRow";
 import { useEdited } from "../ui/useEdited";
 import { audioDevices, audioLevel, audioMeter, audioNow, audioTest, type AudioDevice, type AudioDevices, type AudioNow } from "../voice/api";
-import { audioLines } from "../voice/view";
+import { audioAmiss } from "../voice/view";
 import { ShortcutField } from "./ShortcutField";
 import { setAudio, useSettings } from "./store";
 
@@ -151,6 +151,7 @@ export function AudioSettings() {
     };
   }, [voiceOn]);
 
+  const amiss = audioAmiss(now);
   const set = (patch: Partial<AudioPrefs>) => setAudio(patch);
   const commitSense = () => {
     if (sense !== audio.sensitivity) set({ sensitivity: sense });
@@ -206,7 +207,12 @@ export function AudioSettings() {
           </button>
         </div>
       </div>
-      {audioLines(now).map((note) => (
+      {amiss.problems.map((problem) => (
+        <p key={problem} className="small state-blocked" role="status">
+          {problem}
+        </p>
+      ))}
+      {amiss.notes.map((note) => (
         <p key={note} className="small state-working" role="status">
           {note}
         </p>

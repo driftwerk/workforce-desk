@@ -164,6 +164,8 @@ pub struct AudioStatus {
     /// The open microphone has heard nothing at all for a while: it's muted,
     /// switched off, or not being worn.
     pub hears_nothing: bool,
+    /// Why the microphone isn't open, in the person's words.
+    pub problem: Option<String>,
     /// What isn't as chosen, in the person's words.
     pub notes: Vec<String>,
 }
@@ -196,10 +198,8 @@ fn describe(
                     .map_or("this microphone", |d| d.name.as_str())
             )
         });
-    let notes = trouble
-        .map(Trouble::to_string)
+    let notes = echo
         .into_iter()
-        .chain(echo)
         .chain(speaker_note(
             wanted.output.as_ref(),
             devices,
@@ -213,6 +213,7 @@ fn describe(
         echo_cancelled: attempt.cancel_echo,
         quiet_while_speaking: quiet_while_speaking(attempt, wanted),
         hears_nothing: false,
+        problem: trouble.map(Trouble::to_string),
         notes,
     }
 }
@@ -288,9 +289,10 @@ fn measure(samples: &[f32]) -> Option<f32> {
     Some(rms)
 }
 
-/// Quieter than this (about −94 dBFS) is nothing at all: a microphone
-/// that's muted, switched off or not being worn. A quiet room is louder.
-const SILENT_RMS: f32 = 2e-5;
+/// Quieter than this (−100 dBFS, below any working microphone's own hiss)
+/// is nothing at all: a microphone that's muted, switched off or not being
+/// worn.
+const SILENT_RMS: f32 = 1e-5;
 /// How long an open microphone hears nothing before Desk says so.
 const SILENT_FOR: Duration = Duration::from_secs(8);
 
@@ -569,7 +571,7 @@ impl Inner {
         };
         let ((attempt, backend), trouble) = opened.inspect_err(|trouble| {
             *lock(&self.status) = AudioStatus {
-                notes: vec![trouble.to_string()],
+                problem: Some(trouble.to_string()),
                 ..AudioStatus::default()
             };
         })?;
@@ -582,7 +584,7 @@ impl Inner {
             quiet_while_speaking = status.quiet_while_speaking,
             "voice: audio open"
         );
-        for note in &status.notes {
+        for note in status.problem.iter().chain(&status.notes) {
             tracing::info!("voice: {note}");
         }
         self.hearing.last_sound.store(now_ms(), Ordering::Relaxed);
@@ -1263,7 +1265,8 @@ mod tests {
         let s = describe(&speaker_alone, &wanted, &d, Some(&trouble));
         assert!(!s.listening && s.input.is_none());
         assert!(!s.quiet_while_speaking);
-        assert_eq!(s.notes, [trouble.to_string()]);
+        assert_eq!(s.problem, Some(trouble.to_string()));
+        assert!(s.notes.is_empty(), "{:?}", s.notes);
     }
 
     #[test]

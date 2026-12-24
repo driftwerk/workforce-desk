@@ -44,14 +44,16 @@ impl Calls {
     ) -> Result<T, Overran> {
         let state = Arc::new(AtomicU8::new(RUNNING));
         let (tx, rx) = mpsc::sync_channel(1);
-        let finished = state.clone();
+        let finishing = Finishing {
+            state: state.clone(),
+            calls: self,
+        };
         std::thread::Builder::new()
             .name("voice-audio-call".into())
             .spawn(move || {
                 let answer = f();
-                if finished.swap(FINISHED, Ordering::SeqCst) == LEFT {
+                if finishing.finish() {
                     drop(answer);
-                    self.overrunning.fetch_sub(1, Ordering::SeqCst);
                 } else {
                     let _ = tx.send(answer);
                 }
@@ -69,6 +71,32 @@ impl Calls {
                     Err(Overran)
                 }
             }
+        }
+    }
+}
+
+/// A call's end, however it comes (a panic too): one that was left stops
+/// counting as overrunning.
+struct Finishing {
+    state: Arc<AtomicU8>,
+    calls: &'static Calls,
+}
+
+impl Finishing {
+    /// Marks the call finished: whether it had been left.
+    fn finish(&self) -> bool {
+        let left = self.state.swap(FINISHED, Ordering::SeqCst) == LEFT;
+        if left {
+            self.calls.overrunning.fetch_sub(1, Ordering::SeqCst);
+        }
+        left
+    }
+}
+
+impl Drop for Finishing {
+    fn drop(&mut self) {
+        if self.state.load(Ordering::SeqCst) != FINISHED {
+            self.finish();
         }
     }
 }
@@ -106,11 +134,30 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(!CALLS.answering());
         release.send(()).unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
-        while !CALLS.answering() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for(|| CALLS.answering() && dropped.load(Ordering::SeqCst) == 1);
         assert!(CALLS.answering());
         assert_eq!(dropped.load(Ordering::SeqCst), 1, "dropped where it ran");
+    }
+
+    #[test]
+    fn a_call_that_overruns_then_panics_still_ends() {
+        static CALLS: Calls = Calls::new();
+        let (release, wait) = mpsc::channel::<()>();
+        let answer: Result<(), Overran> = CALLS.within(Duration::from_millis(50), move || {
+            let _ = wait.recv();
+            panic!("the audio call failed");
+        });
+        assert_eq!(answer, Err(Overran));
+        assert!(!CALLS.answering());
+        release.send(()).unwrap();
+        wait_for(|| CALLS.answering());
+        assert!(CALLS.answering());
+    }
+
+    fn wait_for(done: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !done() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

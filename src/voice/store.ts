@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { OnlyMyVoiceStatus, VoiceStatus, Who } from "./api";
 import type { CloudVoiceProblem } from "./cloudVoice";
+import { NOTHING_AMISS, type AudioAmiss } from "./view";
 import type { Mood } from "../face/mood";
 
 interface VoiceStore {
@@ -33,9 +34,8 @@ interface VoiceStore {
   /** A cloud voice that couldn't speak and was read by Kokoro instead, until
    *  the person dismisses it. */
   cloudVoice: CloudVoiceProblem | null;
-  /** What's amiss with the audio while a DM has the microphone, in the
-   *  person's words. */
-  audio: string[];
+  /** What's amiss with the audio while a DM has the microphone. */
+  audio: AudioAmiss;
 }
 
 export const useVoiceStore = create<VoiceStore>(() => ({
@@ -54,5 +54,5 @@ export const useVoiceStore = create<VoiceStore>(() => ({
   onlyMyVoice: { state: "off" },
   heard: null,
   cloudVoice: null,
-  audio: [],
+  audio: NOTHING_AMISS,
 }));

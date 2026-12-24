@@ -138,7 +138,12 @@ function TalkDetails({ agent, name, view, problem, entries }: { agent: string; n
         </>
       ) : (
         <>
-          {audio.map((line) => (
+          {audio.problems.map((line) => (
+            <p key={line} className="small state-blocked" role="status">
+              {line}
+            </p>
+          ))}
+          {audio.notes.map((line) => (
             <p key={line} className="small state-working" role="status">
               {line}
             </p>
@@ -217,7 +222,7 @@ export function TalkPill() {
     if (menu) refreshDevices();
   }, [menu]);
   const audio = useVoiceStore((s) => s.audio);
-  const view = talkView(mic, status, waiting, speakingFor, permission !== null, audio);
+  const view = talkView(mic, status, waiting, speakingFor, permission !== null, audio.problems);
   if (!here || !view || !agent || !name) return null;
   const toggle = (el: HTMLElement) => setFrom((open) => (open ? null : el));
   const popover = from && pill.current && (

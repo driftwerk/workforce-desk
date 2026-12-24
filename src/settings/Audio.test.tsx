@@ -26,6 +26,7 @@ const NOW = {
   echoCancelled: true,
   quietWhileSpeaking: false,
   hearsNothing: false,
+  problem: null,
   notes: [] as string[],
   level: 0.03,
 };

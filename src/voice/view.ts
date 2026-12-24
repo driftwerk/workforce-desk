@@ -127,20 +127,31 @@ export interface DmVoiceView {
   live: boolean;
 }
 
-/** What's amiss with the audio in use, in the person's words: a microphone
- *  that hears nothing at all, then what isn't as chosen. */
-export const audioLines = (now: AudioNow | null): string[] =>
+/** What's amiss with the audio in use, in the person's words: `problems`
+ *  keep Desk from hearing you (a microphone that won't open, or hears
+ *  nothing at all); `notes` say what isn't as chosen. */
+export interface AudioAmiss {
+  problems: string[];
+  notes: string[];
+}
+
+export const NOTHING_AMISS: AudioAmiss = { problems: [], notes: [] };
+
+export const audioAmiss = (now: AudioNow | null): AudioAmiss =>
   now
-    ? [
-        ...(now.hearsNothing ? [`Desk hears nothing from ${now.input?.name ?? "the microphone"}: check it’s on and unmuted, or choose another microphone.`] : []),
-        ...(now.notes ?? []),
-      ]
-    : [];
+    ? {
+        problems: [
+          ...(now.problem ? [now.problem] : []),
+          ...(now.hearsNothing ? [`Desk hears nothing from ${now.input?.name ?? "the microphone"}: check it’s on and unmuted, or choose another microphone.`] : []),
+        ],
+        notes: now.notes ?? [],
+      }
+    : NOTHING_AMISS;
 
 /** The voice bar for agent `key` (`name`), or null when its DM has nothing
  *  to say about voice: it doesn't have the microphone, nothing said to it
- *  is waiting, and it isn't being read aloud. What's amiss with the audio
- *  (`audio`) shows while it listens. */
+ *  is waiting, and it isn't being read aloud. What keeps Desk from hearing
+ *  you (`problems`) shows while it listens. */
 export const dmVoiceView = (
   key: string,
   name: string,
@@ -149,7 +160,7 @@ export const dmVoiceView = (
   waiting: boolean,
   speakingFor: string | null,
   written: boolean,
-  audio: readonly string[] = [],
+  problems: readonly string[] = [],
 ): DmVoiceView | null => {
   if (mic.problem?.agent === key) return { line: mic.problem.message, detail: null, problem: true, speaking: false, live: false };
   const live = mic.hold === key || (mic.talk === key && !mic.hold);
@@ -164,7 +175,7 @@ export const dmVoiceView = (
     if (mic.hold === key && mic.pressed) return view("Listening — let go to send", answers);
     if (status.state === "transcribing" || mic.hold === key) return view("Transcribing…", answers);
     if (waiting) return view(`${name} is thinking`, answers);
-    if (audio.length) return { ...view(`${name} is listening`, audio[0]!), problem: true };
+    if (problems.length) return { ...view(`${name} is listening`, problems[0]!), problem: true };
     return view(`${name} is listening`, answers);
   }
   if (waiting) return view(`${name} is thinking`);
@@ -184,8 +195,9 @@ export interface TalkView {
 
 /** The pill for the spoken conversation, or for why the microphone couldn't
  *  be had for one (`blocked`: the system keeps it from Desk); null with
- *  neither. Listening, it asks for a look when the audio is amiss (`audio`). */
-export const talkView = (mic: MicState, status: VoiceStatus, waiting: boolean, speakingFor: string | null, blocked: boolean, audio: readonly string[] = []): TalkView | null => {
+ *  neither. Listening, it asks for a look at the microphone when something
+ *  keeps Desk from hearing you (`problems`). */
+export const talkView = (mic: MicState, status: VoiceStatus, waiting: boolean, speakingFor: string | null, blocked: boolean, problems: readonly string[] = []): TalkView | null => {
   if (mic.problem?.mode === "talk") return { agent: mic.problem.agent, tone: "problem", line: blocked ? "Microphone blocked — fix" : "Microphone problem — fix", elapsed: false, speaking: false };
   const agent = mic.talk;
   if (!agent) return null;
@@ -198,7 +210,7 @@ export const talkView = (mic: MicState, status: VoiceStatus, waiting: boolean, s
   if (status.state === "transcribing" || mic.hold === agent) return view("busy", "Transcribing…");
   if (mic.muted) return view("muted", "Muted — tap to talk");
   if (mic.hold) return view("muted", "Paused");
-  if (audio.length) return view("problem", "Check your audio", { elapsed: true });
+  if (problems.length) return view("problem", "Check the microphone", { elapsed: true });
   return view("live", "Listening", { elapsed: true });
 };
 
