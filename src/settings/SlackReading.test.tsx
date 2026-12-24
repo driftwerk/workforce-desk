@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it } from "vitest";
 import { HubError } from "../hub/client";
 import type { AgentBot, SendRule, SlackApi, SlackJoined, SlackReading as Reading, SlackWorkspace } from "../hub/slack";
+import type { HubAccount } from "../chat/types";
+import { useChat } from "../chat/store";
+import { draftsMoved } from "../rooms/SlackDraft";
 import { SlackReading } from "./SlackReading";
 import { SlackBots, botRequest, botState } from "./SlackSending";
 
@@ -181,11 +184,23 @@ describe("posting to Slack for the person", () => {
     expect(screen.getByRole("group", { name: "Let Desk send in Acme" }).textContent).toContain("Desk can’t post for you in Acme yet.");
     const kind = screen.getByRole("combobox", { name: "Posting to #ops" }) as HTMLSelectElement;
     expect(kind.value).toBe("send");
-    expect(screen.getByRole("list", { name: "Where agents post without asking" }).textContent).toContain("Acme · as you");
+    expect(screen.getByRole("list", { name: "Where agents post without asking, or never post" }).textContent).toContain("Acme · as you");
     fireEvent.change(kind, { target: { value: "ask" } });
     await settled();
     expect(slack.keptRules).toEqual([{ ...rule, rule: "ask" }]);
     expect(screen.queryByRole("combobox", { name: "Posting to #ops" })).toBeNull();
+  });
+
+  it("reads the rules again when the hub says they moved", async () => {
+    useChat.setState({ hubs: [{ id: "local", url: "http://local", label: "This computer", local: true, revision: "a" } as HubAccount] });
+    const slack = new FakeSlack([workspace()]);
+    render(<SlackReading api={slack} signedIn={1} sending={{ connections: null, ask: () => true }} />);
+    await settled();
+    expect(screen.queryByRole("combobox", { name: "Posting to #ops" })).toBeNull();
+    slack.ruled = [{ ...rule, rule: "never" }];
+    act(() => draftsMoved("local"));
+    await settled();
+    expect((screen.getByRole("combobox", { name: "Posting to #ops" }) as HTMLSelectElement).value).toBe("never");
   });
 
   it("is left out where it isn't asked for", async () => {

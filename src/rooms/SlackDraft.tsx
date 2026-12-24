@@ -49,7 +49,8 @@ export const doneLine = (d: SlackDraft, always: boolean): string => {
       : d.direct
         ? `Sent to ${d.targetName}.`
         : `Sent to ${d.targetName}${d.threadTs ? ", in the thread" : ""}.`;
-  if (d.state === "discarded") return "Not sent. Desk kept the draft in case you want it later.";
+  if (d.state === "discarded")
+    return always ? `Not sent. Agents won’t post to ${d.targetName} for you. Change that in Settings › Connections › Slack.` : "Not sent. Desk kept the draft in case you want it later.";
   if (d.state === "sending") return "Sending…";
   return d.why ?? "Slack didn’t say whether it went. Check Slack before sending it again.";
 };
@@ -106,7 +107,7 @@ export function SlackDraftCard({ hubId, id, agent }: { hubId: string; id: string
     try {
       const draft = await how(api);
       setShown({ draft });
-      setAlways(keptAlways && draft.state === "sent");
+      setAlways(keptAlways && (draft.state === "sent" || draft.state === "discarded"));
       setEditing(false);
       setText(null);
     } catch (e) {
@@ -119,6 +120,11 @@ export function SlackDraftCard({ hubId, id, agent }: { hubId: string; id: string
   const written = text ?? d.text;
   const edited = text !== null && text !== d.text ? text : undefined;
   const send = (keep: boolean) => void move((a) => a.send(d.id, edited, keep), keep);
+  const never = () =>
+    void move(async (a) => {
+      await a.keepRule({ team: d.team, target: d.target, targetName: d.targetName, voice: d.voice, rule: "never" });
+      return a.discard(d.id);
+    }, true);
 
   if (d.state !== "held") {
     const link = d.permalink ? slackLink(d.permalink) : null;
@@ -199,6 +205,9 @@ export function SlackDraftCard({ hubId, id, agent }: { hubId: string; id: string
         <span className="slack-draft-gap" />
         <button type="button" className="link small" disabled={busy || !written.trim()} onClick={() => send(true)}>
           Send, and don’t ask again for {d.targetName}
+        </button>
+        <button type="button" className="link small" disabled={busy} onClick={never}>
+          Never post to {d.targetName}
         </button>
       </div>
       <details className="slack-draft-preview">

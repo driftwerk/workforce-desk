@@ -125,6 +125,20 @@ describe("a Slack draft's card", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   });
 
+  it("is not sent, and agents never post there again, when told", async () => {
+    card();
+    await settled();
+    answers.set(`PUT /api/desk/slack/sending`, { rule: { team: "T1", target: "C0REL", targetName: "#release", voice: "person", rule: "never" } });
+    answers.set(`POST ${path("/discard")}`, { draft: { ...held, state: "discarded" } });
+    fireEvent.click(screen.getByRole("button", { name: "Never post to #release" }));
+    await settled();
+    expect(asked.slice(-2)).toEqual([
+      { method: "PUT", path: "/api/desk/slack/sending", body: { team: "T1", target: "C0REL", targetName: "#release", voice: "person", rule: "never" } },
+      { method: "POST", path: path("/discard"), body: undefined },
+    ]);
+    expect(screen.getByRole("status").textContent).toContain("Agents won’t post to #release for you.");
+  });
+
   it("shows where a draft answered elsewhere stands", async () => {
     card();
     await settled();

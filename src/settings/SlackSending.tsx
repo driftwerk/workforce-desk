@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { useChat } from "../chat/store";
+import { useDraftsMoved } from "../rooms/SlackDraft";
 import { setUpRequest, type ConnectionsApi, type Connector } from "../hub/connections";
 import { HubError } from "../hub/client";
 import type { AgentBot, SendRule, SendRuleKind, SlackApi, SlackWorkspace } from "../hub/slack";
@@ -25,6 +27,8 @@ export function SlackSending({
   ask: (id: string, text: string) => boolean;
 }) {
   const manager = useSetUpAgent();
+  const local = useChat((s) => s.hubs.find((h) => h.local)?.id);
+  const moved = useDraftsMoved((s) => (local ? (s.moved[local] ?? 0) : 0));
   const [rules, setRules] = useState<SendRule[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -40,7 +44,7 @@ export function SlackSending({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, moved]);
 
   const keep = async (rule: SendRule, to: SendRuleKind) => {
     setProblem(null);
@@ -83,7 +87,7 @@ export function SlackSending({
         </div>
       ))}
       {rules && rules.length > 0 && (
-        <ul className="slack-rules" aria-label="Where agents post without asking">
+        <ul className="slack-rules" aria-label="Where agents post without asking, or never post">
           {rules.map((r) => (
             <li key={`${r.team}/${r.target}/${r.voice}`} className="slack-rule">
               <span className="slack-rule-where">
