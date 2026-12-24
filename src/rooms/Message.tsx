@@ -173,7 +173,8 @@ export const Message = memo(function Message({
   const hubs = useChat((s) => s.hubs);
   const fileHub = origin ? hubs.find((h) => h.id === origin.hub) : undefined;
   // A Library item an agent shows, or a Slack message it quotes, is its
-  // own hub's: the conversation's.
+  // own hub's, the conversation's; free time it shows is read from your
+  // calendars on Desk's own hub.
   const host = useMemo<RichHost>(
     () => ({
       ...DESK_RICH_HOST,
