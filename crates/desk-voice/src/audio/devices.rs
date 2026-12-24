@@ -1,8 +1,11 @@
 //! The microphones and speakers this computer has, and which of them a
 //! choice means now.
 
+use std::time::Duration;
+
 use serde::Serialize;
 
+use super::deadline::AUDIO;
 use super::prefs::DeviceChoice;
 
 /// One microphone or speaker. `id` is the system's stable id for it: Core
@@ -82,9 +85,16 @@ pub fn resolve(devices: &[Device], choice: Option<&DeviceChoice>) -> Resolved {
     }
 }
 
-/// The devices there are now.
-pub fn list() -> Devices {
-    super::platform::devices()
+/// How long listing the devices may take.
+const LIST_WITHIN: Duration = Duration::from_secs(3);
+
+/// The devices there are now; none while the system's audio isn't
+/// answering ([`super::deadline`]).
+pub fn list() -> Option<Devices> {
+    if !AUDIO.answering() {
+        return None;
+    }
+    AUDIO.within(LIST_WITHIN, super::platform::devices).ok()
 }
 
 #[cfg(test)]

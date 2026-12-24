@@ -455,6 +455,8 @@ const previewAudio = () => {
     output: pick(PREVIEW_DEVICES.outputs, settings.audio.output),
     echoCancelled: settings.audio.echoCancel,
     quietWhileSpeaking: false,
+    hearsNothing: false,
+    problem: null,
     notes: [] as string[],
     level,
   };

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "../chat/types";
 import type { VoiceStatus } from "./api";
 import { QUIET, type MicState } from "./mic";
-import { clock, dmVoiceView, lastExchange, pillView, talkView, type HoldToTalk } from "./view";
+import { audioAmiss, clock, dmVoiceView, lastExchange, pillView, talkView, type HoldToTalk } from "./view";
 
 const hold: HoldToTalk = { label: "⌃⇧Space", available: true };
 
@@ -140,6 +140,47 @@ describe("a DM's voice bar", () => {
     expect(dmVoiceView(key, "Atlas", mic(), listening, true, null, false)?.line).toBe("Atlas is thinking");
     expect(dmVoiceView(key, "Atlas", mic(), { state: "speaking" }, false, key, false)?.line).toBe("Atlas is speaking");
   });
+
+  it("says what keeps Desk from hearing you while it listens", () => {
+    const amiss = ["Desk hears nothing from Yeti Stereo Microphone: check it’s on and unmuted, or choose another microphone."];
+    expect(dmVoiceView(key, "Atlas", mic({ talk: key }), listening, false, null, false, amiss)).toMatchObject({
+      line: "Atlas is listening",
+      detail: amiss[0],
+      problem: true,
+      live: true,
+    });
+    expect(dmVoiceView(key, "Atlas", mic({ talk: key }), listening, true, null, false, amiss)?.line).toBe("Atlas is thinking");
+  });
+});
+
+describe("what's amiss with the audio", () => {
+  const now = {
+    listening: true,
+    input: { id: "yeti", name: "Yeti Stereo Microphone", isDefault: false },
+    output: { id: "speakers", name: "MacBook Pro Speakers", isDefault: true },
+    echoCancelled: false,
+    quietWhileSpeaking: true,
+    hearsNothing: false,
+    problem: null,
+    notes: [],
+    level: 0,
+  };
+  const echo = "Echo cancelling won’t work with Yeti Stereo Microphone, so Desk quiets the microphone while it speaks.";
+
+  it("is nothing when all is as chosen, or nothing is open", () => {
+    expect(audioAmiss(now)).toEqual({ problems: [], notes: [] });
+    expect(audioAmiss(null)).toEqual({ problems: [], notes: [] });
+  });
+
+  it("keeps what stops Desk hearing apart from what only isn't as chosen", () => {
+    expect(audioAmiss({ ...now, notes: [echo] })).toEqual({ problems: [], notes: [echo] });
+    expect(audioAmiss({ ...now, hearsNothing: true, notes: [echo] })).toEqual({
+      problems: ["Desk hears nothing from Yeti Stereo Microphone: check it’s on and unmuted, or choose another microphone."],
+      notes: [echo],
+    });
+    const away = "Yeti Stereo Microphone isn’t connected: plug it in, or choose another microphone.";
+    expect(audioAmiss({ ...now, listening: false, input: null, problem: away }).problems).toEqual([away]);
+  });
 });
 
 describe("the title bar's pill", () => {
@@ -169,6 +210,13 @@ describe("the title bar's pill", () => {
     expect(line(mic({ hold: key, pressed: true }), listening, true)).toBe("Listening — let go to send");
     expect(line(mic({ hold: key }))).toBe("Transcribing…");
     expect(talkView(mic({ hold: "local/scout", pressed: true }), listening, false, null, false)).toMatchObject({ tone: "muted", line: "Paused" });
+  });
+
+  it("asks for a look at the microphone when Desk can't hear you, while listening", () => {
+    const amiss = ["Yeti Stereo Microphone won’t start: unplug it and plug it back in, or choose another microphone."];
+    expect(talkView(mic(), listening, false, null, false, amiss)).toMatchObject({ tone: "problem", line: "Check the microphone", elapsed: true });
+    expect(talkView(mic(), listening, false, null, false, [])).toMatchObject({ tone: "live", line: "Listening" });
+    expect(talkView(mic(), listening, true, null, false, amiss)).toMatchObject({ tone: "busy", line: "Thinking…" });
   });
 
   it("says when it's muted", () => {
