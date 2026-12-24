@@ -1,6 +1,7 @@
 import type { BossView, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { HubMessage } from "../../src/chat/history";
+import type { Said } from "../src/talk";
 import type { Reply, Say, StubHub } from "./native";
 
 /** What a computer's hub holds for one person. */
@@ -12,6 +13,8 @@ export interface Person {
   messages: HubMessage[];
   /** Their agents, one of them theirs by default. */
   agents: { id: string; name: string; default: boolean }[];
+  /** What was said in each session, by its id. */
+  talks: Record<string, Said[]>;
 }
 
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -28,6 +31,8 @@ export class SharedHub {
   readonly fails = new Map<string, Reply>();
   /** What a route's answer, as it was when asked, waits for on its way. */
   readonly holds = new Map<string, Promise<void>>();
+  /** What it answers a session's conversation with, in place of it. */
+  readonly talkAnswers: Reply[] = [];
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
   constructor(readonly people: Record<string, Person>) {}
@@ -119,6 +124,18 @@ export class SharedHub {
     return ok({ messages: messages.slice(from, until), more: from > 0 });
   }
 
+  private talk(person: string, session: string, query: URLSearchParams): Reply {
+    const next = this.talkAnswers.shift();
+    if (next) return next;
+    if (!this.people[person]!.sessions.some((s) => s.id === session)) return refused(404, "There's no such session.", "no_session");
+    const said = this.people[person]!.talks[session] ?? [];
+    const before = query.get("before");
+    const until = before ? said.findIndex((m) => m.id === before) : said.length;
+    if (until < 0) return refused(409, "That record was replaced.", "transcript_replaced");
+    const from = Math.max(0, until - Number(query.get("limit") ?? 50));
+    return ok({ messages: said.slice(from, until), before: from > 0 ? said[from]!.id : null });
+  }
+
   private answer(person: string, method: string, { pathname, searchParams }: URL, body: unknown): Reply {
     const mine = this.people[person]!;
     const route = `${method} ${pathname}`;
@@ -132,6 +149,8 @@ export class SharedHub {
       this.change(person, ({ items }) => ({ items: items.filter((i) => i !== item) }));
       return ok({ item });
     }
+    const talk = /^GET \/api\/desk\/sessions\/([^/]+)\/conversation$/.exec(route);
+    if (talk) return this.talk(person, decodeURIComponent(talk[1]!), searchParams);
     if (route === "GET /api/desk/floor") return ok(this.floor(mine));
     if (route === "GET /api/agents") return ok({ agents: mine.agents });
     if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });

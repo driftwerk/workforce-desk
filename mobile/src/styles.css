@@ -79,6 +79,7 @@ nav button[aria-current] { color: var(--signal); font-weight: 600; }
 .trouble { display: flex; flex-direction: column; gap: 12px; }
 .trouble h3 { font-size: 1rem; }
 .empty { padding: 28px 16px; text-align: center; }
+.talk > .empty { margin: auto; }
 .empty h2 { font-size: 1.05rem; }
 
 .chips { flex: none; display: flex; gap: 8px; overflow-x: auto; padding: 2px 4px; scrollbar-width: none; }
@@ -138,6 +139,7 @@ nav button[aria-current] { color: var(--signal); font-weight: 600; }
 .asks.past { border-color: var(--border); background: var(--raised); }
 .strip { padding: 10px 16px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
 .suggested { color: var(--done); font-size: .85rem; font-weight: 600; }
+.chat .asks p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .asks { display: flex; flex-direction: column; gap: 12px; border-color: var(--blocked); background: var(--blocked-soft); overflow-wrap: anywhere; }
 
 .part { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; overflow-wrap: anywhere; }
@@ -153,9 +155,23 @@ nav button[aria-current] { color: var(--signal); font-weight: 600; }
 .words pre { max-width: 100%; overflow-x: auto; padding: 12px; border-radius: 12px; background: var(--sunken); color: var(--term-text); }
 .words blockquote { margin: 0 0 .7em; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
 
-.tabbed > .screen.chat { overflow: hidden; padding-bottom: 8px; }
-.talk { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; padding: 0 4px; }
+.screen.chat { height: 100%; overflow: hidden; padding-bottom: 8px; }
+.over > .screen.chat { padding-bottom: 0; }
+.over > .screen.chat .talk::after { content: ""; flex: none; height: env(safe-area-inset-bottom); }
+.talk { overflow-anchor: none; outline-offset: -2px; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; padding: 0 4px; }
 .talk > :first-child { margin-top: auto; }
+.about { flex: none; padding: 0 4px; }
+.about summary { display: flex; align-items: center; min-height: 44px; color: var(--muted); font-size: .88rem; }
+.about summary::-webkit-details-marker { display: none; }
+.about summary span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about[open] summary span { white-space: normal; }
+.about summary svg { flex: none; transform: rotate(90deg); }
+.about[open] summary svg { transform: rotate(-90deg); }
+.about div { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.said { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.said .aside { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.said.asked .aside { align-self: flex-end; }
+.bubble.other { background: var(--raised); color: var(--text); }
 .day, .note { align-self: center; color: var(--muted); font-size: .85rem; text-align: center; }
 .outgoing { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; column-gap: 4px; font-size: .85rem; }
 .outgoing .bubble { flex: none; margin-left: 16%; font-size: 1rem; }

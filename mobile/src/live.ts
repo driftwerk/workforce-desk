@@ -14,6 +14,7 @@ import { said, unanswered } from "./errors";
 import type { Computer } from "./native";
 import { leaveComputer } from "./nav";
 import { forgetSaves, restore, saveSoon } from "./saved";
+import { forgetTalks } from "./talk";
 import { takingTurns } from "./turns";
 
 /** What a computer last said of itself. */
@@ -159,6 +160,7 @@ const forget = (id: string): void => {
   following.delete(id);
   forgetSaves(id);
   forgetChat(id);
+  forgetTalks(id);
   leaveComputer(id);
   useLive.setState(({ desks, fresh, answers }) => ({
     desks: without(desks, (k) => k === id),

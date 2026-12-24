@@ -18,6 +18,7 @@ const SHARED = [
   "src/chat/history.ts",
   "src/chat/toolLine.ts",
   "src/chat/types.ts",
+  "src/engines/engines.ts",
   "src/floor/background.ts",
   "src/floor/time.ts",
   "src/hub/broker.ts",

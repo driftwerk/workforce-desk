@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boss, computer, item, need, nobody, request, priya, sam, session } from "../dev/data";
+import { boss, computer, item, need, nobody, priya, request, sam, says, session } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import type { BossView, Need } from "../../src/hub/types";
@@ -34,6 +34,10 @@ const said = () => native.asked.filter((a) => a.path.endsWith("/say")).map((a) =
 beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
+  vi.stubGlobal("ResizeObserver", class {
+    observe(): void {}
+    disconnect(): void {}
+  });
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
     this.open = true;
@@ -74,7 +78,7 @@ describe("sessions", () => {
     await open([computer("mac"), new SharedHub({ sam: sam() }), "sam"]);
     fireEvent.click(await screen.findByText("search-speed"));
     expect(over().getByText("Make search feel instant")).toBeDefined();
-    expect(over().getByText("pause typing").tagName).toBe("STRONG");
+    expect((await over().findByText("pause typing")).tagName).toBe("STRONG");
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
@@ -84,6 +88,168 @@ describe("sessions", () => {
     expect(await screen.findByText("kept-one")).toBeDefined();
     expect(screen.getByText("Sam’s MacBook is asleep or off")).toBeDefined();
     press("Try again");
+  });
+});
+
+describe("a session’s conversation", () => {
+  const talking = (n: number) => Array.from({ length: n }, (_, i) => says(`t${i}`, i % 2 ? "engine" : "person", `line ${i}`));
+  const read = async (hub: SharedHub, over: Partial<Computer> = {}) => {
+    await open([computer("mac", over), hub, "sam"]);
+    fireEvent.click(await screen.findByText("one"));
+  };
+  const log = () => within(screen.getByRole("log"));
+  const lines = () => log().getAllByRole("article").map((a) => a.textContent);
+
+  it("says who said what, what was used and what was hidden", async () => {
+    const talks = {
+      one: [
+        says("a", "desk", "Fix the *build*"),
+        says("b", "engine", "", { tools: ["Read"] }),
+        says("c", "session", "Mind the tests"),
+        says("d", "engine", "All **done**", { tools: ["Edit", "Bash"], hidden: 2 }),
+      ],
+    };
+    await read(hubOf({ sessions: [session("one")], talks }));
+    expect((await log().findByText("done")).tagName).toBe("STRONG");
+    expect(lines()).toEqual(["DeskFix the *build*", "Used Read", "Another sessionMind the tests", "All doneUsed Edit, Bash2 secrets are hidden here"]);
+    expect(log().queryByText("Earlier messages")).toBeNull();
+  });
+
+  it("shows only the person’s own words as theirs", async () => {
+    const roles = ["person", "desk", "session", "agent", "engine", "constructor"];
+    await read(hubOf({ sessions: [session("one")], talks: { one: roles.map((r) => says(r, r, `by ${r}`)) } }));
+    await log().findByText("by person");
+    expect([...document.querySelectorAll(".over .bubble:not(.other)")].map((b) => b.textContent)).toEqual(["by person"]);
+    expect(lines()).toEqual(["by person", "Deskby desk", "Another sessionby session", "An agentby agent", "by engine", "Someone elseby constructor"]);
+  });
+
+  it.each([
+    ["transcript_gone", "This conversation is no longer on Sam’s MacBook.", false],
+    ["conversations_busy", "It can’t be read.", true],
+    ["something_new", "It can’t be read.", true],
+  ])("keeps the last reply when it’s refused with %s", async (code, words, retry) => {
+    const hub = hubOf({ sessions: [session("one", { lastReply: "Ready" })] });
+    hub.talkAnswers.push({ status: 409, body: { error: "It can’t be read.", code } });
+    await read(hub);
+    expect(await log().findByText(words)).toBeDefined();
+    expect(log().getByText("Ready")).toBeDefined();
+    expect(!!log().queryByRole("button", { name: "Try again" })).toBe(retry);
+  });
+
+  it("goes back a page at a time to its start", async () => {
+    await read(hubOf({ sessions: [session("one")], talks: { one: talking(120) } }));
+    expect(await log().findByText("line 119")).toBeDefined();
+    expect(log().queryByText("line 69")).toBeNull();
+    fireEvent.click(log().getByRole("button", { name: "Earlier messages" }));
+    expect(await log().findByText("line 20")).toBeDefined();
+    fireEvent.click(log().getByRole("button", { name: "Earlier messages" }));
+    expect(await log().findByText("line 0")).toBeDefined();
+    expect(lines()).toHaveLength(120);
+    expect(log().queryByRole("button", { name: "Earlier messages" })).toBeNull();
+  });
+
+  it("takes in what is said next, and the tools of the message before it", async () => {
+    const hub = hubOf({ sessions: [session("one", { state: "working" })], talks: { one: [says("a", "engine", "On it")] } });
+    await read(hub);
+    expect(await log().findByText("On it")).toBeDefined();
+    act(() =>
+      hub.change("sam", () => ({
+        sessions: [session("one", { state: "done", lastReply: "Finished" })],
+        talks: { one: [says("a", "engine", "On it", { tools: ["Bash"] }), says("b", "engine", "Finished")] },
+      })),
+    );
+    expect(await log().findByText("Finished")).toBeDefined();
+    expect(lines()).toEqual(["On itUsed Bash", "Finished"]);
+  });
+
+  it("passes over pages without a message", async () => {
+    const hub = hubOf({ sessions: [session("one")], talks: { one: [says("a", "engine", "Found")] } });
+    hub.talkAnswers.push({ status: 200, body: { messages: [], before: "z" } }, { status: 200, body: { messages: [says("a", "engine", "Found")], before: null } });
+    await read(hub);
+    expect(await log().findByText("Found")).toBeDefined();
+  });
+
+  it("starts again from its end when the record was replaced", async () => {
+    const hub = hubOf({ sessions: [session("one")], talks: { one: talking(60) } });
+    await read(hub);
+    expect(await log().findByText("line 59")).toBeDefined();
+    hub.people.sam!.talks = { one: [says("new", "engine", "A new record")] };
+    fireEvent.click(log().getByRole("button", { name: "Earlier messages" }));
+    expect(await log().findByText("A new record")).toBeDefined();
+    expect(lines()).toHaveLength(1);
+  });
+
+  it("shows what is known when the engine’s can’t be read", async () => {
+    const hub = hubOf({ sessions: [session("one", { engine: "devin", lastReply: "The page is ready" })] });
+    hub.talkAnswers.push({ status: 409, body: { error: "Devin keeps no transcript Desk can read.", code: "engine_not_readable" } });
+    await read(hub);
+    expect(await log().findByText("Devin’s conversations can’t be read on the phone yet.")).toBeDefined();
+    expect(log().getByText("The page is ready")).toBeDefined();
+    expect(log().queryByRole("button")).toBeNull();
+  });
+
+  it("shows what is known when its record holds nothing", async () => {
+    await read(hubOf({ sessions: [session("one", { lastPrompt: "Tidy up" })] }));
+    await waitFor(() => expect(log().queryByText("Getting the conversation…")).toBeNull());
+    expect(log().getByText("Tidy up").className).toBe("bubble other");
+    expect(log().queryByText("Nothing said yet")).toBeNull();
+  });
+
+  it("says a newer Desk may help when the computer’s gives it to no phone", async () => {
+    const hub = hubOf({ sessions: [session("one", { lastReply: "Ready" })] });
+    hub.talkAnswers.push({ status: 403, body: { error: "A phone can't do that. Do it in Desk on your computer.", code: "phone_not_allowed" } });
+    await read(hub);
+    expect(await log().findByText("Desk on Sam’s MacBook doesn’t let a phone read the whole conversation. A newer Desk may.")).toBeDefined();
+    expect(log().getByText("Ready")).toBeDefined();
+    expect(log().queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("goes on being read after one failure", async () => {
+    const hub = hubOf({ sessions: [session("one", { state: "working" })], talks: { one: talking(1) } });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await read(hub);
+    await log().findByText("line 0");
+    hub.talkAnswers.push({ status: 503, body: { error: "unavailable" } });
+    await act(() => vi.advanceTimersByTimeAsync(4_100));
+    hub.people.sam!.talks = { one: talking(2) };
+    await act(() => vi.advanceTimersByTimeAsync(9_000));
+    expect(await log().findByText("line 1")).toBeDefined();
+  });
+
+  it("shows no day for a message whose engine kept no time", async () => {
+    await read(hubOf({ sessions: [session("one")], talks: { one: [says("a", "engine", "Timeless", { at: null }), says("b", "engine", "Timed")] } }));
+    const timeless = await log().findByText("Timeless");
+    expect(timeless.closest("article")!.getAttribute("aria-label")).toBe("Reply");
+    expect([...document.querySelectorAll(".day")].map((d) => d.textContent)).toEqual(["Today"]);
+  });
+
+  it("can be tried again after a real failure", async () => {
+    const hub = hubOf({ sessions: [session("one")], talks: { one: talking(2) } });
+    hub.talkAnswers.push({ status: 500, body: { error: "The transcript couldn't be read.", code: "transcript_unread" } });
+    await read(hub);
+    expect(await log().findByText("The transcript couldn't be read.")).toBeDefined();
+    fireEvent.click(log().getByRole("button", { name: "Try again" }));
+    expect(await log().findByText("line 1")).toBeDefined();
+    expect(log().queryByText("The transcript couldn't be read.")).toBeNull();
+  });
+
+  it("keeps only the end of one the person has left", async () => {
+    await read(hubOf({ sessions: [session("one")], talks: { one: talking(120) } }));
+    await log().findByText("line 119");
+    fireEvent.click(log().getByRole("button", { name: "Earlier messages" }));
+    await log().findByText("line 20");
+    press("Back");
+    fireEvent.click(screen.getByText("one"));
+    expect(lines()).toHaveLength(50);
+    expect(log().getByRole("button", { name: "Earlier messages" })).toBeDefined();
+  });
+
+  it("is kept nowhere on the phone", async () => {
+    await read(hubOf({ sessions: [session("one")], talks: { one: [says("a", "engine", "Only in memory")] } }));
+    expect(await log().findByText("Only in memory")).toBeDefined();
+    await new Promise((done) => setTimeout(done, 1_200));
+    expect([...native.saved.keys()]).not.toEqual([]);
+    expect([...native.saved.values()].join()).not.toContain("Only in memory");
   });
 });
 
@@ -566,6 +732,25 @@ describe("who the chat is with", () => {
     write("Hello");
     await waitFor(() => expect(said()).toHaveLength(1));
     await waitFor(() => expect(screen.queryByText("Hello")).toBeNull());
+  });
+});
+
+describe("reading what the boss said", () => {
+  const toldRead = () => native.asked.filter((a) => a.method === "PUT").length;
+
+  it("is told to the computer only when it’s in view", async () => {
+    const hub = hubOf({ messages: [{ id: "m1", from: "assistant", text: "One", at: "2026-12-24T10:00:00Z" }] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByText("One");
+    await waitFor(() => expect(toldRead()).toBe(1));
+    const { push } = await import("./nav");
+    act(() => push({ page: "settings" }));
+    act(() => hub.change("sam", ({ messages }) => ({ messages: [...messages, { id: "m2", from: "assistant", text: "Two", at: "2026-12-24T10:01:00Z" }] })));
+    await screen.findByText("Two");
+    expect(toldRead()).toBe(1);
+    press("Back");
+    await waitFor(() => expect(toldRead()).toBe(2));
   });
 });
 

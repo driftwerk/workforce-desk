@@ -1,9 +1,14 @@
-import type { ReactNode } from "react";
+import { Fragment, memo, useEffect, type ReactNode } from "react";
 import { heldFor, lookOf } from "../../../src/floor/background";
-import { dayClock } from "../../../src/floor/time";
+import { clock, dayClock } from "../../../src/floor/time";
+import type { Session } from "../../../src/hub/types";
 import { useComputer } from "../computers";
+import { Icon } from "../icons";
 import { useLive } from "../live";
+import { Day, daysOver, Log } from "../Log";
+import type { Computer } from "../native";
 import { push } from "../nav";
+import { leaveTalk, NO_TALK, readTalk, readTalkBefore, talkKey, useTalks, whyUnread, type Said } from "../talk";
 import { Bar, Button, Empty, Mark, TroubleCard } from "../ui";
 import { titleOf, waitingOn } from "../waiting";
 import { Markdown } from "../Markdown";
@@ -37,9 +42,9 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
   );
   const held = heldFor(s);
   return (
-    <main className="screen">
+    <main className="screen chat">
       <Bar title={nameOf(s)} note={`${lineOf(s, fresh)} · ${computer.name}`} mark={<Mark name={nameOf(s)} engine={s.engine} look={fresh ? lookOf(s) : undefined} small />} />
-      <TroubleCard computer={computer} />
+      <TroubleCard computer={computer} strip />
       {waits && (
         <section className={asked ? "card asks" : "card asks past"}>
           {!asked && <p className="muted">When it was last seen, it asked:</p>}
@@ -54,35 +59,107 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
           <p>{held}</p>
         </section>
       )}
-      {s.goal && (
-        <Part title="What it’s for">
-          <p>{s.goal}</p>
-        </Part>
-      )}
-      {s.lastPrompt && (
-        <Part title="Last said to it">
-          <p className="bubble">{s.lastPrompt}</p>
-        </Part>
-      )}
-      {fresh && s.currentTool && (
-        <Part title="Doing now">
-          <p className="state" data-state="working">
-            {s.currentTool}
+      <details className="about">
+        <summary>
+          <span>{s.goal || "About this session"}</span>
+          <Icon name="next" />
+        </summary>
+        <div className="muted">
+          <p>
+            {s.cwd}
+            {s.branch && ` · ${s.branch}`}
           </p>
-        </Part>
-      )}
-      {s.lastReply && (
-        <Part title="Its last reply">
-          <Markdown text={s.lastReply} />
-        </Part>
-      )}
-      <Part title="Where">
-        <p className="muted">
-          {s.cwd}
-          {s.branch && ` · ${s.branch}`}
-        </p>
-        <p className="muted">Started {dayClock(s.createdAt)}</p>
-      </Part>
+          <p>Started {dayClock(s.createdAt)}</p>
+        </div>
+      </details>
+      <SessionTalk computer={computer} session={s} fresh={fresh} />
     </main>
   );
 }
+
+const LISTEN_MS = 4_000;
+
+/** What was said in the session: read again as it changes, and every few
+ *  seconds while it works. */
+function SessionTalk({ computer, session: s, fresh }: { computer: Computer; session: Session; fresh: boolean }) {
+  const key = talkKey(computer.id, s.id);
+  const { read, failure } = useTalks((t) => t.talks[key] ?? NO_TALK);
+  const online = computer.link === "online";
+  const busy = fresh && (s.state === "working" || s.state === "starting");
+  const problem = online && failure ? whyUnread(failure, s.engine, computer.name) : null;
+  useEffect(() => () => leaveTalk(key), [key]);
+  useEffect(() => {
+    if (online) void readTalk(key);
+  }, [key, online, s.state, s.lastPrompt, s.lastReply]);
+  const listening = online && (problem ? problem.retry : busy);
+  useEffect(() => {
+    if (!listening) return;
+    const timer = setInterval(() => document.visibilityState === "visible" && void readTalk(key), LISTEN_MS);
+    return () => clearInterval(timer);
+  }, [key, listening]);
+
+  const messages = read?.messages ?? [];
+  const days = daysOver(messages);
+  return (
+    <Log label={`Conversation in ${nameOf(s)}`} first={messages[0]?.id}>
+      {read?.before && online && <Button onPress={() => void readTalkBefore(key)}>Earlier messages</Button>}
+      {messages.map((m, i) => (
+        <Fragment key={m.id}>
+          <Day day={days[i]!} />
+          <SaidMessage message={m} />
+        </Fragment>
+      ))}
+      {messages.length === 0 && (online && !read && !problem ? <Empty title="Getting the conversation…" /> : <LastKnown session={s} />)}
+      {busy && s.currentTool && (
+        <p className="state" data-state="working">
+          {s.currentTool}
+        </p>
+      )}
+      {problem && (
+        <div className="note" role="status">
+          <p>{problem.why}</p>
+          {problem.retry && <Button onPress={() => void readTalk(key)}>Try again</Button>}
+        </div>
+      )}
+    </Log>
+  );
+}
+
+/** The ends of the conversation, as its computer's sessions list has them. */
+const LastKnown = ({ session: s }: { session: Session }) => (
+  <>
+    {s.lastPrompt && (
+      <Part title="Last said to it">
+        <p className="bubble other">{s.lastPrompt}</p>
+      </Part>
+    )}
+    {s.lastReply && (
+      <Part title="Its last reply">
+        <Markdown text={s.lastReply} />
+      </Part>
+    )}
+    {!s.lastPrompt && !s.lastReply && <Empty title="Nothing said yet" />}
+  </>
+);
+
+const FROM = new Map([
+  ["person", "You"],
+  ["engine", "Reply"],
+  ["desk", "Desk"],
+  ["session", "Another session"],
+  ["agent", "An agent"],
+]);
+
+const SaidMessage = memo(function SaidMessage({ message: m }: { message: Said }) {
+  const from = FROM.get(m.role) ?? "Someone else";
+  const theirs = m.role === "engine";
+  const mine = m.role === "person";
+  return (
+    <article className={theirs ? "said" : "said asked"} aria-label={[from, m.at && clock(m.at)].filter(Boolean).join(", ")}>
+      {!theirs && !mine && <p className="aside">{from}</p>}
+      {m.text && (theirs ? <Markdown text={m.text} /> : <p className={mine ? "bubble" : "bubble other"}>{m.text}</p>)}
+      {m.tools.length > 0 && <p className="aside">Used {m.tools.join(", ")}</p>}
+      {m.hidden > 0 && <p className="aside">{m.hidden === 1 ? "A secret is hidden here" : `${m.hidden} secrets are hidden here`}</p>}
+    </article>
+  );
+});

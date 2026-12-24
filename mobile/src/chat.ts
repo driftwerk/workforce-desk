@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { fromHub, keepingSame, prepend, type HubMessage } from "../../src/chat/history";
+import { fromHub, type HubMessage } from "../../src/chat/history";
 import { DESK_DM, type ChatMessage } from "../../src/chat/types";
 import { HubError, hubCall } from "../../src/hub/client";
 import { putConversationRead } from "../../src/hubs/surface";
@@ -9,23 +9,28 @@ import { said } from "./errors";
 import { readFloor, useLive, type Desk } from "./live";
 import type { Computer } from "./native";
 import { changed, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { restore, save, saveSoon } from "./saved";
 import { takingTurns } from "./turns";
 
 /** The person's conversation with a computer's main boss. */
 export interface Chat {
-  messages: ChatMessage[];
-  /** There is more before the first of them. */
-  more: boolean;
+  read: Read<ChatMessage>;
   outbox: Outbox;
-  draft: string;
   stopping: boolean;
   problem: string | null;
 }
 
-export const NO_CHAT: Chat = { messages: [], more: false, outbox: [], draft: "", stopping: false, problem: null };
+export const NO_CHAT: Chat = { read: { messages: [], before: null }, outbox: [], stopping: false, problem: null };
 
-export const useChats = create<{ chats: Record<string, Chat> }>(() => ({ chats: {} }));
+interface Chats {
+  chats: Record<string, Chat>;
+  /** What the person has begun to write, apart from what a conversation
+   *  is drawn from. */
+  drafts: Record<string, string>;
+}
+
+export const useChats = create<Chats>(() => ({ chats: {}, drafts: {} }));
 
 const KEPT_MESSAGES = 50;
 const PAGE = 50;
@@ -46,12 +51,9 @@ const patch = (id: string, change: Partial<Chat>): void => {
   useChats.setState(({ chats }) => ({ chats: { ...chats, [id]: { ...(chats[id] ?? NO_CHAT), ...change } } }));
 };
 
-const patchMessages = (id: string, messages: ChatMessage[], more: boolean): void => {
-  patch(id, { messages, more });
-  saveSoon(id, "chat", () => {
-    const { messages: now, more: had } = chatOf(id);
-    return { messages: now.slice(-KEPT_MESSAGES), more: had || now.length > KEPT_MESSAGES };
-  });
+const patchRead = (id: string, read: Read<ChatMessage>): void => {
+  patch(id, { read });
+  saveSoon(id, "chat", () => endOf(chatOf(id).read, KEPT_MESSAGES));
 };
 
 /** Changes the messages still to go, and keeps them so: one shown as
@@ -81,24 +83,12 @@ const reachable = (id: string): { computer: Computer; agent: string } | null => 
 
 const dm = (agent: string, act: "say" | "stop"): string => `/api/desk/dm/${encodeURIComponent(agent)}/${act}`;
 
-const readPage = async (computer: Computer, agent: string, before?: string): Promise<{ messages: ChatMessage[]; more: boolean }> => {
+const readPage = async (computer: Computer, agent: string, before?: string): Promise<Read<ChatMessage>> => {
   const query = new URLSearchParams({ limit: String(PAGE), channel: DESK_DM, ...(before ? { before } : {}) });
   const path = `/api/desk/conversations/${encodeURIComponent(agent)}?${query}`;
   const page = await hubCall<{ messages?: HubMessage[]; more?: boolean }>(hubOf(computer), "GET", path);
-  return { messages: (page.messages ?? []).map(fromHub), more: page.more ?? false };
-};
-
-/** The latest page with what was read before it: older messages stay while
- *  the two meet, and go when more was said between them than a page holds. */
-export const joined = (
-  was: Pick<Chat, "messages" | "more">,
-  page: Pick<Chat, "messages" | "more">,
-): Pick<Chat, "messages" | "more"> => {
-  const first = page.messages[0];
-  const meets = first ? was.messages.findIndex((m) => m.id === first.id) : -1;
-  return meets > 0
-    ? { messages: keepingSame(was.messages, [...was.messages.slice(0, meets), ...page.messages]), more: was.more }
-    : { messages: keepingSame(was.messages, page.messages), more: page.more };
+  const messages = (page.messages ?? []).map(fromHub);
+  return { messages, before: page.more ? (messages[0]?.id ?? null) : null };
 };
 
 export const readChat = takingTurns(async (id) => {
@@ -107,8 +97,7 @@ export const readChat = takingTurns(async (id) => {
   const kept = keptOf(chatOf(id).outbox);
   try {
     const page = await readPage(to.computer, to.agent);
-    const { messages, more } = joined(chatOf(id), page);
-    patchMessages(id, messages, more);
+    patchRead(id, refreshed(chatOf(id).read, page));
     patch(id, { problem: null });
     await patchOutbox(id, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
   } catch (e) {
@@ -118,11 +107,12 @@ export const readChat = takingTurns(async (id) => {
 
 export const readEarlier = async (id: string): Promise<void> => {
   const to = reachable(id);
-  const first = chatOf(id).messages[0];
-  if (!to || !first) return;
+  const { before } = chatOf(id).read;
+  if (!to || !before) return;
   try {
-    const page = await readPage(to.computer, to.agent, first.id);
-    if (chatOf(id).messages[0]?.id === first.id) patchMessages(id, prepend(page.messages, chatOf(id).messages), page.more);
+    const page = await readPage(to.computer, to.agent, before);
+    const was = chatOf(id).read;
+    if (was.before === before) patchRead(id, withEarlier(was, page));
   } catch (e) {
     patch(id, { problem: said(e) });
   }
@@ -131,7 +121,7 @@ export const readEarlier = async (id: string): Promise<void> => {
 /** Tells the computer the conversation was read up to its last message. */
 export const markRead = async (id: string): Promise<void> => {
   const to = reachable(id);
-  const last = chatOf(id).messages.at(-1);
+  const last = chatOf(id).read.messages.at(-1);
   if (!to || !last) return;
   await putConversationRead(hubOf(to.computer), to.agent, { channel: DESK_DM, at: last.at, message: last.id, mark: "advance" }).catch(
     (e: unknown) => console.warn("the conversation couldn’t be marked read:", e),
@@ -194,13 +184,15 @@ export const sendWaiting = async (id: string): Promise<void> => {
   }
 };
 
-export const draft = (id: string, text: string): void => patch(id, { draft: text });
+export const draft = (id: string, text: string): void => {
+  if (open.has(id)) useChats.setState(({ drafts }) => ({ drafts: { ...drafts, [id]: text } }));
+};
 
 export const say = async (id: string): Promise<void> => {
-  const words = chatOf(id).draft.trim();
+  const words = (useChats.getState().drafts[id] ?? "").trim();
   const boss = bossIn(useLive.getState().desks[id]);
   if (!words || !boss) return;
-  patch(id, { draft: "" });
+  draft(id, "");
   await patchOutbox(id, (box) => [...box, outgoing(boss.agent, words, crypto.randomUUID(), new Date().toISOString())]);
   await sendWaiting(id);
 };
@@ -233,10 +225,10 @@ export const stopBoss = async (id: string): Promise<boolean | null> => {
 
 /** Shows what was kept of the conversation, and the messages still to go. */
 export const restoreChat = async (id: string): Promise<void> => {
-  const [kept, box] = await Promise.all([restore<Pick<Chat, "messages" | "more">>(id, "chat"), restore<Outbox>(id, "outbox")]);
+  const [kept, box] = await Promise.all([restore<Read<ChatMessage>>(id, "chat"), restore<Outbox>(id, "outbox")]);
   if (!computerOf(id)) return;
   open.add(id);
-  patch(id, { ...(kept ?? {}), outbox: reopened(box ?? []) });
+  patch(id, { ...(kept ? { read: kept } : {}), outbox: reopened(box ?? []) });
 };
 
 /** Reads what was said meanwhile, and sends what waits. */
@@ -246,5 +238,5 @@ export const forgetChat = (id: string): void => {
   open.delete(id);
   clearTimeout(retries.get(id));
   retries.delete(id);
-  useChats.setState(({ chats }) => ({ chats: Object.fromEntries(Object.entries(chats).filter(([k]) => k !== id)) }));
+  useChats.setState(({ chats: { [id]: _chat, ...chats }, drafts: { [id]: _draft, ...drafts } }) => ({ chats, drafts }));
 };

@@ -1,6 +1,7 @@
 import type { BossView, Need, Session, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { Computer } from "../src/native";
+import type { Said } from "../src/talk";
 import type { Person } from "./hub";
 
 const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -83,7 +84,17 @@ export const computer = (id: string, over: Partial<Computer> = {}): Computer => 
   ...over,
 });
 
-export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], agents: [{ id: "desk", name: "Desk", default: true }] });
+export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], agents: [{ id: "desk", name: "Desk", default: true }], talks: {} });
+
+export const says = (id: string, role: Said["role"], text: string, over: Partial<Said> = {}): Said => ({ id, role, text, at: ago(9), tools: [], hidden: 0, ...over });
+
+const TESTS = `Good idea, I’ve set the limit to 20. The tests are still running:
+
+\`\`\`sh
+npm test -- search
+\`\`\`
+
+Next I’ll wait until you **pause typing** before asking the server.`;
 
 const REPLY = `Will do. While you were out:
 
@@ -158,6 +169,16 @@ export const sam = (): Person => ({
     }),
   ],
   bosses: [boss({ state: "working" })],
+  talks: {
+    "search-speed": [
+      says("s1", "desk", "Make search feel instant. Start with what’s asked for most.", { at: ago(26) }),
+      says("s2", "engine", "", { at: ago(25), tools: ["Read", "Grep"] }),
+      says("s3", "engine", "Every keystroke asks the server. I’ll keep the last searches on the page instead.", { at: ago(24), tools: ["Edit", "Bash"], hidden: 1 }),
+      says("s4", "session", "The billing page uses the same search box, so please keep its name.", { at: ago(12) }),
+      says("s5", "person", "Keep it to the last 20 searches please", { at: ago(6) }),
+      says("s6", "engine", TESTS, { at: ago(5), tools: ["Bash"] }),
+    ],
+  },
   messages: [
     { id: "m1", from: "user", text: "I’m heading out. Keep going on search and tell me if anything’s stuck.", at: ago(70) },
     { id: "m2", from: "assistant", text: REPLY, at: ago(69) },

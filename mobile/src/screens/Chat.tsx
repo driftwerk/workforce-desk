@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatMessage } from "../../../src/chat/types";
-import { clock, dayName } from "../../../src/floor/time";
+import { clock } from "../../../src/floor/time";
 import { bossIn, draft, markRead, NO_CHAT, readChat, readEarlier, say, sendAgain, shownIn, stopBoss, takeBack, useChats } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
+import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
 import type { Computer } from "../native";
 import { chatWith, useNav } from "../nav";
@@ -46,6 +47,13 @@ const useListening = (computer: Computer, on: boolean): void =>
     return () => clearInterval(timer);
   }, [computer, on]);
 
+const hearFront = (heard: () => void): (() => void) => {
+  document.addEventListener("visibilitychange", heard);
+  return () => document.removeEventListener("visibilitychange", heard);
+};
+
+const useInFront = (): boolean => useSyncExternalStore(hearFront, () => document.visibilityState === "visible");
+
 /** Whether the person's last words may still be answered: for a while
  *  after the phone saw them last in the conversation. */
 const useAwaited = (last: ChatMessage | undefined): boolean => {
@@ -67,18 +75,19 @@ function Conversation({ computer }: { computer: Computer }) {
   const known = useLive((s) => s.fresh[id]?.needs) ?? "unread";
   const boss = bossIn(desk);
   const online = computer.link === "online";
-  const messages = shownIn(chat.messages);
+  const messages = shownIn(chat.read.messages);
   const last = messages.at(-1);
   const working = known === "read" && boss?.state === "working";
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
   useListening(computer, useAwaited(last) || working);
-  useEffect(() => void markRead(id), [id, last?.id, online]);
-  const shownEnd = `${last?.id}/${chat.outbox.length}`;
-  useLayoutEffect(() => {
-    end.current?.scrollIntoView?.({ block: "end" });
-  }, [shownEnd]);
+  const [atEnd, setAtEnd] = useState(true);
+  const covered = useNav((s) => s.over.length > 0);
+  const inView = useInFront() && atEnd && !covered;
+  useEffect(() => {
+    if (inView && online) void markRead(id);
+  }, [id, last?.id, online, inView]);
+  const days = daysOver(messages);
 
   if (!boss)
     return (
@@ -103,11 +112,14 @@ function Conversation({ computer }: { computer: Computer }) {
         action={working && <IconButton icon="stop" label={`Stop ${boss.name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
       />
       <TroubleCard computer={computer} strip />
-      <div className="talk" role="log" aria-label={`Conversation with ${boss.name}`}>
-        {chat.more && online && <Button onPress={() => void readEarlier(id)}>Earlier messages</Button>}
+      <Log label={`Conversation with ${boss.name}`} first={messages[0]?.id} own={chat.outbox.at(-1)?.id} onEnd={setAtEnd}>
+        {chat.read.before && online && <Button onPress={() => void readEarlier(id)}>Earlier messages</Button>}
         {messages.length === 0 && chat.outbox.length === 0 && <Empty title={`Say something to ${boss.name}`}>It runs your sessions and answers here.</Empty>}
         {messages.map((m, i) => (
-          <Message key={m.id} message={m} day={dayName(m.at) !== dayName(messages[i - 1]?.at ?? "") ? dayName(m.at) : null} />
+          <Fragment key={m.id}>
+            <Day day={days[i]!} />
+            <Message message={m} />
+          </Fragment>
         ))}
         <Unsent computer={computer} box={chat.outbox} />
         {known === "read" && boss.paused && <p className="muted note">{boss.paused}</p>}
@@ -117,9 +129,8 @@ function Conversation({ computer }: { computer: Computer }) {
             {chat.problem}
           </p>
         )}
-        <div ref={end} />
-      </div>
-      <Composer to={boss.name} text={chat.draft} onChange={(text) => draft(id, text)} onSay={() => void say(id)} />
+      </Log>
+      <Composer to={boss.name} computer={id} />
       {stopAsked && (
         <Sheet title={`Stop ${boss.name}?`} onClose={() => askStop(false)}>
           <p>It stops what it’s doing now. Its sessions carry on.</p>
@@ -143,22 +154,19 @@ function Conversation({ computer }: { computer: Computer }) {
   );
 }
 
-function Message({ message: m, day }: { message: ChatMessage; day: string | null }) {
+const Message = memo(function Message({ message: m }: { message: ChatMessage }) {
   const mine = m.role === "user";
   return (
-    <>
-      {day && <p className="day">{day}</p>}
-      <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
-        {m.content.trim() !== "" && (mine ? <p>{m.content}</p> : <Markdown text={m.content} />)}
-        {m.attachments?.map((a) => (
-          <p key={a.artifact_id} className="muted">
-            {a.filename || "A file"} · open it on your computer
-          </p>
-        ))}
-      </article>
-    </>
+    <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
+      {m.content.trim() !== "" && (mine ? <p>{m.content}</p> : <Markdown text={m.content} />)}
+      {m.attachments?.map((a) => (
+        <p key={a.artifact_id} className="muted">
+          {a.filename || "A file"} · open it on your computer
+        </p>
+      ))}
+    </article>
   );
-}
+});
 
 const STANDS: Record<Outgoing["state"], string> = {
   waiting: "Waiting to send",
@@ -202,7 +210,8 @@ function Waiting({ computer, message: m }: { computer: Computer; message: Outgoi
   );
 }
 
-function Composer({ to, text, onChange, onSay }: { to: string; text: string; onChange: (text: string) => void; onSay: () => void }) {
+function Composer({ to, computer }: { to: string; computer: string }) {
+  const text = useChats((s) => s.drafts[computer] ?? "");
   const ready = text.trim() !== "";
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -216,10 +225,10 @@ function Composer({ to, text, onChange, onSay }: { to: string; text: string; onC
       className="composer"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) onSay();
+        if (ready) void say(computer);
       }}
     >
-      <textarea ref={field} aria-label={`Message ${to}`} placeholder={`Message ${to}`} rows={1} maxLength={20_000} value={text} onChange={(e) => onChange(e.target.value)} />
+      <textarea ref={field} aria-label={`Message ${to}`} placeholder={`Message ${to}`} rows={1} maxLength={20_000} value={text} onChange={(e) => draft(computer, e.target.value)} />
       <button type="submit" aria-label="Send" disabled={!ready}>
         <Icon name="send" />
       </button>
