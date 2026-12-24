@@ -1,9 +1,12 @@
 name: iPhone app
 
 # Lints the iPhone app, starts it on a simulator, and archives it as a release
-# does, unsigned: this repo has no signing keys. Only for changes to what it is made of, since macOS
-# runners are few; its page, and the Rust that isn't for iOS alone, are checked
-# in ci.yml.
+# does, unsigned: this repo has no signing keys. Only for changes to what it is
+# made of, since macOS runners are few; its page, and the Rust that isn't for
+# iOS alone, are checked in ci.yml.
+#
+# A Mac can take an hour to come, so one run shows all that is wrong: a step is
+# left out only when one it needs failed.
 
 on:
   pull_request:
@@ -60,28 +63,41 @@ jobs:
         run: npm ci && npm run build
       - name: Install
         working-directory: desk
-        run: npm ci
+        run: npm ci && mkdir "$RUNNER_TEMP/logs"
       - name: The page
-        run: npm run build
+        id: page
+        run: npm run build 2>&1 | tee "$RUNNER_TEMP/logs/page.log"
+      # Denied, the first kind of warning can hide the rest: all are shown first.
       - name: Clippy
-        run: cargo clippy --locked --workspace --target aarch64-apple-ios-sim -- -D warnings
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        run: |
+          lint() { cargo clippy --locked --workspace --keep-going --target aarch64-apple-ios-sim "$@"; }
+          { lint && lint -- -D warnings; } 2>&1 | tee "$RUNNER_TEMP/logs/clippy.log"
       - name: The Xcode project
-        run: npm run ios:init
+        id: project
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        run: npm run ios:init 2>&1 | tee "$RUNNER_TEMP/logs/project.log"
       - name: Simulator build
-        run: npm run tauri ios build -- --debug --target aarch64-sim --ci -- --locked
+        id: debug
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
+        run: npm run tauri ios build -- --debug --target aarch64-sim --ci -- --locked 2>&1 | tee "$RUNNER_TEMP/logs/simulator.log"
       - name: Simulator build, as released
-        run: npm run tauri ios build -- --target aarch64-sim --ci -- --locked
+        id: released
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
+        run: npm run tauri ios build -- --target aarch64-sim --ci -- --locked 2>&1 | tee "$RUNNER_TEMP/logs/simulator-released.log"
       - name: It starts
+        if: ${{ !cancelled() && (steps.debug.outcome == 'success' || steps.released.outcome == 'success') }}
         timeout-minutes: 10
         run: |
           phone=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
-          log="$RUNNER_TEMP/desk.log"
+          log="$RUNNER_TEMP/logs/desk.log"
           xcrun simctl bootstatus "$phone" -b
           xcrun simctl install "$phone" src-tauri/gen/apple/build/arm64-sim/Desk.app
           pid=$(xcrun simctl launch --stdout="$log" --stderr="$log" "$phone" xyz.driftwerk.desk.mobile | awk '{ print $NF }')
           sleep 20
           xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/first-screen.png"
           cat "$log"
+          cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
           kill -0 "$pid" || { echo "::error::Desk is gone after starting"; exit 1; }
           ! grep -E "panicked at|Fatal error" "$log"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -91,4 +107,11 @@ jobs:
           path: ${{ runner.temp }}/first-screen.png
           if-no-files-found: ignore
       - name: Archive, as a release does
-        run: scripts/ios-archive.sh "${{ github.run_number }}.${{ github.run_attempt }}" "$RUNNER_TEMP/Desk.tar.gz"
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
+        run: scripts/ios-archive.sh "${{ github.run_number }}.${{ github.run_attempt }}" "$RUNNER_TEMP/Desk.tar.gz" 2>&1 | tee "$RUNNER_TEMP/logs/archive.log"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: ${{ failure() }}
+        with:
+          name: logs
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
