@@ -529,7 +529,7 @@ it("turns every phone's work off with one switch, which its own then goes by", a
 });
 
 it("says when paired phones can't come through, and nothing when there is no phone to come", async () => {
-  api.link = { relay: "https://relay.example", connected: false, problem: "lost" };
+  api.link = { relay: "https://relay.example", connected: false, problem: "unreachable" };
   await show();
   expect(text()).not.toMatch(/can’t reach this computer/);
   api.phones = [phone()];

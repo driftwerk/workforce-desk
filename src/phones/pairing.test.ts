@@ -93,13 +93,13 @@ describe("how far a code has come", () => {
     ["ended", "computerBusy", "computer_busy", "computer_busy"],
     ["ended", "computerUnavailable", "computer_unavailable", "computer_unavailable"],
     ["ended", "phoneLeft", "cut_off", "left"],
-    ["refused", "relayFull", "relay_full", "relay_full"],
+    ["refused", "relayFull", "relay_refused", "relay_refused"],
     ["refused", "relayRefused", "unknown", "unknown"],
   ])("%s for %s is said in Desk's words", (state, reason, unmet, met) => {
     const heard: Heard = { state, reason, error: "The hub's words." };
     expect(after(code, heard)).toEqual(over(unmet));
     expect(after(waiting, heard)).toEqual(over(met));
-    expect(over(unmet).again).toBe(unmet === "relay_full" ? "Try again" : "New code");
+    expect(over(unmet).again).toBe(unmet === "relay_refused" ? "Try again" : "New code");
   });
 
   it("keeps what the code says in no step but its own", () => {
@@ -121,7 +121,8 @@ describe("a refusal", () => {
     "relay_not_accepted",
     "relay_too_many",
     "relay_too_many_new",
-    "relay_full",
+    "relay_refused",
+    "desk_only",
     "unavailable",
   ] as const)("%s is said in plain words", (why) => {
     const step = refused(new HubError(503, "Set `relay` under `[desk.phones]`", why));
@@ -162,8 +163,8 @@ it("says when a phone was last here", () => {
 it("counts down as a clock does", () => expect([120, 65, 9, 0].map(clock)).toEqual(["2:00", "1:05", "0:09", "0:00"]));
 
 it("has its own words for each trouble with the relay the hub names, and none for one it doesn't know", () => {
-  const said = ["badAddress", "keysLost", "keysUnavailable", "refused", "tooMany", "tooManyNew"].map(linkTrouble);
+  const said = ["badAddress", "keysLost", "keysUnavailable", "notAccepted", "tooMany", "tooManyNew"].map(linkTrouble);
   expect(said).not.toContain(null);
   expect(new Set(said).size).toBe(said.length);
-  expect(["lost", "toString", null].map(linkTrouble)).toEqual([null, null, null]);
+  expect(["unreachable", "toString", null].map(linkTrouble)).toEqual([null, null, null]);
 });
