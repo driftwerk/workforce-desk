@@ -42,6 +42,11 @@ pub fn over_the_relay() -> Dial {
 }
 
 /// The system's own trust, as Safari has it.
+#[expect(
+    deprecated,
+    reason = "ring, as in Desk: the provider with post-quantum keys needs a C library built for \
+              iOS, and what TLS carries here is encrypted end to end already"
+)]
 fn tls() -> Result<Connector, Reason> {
     static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     if let Some(config) = CONFIG.get() {
