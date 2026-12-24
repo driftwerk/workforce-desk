@@ -195,7 +195,7 @@ const { CalendarsView, countText } = await import("./CalendarsView");
 const { grouped } = await import("./Aside");
 const { askAbout, webLink } = await import("./EventPopover");
 const { FreeCard } = await import("./FreeCard");
-const { messageDirective } = await import("../rooms/messageDirectives");
+const { conversationDirective } = await import("../rooms/directives");
 
 const local = { id: "me", url: "http://me", label: "This computer", local: true } as HubAccount;
 const remote = { id: "dw", url: "http://dw", label: "DW", local: false } as HubAccount;
@@ -1296,7 +1296,7 @@ describe("free time shown in a conversation", () => {
   });
 
   it("is drawn from an agent's reply, a Library item's directive left to Library", () => {
-    const draw = messageDirective("dw");
+    const draw = conversationDirective("dw");
     const leaf = (name: string) => ({ kind: "leaf", name, attributes: card, labelText: "Free time" }) as never;
     render(<>{draw(leaf("calendar"))}</>);
     expect(screen.getByRole("region", { name: "Free time" })).toBeTruthy();

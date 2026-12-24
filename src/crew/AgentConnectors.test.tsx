@@ -166,7 +166,7 @@ it("changes the default", async () => {
 
 it("asks the agent to set up a service it has no connection to, or offers to connect it", async () => {
   const asked: string[] = [];
-  await show(api([DATADOG, svc({ id: "slack", name: "Slack", several: false })]), (_a, s) => {
+  await show(api([DATADOG, svc({ id: "email", name: "Email", several: false })]), (_a, s) => {
     asked.push(s);
     return true;
   });
@@ -175,8 +175,8 @@ it("asks the agent to set up a service it has no connection to, or offers to con
   fireEvent.click(within(dd).getByRole("button", { name: "Ask Allan to set it up" }));
   expect(asked).toEqual(["Datadog"]);
   expect(within(dd).getByRole("button", { name: "Connect myself" })).toBeTruthy();
-  // Slack the person connects.
-  expect(within(box("Slack")).queryByRole("button", { name: "Ask Allan to set it up" })).toBeNull();
+  // Email the person connects.
+  expect(within(box("Email")).queryByRole("button", { name: "Ask Allan to set it up" })).toBeNull();
 });
 
 it("offers both ways to connect Google and FreeAgent when the agent has none", async () => {
