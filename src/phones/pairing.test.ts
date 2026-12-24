@@ -22,7 +22,7 @@ const picture = (text: string, scale: number) => {
 
 describe("the code", () => {
   it("reads back as the hub's whole answer, with what a newer hub adds", () => {
-    const step = shown({ id: "o1", expiresAt: new Date(NOW + 100_000).toISOString(), code: CODE }, NOW);
+    const step = shown({ id: "o1", secondsLeft: 100, code: CODE }, NOW);
     if (step.at !== "code") throw new Error("a code is shown");
     expect(step.computer).toBe(CODE.computer);
     expect(JSON.parse(decodeQR(picture(step.code, 4)))).toEqual(CODE);
@@ -38,11 +38,10 @@ describe("the code", () => {
     }
   });
 
-  it("is shown for as long as the hub takes it, and two minutes when the clocks disagree", () => {
-    const until = (expiresAt: number) => (shown({ id: "o1", expiresAt: new Date(expiresAt).toISOString(), code: {} }, NOW) as { until: number }).until;
-    expect(until(NOW + 110_000)).toBe(NOW + 110_000);
-    expect(until(NOW - 5_000)).toBe(NOW + CODE_MS);
-    expect(until(NOW + 600_000)).toBe(NOW + CODE_MS);
+  it("is shown for as long as the hub takes it, and two minutes at most", () => {
+    const until = (secondsLeft: number) => (shown({ id: "o1", secondsLeft, code: {} }, NOW) as { until: number }).until;
+    expect(until(110)).toBe(NOW + 110_000);
+    expect(until(600)).toBe(NOW + CODE_MS);
   });
 });
 
@@ -93,13 +92,13 @@ describe("how far a code has come", () => {
     ["ended", "computerBusy", "computer_busy", "computer_busy"],
     ["ended", "computerUnavailable", "computer_unavailable", "computer_unavailable"],
     ["ended", "phoneLeft", "cut_off", "left"],
-    ["refused", "relayFull", "relay_refused", "relay_refused"],
+    ["refused", "relayFull", "relay_full", "relay_full"],
     ["refused", "relayRefused", "unknown", "unknown"],
   ])("%s for %s is said in Desk's words", (state, reason, unmet, met) => {
     const heard: Heard = { state, reason, error: "The hub's words." };
     expect(after(code, heard)).toEqual(over(unmet));
     expect(after(waiting, heard)).toEqual(over(met));
-    expect(over(unmet).again).toBe(unmet === "relay_refused" ? "Try again" : "New code");
+    expect(over(unmet).again).toBe(unmet === "relay_full" ? "Try again" : "New code");
   });
 
   it("keeps what the code says in no step but its own", () => {
@@ -121,7 +120,7 @@ describe("a refusal", () => {
     "relay_not_accepted",
     "relay_too_many",
     "relay_too_many_new",
-    "relay_refused",
+    "relay_full",
     "desk_only",
     "unavailable",
   ] as const)("%s is said in plain words", (why) => {

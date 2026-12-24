@@ -20,7 +20,8 @@ export const relayAddress = (text: string): string | null => {
 
 /** The relay phones come through: Desk's own, the person's, or none. A phone
  *  knows only the relay it was connected through, so with phones connected
- *  (`phones` of them) leaving the one in force is asked about first. */
+ *  (`phones` of them) a change is asked about first. Off, nobody can say
+ *  which relay that was. */
 export function Relay({ relay, phones, onChoose }: { relay: PhoneRelay & { choice: Which }; phones: number; onChoose: (choice: RelayChoice) => Promise<void> }) {
   const own = relay.choice === "own" ? (relay.relay ?? "") : "";
   const [picked, setPicked] = useState<Which | null>(null);
@@ -43,7 +44,7 @@ export function Relay({ relay, phones, onChoose }: { relay: PhoneRelay & { choic
   const choose = async (choice: RelayChoice) => {
     setProblem(null);
     const next = choice.choice === "own" ? choice.relay : choice.choice === "default" ? (relay.default ?? null) : null;
-    if (phones > 0 && relay.relay !== null && next !== relay.relay) return setAsking(choice);
+    if (phones > 0 && next !== relay.relay) return setAsking(choice);
     setSaving(true);
     try {
       await put(choice);
@@ -107,13 +108,23 @@ export function Relay({ relay, phones, onChoose }: { relay: PhoneRelay & { choic
         )}
       </div>
       {asking && (
-        <Confirm title={off ? "Turn the relay off?" : "Change the relay?"} action={off ? "Turn it off" : "Change it"} onConfirm={() => put(asking)} onClose={() => setAsking(null)}>
+        <Confirm title={off ? "Turn the relay off?" : relay.relay === null ? "Turn the relay on?" : "Change the relay?"} action={off ? "Turn it off" : relay.relay === null ? "Turn it on" : "Change it"} onConfirm={() => put(asking)} onClose={() => setAsking(null)}>
           {off ? (
             <p>None of your phones can reach this computer while it’s off.</p>
           ) : (
-            <p>Your phones know only the relay they were connected through, so none of them can reach this computer after this.</p>
+            <p>
+              {relay.relay === null
+                ? "A phone knows only the relay it was connected through. Any that came through a different one can’t reach this computer after this."
+                : "Your phones know only the relay they were connected through, so none of them can reach this computer after this."}
+            </p>
           )}
-          <p>{off ? "If you choose another relay later, you’ll have to connect each phone again with a new code." : "You’ll have to connect each one again with a new code."}</p>
+          <p>
+            {off
+              ? "If you choose another relay later, you’ll have to connect each phone again with a new code."
+              : relay.relay === null
+                ? "You’ll have to connect those again with a new code."
+                : "You’ll have to connect each one again with a new code."}
+          </p>
         </Confirm>
       )}
     </>

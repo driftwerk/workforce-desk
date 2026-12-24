@@ -45,6 +45,8 @@ export function ConnectPhone({
   const [startingAgain, setStartingAgain] = useState(false);
   /** The offer whose phone isn't to start work. */
   const [readOnly, setReadOnly] = useState<string | null>(null);
+  /** The offer whose question waits for the person to remove a phone. */
+  const [aside, setAside] = useState<string | null>(null);
   const question = useRef<HTMLDivElement>(null);
   const held = useBusyElsewhere(question, step.at === "waiting");
   // What was pressed has gone with its step: the keyboard stays here.
@@ -85,7 +87,12 @@ export function ConnectPhone({
         <p role="status" className={step.at === "code" ? "sr-only" : step.at === "paired" ? "state-done" : undefined}>
           {step.at === "code" ? "The code is ready to scan. It works for 2 minutes." : step.at === "over" && step.why === "keys_lost" ? "" : saidOf(step, unheard)}
         </p>
-        {step.at === "waiting" && held && (
+        {step.at === "waiting" && aside === step.id && (
+          <p role="status">
+            {step.name} is still waiting. Remove a phone below, then allow it.
+          </p>
+        )}
+        {step.at === "waiting" && aside !== step.id && held && (
           <p role="alert" className="state-blocked">
             {step.name} wants to connect. Desk asks you about it as soon as you’re done with what’s open.
           </p>
@@ -111,6 +118,11 @@ export function ConnectPhone({
           ) : (
             <>
               {step.at === "idle" && button("Connect a phone")}
+              {step.at === "waiting" && aside === step.id && (
+                <button type="button" className="btn btn-signal" onClick={() => setAside(null)}>
+                  Allow {step.name}…
+                </button>
+              )}
               {step.at === "spent" && button("New code")}
               {step.at === "over" && button(step.again)}
               {step.at === "paired" && step.unwanted && (
@@ -139,7 +151,7 @@ export function ConnectPhone({
         </div>
       </div>
       <div ref={question} className="phone-question">
-        {step.at === "waiting" && !held && (
+        {step.at === "waiting" && aside !== step.id && !held && (
           <AllowPhone
             key={step.id}
             phone={step}
@@ -149,6 +161,7 @@ export function ConnectPhone({
             onMayRun={(on) => setReadOnly(on ? null : step.id)}
             onAllow={pairing.allow}
             onDecline={pairing.decline}
+            onMakeRoom={() => setAside(step.id)}
           />
         )}
       </div>
