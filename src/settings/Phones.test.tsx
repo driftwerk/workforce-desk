@@ -706,7 +706,7 @@ it("says that phones, other people's too, have to be connected again before it c
   await pickRelay("My own");
   await typeRelay("https://relay.example.org");
   expect(api.asked).toEqual([]);
-  expect(screen.getByRole("dialog", { name: "Change the relay?" }).textContent).toMatch(/other people who share this computer.*Each has to be connected again with a new code/);
+  expect(screen.getByRole("dialog", { name: "Change the relay?" }).textContent).toMatch(/other people who share this computer\. They work again if you go back to their relay, or once they’re connected again/);
   await press("Cancel");
   expect(api.asked).toEqual([]);
   await press("Save");
@@ -715,11 +715,47 @@ it("says that phones, other people's too, have to be connected again before it c
   await pickRelay("Off");
   expect(screen.getByRole("dialog", { name: "Turn the relay off?" })).toBeTruthy();
   await press("Turn it off");
+  api.link = { ...KEEPS, choice: "off", relay: null, phonesAffected: 0 };
   await pickRelay("Desk’s own");
-  expect(api.asked.at(-1)).toBe('relay {"choice":"off"}');
-  expect(screen.getByRole("dialog", { name: "Turn the relay on?" }).textContent).toContain("Any that came through a different one can’t reach this computer");
-  await press("Turn it on");
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(api.asked.at(-1)).toBe('relay {"choice":"default"}');
+});
+
+it("keeps the page when the choice can't be read, and lets the person choose again", async () => {
+  api.link = new HubError(503, "reading which relay was chosen", "unavailable");
+  api.phones = [phone()];
+  await show();
+  expect(text()).toContain("Sam’s iPhone");
+  expect(text()).toContain("couldn’t read which relay was chosen");
+  expect(screen.queryByRole("button", { name: "Connect a phone" })).toBeNull();
+  expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  await pickRelay("Desk’s own");
+  expect(api.asked).toEqual([]);
+  expect(screen.getByRole("dialog", { name: "Change the relay?" }).textContent).toContain("other people");
+  api.setRelay = async () => (api.link = KEEPS);
+  await press("Change it");
+  expect(radio("Desk’s own").getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("button", { name: "Connect a phone" })).toBeTruthy();
+});
+
+it("keeps a code that shows while the relay can't be read for a moment", async () => {
+  api.link = KEEPS;
+  await show();
+  await press("Connect a phone");
+  api.link = new HubError(503, "no", "unavailable");
+  await pass(WATCH_MS);
+  expect(code()).toBeTruthy();
+  expect(text()).toContain("may be out of date");
+});
+
+it("ends no code when what is chosen comes to the relay already in force", async () => {
+  api.link = KEEPS;
+  await show();
+  await press("Connect a phone");
+  await pickRelay("My own");
+  await typeRelay(KEEPS.relay);
+  expect(api.asked).toEqual(["offer", `relay {"choice":"own","relay":"${KEEPS.relay}"}`]);
+  expect(code()).toBeTruthy();
 });
 
 it("doesn't ask when the relay stays the same one", async () => {

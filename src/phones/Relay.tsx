@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import type { PhoneRelay, RelayChoice } from "../hub/phones";
 import { Confirm } from "../ui/Confirm";
 import { SegRadios } from "../ui/Segmented";
-import { refused } from "./pairing";
+import { refused, unavailable } from "./pairing";
 
 type Which = RelayChoice["choice"];
 
@@ -21,19 +21,20 @@ export const relayAddress = (text: string): string | null => {
 const why = (e: unknown): string => refused(e).said;
 
 /** The relay phones come through: Desk's own, the person's, or none, for
- *  everyone on this computer. A phone knows only the relay it was connected
- *  through, so a change that cuts any off is asked about first, by what
- *  `onRead` says of them then. So is Off, always: the arrow keys choose at
- *  once. Off, nobody can say which relay a phone came through. */
-export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choice: Which }; onRead: () => Promise<PhoneRelay>; onChoose: (choice: RelayChoice) => Promise<void> }) {
-  const own = relay.choice === "own" ? (relay.relay ?? "") : "";
+ *  everyone on this computer; `relay` is null when the hub can't read which
+ *  was chosen, which a new choice puts right. A phone knows only the relay it
+ *  was connected through, so a change that may cut any off is asked about
+ *  first, by what `onRead` says of them then. So is Off, always: the arrow
+ *  keys choose at once. */
+export function Relay({ relay, onRead, onChoose }: { relay: (PhoneRelay & { choice: Which }) | null; onRead: () => Promise<PhoneRelay>; onChoose: (choice: RelayChoice) => Promise<void> }) {
+  const own = relay?.choice === "own" ? (relay.relay ?? "") : "";
   const [picked, setPicked] = useState<Which | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ choice: RelayChoice; now: PhoneRelay } | null>(null);
+  const [asking, setAsking] = useState<{ choice: RelayChoice; affects: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const field = useId();
-  const which = picked ?? relay.choice;
+  const which = picked ?? relay?.choice ?? null;
   const address = typed ?? own;
 
   const settle = () => {
@@ -48,9 +49,13 @@ export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choic
     setProblem(null);
     setSaving(true);
     try {
-      const now = await onRead();
-      const next = choice.choice === "own" ? choice.relay : (now.default ?? null);
-      if (choice.choice === "off" || (now.phonesAffected !== 0 && next !== now.relay)) setAsking({ choice, now });
+      const now = await onRead().catch((e: unknown) => {
+        if (unavailable(e)) return null;
+        throw e;
+      });
+      const next = choice.choice === "own" ? choice.relay : now?.default ?? null;
+      const affects = now?.phonesAffected !== 0;
+      if (choice.choice === "off" || !now || (affects && next !== now.relay)) setAsking({ choice, affects });
       else await put(choice);
     } catch (e) {
       setProblem(why(e));
@@ -60,7 +65,7 @@ export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choic
   };
   const pick = (next: Which) => {
     setProblem(null);
-    if (next === relay.choice) settle();
+    if (next === relay?.choice) settle();
     else if (next === "own") setPicked("own");
     else void choose({ choice: next });
   };
@@ -71,7 +76,6 @@ export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choic
   };
 
   const off = asking?.choice.choice === "off";
-  const on = !off && asking?.now.relay === null;
   return (
     <>
       <h2 className="field-label">Relay</h2>
@@ -81,7 +85,7 @@ export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choic
         </p>
         <SegRadios
           label="Relay"
-          options={[...(relay.default ? [["default", "Desk’s own"] as const] : []), ["own", "My own"], ["off", "Off"]]}
+          options={[...(!relay || relay.default ? [["default", "Desk’s own"] as const] : []), ["own", "My own"], ["off", "Off"]]}
           value={which}
           onPick={pick}
           disabled={saving}
@@ -105,7 +109,7 @@ export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choic
             </button>
           </form>
         )}
-        {which === "default" && relay.default && <p className="small muted">It’s at {relay.default}.</p>}
+        {which === "default" && relay?.default && <p className="small muted">It’s at {relay.default}.</p>}
         {problem && (
           <p role="alert" className="small state-blocked">
             {problem}
@@ -114,8 +118,8 @@ export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choic
       </div>
       {asking && (
         <Confirm
-          title={off ? "Turn the relay off?" : on ? "Turn the relay on?" : "Change the relay?"}
-          action={off ? "Turn it off" : on ? "Turn it on" : "Change it"}
+          title={off ? "Turn the relay off?" : "Change the relay?"}
+          action={off ? "Turn it off" : "Change it"}
           onConfirm={() => put(asking.choice)}
           onClose={() => setAsking(null)}
           say={why}
@@ -123,18 +127,11 @@ export function Relay({ relay, onRead, onChoose }: { relay: PhoneRelay & { choic
           <p>
             {off
               ? "No phone can reach this computer while it’s off."
-              : on
-                ? "A phone knows only the relay it was connected through. Any that came through a different one can’t reach this computer after this."
-                : "Phones know only the relay they were connected through, so none of them can reach this computer after this, nor one being connected now."}
+              : "A phone reaches this computer only through the relay it was connected through. After this, any that came through another one can’t, and one being connected now has to start again."}
           </p>
-          {asking.now.phonesAffected !== 0 && (
+          {asking.affects && (
             <p>
-              That includes the phones of other people who share this computer.{" "}
-              {off
-                ? "If another relay is chosen later, each phone has to be connected again with a new code."
-                : on
-                  ? "Any that can’t reach it has to be connected again with a new code."
-                  : "Each has to be connected again with a new code."}
+              That includes the phones of other people who share this computer. They work again {off ? "once their relay is back on" : "if you go back to their relay"}, or once they’re connected again with a new code.
             </p>
           )}
         </Confirm>

@@ -91,6 +91,7 @@ describe("how far a code has come", () => {
     ["ended", "updateComputer", "update_computer", "update_computer"],
     ["ended", "computerBusy", "computer_busy", "computer_busy"],
     ["ended", "computerUnavailable", "computer_unavailable", "computer_unavailable"],
+    ["ended", "relayChanged", "relay_changed", "relay_changed"],
     ["ended", "phoneLeft", "cut_off", "left"],
     ["refused", "relayFull", "relay_full", "relay_full"],
     ["refused", "relayRefused", "unknown", "unknown"],

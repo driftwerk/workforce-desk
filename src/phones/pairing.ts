@@ -33,10 +33,12 @@ const WHY = {
   update_computer: "Desk on this computer is too old for that phone. Update Desk, then make a new code.",
   computer_busy: "Too many phones were connecting to this computer at once. Make a new code in a minute.",
   computer_unavailable: "This computer couldn’t answer the phone just then. Make a new code.",
+  relay_changed: "This computer’s relay was changed. Make a new code.",
   unknown: "That code can’t be used any more.",
   desk_only: "Only Desk itself, on this computer, can connect a phone or change the relay.",
   no_relay: "Phones can’t connect to this computer yet: the relay they come through isn’t set up.",
   relay_off: "Phones can’t connect to this computer: the relay they come through is off, below.",
+  relay_unread: "Phones can’t connect to this computer: Desk couldn’t read which relay was chosen for them. Choose one again, below.",
   bad_relay: "The address of the relay phones come through isn’t one Desk can use. It has to look like https://relay.example.com.",
   too_many_codes: "You’ve made as many codes as you can for now.",
   too_many_phones: "You have as many phones as you can connect. Remove one below, then try again.",
@@ -69,6 +71,7 @@ const NEW_CODE: ReadonlySet<Why> = new Set<Why>([
   "update_computer",
   "computer_busy",
   "computer_unavailable",
+  "relay_changed",
   "unknown",
 ]);
 
@@ -90,6 +93,7 @@ const ENDED: Readonly<Record<string, Why>> = {
   computerUnavailable: "computer_unavailable",
   relayFull: "relay_full",
   relayRefused: "unknown",
+  relayChanged: "relay_changed",
 };
 
 /** The hub's names for what is wrong with its connection to the relay. */
@@ -149,6 +153,9 @@ export const over = (why: Why, wait?: number): Over => {
 };
 
 const codeOf = (e: unknown): string => (e instanceof HubError ? (e.code ?? "") : "");
+
+/** The hub couldn't read what it was asked for. */
+export const unavailable = (e: unknown): boolean => codeOf(e) === "unavailable";
 
 /** A refusal in the person's words, by the hub's own name for it; one Desk
  *  doesn't know, in the hub's. */

@@ -3,7 +3,7 @@ import { useChat } from "../chat/store";
 import { HubError, noRoute } from "../hub/client";
 import { phonesOf, type Phone, type PhoneList, type PhoneRelay, type PhonesApi } from "../hub/phones";
 import { ConnectPhone } from "../phones/ConnectPhone";
-import { linkTrouble, over, usePairing } from "../phones/pairing";
+import { linkTrouble, over, unavailable, usePairing } from "../phones/pairing";
 import { PhoneRow } from "../phones/PhoneRow";
 import { Relay } from "../phones/Relay";
 import { ALL_MAY_RUN, ALL_MAY_RUN_OFF, ALL_MAY_RUN_ON } from "../phones/words";
@@ -40,7 +40,7 @@ export function Phones({ api: given }: { api?: PhonesApi }) {
 
 interface View extends PhoneList {
   /** None on a hub that lists phones but can't connect one yet. */
-  relay: PhoneRelay | null;
+  relay: PhoneRelay | "unreadable" | null;
 }
 
 const read = async (api: PhonesApi): Promise<View> => {
@@ -48,6 +48,7 @@ const read = async (api: PhonesApi): Promise<View> => {
     api.list(),
     api.relay().catch((e: unknown) => {
       if (noRoute(e)) return null;
+      if (unavailable(e)) return "unreadable" as const;
       throw e;
     }),
   ]);
@@ -71,8 +72,9 @@ function PhonesOn({ api }: { api: PhonesApi }) {
     try {
       const now = await read(api);
       if (changes.current !== asked) return;
-      setView(now);
-      setUnread(null);
+      const unreadable = now.relay === "unreadable";
+      setView((was) => (unreadable && was && was !== "old" ? { ...now, relay: was.relay } : now));
+      setUnread(unreadable ? over("unavailable").said : null);
     } catch (e) {
       if (changes.current !== asked) return;
       if (noRoute(e)) setView("old");
@@ -119,12 +121,16 @@ function PhonesOn({ api }: { api: PhonesApi }) {
       <p className="faint small">Reading…</p>
     );
 
-  const { relay, phones, mayRun } = view;
+  const { phones, mayRun } = view;
+  const unreadable = view.relay === "unreadable";
+  const relay = view.relay === "unreadable" ? null : view.relay;
   const keysLost = relay?.problem === "keysLost";
   const cut = phones.length > 0 && !!relay?.relay && !relay.connected && !!relay.problem && !keysLost;
   return (
     <>
-      {!relay ? (
+      {unreadable ? (
+        <p className="phone-none">{over("relay_unread").said}</p>
+      ) : !relay ? (
         <p className="muted small">This version of Desk can’t connect a new phone yet. Update Desk to use it.</p>
       ) : relay.relay === null ? (
         <p className="phone-none">{over(relay.choice === "off" ? "relay_off" : relay.problem === "badAddress" ? "bad_relay" : "no_relay").said}</p>
@@ -136,7 +142,7 @@ function PhonesOn({ api }: { api: PhonesApi }) {
           Your phones can’t reach this computer just now. {linkTrouble(relay.problem) ?? "Its connection to the relay they come through is down."} Desk keeps trying by itself.
         </p>
       )}
-      {unread && (
+      {unread && !unreadable && (
         <p role="status" className="small state-blocked">
           Desk isn’t answering just now, so this may be out of date. Still trying.
         </p>
@@ -176,14 +182,14 @@ function PhonesOn({ api }: { api: PhonesApi }) {
           onChange={(on) => save(() => api.allMayRun(on))}
         />
       )}
-      {relay?.choice && (
+      {(unreadable || relay?.choice) && (
         <Relay
-          relay={{ ...relay, choice: relay.choice }}
+          relay={relay?.choice ? { ...relay, choice: relay.choice } : null}
           onRead={api.relay}
           onChoose={(choice) =>
             change(async () => {
-              await api.setRelay(choice);
-              pairing.stop();
+              const now = await api.setRelay(choice);
+              if (now.relay !== relay?.relay) pairing.stop();
             })
           }
         />

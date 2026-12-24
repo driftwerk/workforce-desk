@@ -1,7 +1,7 @@
 import { radioKeys } from "./Dialog";
 
-/** A few choices side by side as one radio group, the one picked pressed
- *  in: Tab reaches the picked one, and the arrow keys move the pick. */
+/** A few choices side by side as one radio group, the one picked (if any)
+ *  pressed in: Tab reaches the picked one, and the arrow keys move the pick. */
 export function SegRadios<T extends string>({
   label,
   options,
@@ -11,7 +11,7 @@ export function SegRadios<T extends string>({
 }: {
   label: string;
   options: readonly (readonly [T, string])[];
-  value: T;
+  value: T | null;
   onPick: (value: T) => void;
   disabled?: boolean;
 }) {
