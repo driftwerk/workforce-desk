@@ -1,0 +1,31 @@
+[package]
+name = "desk-mobile-link"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "The phone's end of the link to the person's computers: pairing, staying connected, and the requests and sockets over it"
+
+[dependencies]
+base64 = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+rand = "0.10.3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2"
+tokio = { workspace = true }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
+tracing = { workspace = true }
+uuid = { version = "1.12.1", features = ["serde"] }
+workforce-phone-link = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+hyper = { version = "1.12.0", features = ["server"] }
+tokio = { workspace = true, features = ["net", "test-util"] }
