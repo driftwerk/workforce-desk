@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubError } from "../hub/client";
 import type { Connection, ConnectionsApi, Connector, PicksChange, ServicePicks } from "../hub/connections";
+import type { SlackApi } from "../hub/slack";
 import { useChat } from "../chat/store";
 import { useOverview } from "../overview/store";
 import { useUi } from "../shell/ui";
@@ -235,14 +236,14 @@ it("says what is wrong with a connection, and offers its fix", async () => {
 
 it("has Desk set a service up, in its chat", async () => {
   const asked: (string | null)[] = [];
-  await show(api([connector({ id: "datadog", name: "Datadog" }), connector({ id: "slack", name: "Slack", several: false })]), (c) => {
+  await show(api([connector({ id: "datadog", name: "Datadog" }), connector({ id: "email", name: "Email", several: false })]), (c) => {
     asked.push(c?.id ?? null);
     return true;
   });
   expect(within(service("Datadog")).getByText("Not connected")).toBeTruthy();
   fireEvent.click(within(service("Datadog")).getByRole("button", { name: "Have Desk set it up" }));
-  // Slack is connected by the person.
-  expect(within(service("Slack")).queryByRole("button", { name: "Have Desk set it up" })).toBeNull();
+  // Email is connected by the person.
+  expect(within(service("Email")).queryByRole("button", { name: "Have Desk set it up" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Ask an agent to set one up" }));
   expect(asked).toEqual(["datadog", null]);
 });
@@ -767,4 +768,25 @@ describe("a bank", () => {
     expect(screen.queryByLabelText("Reconnect NatWest")).toBeNull();
     expect(a.reconnect).not.toHaveBeenCalled();
   });
+});
+
+it("shows what agents may read under Slack's workspaces, and nowhere else", async () => {
+  const slack: SlackApi = {
+    workspaces: vi.fn(async () => [
+      { team: "T1", name: "Acme", user: "sarah", url: null, connection: "all~~default", reading: { dms: true, mentions: false, channels: [] } },
+    ]),
+    keepReading: vi.fn(),
+    channels: vi.fn(),
+    quote: vi.fn(),
+  };
+  const slackConnector = connector({ id: "slack", name: "Slack", signIn: "app", several: true, connections: [connection({ name: "Acme" })] });
+  render(<Connections api={api([jira, slackConnector])} slack={slack} ask={() => true} />);
+  await act(async () => {});
+  fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+  await act(async () => {});
+  expect(within(service("Slack")).getByRole("switch", { name: "Direct messages to you" }).getAttribute("aria-checked")).toBe("true");
+  expect(within(service("Slack")).getByRole("button", { name: "+ Add another workspace" })).toBeTruthy();
+  // Jira, with two connections, is open already.
+  expect(within(service("Jira")).queryByRole("region", { name: "What agents may read in Slack" })).toBeNull();
+  expect(slack.workspaces).toHaveBeenCalledTimes(1);
 });
