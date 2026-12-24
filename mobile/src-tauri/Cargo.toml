@@ -11,7 +11,7 @@ name = "desk_mobile_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.7.4", features = [] }
+tauri-build = { version = "~2.7.4", features = [] }
 
 [dependencies]
 bytes = { workspace = true }
@@ -19,6 +19,7 @@ desk-mobile-core = { workspace = true }
 desk-mobile-link = { workspace = true }
 percent-encoding = { workspace = true }
 security-framework = "3.7.0"
+security-framework-sys = "2.17.0"
 serde = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-desk-device = { path = "../device" }
