@@ -56,6 +56,9 @@ export interface Need {
   anchor?: string;
   /** Its channel's name. */
   channel: string;
+  /** The session it is about, when one waits on it: what Open shows;
+   *  absent otherwise, and from older hubs. */
+  session?: string;
   /** The card of an agent's grouped asks it is: deciding them settles it. */
   approval?: { batch: string; card: string; since: string };
   /** The plan revision waiting on your go-ahead it is: deciding it settles it. */

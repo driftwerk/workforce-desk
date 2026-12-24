@@ -42,6 +42,20 @@ describe("notificationFor", () => {
     });
   });
 
+  it("tells you at once that a starting session waits for you to trust its folder", () => {
+    const trust = { id: "p", tool: "Trust", detail: "/home/person/dev/infra", since: "", answerable: false, why: "Waiting for you to trust this folder" };
+    expect(notificationFor("starting", s("blocked", { pending: trust }))).toEqual({
+      title: "auth-fix is waiting for you to trust /home/person/dev/infra",
+      body: "Open it to answer in its terminal.",
+    });
+    const other = { ...trust, tool: "Dialog", detail: "Apply these settings?", why: "Waiting for you to answer in its terminal" };
+    expect(notificationFor("starting", s("blocked", { pending: other }))).toEqual({
+      title: "auth-fix is waiting for you in its terminal",
+      body: "Apply these settings?",
+    });
+    expect(notificationFor("starting", s("blocked", { pending: trust, bossHas: "Desk" }))).toBeNull();
+  });
+
   it("stays quiet otherwise", () => {
     expect(notificationFor(undefined, s("blocked"))).toBeNull();
     expect(notificationFor("blocked", s("blocked"))).toBeNull();

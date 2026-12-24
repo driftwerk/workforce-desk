@@ -1,65 +1,277 @@
-#!/usr/bin/env python3
-"""security_scan.py's xeol, run with xeol stood in for: what it is asked and what it finds."""
+"""Tests for security_scan.py: python3 -m unittest discover -s .github/scripts -p 'test_*.py'"""
 
 import datetime
+import http.client
+import io
 import json
 import os
-import pathlib
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import security_scan  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import security_scan as scan  # noqa: E402
 
-XEOL = """#!/usr/bin/env bash
-printf '%s\\n' "$@" > "$ARGS"
-[ -n "$REPORT" ] || exit 1
-printf '%s' "$REPORT"
-"""
+TODAY = datetime.date(2026, 11, 30)
 
 
-def match(product, eol, version=""):
-    return {"Cycle": {"ProductName": product, "ReleaseCycle": "1", "Eol": eol}, "artifact": {"version": version}}
+def report(family="debian", name="13.1", eosl=False, packages=(), vulns=()):
+    os_info = {"Family": family, "Name": name, "EOSL": eosl} if family else None
+    return {
+        "Metadata": {"OS": os_info} if os_info else {},
+        "Results": [{
+            "Target": "image (debian 13.1)",
+            "Class": "os-pkgs",
+            "Packages": [{"Name": n, "Version": v} for n, v in packages],
+            "Vulnerabilities": list(vulns),
+        }],
+    }
 
 
-class Xeol(unittest.TestCase):
-    def xeol(self, report, *args):
-        with tempfile.TemporaryDirectory() as d:
-            d = pathlib.Path(d)
-            (d / "xeol").write_text(XEOL)
-            (d / "xeol").chmod(0o755)
-            env = {
-                "PATH": f"{d}{os.pathsep}{os.environ['PATH']}",
-                "ARGS": str(d / "args"),
-                "REPORT": "" if report is None else json.dumps(report),
-            }
-            with mock.patch.dict(os.environ, env):
-                try:
-                    return security_scan.xeol(*args)
-                finally:
-                    self.args = (d / "args").read_text().splitlines()
+def vuln(id, severity, fixed=""):
+    return {"VulnerabilityID": id, "Severity": severity, "PkgName": "libfoo", "InstalledVersion": "1.0", "FixedVersion": fixed}
 
-    def test_a_tree_is_scanned_where_it_is(self):
-        self.xeol({"matches": []}, "dir:/work/desk")
-        self.assertEqual(self.args, ["-q", "-l", "3m", "-o", "json", "dir:/work/desk"])
 
-    def test_an_image_is_scanned_with_its_flags_before_it(self):
-        self.xeol({"matches": []}, "img:1", "--platform", "linux/amd64")
-        self.assertEqual(self.args, ["--platform", "linux/amd64", "-q", "-l", "3m", "-o", "json", "img:1"])
+def lookup(table):
+    return lambda product, release: table[(product, release)]
 
-    def test_what_is_past_its_end_of_life_is_told_from_what_is_not_yet(self):
-        later = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
-        found = self.xeol({"matches": [match("Node.js", "2020-01-01", "12.0.0"), match("Python", later)]}, "dir:/x")
-        self.assertEqual(found, [
-            {"product": "Node.js", "version": "12.0.0", "eol": "2020-01-01", "past": True},
-            {"product": "Python", "version": "1", "eol": later, "past": False},
-        ])
 
-    def test_no_report_is_an_error(self):
+NOT_EOL = {"eolFrom": "2030-06-30", "isEol": False}
+
+
+class ReleaseOf(unittest.TestCase):
+    def test_versions(self):
+        self.assertEqual(scan.release_of("24.11.1-1nodesource1", 1), "24")
+        self.assertEqual(scan.release_of("2:3.11.2-1", 2), "3.11")
+        self.assertEqual(scan.release_of("3.12.7-r0", 2), "3.12")
+        self.assertEqual(scan.release_of("13.1", 1), "13")
+
+    def test_no_version_raises(self):
         with self.assertRaises(RuntimeError):
-            self.xeol(None, "dir:/x")
+            scan.release_of("trixie/sid", 1)
+
+
+class EndOfLife(unittest.TestCase):
+    def check(self, info, eosl=False):
+        return scan.end_of_life(report(eosl=eosl), lookup({("debian", "13"): info}), TODAY)
+
+    def test_no_date_announced_is_not_flagged(self):
+        self.assertEqual(self.check({"eolFrom": None, "isEol": False}), (["debian 13"], []))
+
+    def test_eol_without_a_date_is_past(self):
+        _, found = self.check({"eolFrom": None, "isEol": True})
+        self.assertEqual(found, [{"product": "debian", "version": "13.1", "eol": TODAY.isoformat(), "past": True}])
+
+    def test_past_date(self):
+        _, found = self.check({"eolFrom": "2026-11-01", "isEol": True})
+        self.assertEqual([(e["eol"], e["past"]) for e in found], [("2026-11-01", True)])
+
+    def test_within_91_days_is_soon(self):
+        _, found = self.check({"eolFrom": (TODAY + datetime.timedelta(days=91)).isoformat(), "isEol": False})
+        self.assertEqual([e["past"] for e in found], [False])
+
+    def test_beyond_91_days_is_not_reported(self):
+        self.assertEqual(self.check({"eolFrom": (TODAY + datetime.timedelta(days=92)).isoformat()})[1], [])
+
+    def test_a_record_that_does_not_say_raises(self):
+        with self.assertRaises(RuntimeError):
+            self.check({})
+
+    def test_unreadable_date_raises(self):
+        with self.assertRaises(RuntimeError):
+            self.check({"eolFrom": "soon", "isEol": False})
+
+    def test_eosl_is_past_when_endoflife_date_disagrees(self):
+        _, found = self.check(NOT_EOL, eosl=True)
+        self.assertEqual(found, [{"product": "debian", "version": "13.1", "eol": "an unknown date", "past": True}])
+
+    def test_eosl_adds_no_duplicate(self):
+        _, found = self.check({"eolFrom": "2026-11-01", "isEol": True}, eosl=True)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["eol"], "2026-11-01")
+
+    def test_runtimes_are_checked_from_os_packages_only(self):
+        r = report(packages=[("nodejs", "24.11.1-1nodesource1"), ("python3", "3.13.5-1")])
+        r["Results"].append({"Class": "lang-pkgs", "Packages": [{"Name": "nodejs", "Version": "0.0.1"}]})
+        table = {("debian", "13"): NOT_EOL, ("nodejs", "24"): NOT_EOL, ("python", "3.13"): NOT_EOL}
+        checked, found = scan.end_of_life(r, lookup(table), TODAY)
+        self.assertEqual(checked, ["debian 13", "nodejs 24", "python 3.13"])
+        self.assertEqual(found, [])
+
+    def test_unknown_os_raises(self):
+        for r in (report(family="wolfi", name="20230201"), report(family=None)):
+            with self.assertRaises(RuntimeError):
+                scan.end_of_life(r, lookup({}), TODAY)
+
+    def test_unknown_os_marked_eosl_is_flagged_not_raised(self):
+        checked, found = scan.end_of_life(report(family="centos", name="8.5", eosl=True), lookup({}), TODAY)
+        self.assertEqual(checked, [])
+        self.assertEqual([(e["product"], e["past"]) for e in found], [("centos", True)])
+
+
+class ScanImage(unittest.TestCase):
+    def test_failed_lookup_keeps_vulns_and_eosl(self):
+        r = report(eosl=True, vulns=[vuln("CVE-1", "CRITICAL", "1.1"), vuln("CVE-2", "HIGH")])
+        with mock.patch.object(scan, "eol_release", side_effect=RuntimeError("endoflife.date is down")):
+            result = scan.scan_image("img", run=lambda *a, **k: r)
+        self.assertEqual(result["error"], "endoflife.date is down")
+        self.assertEqual([v["id"] for v in result["vulns"]], ["CVE-1", "CVE-2"])
+        self.assertEqual([e["past"] for e in result["eol"]], [True])
+        self.assertTrue(all(scan.needs_action(result)))
+
+    def test_unknown_os_is_an_error(self):
+        result = scan.scan_image("img", run=lambda *a, **k: report(family="wolfi", name="1"))
+        self.assertIn("wolfi", result["error"])
+
+
+class TreeEndOfLife(unittest.TestCase):
+    PINS = [("nodejs", "ci.yml", scan.TREE_PINS[0][2], 1), ("postgresql", "config.toml", scan.TREE_PINS[2][2], 1)]
+
+    def tree(self, **files):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        for name, text in files.items():
+            with open(os.path.join(d.name, name.replace("_", ".")), "w", encoding="utf-8") as f:
+                f.write(text)
+        return d.name
+
+    def test_desk_pins_every_version_it_is_checked_for(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        checked, found, failed = scan.tree_end_of_life(root, lambda *a: NOT_EOL, TODAY)
+        self.assertEqual((found, failed), ([], []))
+        self.assertEqual({c.split()[0] for c in checked}, {"nodejs", "openssl", "postgresql"})
+
+    def test_every_version_pinned_is_checked(self):
+        path = self.tree(ci_yml="  node-version: 22\n  - node-version: '20.1'\n",
+                         config_toml='POSTGRESQL_VERSION = "=18.6.1"\n')
+        table = {("nodejs", "20"): {"eolFrom": "2026-04-30", "isEol": True}, ("nodejs", "22"): NOT_EOL,
+                 ("postgresql", "18"): NOT_EOL}
+        checked, found, failed = scan.tree_end_of_life(path, lookup(table), TODAY, self.PINS)
+        self.assertEqual(checked, ["nodejs 20", "nodejs 22", "postgresql 18"])
+        self.assertEqual(found, [{"product": "nodejs", "version": "20.1", "eol": "2026-04-30", "past": True}])
+        self.assertEqual(failed, [])
+
+    def test_a_missing_file_or_pin_is_a_failure_and_the_rest_is_still_checked(self):
+        for path in (self.tree(config_toml='POSTGRESQL_VERSION = "=18.6.1"\n'),
+                     self.tree(ci_yml="node-version: lts/*\n", config_toml='POSTGRESQL_VERSION = "=18.6.1"\n')):
+            checked, _, failed = scan.tree_end_of_life(path, lambda *a: NOT_EOL, TODAY, self.PINS)
+            self.assertEqual(checked, ["postgresql 18"])
+            self.assertEqual(len(failed), 1)
+            self.assertIn("nodejs", failed[0])
+
+    def test_a_node_version_that_is_not_a_number_is_a_failure_beside_one_that_is(self):
+        for other in ("lts/*", "${{ matrix.node }}", "[20, 22]"):
+            path = self.tree(ci_yml=f"node-version: 22\nnode-version: {other}\n")
+            checked, _, failed = scan.tree_end_of_life(path, lambda *a: NOT_EOL, TODAY, self.PINS[:1])
+            self.assertEqual((checked, len(failed)), (["nodejs 22"], 1), other)
+
+    def test_a_failed_lookup_keeps_the_trees_vulns_and_other_findings(self):
+        def down_for_node(product, release):
+            if product == "nodejs":
+                raise RuntimeError("endoflife.date is down")
+            return {"eolFrom": "2026-11-01", "isEol": True}
+
+        path = self.tree(ci_yml="node-version: 22\n", config_toml='POSTGRESQL_VERSION = "=18.6.1"\n')
+        with mock.patch.object(scan, "eol_release", down_for_node), mock.patch.object(scan, "TREE_PINS", self.PINS):
+            result = scan.scan_tree(path, run=lambda *a, **k: report(vulns=[vuln("CVE-1", "CRITICAL", "1.1")]))
+        self.assertEqual(result["error"], "nodejs in ci.yml: endoflife.date is down")
+        self.assertEqual([v["id"] for v in result["vulns"]], ["CVE-1"])
+        self.assertEqual([(e["product"], e["past"]) for e in result["eol"]], [("postgresql", True)])
+
+
+class Trivy(unittest.TestCase):
+    def test_trivy_and_its_databases_come_from_aws_first(self):
+        with mock.patch.object(scan, "run_json") as run, mock.patch.object(scan.os, "makedirs"):
+            scan.trivy(([], ["fs"], ["/src"]))
+        cmd = run.call_args[0][0]
+        self.assertIn("public.ecr.aws/aquasecurity/trivy:0.69.3", cmd)
+        for flag in ("--db-repository", "--java-db-repository"):
+            self.assertTrue(cmd[cmd.index(flag) + 1].startswith("public.ecr.aws/"))
+
+
+class Main(unittest.TestCase):
+    def main(self, result):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "report.md")
+            with mock.patch.object(scan, "scan_tree", return_value=result), \
+                    mock.patch.object(sys, "argv", ["security_scan.py", "--tree", ".", "--report", out]), \
+                    mock.patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit) as exit:
+                scan.main()
+            with open(out, encoding="utf-8") as f:
+                return exit.exception.code, f.read()
+
+    def test_a_failed_end_of_life_check_fails_the_scan_and_reports_the_vulns(self):
+        clean = {"target": "source: .", "vulns": [finding("H", "HIGH")], "eol": [], "checked": ["nodejs 22"]}
+        self.assertEqual(self.main(clean)[0], 0)
+        code, out = self.main({**clean, "error": "endoflife.date is down"})
+        self.assertEqual(code, 1)
+        self.assertIn("- 1 HIGH", out)
+        self.assertIn("endoflife.date is down", out)
+        self.assertNotIn("Nothing found.", out)
+
+
+def finding(id, severity, fixed=""):
+    return scan.vulnerabilities({"Results": [{"Vulnerabilities": [vuln(id, severity, fixed)]}]})[0]
+
+
+class NeedsAction(unittest.TestCase):
+    def test_rules(self):
+        base = {"target": "t", "checked": []}
+        vuln = finding
+        self.assertEqual(scan.needs_action({**base, "vulns": [vuln("C", "CRITICAL")], "eol": []}), ([], []))
+        self.assertEqual(len(scan.needs_action({**base, "vulns": [vuln("C", "CRITICAL", "2")], "eol": []})[0]), 1)
+        self.assertEqual(scan.needs_action({**base, "vulns": [vuln("H", "HIGH", "2")], "eol": []}), ([], []))
+        soon = {"product": "debian", "version": "13", "eol": "2027-01-01", "past": False}
+        self.assertEqual(scan.needs_action({**base, "vulns": [], "eol": [soon]}), ([], []))
+        self.assertEqual(len(scan.needs_action({**base, "vulns": [], "eol": [{**soon, "past": True}]})[1]), 1)
+
+
+class Render(unittest.TestCase):
+    def test_clean_scan_says_nothing_found_and_what_was_checked(self):
+        out = scan.render("T", [{"target": "img", "vulns": [], "eol": [], "checked": ["debian 13", "nodejs 24"]}], [])
+        self.assertIn("- `img`: end of life checked for debian 13, nodejs 24", out)
+        self.assertIn("\nNothing found.\n", out)
+
+
+class EolRelease(unittest.TestCase):
+    def response(self, body):
+        r = io.BytesIO(json.dumps(body).encode())
+        r.__enter__ = lambda s=r: s
+        r.__exit__ = lambda *a: False
+        return r
+
+    def call(self, *effects):
+        with mock.patch.object(scan.urllib.request, "urlopen", side_effect=list(effects)) as urlopen:
+            try:
+                return scan.eol_release("debian", "13", wait=0), urlopen.call_count
+            except RuntimeError as e:
+                return e, urlopen.call_count
+
+    def http_error(self, code):
+        return urllib.error.HTTPError("u", code, "x", {}, None)
+
+    def test_retries_network_and_server_errors(self):
+        ok = self.response({"result": NOT_EOL})
+        self.assertEqual(self.call(urllib.error.URLError("down"), http.client.RemoteDisconnected("x"), ok), (NOT_EOL, 3))
+        self.assertEqual(self.call(self.http_error(503), self.response({"result": NOT_EOL})), (NOT_EOL, 2))
+
+    def test_gives_up_after_three_tries(self):
+        error, calls = self.call(*[urllib.error.URLError("down")] * 3)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual(calls, 3)
+
+    def test_client_error_is_not_retried(self):
+        error, calls = self.call(self.http_error(404))
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual(calls, 1)
+
+    def test_unreadable_answers_are_errors(self):
+        for body in ({"result": None}, {"result": "x"}, ["not", "a", "dict"]):
+            error, calls = self.call(self.response(body))
+            self.assertIsInstance(error, RuntimeError, body)
+            self.assertEqual(calls, 1)
 
 
 if __name__ == "__main__":

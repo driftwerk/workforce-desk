@@ -54,6 +54,14 @@ describe("watched feeds", () => {
     stop();
   });
 
+  it("keep the helper a feed waits for, and none from a hub that doesn't say", async () => {
+    answering((ids) => ({ feeds: ids.map((id) => read(id, id === "a" ? { frame: null, error: "pr-board needs your OK before it can fetch this.", grant: "pr-board" } : {})), missing: [] }));
+    const stop = watchFeeds("dw", ["a", "b"]);
+    await vi.waitFor(() => expect(frameOf("a")).toMatchObject({ grant: "pr-board", error: "pr-board needs your OK before it can fetch this." }));
+    expect(frameOf("b")?.grant).toBeNull();
+    stop();
+  });
+
   it("send the fingerprints Desk has, and keep the frame when the hub says it's the same", async () => {
     const stop = watchFeeds("dw", ["a"]);
     await vi.waitFor(() => expect(frameOf("a")?.frame).toEqual(FRAME));
