@@ -1,0 +1,209 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ChatMessage } from "../../../src/chat/types";
+import { clock, dayName } from "../../../src/floor/time";
+import { draft, mainBoss, markRead, NO_CHAT, readChat, readEarlier, say, sendAgain, shownIn, stopBoss, takeBack, useChats } from "../chat";
+import { paired, useComputers } from "../computers";
+import { Icon } from "../icons";
+import { readFloor, useLive } from "../live";
+import type { Computer } from "../native";
+import { chatWith, useNav } from "../nav";
+import { canTakeBack, type Outgoing } from "../outbox";
+import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
+import { Markdown } from "../Markdown";
+
+const LISTEN_MS = 3_000;
+const REPLY_WITHIN_MS = 120_000;
+
+export function ChatTab() {
+  const computers = paired(useComputers((s) => s.list));
+  const chosen = useNav((s) => s.chat);
+  const computer = computers.find((c) => c.id === chosen) ?? computers[0];
+  if (!computer) return null;
+  return (
+    <>
+      {computers.length > 1 && (
+        <div className="chips computers" role="group" aria-label="Computer">
+          {computers.map((c) => (
+            <button key={c.id} type="button" aria-pressed={c.id === computer.id} onClick={() => chatWith(c.id)}>
+              {c.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <Conversation key={computer.id} computer={computer} />
+    </>
+  );
+}
+
+/** Reads again while an answer is on its way: a phone hears that one came,
+ *  not each word as it's written. */
+const useListening = (computer: Computer, on: boolean): void =>
+  useEffect(() => {
+    if (!on || computer.link !== "online") return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void Promise.all([readFloor(computer), readChat(computer.id)]);
+    }, LISTEN_MS);
+    return () => clearInterval(timer);
+  }, [computer, on]);
+
+/** Whether the person's last words may still be answered: for a while
+ *  after the phone saw them last in the conversation. */
+const useAwaited = (last: ChatMessage | undefined): boolean => {
+  const asked = last?.role === "user" ? last.id : null;
+  const [awaited, setAwaited] = useState<string | null>(null);
+  useEffect(() => {
+    setAwaited(asked);
+    if (!asked) return;
+    const timer = setTimeout(() => setAwaited(null), REPLY_WITHIN_MS);
+    return () => clearTimeout(timer);
+  }, [asked]);
+  return awaited !== null;
+};
+
+function Conversation({ computer }: { computer: Computer }) {
+  const { id, name } = computer;
+  const chat = useChats((s) => s.chats[id] ?? NO_CHAT);
+  const floor = useLive((s) => s.desks[id]?.floor);
+  const boss = mainBoss(floor?.bosses);
+  const online = computer.link === "online";
+  const messages = shownIn(chat.messages);
+  const last = messages.at(-1);
+  const working = boss?.state === "working";
+  const [stopAsked, askStop] = useState(false);
+  const [stopNews, setStopNews] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  useListening(computer, useAwaited(last) || working);
+  useEffect(() => void markRead(id), [id, last?.id, online]);
+  const shownEnd = `${last?.id}/${chat.outbox.length}`;
+  useLayoutEffect(() => {
+    end.current?.scrollIntoView?.({ block: "end" });
+  }, [shownEnd]);
+
+  if (!boss)
+    return (
+      <main className="screen">
+        <Bar title="Chat" note={name} onBack={null} />
+        <TroubleCard computer={computer} />
+        {floor ? (
+          <Empty title="No boss yet">Set one up in Desk on {name}, and talk to it from here.</Empty>
+        ) : (
+          online && <Empty title="Getting your boss…" />
+        )}
+      </main>
+    );
+  return (
+    <main className="screen chat">
+      <Bar
+        title={boss.name}
+        note={working ? `Working · ${name}` : name}
+        mark={<Mark name={boss.name} small />}
+        onBack={null}
+        action={working && <IconButton icon="stop" label={`Stop ${boss.name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
+      />
+      <TroubleCard computer={computer} />
+      <div className="talk" role="log" aria-label={`Conversation with ${boss.name}`}>
+        {chat.more && online && <Button onPress={() => void readEarlier(id)}>Earlier messages</Button>}
+        {messages.length === 0 && chat.outbox.length === 0 && <Empty title={`Say something to ${boss.name}`}>It runs your sessions and answers here.</Empty>}
+        {messages.map((m, i) => (
+          <Message key={m.id} message={m} day={dayName(m.at) !== dayName(messages[i - 1]?.at ?? "") ? dayName(m.at) : null} />
+        ))}
+        {chat.outbox.map((m) => (
+          <Waiting key={m.id} computer={computer} message={m} />
+        ))}
+        {(chat.paused ?? boss.paused) && <p className="muted note">{chat.paused ?? boss.paused}</p>}
+        {stopNews && <p className="muted note">{stopNews}</p>}
+        {chat.problem && online && (
+          <p className="problem" role="alert">
+            {chat.problem}
+          </p>
+        )}
+        <div ref={end} />
+      </div>
+      <Composer to={boss.name} text={chat.draft} onChange={(text) => draft(id, text)} onSay={() => void say(id)} />
+      {stopAsked && (
+        <Sheet title={`Stop ${boss.name}?`} onClose={() => askStop(false)}>
+          <p>It stops what it’s doing now. Its sessions carry on.</p>
+          {computer.mayRun !== true && <p>You may need your computer to start it again.</p>}
+          <Button
+            kind="danger"
+            onPress={() => {
+              askStop(false);
+              void stopBoss(id).then((stopped) => {
+                setStopNews(stopped === null ? null : stopped ? `You stopped ${boss.name}.` : `${boss.name} had already finished.`);
+                return Promise.all([readFloor(computer), readChat(id)]);
+              });
+            }}
+          >
+            Stop
+          </Button>
+          <Button onPress={() => askStop(false)}>Let it carry on</Button>
+        </Sheet>
+      )}
+    </main>
+  );
+}
+
+function Message({ message: m, day }: { message: ChatMessage; day: string | null }) {
+  const mine = m.role === "user";
+  return (
+    <>
+      {day && <p className="day">{day}</p>}
+      <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
+        {m.content.trim() !== "" && (mine ? <p>{m.content}</p> : <Markdown text={m.content} />)}
+        {m.attachments?.map((a) => (
+          <p key={a.artifact_id} className="muted">
+            {a.filename || "A file"} · open it on your computer
+          </p>
+        ))}
+      </article>
+    </>
+  );
+}
+
+const STANDS: Record<Outgoing["state"], string> = {
+  waiting: "Waiting to send",
+  sending: "Sending…",
+  held: "On its way: your boss is busy",
+  kept: "Sent",
+  refused: "Not sent",
+};
+
+function Waiting({ computer, message: m }: { computer: Computer; message: Outgoing }) {
+  return (
+    <div className="outgoing">
+      <p className="bubble">{m.text}</p>
+      <p className={m.state === "refused" ? "problem" : "muted"} role="status">
+        {STANDS[m.state]}
+        {m.why && `: ${m.why}`}
+      </p>
+      {m.state === "refused" && (
+        <button type="button" className="link" onClick={() => void sendAgain(computer.id, m.id)}>
+          Try again
+        </button>
+      )}
+      {canTakeBack(m) && (
+        <button type="button" className="link" onClick={() => void takeBack(computer.id, m.id)}>
+          Don’t send
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Composer({ to, text, onChange, onSay }: { to: string; text: string; onChange: (text: string) => void; onSay: () => void }) {
+  const ready = text.trim() !== "";
+  return (
+    <form
+      className="composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) onSay();
+      }}
+    >
+      <textarea aria-label={`Message ${to}`} placeholder={`Message ${to}`} rows={1} maxLength={20_000} value={text} onChange={(e) => onChange(e.target.value)} />
+      <button type="submit" aria-label="Send" disabled={!ready}>
+        <Icon name="send" />
+      </button>
+    </form>
+  );
+}

@@ -1,0 +1,150 @@
+import type { BossView, Need, Session } from "../../src/hub/types";
+import type { Need as Item } from "../../src/needs/api";
+import type { Computer } from "../src/native";
+import type { Person } from "./hub";
+
+const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+
+export const session = (id: string, over: Partial<Session> = {}): Session => ({
+  id,
+  engine: "claude",
+  name: id,
+  goal: "",
+  cwd: "~/code/shop",
+  branch: null,
+  origin: "desk",
+  state: "idle",
+  live: true,
+  cliSessionId: null,
+  lastPrompt: null,
+  lastReply: null,
+  currentTool: null,
+  pending: null,
+  approvals: "desk",
+  createdAt: ago(200),
+  updatedAt: ago(10),
+  ...over,
+});
+
+export const need = (id: string, over: Partial<Need> = {}): Need => ({
+  id,
+  kind: "approval",
+  who: { kind: "agent", id: "desk", name: "Desk", engine: null },
+  ask: `May I ${id}?`,
+  options: null,
+  since: ago(5),
+  place: { kind: "agent" } as unknown as Need["place"],
+  answer: { kind: "decide", at: { kind: "routed", requestId: id } },
+  ...over,
+});
+
+export const item = (id: string, over: Partial<Item> = {}): Item => ({
+  id,
+  boss: "desk",
+  kind: "decision",
+  state: "open",
+  blocking: false,
+  title: id,
+  what: "",
+  since: ago(20),
+  choices: [],
+  forYou: false,
+  undo: false,
+  channel: "",
+  ...over,
+});
+
+export const boss = (over: Partial<BossView> = {}): BossView => ({
+  scope: { kind: "ungrouped" },
+  agent: "desk",
+  name: "Desk",
+  level: "act",
+  state: "idle",
+  ...over,
+});
+
+export const computer = (id: string, over: Partial<Computer> = {}): Computer => ({
+  id,
+  name: "Sam’s MacBook",
+  link: "online",
+  mayRun: false,
+  seenAt: ago(0),
+  unsent: 0,
+  ...over,
+});
+
+export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [] });
+
+const REPLY = `Will do. While you were out:
+
+- The **welcome email** is done and ready to read.
+- Search is much faster. Its tests are running.
+- The billing fix wants to go to \`main\`: [see what it changes](https://example.com/shop/pull/42).`;
+
+/** A day's work, for the dev page. */
+export const sam = (): Person => ({
+  sessions: [
+    session("billing-retry", {
+      goal: "Retry failed card payments",
+      state: "blocked",
+      branch: "billing-retry",
+      lastPrompt: "Cards that fail for a network error should be tried again.",
+      lastReply: "The retry is in and its tests pass. It wants to go to `main` next.",
+      pending: { id: "p1", tool: "Bash", detail: "git push origin main", since: ago(4), answerable: true },
+      updatedAt: ago(4),
+    }),
+    session("search-speed", {
+      engine: "codex",
+      goal: "Make search feel instant",
+      state: "working",
+      branch: "search-speed",
+      lastPrompt: "Keep it to the last 20 searches please",
+      lastReply: "Good idea, I’ve set the limit to 20. The tests are still running:\n\n```sh\nnpm test -- search\n```\n\nNext I’ll wait until you **pause typing** before asking the server.",
+      currentTool: "Running the tests",
+      updatedAt: ago(0),
+    }),
+    session("welcome-email", { goal: "Write the email new customers get", state: "done", lastReply: "The email is ready to read.", updatedAt: ago(35) }),
+    session("tidy-docs", { goal: "Bring the setup guide up to date", updatedAt: ago(190) }),
+  ],
+  needs: [
+    need("push", {
+      who: { kind: "session", id: "billing-retry", name: "billing-retry", engine: "claude" },
+      ask: "Push the billing fix to main?",
+      why: "git push origin main",
+      since: ago(4),
+      answer: { kind: "decide", at: { kind: "session", sessionId: "billing-retry", approvalId: "p1" } },
+    }),
+    need("budget", {
+      ask: "Desk paused itself: it spent today’s budget",
+      since: ago(50),
+      answer: { kind: "decide", at: { kind: "breaker", subject: "agent:desk" } },
+    }),
+  ],
+  items: [
+    item("plan", {
+      title: "Which plan should new customers start on?",
+      what: "The sign-up page needs one picked for people before it can go live.",
+      source: "Desk",
+      choices: [
+        { label: "Monthly", then: "Most people try it first.", suggested: true },
+        { label: "Yearly", then: "Cheaper overall, a bigger first bill.", suggested: false },
+        { label: "Let them choose", then: "Nothing picked to start with.", suggested: false },
+      ],
+    }),
+  ],
+  bosses: [boss({ state: "working" })],
+  messages: [
+    { id: "m1", from: "user", text: "I’m heading out. Keep going on search and tell me if anything’s stuck.", at: ago(70) },
+    { id: "m2", from: "assistant", text: REPLY, at: ago(69) },
+    { id: "m3", from: "user", text: "Which one should I read first?", at: ago(2) },
+    { id: "m4", from: "assistant", text: "The email. It’s short, and it goes to every new customer.", at: ago(1) },
+  ],
+});
+
+/** Someone else on the same computer. */
+export const priya = (): Person => ({
+  ...nobody(),
+  sessions: [session("price-list", { goal: "Priya’s price list", state: "working" })],
+  needs: [need("priya-asks", { ask: "Send Priya’s price list?" })],
+  messages: [{ id: "p1", from: "assistant", text: "Your price list is nearly done, Priya.", at: ago(3) }],
+});
