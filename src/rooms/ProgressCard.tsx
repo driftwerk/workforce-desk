@@ -1,7 +1,8 @@
 import { RichMarkdown } from "@workforce/rich";
 import { Actions } from "../chat/Actions";
 import type { Advice } from "../hub/types";
-import { StatusLine, ToolChips, useNow } from "../chat/WorkingRow";
+import { StatusLine, ToolChips } from "../chat/WorkingRow";
+import { useNow } from "../ui/useNow";
 import type { RoomDraft } from "../hub/store";
 import { draftOver, progressOf, secsLabel, type Progress as Shown } from "./progress";
 import { useSettings } from "../settings/store";

@@ -12,7 +12,8 @@ import { UpdateSteps } from "../machines/UpdateSteps";
 import { EngineBlocks } from "./EngineBlocks";
 import { ForgetOldKey, LingerWithPassword } from "../machines/KeyActions";
 import { EditReach, shortPrint } from "./EditReach";
-import { UpdateDesk, useNow } from "./Machines";
+import { useNow } from "../ui/useNow";
+import { UpdateDesk } from "./Machines";
 
 /** How often Desk looks at a ready machine's link (fleet `check_every`). */
 const CHECKS_EVERY_S = 5;
