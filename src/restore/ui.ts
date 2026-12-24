@@ -3,13 +3,14 @@
 // panels' widths and the one focused, whether the Floor's Activity list is
 // open or docked, the settings page and its section, each boss's open work
 // channel,
-// each agent's tab and the panes' scroll positions. Dialogs aren't kept: they
+// each agent's tab, the app open and the panes' scroll positions. Dialogs aren't kept: they
 // reopen on nothing.
 
 import { useChat } from "../chat/store";
 import { useDashboards } from "../dashboards/store";
 import { useGrids } from "../grids/store";
 import { useDesk, VIEWS, type View } from "../hub/store";
+import { useLibrary, type Picked } from "../library/store";
 import { isPanelKind, MAX_KEPT, MIN_WIDTH, type PanelKind } from "../panels/layout";
 import { SETTINGS_SECTIONS, useUi, type AgentTab, type Anchor, type PanelFocus, type SettingsSection } from "../shell/ui";
 import type { Restorable } from "./boot";
@@ -49,6 +50,8 @@ export interface MainUi {
   activity: boolean;
   /** Rooms shows the Unread page; absent from an older Desk's. */
   inbox?: boolean;
+  /** The app the Apps view shows; absent from an older Desk's. */
+  app?: Picked | null;
   /** The dashboard open; absent from an older Desk's. */
   dashboard?: string | null;
 }
@@ -72,11 +75,19 @@ export const DEFAULT_UI: MainUi = {
   panelFocus: null,
   activity: true,
   inbox: false,
+  app: null,
   dashboard: null,
 };
 
 const TABS: readonly string[] = ["chat", "notices", "settings", "access", "connectors", "files"];
 const text = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
+
+const appOf = (x: unknown): Picked | null => {
+  const a = x && typeof x === "object" ? (x as Record<string, unknown>) : {};
+  const hubId = text(a.hubId);
+  const id = text(a.id);
+  return hubId && id ? { hubId, id } : null;
+};
 
 const focusOf = (x: unknown): PanelFocus | null => {
   if (!x || typeof x !== "object") return null;
@@ -124,6 +135,7 @@ export const sanitize = (raw: unknown): MainUi => {
     panelFocus: focusOf(o.panelFocus),
     activity: o.activity !== false,
     inbox: o.inbox === true,
+    app: appOf(o.app),
     dashboard: text(o.dashboard),
   };
 };
@@ -151,6 +163,7 @@ export const capture = (): MainUi => {
     panelFocus: ui.panelFocus,
     activity: ui.activityOpen,
     inbox: desk.inbox,
+    app: useLibrary.getState().app,
     dashboard: useDashboards.getState().open,
   };
 };
@@ -160,6 +173,7 @@ export const capture = (): MainUi => {
 export const apply = (ui: MainUi): void => {
   useDesk.setState({ view: ui.view, activeRoom: ui.room, openId: ui.session, inbox: ui.inbox ?? false });
   useGrids.setState({ active: ui.grid });
+  useLibrary.setState({ app: ui.app ?? null });
   useDashboards.setState({ open: ui.dashboard ?? null });
   useChat.setState({ activeAgent: ui.dm, panelAgent: ui.panelAgent });
   useUi.setState({

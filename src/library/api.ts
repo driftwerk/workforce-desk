@@ -1,14 +1,16 @@
-import type { FeedFrame } from "@workforce/rich";
+import type { ActionFor, Cell, FeedFrame } from "@workforce/rich";
 import { hubCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 
 // Your Library on a hub: the feeds, widgets and apps your agents made there,
 // each a draft until published. A hub that keeps one says `desk.library` on
 // its link, and `library_changed` whenever an item changes or a feed you
-// watch has new data.
+// watch has new data. One that runs apps' actions says `desk.library_apps`.
 
 /** What a hub that keeps your Library says on its link. */
 export const LIBRARY_FEATURE = "desk.library";
+/** What a hub that runs its apps' actions on your click says on its link. */
+export const APPS_FEATURE = "desk.library_apps";
 
 export type ItemKind = "feed" | "widget" | "app";
 export type ItemStatus = "draft" | "published";
@@ -27,16 +29,18 @@ export interface Link {
   feed: string;
 }
 
-/** What an item reads: a feed's own tool, the hub's own stream (a built-in
- *  feed's), the feed of another hub's a linked feed shows, or a feed (a
- *  widget's, or a feed's input, named `input`), with the stream it shows
- *  when it's built in and where it leads when it's linked. A feed's `name`
- *  is null once it was removed from the Library. */
+/** What an item reads, or runs: a feed's own tool, the hub's own stream (a
+ *  built-in feed's), the feed of another hub's a linked feed shows, a feed
+ *  (a widget's, or a feed's input, named `input`), with the stream it shows
+ *  when it's built in and where it leads when it's linked, or an app's
+ *  action and the tool that undoes it. A feed's `name` is null once it was
+ *  removed from the Library. */
 export type Wire =
   | { kind: "tool"; tool: string; refresh: Refresh }
   | { kind: "stream"; stream: StreamKey }
   | ({ kind: "linked" } & Link)
-  | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string; stream?: StreamKey; linked?: Link };
+  | { kind: "feed"; id: string; name: string | null; tool: string | null; refresh: Refresh | null; input?: string; stream?: StreamKey; linked?: Link }
+  | { kind: "action"; name: string; label: string; tool: string; for: ActionFor; undo: string | null };
 
 /** An item, or one of the reader's dashboards, that uses another. */
 export interface UsedBy {
@@ -119,6 +123,32 @@ export interface FeedsRead {
   missing: string[];
 }
 
+/** A click on an app's action: the version shown, the action, and the
+ *  rows (each by column key) or form it binds. */
+export interface Click {
+  version: number;
+  action: string;
+  rows?: Record<string, Cell>[];
+  form?: Record<string, unknown>;
+}
+
+/** What a click did: how many calls ran, waited for a go-ahead, or failed,
+ *  in words, and the click to undo when what ran can be. */
+export interface Acted {
+  said: string;
+  done: number;
+  asked: number;
+  failed: string[];
+  undo: string | null;
+}
+
+/** What an undo did, and the click to undo again when some of it failed. */
+export interface Undone {
+  said: string;
+  failed: string[];
+  undo: string | null;
+}
+
 /** A helper's ask to use its tools, raised from a feed waiting for it:
  *  the request to decide, its question and what it may do, a line each,
  *  and whether you may allow it for everyone. */
@@ -163,4 +193,8 @@ export const libraryOf = (hub: HubRef) => ({
   /** Copies a widget shown on another hub into your Library on this one,
    *  as a draft whose feeds stay linked to that hub's. */
   copy: (copy: Copy): Promise<{ item: Item; said: string }> => hubCall(hub, "POST", "/api/desk/library/copy", copy),
+  /** Runs an action of app `id` on your click. */
+  act: (id: string, click: Click): Promise<Acted> => hubCall<Acted>(hub, "POST", `/api/desk/library/apps/${encodeURIComponent(id)}/act`, click),
+  /** Puts back what click `action` did. */
+  undo: (action: string): Promise<Undone> => hubCall<Undone>(hub, "POST", `/api/desk/library/undo/${encodeURIComponent(action)}`, {}),
 });
