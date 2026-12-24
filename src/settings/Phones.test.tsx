@@ -271,6 +271,8 @@ it("turns down a phone there was no room for when the person goes", async () => 
   await comes();
   api.refuse.allow = new HubError(409, "x", "computer_full");
   await press("They match, allow it");
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain("its place is free once that phone has been online and told");
+  expect(screen.queryByRole("button", { name: "Choose one to remove" })).toBeNull();
   cleanup();
   expect(api.asked.at(-1)).toBe("decline o1");
 });
@@ -284,6 +286,45 @@ it("asks again after a reload about a phone that waits, and ends a code it can't
   await pass(UNREAD_MS);
   await press("They match, allow it");
   expect(api.asked.at(-1)).toBe("allow o8 true");
+});
+
+it("reads what was open until the hub answers, and no more once it has or a new code is made", async () => {
+  const read = vi.fn(async (): Promise<{ offers: OpenOffer[] }> => {
+    throw new HubError(502, "away");
+  });
+  api.openOffers = read;
+  await show();
+  await pass(3 * LOOK_MS);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  api.states = { o8: WAITING };
+  read.mockResolvedValue({ offers: [{ ...WAITING, id: "o8" }] });
+  await pass(LOOK_MS);
+  expect(screen.getByRole("dialog", { name: "Allow Sam’s iPhone?" })).toBeTruthy();
+  const reads = read.mock.calls.length;
+  await pass(3 * LOOK_MS);
+  expect(read).toHaveBeenCalledTimes(reads);
+  cleanup();
+
+  api = new FakePhones();
+  read.mockRejectedValue(new HubError(502, "away"));
+  api.openOffers = read;
+  await show();
+  await press("Connect a phone");
+  read.mockClear();
+  await pass(3 * LOOK_MS);
+  expect(read).not.toHaveBeenCalled();
+  expect(code()).toBeTruthy();
+});
+
+it("asks a hub that can't say what is open only once", async () => {
+  const read = vi.fn(async () => {
+    throw new HubError(405, "Method Not Allowed");
+  });
+  api.openOffers = read;
+  await show();
+  const reads = read.mock.calls.length;
+  await pass(3 * LOOK_MS);
+  expect(read).toHaveBeenCalledTimes(reads);
 });
 
 it("holds the question while a name is being edited", async () => {

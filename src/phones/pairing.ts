@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { HubError } from "../hub/client";
-import type { OfferState, OpenOffer, PhoneOffer, PhonesApi } from "../hub/phones";
+import { HubError, noRoute } from "../hub/client";
+import type { OfferState, PhoneOffer, PhonesApi } from "../hub/phones";
 import { plainError } from "../ui/plainError";
 import { useNow } from "../ui/useNow";
 import { useStable } from "../ui/useStable";
@@ -39,7 +39,7 @@ const WHY = {
   bad_relay: "Phones can’t connect to this computer: the address set for the relay they come through isn’t one Desk can use. It has to look like https://relay.example.com.",
   too_many_codes: "You’ve made as many codes as you can for now.",
   too_many_phones: "You have as many phones as you can connect. Remove one below, then try again.",
-  computer_full: "This computer has as many phones as it can have, counting everyone who uses it. One has to be removed first.",
+  computer_full: "This computer has as many phones as it can have, counting everyone who uses it. If one is removed, its place is free once that phone has been online and told.",
   keys_lost: "The keys this computer knows its phones by are missing or can’t be read, so none of them can connect.",
   keys_unavailable: "Desk couldn’t read the keys it knows your phones by just now. Nothing is lost.",
   relay_unreachable: "Desk couldn’t reach the relay phones connect through. Check that this computer is online, then try again.",
@@ -245,9 +245,8 @@ export const after = (step: Step, state: Heard): Step => {
   }
 };
 
-/** Refusals of a yes that leave the phone waiting: with one phone removed, it
- *  can be allowed. */
-export const noRoom = (o: Over | null): boolean => o?.why === "too_many_phones" || o?.why === "computer_full";
+/** Refusals of a yes that leave the phone waiting. */
+const STILL_WAITS: readonly (Why | null)[] = ["too_many_phones", "computer_full"];
 
 export interface Pairing {
   step: Step;
@@ -277,7 +276,7 @@ export function usePairing(api: PhonesApi, changed: () => void): Pairing {
   const id = "id" in step ? step.id : null;
   const declining = step.at === "declining";
 
-  const end = (offer: string) => void api.decline(offer).catch(() => undefined);
+  const end = useStable((offer: string) => void api.decline(offer).catch(() => undefined));
   /** Ends what the person is leaving, but for a phone they allowed. */
   const leave = useStable(() => {
     run.current += 1;
@@ -286,16 +285,26 @@ export function usePairing(api: PhonesApi, changed: () => void): Pairing {
   useEffect(() => leave, [leave]);
 
   // After a reload: a phone that waits is asked about again, and a code that
-  // can't be shown any more is ended.
-  const resume = useStable(async () => {
+  // can't be shown any more is ended. Asked until the hub answers, or a new
+  // code takes their place.
+  const openOffers = useStable(() => soon(api.openOffers()));
+  useEffect(() => {
     const mine = run.current;
-    const { offers } = await soon(api.openOffers()).catch(() => ({ offers: [] as OpenOffer[] }));
-    if (run.current !== mine) return;
-    const met = offers.find((o) => o.state === "waiting" || o.state === "allowed");
-    offers.filter((o) => o !== met).forEach((o) => end(o.id));
-    if (met) setStep((s) => (s.at === "idle" ? after({ at: "spent", id: met.id }, met) : s));
-  });
-  useEffect(() => void resume(), [resume]);
+    let timer: ReturnType<typeof setTimeout>;
+    const resume = async () => {
+      const open = await openOffers().catch((e: unknown) => (noRoute(e) || codeOf(e) === "desk_only" ? { offers: [] } : null));
+      if (run.current !== mine) return;
+      if (!open) {
+        timer = setTimeout(() => run.current === mine && void resume(), LOOK_MS);
+        return;
+      }
+      const met = open.offers.find((o) => o.state === "waiting" || o.state === "allowed");
+      open.offers.filter((o) => o !== met).forEach((o) => end(o.id));
+      if (met) setStep(after({ at: "spent", id: met.id }, met));
+    };
+    void resume();
+    return () => clearTimeout(timer);
+  }, [openOffers, end]);
 
   const look = useStable((offer: string) =>
     soon(api.offerState(offer)).catch((e: unknown): Heard | null => (codeOf(e) === "no_offer" ? { state: "gone" } : null)),
@@ -358,7 +367,7 @@ export function usePairing(api: PhonesApi, changed: () => void): Pairing {
     } catch (e) {
       if (movedOn(e)) return null;
       const no = refused(e);
-      if (noRoom(no)) yes.current = null;
+      if (STILL_WAITS.includes(no.why)) yes.current = null;
       return no;
     }
     return null;
