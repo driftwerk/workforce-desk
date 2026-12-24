@@ -39,7 +39,7 @@ class Report(unittest.TestCase):
                 "LABEL": "stable", "TITLE": "Weekly stable release needs attention",
                 "ABOUT": "The weekly stable release (weekly-stable.yml)", "NAME": "Stable",
                 "FEED": "https://feed", "PLAN": "success", "BUILD": "success", "VERSION": "0.2.12",
-                "ATTENTION": "", "AGAIN": "false",
+                "ATTENTION": "", "AGAIN": "false", "WAITING": "",
             }
             subprocess.run([str(SCRIPT)], env={**base, **env}, check=True, capture_output=True, text=True)
             calls, bodies = (d / "calls", d / "bodies")
@@ -63,6 +63,15 @@ class Report(unittest.TestCase):
         calls, body = self.report(existing="12", fed=fed, BUILD="cancelled", ATTENTION="Look.")
         self.assertTrue(calls[-1].startswith("issue comment 12 --body-file"))
         self.assertIn("Stable 0.2.12 was published (for darwin-aarch64, linux-x86_64), but a job or a check after it failed: see the run. Look.", body)
+
+    def test_a_build_that_is_ready_but_waits_for_ci_says_so(self):
+        waits = ("it waits for Desk's CI at cccccccc, still queued: https://ci/9. "
+                 "Rerun this run's failed jobs once that CI passed, and it is published.")
+        calls, body = self.report(BUILD="failure", NAME="Nightly", VERSION="0.2.12-nightly.20261224.7", WAITING=waits,
+                                  ATTENTION="Look.")
+        self.assertTrue(calls[-1].startswith("issue create"))
+        said = f"Nightly 0.2.12-nightly.20261224.7 is built and signed but not published yet: {waits} Look."
+        self.assertTrue(body.startswith(said))
 
     def test_a_failed_plan_has_no_version(self):
         _, body = self.report(PLAN="failure", BUILD="skipped", VERSION="")

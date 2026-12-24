@@ -89,8 +89,9 @@ jobs:
     if: needs.plan.outputs.build == 'true'
     permissions:
       contents: write
-      # release.yml reads Actions runs and artifacts (the Mac join, ci_gate).
-      actions: read
+      # release.yml reads Actions runs and artifacts (the Mac join); its
+      # ci-gate, a nightly's only, asks for write, which a caller must grant.
+      actions: write
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.plan.outputs.version }}

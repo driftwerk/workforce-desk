@@ -29,6 +29,17 @@ Writes `build`, `version`, `ref`, `hub_ref`, `ci_gate`, `reason`, `attention` an
 $GITHUB_OUTPUT, the
 notes to notes/notes.md, and what it decided to the job summary. A dry run commits and
 pushes nothing: it builds the commit as it is, with the hub it would bump to (`hub_ref`).
+
+The Mac runners are few, and a nightly waits for Desk's CI on one, so the same file keeps
+them for what needs them:
+  nightly.py mac        (ci.yml) whether Desk's CI checks this change on a Mac: `mac`.
+  nightly.py supersede  (ci.yml, on main) cancels main's older CI runs still waiting for a
+                        runner, unless a nightly builds their commit.
+  nightly.py gate       (release.yml's ci-gate, once the builds are done) waits as long as
+                        Desk's CI runs at the commit built, queues it again when it is stuck
+                        or cancelled, and passes only once it passed.
+  nightly.py waiting    (nightly.yml's report) what a built nightly whose gate gave up waits
+                        for: `note`.
 """
 
 import datetime
@@ -49,12 +60,32 @@ CI = "ci.yml"
 BACKEND = "backend.yml"
 RELEASE = "release.yml"
 WEEKLY_STABLE = "weekly-stable.yml"
+NIGHTLY_WORKFLOW = "nightly.yml"
 BUMP_TRIES = 2
 TIP_TRIES = 4
 CI_WAIT_MINUTES = int(os.environ.get("CI_WAIT_MINUTES", "180"))
 NIGHTLY = re.compile(r"^(\d+)\.(\d+)\.(\d+)-nightly\.([1-9]\d{7})\.([1-9]\d*)$")
 STABLE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+# A run or job not yet on a runner, and one under way.
+QUEUED = ("queued", "waiting", "pending", "requested")
+ACTIVE = ("in_progress", *QUEUED)
+# Desk's CI checks the Mac on these always; a pull request's may leave it out (needs_mac).
+MAIN_EVENTS = ("push", "workflow_dispatch")
+# What ci.yml's macOS job checks: the Rust workspace and what it includes from the
+# frontend, the scripts it and the Mac builds run, the Chrome extension with the
+# packages and rich renderers (hub.ref) it is built from, and the files that decide it.
+MAC_PATHS = (
+    "src-tauri/", "crates/", ".cargo/", "Cargo.toml", "Cargo.lock",
+    "src/settings/voiceCatalog.ts", "src/hub/brokered-requests.json",
+    "scripts/", "extension/", "package.json", "package-lock.json", "hub.ref",
+    ".github/workflows/ci.yml", ".github/scripts/nightly.py",
+)
+# nightly.yml names its build after the commit it builds.
+BUILD_JOB = re.compile(r"^Build ([0-9a-f]{40})\b")
+GATE_HOURS = 5
+STUCK_MINUTES = 60
+REQUEUES = 2
 
 
 class Skip(Exception):
@@ -174,6 +205,77 @@ def newest_run(runs):
     return max(runs, key=lambda r: (r.get("created_at", ""), r.get("id", 0)), default=None)
 
 
+def main_runs(runs):
+    """A commit's runs as main's push or a dispatch made them, never a pull request's
+    (whose macOS job may be left out), even at the same commit."""
+    return [r for r in runs if r.get("event") in MAIN_EVENTS]
+
+
+def touches_mac(path):
+    return any(path.startswith(p) if p.endswith("/") else path == p for p in MAC_PATHS)
+
+
+def needs_mac(event, draft, changed):
+    """Whether Desk's CI checks a change on a Mac: always on main and by hand; a pull
+    request once it is ready for review and changes what the Mac checks, or when what it
+    changes couldn't be read (`changed` None)."""
+    if event != "pull_request":
+        return True
+    return not draft and (changed is None or any(map(touches_mac, changed)))
+
+
+def waited_on(job_names):
+    """The commits the nightlies under way build (their Build job's name)."""
+    return {m.group(1) for m in map(BUILD_JOB.match, job_names) if m}
+
+
+def superseded(runs, number, held):
+    """Main's CI runs older than run `number`, but for those at a commit a nightly builds."""
+    return [r for r in runs if r["run_number"] < number and r["head_sha"] not in held]
+
+
+def minutes_since(stamp, now):
+    return (now - datetime.datetime.fromisoformat(stamp)).total_seconds() / 60
+
+
+def stuck(jobs, now):
+    """The jobs that have waited STUCK_MINUTES or more for a runner."""
+    return [j["name"] for j in jobs if j["status"] in QUEUED and minutes_since(j["created_at"], now) >= STUCK_MINUTES]
+
+
+def gate_verdict(ci, stuck_jobs, requeued_after, can_requeue):
+    """What the gate does next about Desk's CI run `ci` at the commit built: "pass",
+    "fail", "requeue" (cancelled, or a job stuck waiting for a runner) or "wait" (also
+    until the run queued again after attempt `requeued_after` shows)."""
+    if not ci or ci.get("run_attempt", 1) <= requeued_after:
+        return "wait"
+    if ci["status"] == "completed":
+        if ci["conclusion"] == "success":
+            return "pass"
+        return "requeue" if ci["conclusion"] == "cancelled" and can_requeue else "fail"
+    return "requeue" if stuck_jobs and can_requeue else "wait"
+
+
+def gate_conclusion(jobs):
+    """How release.yml's ci-gate ended in a nightly's jobs, or None if it never ran."""
+    return next((j["conclusion"] for j in jobs if j["name"].endswith("/ ci-gate")), None)
+
+
+def waiting_note(gate, ci, sha):
+    """What a nightly that was built and signed (its gate ran once the builds were done)
+    waits for when its gate gave up while Desk's CI at `sha` ran or since passed; empty
+    when the gate didn't give up waiting."""
+    if gate not in ("failure", "cancelled") or not ci:
+        return ""
+    if ci["status"] != "completed":
+        return (f"it waits for Desk's CI at {short(sha)}, still {ci['status']}: {ci['html_url']}. "
+                "Rerun this run's failed jobs once that CI passed, and it is published.")
+    if ci["conclusion"] == "success":
+        return (f"Desk's CI at {short(sha)} has passed since: {ci['html_url']}. "
+                "Rerun this run's failed jobs, and it is published.")
+    return ""
+
+
 # ── GitHub and git ─────────────────────────────────────────────────────────
 
 
@@ -219,13 +321,20 @@ def no_release_running(repo):
 
 def release_running(repo, workflows=(RELEASE, WEEKLY_STABLE)):
     """A run of `workflows` under way that will publish, if any: a dry run doesn't count."""
-    for workflow in workflows:
-        for status in ("in_progress", "queued", "waiting", "pending", "requested"):
-            runs = gh_api(f"repos/{repo}/actions/workflows/{workflow}/runs?status={status}&per_page=20")
-            for r in (runs or {}).get("workflow_runs") or []:
-                if not is_dry_run(r):
-                    return r["html_url"]
-    return None
+    return next((r["html_url"] for workflow in workflows for r in workflow_runs(repo, workflow)
+                 if not is_dry_run(r)), None)
+
+
+def workflow_runs(repo, workflow, statuses=ACTIVE, query=""):
+    """`workflow`'s runs in any of `statuses`, as they are now."""
+    return [r for status in statuses
+            for r in (gh_api(f"repos/{repo}/actions/workflows/{workflow}/runs?status={status}&per_page=20{query}")
+                      or {}).get("workflow_runs") or []]
+
+
+def run_jobs(repo, run_id):
+    """The jobs of a run's latest attempt."""
+    return (gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
 
 
 def green_sha(repo, workflow, branch):
@@ -278,7 +387,7 @@ def wait_for_ci(repo, sha, appear_minutes=15, workflow=CI, bump=False):
     appear = time.time() + appear_minutes * 60
     deadline, minutes = (BUMP_DEADLINE, CI_WAIT_MINUTES - 60) if bump else (DEADLINE, CI_WAIT_MINUTES)
     while True:
-        latest = newest_run(ci_runs(repo, sha, workflow))
+        latest = newest_run(main_runs(ci_runs(repo, sha, workflow)))
         if latest and latest["status"] == "completed":
             return latest
         if not latest and time.time() > appear:
@@ -292,7 +401,7 @@ def wait_for_ci(repo, sha, appear_minutes=15, workflow=CI, bump=False):
 
 def ci_now(repo, sha):
     """The newest run of Desk's CI at exactly `sha` as it is now (no waiting), or None."""
-    return newest_run(ci_runs(repo, sha))
+    return newest_run(main_runs(ci_runs(repo, sha)))
 
 
 def gate_later(repo, sha):
@@ -558,6 +667,120 @@ def plan():
             + open("notes/notes.md").read())
 
 
+def mac():
+    """ci.yml: whether this run's CI checks the Mac (`mac`). A pull request's checkout is
+    its merge commit, whose first parent is the base it merges into."""
+    event = os.environ.get("GITHUB_EVENT_NAME", "")
+    changed = None
+    if event == "pull_request":
+        diff = run(["git", "diff", "--name-only", "HEAD^1", "HEAD"], check=False)
+        changed = diff.stdout.splitlines() if diff.returncode == 0 else None
+    needed = needs_mac(event, os.environ.get("DRAFT") == "true", changed)
+    output(mac=str(needed).lower())
+    summary("The Mac checks this change." if needed else
+            "No Mac this time: a draft, or nothing the macOS job checks changed. Linux and Windows check it.")
+
+
+def supersede():
+    """ci.yml, on a push to main: main's older CI runs still waiting for a runner give
+    their place to this one, unless a nightly builds their commit (it waits for that CI)."""
+    repo = os.environ["GITHUB_REPOSITORY"]
+    held = waited_on(j["name"] for r in workflow_runs(repo, NIGHTLY_WORKFLOW) for j in run_jobs(repo, r["id"]))
+    older = superseded(workflow_runs(repo, CI, query="&branch=main&event=push"),
+                       int(os.environ["GITHUB_RUN_NUMBER"]), held)
+    for ci in older:
+        if ci["status"] in QUEUED or any(j["status"] in QUEUED for j in run_jobs(repo, ci["id"])):
+            run(["gh", "run", "cancel", str(ci["id"]), "--repo", repo], check=False)
+            summary(f"Cancelled Desk's CI at {short(ci['head_sha'])}, superseded and still waiting for a runner: "
+                    f"{ci['html_url']}")
+
+
+def until(fetch, done, minutes):
+    """`fetch()` once `done` with it, asked every 10 seconds for `minutes`; else None."""
+    end = time.time() + minutes * 60
+    while time.time() < end:
+        found = fetch()
+        if found and done(found):
+            return found
+        time.sleep(10)
+    return None
+
+
+def requeue(repo, ci):
+    """Queues Desk's CI run `ci` again, cancelled first while it still goes: its failed and
+    cancelled jobs, or all of it when that queues nothing. The attempt it queued again
+    after, or None when the run passed meanwhile."""
+    rid = str(ci["id"])
+
+    def fetch():
+        return gh_api(f"repos/{repo}/actions/runs/{rid}", check=False)
+
+    if ci["status"] != "completed":
+        run(["gh", "run", "cancel", rid, "--repo", repo], check=False)
+        ci = until(fetch, lambda r: r["status"] == "completed", 10)
+        if not ci:
+            raise RuntimeError(f"Desk's CI run {rid} was cancelled but never stopped")
+        if ci["conclusion"] == "success":
+            return None
+    attempt = ci.get("run_attempt", 1)
+    failed = run(["gh", "run", "rerun", rid, "--failed", "--repo", repo], check=False)
+    if failed.returncode != 0 or not until(fetch, lambda r: r.get("run_attempt", 1) > attempt, 2):
+        run(["gh", "run", "rerun", rid, "--repo", repo])
+    return attempt
+
+
+def gate_ci():
+    """release.yml's ci-gate: Desk's CI passed at the commit built (SHA), waited for as long
+    as it is queued or runs (GATE_HOURS at most), queued again when stuck or cancelled.
+    Nightlies held behind this one meanwhile are named."""
+    repo, sha, own = os.environ["GITHUB_REPOSITORY"], os.environ["SHA"], os.environ.get("GITHUB_RUN_ID", "")
+    start = time.time()
+    requeued_after, requeues, held = 0, 0, set()
+    while True:
+        try:
+            ci = ci_now(repo, sha)
+            jobs = run_jobs(repo, ci["id"]) if ci and ci["status"] != "completed" else []
+        except RuntimeError as e:
+            print(f"::warning::GitHub didn't answer, so the gate asks again: {e}")
+            time.sleep(120)
+            continue
+        waiting_jobs = stuck(jobs, datetime.datetime.now(datetime.timezone.utc))
+        verdict = gate_verdict(ci, waiting_jobs, requeued_after, requeues < REQUEUES)
+        if verdict == "pass":
+            summary(f"Desk's CI passed at {short(sha)}: {ci['html_url']}")
+            return 0
+        if verdict == "fail":
+            print(f"::error::Desk's CI at {short(sha)} ended {ci['conclusion']}, so it isn't published: {ci['html_url']}")
+            return 1
+        if verdict == "requeue":
+            why = "was cancelled" if ci["status"] == "completed" else f"left {', '.join(waiting_jobs)} waiting for a runner"
+            print(f"::warning::Desk's CI at {short(sha)} {why}, so it is queued again: {ci['html_url']}")
+            requeued_after = requeue(repo, ci) or requeued_after
+            requeues += 1
+            continue
+        waited = (time.time() - start) / 60
+        if not ci and waited > 15:
+            print(f"::error::Desk's CI never ran at {short(sha)}, so it isn't published")
+            return 1
+        if waited > GATE_HOURS * 60:
+            print(f"::error::Desk's CI at {short(sha)} was still {ci['status']} after {GATE_HOURS} hours, so it "
+                  f"isn't published yet: rerun this job once it passed. {ci['html_url']}")
+            return 1
+        behind = {r["html_url"] for r in workflow_runs(repo, NIGHTLY_WORKFLOW, QUEUED) if str(r["id"]) != own}
+        for url in sorted(behind - held):
+            summary(f"A nightly waits for this one, which waits for Desk's CI at {short(sha)}: {url}")
+        held |= behind
+        time.sleep(120)
+
+
+def waiting():
+    """nightly.yml's report: what this nightly, built and signed, waits for when its gate
+    gave up (`note`)."""
+    repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ.get("REF", "")
+    gate = gate_conclusion(run_jobs(repo, os.environ["GITHUB_RUN_ID"]))
+    output(note=waiting_note(gate, ci_now(repo, sha), sha) if SHA.match(sha) else "")
+
+
 def main():
     try:
         plan()
@@ -570,5 +793,7 @@ def main():
         print(f"::notice::No nightly tonight: {e}")
 
 
+COMMANDS = {"plan": main, "mac": mac, "supersede": supersede, "gate": gate_ci, "waiting": waiting}
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(COMMANDS[sys.argv[1] if len(sys.argv) > 1 else "plan"]())

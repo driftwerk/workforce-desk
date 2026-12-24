@@ -8,8 +8,9 @@ run-name: Nightly${{ inputs.dry_run && ' (dry run)' || '' }}
 # changes the app, hub.ref or vellev.ref, as often as that happens: one at a
 # time, and pushes that land while one runs coalesce into one more run, which
 # builds main's newest commit. It builds a commit at once and publishes it
-# once Desk's CI passed there (release.yml's ci_gate); never one whose CI
-# failed. Each night from 01:30 UTC a scheduled run is the fallback, tried
+# once Desk's CI passed there (release.yml's ci-gate, which waits for it as
+# long as it is queued or runs, up to five hours, and a rerun of it after);
+# never one whose CI failed. Each night from 01:30 UTC a scheduled run is the fallback, tried
 # again at 04:30 and 07:30 (GitHub starts a scheduled run late or drops it);
 # a scheduled try skips once a nightly is out that day. hub.ref follows the
 # hub Driftwerk runs through Hub follow's pull requests (hub-follow.yml),
@@ -114,14 +115,17 @@ jobs:
           path: notes/notes.md
           if-no-files-found: error
 
+  # Named for the commit it builds, which main's CI never cancels while this
+  # waits for it (nightly.py supersede).
   build:
-    name: Build
+    name: Build ${{ needs.plan.outputs.ref }}
     needs: plan
     if: needs.plan.outputs.build == 'true'
     permissions:
       contents: write
-      # release.yml reads Actions runs and artifacts (the Mac join, ci_gate).
-      actions: read
+      # release.yml reads Actions runs and artifacts (the Mac join), and its
+      # ci-gate queues Desk's CI again when it is stuck.
+      actions: write
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -143,11 +147,21 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # This run's jobs and Desk's CI: what a build that is ready waits for.
+      actions: read
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
+
+      - name: What a build that is ready waits for
+        id: waiting
+        if: needs.build.result == 'failure' || needs.build.result == 'cancelled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ needs.plan.outputs.ref }}
+        run: python3 -I .github/scripts/nightly.py waiting
 
       - name: Open, comment on or close the issue
         env:
@@ -162,4 +176,5 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           ATTENTION: ${{ needs.plan.outputs.attention }}
           AGAIN: ${{ needs.plan.outputs.again }}
+          WAITING: ${{ steps.waiting.outputs.note }}
         run: .github/scripts/report-issue.sh
