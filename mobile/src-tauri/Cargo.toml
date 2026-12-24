@@ -1,0 +1,29 @@
+[package]
+name = "desk-mobile"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Desk on the iPhone"
+
+[lib]
+name = "desk_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.4", features = [] }
+
+[dependencies]
+bytes = { workspace = true }
+desk-mobile-core = { workspace = true }
+desk-mobile-link = { workspace = true }
+percent-encoding = "2.3.2"
+security-framework = "3.7.0"
+serde = { workspace = true }
+tauri = { workspace = true }
+tauri-plugin-desk-device = { path = "../device" }
+tracing = { workspace = true }
+tracing-subscriber = "0.3.23"
+url = "2.5"
+uuid = { workspace = true }
+zeroize = { workspace = true }

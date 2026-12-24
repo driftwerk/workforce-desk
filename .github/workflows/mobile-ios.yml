@@ -1,0 +1,68 @@
+name: iPhone app
+
+# Lints the iPhone app and builds it for the simulator, unsigned: this repo
+# has no signing keys. Only for changes to it, since macOS runners are few;
+# its page, and the Rust that isn't for iOS alone, are checked in ci.yml.
+
+on:
+  pull_request:
+    paths:
+      - mobile/**
+      - hub.ref
+      - package-lock.json
+      - .github/workflows/mobile-ios.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mobile-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: iPhone — lint and simulator build
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: desk/mobile
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          path: desk
+          persist-credentials: false
+      - name: Read the hub ref
+        id: hub
+        run: echo "ref=$(tr -d '[:space:]' < ../hub.ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          repository: driftwerk/workforce
+          ref: ${{ steps.hub.outputs.ref }}
+          path: workforce-public-desk
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: rustup target add aarch64-apple-ios-sim
+      - run: command -v xcodegen || brew install xcodegen
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: desk/mobile
+      - name: Build the rich renderers
+        working-directory: workforce-public-desk/packages/rich
+        run: npm ci && npm run build
+      - name: Install
+        working-directory: desk
+        run: npm ci
+      - name: The page
+        run: npm run build
+      - name: Clippy
+        run: cargo clippy --workspace --target aarch64-apple-ios-sim -- -D warnings
+      - name: The Xcode project
+        run: npm run ios:init
+      - name: Simulator build
+        run: npm run tauri ios build -- --debug --target aarch64-sim --ci

@@ -1,0 +1,12 @@
+{
+  "name": "desk-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "cd .. && vite --config mobile/vite.config.ts",
+    "build": "cd .. && npm run phone:build",
+    "ios:init": "tauri ios init --ci && npm run ios:icon",
+    "ios:icon": "tauri icon ../src-tauri/icons/icon.png --ios-color '#111210' --output src-tauri/gen/icons && cp src-tauri/gen/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/"
+  }
+}

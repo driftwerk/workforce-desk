@@ -1,0 +1,98 @@
+use std::sync::Arc;
+
+use desk_mobile_core::Computers;
+use desk_mobile_link::{Code, NotPaired};
+use serde::Serialize;
+use tauri::async_runtime::spawn;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State, Wry};
+use tauri_plugin_desk_device::{Device, Scan};
+use uuid::Uuid;
+
+use crate::latest::Latest;
+use crate::{Command, Phone, said};
+
+/// The pairing under way, if there is one.
+#[derive(Default)]
+pub struct Pairing(Latest);
+
+/// What the page is told of it, step by step.
+#[derive(Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Step {
+    Scanned,
+    Words { words: [&'static str; 3] },
+    Paired { computer: Uuid },
+    Ended { why: End },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum End {
+    Cancelled,
+    NoCamera,
+    NotACode,
+    Expired,
+    Declined,
+    Offline,
+    Unreachable,
+    UpdatePhone,
+    UpdateDesk,
+    Failed,
+}
+
+impl End {
+    fn of(why: NotPaired, offline: bool) -> Self {
+        match why {
+            NotPaired::Expired => Self::Expired,
+            NotPaired::Declined => Self::Declined,
+            NotPaired::Unreachable if offline => Self::Offline,
+            NotPaired::Unreachable => Self::Unreachable,
+            NotPaired::UpdatePhone => Self::UpdatePhone,
+            NotPaired::UpdateComputer => Self::UpdateDesk,
+            NotPaired::Failed => Self::Failed,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn pair_scan(app: AppHandle, pairing: State<'_, Pairing>, events: Channel<Step>) {
+    pairing.0.stop();
+    pairing.0.replace(spawn(async move {
+        let last = match paired(&app, &events).await {
+            Ok(computer) => Step::Paired { computer },
+            Err(why) => Step::Ended { why },
+        };
+        let _ = events.send(last);
+    }));
+}
+
+#[tauri::command]
+pub fn pair_cancel(device: Phone<'_>, pairing: State<'_, Pairing>) -> Command {
+    pairing.0.stop();
+    device.stop_scan().map_err(said)
+}
+
+async fn paired(app: &AppHandle, events: &Channel<Step>) -> Result<Uuid, End> {
+    let device = app.state::<Device<Wry>>();
+    let failed = |why| {
+        tracing::error!(error = %why, "a code couldn't be scanned");
+        End::Failed
+    };
+    let text = match device.scan().await.map_err(failed)? {
+        Scan::Seen { text } => text,
+        Scan::Cancelled => return Err(End::Cancelled),
+        Scan::NoCamera => return Err(End::NoCamera),
+    };
+    let code = Code::read(&text).ok_or(End::NotACode)?;
+    let phone = device.name().await.map_err(failed)?;
+    let tell = |step| {
+        let _ = events.send(step);
+    };
+    tell(Step::Scanned);
+    let computers = Arc::clone(app.state::<Arc<Computers>>().inner());
+    computers
+        .pair(&code, &phone, |words| tell(Step::Words { words }))
+        .await
+        .map_err(|why| End::of(why, computers.is_offline()))
+}

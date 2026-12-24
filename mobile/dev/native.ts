@@ -46,6 +46,8 @@ export class StubNative {
   /** What scanning a code comes to, step by step. */
   pairing: Pairing[] = [];
   computers: Computer[] = [];
+  /** What the iPhone's own parts were last told to be. */
+  style = "system";
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { computer: string; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
@@ -154,6 +156,9 @@ export class StubNative {
         this.pairing.forEach(say);
         return;
       }
+      case "style_set":
+        this.style = args.style as string;
+        return;
       case "open_link":
         this.opened.push(args.url as string);
         return;

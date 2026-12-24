@@ -1,0 +1,134 @@
+//! What the phone app needs of the iPhone itself. The page can call none of
+//! it: only the app's own commands do.
+
+#![cfg(target_os = "ios")]
+
+use std::path::Path;
+
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::plugin::mobile::PluginInvokeError;
+use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
+use tauri::{Manager, Runtime};
+
+tauri::ios_plugin_binding!(init_plugin_desk_device);
+
+type Result<T> = std::result::Result<T, PluginInvokeError>;
+
+/// What came of looking for a code.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Scan {
+    Seen { text: String },
+    Cancelled,
+    NoCamera,
+}
+
+/// How the iPhone draws what is its own: its status bar and keyboard.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Style {
+    Light,
+    Dark,
+    System,
+}
+
+pub struct Device<R: Runtime>(PluginHandle<R>);
+
+impl<R: Runtime> Device<R> {
+    /// Shows the camera behind the page until it sees a QR code.
+    pub async fn scan(&self) -> Result<Scan> {
+        self.0.run_mobile_plugin_async("scan", ()).await
+    }
+
+    /// Doesn't wait for the camera, but one asked for after this is another.
+    pub fn stop_scan(&self) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("stopScan", ())
+            .map(drop)
+    }
+
+    /// Tells `hears` what the phone is online over, or none, now and at each
+    /// change.
+    pub fn follow_network(
+        &self,
+        hears: impl Fn(Option<String>) + Send + Sync + 'static,
+    ) -> Result<()> {
+        #[derive(Serialize)]
+        struct Follow {
+            events: Channel,
+        }
+        #[derive(Deserialize)]
+        struct Path {
+            over: Option<String>,
+        }
+        let events = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(path) = body {
+                hears(serde_json::from_str::<Path>(&path)?.over);
+            }
+            Ok(())
+        });
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("followNetwork", Follow { events })
+            .map(drop)
+    }
+
+    pub async fn set_style(&self, style: Style) -> Result<()> {
+        #[derive(Serialize)]
+        struct Args {
+            style: Style,
+        }
+        self.does("setStyle", Args { style }).await
+    }
+
+    /// Opens an address outside the app.
+    pub async fn open(&self, url: &str) -> Result<()> {
+        #[derive(Serialize)]
+        struct Address<'a> {
+            url: &'a str,
+        }
+        self.does("open", Address { url }).await
+    }
+
+    pub async fn open_settings(&self) -> Result<()> {
+        self.does("openSettings", ()).await
+    }
+
+    /// Makes `folder`, and has the phone's backups leave it out.
+    pub fn keep_out_of_backups(&self, folder: &Path) -> Result<()> {
+        #[derive(Serialize)]
+        struct Folder<'a> {
+            path: &'a Path,
+        }
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("keepOutOfBackups", Folder { path: folder })
+            .map(drop)
+    }
+
+    /// What the iPhone calls itself.
+    pub async fn name(&self) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Named {
+            name: String,
+        }
+        let named: Named = self.0.run_mobile_plugin_async("name", ()).await?;
+        Ok(named.name)
+    }
+
+    async fn does(&self, command: &str, args: impl Serialize) -> Result<()> {
+        self.0
+            .run_mobile_plugin_async::<IgnoredAny>(command, args)
+            .await
+            .map(drop)
+    }
+}
+
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("desk-device")
+        .setup(|app, api| {
+            app.manage(Device(api.register_ios_plugin(init_plugin_desk_device)?));
+            Ok(())
+        })
+        .build()
+}

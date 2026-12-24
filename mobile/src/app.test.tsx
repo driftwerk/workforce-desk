@@ -924,5 +924,8 @@ describe("settings", () => {
     press("Day");
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe("light"));
     expect(localStorage.getItem("theme")).toBe("day");
+    await waitFor(() => expect(native.style).toBe("light"));
+    press("As the iPhone");
+    await waitFor(() => expect(native.style).toBe("system"));
   });
 });

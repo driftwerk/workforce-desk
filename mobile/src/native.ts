@@ -69,6 +69,10 @@ export const scanAndPair = (heard: (said: Pairing) => void): Promise<void> => in
 
 export const cancelPairing = (): Promise<void> => invoke("pair_cancel");
 
+/** Which of light and dark the iPhone's own parts take: its status bar and
+ *  keyboard. */
+export const setStyle = (style: "light" | "dark" | "system"): Promise<void> => invoke("style_set", { style });
+
 export const openSettings = (): Promise<void> => invoke("open_settings");
 
 /** Opens a web or mail address outside the app. */

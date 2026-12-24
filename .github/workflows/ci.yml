@@ -84,7 +84,7 @@ jobs:
 
   # The phone app's own workspace, which Desk's builds never compile.
   mobile-link:
-    name: Phone — the link's lint and tests
+    name: Phone — lint and tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

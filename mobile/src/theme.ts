@@ -4,6 +4,7 @@ import type { Theme } from "../../src/theme/tokens";
 import { themeOf, type Appearance } from "./appearance";
 import { paired, useComputers } from "./computers";
 import { useLive } from "./live";
+import { setStyle } from "./native";
 
 /** As Desk looks on the person's computer, or one of Desk's own modes. */
 export type Choice = "desk" | Mode;
@@ -40,11 +41,13 @@ export const useLooks = (): { offered: Choice[]; choice: Choice } => {
   };
 };
 
-const useLook = (): Theme => {
+/** The theme in force, and whether the iPhone's light and dark choose it. */
+const useLook = (): { theme: Theme; follows: boolean } => {
   const appearance = useAppearance();
   const { choice } = useLooks();
   const dark = useThemeStore((s) => s.systemDark);
-  return useMemo(() => (choice === "desk" && appearance ? themeOf(appearance, dark) : resolveTheme(choice, [], dark)), [choice, appearance, dark]);
+  const theme = useMemo(() => (choice === "desk" && appearance ? themeOf(appearance, dark) : resolveTheme(choice, [], dark)), [choice, appearance, dark]);
+  return { theme, follows: choice === "system" || (choice === "desk" && !appearance?.chosen) };
 };
 
 /** Whether the theme in force is known: how a computer's Desk looked comes
@@ -61,11 +64,15 @@ const useLookKnown = (): boolean => {
 /** Paints the theme in force once it's known, which the return value says,
  *  and follows the iPhone's light and dark. */
 export const usePaintedTheme = (): boolean => {
-  const theme = useLook();
+  const { theme, follows } = useLook();
+  const style = follows ? "system" : theme.dark ? "dark" : "light";
   const known = useLookKnown();
   useLayoutEffect(() => {
     if (known) applyTheme(theme);
   }, [theme, known]);
+  useEffect(() => {
+    if (known) setStyle(style).catch((e: unknown) => console.warn("the iPhone’s own parts weren’t restyled:", e));
+  }, [style, known]);
   useEffect(() => {
     const dark = darkness();
     const follow = () => useThemeStore.getState().setSystemDark(dark.matches);
