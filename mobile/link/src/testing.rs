@@ -1,13 +1,13 @@
-//! A computer, and the relay in front of it.
+//! A computer, and the relay in front of it, for tests.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use futures_util::{SinkExt as _, StreamExt as _};
+use futures_util::{FutureExt as _, SinkExt as _, StreamExt as _};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Incoming;
 use hyper::header::{CONNECTION, CONTENT_TYPE, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, UPGRADE};
@@ -23,43 +23,53 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 use uuid::Uuid;
 use workforce_phone_link::envelope::{Opening, Reason};
 use workforce_phone_link::{
-    Admission, Connection, Event, LinkKeys, Paired, RoomId, Secret, Welcome, Who, Words,
+    Admission, Connection, Event, LinkKeys, Paired, PublicKey, ResetReason, RoomId, Secret,
+    Welcome, Who, Words,
 };
 
 use crate::known::{Code, Known};
 use crate::line::Streams;
 use crate::wire::{Dial, Way};
 
-pub(crate) const LONG: usize = 3 * 1024 * 1024;
+pub const LONG: usize = 3 * 1024 * 1024;
 
 /// What the next phone to dial meets.
-pub(crate) enum Next {
+pub enum Next {
     /// The relay turns it away.
     Closed(Reason),
     Welcomed(Welcome),
     /// The computer never says a word.
     Silent,
+    /// The person takes this long to say no.
+    Declined(Duration),
+    /// The computer says it removed the phone, and is gone before it hears
+    /// that it erased itself.
+    RemovedAndLost,
 }
 
-pub(crate) struct Computer {
+pub struct Computer {
     keys: LinkKeys,
-    phone_keys: LinkKeys,
+    /// The keys of the phones it knows.
+    phones: Mutex<HashMap<Uuid, PublicKey>>,
     room: RoomId,
-    phone: Uuid,
     secret: Secret,
     next: Mutex<VecDeque<Next>>,
-    pub(crate) dials: AtomicUsize,
-    pub(crate) erased: AtomicBool,
-    pub(crate) words: Mutex<Option<Words>>,
-    pub(crate) asked: Arc<Mutex<Vec<String>>>,
+    pub dials: AtomicUsize,
+    pub erased: AtomicBool,
+    pub words: Mutex<Option<Words>>,
+    /// The key each phone was introduced by, in turn.
+    pub introduced: Mutex<Vec<PublicKey>>,
+    /// How many of what it was asked were let go of before it answered.
+    pub cancelled: AtomicUsize,
+    pub asked: Arc<Mutex<Vec<String>>>,
     /// Ends the connection there is.
-    pub(crate) hang_up: Notify,
+    pub hang_up: Notify,
     /// Said as each connection ends.
-    pub(crate) left: Notify,
+    pub left: Notify,
 }
 
 /// Lets a phone in, with what it keeps where it was just paired.
-pub(crate) fn ready(paired: Option<Paired>) -> Welcome {
+pub fn ready(paired: Option<Paired>) -> Welcome {
     Welcome::Ready {
         protocol: 1,
         features: Vec::new(),
@@ -69,26 +79,35 @@ pub(crate) fn ready(paired: Option<Paired>) -> Welcome {
     }
 }
 
+/// What a phone that was just paired keeps.
+pub fn paired() -> Paired {
+    Paired {
+        phone: Uuid::new_v4(),
+        pass: Secret::generate(),
+    }
+}
+
 impl Computer {
     /// One that welcomes a phone, once `next` has happened in turn.
-    pub(crate) fn new(next: impl IntoIterator<Item = Next>) -> Arc<Self> {
+    pub fn new(next: impl IntoIterator<Item = Next>) -> Arc<Self> {
         Arc::new(Self {
             keys: LinkKeys::generate().unwrap(),
-            phone_keys: LinkKeys::generate().unwrap(),
+            phones: Mutex::default(),
             room: RoomId([7; 32]),
-            phone: Uuid::from_u128(1),
             secret: Secret::generate(),
             next: Mutex::new(next.into_iter().collect()),
             dials: AtomicUsize::new(0),
             erased: AtomicBool::new(false),
             words: Mutex::new(None),
+            introduced: Mutex::default(),
+            cancelled: AtomicUsize::new(0),
             asked: Arc::default(),
             hang_up: Notify::new(),
             left: Notify::new(),
         })
     }
 
-    pub(crate) fn code(&self) -> Code {
+    pub fn code(&self) -> Code {
         Code {
             relay: "https://relay.example".parse().unwrap(),
             room: self.room,
@@ -99,23 +118,27 @@ impl Computer {
         }
     }
 
-    pub(crate) fn known(&self) -> Known {
+    /// What a phone that paired with it before keeps.
+    pub fn known(&self) -> Known {
         let code = self.code();
+        let keys = LinkKeys::generate().unwrap();
+        let Paired { phone, pass } = paired();
+        self.phones.lock().unwrap().insert(phone, keys.public());
         Known {
             relay: code.relay,
             room: code.room,
             key: code.key,
-            phone: self.phone,
-            pass: Secret::generate(),
-            keys: self.phone_keys.clone(),
+            phone,
+            pass,
+            keys,
         }
     }
 
-    pub(crate) fn dialed(&self) -> usize {
+    pub fn dialed(&self) -> usize {
         self.dials.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn dial(self: &Arc<Self>) -> Dial {
+    pub fn dial(self: &Arc<Self>) -> Dial {
         let computer = Arc::clone(self);
         Arc::new(move |_, opening| {
             let computer = Arc::clone(&computer);
@@ -126,15 +149,14 @@ impl Computer {
     fn dialed_by(self: Arc<Self>, opening: Opening) -> Result<Way, Reason> {
         self.dials.fetch_add(1, Ordering::SeqCst);
         let next = self.next.lock().unwrap().pop_front();
-        let welcome = match next.unwrap_or(Next::Welcomed(self.lets_in(&opening))) {
-            Next::Closed(reason) => return Err(reason),
-            Next::Welcomed(welcome) => Some(welcome),
-            Next::Silent => None,
-        };
+        let next = next.unwrap_or(Next::Welcomed(self.lets_in(&opening)));
+        if let Next::Closed(reason) = next {
+            return Err(reason);
+        }
         let (to_phone, comes) = mpsc::channel(4);
         let (goes, from_phone) = mpsc::channel(4);
         tokio::spawn(async move {
-            let reason = self.answer(&opening, welcome, &to_phone, from_phone).await;
+            let reason = self.answer(&opening, next, &to_phone, from_phone).await;
             self.left.notify_one();
             let _ = to_phone.send(Err(reason)).await;
         });
@@ -142,28 +164,32 @@ impl Computer {
     }
 
     fn lets_in(&self, opening: &Opening) -> Welcome {
-        ready(matches!(opening.who(), Who::Offer(_)).then(|| Paired {
-            phone: self.phone,
-            pass: Secret::generate(),
-        }))
+        ready(matches!(opening.who(), Who::Offer(_)).then(paired))
     }
 
     async fn answer(
         &self,
         opening: &Opening,
-        welcome: Option<Welcome>,
+        next: Next,
         to_phone: &mpsc::Sender<Result<Bytes, Reason>>,
         mut from_phone: mpsc::Receiver<Bytes>,
     ) -> Reason {
         let admission = match opening.who() {
             Who::Phone(phone) => Admission::Paired {
                 phone,
-                key: self.phone_keys.public(),
+                key: self.phones.lock().unwrap()[&phone],
             },
             Who::Offer(offer) => Admission::Offer {
                 offer,
                 key: self.secret.offer_key(),
             },
+        };
+        let hears = !matches!(next, Next::RemovedAndLost);
+        let (welcome, after) = match next {
+            Next::Welcomed(welcome) => (Some(welcome), Duration::ZERO),
+            Next::RemovedAndLost => (Some(Welcome::Removed), Duration::ZERO),
+            Next::Declined(after) => (Some(Welcome::Declined), after),
+            Next::Closed(_) | Next::Silent => (None, Duration::ZERO),
         };
         let mut link = Connection::answer(&self.room, &self.keys, &admission).unwrap();
         let mut streams = Streams::default();
@@ -183,8 +209,20 @@ impl Computer {
             };
             match event {
                 Some(Event::Greeted(_)) => self.greet(&mut link, welcome.as_ref()),
-                Some(Event::Introduced { words, .. }) => {
+                Some(Event::Introduced { key, words, .. }) => {
+                    self.introduced.lock().unwrap().push(key);
+                    if let Some(Welcome::Ready {
+                        paired: Some(paired),
+                        ..
+                    }) = &welcome
+                    {
+                        self.phones.lock().unwrap().insert(paired.phone, key);
+                    }
                     *self.words.lock().unwrap() = Some(words);
+                    while let Some(message) = link.outgoing(Instant::now()).unwrap() {
+                        let _ = to_phone.send(Ok(message.into())).await;
+                    }
+                    tokio::time::sleep(after).await;
                     self.greet(&mut link, welcome.as_ref());
                 }
                 Some(Event::Opened { stream, .. }) => {
@@ -192,8 +230,17 @@ impl Computer {
                     streams.add(stream, ours);
                     tokio::spawn(serve(theirs, Arc::clone(&self.asked)));
                 }
-                Some(Event::Erased) => self.erased.store(true, Ordering::SeqCst),
-                other => streams.hear(other),
+                Some(Event::Erased) if hears => {
+                    self.erased.store(true, Ordering::SeqCst);
+                    return Reason::Ended;
+                }
+                Some(Event::Erased) => return Reason::Lost,
+                other => {
+                    if let Some(Event::Reset(_, ResetReason::Cancelled)) = &other {
+                        self.cancelled.fetch_add(1, Ordering::SeqCst);
+                    }
+                    streams.hear(other);
+                }
             }
         }
     }
@@ -221,8 +268,11 @@ async fn hub(
     asked.lock().unwrap().push(path.clone());
     if let Some(key) = request.headers().get(SEC_WEBSOCKET_KEY).cloned() {
         return Ok(match path.as_str() {
-            "/ws/echo" => {
-                tokio::spawn(echo(request));
+            "/ws/echo" | "/ws/deaf" => {
+                tokio::spawn(match path.as_str() {
+                    "/ws/echo" => echo(request).boxed(),
+                    _ => deaf(request).boxed(),
+                });
                 Response::builder()
                     .status(StatusCode::SWITCHING_PROTOCOLS)
                     .header(UPGRADE, "websocket")
@@ -247,6 +297,11 @@ async fn hub(
         .header(CONTENT_TYPE, "text/plain")
         .body(Full::new(body))
         .unwrap())
+}
+
+async fn deaf(request: Request<Incoming>) {
+    let _unread = hyper::upgrade::on(request).await.unwrap();
+    std::future::pending().await
 }
 
 async fn echo(request: Request<Incoming>) {

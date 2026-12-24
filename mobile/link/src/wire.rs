@@ -74,7 +74,7 @@ async fn dial(url: &str, opening: &Opening, connector: Connector) -> Result<Way,
     let dialed = connect_async_tls_with_config(url, Some(config), true, Some(connector));
     let (mut socket, _) = timeout(CONNECT_WITHIN, dialed)
         .await
-        .map_err(|_| Reason::Quiet)?
+        .map_err(|_| Reason::Lost)?
         .map_err(|why| {
             tracing::info!(error = %why, "the relay couldn't be reached");
             Reason::Lost
@@ -142,7 +142,7 @@ where
     loop {
         let message = timeout(QUIET_WITHIN, stream.next())
             .await
-            .map_err(|_| Reason::Quiet)?
+            .map_err(|_| Reason::Lost)?
             .and_then(Result::ok)
             .ok_or(Reason::Lost)?;
         match message {

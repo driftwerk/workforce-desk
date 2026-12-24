@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use tokio::time::{Instant, timeout};
 use workforce_phone_link::envelope::{Opening, Reason};
 use workforce_phone_link::{Access, Connection, Event, Introduction, LinkKeys};
 
@@ -8,8 +9,12 @@ use crate::meet::{Greeting, Meeting, Met, hello};
 use crate::wire::Dial;
 
 const WORDS_WITHIN: Duration = Duration::from_secs(10);
-/// A little longer than a code lasts.
-const ALLOWED_WITHIN: Duration = Duration::from_secs(150);
+/// How long a computer shows the words for, and then tells the phone the same
+/// as when the person says no.
+const ASKED_FOR: Duration = Duration::from_secs(10 * 60);
+/// Longer than that and than letting the phone in takes: a computer's own
+/// answer always comes first.
+const ALLOWED_WITHIN: Duration = Duration::from_secs(11 * 60);
 
 /// Why a code connected nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +23,8 @@ pub enum NotPaired {
     Expired,
     /// The person said no on the computer.
     Declined,
+    /// Nobody answered on the computer in time.
+    Late,
     /// The relay, or the computer behind it, can't be reached.
     Unreachable,
     UpdatePhone,
@@ -37,15 +44,21 @@ impl From<Reason> for NotPaired {
     }
 }
 
-/// Pairs with the computer that shows `code`, as the phone called `name`.
+/// Pairs with the computer that shows `code`, as the phone called `name`: by
+/// the keys it is `known` by there, if it is, so that the computer ends that
+/// pairing rather than keep two of one phone.
 /// `words` is given the three for the person to compare. Dropped, it gives up.
 pub async fn pair(
     code: &Code,
     name: &str,
+    known: Option<&Known>,
     dial: &Dial,
     words: impl FnOnce([&'static str; 3]),
 ) -> Result<(Known, Greeting), NotPaired> {
-    let keys = LinkKeys::generate().map_err(|_| NotPaired::Failed)?;
+    let keys = match known.filter(|known| known.shows(code)) {
+        Some(known) => known.keys.clone(),
+        None => LinkKeys::generate().map_err(|_| NotPaired::Failed)?,
+    };
     let access = Access::Offer {
         offer: code.offer,
         secret: code.secret.clone(),
@@ -55,11 +68,14 @@ pub async fn pair(
         .map_err(|_| NotPaired::Failed)?;
     let opening = Opening::offer(code.room, code.offer, &code.secret);
     let mut meeting = Meeting::new(link, dial(code.relay.clone(), opening).await?);
-    match meeting.next(WORDS_WITHIN).await? {
+    let said = timeout(WORDS_WITHIN, meeting.next()).await;
+    match said.unwrap_or(Err(Reason::Away))? {
         Event::Words(shown) => words(shown.0),
         _ => return Err(NotPaired::Failed),
     }
-    match meeting.welcomed(ALLOWED_WITHIN).await? {
+    let asked = Instant::now();
+    let answer = timeout(ALLOWED_WITHIN, meeting.welcomed()).await;
+    match answer.map_err(|_| NotPaired::Late)?? {
         Met::Ready(_, greeting, Some(paired)) => {
             let known = Known {
                 relay: code.relay.clone(),
@@ -71,6 +87,7 @@ pub async fn pair(
             };
             Ok((known, greeting))
         }
+        Met::Declined if asked.elapsed() + WORDS_WITHIN >= ASKED_FOR => Err(NotPaired::Late),
         Met::Declined => Err(NotPaired::Declined),
         Met::UpdatePhone => Err(NotPaired::UpdatePhone),
         Met::UpdateComputer => Err(NotPaired::UpdateComputer),

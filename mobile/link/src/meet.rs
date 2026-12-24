@@ -11,7 +11,8 @@ use crate::wire::{Dial, Way};
 /// The version of the requests this app makes.
 const PROTOCOL: u32 = 1;
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
-const FAREWELL_WITHIN: Duration = Duration::from_secs(3);
+/// Longer than a computer takes to write down that it was told.
+const TOLD_WITHIN: Duration = Duration::from_secs(15);
 
 /// What a computer says of itself as it lets this phone in.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -58,7 +59,9 @@ pub(crate) async fn meet(known: &Known, dial: &Dial) -> Result<Met, Reason> {
         Connection::dial(&known.room, &known.keys, &known.key, &access, &hello()).map_err(broke)?;
     let opening = Opening::paired(known.room, known.phone, known.pass.clone());
     let way = dial(known.relay.clone(), opening).await?;
-    Meeting::new(link, way).welcomed(ANSWER_WITHIN).await
+    timeout(ANSWER_WITHIN, Meeting::new(link, way).welcomed())
+        .await
+        .unwrap_or(Err(Reason::Away))
 }
 
 impl Meeting {
@@ -70,21 +73,22 @@ impl Meeting {
     }
 
     /// What the computer says next, once it has been sent all there is to say.
-    pub(crate) async fn next(&mut self, within: Duration) -> Result<Event, Reason> {
-        let event = async {
-            loop {
-                self.send_all().await?;
-                let message = self.way.comes.recv().await.unwrap_or(Err(Reason::Lost))?;
-                if let Some(event) = self.link.receive(&message, Instant::now()).map_err(broke)? {
-                    return Ok(event);
-                }
+    pub(crate) async fn next(&mut self) -> Result<Event, Reason> {
+        loop {
+            self.send_all().await?;
+            let message = self.heard().await?;
+            if let Some(event) = self.link.receive(&message, Instant::now()).map_err(broke)? {
+                return Ok(event);
             }
-        };
-        timeout(within, event).await.unwrap_or(Err(Reason::Quiet))
+        }
     }
 
-    pub(crate) async fn welcomed(mut self, within: Duration) -> Result<Met, Reason> {
-        Ok(match self.next(within).await? {
+    async fn heard(&mut self) -> Result<Bytes, Reason> {
+        self.way.comes.recv().await.unwrap_or(Err(Reason::Lost))
+    }
+
+    pub(crate) async fn welcomed(mut self) -> Result<Met, Reason> {
+        Ok(match self.next().await? {
             Event::Welcomed(Welcome::Ready {
                 computer,
                 may_run,
@@ -110,19 +114,23 @@ impl Meeting {
         Ok(())
     }
 
-    /// Tells the computer that what this phone kept of it is gone, and waits
-    /// for the connection to close behind it.
+    /// Tells the computer that what this phone kept of it is gone. It has
+    /// heard only once it ends the connection itself.
     pub(crate) async fn erased(mut self) -> Result<(), Reason> {
         self.link.erased().map_err(broke)?;
-        let said = async {
+        let told = async {
             self.send_all().await?;
-            drop(self.way.goes);
-            while let Some(Ok(_)) = self.way.comes.recv().await {}
-            Ok(())
+            loop {
+                match self.heard().await {
+                    Ok(_) => {}
+                    Err(Reason::Ended) => return Ok(()),
+                    Err(reason) => return Err(reason),
+                }
+            }
         };
-        timeout(FAREWELL_WITHIN, said)
+        timeout(TOLD_WITHIN, told)
             .await
-            .unwrap_or(Err(Reason::Quiet))
+            .unwrap_or(Err(Reason::Away))
     }
 
     pub(crate) fn into_parts(self) -> (Connection, Way) {

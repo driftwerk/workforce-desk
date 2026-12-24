@@ -15,6 +15,8 @@ use crate::keep::{Erase, Link, State};
 use crate::pair::{NotPaired, pair};
 use crate::testing::{Computer, LONG, Next, ready};
 
+const MINUTE: Duration = Duration::from_secs(60);
+
 struct Erased {
     times: Arc<AtomicUsize>,
     erase: Erase,
@@ -31,7 +33,12 @@ fn erasing(works: bool) -> Erased {
 }
 
 fn kept(computer: &Arc<Computer>) -> Link {
-    Link::keep(computer.known(), computer.dial(), erasing(true).erase)
+    Link::keep(
+        computer.known(),
+        computer.dial(),
+        erasing(true).erase,
+        false,
+    )
 }
 
 async fn until(link: &Link, is: impl Fn(&State) -> bool) -> State {
@@ -59,6 +66,7 @@ mod pairing {
         let (known, greeting) = pair(
             &computer.code(),
             "Sam’s iPhone",
+            None,
             &computer.dial(),
             |words| {
                 shown = Some(words);
@@ -73,7 +81,7 @@ mod pairing {
 
     async fn ends(next: Next) -> NotPaired {
         let computer = Computer::new([next]);
-        pair(&computer.code(), "Phone", &computer.dial(), |_| {})
+        pair(&computer.code(), "Phone", None, &computer.dial(), |_| {})
             .await
             .unwrap_err()
     }
@@ -90,11 +98,29 @@ mod pairing {
                 Next::Welcomed(Welcome::UpdateComputer),
                 NotPaired::UpdateComputer,
             ),
-            (Next::Silent, NotPaired::Unreachable),
+            (Next::Silent, NotPaired::Late),
+            (Next::Declined(MINUTE), NotPaired::Declined),
+            (Next::Declined(10 * MINUTE), NotPaired::Late),
+            (Next::Declined(60 * MINUTE), NotPaired::Late),
         ];
         for (next, why) in ways {
             assert_eq!(ends(next).await, why);
         }
+    }
+
+    #[tokio::test]
+    async fn a_computer_knows_a_phone_it_had_by_its_keys_and_no_other_does() {
+        let computer = Computer::new([]);
+        let known = computer.known();
+        let other = Computer::new([]);
+        for by in [Some(&known), None, Some(&other.known())] {
+            let (code, dial) = (computer.code(), computer.dial());
+            let (now, _) = pair(&code, "Phone", by, &dial, |_| {}).await.unwrap();
+            assert_ne!(now.phone, known.phone);
+        }
+        let introduced = computer.introduced.lock().unwrap();
+        let same = introduced.iter().map(|key| *key == known.keys.public());
+        assert_eq!(same.collect::<Vec<_>>(), [true, false, false]);
     }
 }
 
@@ -211,6 +237,32 @@ mod asking {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn those_given_up_leave_room_for_others_and_are_cancelled() {
+        const AT_ONCE: usize = 64;
+        let computer = Computer::new([]);
+        let link = kept(&computer);
+        online(&link).await;
+        let asked = join_all((0..AT_ONCE).map(|_| link.request("POST", "/never", None)));
+        let no_room = async {
+            while computer.asked.lock().unwrap().len() < AT_ONCE {
+                sleep(Duration::from_millis(5)).await;
+            }
+            let from = Instant::now();
+            let failed = link.request("POST", "/echo", None).await;
+            assert_eq!(failed, Err(Failed::NotConnected));
+            assert!(from.elapsed() < Duration::from_secs(11));
+        };
+        let (failed, ()) = tokio::join!(asked, no_room);
+        assert!(failed.iter().all(|answer| *answer == Err(Failed::Late)));
+
+        let answer = link.request("GET", "/long", None).await.unwrap();
+        assert_eq!(answer.status, 200);
+        assert_eq!(computer.cancelled.load(Ordering::SeqCst), AT_ONCE);
+        let asked = computer.asked.lock().unwrap();
+        assert!(!asked.contains(&"/echo".to_owned()), "it was sent late");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn nothing_waits_for_long_without_a_connection() {
         let away = || Next::Closed(Reason::Away);
         let link = kept(&Computer::new(std::iter::repeat_with(away).take(50)));
@@ -251,6 +303,35 @@ mod staying_connected {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn one_that_keeps_breaking_is_tried_ever_more_slowly() {
+        let computer = Computer::new([]);
+        let link = kept(&computer);
+        let from = Instant::now();
+        for _ in 0..6 {
+            online(&link).await;
+            computer.hang_up.notify_one();
+            until(&link, |state| !matches!(state, State::Online(_))).await;
+        }
+        online(&link).await;
+        assert!(from.elapsed() > Duration::from_secs(1 + 2 + 4 + 8 + 16 + 32));
+
+        sleep(2 * MINUTE).await;
+        computer.hang_up.notify_one();
+        until(&link, |state| !matches!(state, State::Online(_))).await;
+        let from = Instant::now();
+        online(&link).await;
+        assert!(from.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_the_relay_turns_away_for_coming_often_stays_away_a_minute() {
+        let link = kept(&Computer::new([Next::Closed(Reason::TooMany)]));
+        let from = Instant::now();
+        online(&link).await;
+        assert!(from.elapsed() >= MINUTE);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn waking_connects_at_once_even_over_one_that_seems_fine() {
         let computer = Computer::new([]);
         let link = kept(&computer);
@@ -266,10 +347,10 @@ mod staying_connected {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_silent_computer_is_quiet() {
+    async fn a_silent_computer_is_away() {
         let silent = || Next::Silent;
         let link = kept(&Computer::new(std::iter::repeat_with(silent).take(50)));
-        until(&link, |state| *state == State::Down(Reason::Quiet)).await;
+        until(&link, |state| *state == State::Down(Reason::Away)).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -324,7 +405,7 @@ mod being_removed {
     async fn erases_then_says_so_then_never_comes_back() {
         let computer = Computer::new([removed()]);
         let Erased { times, erase } = erasing(true);
-        let link = Link::keep(computer.known(), computer.dial(), erase);
+        let link = Link::keep(computer.known(), computer.dial(), erase, false);
         until(&link, |state| *state == State::Removed).await;
         assert_eq!(times.load(Ordering::SeqCst), 1);
         assert!(computer.erased.load(Ordering::SeqCst));
@@ -337,10 +418,36 @@ mod being_removed {
     async fn says_nothing_of_what_couldnt_be_erased() {
         let computer = Computer::new([removed(), removed()]);
         let Erased { times, erase } = erasing(false);
-        let link = Link::keep(computer.known(), computer.dial(), erase);
+        let link = Link::keep(computer.known(), computer.dial(), erase, false);
         online(&link).await;
         assert_eq!(times.load(Ordering::SeqCst), 2);
         assert!(!computer.erased.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn is_said_again_until_the_computer_has_heard() {
+        let lost = || Next::RemovedAndLost;
+        let computer = Computer::new([lost(), Next::Closed(Reason::Away), lost(), removed()]);
+        let Erased { times, erase } = erasing(true);
+        let link = Link::keep(computer.known(), computer.dial(), erase, false);
+        until(&link, |state| *state == State::Removed).await;
+        assert_eq!(computer.dialed(), 4);
+        assert_eq!(times.load(Ordering::SeqCst), 3);
+        assert!(computer.erased.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn is_over_once_the_relay_refuses_a_phone_that_was_told() {
+        let refused = || Next::Closed(Reason::Refused);
+        let computer = Computer::new([Next::RemovedAndLost, refused(), refused()]);
+        for removed_before in [false, true] {
+            let Erased { times, erase } = erasing(true);
+            let (known, dial) = (computer.known(), computer.dial());
+            let link = Link::keep(known, dial, erase, removed_before);
+            until(&link, |state| *state == State::Removed).await;
+            assert!(times.load(Ordering::SeqCst) > 0);
+        }
+        assert_eq!(computer.dialed(), 3);
     }
 
     #[tokio::test(start_paused = true)]
@@ -348,7 +455,7 @@ mod being_removed {
         let refused = || Next::Closed(Reason::Refused);
         let computer = Computer::new(std::iter::repeat_with(refused).take(8));
         let Erased { times, erase } = erasing(true);
-        let link = Link::keep(computer.known(), computer.dial(), erase);
+        let link = Link::keep(computer.known(), computer.dial(), erase, false);
         until(&link, |state| *state == State::Down(Reason::Refused)).await;
         online(&link).await;
         assert_eq!(times.load(Ordering::SeqCst), 0);

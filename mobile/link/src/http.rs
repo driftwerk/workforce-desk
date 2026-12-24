@@ -7,6 +7,8 @@ use hyper::client::conn::http1;
 use hyper::header::{CONNECTION, CONTENT_TYPE, HOST};
 use hyper_util::rt::TokioIo;
 use tokio::io::DuplexStream;
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Error as SocketError;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -14,8 +16,9 @@ use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 use workforce_phone_link::Priority;
 
 use crate::keep::Link;
+use crate::line::Open;
 
-/// How long what is asked waits for a connection.
+/// How long what is asked waits for a connection, and its turn on it.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// The most of one answer that is taken.
@@ -92,22 +95,31 @@ impl Link {
     }
 
     async fn stream(&self, priority: Priority) -> Result<DuplexStream, Failed> {
-        let (ours, theirs) = tokio::io::duplex(PIPE);
-        let mut now = self.now.clone();
-        let opens = timeout(
-            CONNECTED_WITHIN,
-            now.wait_for(|now| now.opens.is_some() || now.state.settled()),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .and_then(|now| now.opens.clone())
-        .ok_or(Failed::NotConnected)?;
-        opens
-            .send((priority, theirs))
+        timeout(CONNECTED_WITHIN, self.opened(priority))
             .await
-            .map_err(|_| Failed::NotConnected)?;
-        Ok(ours)
+            .ok()
+            .flatten()
+            .ok_or(Failed::NotConnected)
+    }
+
+    async fn opened(&self, priority: Priority) -> Option<DuplexStream> {
+        let (ours, io) = tokio::io::duplex(PIPE);
+        let (opened, is_open) = oneshot::channel();
+        let mut now = self.now.clone();
+        let opens = now
+            .wait_for(|now| now.opens.is_some() || now.state.settled())
+            .await
+            .ok()?
+            .opens
+            .clone()?;
+        let open = Open {
+            priority,
+            io,
+            opened,
+        };
+        opens.send(open).await.ok()?;
+        is_open.await.ok()?;
+        Some(ours)
     }
 }
 
@@ -135,7 +147,8 @@ async fn answered(stream: DuplexStream, request: Request<Full<Bytes>>) -> Result
     let (mut asks, connection) = http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|_| Failed::Lost)?;
-    tokio::spawn(connection);
+    let mut carried = JoinSet::new();
+    carried.spawn(connection);
     let answer = asks.send_request(request).await.map_err(|_| Failed::Lost)?;
     let status = answer.status().as_u16();
     let content_type = answer

@@ -6,6 +6,10 @@ license-file.workspace = true
 publish.workspace = true
 description = "The phone's end of the link to the person's computers: pairing, staying connected, and the requests and sockets over it"
 
+[features]
+# A computer to test against.
+testing = ["hyper/server"]
+
 [dependencies]
 base64 = { workspace = true }
 bytes = { workspace = true }
@@ -18,11 +22,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-platform-verifier = "0.7.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = "2"
+thiserror = { workspace = true }
 tokio = { workspace = true }
-tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
-uuid = { version = "1.12.1", features = ["serde"] }
+uuid = { workspace = true }
 workforce-phone-link = { workspace = true }
 zeroize = { workspace = true }
 

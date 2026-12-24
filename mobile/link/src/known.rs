@@ -46,28 +46,25 @@ impl Known {
     pub fn same_computer(&self, other: &Self) -> bool {
         self.key == other.key
     }
+
+    /// Whether `code` is this computer's.
+    pub fn shows(&self, code: &Code) -> bool {
+        self.key == code.key
+    }
 }
 
 mod private {
-    use base64::Engine as _;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    use serde::{Deserialize as _, Deserializer, Serializer, de};
+    use serde::{Deserializer, Serializer, de};
     use workforce_phone_link::LinkKeys;
-    use zeroize::Zeroizing;
+
+    use crate::key32;
 
     pub(super) fn serialize<S: Serializer>(keys: &LinkKeys, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&Zeroizing::new(URL_SAFE_NO_PAD.encode(keys.private())))
+        key32::serialize(&keys.private(), s)
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<LinkKeys, D::Error> {
-        let text = Zeroizing::new(String::deserialize(d)?);
-        let bytes = URL_SAFE_NO_PAD
-            .decode(text.as_bytes())
-            .map(Zeroizing::new)
-            .map_err(|_| de::Error::custom("a key that isn't base64url"))?;
-        let private = <[u8; 32]>::try_from(bytes.as_slice())
-            .map_err(|_| de::Error::custom("a key that isn't 32 bytes"))?;
-        LinkKeys::from_private(Zeroizing::new(private)).map_err(de::Error::custom)
+        LinkKeys::from_private(key32::deserialize(d)?).map_err(de::Error::custom)
     }
 }
 
