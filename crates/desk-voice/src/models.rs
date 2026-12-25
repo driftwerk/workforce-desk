@@ -18,6 +18,13 @@ pub struct Model {
     pub sources: &'static [Source],
 }
 
+impl Model {
+    /// What fetching it takes, in bytes.
+    pub fn size(&self) -> u64 {
+        self.sources.iter().map(|s| s.size).sum()
+    }
+}
+
 pub struct Source {
     pub url: &'static str,
     pub sha256: &'static str,
@@ -172,6 +179,7 @@ impl Progress<'_> {
 }
 
 /// `~/Library/Application Support/Desk/voice/models` (or under `DESK_HOME`).
+#[cfg(not(target_os = "ios"))]
 pub fn default_dir(paths: &desk_core::Paths) -> PathBuf {
     paths.root.join("voice").join("models")
 }
@@ -223,7 +231,7 @@ impl Models {
         std::fs::create_dir_all(&self.root)
             .with_context(|| format!("creating {}", self.root.display()))?;
         let missing = self.missing(wanted);
-        let total = missing.iter().flat_map(|m| m.sources).map(|s| s.size).sum();
+        let total = missing.iter().map(|m| m.size()).sum();
         let mut done = 0;
         for model in missing {
             let lock = installing(model);
@@ -237,7 +245,7 @@ impl Models {
                     });
                 })?;
             }
-            done += model.sources.iter().map(|s| s.size).sum::<u64>();
+            done += model.size();
         }
         self.prune()
     }
