@@ -95,7 +95,7 @@ final class Microphone {
 
   func close() { queue.async { self.say(.close) } }
 
-  func hush() { queue.async { self.player.stop() } }
+  func hush() { queue.async(execute: silence) }
 
   /// A copy of `samples`, before this returns.
   func play(_ samples: UnsafePointer<Float>, _ count: Int, _ id: UInt64) {
@@ -209,7 +209,7 @@ final class Microphone {
 
   private func startAgain() throws {
     guard let engine else { throw NoMicrophone() }
-    player.stop()
+    silence()
     engine.stop()
     try session.setActive(true)
     try listen(engine)
@@ -266,9 +266,14 @@ final class Microphone {
         enableAdvancedDucking: false, duckingLevel: level)
   }
 
+  /// Stops the player, which can't be told to outside an engine.
+  private func silence() {
+    if player.engine != nil { player.stop() }
+  }
+
   private func letGo() {
     guard let engine else { return }
-    player.stop()
+    silence()
     engine.stop()
     if cancelsEcho { try? engine.inputNode.setVoiceProcessingEnabled(false) }
     forget()
@@ -337,3 +342,29 @@ func play(_ id: UInt64, _ samples: UnsafePointer<Float>, _ count: Int) {
 
 @_cdecl("desk_audio_hush")
 func hush() { Microphone.shared.hush() }
+
+#if targetEnvironment(simulator)
+  /// Says what iOS would, for the sound check: a simulator has no calls.
+  @_cdecl("desk_audio_pretend")
+  func pretend(_ what: UInt32) {
+    let interruption = { (type: AVAudioSession.InterruptionType) -> [AnyHashable: Any] in
+      [
+        AVAudioSessionInterruptionTypeKey: type.rawValue,
+        AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume
+          .rawValue,
+      ]
+    }
+    let center = NotificationCenter.default
+    switch what {
+    case 0:
+      center.post(
+        name: AVAudioSession.interruptionNotification, object: nil, userInfo: interruption(.began))
+    case 1:
+      center.post(
+        name: AVAudioSession.interruptionNotification, object: nil, userInfo: interruption(.ended))
+    default:
+      center.post(name: AVAudioSession.mediaServicesWereLostNotification, object: nil)
+      center.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+    }
+  }
+#endif

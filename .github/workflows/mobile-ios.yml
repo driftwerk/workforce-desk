@@ -75,6 +75,10 @@ jobs:
       # Denied, the first kind of warning can hide the rest: all are shown first.
       - name: Clippy
         if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        env:
+          # The oldest iOS the app runs on, as tauri.conf.json has it: its Swift
+          # is compiled for an older one otherwise.
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
         run: |
           lint() { cargo clippy --locked --workspace --keep-going --target aarch64-apple-ios-sim "$@"; }
           { lint && lint -- -D warnings; } 2>&1 | tee "$RUNNER_TEMP/logs/clippy.log"

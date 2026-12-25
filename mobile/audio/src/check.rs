@@ -11,6 +11,14 @@ use desk_voice::speech::speech_spans;
 
 use super::*;
 
+unsafe extern "C" {
+    safe fn desk_audio_pretend(what: u32);
+}
+
+const INTERRUPTED: u32 = 0;
+const MAY_RESUME: u32 = 1;
+const RESET: u32 = 2;
+
 const LIMIT: Duration = Duration::from_secs(20);
 const RATE: u32 = 24_000;
 
@@ -74,6 +82,21 @@ fn check() -> Result<String, String> {
     ended(&tone(&voice, 1))?;
     let (state, lag) = (*voice.state().borrow(), voice.lag());
 
+    let cut_off = tone(&voice, 60);
+    desk_audio_pretend(INTERRUPTED);
+    ended(&cut_off)?;
+    let interrupted = State::Paused {
+        why: Why::Interrupted,
+        needs_tap: false,
+    };
+    becomes(&voice, |state| state == interrupted)?;
+    desk_audio_pretend(MAY_RESUME);
+    becomes(&voice, runs)?;
+    let over_a_reset = tone(&voice, 1);
+    desk_audio_pretend(RESET);
+    ended(&over_a_reset)?;
+    becomes(&voice, runs)?;
+
     let shown = voice.state();
     drop(voice);
     if *shown.borrow() != State::Off {
@@ -89,15 +112,24 @@ fn check() -> Result<String, String> {
 
 fn open(audio: &Audio) -> Result<Arc<Voice>, String> {
     let voice = audio.open().map_err(|why| why.to_string())?;
+    becomes(&voice, runs)?;
+    Ok(voice)
+}
+
+fn runs(state: State) -> bool {
+    matches!(state, State::Running { .. })
+}
+
+fn becomes(voice: &Voice, wanted: impl Fn(State) -> bool) -> Result<(), String> {
     let state = voice.state();
     let since = Instant::now();
-    while !matches!(*state.borrow(), State::Running { .. }) {
+    while !wanted(*state.borrow()) {
         if since.elapsed() > LIMIT {
-            return Err(format!("{:?} instead of running", *state.borrow()));
+            return Err(format!("still {:?} after {LIMIT:?}", *state.borrow()));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    Ok(voice)
+    Ok(())
 }
 
 fn tone(voice: &Voice, seconds: u32) -> Receiver<()> {
