@@ -661,7 +661,7 @@ function Sound({ agent, local }: { agent: Agent; local: boolean }) {
       <VoiceSpeed agent={agent} speed={speed} />
       <SwitchRow
         label="Understand more than English"
-        sub={`Talk to ${agent.name} in Portuguese, Spanish, French or another European language as well as English: each thing you say is heard in the language you said it in. Desk fetches a 490 MB speech model the first time.`}
+        sub={`Talk to ${agent.name} in Portuguese, Spanish, French or another European language as well as English: each thing you say is heard in the language you said it in. Desk fetches a 670 MB speech model the first time.`}
         on={hearsMore}
         onChange={(next) => setHearsMore(key, next)}
       />

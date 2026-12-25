@@ -19,7 +19,7 @@ they are not part of Desk's own source:
   under the Creative Commons Attribution 4.0 International License
   (https://creativecommons.org/licenses/by/4.0/). Desk uses it unchanged in
   the ONNX form sherpa-onnx converted it to and publishes
-  (https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+  (https://huggingface.co/csukuangfj/speaker-embedding-models).
   Settings › Voice credits it where it is used.
 
 - Voice separation for Only my voice: VoxLock 1.1.1
