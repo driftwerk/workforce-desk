@@ -114,20 +114,28 @@ jobs:
       # the app writes, so it keeps a file of what came of it.
       - name: Its sound runs
         if: ${{ !cancelled() && (steps.debug.outcome == 'success' || steps.released.outcome == 'success') }}
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           app=xyz.driftwerk.desk.mobile
           phone=$(xcrun simctl list devices booted --json | jq -r '[.devices[][]] | last | .udid')
           xcrun simctl terminate "$phone" "$app" || true
           xcrun simctl privacy "$phone" grant microphone "$app"
           came="$(xcrun simctl get_app_container "$phone" "$app" data)/tmp/sound-check.txt"
-          SIMCTL_CHILD_DESK_SOUND_CHECK=1 xcrun simctl launch "$phone" "$app"
-          until grep -qs . "$came" || [ "$SECONDS" -gt 150 ]; do sleep 2; done
-          xcrun simctl spawn "$phone" log show --last 5m --style compact \
-            --predicate 'subsystem == "xyz.driftwerk.desk.mobile"' > "$RUNNER_TEMP/logs/sound.log" || true
-          cat "$RUNNER_TEMP/logs/sound.log" "$came"
-          cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
-          grep -q '^passed' "$came"
+          # More than once, since what goes wrong with sound is mostly timing.
+          for run in 1 2 3 4 5; do
+            rm -f "$came"
+            pid=$(SIMCTL_CHILD_DESK_SOUND_CHECK=1 xcrun simctl launch --terminate-running-process "$phone" "$app" | awk '{ print $NF }')
+            until=$((SECONDS + 75))
+            until grep -qsE '^(passed|FAILED)' "$came" || [ "$SECONDS" -gt "$until" ]; do sleep 1; done
+            echo "run $run"; cat "$came" || true
+            grep -qs '^passed' "$came" && continue
+            sudo sample "$pid" 2 -file "$RUNNER_TEMP/logs/sound-sample.txt" || echo "Desk is gone"
+            cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
+            xcrun simctl spawn "$phone" log show --last 3m --style compact \
+              --predicate 'process == "Desk"' > "$RUNNER_TEMP/logs/sound.log" || true
+            grep "desk.mobile" "$RUNNER_TEMP/logs/sound.log" || true
+            echo "::error::Desk's sound didn't run as it should"; exit 1
+          done
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: ${{ !cancelled() }}
         with:

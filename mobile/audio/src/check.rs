@@ -2,6 +2,7 @@
 //! (mobile-ios.yml): nothing else runs the Swift. A simulator's microphone
 //! gives only silence, and it has no calls, headsets or other apps.
 
+use std::io::Write;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
@@ -29,15 +30,24 @@ pub fn run_if_asked() {
     }
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(3));
-        let came = match check() {
-            Ok(said) => format!("passed: {said}\n"),
-            Err(why) => format!("FAILED: {why}\n"),
-        };
-        let kept = std::env::temp_dir().join("sound-check.txt");
-        if let Err(why) = std::fs::write(&kept, came) {
-            tracing::error!(error = %why, "what came of the sound check couldn't be kept");
+        match check() {
+            Ok(said) => note(&format!("passed: {said}")),
+            Err(why) => note(&format!("FAILED: {why}")),
         }
     });
+}
+
+/// Adds `line` to what the check has said, so that where it stops can be seen.
+fn note(line: &str) {
+    let kept = std::env::temp_dir().join("sound-check.txt");
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(kept)
+        .and_then(|mut file| writeln!(file, "{line}"));
+    if let Err(why) = written {
+        tracing::error!(error = %why, line, "what came of the sound check couldn't be kept");
+    }
 }
 
 fn check() -> Result<String, String> {
@@ -59,6 +69,7 @@ fn check() -> Result<String, String> {
             ODD.fetch_add(1, Ordering::Relaxed);
         }
     }));
+    note("it runs");
     let before = Instant::now();
     let sentences = [tone(&voice, 1), tone(&voice, 1)];
     for played in sentences {
@@ -75,6 +86,7 @@ fn check() -> Result<String, String> {
         ));
     }
 
+    note("speech was played");
     let long = tone(&voice, 60);
     std::thread::sleep(Duration::from_millis(500));
     voice.stop();
@@ -82,6 +94,7 @@ fn check() -> Result<String, String> {
     ended(&tone(&voice, 1))?;
     let (state, block, lag) = (*voice.state().borrow(), voice.block(), voice.lag());
 
+    note("speech was stopped");
     let cut_off = tone(&voice, 60);
     desk_audio_pretend(INTERRUPTED);
     ended(&cut_off)?;
@@ -90,18 +103,23 @@ fn check() -> Result<String, String> {
         needs_tap: false,
     };
     becomes(&voice, |state| state == interrupted)?;
+    note("it was interrupted");
     desk_audio_pretend(MAY_RESUME);
     becomes(&voice, runs)?;
+    note("it went on");
     let over_a_reset = tone(&voice, 1);
     desk_audio_pretend(RESET);
+    note("it was reset");
     ended(&over_a_reset)?;
     becomes(&voice, runs)?;
 
+    note("it runs after the reset");
     let shown = voice.state();
     drop(voice);
     if *shown.borrow() != State::Off {
         return Err(format!("{:?} once closed", *shown.borrow()));
     }
+    note("it was closed");
     let again = open(&audio)?;
     ended(&tone(&again, 1))?;
     drop(again);
