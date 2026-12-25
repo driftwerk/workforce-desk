@@ -322,9 +322,10 @@ export const useFloorTick = (on: boolean): void => {
  *  floor changed, so what waits on you there may have moved. */
 export const useFloorRead = (hubId: string): string | null => useFloor((s) => s.hubs[hubId]?.at ?? null);
 
-/** Every hub's floor as one, less the questions agents asked in DMs that
+/** Every hub's floor as one, less what was answered or set aside since it
+ *  was read, and while `seenSettles`, the questions agents asked in DMs that
  *  are on screen here or were opened since (see `needsSeen`). */
-export const useMerged = (): Merged => {
+export const useMerged = (seenSettles = true): Merged => {
   const hubs = useFloor((s) => s.hubs);
   const list = useChat((s) => s.hubs);
   const seen = useNeedsSeen((s) => s.seen);
@@ -335,12 +336,12 @@ export const useMerged = (): Merged => {
   return useMemo(() => {
     const all = merged(hubs, list);
     const needs = all.needs.filter(
-      (n) => stillNeeds(n, seen, (key) => watched(w, key)) && !lineSettled(n, asked, NOT_WAITING) && !gone.has(n.key) && !answeredInRoom(n, posts),
+      (n) => (!seenSettles || stillNeeds(n, seen, (key) => watched(w, key))) && !lineSettled(n, asked, NOT_WAITING) && !gone.has(n.key) && !answeredInRoom(n, posts),
     );
     const wentAhead = all.wentAhead.filter((n) => !lineSettled(n, asked, CLOSED));
     if (needs.length === all.needs.length && wentAhead.length === all.wentAhead.length) return all;
     return { ...all, needs, wentAhead, counts: { ...all.counts, needsYou: needs.length } };
-  }, [hubs, list, seen, w, asked, gone, posts]);
+  }, [hubs, list, seen, w, asked, gone, posts, seenSettles]);
 };
 
 /** Where a question on this computer's lines no longer waits on you, and
