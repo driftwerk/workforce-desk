@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { normaliseHubUrl } from "../../../src/hubs/address";
+import { useChange } from "../change";
 import { Icon } from "../icons";
 import { checkWorkspace, disconnectWorkspace, openApproval, openKeys, renameWorkspace, untoldSeen, type Connecting, type Workspace } from "../native";
 import { push } from "../nav";
@@ -8,15 +9,6 @@ import { Button, Connected, Ended, IconButton, NameField, Problem, Sheet, useSte
 import { CHATS_LATER, CONNECTING_ENDS, personWords, WORKSPACE_STATES, workspaceName, workspaceTrouble } from "../words";
 import { connect, leaveConnecting, stop, useWorkspaces } from "../workspaces";
 import { NamePhone } from "./Pair";
-
-const NOT_KEPT = "This phone couldn’t do that just now. Unlock it, then try again.";
-
-const NOT_A_NAME = "This phone can’t show that name. Try another.";
-
-const problemWith = (e: unknown): string => {
-  console.warn("a workspace wasn’t changed:", e);
-  return NOT_KEPT;
-};
 
 /** The workspaces this phone is connected to, and connecting another. */
 export function WorkspaceList() {
@@ -78,22 +70,13 @@ function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose:
   const name = workspaceName(workspace);
   const phone = usePhoneName();
   const [leaving, setLeaving] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  /** Closes this once `call` comes to nothing the person has to know of. */
-  const done = async (call: Promise<string | null>) => {
-    setBusy(true);
-    const problem = await call.catch(problemWith);
-    setBusy(false);
-    setProblem(problem);
-    if (problem === null) onClose();
-  };
+  const { busy, problem, change } = useChange(onClose);
   if (leaving)
     return (
       <Sheet title={`Disconnect ${name}?`} onClose={onClose}>
         <p>It’s told to forget this phone, and everything from it is deleted here. You can connect it again.</p>
         <Problem>{problem}</Problem>
-        <Button kind="danger" busy={busy} onPress={() => void done(disconnectWorkspace(id).then(() => null))}>
+        <Button kind="danger" busy={busy} onPress={() => void change(disconnectWorkspace(id))}>
           {busy ? "Disconnecting…" : "Disconnect"}
         </Button>
         <Button disabled={busy} onPress={onClose}>
@@ -120,7 +103,7 @@ function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose:
       )}
       {(state === "unreachable" || state === "unwell") && <Button onPress={() => void checkWorkspace(id)}>Try again</Button>}
       <Problem>{problem}</Problem>
-      <NameField name={name} onSave={(words) => void done(renameWorkspace(id, words).then((fits) => (fits ? null : NOT_A_NAME)))} />
+      <NameField name={name} onSave={(words) => void change(renameWorkspace(id, words))} />
       <Button kind="danger" onPress={() => setLeaving(true)}>
         Disconnect
       </Button>

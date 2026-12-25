@@ -78,13 +78,11 @@ fn computer_reconnect(computers: Shared<'_>, id: Uuid) -> Command {
     computers.reconnect(id).map_err(said)
 }
 
+/// Whether `name` is what the computer is called now: not every name can be
+/// shown.
 #[tauri::command]
-fn computer_rename(computers: Shared<'_>, id: Uuid, name: String) -> Command {
-    computers
-        .rename(id, &name)
-        .map_err(said)?
-        .then_some(())
-        .ok_or_else(|| "That can't be a computer's name.".into())
+fn computer_rename(computers: Shared<'_>, id: Uuid, name: String) -> Command<bool> {
+    computers.rename(id, &name).map_err(said)
 }
 
 #[tauri::command]

@@ -7,8 +7,8 @@ import { StubNative } from "./native";
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
 // `?locked=1`, `?unsure=1`, `?workspace=signedOut`, `?untold=1`,
-// `?unread=1`,
-// `?connect=waiting`, `?connect=connected` or why it ended, `?connect=expired`.
+// `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
+// `?connect=expired`.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();

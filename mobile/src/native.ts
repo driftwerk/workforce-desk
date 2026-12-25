@@ -65,7 +65,8 @@ export const openKeys = (): Promise<void> => invoke("keys_open");
 
 export const reconnect = (id: string): Promise<void> => invoke("computer_reconnect", { id });
 
-export const renameComputer = (id: string, name: string): Promise<void> => invoke("computer_rename", { id, name });
+/** Whether the computer is called `name` now: not every name can be shown. */
+export const renameComputer = (id: string, name: string): Promise<boolean> => invoke("computer_rename", { id, name });
 
 /** Deletes a computer's keys and everything kept of it. */
 export const removeComputer = (id: string): Promise<void> => invoke("computer_remove", { id });

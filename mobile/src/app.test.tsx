@@ -229,15 +229,18 @@ describe("a workspace", () => {
     await read("You’re connected to Example Works");
   });
 
-  it("isn’t given a name the phone can’t show, and says that", async () => {
+  it.each(["Example Works", "Sam’s MacBook"])("or a computer isn’t given a name the phone can’t show, and says that: %s", async (name) => {
     native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
     native.unusable = "Odd";
     await openSettings();
-    fireEvent.click(screen.getByRole("button", { name: /Example Works/ }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(name) }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Odd" } });
     press("Save the name");
     expect((await screen.findByRole("alert")).textContent).toBe("This phone can’t show that name. Try another.");
-    press("Close");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Plain" } });
+    press("Save the name");
+    expect(await screen.findByRole("button", { name: /Plain/ })).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("is renamed, and connected again where it stands", async () => {

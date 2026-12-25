@@ -1,6 +1,6 @@
 import { useState } from "react";
+import { useChange } from "../change";
 import { paired, useComputers } from "../computers";
-import { said } from "../errors";
 import { Icon } from "../icons";
 import { removeComputer, renameComputer, type Computer } from "../native";
 import { push } from "../nav";
@@ -62,16 +62,15 @@ export function Settings() {
 
 function ComputerSheet({ computer, onClose }: { computer: Computer; onClose: () => void }) {
   const [removing, setRemoving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const { busy, problem, change } = useChange(onClose);
   const lost = useChats((s) => lostWords(leftIn(s.outboxes[computer.id] ?? NO_MESSAGES)));
-  const done = (call: Promise<void>) => call.then(onClose, (e: unknown) => setProblem(said(e)));
   if (removing)
     return (
       <Sheet title={`Remove ${computer.name}?`} onClose={onClose}>
         <p>Everything from it is deleted from this phone. {lost}</p>
         <p>Remove this phone in Desk there too: Settings, then Phones. Until then it stays on that list.</p>
         <Problem>{problem}</Problem>
-        <Button kind="danger" onPress={() => void done(removeComputer(computer.id))}>
+        <Button kind="danger" busy={busy} onPress={() => void change(removeComputer(computer.id))}>
           Remove
         </Button>
         <Button onPress={onClose}>Keep it</Button>
@@ -80,7 +79,7 @@ function ComputerSheet({ computer, onClose }: { computer: Computer; onClose: () 
   return (
     <Sheet title={computer.name} onClose={onClose}>
       <Problem>{problem}</Problem>
-      <NameField name={computer.name} onSave={(name) => void done(renameComputer(computer.id, name))} />
+      <NameField name={computer.name} onSave={(name) => void change(renameComputer(computer.id, name))} />
       <Button kind="danger" onPress={() => setRemoving(true)}>
         Remove this computer
       </Button>

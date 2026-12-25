@@ -183,7 +183,9 @@ export class StubNative {
         this.workspacesLocked = false;
         return this.tell();
       case "computer_rename":
-        return this.set(id, { name: args.name as string });
+        if (args.name === this.unusable) return false;
+        this.set(id, { name: args.name as string });
+        return true;
       case "computer_remove":
         this.erase(id);
         this.computers = this.computers.filter((c) => c.id !== id);
