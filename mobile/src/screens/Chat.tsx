@@ -1,8 +1,10 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { exerciseAnswered, formAnswer, formAnswerParts, formsAnswered } from "../../../src/chat/forms";
+import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { draft, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Chat } from "../chat";
+import { answerForm, begun, draft, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Chat } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
@@ -14,10 +16,12 @@ import { canTakeBack, isTheirs, leftIn, type Outbox, type Outgoing } from "../ou
 import { useShown } from "../shown";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
 import { lostWords } from "../words";
-import { Markdown } from "../Markdown";
+import { Reply } from "../Reply";
 import { NoAgents } from "./Agents";
 
 const LISTEN_MS = 3_000;
+/** Who works is also heard as it changes, so it is read less often. */
+const FLOOR_EVERY = 5;
 const REPLY_WITHIN_MS = 120_000;
 
 const chooseAgent = (): void => push({ page: "agents" });
@@ -75,14 +79,17 @@ function Nobody({ computer }: { computer: Computer }) {
 
 /** Reads again while an answer is on its way: a phone hears that one came,
  *  not each word as it's written. */
-const useListening = (computer: Computer, key: string, isBoss: boolean, on: boolean): void =>
+const useListening = (computer: Computer, key: string, on: boolean): void =>
   useEffect(() => {
     if (!on || computer.link !== "online") return;
+    let times = 0;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void Promise.all([...(isBoss ? [readFloor(computer.id)] : []), readChat(key)]);
+      if (document.visibilityState !== "visible") return;
+      void readChat(key);
+      if (++times % FLOOR_EVERY === 0) void readFloor(computer.id);
     }, LISTEN_MS);
     return () => clearInterval(timer);
-  }, [computer, key, isBoss, on]);
+  }, [computer, key, on]);
 
 const hearFront = (heard: () => void): (() => void) => {
   document.addEventListener("visibilitychange", heard);
@@ -113,21 +120,29 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   const box = outbox.filter((m) => m.agent === agentId);
   const desk = useLive((s) => s.desks[id]);
   const agent = agentOn(desk, agentId, chat.name);
-  const { boss, reach } = agent;
+  const { boss, reach, doing } = agent;
   const name = agent.name ?? "This agent";
-  const isRead = useLive((s) => s.fresh[id]?.floor === "read");
+  const reading = useLive((s) => s.fresh[id]?.floor);
+  const isRead = reading === "read";
   const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => key === at));
   const online = computer.link === "online";
   const read = chat.read ?? NOTHING_READ;
   const messages = shownIn(read.messages);
   const last = messages.at(-1);
-  const working = isRead && boss?.state === "working";
+  const thinking = isRead && doing !== null;
+  const working = thinking || (isRead && boss?.state === "working");
+  useEffect(() => {
+    if (thinking) begun(at);
+  }, [at, thinking]);
+  const busy = doing !== null || chat.taken !== null;
+  const lost = !online || reading === "failed";
+  const shows = thinking || (chat.taken !== null && !lost) ? "thinking" : busy && lost ? "unsure" : null;
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
   useEffect(() => {
     if (online) resume(at);
   }, [at, online]);
-  useListening(computer, at, boss !== null, useAwaited(last) || working);
+  useListening(computer, at, useAwaited(last) || working || chat.taken !== null);
   const [atEnd, setAtEnd] = useState(true);
   const covered = useNav((s) => s.over.length > 0);
   const inView = useInFront() && atEnd && !covered;
@@ -135,6 +150,14 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
   const days = daysOver(messages);
+  const lastTheirs = messages.findLastIndex((m) => m.role === "user");
+  const unsent = box.length > 0;
+  const formsDone = useMemo(() => {
+    const unsent = outbox.filter((m) => m.agent === agentId).map((m) => ({ id: m.id, role: "user" as const, content: m.text }));
+    return formsAnswered([...read.messages, ...unsent]);
+  }, [read.messages, outbox, agentId]);
+  const canWrite = reach !== "readOnly" && reach !== "gone";
+  const submit = useCallback((summary: string, values: Record<string, unknown>) => answerForm(at, formAnswer(summary, values)), [at]);
 
   return (
     <main className="screen chat">
@@ -145,7 +168,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         onBack={null}
         action={
           <>
-            {working && <IconButton icon="stop" label={`Stop ${name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
+            {working && canWrite && <IconButton icon="stop" label={`Stop ${name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
             <ChooseButton marked={elsewhere} />
           </>
         }
@@ -157,10 +180,16 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message message={m} />
+            <Message at={at} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
+        {shows === "thinking" && <Thinking name={name} step={thinking ? doing.now : null} />}
+        {shows === "unsure" && (
+          <p className="muted note" aria-live="off">
+            {unsure(name)}
+          </p>
+        )}
         {isRead && boss?.paused && <p className="muted note">{boss.paused}</p>}
         {stopNews && <p className="muted note">{stopNews}</p>}
         {chat.problem && online && (
@@ -169,7 +198,10 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </p>
         )}
       </Log>
-      {reach === "readOnly" || reach === "gone" ? <Unreached at={at} name={name} place={place} reach={reach} box={box} /> : <Composer to={name} at={at} />}
+      <p className="heard" role="status">
+        {shows === "thinking" ? `${name} is thinking` : shows === "unsure" ? unsure(name) : null}
+      </p>
+      {canWrite ? <Composer to={name} at={at} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
           <p>It stops what it’s doing now. Its sessions carry on.</p>
@@ -192,6 +224,21 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     </main>
   );
 }
+
+const unsure = (name: string): string => `This phone can’t tell whether ${name} is still working.`;
+
+/** Where the reply will come, while the agent works on it. That it began is
+ *  read out apart from this, so that not each thing it does is. */
+const Thinking = ({ name, step }: { name: string; step?: string | null }) => (
+  <p className="thinking muted" aria-live="off">
+    <span className="dots" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
+    {name} is {thinkingLine(step)}
+  </p>
+);
 
 /** Why a conversation shows nothing. */
 function Quiet({ agent: { boss, reach }, name, chat, online }: { agent: Agent; name: string; chat: Chat; online: boolean }) {
@@ -231,11 +278,25 @@ function Unreached({ at, name, place, reach, box }: { at: string; name: string; 
   );
 }
 
-const Message = memo(function Message({ message: m }: { message: ChatMessage }) {
+/** What the person wrote, as they read it: of a form they filled in, its
+ *  summary without the values under it. */
+const asRead = (text: string): string => formAnswerParts(text)?.summary ?? text;
+
+interface Shown {
+  at: string;
+  message: ChatMessage;
+  /** Which of its forms were answered. */
+  answered?: readonly boolean[];
+  /** Whether its exercises were. */
+  practised: boolean | "unsent";
+  submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
+}
+
+const Message = memo(function Message({ at, message: m, answered, practised, submit }: Shown) {
   const mine = m.role === "user";
   return (
     <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
-      {m.content.trim() !== "" && (mine ? <p>{m.content}</p> : <Markdown text={m.content} />)}
+      {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {m.attachments?.map((a) => (
         <p key={a.artifact_id} className="muted">
           {a.filename || "A file"} · open it on your computer
@@ -274,7 +335,7 @@ function Waiting({ computer, message: m, named }: { computer: Computer; message:
   const to = agentOn(desk, m.agent, was);
   return (
     <div className="outgoing">
-      <p className="bubble">{m.text}</p>
+      <p className="bubble">{asRead(m.text)}</p>
       <p className={isTheirs(m) ? "problem" : "muted"} role="status">
         {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
         {STANDS[m.state]}

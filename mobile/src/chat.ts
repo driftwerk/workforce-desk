@@ -9,7 +9,7 @@ import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
 import { readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer } from "./native";
-import { changed, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { changed, isCopy, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { restore, save, saveSoon } from "./saved";
 import { takingTurns } from "./turns";
@@ -25,15 +25,21 @@ interface Talked {
 }
 
 export interface Chat extends Talked {
+  /** The message the computer just took, until it says what the agent does
+   *  with it, or for a while in which it could have. */
+  taken: string | null;
   stopping: boolean;
   problem: string | null;
 }
 
-export const NO_CHAT: Chat = { name: null, used: 0, read: null, stopping: false, problem: null };
+export const NO_CHAT: Chat = { name: null, used: 0, read: null, taken: null, stopping: false, problem: null };
 
 export const NOTHING_READ: Read<ChatMessage> = { messages: [], before: null };
 
 export const NO_MESSAGES: Outbox = [];
+
+/** What the person put in a form's fields, by their names. */
+export type Filled = Record<string, string | boolean | string[]>;
 
 interface Chats {
   /** By `<computer>/<agent>`, as the drafts are. */
@@ -41,18 +47,21 @@ interface Chats {
   /** What the person has begun to write, apart from what a conversation
    *  is drawn from. */
   drafts: Record<string, string>;
+  /** What they have begun to fill in, by conversation and form. */
+  filled: Record<string, Record<string, Filled>>;
   /** The messages still to go to each computer, whichever agent each is
    *  for. None for one whose chats haven't been restored: nothing is kept
    *  over what wasn't read yet. */
   outboxes: Record<string, Outbox>;
 }
 
-export const useChats = create<Chats>(() => ({ chats: {}, drafts: {}, outboxes: {} }));
+export const useChats = create<Chats>(() => ({ chats: {}, drafts: {}, filled: {}, outboxes: {} }));
 
 const KEPT_MESSAGES = 50;
 /** How many conversations are kept of a computer, the last used of them. */
 const KEPT_CHATS = 20;
 const PAGE = 50;
+const TAKEN_MS = 10_000;
 const HELD_MS = 3_000;
 const BUSY_MS = 15_000;
 const RETRY_MS = 5_000;
@@ -154,6 +163,8 @@ export const readChat = takingTurns(async (key) => {
     const page = await readPage(computer, key);
     patchTalked(key, { read: refreshed(readOf(key), page) });
     patch(key, { problem: null });
+    const { taken } = chatOf(key);
+    if (taken !== null && answeredIn(page.messages, taken)) begun(key);
     await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
   } catch (e) {
     await unread(key, e);
@@ -188,6 +199,29 @@ export const markRead = async (key: string): Promise<void> => {
 export const shownIn = (messages: readonly ChatMessage[]): ChatMessage[] =>
   messages.filter((m) => !m.note && !m.reactsTo && !m.notice && (m.content.trim() !== "" || !!m.attachments?.length));
 
+/** The computer took `message`: its agent is about to begin. */
+const took = (key: string, message: string): void => {
+  patch(key, { taken: message });
+  const wait = (): unknown =>
+    setTimeout(() => {
+      if (chatOf(key).taken !== message) return;
+      if (reached(key)) begun(key);
+      else wait();
+    }, TAKEN_MS);
+  wait();
+};
+
+/** Nothing more is guessed of the last message taken: the computer said. */
+export const begun = (key: string): void => {
+  if (chatOf(key).taken !== null) patch(key, { taken: null });
+};
+
+/** Whether `messages` answer the message of the phone's `id`. */
+const answeredIn = (messages: readonly ChatMessage[], id: string): boolean => {
+  const asked = messages.findIndex((m) => isCopy(m.clientId, id));
+  return asked >= 0 && shownIn(messages.slice(asked)).some((m) => m.role === "assistant");
+};
+
 /** Sends `message`: how long until it's worth sending again, or null once
  *  the computer has settled it. */
 const sendOne = async (key: string, computer: Computer, message: Outgoing): Promise<number | null> => {
@@ -201,7 +235,8 @@ const sendOne = async (key: string, computer: Computer, message: Outgoing): Prom
       return HELD_MS;
     }
     await now({ state: "kept" });
-    await Promise.all([readChat(key), ...(paused ? [readFloor(computer.id)] : [])]);
+    if (!paused) took(key, message.id);
+    await Promise.all([readChat(key), readFloor(computer.id)]);
     return null;
   } catch (e) {
     if (e instanceof HubError && e.status === 429) {
@@ -249,13 +284,45 @@ export const draft = (key: string, text: string): void => {
   if (isOpen(partsOf(key).place)) useChats.setState(({ drafts }) => ({ drafts: { ...drafts, [key]: text } }));
 };
 
+export const filledIn = (key: string, form: string): Filled => useChats.getState().filled[key]?.[form] ?? {};
+
+export const fill = (key: string, form: string, values: Filled): void => {
+  if (isOpen(partsOf(key).place)) useChats.setState(({ filled }) => ({ filled: { ...filled, [key]: { ...filled[key], [form]: values } } }));
+};
+
+const send = async (key: string, id: string, text: string): Promise<void> => {
+  choose(key);
+  await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, text, id, new Date().toISOString())]);
+  await sendWaiting(key);
+};
+
 export const say = async (key: string): Promise<void> => {
   const words = (useChats.getState().drafts[key] ?? "").trim();
   if (!words) return;
   draft(key, "");
-  choose(key);
-  await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, words, crypto.randomUUID(), new Date().toISOString())]);
-  await sendWaiting(key);
+  await send(key, crypto.randomUUID(), words);
+};
+
+/** Resolves once the message is the person's to change no more: true when
+ *  the computer has it, false when they took it back. */
+const arrived = (key: string, id: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const check = (): void => {
+      const left = waitingFor(key).find((m) => m.id === id);
+      if (left && left.state !== "kept") return;
+      stop();
+      resolve(!!left || readOf(key).messages.some((m) => isCopy(m.clientId, id)));
+    };
+    const stop = useChats.subscribe(check);
+    check();
+  });
+
+/** Sends what the person filled in, as any message; whether it arrived. */
+export const answerForm = async (key: string, text: string): Promise<boolean> => {
+  const id = crypto.randomUUID();
+  const sent = send(key, id, text);
+  const [there] = await Promise.all([arrived(key, id), sent]);
+  return there;
 };
 
 export const takeBack = async (key: string, message: string): Promise<void> => {
@@ -273,7 +340,7 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
 export const stopAgent = async (key: string): Promise<boolean | null> => {
   const computer = reached(key);
   if (!computer) return null;
-  patch(key, { stopping: true, problem: null });
+  patch(key, { stopping: true, problem: null, taken: null });
   try {
     return (await hubCall<{ stopped: boolean }>(hubOf(computer), "POST", dm(key, "stop"))).stopped;
   } catch (e) {
@@ -358,16 +425,17 @@ const stopRetrying = (isOne: (key: string) => boolean): void =>
 export const forgetAgent = async (key: string): Promise<void> => {
   const { place } = partsOf(key);
   stopRetrying((k) => k === key);
-  useChats.setState(({ chats: { [key]: _chat, ...chats }, drafts: { [key]: _draft, ...drafts } }) => ({ chats, drafts }));
+  useChats.setState(({ chats: { [key]: _chat, ...chats }, drafts: { [key]: _draft, ...drafts }, filled: { [key]: _filled, ...filled } }) => ({ chats, drafts, filled }));
   saveSoon(place, "chat", () => keptOn(place));
   await patchOutbox(key, () => NO_MESSAGES);
 };
 
 export const forgetChats = (place: string): void => {
   stopRetrying((key) => partsOf(key).place === place);
-  useChats.setState(({ chats, drafts, outboxes: { [place]: _box, ...outboxes } }) => ({
+  useChats.setState(({ chats, drafts, filled, outboxes: { [place]: _box, ...outboxes } }) => ({
     chats: withoutPlace(chats, place),
     drafts: withoutPlace(drafts, place),
+    filled: withoutPlace(filled, place),
     outboxes,
   }));
 };

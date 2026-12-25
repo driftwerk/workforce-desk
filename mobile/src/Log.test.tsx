@@ -37,3 +37,42 @@ it("follows what the person writes, not what settles, once they have scrolled ba
   expect(el.scrollTop).toBe(1_000);
   expect(onEnd).toHaveBeenLastCalledWith(true);
 });
+
+it("stays on the field the person fills in as more is said", () => {
+  const log = (first: string, own?: string) => (
+    <Log label="Talk" first={first} own={own}>
+      <input aria-label="City" />
+    </Log>
+  );
+  const { rerender } = render(log("m1"));
+  const el = screen.getByRole("log");
+  screen.getByLabelText("City").focus();
+  el.scrollTop = 580;
+  rerender(log("m1"));
+  expect(el.scrollTop).toBe(580);
+  rerender(log("m1", "a"));
+  expect(el.scrollTop).toBe(1_000);
+});
+
+it("brings the field being filled in back into view when the keyboard takes its place", () => {
+  let resized = () => undefined as void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(heard: () => void) {
+      resized = heard;
+    }
+    observe() {}
+    disconnect() {}
+  });
+  const shown = vi.fn();
+  Element.prototype.scrollIntoView = shown;
+  render(
+    <Log label="Talk" first="m1">
+      <input aria-label="City" />
+    </Log>,
+  );
+  resized();
+  expect(shown).not.toHaveBeenCalled();
+  screen.getByLabelText("City").focus();
+  resized();
+  expect(shown.mock.contexts).toEqual([screen.getByLabelText("City")]);
+});

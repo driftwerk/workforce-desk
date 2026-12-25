@@ -1,5 +1,5 @@
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
-import { useMemo, useState, type ReactNode } from "react";
+import { createContext, useMemo, useState, type ReactNode } from "react";
 import { openLink } from "./native";
 import { Button, Sheet } from "./ui";
 
@@ -7,6 +7,9 @@ import { Button, Sheet } from "./ui";
 const OPENS: readonly string[] = ["https:", "http:", "mailto:"];
 
 const opens = (url: string): boolean => URL.canParse(url) && OPENS.includes(new URL(url).protocol);
+
+/** What the app does for the Markdown it draws. */
+export const Host = createContext<RichHost>({});
 
 /** Around what draws Markdown from a computer: a link opens nothing until
  *  the person has seen where it goes, and no picture is fetched. */
@@ -30,7 +33,7 @@ export function LinkGuard({ children }: { children: ReactNode }) {
     );
   return (
     <RichHostProvider host={host}>
-      {children}
+      <Host.Provider value={host}>{children}</Host.Provider>
       {asked && (
         <Sheet title="Open this link?" onClose={() => ask(null)}>
           <p className="address">{asked}</p>

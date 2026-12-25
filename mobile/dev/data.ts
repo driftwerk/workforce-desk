@@ -85,7 +85,7 @@ export const computer = (id: string, over: Partial<Computer> = {}): Computer => 
   ...over,
 });
 
-export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], dms: {}, agents: [{ id: "desk", name: "Desk", default: true }], talks: {} });
+export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], dms: {}, agents: [{ id: "desk", name: "Desk", default: true }], talks: {}, working: [] });
 
 export const says = (id: string, role: Said["role"], text: string, over: Partial<Said> = {}): Said => ({ id, role, text, at: ago(9), tools: [], hidden: 0, ...over });
 

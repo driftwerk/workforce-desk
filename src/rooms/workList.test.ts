@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkChannel } from "../chat/channels";
-import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, offersMove, pointerOf, prLabel, rowOf, stepped, stepsOf, thinkingLine, workingIn } from "./workList";
+import { thinkingLine } from "../chat/thinking";
+import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, offersMove, pointerOf, prLabel, rowOf, stepped, stepsOf, workingIn } from "./workList";
 
 const channel = (anchor: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,

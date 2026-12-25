@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boss, computer, item, need, nobody, priya, request, sam, says, session } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
-import type { BossView, Need } from "../../src/hub/types";
+import { formAnswer, formAnswerParts } from "../../src/chat/forms";
+import type { BossView, Need, Work } from "../../src/hub/types";
 import type { Computer } from "./native";
 
 let native: StubNative;
@@ -681,6 +682,350 @@ describe("the chat with the boss", () => {
     expect(await screen.findByText("https://evil.example/a")).toBeDefined();
     press("Open in the browser");
     await waitFor(() => expect(native.opened).toEqual(["https://evil.example/a"]));
+  });
+});
+
+describe("a form in a chat", () => {
+  const FIELDS = [
+    { name: "city", label: "City", type: "text", required: true },
+    { name: "nights", label: "Nights", type: "number" },
+    { name: "from", label: "From", type: "date" },
+    { name: "class", label: "Class", type: "select", options: ["Standard", "First"] },
+    { name: "seat", label: "Seat", type: "radio", options: ["Aisle", "Window"] },
+    { name: "extras", label: "Extras", type: "checkbox", options: ["Bike", "Dog"] },
+    { name: "flexible", label: "Flexible ticket", type: "checkbox" },
+  ];
+  const asked = { id: "form-1", from: "agent", text: `Where to?\n\n\`\`\`wf-form\n${JSON.stringify({ title: "Trip", submit_label: "Book it", fields: FIELDS })}\n\`\`\``, at: "2026-12-25T09:00:00Z" };
+  const VALUES = { city: "Leeds", nights: 2, from: "2027-01-04", class: "First", seat: "Window", extras: ["Dog"], flexible: true };
+  const chat = async (over: Partial<Person> = {}, says: SharedHub["says"][number][] = []) => {
+    const hub = hubOf({ messages: [asked] as Person["messages"], ...over });
+    hub.says.push(...says);
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByLabelText(/^City/);
+    return hub;
+  };
+  const city = () => screen.getByLabelText<HTMLInputElement>(/^City/);
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  const fill = () => {
+    fireEvent.change(city(), { target: { value: "Leeds" } });
+    fireEvent.change(screen.getByLabelText("Nights"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2027-01-04" } });
+    fireEvent.change(screen.getByLabelText("Class"), { target: { value: "First" } });
+    ["Window", "Dog", "Flexible ticket"].forEach((name) => fireEvent.click(screen.getByLabelText(name)));
+  };
+  const valuesIn = (text: string): unknown => JSON.parse(formAnswerParts(text)!.values);
+
+  it("is filled in and sent once, as Desk sends it, and stays answered", async () => {
+    const hub = await chat();
+    fill();
+    press("Book it");
+    await waitFor(() => expect(saysSent(hub)).toHaveLength(1));
+    const [sent] = saysSent(hub);
+    expect(valuesIn(sent!)).toEqual(VALUES);
+    expect(sent).toMatch(/^Submitted "Trip"\n- City: Leeds\n/);
+    await waitFor(() => expect(button("Submitted").disabled).toBe(true));
+    expect(screen.queryByText(/```json/)).toBeNull();
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Submitted" })).disabled).toBe(true);
+    expect(said()).toHaveLength(1);
+  });
+
+  it("isn’t sent before what it needs is filled in", async () => {
+    await chat();
+    press("Book it");
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(said()).toEqual([]);
+    expect(city().disabled).toBe(false);
+  });
+
+  it("goes once the computer is back, once only", async () => {
+    const hub = await chat({}, ["keptButLost"]);
+    act(() => native.set("mac", { link: "offline" }));
+    await screen.findByText(/^You’re offline/);
+    fill();
+    press("Book it");
+    await screen.findByText("Waiting to send");
+    expect(said()).toEqual([]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    act(() => native.set("mac", { link: "online" }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    await waitFor(() => expect(screen.queryByText("Waiting to send")).toBeNull());
+    expect(saysSent(hub)).toHaveLength(1);
+    expect(new Set(said().map((s) => s.id)).size).toBe(1);
+  });
+
+  it("says when it wasn’t sent, and keeps what was filled in to change", async () => {
+    await chat({}, [{ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } }]);
+    fill();
+    press("Book it");
+    await screen.findByText("Not sent: This phone can’t do that.");
+    expect(button("Submitted").disabled).toBe(true);
+    press("Don’t send");
+    await waitFor(() => expect(button("Book it").disabled).toBe(false));
+    expect(city().value).toBe("Leeds");
+    expect(city().disabled).toBe(false);
+  });
+
+  it("keeps what was filled in wherever the person goes in the app", async () => {
+    await chat({}, [{ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } }]);
+    const away = async () => {
+      tab(/Sessions/);
+      tab(/Chat/);
+      await screen.findByLabelText(/^City/);
+    };
+    const all = () => ({
+      city: city().value,
+      nights: screen.getByLabelText<HTMLInputElement>("Nights").value,
+      from: screen.getByLabelText<HTMLInputElement>("From").value,
+      class: screen.getByLabelText<HTMLSelectElement>("Class").value,
+      ticked: ["Aisle", "Window", "Bike", "Dog", "Flexible ticket"].filter((name) => screen.getByLabelText<HTMLInputElement>(name).checked),
+    });
+    fill();
+    const filled = all();
+    await away();
+    expect(all()).toEqual(filled);
+    press("Book it");
+    await screen.findByText("Not sent: This phone can’t do that.");
+    await away();
+    press("Don’t send");
+    await waitFor(() => expect(button("Book it").disabled).toBe(false));
+    expect(all()).toEqual(filled);
+    expect(filled).toEqual({ city: "Leeds", nights: "2", from: "2027-01-04", class: "First", ticked: ["Window", "Dog", "Flexible ticket"] });
+  });
+
+  it("locks each of two forms in a message as it is answered, and no other", async () => {
+    const one = (title: string, name: string) => `\`\`\`wf-form\n${JSON.stringify({ title, submit_label: `Send ${title}`, fields: [{ name, label: name, type: "text" }] })}\n\`\`\``;
+    const hub = hubOf({ messages: [{ ...asked, text: `First\n\n${one("Trip", "Town")}\n\nThen\n\n${one("Stay", "Hotel")}` }] as Person["messages"] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    fireEvent.change(await screen.findByLabelText("Town"), { target: { value: "Leeds" } });
+    press("Send Trip");
+    await waitFor(() => expect(saysSent(hub)).toHaveLength(1));
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect((await screen.findByLabelText<HTMLInputElement>("Town")).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Hotel").disabled).toBe(false);
+    expect(button("Send Stay").disabled).toBe(false);
+  });
+
+  it("stands on its own in a list too, and links named after it still work", async () => {
+    const one = (title: string, name: string) => `   \`\`\`wf-form\n   ${JSON.stringify({ title, submit_label: `Send ${title}`, fields: [{ name, label: name, type: "text" }] })}\n   \`\`\``;
+    const hub = hubOf({ messages: [{ ...asked, text: `See [the map][m]\n\n1. Go\n${one("Trip", "Town")}\n   then rest\n2. Stay\n${one("Stay", "Hotel")}\n\n[m]: https://maps.example/` }] as Person["messages"] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    fireEvent.change(await screen.findByLabelText("Hotel"), { target: { value: "Park" } });
+    fireEvent.change(screen.getByLabelText("Town"), { target: { value: "Leeds" } });
+    press("Send Trip");
+    await waitFor(() => expect(saysSent(hub)).toHaveLength(1));
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect((await screen.findByLabelText<HTMLInputElement>("Town")).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Hotel").value).toBe("Park");
+    expect(button("Send Stay").disabled).toBe(false);
+    expect(screen.getByText("then rest").closest("pre")).toBeNull();
+    fireEvent.click(screen.getByText("the map"));
+    expect(await screen.findByText("https://maps.example/")).toBeDefined();
+  });
+
+  it("stays sent when more was said than the phone reads at once", async () => {
+    const hub = await chat();
+    hub.fails.set("GET /api/desk/conversations/desk", { status: 200, body: { messages: [{ id: "later", from: "agent", text: "Later", at: "2026-12-25T10:00:00Z" }], more: true } });
+    fill();
+    press("Book it");
+    await waitFor(() => expect(said()).toHaveLength(1));
+    await screen.findByText("Later");
+    expect(screen.queryByRole("button", { name: "Book it" })).toBeNull();
+  });
+
+  it("holds an exercise done offline as done", async () => {
+    const quiz = { ...asked, text: '```wf-learn\n{"kind":"qa","lang":"pt-BR","question":"O que você fez?"}\n```' };
+    const hub = hubOf({ messages: [quiz] as Person["messages"] });
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "desk", text: "My answers", at: "", state: "refused", tried: true }]));
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByText("My answers");
+    const foot = await screen.findByText("This question was answered already.");
+    expect(foot.closest("[data-unsent]")).not.toBeNull();
+    press("Don’t send");
+    await waitFor(() => expect(screen.queryByText("This question was answered already.")).toBeNull());
+  });
+
+  it("shows as answered when it was on the computer", async () => {
+    const answer = { id: "a-1", from: "user", text: formAnswer('Submitted "Trip"\n- City: York', { city: "York", flexible: false }), at: "2026-12-25T09:01:00Z" };
+    await chat({ messages: [asked, answer] as Person["messages"] });
+    expect(button("Submitted").disabled).toBe(true);
+    expect(city().disabled).toBe(true);
+  });
+
+  it("can’t be filled in where the phone can’t write", async () => {
+    const hub = hubOf({ agents: [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false }], dms: { juno: [asked] as Person["messages"] } });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    press("Choose an agent");
+    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    expect((await screen.findByLabelText<HTMLInputElement>(/^City/)).disabled).toBe(true);
+  });
+});
+
+describe("while an agent works on an answer", () => {
+  const log = () => screen.getByRole("log");
+  const inLog = (text: string) => waitFor(() => within(log()).getByText(text));
+  const thinking = () => within(log()).queryByText(/ is thinking/);
+  /** What VoiceOver was last told apart from the conversation. */
+  const heard = () => document.querySelector(".heard")!.textContent;
+  const unsure = "This phone can’t tell whether Desk is still working.";
+  const state = (hub: SharedHub, over: Partial<BossView>) => act(() => hub.change("sam", ({ bosses }) => ({ bosses: bosses.map((b) => ({ ...b, ...over })) })));
+  const answer = (hub: SharedHub) =>
+    act(() =>
+      hub.change("sam", ({ messages, bosses }) => ({
+        messages: [...messages, { id: "answer", from: "desk", text: "All done", at: new Date().toISOString() }],
+        bosses: bosses.map((b) => ({ ...b, state: "idle" as const })),
+        working: [],
+      })),
+    );
+  const turn = (id: string, now: string, over: Partial<Work> = {}): Work => ({
+    who: { kind: "agent", id, name: id, engine: null },
+    what: "",
+    place: { kind: "dm" },
+    since: "2026-12-25T09:00:00Z",
+    heardAt: "2026-12-25T09:01:00Z",
+    endedAt: null,
+    outcome: null,
+    gist: { purpose: null, now, at: "2026-12-25T09:01:00Z" },
+    ...over,
+  });
+  const chat = async (over: Partial<Person> = {}) => {
+    const hub = hubOf(over);
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByRole("textbox");
+    return hub;
+  };
+
+  it("says so at the end of the chat from when the computer has the message to the answer", async () => {
+    const hub = await chat();
+    await screen.findByText("Say something to Desk");
+    expect(thinking()).toBeNull();
+    write("Hello");
+    await inLog("Desk is thinking");
+    expect(log().lastElementChild).toBe(thinking());
+    expect(heard()).toBe("Desk is thinking");
+    state(hub, { state: "working" });
+    act(() => hub.change("sam", () => ({ working: [turn("desk", "Reading the billing notes. It then writes to you.")] })));
+    await inLog("Desk is thinking · reading the billing notes");
+    expect(heard()).toBe("Desk is thinking");
+    expect(thinking()!.getAttribute("aria-live")).toBe("off");
+    answer(hub);
+    await screen.findByText("All done");
+    await waitFor(() => expect(thinking()).toBeNull());
+    expect(heard()).toBe("");
+  });
+
+  it("says nothing before the computer has the message, or when it’s refused", async () => {
+    const hub = await chat();
+    await screen.findByText("Say something to Desk");
+    act(() => native.set("mac", { link: "offline" }));
+    await screen.findByText(/^You’re offline/);
+    write("Hello");
+    await screen.findByText("Waiting to send");
+    expect(thinking()).toBeNull();
+    expect(within(log()).queryByText(unsure)).toBeNull();
+    hub.says.push({ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } });
+    act(() => native.set("mac", { link: "online" }));
+    await screen.findByText("Not sent: This phone can’t do that.");
+    expect(thinking()).toBeNull();
+  });
+
+  it("doesn’t go on guessing when the computer never says it began", async () => {
+    await chat();
+    await screen.findByText("Say something to Desk");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    write("Hello");
+    await inLog("Desk is thinking");
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(thinking()).toBeNull();
+  });
+
+  it("goes when the agent stops without an answer", async () => {
+    const hub = await chat();
+    await screen.findByText("Say something to Desk");
+    write("Hello");
+    act(() => hub.change("sam", () => ({ working: [turn("desk", "Now working on: Hello")] })));
+    await inLog("Desk is thinking");
+    act(() => hub.change("sam", () => ({ working: [] })));
+    await waitFor(() => expect(thinking()).toBeNull());
+  });
+
+  it("shows any agent’s own answer being worked on, and nothing else it does", async () => {
+    const agents = [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false, takesPhoneMessages: true }];
+    const hub = await chat({ agents, working: [turn("juno", "Old", { place: { kind: "room", room: "r", thread: null } }), turn("juno", "Old", { place: { kind: "dm", thread: "t" } }), turn("juno", "Old", { background: { kind: "work" } as unknown as Work["background"] })] });
+    press("Choose an agent");
+    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    await screen.findByText("Say something to Juno");
+    expect(thinking()).toBeNull();
+    act(() => hub.change("sam", () => ({ working: [turn("juno", "From the turn before", { since: "2026-12-25T09:02:00Z" })] })));
+    await inLog("Juno is thinking");
+    act(() => hub.change("sam", () => ({ working: [turn("juno", "Checking the prices")] })));
+    await inLog("Juno is thinking · checking the prices");
+    act(() => hub.change("sam", () => ({ working: [] })));
+    await waitFor(() => expect(thinking()).toBeNull());
+  });
+
+  it("says it can’t tell once the connection is lost", async () => {
+    await chat({ working: [turn("desk", "Working on it now.")] });
+    await inLog("Desk is thinking");
+    act(() => native.set("mac", { link: "offline" }));
+    await inLog(unsure);
+    expect(thinking()).toBeNull();
+    act(() => native.set("mac", { link: "online" }));
+    await inLog("Desk is thinking");
+    expect(within(log()).queryByText(unsure)).toBeNull();
+  });
+
+  it("says a boss works, not that it’s thinking here, when it works elsewhere", async () => {
+    await chat({ bosses: [boss({ state: "working" })], working: [turn("desk", "Old", { place: { kind: "slack", team: null, channel: "c", thread: null } })] });
+    await screen.findByRole("button", { name: "Stop Desk" });
+    expect(thinking()).toBeNull();
+  });
+
+  it("goes on saying it can’t tell for as long as the connection is lost", async () => {
+    await chat();
+    await screen.findByText("Say something to Desk");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    write("Hello");
+    await inLog("Desk is thinking");
+    act(() => native.set("mac", { link: "offline" }));
+    await inLog(unsure);
+    await act(() => vi.advanceTimersByTimeAsync(35_000));
+    expect(within(log()).getByText(unsure)).toBeDefined();
+    act(() => native.set("mac", { link: "online" }));
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    await waitFor(() => expect(within(log()).queryByText(unsure)).toBeNull());
+    expect(thinking()).toBeNull();
+  });
+
+  it("offers no Stop for an agent this phone can’t write to", async () => {
+    const agents = [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false, takesPhoneMessages: false }];
+    await chat({ agents, working: [turn("juno", "Checking the prices")] });
+    press("Choose an agent");
+    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    await inLog("Juno is thinking · checking the prices");
+    expect(screen.queryByRole("button", { name: "Stop Juno" })).toBeNull();
+  });
+
+  it("asks who works far less often than for the answer", async () => {
+    await chat();
+    await screen.findByText("Say something to Desk");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    write("Hello");
+    await inLog("Desk is thinking");
+    const asked = (path: string) => native.asked.filter((a) => a.path.startsWith(path)).length;
+    const [floor, talk] = [asked("/api/desk/floor"), asked("/api/desk/conversations/desk?")];
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(asked("/api/desk/conversations/desk?") - talk).toBeGreaterThanOrEqual(9);
+    expect(asked("/api/desk/floor") - floor).toBeLessThanOrEqual(3);
   });
 });
 

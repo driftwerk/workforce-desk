@@ -1,4 +1,4 @@
-import type { BossView, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
+import type { BossView, DecideRef, FloorView, Need, Session, Work } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { HubMessage } from "../../src/chat/history";
 import type { Said } from "../src/talk";
@@ -18,6 +18,8 @@ export interface Person {
   agents: { id: string; name: string; default: boolean; takesPhoneMessages?: boolean }[];
   /** What was said in each session, by its id. */
   talks: Record<string, Said[]>;
+  /** Who works on what now. */
+  working: Work[];
 }
 
 /** How Desk looks on the computer, as its hub hands it to every phone. */
@@ -85,12 +87,12 @@ export class SharedHub {
     this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && say({ type: "appearance_changed" })));
   }
 
-  private floor({ needs, bosses }: Person): FloorView {
+  private floor({ needs, bosses, working }: Person): FloorView {
     return {
       asOf: new Date().toISOString(),
       needs,
       bosses,
-      working: [],
+      working,
       done: [],
       lanes: [],
       counts: {} as FloorView["counts"],
