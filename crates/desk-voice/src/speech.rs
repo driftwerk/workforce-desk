@@ -1434,34 +1434,6 @@ impl Speaker {
     }
 }
 
-/// Text cut at sentence ends, so the first sentence plays while the rest is
-/// synthesised. Short fragments ride along with the next sentence.
-pub fn sentences(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        cur.push(c);
-        let at_end = matches!(c, '.' | '!' | '?' | ';' | '\n')
-            && chars.get(i + 1).is_none_or(|n| n.is_whitespace());
-        if at_end && cur.split_whitespace().count() >= 3 {
-            out.push(cur.trim().to_string());
-            cur.clear();
-        }
-    }
-    let rest = cur.trim();
-    if !rest.is_empty() {
-        match out.last_mut() {
-            Some(last) if rest.split_whitespace().count() < 3 => {
-                last.push(' ');
-                last.push_str(rest);
-            }
-            _ => out.push(rest.to_string()),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2201,38 +2173,6 @@ mod tests {
         r.clear();
         r.push(&[9.0]);
         assert_eq!(r.slice(0, 1), [9.0]);
-    }
-
-    #[test]
-    fn splits_at_sentence_ends() {
-        assert_eq!(
-            sentences(
-                "The build failed at three today. Two tests timed out! Want me to rerun them?"
-            ),
-            [
-                "The build failed at three today.",
-                "Two tests timed out!",
-                "Want me to rerun them?"
-            ]
-        );
-    }
-
-    #[test]
-    fn keeps_short_fragments_together() {
-        assert_eq!(sentences("On it."), ["On it."]);
-        assert_eq!(
-            sentences("Okay. Done. The suite passed again."),
-            ["Okay. Done. The suite passed again."]
-        );
-        assert_eq!(
-            sentences("All green across the board. Yes."),
-            ["All green across the board. Yes."]
-        );
-        assert_eq!(sentences("  "), Vec::<String>::new());
-        assert_eq!(
-            sentences("version 1.2.3 is out now"),
-            ["version 1.2.3 is out now"]
-        );
     }
 
     /// What a fake judge was asked, and whether it says the person spoke.

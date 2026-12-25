@@ -11,13 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use desk_words::sentences;
 use eyre::Result;
 
 use crate::conversation::{ListenMode, Timing};
 use crate::decode::Audio;
 use crate::hub::CloudSpeech;
 use crate::resample::{Resampler, SPEECH_RATE};
-use crate::speech::{Heard, Listener, LocalSpeech, sentences};
+use crate::speech::{Heard, Listener, LocalSpeech};
 use crate::voices::{Hearing, Member, VoiceSpec};
 use crate::{
     AudioIn, Models, SharedAudioOut, StopReason, VoiceEngine, VoiceEvents, VoiceState, Who,
