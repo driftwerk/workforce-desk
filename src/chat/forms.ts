@@ -30,40 +30,53 @@ export interface FormBlock {
   payload: Record<string, unknown>;
   from: number;
   to: number;
-  /** In a list or a quote. */
-  nested: boolean;
+  /** How far in it stands, in a list. */
+  indent: number;
 }
 
 const OPENS = /^((?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)([^`]*)$/;
+const LISTED = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+/** What begins a block of HTML, which only a blank line ends. */
+const HTML = /^ {0,3}<\/?(?:address|article|aside|blockquote|center|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|iframe|legend|li|main|menu|nav|ol|p|section|summary|table|tbody|td|tfoot|th|thead|tr|ul)(?=[\s/>]|$)/i;
 
-const blockOf = (payload: string, at: Pick<FormBlock, "from" | "to" | "nested">): FormBlock[] => {
+const blockOf = (payload: string, at: Pick<FormBlock, "from" | "to" | "indent">): FormBlock[] => {
   const written = parsePayload(payload);
   const form = validateForm(written);
   return form.ok ? [{ form: form.spec, payload: written as Record<string, unknown>, ...at }] : [];
 };
 
-/** The forms in a message, in order: a sample of one in a longer block of
- *  code isn't one. The last may be left open, as it is while it's said. */
+/** The forms in a message, in order: a sample of one in code, or one in a
+ *  block of HTML, isn't one. The last may be left open, as it is while it's
+ *  said. */
 export const formsIn = (text: string): FormBlock[] => {
   const lines = text.split(/\r?\n/);
   const found: FormBlock[] = [];
+  let listed = false;
   for (let i = 0; i < lines.length; i++) {
-    const [, before = "", fence = "", word] = OPENS.exec(lines[i]!) ?? [];
-    if (!fence) continue;
-    const nested = !/^ {0,3}$/.test(before);
+    const line = lines[i]!;
+    if (HTML.test(line)) {
+      while (i + 1 < lines.length && lines[i]!.trim() !== "") i++;
+      continue;
+    }
+    if (LISTED.test(line)) listed = true;
+    else if (/^\S/.test(line)) listed = false;
+    const [, before = "", fence = "", word] = OPENS.exec(line) ?? [];
+    const spaces = /^[ \t]*$/.test(before);
+    if (!fence || (spaces && !listed && !/^ {0,3}$/.test(before))) continue;
+    const nested = !spaces || (listed && before !== "");
     const inside = nested ? /^[ \t>]*/ : /^ {0,3}(?=[`~])/;
     const from = i;
     const body: string[] = [];
     let closed = false;
     while (!closed && ++i < lines.length) {
-      const line = lines[i]!.replace(inside, "");
+      const inner = lines[i]!.replace(inside, "");
       if (nested && /^[^ \t>]/.test(lines[i]!)) break;
-      closed = line.startsWith(fence) && line.replaceAll(fence[0]!, "").trim() === "";
-      if (!closed) body.push(line);
+      closed = inner.startsWith(fence) && inner.replaceAll(fence[0]!, "").trim() === "";
+      if (!closed) body.push(inner);
     }
     const to = closed ? i + 1 : i;
     if (!closed) i--;
-    if (word === "wf-form") found.push(...blockOf(body.join("\n"), { from, to, nested }));
+    if (word === "wf-form") found.push(...blockOf(body.join("\n"), { from, to, indent: listed ? before.length : 0 }));
   }
   return found;
 };
@@ -76,8 +89,8 @@ const answers = (form: FormSpec, { summary, values }: { summary: string; values:
 
 /** Which forms of each message that has any were answered, by the message's
  *  id and in their order, on whichever device: each answer in `messages`,
- *  oldest first, is to the last form before it that it fits and that had
- *  none. */
+ *  oldest first, is to the last message before it with a form it fits that
+ *  had none, and to the first such form there. */
 export const formsAnswered = (messages: readonly Said[]): ReadonlyMap<string, readonly boolean[]> => {
   const asked: { form: FormSpec; done: boolean[]; n: number }[] = [];
   const all = new Map<string, boolean[]>();
@@ -89,7 +102,8 @@ export const formsAnswered = (messages: readonly Said[]): ReadonlyMap<string, re
       asked.push(...blocks.map(({ form }, n) => ({ form, done, n })));
     }
     const answer = role === "user" ? formAnswerParts(content) : null;
-    const to = answer && asked.findLast(({ form, done, n }) => !done[n] && answers(form, answer));
+    const fits = answer ? asked.filter(({ form, done, n }) => !done[n] && answers(form, answer)) : [];
+    const to = fits.find(({ done }) => done === fits.at(-1)!.done);
     if (to) to.done[to.n] = true;
   }
   return all;

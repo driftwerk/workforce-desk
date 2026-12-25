@@ -42,35 +42,49 @@ function Form({ at, slot, block, answered, submit }: { at: string; slot: string;
   const [text] = useState(() => asFilled(block, filledIn(at, slot)));
   return (
     <Answerable answered={answered} submit={submit}>
-      <div onChange={(e: FormEvent<HTMLDivElement>) => fill(at, slot, typedIn(e.currentTarget, block))}>
+      <div className="part" onChange={(e: FormEvent<HTMLDivElement>) => fill(at, slot, typedIn(e.currentTarget, block))}>
         <Markdown text={text} />
       </div>
     </Answerable>
   );
 }
 
-/** What an agent wrote. Each form in it locks as it is answered, by
- *  `answered` in their order, and its exercises once `practised`. */
-export function Reply({ at, id, text, answered = [], practised, submit }: { at: string; id: string; text: string; answered?: readonly boolean[]; practised: boolean; submit?: Submit }) {
+/** Where a link that is named in the text goes, wherever that is said. */
+const NAMED_LINK = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
+
+/** `lines` without the `indent` that the list they went on in gave them. */
+const outdented = (lines: string[], indent: number): string[] => {
+  const end = lines.findIndex((line) => /^\S/.test(line));
+  const within = end < 0 ? lines.length : end;
+  if (indent === 0) return lines;
+  const own = lines.slice(0, within).map((line) => line.replace(new RegExp(`^[ \\t]{0,${indent}}`), ""));
+  return [...own, "", ...lines.slice(within)];
+};
+
+/** What an agent wrote. Each form in it stands on its own and locks as it is
+ *  answered, by `answered` in their order. Its exercises lock once
+ *  `practised`: `unsent` while that waits to go, when nothing says it went. */
+export function Reply({ at, id, text, answered = [], practised, submit }: { at: string; id: string; text: string; answered?: readonly boolean[]; practised: boolean | "unsent"; submit?: Submit }) {
   const blocks = useMemo(() => (text.includes("wf-form") ? formsIn(text) : []), [text]);
   const lines = text.split(/\r?\n/);
-  const nested = blocks.flatMap((b, n) => (b.nested ? [!!answered[n]] : []));
-  const words = (from: number, to?: number) => {
-    const part = lines.slice(from, to).join("\n");
+  const links = blocks.length ? lines.filter((line) => NAMED_LINK.test(line)) : [];
+  const words = (after: FormBlock | undefined, to?: number) => {
+    const part = outdented(lines.slice(after?.to ?? 0, to), after?.indent ?? 0).join("\n");
     return part.trim() === "" ? null : (
-      <Answerable key={`words-${from}`} answered={practised || (nested.length > 0 && nested.every(Boolean))} submit={submit}>
-        <Markdown text={part} />
+      <Answerable key={`words-${after?.to ?? 0}`} answered={!!practised} submit={submit}>
+        <div className="part" data-unsent={practised === "unsent" || undefined}>
+          <Markdown text={links.length ? `${part}\n\n${links.join("\n")}` : part} />
+        </div>
       </Answerable>
     );
   };
-  const alone = blocks.flatMap((block, n) => (block.nested ? [] : [{ block, n }]));
   return (
     <>
-      {alone.map(({ block, n }, i) => [
-        words(alone[i - 1]?.block.to ?? 0, block.from),
+      {blocks.map((block, n) => [
+        words(blocks[n - 1], block.from),
         <Form key={`form-${n}`} at={at} slot={`${id}#${n}`} block={block} answered={!!answered[n]} submit={submit} />,
       ])}
-      {words(alone.at(-1)?.block.to ?? 0)}
+      {words(blocks.at(-1))}
     </>
   );
 }

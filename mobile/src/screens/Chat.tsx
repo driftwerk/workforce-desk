@@ -136,7 +136,8 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
   const days = daysOver(messages);
-  const lastTheirs = box.length > 0 ? messages.length : messages.findLastIndex((m) => m.role === "user");
+  const lastTheirs = messages.findLastIndex((m) => m.role === "user");
+  const unsent = box.length > 0;
   const formsDone = useMemo(() => {
     const unsent = outbox.filter((m) => m.agent === agentId).map((m) => ({ id: m.id, role: "user" as const, content: m.text }));
     return formsAnswered([...read.messages, ...unsent]);
@@ -165,7 +166,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message at={at} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs)} submit={canWrite ? submit : undefined} />
+            <Message at={at} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
@@ -249,7 +250,7 @@ interface Shown {
   /** Which of its forms were answered. */
   answered?: readonly boolean[];
   /** Whether its exercises were. */
-  practised: boolean;
+  practised: boolean | "unsent";
   submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
 }
 

@@ -810,6 +810,25 @@ describe("a form in a chat", () => {
     expect(button("Send Stay").disabled).toBe(false);
   });
 
+  it("stands on its own in a list too, and links named after it still work", async () => {
+    const one = (title: string, name: string) => `   \`\`\`wf-form\n   ${JSON.stringify({ title, submit_label: `Send ${title}`, fields: [{ name, label: name, type: "text" }] })}\n   \`\`\``;
+    const hub = hubOf({ messages: [{ ...asked, text: `See [the map][m]\n\n1. Go\n${one("Trip", "Town")}\n   then rest\n2. Stay\n${one("Stay", "Hotel")}\n\n[m]: https://maps.example/` }] as Person["messages"] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    fireEvent.change(await screen.findByLabelText("Hotel"), { target: { value: "Park" } });
+    fireEvent.change(screen.getByLabelText("Town"), { target: { value: "Leeds" } });
+    press("Send Trip");
+    await waitFor(() => expect(saysSent(hub)).toHaveLength(1));
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect((await screen.findByLabelText<HTMLInputElement>("Town")).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Hotel").value).toBe("Park");
+    expect(button("Send Stay").disabled).toBe(false);
+    expect(screen.getByText("then rest").closest("pre")).toBeNull();
+    fireEvent.click(screen.getByText("the map"));
+    expect(await screen.findByText("https://maps.example/")).toBeDefined();
+  });
+
   it("stays sent when more was said than the phone reads at once", async () => {
     const hub = await chat();
     hub.fails.set("GET /api/desk/conversations/desk", { status: 200, body: { messages: [{ id: "later", from: "agent", text: "Later", at: "2026-12-25T10:00:00Z" }], more: true } });
@@ -827,7 +846,10 @@ describe("a form in a chat", () => {
     await open([computer("mac"), hub, "sam"]);
     tab(/Chat/);
     await screen.findByText("My answers");
-    expect(await screen.findByText("This question was answered already.")).toBeDefined();
+    const foot = await screen.findByText("This question was answered already.");
+    expect(foot.closest("[data-unsent]")).not.toBeNull();
+    press("Don’t send");
+    await waitFor(() => expect(screen.queryByText("This question was answered already.")).toBeNull());
   });
 
   it("shows as answered when it was on the computer", async () => {
