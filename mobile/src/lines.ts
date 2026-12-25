@@ -1,0 +1,236 @@
+import { create } from "zustand";
+import { RECONNECT_GRACE_MS, UNCONFIRMED_MS } from "../../src/chat/conversation";
+import type { ServerMessage } from "../../src/chat/types";
+import { pairedHub } from "../../src/hub/net";
+import { backoff, detach, keepAlive, OPEN } from "../../src/hub/socket";
+import type { DeskSocket } from "../../src/hub/transport";
+import { partsOf, withoutPlace } from "./keys";
+import { begunOn, confirms, heardOn, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withoutTurns, wordOf, type Line, type Word } from "./line";
+import { hubOf, placeOf } from "./places";
+
+// The connections to workspaces, one to a conversation, each open for as
+// long as something holds it: a screen, a message on its way, or a voice.
+
+/** By `<workspace>/<agent>`. */
+export const useLines = create<Record<string, Line>>(() => ({}));
+
+export const lineOf = (key: string): Line => useLines.getState()[key] ?? SILENT;
+
+/** How long a turn may say nothing before it's asked whether it still runs. */
+const QUIET_MS = 120_000;
+
+interface Sent {
+  isBegun: boolean;
+  words: Word[];
+  tell: (() => void) | null;
+  /** Until when the workspace may say nothing of it. */
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+interface Wire {
+  held: number;
+  /** Called when the conversation is to be read, and what waits be sent. */
+  moved: () => void;
+  ws: DeskSocket | null;
+  alive: ReturnType<typeof keepAlive> | null;
+  tries: number;
+  again: ReturnType<typeof setTimeout> | undefined;
+  settles: ReturnType<typeof setTimeout> | undefined;
+  quiet: ReturnType<typeof setTimeout> | undefined;
+  sent: Map<string, Sent>;
+  /** The turns nothing more is to be shown of. */
+  let: Set<string>;
+}
+
+const wires = new Map<string, Wire>();
+/** The workspaces that can be reached. */
+const awake = new Set<string>();
+
+const put = (key: string, change: (was: Line) => Line): void => useLines.setState((all) => ({ [key]: change(all[key] ?? SILENT) }));
+
+const told = (wire: Wire, ref: string, word: Word): void => {
+  const sent = wire.sent.get(ref);
+  if (!sent || (word.type === "begun" && sent.isBegun)) return;
+  clearTimeout(sent.timer);
+  sent.isBegun = true;
+  sent.words.push(word);
+  sent.tell?.();
+  if (word.type !== "begun") wire.sent.delete(ref);
+};
+
+const allTold = (wire: Wire, word: Word): void => [...wire.sent.keys()].forEach((ref) => told(wire, ref, word));
+
+/** Waits for a turn left running to say that it still is. */
+const awaitTurns = (key: string, wire: Wire): void => {
+  clearTimeout(wire.settles);
+  wire.settles = setTimeout(() => {
+    put(key, settledLine);
+    wire.moved();
+  }, RECONNECT_GRACE_MS);
+};
+
+const cut = (key: string, wire: Wire): void => {
+  [wire.again, wire.settles, wire.quiet].forEach(clearTimeout);
+  wire.alive?.stop();
+  detach(wire.ws);
+  wire.ws = null;
+  const { features, turns } = lineOf(key);
+  if (features) put(key, (line) => lostLine(withoutTurns(line, [...wire.sent.keys()].filter((ref) => !turns[ref]?.isBegun))));
+  allTold(wire, { type: "lost" });
+};
+
+const reopen = (key: string, wire: Wire): void => {
+  cut(key, wire);
+  open(key, wire);
+};
+
+const awaitWords = (key: string, wire: Wire): void => {
+  clearTimeout(wire.quiet);
+  if (liveIn(lineOf(key)).length > 0) wire.quiet = setTimeout(() => reopen(key, wire), QUIET_MS);
+};
+
+const hear = (key: string, wire: Wire, said: ServerMessage): void => {
+  const { turn_ref: ref } = said;
+  if (ref && wire.let.has(ref)) return;
+  const was = lineOf(key);
+  const line = heardOn(was, said, Date.now());
+  if (line !== was) put(key, () => line);
+  if (said.type === "connected") wire.tries = 0;
+  if (said.type === "connected" || said.type === "resync") awaitTurns(key, wire);
+  const word = ref ? wordOf(said, line.turns[ref]?.text ?? "") : null;
+  if (ref && word?.type === "busy") letGoOf(key, wire, [ref]);
+  if (ref && word) told(wire, ref, word);
+  awaitWords(key, wire);
+  // One that wasn't taken changes nothing: it's tried again later.
+  if (word?.type !== "busy" && isToRead(was, line, said)) wire.moved();
+};
+
+const open = (key: string, wire: Wire): void => {
+  const { place: id, id: agent } = partsOf(key);
+  const place = placeOf(id);
+  if (wire.ws || !place || !awake.has(id)) return;
+  const ws = pairedHub(hubOf(place)).socket(linePath(agent));
+  wire.ws = ws;
+  ws.onopen = () => {
+    wire.alive = keepAlive(ws);
+  };
+  ws.onmessage = ({ data }) => {
+    wire.alive?.heard();
+    let said: ServerMessage;
+    try {
+      said = JSON.parse(data as string) as ServerMessage;
+    } catch {
+      return;
+    }
+    hear(key, wire, said);
+  };
+  ws.onclose = () => {
+    cut(key, wire);
+    wire.again = setTimeout(() => open(key, wire), backoff(wire.tries++));
+  };
+};
+
+const letGoOf = (key: string, wire: Wire, refs: readonly string[]): void => {
+  refs.forEach((ref) => ref && wire.let.add(ref));
+  put(key, (line) => withoutTurns(line, refs));
+};
+
+/** Keeps the conversation `key` connected until the returned function is
+ *  called; `moved`, each time it's to be read again. */
+export const holdLine = (key: string, moved: () => void): (() => void) => {
+  const wire: Wire = wires.get(key) ?? { held: 0, moved, ws: null, alive: null, tries: 0, again: undefined, settles: undefined, quiet: undefined, sent: new Map(), let: new Set() };
+  wires.set(key, wire);
+  wire.held++;
+  open(key, wire);
+  let isHeld = true;
+  return () => {
+    if (!isHeld) return;
+    isHeld = false;
+    if (--wire.held > 0 || wires.get(key) !== wire) return;
+    wires.delete(key);
+    cut(key, wire);
+    useLines.setState(({ [key]: _gone, ...rest }) => rest, true);
+  };
+};
+
+const linesOn = (place: string): [string, Wire][] => [...wires].filter(([key]) => partsOf(key).place === place);
+
+/** The workspace can be reached: connects what is held of it, anew. */
+export const wakeLines = (place: string): void => {
+  awake.add(place);
+  linesOn(place).forEach(([key, wire]) => {
+    wire.tries = 0;
+    reopen(key, wire);
+  });
+};
+
+export const restLines = (place: string): void => {
+  awake.delete(place);
+  linesOn(place).forEach(([key, wire]) => cut(key, wire));
+};
+
+export const forgetLines = (place: string): void => {
+  restLines(place);
+  linesOn(place).forEach(([key]) => wires.delete(key));
+  useLines.setState((all) => withoutPlace(all, place), true);
+};
+
+/** A message on its way: what comes of it, word by word. The last is any
+ *  but `begun`. */
+export interface OnItsWay {
+  next: () => Promise<Word>;
+}
+
+const NOT_SENT: OnItsWay = { next: () => Promise.resolve({ type: "unsent" }) };
+
+/** Sends the message `id`, once, on a line that is connected. */
+export const sendOn = (key: string, id: string, text: string): OnItsWay => {
+  const wire = wires.get(key);
+  const line = lineOf(key);
+  if (!wire?.ws || wire.ws.readyState !== OPEN || !confirms(line)) return NOT_SENT;
+  const ref = crypto.randomUUID();
+  const sent: Sent = { isBegun: false, words: [], tell: null, timer: setTimeout(() => reopen(key, wire), UNCONFIRMED_MS) };
+  wire.sent.set(ref, sent);
+  put(key, (was) => begunOn(was, ref, Date.now()));
+  try {
+    wire.ws.send(JSON.stringify(sentAs(line, partsOf(key).id, { id, text, ref })));
+  } catch (e) {
+    console.warn("a message didn’t leave this phone:", e);
+    letGoOf(key, wire, [ref]);
+    told(wire, ref, { type: "unsent" });
+  }
+  awaitWords(key, wire);
+  const next = async (): Promise<Word> => {
+    while (sent.words.length === 0)
+      await new Promise<void>((resolve) => {
+        sent.tell = resolve;
+      });
+    return sent.words.shift()!;
+  };
+  return { next };
+};
+
+/** Asks for what runs in the conversation to be stopped; whether that could
+ *  be asked. */
+export const stopOn = (key: string): boolean => {
+  const wire = wires.get(key);
+  const { session, turns } = lineOf(key);
+  if (!wire?.ws || wire.ws.readyState !== OPEN || !session) return false;
+  try {
+    wire.ws.send(JSON.stringify({ type: "cancel", session_id: session, agent_id: partsOf(key).id }));
+  } catch (e) {
+    console.warn("an agent couldn’t be asked to stop:", e);
+    return false;
+  }
+  allTold(wire, { type: "stopped" });
+  letGoOf(key, wire, Object.keys(turns));
+  awaitWords(key, wire);
+  return true;
+};
+
+/** Shows no more of the turns `refs`: the conversation shows what came of
+ *  them. */
+export const showNoMore = (key: string, refs: readonly string[]): void => {
+  const wire = wires.get(key);
+  if (wire && refs.length > 0) letGoOf(key, wire, refs);
+};

@@ -4,7 +4,7 @@ import { paired, useComputers } from "../computers";
 import { refreshNeeds, STALE, useLive, type Desk, type Fresh } from "../live";
 import type { Computer } from "../native";
 import { push } from "../nav";
-import { Button, ComputerLine, Empty, IconButton, Mark, Title, TroubleCard } from "../ui";
+import { Button, ComputerLine, Empty, IconButton, Mark, NoComputer, Title, TroubleCard } from "../ui";
 import { askedBy, kindOf, titleOf, toneOf, waitingOn, type Waiting } from "../waiting";
 
 /** Everything waiting on the person, computer by computer. */
@@ -26,7 +26,7 @@ export function Needs() {
   const waiting = useWaiting();
   const count = useCount();
   const { desks, fresh } = useLive();
-  const known = computers.every((c) => fresh[c.id]?.needs === "read");
+  const known = computers.length > 0 && computers.every((c) => fresh[c.id]?.needs === "read");
   useEffect(() => void refreshNeeds(), []);
   return (
     <main className="screen">
@@ -49,6 +49,7 @@ export function Needs() {
           </section>
         );
       })}
+      {computers.length === 0 && <NoComputer title="What needs you shows here" />}
       {waiting.length === 0 && known && <Empty title="Nothing needs you">When a session or your boss needs an answer, it shows here.</Empty>}
     </main>
   );

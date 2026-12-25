@@ -5,13 +5,15 @@ import { DESK_DM, type ChatMessage } from "../../src/chat/types";
 import { HubError, hubCall } from "../../src/hub/client";
 import { putConversationRead } from "../../src/hubs/surface";
 import { agentOn, firstOf } from "./agents";
-import { computerOf, hubOf, isOnline } from "./computers";
 import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
-import { readAgents, readFloor, useLive, type Desk } from "./live";
-import type { Computer } from "./native";
+import { confirms, liveIn, mayBeCommand, overIn, type Unanswered } from "./line";
+import { forgetLines, holdLine, lineOf, sendOn, showNoMore, stopOn } from "./lines";
+import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
+import type { Computer, Workspace } from "./native";
 import { changed, isCopy, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
+import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { restore, save, saveSoon } from "./saved";
 import { takingTurns } from "./turns";
 
@@ -25,15 +27,28 @@ interface Talked {
   read: Read<ChatMessage> | null;
 }
 
+/** What a workspace answered by itself, and what it was asked. It keeps
+ *  neither, so only this phone shows them, while the app is open. */
+export interface Aside {
+  /** The message it came after; null for none. */
+  after: string | null;
+  asked: string;
+  answer: string;
+  at: string;
+}
+
 export interface Chat extends Talked {
-  /** The message the computer just took, until it says what the agent does
+  /** The message a computer just took, until it says what the agent does
    *  with it, or for a while in which it could have. */
   taken: string | null;
   stopping: boolean;
   problem: string | null;
+  /** Why the person's last message has no answer, when that was said. */
+  why: string | null;
+  asides: readonly Aside[];
 }
 
-export const NO_CHAT: Chat = { name: null, used: 0, read: null, taken: null, stopping: false, problem: null };
+export const NO_CHAT: Chat = { name: null, used: 0, read: null, taken: null, stopping: false, problem: null, why: null, asides: [] };
 
 export const NOTHING_READ: Read<ChatMessage> = { messages: [], before: null };
 
@@ -43,14 +58,14 @@ export const NO_MESSAGES: Outbox = [];
 export type Filled = Record<string, string | boolean | string[]>;
 
 interface Chats {
-  /** By `<computer>/<agent>`, as the drafts are. */
+  /** By `<place>/<agent>`, as the drafts are. */
   chats: Record<string, Chat>;
   /** What the person has begun to write, apart from what a conversation
    *  is drawn from. */
   drafts: Record<string, string>;
   /** What they have begun to fill in, by conversation and form. */
   filled: Record<string, Record<string, Filled>>;
-  /** The messages still to go to each computer, whichever agent each is
+  /** The messages still to go to each place, whichever agent each is
    *  for. None for one whose chats haven't been restored: nothing is kept
    *  over what wasn't read yet. */
   outboxes: Record<string, Outbox>;
@@ -59,25 +74,35 @@ interface Chats {
 export const useChats = create<Chats>(() => ({ chats: {}, drafts: {}, filled: {}, outboxes: {} }));
 
 const KEPT_MESSAGES = 50;
-/** How many conversations are kept of a computer, the last used of them. */
+/** How many conversations are kept of a place, the last used of them. */
 const KEPT_CHATS = 20;
 const PAGE = 50;
 const TAKEN_MS = 10_000;
 const HELD_MS = 3_000;
 const BUSY_MS = 15_000;
 const RETRY_MS = 5_000;
+/** How long a workspace may take to keep a message that was lost sight of. */
+const KEEPS_MS = 5_000;
+/** When a conversation is read again after its agent was asked to stop: what
+ *  came of that isn't said. */
+const AFTER_STOP_MS = [1_000, 3_000];
 
 /** The hub's code for a message to an agent that takes none from this
  *  phone. */
 const BOSSES_ONLY = "phone_bosses_only";
 
 const NOT_TAKEN = "It isn’t there any more, or can’t take messages from a phone.";
+const UNCONFIRMED = "This workspace can’t confirm messages from a phone. Write in Desk on your computer.";
+const NOT_CONNECTED = "This phone isn’t connected to it just now. Try again in a moment.";
+const BUSY = "It’s busy with something else. Try again in a moment.";
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
 
 const chatOf = (key: string): Chat => useChats.getState().chats[key] ?? NO_CHAT;
 const readOf = (key: string): Read<ChatMessage> => chatOf(key).read ?? NOTHING_READ;
 
 const isOpen = (place: string): boolean => place in useChats.getState().outboxes;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const sending = new Set<string>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -112,6 +137,7 @@ const patchOutbox = async (key: string, change: (box: Outbox) => Outbox): Promis
   if (!isOpen(place) || box === was) return;
   const outbox = [...useChats.getState().outboxes[place]!.filter((m) => m.agent !== id), ...box];
   useChats.setState(({ outboxes }) => ({ outboxes: { ...outboxes, [place]: outbox } }));
+  mind(key);
   await save(place, "outbox", outbox).catch((e: unknown) => {
     console.warn("the messages still to go weren’t kept:", e);
     patch(key, { problem: "This phone couldn’t save your message. Keep the app open until it’s sent." });
@@ -129,22 +155,49 @@ export const choose = (key: string): void => {
   if (latest !== key) patchTalked(key, { used: (latest ? chats[latest]!.used : 0) + 1 });
 };
 
-/** The computer of `key`, while it can be asked. */
-const reached = (key: string): Computer | null => {
-  const { place } = partsOf(key);
-  return isOpen(place) && isOnline(place) ? (computerOf(place) ?? null) : null;
+/** Where `key` is, while it can be asked. */
+const reached = (key: string): Place | null => {
+  const { place: id } = partsOf(key);
+  const place = isOpen(id) ? placeOf(id) : undefined;
+  return place && isReached(place) ? place : null;
+};
+
+const isOnWorkspace = (key: string): boolean => {
+  const place = placeOf(partsOf(key).place);
+  return !!place && isWorkspace(place);
+};
+
+/** Keeps a workspace's conversation connected until the returned function is
+ *  called: its answers are followed as they are written, with a screen or
+ *  without. */
+export const follow = (key: string): (() => void) => holdLine(key, () => resume(key));
+
+/** How to let go of each conversation that a message holds connected. */
+const minded = new Map<string, () => void>();
+
+const mind = (key: string): void => {
+  const isWaiting = isOnWorkspace(key) && waitingFor(key).some((m) => m.state !== "kept" && !isTheirs(m));
+  if (isWaiting && !minded.has(key)) minded.set(key, follow(key));
+  if (isWaiting) return;
+  minded.get(key)?.();
+  minded.delete(key);
 };
 
 const dm = (key: string, act: "say" | "stop"): string => `/api/desk/dm/${encodeURIComponent(partsOf(key).id)}/${act}`;
 
 const isMissing = (e: unknown): boolean => e instanceof HubError && e.status === 404;
 
-const readWhoIsThere = (place: string): Promise<unknown> => Promise.all([readFloor(place), readAgents(place)]);
+const readWhoIsThere = (id: string): Promise<unknown> => {
+  const place = placeOf(id);
+  return Promise.all([...(place && isWorkspace(place) ? [] : [readFloor(id)]), readAgents(id)]);
+};
 
-const readPage = async (computer: Computer, key: string, before?: string): Promise<Read<ChatMessage>> => {
+const sayWhy = (key: string, e: unknown): string => said(e, isOnWorkspace(key) ? "The workspace" : undefined);
+
+const readPage = async (place: Place, key: string, before?: string): Promise<Read<ChatMessage>> => {
   const query = new URLSearchParams({ limit: String(PAGE), channel: DESK_DM, ...(before ? { before } : {}) });
   const path = `/api/desk/conversations/${encodeURIComponent(partsOf(key).id)}?${query}`;
-  const page = await hubCall<{ messages?: HubMessage[]; more?: boolean }>(hubOf(computer), "GET", path);
+  const page = await hubCall<{ messages?: HubMessage[]; more?: boolean }>(hubOf(place), "GET", path);
   const messages = (page.messages ?? []).map(fromHub);
   return { messages, before: page.more ? (messages[0]?.id ?? null) : null };
 };
@@ -152,20 +205,26 @@ const readPage = async (computer: Computer, key: string, before?: string): Promi
 /** Says why a conversation wasn't read: nothing of one whose agent is gone,
  *  which who is there now says. */
 const unread = async (key: string, e: unknown): Promise<void> => {
-  patch(key, { problem: isMissing(e) ? null : said(e) });
-  if (isMissing(e)) await readWhoIsThere(partsOf(key).place);
+  patch(key, { problem: isMissing(e) ? null : sayWhy(key, e) });
+  if (!isMissing(e)) doubt(partsOf(key).place, e);
+  else await readWhoIsThere(partsOf(key).place);
 };
 
 export const readChat = takingTurns(async (key) => {
-  const computer = reached(key);
-  if (!computer) return;
+  const place = reached(key);
+  if (!place) return;
   const kept = keptOf(waitingFor(key));
+  const line = lineOf(key);
+  const over = overIn(line);
   try {
-    const page = await readPage(computer, key);
+    const page = await readPage(place, key);
     patchTalked(key, { read: refreshed(readOf(key), page) });
     patch(key, { problem: null });
     const { taken } = chatOf(key);
     if (taken !== null && answeredIn(page.messages, taken)) begun(key);
+    const why = over.map((ref) => line.turns[ref]?.error).findLast(Boolean);
+    if (why) patch(key, { why });
+    showNoMore(key, over);
     await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
   } catch (e) {
     await unread(key, e);
@@ -173,11 +232,11 @@ export const readChat = takingTurns(async (key) => {
 });
 
 export const readEarlier = async (key: string): Promise<void> => {
-  const computer = reached(key);
+  const place = reached(key);
   const { before } = readOf(key);
-  if (!computer || !before) return;
+  if (!place || !before) return;
   try {
-    const page = await readPage(computer, key, before);
+    const page = await readPage(place, key, before);
     const was = readOf(key);
     if (was.before === before) patchTalked(key, { read: withEarlier(was, page) });
   } catch (e) {
@@ -185,12 +244,12 @@ export const readEarlier = async (key: string): Promise<void> => {
   }
 };
 
-/** Tells the computer the conversation was read up to its last message. */
+/** Tells its place that the conversation was read up to its last message. */
 export const markRead = async (key: string): Promise<void> => {
-  const computer = reached(key);
+  const place = reached(key);
   const last = readOf(key).messages.at(-1);
-  if (!computer || !last) return;
-  await putConversationRead(hubOf(computer), partsOf(key).id, { channel: DESK_DM, at: last.at, message: last.id, mark: "advance" }).catch(
+  if (!place || !last) return;
+  await putConversationRead(hubOf(place), partsOf(key).id, { channel: DESK_DM, at: last.at, message: last.id, mark: "advance" }).catch(
     (e: unknown) => console.warn("the conversation couldn’t be marked read:", e),
   );
 };
@@ -223,9 +282,12 @@ const answeredIn = (messages: readonly ChatMessage[], id: string): boolean => {
   return asked >= 0 && shownIn(messages.slice(asked)).some((m) => m.role === "assistant");
 };
 
-/** Sends `message`: how long until it's worth sending again, or null once
- *  the computer has settled it. */
-const sendOne = async (key: string, computer: Computer, message: Outgoing): Promise<number | null> => {
+/** What follows a try to send a message: the `next` one; how long until it's
+ *  worth trying again; or that it `waits` for its line. */
+type Then = "next" | "waits" | number;
+
+/** Sends `message` to a computer. */
+const sendToComputer = async (key: string, computer: Computer, message: Outgoing): Promise<Then> => {
   const now = (change: Partial<Outgoing>) => patchOutbox(key, (box) => changed(box, message.id, change));
   await now({ state: "sending", tried: true, why: undefined });
   try {
@@ -238,7 +300,7 @@ const sendOne = async (key: string, computer: Computer, message: Outgoing): Prom
     await now({ state: "kept" });
     if (!paused) took(key, message.id);
     await Promise.all([readChat(key), readFloor(computer.id)]);
-    return null;
+    return "next";
   } catch (e) {
     if (e instanceof HubError && e.status === 429) {
       await now({ state: "held", why: e.message });
@@ -247,19 +309,111 @@ const sendOne = async (key: string, computer: Computer, message: Outgoing): Prom
     if (isMissing(e)) {
       await now({ state: "refused", why: NOT_TAKEN });
       await readWhoIsThere(computer.id);
-      return null;
+      return "next";
     }
     if (e instanceof HubError && e.status < 500) {
       await now({ state: "refused", why: e.message });
       if (e.code === BOSSES_ONLY) await readWhoIsThere(computer.id);
-      return null;
+      return "next";
     }
     await now({ state: "waiting" });
     return RETRY_MS;
   }
 };
 
-/** Sends what waits for one agent, in order, while its computer is online. */
+/** Whether the workspace has `message`, as its conversation says now; null
+ *  when that couldn't be read. */
+const isKept = async (key: string, place: Workspace, { id, after }: Outgoing): Promise<boolean | null> => {
+  try {
+    let before: string | undefined;
+    for (;;) {
+      const page = await readPage(place, key, before);
+      if (page.messages.some((m) => isCopy(m.clientId, id))) return true;
+      if (!page.before || page.messages.some((m) => m.id === after)) return false;
+      before = page.before;
+    }
+  } catch (e) {
+    doubt(place.id, e);
+    return null;
+  }
+};
+
+/** Sends `message` to a workspace. It's known to be there only once its
+ *  conversation shows it, so that is read before a message goes again: it
+ *  never goes twice, and one that may be neither there nor lost is the
+ *  person's to settle. */
+const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing): Promise<Then> => {
+  const { id, text, tried } = message;
+  const now = (change: Partial<Outgoing>) => patchOutbox(key, (box) => changed(box, id, change));
+  const isThere = async (): Promise<boolean | null> => {
+    const kept = await isKept(key, place, message);
+    if (!kept) return kept;
+    await now({ state: "kept", why: undefined });
+    await readChat(key);
+    return true;
+  };
+  const line = lineOf(key);
+  if (!line.features) return "waits";
+  if (!confirms(line)) {
+    await now({ state: "refused", why: UNCONFIRMED });
+    return "next";
+  }
+  if (tried) {
+    const since = Date.now() - Date.parse(message.triedAt ?? message.at);
+    if (since >= 0 && since < KEEPS_MS) return KEEPS_MS - since;
+    const there = await isThere();
+    if (there === null) return RETRY_MS;
+    if (there) return "next";
+    if (mayBeCommand(text)) {
+      await now({ state: "unsure" });
+      return "next";
+    }
+  }
+  if (liveIn(lineOf(key)).some((t) => t.ref)) {
+    await now({ state: "held" });
+    return "waits";
+  }
+  if (chatOf(key).read === null) await readChat(key);
+  const { read } = chatOf(key);
+  if (read === null) return RETRY_MS;
+  if (!waitingFor(key).some((m) => m.id === id)) return "next";
+  const after = message.after === undefined ? (read.messages.at(-1)?.id ?? null) : message.after;
+  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), after, why: undefined });
+  patch(key, { why: null, problem: null });
+  const sent = sendOn(key, id, text);
+  const first = await sent.next();
+  if (first.type === "begun" && (await isThere())) return "next";
+  const word = first.type === "begun" ? await sent.next() : first;
+  switch (word.type) {
+    case "unsent":
+      await now({ state: "waiting", tried });
+      return RETRY_MS;
+    case "busy":
+      await now({ state: "held", tried });
+      return BUSY_MS;
+    case "lost":
+      await now({ state: "waiting" });
+      return KEEPS_MS;
+    case "command":
+      patch(key, { asides: [...chatOf(key).asides, { after: shownIn(readOf(key).messages).at(-1)?.id ?? null, asked: text, answer: word.answer, at: new Date().toISOString() }] });
+      await patchOutbox(key, (box) => without(box, id));
+      return "next";
+    case "refused": {
+      const there = await isThere();
+      if (!there) await now({ state: there === null ? "unsure" : "refused", why: word.why });
+      return "next";
+    }
+    default:
+      if (word.type === "stopped") for (const ms of AFTER_STOP_MS) await sleep(ms);
+      if (!(await isThere())) await now({ state: "unsure" });
+      return "next";
+  }
+};
+
+const sendOne = (key: string, place: Place, message: Outgoing): Promise<Then> =>
+  isWorkspace(place) ? sendToWorkspace(key, place, message) : sendToComputer(key, place, message);
+
+/** Sends what waits for one agent, in order, while its place can be reached. */
 export const sendWaiting = async (key: string): Promise<void> => {
   if (sending.has(key)) return;
   clearTimeout(retries.get(key));
@@ -267,14 +421,13 @@ export const sendWaiting = async (key: string): Promise<void> => {
   sending.add(key);
   try {
     for (;;) {
-      const computer = reached(key);
+      const place = reached(key);
       const message = nextOf(waitingFor(key));
-      if (!computer || !message) return;
-      const again = await sendOne(key, computer, message);
-      if (again !== null) {
-        if (isOpen(computer.id)) retries.set(key, setTimeout(() => void sendWaiting(key), again));
-        return;
-      }
+      if (!place || !message) return;
+      const then = await sendOne(key, place, message);
+      if (then === "next") continue;
+      if (then !== "waits" && isOpen(place.id)) retries.set(key, setTimeout(() => void sendWaiting(key), then));
+      return;
     }
   } finally {
     sending.delete(key);
@@ -332,27 +485,61 @@ export const takeBack = async (key: string, message: string): Promise<void> => {
 };
 
 export const sendAgain = async (key: string, message: string): Promise<void> => {
-  await patchOutbox(key, (box) => changed(box, message, { state: "waiting", why: undefined }));
+  const isBlind = ({ text }: Outgoing): boolean => isOnWorkspace(key) && mayBeCommand(text);
+  await patchOutbox(key, (box) => box.map((m) => (m.id === message ? { ...m, state: "waiting", why: undefined, tried: m.tried && !isBlind(m) } : m)));
   await sendWaiting(key);
 };
 
-/** Stops what the agent is doing; false when nothing was, null when the
- *  computer didn't say. */
-export const stopAgent = async (key: string): Promise<boolean | null> => {
-  const computer = reached(key);
-  if (!computer) return null;
+/** Has a message answered that its workspace kept and nobody did: the same
+ *  one, where the workspace would still take it up, else as a new one. */
+export const askAgain = async (key: string, { message, asNew }: Unanswered): Promise<void> => {
+  patch(key, { why: null, problem: null });
+  if (asNew) return send(key, crypto.randomUUID(), message.content);
+  choose(key);
+  const { type } = await sendOn(key, message.clientId!, message.content).next();
+  if (type === "unsent" || type === "lost") patch(key, { problem: NOT_CONNECTED });
+  if (type === "busy") patch(key, { problem: BUSY });
+};
+
+/** Asks a workspace's agent to stop. The workspace doesn't say whether it
+ *  did: what the conversation has a little later does. */
+const askToStop = (key: string): "asked" | null => {
+  if (!stopOn(key)) {
+    patch(key, { problem: NOT_CONNECTED });
+    return null;
+  }
+  patch(key, { stopping: true, problem: null });
+  const readAfter = async (): Promise<void> => {
+    for (const ms of AFTER_STOP_MS) {
+      await sleep(ms);
+      await readChat(key);
+    }
+    patch(key, { stopping: false });
+    await sendWaiting(key);
+  };
+  void readAfter();
+  return "asked";
+};
+
+/** Stops what the agent is doing: `false` when nothing was; `asked` when
+ *  that's all that is known; null when it couldn't be asked, or its computer
+ *  didn't say. */
+export const stopAgent = async (key: string): Promise<boolean | "asked" | null> => {
+  const place = reached(key);
+  if (!place) return null;
+  if (isWorkspace(place)) return askToStop(key);
   patch(key, { stopping: true, problem: null, taken: null });
   try {
-    return (await hubCall<{ stopped: boolean }>(hubOf(computer), "POST", dm(key, "stop"))).stopped;
+    return (await hubCall<{ stopped: boolean }>(hubOf(place), "POST", dm(key, "stop"))).stopped;
   } catch (e) {
-    patch(key, { problem: isMissing(e) ? NOT_STOPPED : said(e) });
+    patch(key, { problem: isMissing(e) ? NOT_STOPPED : sayWhy(key, e) });
     return null;
   } finally {
     patch(key, { stopping: false });
   }
 };
 
-/** What is kept of a computer's conversations, by agent. */
+/** What is kept of a place's conversations, by agent. */
 interface Kept {
   agents: Record<string, Talked>;
 }
@@ -381,22 +568,23 @@ const talkedIn = (kept: Kept | Read<ChatMessage> | null, desk: Desk | null): Kep
   return agent ? { [agent]: { name: agentOn(desk ?? undefined, agent).name, used: 0, read: kept } } : {};
 };
 
-/** Shows what was kept of a computer's conversations, and the messages still
- *  to go; `desk` is what was kept of the computer itself. */
+/** Shows what was kept of a place's conversations, and the messages still to
+ *  go; `desk` is what was kept of the place itself. */
 export const restoreChat = async (place: string, desk: Desk | null): Promise<void> => {
   const [kept, box] = await Promise.all([restore<Kept | Read<ChatMessage>>(place, "chat"), restore<Outbox>(place, "outbox")]);
-  if (!computerOf(place)) return;
+  if (!placeOf(place)) return;
   const talked = Object.entries(talkedIn(kept, desk)).map(([agent, was]) => [keyOf(place, agent), { ...NO_CHAT, ...was }]);
   useChats.setState(({ chats, outboxes }) => ({
     chats: { ...chats, ...(Object.fromEntries(talked) as Chats["chats"]) },
     outboxes: { ...outboxes, [place]: reopened(box ?? []) },
   }));
+  new Set(box?.map((m) => m.agent)).forEach((agent) => mind(keyOf(place, agent)));
 };
 
 /** Reads what was said meanwhile, and sends what waits. */
 export const resume = (key: string): void => void readChat(key).then(() => sendWaiting(key));
 
-/** Resumes a computer's conversations that a message waits in, and the one
+/** Resumes a place's conversations that a message waits in, and the one
  *  the person had last; not one whose agent is gone, unless there is
  *  something to send it. */
 export const resumeChats = (place: string): void => {
@@ -432,7 +620,10 @@ export const forgetAgent = async (key: string): Promise<void> => {
 };
 
 export const forgetChats = (place: string): void => {
-  stopRetrying((key) => partsOf(key).place === place);
+  const isThere = (key: string): boolean => partsOf(key).place === place;
+  stopRetrying(isThere);
+  [...minded.keys()].filter(isThere).forEach((key) => minded.delete(key));
+  forgetLines(place);
   useChats.setState(({ chats, drafts, filled, outboxes: { [place]: _box, ...outboxes } }) => ({
     chats: withoutPlace(chats, place),
     drafts: withoutPlace(drafts, place),

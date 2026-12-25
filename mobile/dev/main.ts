@@ -3,10 +3,12 @@ import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, WorkspaceState 
 import { computer, priya, sam, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
+import { RemoteHub } from "./remote";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
-// `?locked=1`, `?unsure=1`, `?workspace=signedOut`, `?untold=1`,
+// `?locked=1`, `?unsure=1`, `?workspace=connected`, `?workspace=signedOut`,
+// `?unanswered=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
 // `?connect=expired`.
 
@@ -36,7 +38,15 @@ const connect = asked.get("connect");
 const CONNECTING: Record<string, ConnectingStep> = { waiting: { type: "waiting", code: "K7Q2XM", reached: true }, connected: { type: "connected" } };
 native.connecting = [CONNECTING[connect ?? "waiting"] ?? { type: "ended", why: connect as ConnectingEnd }];
 const state = asked.get("workspace") as WorkspaceState | null;
-if (state) native.setWorkspaces({ hubs: [workspace("works", { state })] });
+if (state) {
+  const works = new RemoteHub("works", [{ id: "scout", name: "Scout", default: true }, { id: "ledger", name: "Ledger" }], () => native.cut("works"));
+  works.keep("scout", { from: "user", text: "Which orders are late?", client_id: "3f0c1e2a-0000-4000-8000-000000000001" });
+  works.keep("scout", { text: "Two of them. Both leave **tomorrow**." });
+  if (asked.has("unanswered")) works.keep("scout", { from: "user", text: "Tell the shop, please", client_id: "3f0c1e2a-0000-4000-8000-000000000002" });
+  native.hubs.set("works", works.as());
+  native.setWorkspaces({ hubs: [workspace("works", { state })] });
+  Object.assign(window, { works });
+}
 if (asked.has("untold")) native.setWorkspaces({ untold: [workspace("old", { name: "Old Works" })] });
 native.locked = asked.has("locked");
 native.workspacesLocked = asked.has("unread");

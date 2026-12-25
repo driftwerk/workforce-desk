@@ -2,10 +2,11 @@ import { create } from "zustand";
 import { ENGINE_SHORT } from "../../src/engines/engines";
 import { HubError, hubCall } from "../../src/hub/client";
 import type { Engine } from "../../src/hub/types";
-import { computerOf, hubOf, isOnline } from "./computers";
+import { computerOf, isOnline } from "./computers";
 import { said } from "./errors";
 import { partsOf, withoutPlace } from "./keys";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
+import { hubOf } from "./places";
 import { takingTurns } from "./turns";
 
 /** One message of a session's conversation, as the hub reads it back. */

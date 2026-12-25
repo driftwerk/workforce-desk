@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { connectWorkspace, followWorkspaces, stopConnecting, type Connecting, type ConnectingStep, type Workspaces } from "./native";
+import { connectWorkspace, followWorkspaces, stopConnecting, type Connecting, type ConnectingStep, type Workspace, type Workspaces } from "./native";
 import { back, push, useNav } from "./nav";
 
 interface Known {
@@ -41,3 +41,5 @@ export const leaveConnecting = (): void => {
   stop();
   back();
 };
+
+export const workspaceOf = (id: string): Workspace | undefined => useWorkspaces.getState().all?.hubs.find((w) => w.id === id);

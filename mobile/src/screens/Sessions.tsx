@@ -7,7 +7,7 @@ import { paired, useComputers } from "../computers";
 import { useLive } from "../live";
 import type { Computer } from "../native";
 import { push } from "../nav";
-import { ComputerLine, Empty, IconButton, Mark, Title, TroubleCard } from "../ui";
+import { ComputerLine, Empty, IconButton, Mark, NoComputer, Title, TroubleCard } from "../ui";
 import { isBusy, lineOf } from "../words";
 
 const FILTERS = {
@@ -44,14 +44,18 @@ export function Sessions() {
   return (
     <main className="screen">
       <Title action={<IconButton icon="settings" label="Settings" onPress={() => push({ page: "settings" })} />}>Sessions</Title>
-      <div className="chips" role="group" aria-label="Show">
-        {NAMES.map((f) => (
-          <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-            {FILTERS[f].label}
-            {(f === "needs" || f === "working") && count(f) > 0 && ` ${count(f)}`}
-          </button>
-        ))}
-      </div>
+      {computers.length === 0 ? (
+        <NoComputer title="Your sessions show here" />
+      ) : (
+        <div className="chips" role="group" aria-label="Show">
+          {NAMES.map((f) => (
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              {FILTERS[f].label}
+              {(f === "needs" || f === "working") && count(f) > 0 && ` ${count(f)}`}
+            </button>
+          ))}
+        </div>
+      )}
       {computers.map((c) => (
         <OnComputer key={c.id} computer={c} sessions={shown(c, filter)} fresh={isFresh(c)} />
       ))}

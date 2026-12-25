@@ -2,11 +2,15 @@ import { useState, type FormEvent } from "react";
 import { normaliseHubUrl } from "../../../src/hubs/address";
 import { useChange } from "../change";
 import { Icon } from "../icons";
-import { checkWorkspace, disconnectWorkspace, openApproval, openKeys, renameWorkspace, untoldSeen, type Connecting, type Workspace } from "../native";
+import { disconnectWorkspace, openApproval, openKeys, renameWorkspace, untoldSeen, type Connecting, type Workspace } from "../native";
 import { push } from "../nav";
+import { leftIn } from "../outbox";
 import { usePhoneName } from "../phone";
+import { askWhereItStands, ConnectAgain } from "../Place";
+import { nameAmong, usePlaces, workspaceName } from "../places";
+import { NO_MESSAGES, useChats } from "../chat";
 import { Button, Connected, Ended, IconButton, NameField, Problem, Sheet, useStepRead } from "../ui";
-import { CHATS_LATER, CONNECTING_ENDS, personWords, WORKSPACE_STATES, workspaceName, workspaceTrouble } from "../words";
+import { CONNECTING_ENDS, lostWords, personWords, WORKSPACE_STATES, workspaceTrouble } from "../words";
 import { connect, leaveConnecting, stop, useWorkspaces } from "../workspaces";
 import { NamePhone } from "./Pair";
 
@@ -15,6 +19,7 @@ export function WorkspaceList() {
   const { all, locked } = useWorkspaces();
   const [open, setOpen] = useState<string | null>(null);
   const hubs = all?.hubs ?? [];
+  const places = usePlaces();
   const chosen = hubs.find((w) => w.id === open);
   if (locked)
     return (
@@ -45,7 +50,7 @@ export function WorkspaceList() {
               <button type="button" className="row" onClick={() => setOpen(w.id)}>
                 <Icon name="workspace" />
                 <span className="row-words">
-                  <b>{workspaceName(w)}</b>
+                  <b>{nameAmong(w, places)}</b>
                   {w.state !== "connected" && <span className="muted">{WORKSPACE_STATES[w.state]}</span>}
                 </span>
                 {w.state === "connected" && (
@@ -68,13 +73,13 @@ export function WorkspaceList() {
 function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose: () => void }) {
   const { id, address, state } = workspace;
   const name = workspaceName(workspace);
-  const phone = usePhoneName();
+  const outbox = useChats((s) => s.outboxes[id] ?? NO_MESSAGES);
   const [leaving, setLeaving] = useState(false);
   const { busy, problem, change } = useChange(onClose);
   if (leaving)
     return (
       <Sheet title={`Disconnect ${name}?`} onClose={onClose}>
-        <p>It’s told to forget this phone, and everything from it is deleted here. You can connect it again.</p>
+        <p>It’s told to forget this phone, and everything from it is deleted here. {lostWords(leftIn(outbox))} You can connect it again.</p>
         <Problem>{problem}</Problem>
         <Button kind="danger" busy={busy} onPress={() => void change(disconnectWorkspace(id))}>
           {busy ? "Disconnecting…" : "Disconnect"}
@@ -88,20 +93,9 @@ function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose:
   return (
     <Sheet title={name} onClose={onClose}>
       <p className="address">{address}</p>
-      <p role="status">{state === "checking" ? WORKSPACE_STATES.checking : (trouble ?? `${personWords(workspace)} ${CHATS_LATER}`)}</p>
-      {state === "signedOut" && (
-        <Button
-          kind="main"
-          disabled={phone === null}
-          onPress={() => {
-            connect(address, phone!);
-            push({ page: "workspace" });
-          }}
-        >
-          Connect again
-        </Button>
-      )}
-      {(state === "unreachable" || state === "unwell") && <Button onPress={() => void checkWorkspace(id)}>Try again</Button>}
+      <p role="status">{state === "checking" ? WORKSPACE_STATES.checking : (trouble ?? `${personWords(workspace)} Its agents are in Chat.`)}</p>
+      {state === "signedOut" && <ConnectAgain workspace={workspace} main />}
+      {(state === "unreachable" || state === "unwell") && <Button onPress={() => askWhereItStands(id)}>Try again</Button>}
       <Problem>{problem}</Problem>
       <NameField name={name} onSave={(words) => void change(renameWorkspace(id, words))} />
       <Button kind="danger" onPress={() => setLeaving(true)}>
@@ -247,7 +241,7 @@ function Joined({ joining }: { joining: Connecting }) {
   const workspace = useWorkspaces((s) => s.all?.hubs.find((w) => w.id === joining.hub));
   return (
     <Connected to={workspaceName(workspace ?? joining)} action="Done" onPress={leaveConnecting}>
-      {workspace && personWords(workspace)} {CHATS_LATER} This phone stays connected by itself.
+      {workspace && personWords(workspace)} Its agents are in Chat, beside those of your computers. This phone stays connected by itself.
     </Connected>
   );
 }

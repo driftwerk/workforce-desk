@@ -4,7 +4,7 @@ import type { Engine } from "../../src/hub/types";
 import { ENGINE_MARK, markFor, tokenVar } from "../../src/theme/tokens";
 import { Icon, type IconName } from "./icons";
 import { reconnect, type Computer } from "./native";
-import { back } from "./nav";
+import { back, push } from "./nav";
 import { linkWords, troubleWith } from "./words";
 
 /** Takes VoiceOver to the heading of the screen that is shown. */
@@ -197,6 +197,16 @@ export const Foot = ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLEle
   <footer className="foot" ref={ref}>
     {children}
   </footer>
+);
+
+/** What a screen of the computers' says while there is none. */
+export const NoComputer = ({ title }: { title: string }) => (
+  <>
+    <Empty title={title}>This comes from Desk on your computer. Connect it to see it here.</Empty>
+    <Button kind="main" onPress={() => push({ page: "pair" })}>
+      Connect my computer
+    </Button>
+  </>
 );
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
