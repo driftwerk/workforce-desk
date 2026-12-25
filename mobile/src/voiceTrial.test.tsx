@@ -70,6 +70,7 @@ it("says to play music and lock the phone only once the microphone works", async
   expect(screen.queryByText(/lock the phone/)).toBeNull();
   act(() => native.setTrial({ minutesLeft: 15 }));
   const words = (await screen.findByText(/lock the phone/)).textContent!;
+  expect(words).toContain("leave it nearby");
   expect(words.indexOf("music")).toBeLessThan(words.indexOf("lock"));
   expect(screen.getByText(/15 minutes left.*Say a few words now and then/)).toBeDefined();
   act(() => native.setTrial({ minutesLeft: 1 }));

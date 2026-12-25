@@ -84,10 +84,10 @@ impl Display for Work {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "as in a conversation: VoxLock on {:.1} s of it, busy {:.0}%, and too far behind {} \
+            "as in a conversation: VoxLock on {:.1} s of it, busy {}, and too far behind {} \
              times in {} stretches; whose voice {} times, {} each, the test voice's {} times",
             self.sound(),
-            self.busy().unwrap_or_default(),
+            percent(self.busy()),
             self.behind,
             self.stretches,
             self.judged,
@@ -95,6 +95,10 @@ impl Display for Work {
             self.theirs
         )
     }
+}
+
+pub(crate) fn percent(share: Option<f64>) -> String {
+    share.map_or("-".into(), |share| format!("{share:.0}%"))
 }
 
 /// What a [`Talk`] did, for the notes: the rest of it is with what listens.
@@ -421,6 +425,7 @@ mod tests {
         assert_eq!((work.separated, work.behind), (0, 0));
         assert!(work.judged >= 38, "{} times", work.judged);
         assert_eq!(work.verdict(), "not measured");
+        assert!(work.to_string().contains("VoxLock on 0.0 s of it, busy -,"));
     }
 
     #[test]

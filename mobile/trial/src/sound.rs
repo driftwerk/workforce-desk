@@ -18,7 +18,7 @@ use crate::ears::{Ears, Said, Tally, locked};
 use crate::pause::Ticks;
 use crate::phone::{Condition, megabytes};
 use crate::step::Steps;
-use crate::talk::{Talk, Work, Worked};
+use crate::talk::{Talk, Work, Worked, percent};
 use crate::times::{Times, ms};
 
 /// The speech each round takes words from.
@@ -321,13 +321,12 @@ fn processor(apart: Duration, was: Condition, is: Condition) -> f64 {
 }
 
 fn load(phone: &Condition, cpu: Option<f64>, work: Work) -> String {
-    let share = |share: Option<f64>| share.map_or("-".into(), |s| format!("{s:.0}%"));
     format!(
-        "load: {} MB, heat {}, CPU {}, VoxLock busy {}",
+        "load: {} MB, heat {}, CPU {} of one core, VoxLock busy {}",
         megabytes(phone.memory),
         phone.heat,
-        share(cpu),
-        share(work.busy())
+        percent(cpu),
+        percent(work.busy())
     )
 }
 
@@ -473,7 +472,7 @@ mod tests {
         let cpu = processor(Duration::from_secs(10), was, is);
         assert_eq!(
             load(&is, Some(cpu), Work::default()),
-            "load: 612 MB, heat nominal, CPU 143%, VoxLock busy -"
+            "load: 612 MB, heat nominal, CPU 143% of one core, VoxLock busy -"
         );
     }
 

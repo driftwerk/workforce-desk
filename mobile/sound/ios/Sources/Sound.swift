@@ -33,6 +33,8 @@ final class Sound {
   private var failures = 0
   private var retrying = false
   private let calls = CXCallObserver()
+  /// When the microphone last gave a piece, by the phone's uptime.
+  private var heardAt = -TimeInterval.infinity
 
   private init() {
     on(AVAudioSession.interruptionNotification, interrupted)
@@ -170,6 +172,7 @@ final class Sound {
           - AVAudioTime.seconds(forHostTime: when.hostTime)
         : Double(sound.frameLength) / rate
       heard(Date().timeIntervalSince1970 - ago, rate, samples, Int(sound.frameLength))
+      self.queue.async { self.heardAt = ProcessInfo.processInfo.systemUptime }
     }
     engine.prepare()
     try engine.start()
@@ -191,10 +194,17 @@ final class Sound {
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
   }
 
+  private var onACall: Bool { calls.calls.contains { !$0.hasEnded } }
+
   /// Starts the engine again if it has stopped, or another if the last couldn't
-  /// be made or won't start.
+  /// be made, won't start, or runs and gives nothing.
   private func goOn(_ why: String) {
-    if let engine, engine.isRunning { return }
+    let running = engine?.isRunning == true
+    if running, hearing {
+      failures = 0
+      return
+    }
+    if onACall || (running && failures < 3) { return tryAgain() }
     guard let engine, failures < 3 else { return startAfresh(why) }
     attempt(why) {
       try session.setActive(true)
@@ -204,6 +214,10 @@ final class Sound {
 
   private func startAfresh(_ why: String) {
     guard tell != nil else { return }
+    guard !onACall else {
+      letGo()
+      return tryAgain()
+    }
     attempt(why, build)
   }
 
@@ -213,6 +227,7 @@ final class Sound {
       failure = nil
       failures = 0
       started(why)
+      tryAgain()
     } catch {
       failures += 1
       let reason = said(error)
@@ -224,15 +239,17 @@ final class Sound {
     }
   }
 
+  private var hearing: Bool { ProcessInfo.processInfo.systemUptime - heardAt < 2 }
+
   /// iOS says nothing more once a start has failed, and doesn't always say that
-  /// an interruption is over, so it is tried again until it works or the sound
-  /// is closed. A call is left alone until it has ended.
+  /// an interruption is over, so it is looked at again until the microphone
+  /// gives sound or is closed. A call is left alone until it has ended.
   private func tryAgain() {
     guard !retrying, tell != nil else { return }
     retrying = true
     queue.asyncAfter(deadline: .now() + 5) {
       self.retrying = false
-      guard !self.calls.calls.contains(where: { !$0.hasEnded }) else { return self.tryAgain() }
+      if self.engine?.isRunning == true, !self.hearing, !self.onACall { self.failures += 1 }
       self.goOn("on trying again")
     }
   }

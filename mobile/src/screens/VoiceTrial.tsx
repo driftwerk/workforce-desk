@@ -103,7 +103,7 @@ function Running({ trial, run, stop }: { trial: Trial; run: TrialRun; stop: () =
           </Card>
         ) : (
           <Card title="The microphone works">
-            <p>Now play music in another app. Then lock the phone, and leave it.</p>
+            <p>Now play music in another app. Then lock the phone, and leave it nearby.</p>
             <p className="muted">{minutes(trial.minutesLeft)} left. Desk speaks about once a minute. Say a few words now and then too. Come back here when it’s over.</p>
           </Card>
         ))}
