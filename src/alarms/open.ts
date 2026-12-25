@@ -47,15 +47,16 @@ export const LOOK_MS = 2_000;
 
 /** Opens your Needs you list's item `id` on hub `hubId`: at once when its
  *  list has it waiting, read again meanwhile; once read, when it doesn't
- *  have it yet. Not one settled since, nor one a list read well no longer
- *  has. */
+ *  have it yet. Not one settled since, nor one this read of its list,
+ *  done well, doesn't have. */
 const openItem = async (hubId: string, id: string): Promise<boolean> => {
   const hub = useChat.getState().hubs.find((h) => h.id === hubId);
   const known = () => useNeedsYou.getState().items[hubId]?.find((x) => x.id === id);
-  const read = hub ? needsMoved(hub) : Promise.resolve();
+  let readNow = false;
+  const read = hub ? needsMoved(hub).then(() => void (readNow = useNeedsYou.getState().reads[hubId] === null)) : Promise.resolve();
   if (!known()) await Promise.race([read, new Promise((r) => setTimeout(r, LOOK_MS))]);
   const item = known();
-  if (item ? !waits(item) : useNeedsYou.getState().reads[hubId] === null) return false;
+  if (item ? !waits(item) : readNow) return false;
   forward();
   openNeed(hubId, id);
   return true;
@@ -114,10 +115,12 @@ export function openPlace(place: Place, message?: { id: string; thread?: string 
       const key = `${place.hub}/${place.agent}`;
       if (!onRoster(key)) return false;
       forward();
-      openAgent(key);
       const thread = place.kind === "dm-thread" ? place.anchor : message?.thread;
-      if (thread) openDmThread(key, thread);
-      else if (message) openAtMessage(key, message.id);
+      if (thread) openDmThread(key, thread, true);
+      else {
+        openAgent(key);
+        if (message) openAtMessage(key, message.id);
+      }
       return true;
     }
     default:

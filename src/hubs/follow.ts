@@ -97,7 +97,7 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
     quiet: !(notify ?? told) && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
     from: name,
-    message: { id: d.messageId, ...(thread ? { thread } : {}) },
+    ...(d.channel === DESK_DM || thread ? { message: { id: d.messageId, ...(thread ? { thread } : {}) } } : {}),
     title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
   };

@@ -129,9 +129,16 @@ const delivered = (room: Room | undefined, m: RoomMessage) => {
   });
 };
 
-/** Takes down what popped up of session `key` waiting on you: it shows
- *  otherwise now, or is gone. */
-const waitsNoLonger = (key: string): void => takeDown((r) => r.place?.kind === "session" && r.place.session === key);
+/** The sessions that wait on you now, by key. */
+const waitingNow = new Set<string>();
+
+/** Notes whether session `key` waits on you now, as `s` shows it (gone
+ *  when none): what popped up of it waiting comes down once it doesn't. */
+const follow = (key: string, s: Session | null): void => {
+  if (s && waitsOnYou(s) && WAITING.has(shownState(s))) return void waitingNow.add(key);
+  waitingNow.delete(key);
+  takeDown((r) => r.place?.kind === "session" && r.place.session === key);
+};
 
 /** What each session showed last, to tell a change from a repeat. */
 const shownBefore = new Map<string, SessionState>();
@@ -146,15 +153,14 @@ export function noticesFrom(e: EngineEvent): void {
     for (const s of e.sessions) {
       const key = keyOf(machine, s.id);
       shownBefore.set(key, shownState(s));
-      if (!waitsOnYou(s) || !WAITING.has(shownState(s))) waitsNoLonger(key);
+      follow(key, s);
     }
   if (e.type === "session") {
     const key = keyOf(machine, e.session.id);
     const state = shownState(e.session);
-    const before = shownBefore.get(key);
-    const n = notificationFor(before, e.session, key);
+    const n = notificationFor(shownBefore.get(key), e.session, key);
     shownBefore.set(key, state);
-    if (before !== undefined && before !== state) waitsNoLonger(key);
+    follow(key, e.session);
     if (n) {
       const notice: Notice = {
         ...n,
@@ -165,16 +171,19 @@ export function noticesFrom(e: EngineEvent): void {
       // Its CLI's own dialog is only the person's to answer, and holds up its start: never kept for a roundup.
       const dialog = !!e.session.pending && isCliDialog(e.session.pending);
       const holding = dialog ? null : bossHolds(key, "needs_you");
-      if (holding) void holding.then((held) => held || notifyPlace(notice));
+      if (holding) void holding.then((held) => held || !waitingNow.has(key) || notifyPlace(notice));
       else notifyPlace(notice);
     }
   }
   if (e.type === "removed") {
     shownBefore.delete(keyOf(machine, e.id));
-    waitsNoLonger(keyOf(machine, e.id));
+    follow(keyOf(machine, e.id), null);
   }
   if (machine === LOCAL && e.type === "roomMessage" && e.message.delivery) delivered(useDesk.getState().rooms[e.message.roomId], e.message);
 }
 
 /** For a test: forget what was sent. */
-export const resetSent = (): void => sent.clear();
+export const resetSent = (): void => {
+  sent.clear();
+  waitingNow.clear();
+};

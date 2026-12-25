@@ -8,6 +8,7 @@ vi.mock("./ring", () => ({ conduct: () => () => undefined }));
 vi.mock("../rooms/AgentPanel", () => ({ openAgent: vi.fn() }));
 vi.mock("../shell/navigate", () => ({ openTarget: vi.fn() }));
 vi.mock("../rooms/DmThread", () => ({ openDmThread: vi.fn() }));
+vi.mock("../hub/client", async (original) => ({ ...(await original<typeof import("../hub/client")>()), hubCall: vi.fn(() => new Promise(() => undefined)) }));
 const action = vi.hoisted(() => ({ ask: null as ((a: AlarmAction) => void) | null }));
 
 const SCREENS: Screens = { screens: ["s0", "s1"], desk: "s0", active: "s0" };
@@ -148,10 +149,13 @@ describe("Open", () => {
     useDesk.setState({ rooms: { r1: { id: "r1" } as never } });
     const answered = (id: string, place: Ringing["place"] & object, message: { id: string; thread?: string }) =>
       headsUp({ id, place, message, asks: false, from: "Ada", title: "Ada · Message", body: "Done." }, NOW);
-    act(() => raise(answered("dm", { kind: "dm", hub: "dw", agent: "ada" }, { id: "m1", thread: "k4" })));
+    act(() => raise(answered("thread", { kind: "dm", hub: "dw", agent: "ada" }, { id: "m1", thread: "k4" })));
+    await opened({ id: "heads-up:thread", act: "open" });
+    expect(openDmThread).toHaveBeenCalledWith("dw/ada", "k4", true);
+    expect(openAgent).not.toHaveBeenCalled();
+    act(() => raise(answered("dm", { kind: "dm", hub: "dw", agent: "ada" }, { id: "m1" })));
     await opened({ id: "heads-up:dm", act: "open" });
     expect(openAgent).toHaveBeenCalledWith("dw/ada");
-    expect(openDmThread).toHaveBeenCalledWith("dw/ada", "k4");
     act(() => raise(answered("room", { kind: "thread", room: "r1", thread: "t1" }, { id: "m2" })));
     await opened({ id: "heads-up:room", act: "open" });
     expect(openTarget).toHaveBeenCalledWith({ kind: "room", roomId: "r1", threadId: "t1", messageId: "m2" });
@@ -175,6 +179,20 @@ describe("Open", () => {
     expect(focusMainWindow).not.toHaveBeenCalled();
     expect(useDesk.getState().view).not.toBe("needs");
     expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("opens an item its hub hasn't listed yet when the read takes too long, to be looked for there", async () => {
+    const { NEEDS_FEATURE } = await import("../needs/api");
+    const { LOOK_MS } = await import("./open");
+    const hubs = [{ id: "dw", label: "DW", url: "http://dw", local: true } as never];
+    useChat.setState({ hubs, hubFeatures: { dw: new Set([NEEDS_FEATURE]) } });
+    useNeedsYou.setState({ items: { dw: [] }, reads: { dw: null } });
+    act(() => raise(notice("n1", "i-new")));
+    act(() => action.ask!({ id: "n1", act: "open" }));
+    await act(async () => void vi.advanceTimersByTime(LOOK_MS + 1));
+    await settled();
+    expect(useNeedsYou.getState().picked).toEqual({ hubId: "dw", id: "i-new" });
+    useChat.setState({ hubs: [], hubFeatures: {} });
   });
 
   it("opens one part of what pops up together, leaving the rest", async () => {

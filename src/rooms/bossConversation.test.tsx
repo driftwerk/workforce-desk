@@ -858,7 +858,7 @@ describe("telling you of what it posts", () => {
   it("tells you of a group's boss's own words to you in its conversation, as in its DM, and of nothing else there", () => {
     const inGroup = (kind: Delivered["kind"]): Delivered => ({ ...delivered(kind), channel: "desk:boss:9f2cab" });
     const told = { id: "p1", from: "agent" as const, text: "acme-web is merged.", mark: { delivery: "update" as const, told: true } };
-    expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")).toEqual(dmNotice(HUB, delivered("update"), told, "Allan"));
+    expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")).toEqual({ ...dmNotice(HUB, delivered("update"), told, "Allan"), message: undefined });
     expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")).toMatchObject({ urgency: "forYou", quiet: false, title: "Allan · Message" });
     const untold = [
       { id: "p1", from: "agent" as const, text: "Ticket 3 finished", mark: { delivery: "notice" as const } },
@@ -888,7 +888,7 @@ describe("telling you of what it posts", () => {
       mark: { delivery: "question" as const },
       desk: { suggestions: [{ id: "01KC2M7Q4ZJ8V3N5T6W9X0Y1AB", text: "Tell acme-api: Rebase on main.", state: "open" as const }] },
     };
-    expect(deliveryNotice(HUB, inGroup, card, "Allan")).toEqual(dmNotice(HUB, delivered("question"), card, "Allan"));
+    expect(deliveryNotice(HUB, inGroup, card, "Allan")).toEqual({ ...dmNotice(HUB, delivered("question"), card, "Allan"), message: undefined });
     expect(deliveryNotice(HUB, inGroup, { ...card, desk: {} }, "Allan")).toBeNull();
   });
 

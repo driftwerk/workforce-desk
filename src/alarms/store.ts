@@ -137,9 +137,26 @@ export function raise(r: Ringing): void {
   useAlarms.setState((s) => (s.ringing.some((x) => x.id === r.id) ? s : { ringing: [r, ...s.ringing] }));
 }
 
+/** The session `r` pops up about, by its own id: a heads-up's, where a
+ *  notification's Open goes, or what its Needs you item is about. */
+const sessionAbout = (r: Ringing): string | null => {
+  if (r.place?.kind === "session") return r.place.session.split("/").at(-1) ?? null;
+  const open = r.notice?.open;
+  if (open && "session" in open) return open.session;
+  const needs = r.notice?.needs;
+  return (needs && useNeedsYou.getState().items[r.notice!.hubId]?.find((x) => x.id === needs)?.session) || null;
+};
+
 /** Pops up `r` as it comes: with the popup before it, when that came
- *  within `COALESCE_MS` and still shows. */
+ *  within `COALESCE_MS` and still shows. One thing pops up once: Desk's
+ *  heads-up of a session gives way to its hub's notification of it, and to
+ *  its own newer one. */
 export function raiseLive(r: Ringing, now = Date.now()): void {
+  const about = sessionAbout(r);
+  if (about) {
+    if (r.place && pending().some((p) => !!p.notice && sessionAbout(p) === about)) return;
+    takeDown((p) => p.id !== r.id && !!p.place && sessionAbout(p) === about);
+  }
   const { ringing: all } = useAlarms.getState();
   const host = joining && now - joining.at <= COALESCE_MS ? all.find((x) => x.id === joining!.id && !x.together?.away) : undefined;
   joining = { id: host?.id ?? r.id, at: now };
