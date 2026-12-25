@@ -1,27 +1,35 @@
 //! The whole trial on the real models, with a phone that isn't there: what it
-//! measures is this computer. It fetches about 843 MB.
+//! measures is this computer. It fetches about 1 GB.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use desk_mobile_trial::{Condition, Event, Hears, Heat, Phone, Piece, Plan, Run, Tells, Trial};
+use desk_voice::resample::Resampler;
 use desk_voice::{AudioOut, SharedAudioOut};
 use eyre::Result;
 
 const RATE: u32 = 48_000;
 const PIECE: Duration = Duration::from_millis(100);
 
+/// What the speaker has yet to play, at the microphone's rate.
+type Playing = Arc<Mutex<VecDeque<f32>>>;
+
+/// In a quiet room, its microphone hears its own speaker and nothing else.
 #[derive(Default)]
 struct Pretend {
     over: Arc<AtomicBool>,
 }
 
-struct Speaker;
+struct Speaker(Playing);
 
 impl AudioOut for Speaker {
     fn play(&self, samples: &[f32], rate: u32, done: Box<dyn FnOnce() + Send>) {
         let length = Duration::from_secs_f64(samples.len() as f64 / f64::from(rate));
+        let sound = Resampler::new(rate, RATE).process(samples);
+        self.0.lock().unwrap().extend(sound);
         std::thread::spawn(move || {
             std::thread::sleep(length);
             done();
@@ -42,19 +50,27 @@ impl Phone for Pretend {
 
     fn open(&self, hears: Hears, tells: Tells) -> Result<SharedAudioOut> {
         let over = Arc::clone(&self.over);
+        let playing = Playing::default();
+        let speaker = Speaker(Arc::clone(&playing));
         std::thread::spawn(move || {
             tells(Event::Heat { now: Heat::Fair });
             while !over.load(Ordering::Relaxed) {
                 std::thread::sleep(PIECE);
+                let samples = {
+                    let mut playing = playing.lock().unwrap();
+                    (0..RATE / 10)
+                        .map(|_| playing.pop_front().unwrap_or_default())
+                        .collect()
+                };
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
                 hears(Piece {
                     at: (now - PIECE).as_secs_f64(),
                     rate: RATE,
-                    samples: vec![0.0; RATE as usize / 10],
+                    samples,
                 });
             }
         });
-        Ok(Arc::new(Speaker))
+        Ok(Arc::new(speaker))
     }
 
     fn close(&self) {
@@ -90,6 +106,12 @@ fn everything_is_measured() {
     assert_eq!(shown.speed.matches("  Load: ").count(), 7);
     assert_eq!(shown.sound.matches(" round ").count(), 3);
     assert!(!shown.sound.contains("FAILED"));
+    assert!(
+        shown
+            .sound
+            .lines()
+            .any(|line| line.contains("speech for ") && !line.contains("speech for 0.0 s in 0"))
+    );
     trial.remove_models().unwrap();
     assert!(trial.shown().borrow().missing > 0);
 }
