@@ -111,7 +111,8 @@ pub const ASR_MULTI: Model = Model {
             files: Files::Single("tokens.txt"),
         },
     ],
-    // sherpa-onnx's archive, since replaced under the same name.
+    // sherpa-onnx's archive, since replaced under the same name. Its files
+    // were these, by SHA-256.
     earlier: &["1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9"],
 };
 
