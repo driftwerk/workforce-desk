@@ -45,7 +45,7 @@ impl Frame {
         is_none_or_empty(&self.session_id) && is_none_or_empty(&self.turn_ref)
     }
 
-    fn is_end(&self) -> bool {
+    pub fn is_end(&self) -> bool {
         matches!(self.kind.as_str(), "turn_end" | "error")
     }
 
@@ -135,6 +135,11 @@ impl Line {
             .iter()
             .filter(|(_, turn)| turn.state == State::Live)
             .map(|(reference, _)| reference.as_str())
+    }
+
+    /// Whether it's known that no turn runs.
+    pub fn is_idle(&self) -> bool {
+        self.confirms() && self.is_settled && self.turns.is_empty()
     }
 
     /// Whether a turn that names itself runs, or may.
@@ -385,6 +390,8 @@ mod tests {
         sent: Sent,
         words: Vec<(Value, Option<String>, Option<String>)>,
         lines: Vec<Case>,
+        #[serde(rename = "unanswered")]
+        _of_rows: serde::de::IgnoredAny,
     }
 
     #[derive(Deserialize)]
@@ -446,6 +453,7 @@ mod tests {
             "session": line.session,
             "confirms": line.confirms(),
             "isSettled": line.is_settled,
+            "isIdle": line.is_idle(),
             "turns": turns,
             "asked": line.asked.map(|asked| match asked {
                 Asked::Approval => "approval",

@@ -2,6 +2,8 @@ use std::time::SystemTime;
 
 use desk_mobile_core::Unanswered;
 use desk_mobile_link::Answer;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -22,6 +24,8 @@ pub enum Input {
     },
     Heard(String),
     Answered(Ask, Result<Answer, Unanswered>),
+    /// The app was held or the phone slept: no connection is to be trusted.
+    Awake,
     /// Time has passed.
     Woken,
 }
@@ -78,6 +82,31 @@ pub trait Talk: Send {
     /// The same as it is handed back for good: what was said and can't be sent
     /// now isn't sent later.
     fn closes(&mut self) -> Vec<Outgoing>;
+
+    /// What is still to be asked of a turn that was stopped, before all else
+    /// ends.
+    fn still_stops(&mut self) -> Option<Act> {
+        None
+    }
+
+    /// Whether a turn is being asked to stop.
+    fn is_stopping(&self) -> bool {
+        false
+    }
+}
+
+/// Something `read` from a place, unless it is odd.
+pub fn read_of<T: DeserializeOwned>(what: &str, read: Value) -> Option<T> {
+    serde_json::from_value(read)
+        .inspect_err(|e| unread(what, e))
+        .ok()
+}
+
+/// Says that `what` a place sent couldn't be read, and nothing of what is in
+/// it, which the error may name.
+pub fn unread(what: &str, e: &serde_json::Error) {
+    let (line, column) = (e.line(), e.column());
+    tracing::debug!(what, kind = ?e.classify(), line, column, "a place sent something odd");
 }
 
 /// An answer as it is given to the person.
@@ -101,14 +130,12 @@ impl Reply {
         now: Instant,
         how: impl FnOnce(&mut Speech) -> Vec<String>,
     ) -> Vec<Act> {
-        let had = self.speech.text().len();
         let said = how(&mut self.speech);
-        let text = self.speech.text();
         let id = self.clock.id;
-        let words = (text.len() != had).then(|| Event::Words {
-            id,
-            text: text.to_owned(),
-        });
+        let words = self
+            .speech
+            .news()
+            .map(|(text, is_anew)| Event::Words { id, text, is_anew });
         let first_words = (self.speech.has_words() || !said.is_empty())
             .then(|| self.clock.comes_to(Step::FirstWords, now))
             .flatten();

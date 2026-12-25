@@ -377,6 +377,77 @@
         {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
         {"said": {"type": "image", "session_id": "s"}, "counts": false, "reads": true, "line": {"turns": {}}}
       ]
+    },
+    {
+      "name": "what an agent does by itself goes on after its connection was lost, and what it asked with it",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "tool_start", "session_id": "s"}},
+        {"said": {"type": "permission_prompt", "session_id": "s"}},
+        {"does": "lost", "line": {"turns": {"": ["stalled", true]}, "asked": "approval"}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "turn_alive", "session_id": "s"}, "line": {"turns": {"": ["live", true]}, "asked": "approval"}}
+      ]
+    },
+    {
+      "name": "a named turn goes on after its connection was lost, and what it asked with it",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "tool_start", "session_id": "s", "turn_ref": "a"}},
+        {"said": {"type": "connect_prompt", "session_id": "s", "turn_ref": "a"}},
+        {"does": "lost"},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "turn_alive", "session_id": "s", "turn_ref": "a"}, "line": {"turns": {"a": ["live", true]}, "asked": "signIn"}}
+      ]
+    },
+    {
+      "name": "what was asked for still is once the connection is back",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "permission_prompt", "session_id": "s"}},
+        {"does": "lost", "line": {"asked": "approval"}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "line": {"asked": "approval"}}
+      ]
+    },
+    {
+      "name": "which turns run is open again after a resync and a lost connection, and not for one made anew",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"does": "settled", "line": {"isSettled": true, "isIdle": true}},
+        {"said": {"type": "resync", "session_id": "s"}, "line": {"isSettled": false, "isIdle": false}},
+        {"does": "settled", "line": {"isSettled": true}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "line": {"isSettled": true}},
+        {"does": "lost", "line": {"isSettled": false}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "line": {"isSettled": false, "isIdle": false}}
+      ]
+    },
+    {
+      "name": "no turn is known to run only while none is heard of",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"does": "settled", "line": {"isIdle": true}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}, "line": {"isIdle": false}},
+        {"does": "gone a", "line": {"isIdle": true}},
+        {"does": "begun b", "line": {"isIdle": false}}
+      ]
     }
+  ],
+  "unanswered": [
+    {"name": "the last message, as nobody answered", "is": "q", "rows": [{"id": "a", "from": "agent", "text": "Yes."}, {"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}]},
+    {"name": "one with an answer", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes."}]},
+    {"name": "one answered with a quick reply", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"delivery": "quick_reply"}}]},
+    {"name": "one with only a working note", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"note": true}}]},
+    {"name": "one with only a notice", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"noticed": true, "notice": "turn_end"}}]},
+    {"name": "one with only a reaction", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"reacts_to": "q"}}]},
+    {"name": "one that failed", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"failed": true}}]},
+    {"name": "one before another", "is": "q2", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "q2", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000002"}]},
+    {"name": "one without an id of its own", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi"}]},
+    {"name": "one given to a boss", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "dm:3f0c1e2a-0000-4000-8000-000000000001"}]},
+    {"name": "one the person's boss said", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "overseer", "id": "o", "name": "O"}}]},
+    {"name": "one the person said", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "you", "id": "", "name": ""}}]},
+    {"name": "one with a file", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "attachments": [{"id": "f", "name": "a.txt"}]}]},
+    {"name": "one that starts a thread", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "mark": {"starts_thread": true}}]},
+    {"name": "one that moved elsewhere", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "mark": {"moved": "work:x"}}]},
+    {"name": "none in an empty conversation", "is": null, "rows": []}
   ]
 }

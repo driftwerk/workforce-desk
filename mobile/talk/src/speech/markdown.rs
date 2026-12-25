@@ -58,17 +58,18 @@ pub enum Piece {
 }
 
 /// What can be said of `text`, which starts a line, and how much of it that
-/// deals with. More may come after it unless it `is_over`.
-pub fn read(text: &str, is_over: bool) -> (usize, Vec<Piece>) {
+/// deals with, each piece by where it ends. More may come after it unless it
+/// `is_over`.
+pub fn read(text: &str, is_over: bool) -> (usize, Vec<(usize, Piece)>) {
     read_from(text, true, is_over)
 }
 
 /// As [`read`], of `text` that goes on within a line.
-pub fn read_on(text: &str, is_over: bool) -> (usize, Vec<Piece>) {
+pub fn read_on(text: &str, is_over: bool) -> (usize, Vec<(usize, Piece)>) {
     read_from(text, false, is_over)
 }
 
-fn read_from(text: &str, starts_line: bool, is_over: bool) -> (usize, Vec<Piece>) {
+fn read_from(text: &str, starts_line: bool, is_over: bool) -> (usize, Vec<(usize, Piece)>) {
     let mut at = 0;
     let mut pieces = Vec::new();
     while at < text.len() {
@@ -81,7 +82,8 @@ fn read_from(text: &str, starts_line: bool, is_over: bool) -> (usize, Vec<Piece>
             Some(step) => step,
             None => paragraph(rest, is_over),
         };
-        pieces.extend(step.says);
+        let end = at + step.takes;
+        pieces.extend(step.says.into_iter().map(|piece| (end, piece)));
         match step.takes {
             0 => break,
             taken => at += taken,
@@ -186,7 +188,7 @@ fn block(text: &str, is_over: bool) -> Option<Read> {
             let (_, says) = read_on(title, true);
             Some(Read {
                 takes: length,
-                says,
+                says: says.into_iter().map(|(_, piece)| piece).collect(),
             })
         }
         false => Read::passes(0),
@@ -213,40 +215,44 @@ fn fence(text: &str, line: &str, mark: &str, is_tagged: bool, is_over: bool) -> 
     }
 }
 
-/// Where the paragraph that `text` starts with ends; none while it may go on.
-fn paragraph_end(text: &str, is_over: bool) -> Option<usize> {
+/// How much of `text` is the paragraph it starts with, and whether that is
+/// all of it. A line that may come to be a fence isn't of it yet.
+fn paragraph_end(text: &str, is_over: bool) -> (usize, bool) {
     let mut at = line_of(text).0.len() + 1;
     while at < text.len() {
         let (line, is_whole) = line_of(&text[at..]);
+        let is_whole = is_whole || is_over;
+        if fence_of(line).is_some() {
+            return (at, is_whole);
+        }
         let is_other = match line.trim().is_empty() {
             true => is_whole,
             false => {
-                fence_of(line).is_some()
-                    || line.trim_start().starts_with('|')
+                line.trim_start().starts_with('|')
                     || mark_of(line).is_some()
                     || (is_whole && is_rule(line))
             }
         };
         if is_other {
-            return Some(at);
+            return (at, true);
         }
         at += line.len() + 1;
     }
-    is_over.then_some(text.len())
+    (text.len(), is_over)
 }
 
 /// The first sentence of the paragraph that `text` starts with, or what is
 /// left of it.
 fn paragraph(text: &str, is_over: bool) -> Read {
-    let end = paragraph_end(text, is_over);
-    let heard = Heard::of(&text[..end.unwrap_or(text.len())], end.is_some());
+    let (end, is_whole) = paragraph_end(text, is_over);
+    let heard = Heard::of(&text[..end], is_whole);
     let cut = heard
         .first_sentence()
         .filter(|cut| *cut < heard.chars.len());
-    let (takes, to) = match (cut, end) {
+    let (takes, to) = match (cut, is_whole) {
         (Some(cut), _) => (heard.chars[cut].at, cut),
-        (None, Some(end)) => (end, heard.chars.len()),
-        (None, None) => return Read::default(),
+        (None, true) => (end, heard.chars.len()),
+        (None, false) => return Read::default(),
     };
     Read {
         takes,

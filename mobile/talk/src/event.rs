@@ -44,10 +44,11 @@ pub enum Event {
     Working {
         doing: String,
     },
-    /// All it has written so far in answer to `id`.
+    /// What it has written on in answer to `id`, or all of it, written anew.
     Words {
         id: Uuid,
         text: String,
+        is_anew: bool,
     },
     /// Something whole to say aloud: `id` is none for what the agent says of
     /// its own accord.
@@ -69,8 +70,18 @@ pub enum Event {
         id: Uuid,
         why: String,
     },
-    /// The person stopped it.
+    /// The person stopped it, and it doesn't run.
     Stopped {
+        id: Uuid,
+    },
+    /// The person stopped it, and it may run on: its place couldn't be asked,
+    /// or wouldn't stop it. Nothing more of it is said.
+    NotStopped {
+        id: Uuid,
+    },
+    /// It was to go again for one that nobody answered, and doesn't: that was
+    /// answered since, or the person went on. The message is no more.
+    GoneOn {
         id: Uuid,
     },
     /// How long after it was said `id` came to `step`.

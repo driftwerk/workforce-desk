@@ -10,6 +10,8 @@ const SILENT_FOR: Duration = Duration::from_secs(45);
 const FIRST_AGAIN: Duration = Duration::from_secs(1);
 /// The person waits for it as they speak.
 const LAST_AGAIN: Duration = Duration::from_secs(5);
+/// How long a connection lasts that was worth having.
+const LASTS: Duration = Duration::from_secs(10);
 /// A place that refuses this phone may come to know it, but not at once.
 const REFUSED_AGAIN: Duration = Duration::from_secs(15);
 
@@ -19,12 +21,14 @@ pub const PING: &str = r#"{"type":"ping"}"#;
 enum State {
     Shut { again: Instant },
     Opening,
-    Open { heard: Instant, pings: Instant },
+    Open { since: Instant, pings: Instant },
 }
 
 #[derive(Debug)]
 pub struct Keep {
     state: State,
+    /// When the place was last known to be there.
+    heard: Instant,
     tries: u32,
     is_refused: bool,
 }
@@ -43,32 +47,48 @@ impl Keep {
     pub fn new(now: Instant) -> Self {
         Self {
             state: State::Shut { again: now },
+            heard: now,
             tries: 0,
             is_refused: false,
         }
     }
 
     pub fn opened(&mut self, now: Instant) {
+        self.heard = now;
         self.state = State::Open {
-            heard: now,
+            since: now,
             pings: now + PINGS_EVERY,
         };
     }
 
     pub fn heard(&mut self, now: Instant) {
-        if let State::Open { heard, .. } = &mut self.state {
-            *heard = now;
+        if let State::Open { .. } = self.state {
+            self.heard = now;
         }
+    }
+
+    pub fn heard_at(&self) -> Instant {
+        self.heard
+    }
+
+    /// Whether nothing came over it for so long that it must be gone.
+    pub fn is_silent(&self, now: Instant) -> bool {
+        matches!(self.state, State::Open { .. }) && now >= self.heard + SILENT_FOR
     }
 
     /// The place has said that this phone is in.
     pub fn is_in(&mut self) {
-        self.tries = 0;
         self.is_refused = false;
     }
 
-    /// It is gone, and tried again soon.
+    /// It is gone, and tried again soon, but ever less often while it doesn't
+    /// last.
     pub fn shut(&mut self, now: Instant) {
+        if let State::Open { since, .. } = self.state
+            && now >= since + LASTS
+        {
+            self.tries = 0;
+        }
         let again = FIRST_AGAIN * 2_u32.saturating_pow(self.tries.min(8));
         self.tries += 1;
         self.state = State::Shut {
@@ -93,17 +113,19 @@ impl Keep {
         match self.state {
             State::Shut { again } => Some(again),
             State::Opening => None,
-            State::Open { heard, pings } => Some(pings.min(heard + SILENT_FOR)),
+            State::Open { pings, .. } => Some(pings.min(self.heard + SILENT_FOR)),
         }
     }
 
     pub fn needs(&mut self, now: Instant) -> Needs {
+        if self.is_silent(now) {
+            return Needs::Leaving;
+        }
         match &mut self.state {
             State::Shut { again } if now >= *again => {
                 self.state = State::Opening;
                 Needs::Opening
             }
-            State::Open { heard, .. } if now >= *heard + SILENT_FOR => Needs::Leaving,
             State::Open { pings, .. } if now >= *pings => {
                 *pings = now + PINGS_EVERY;
                 Needs::Ping

@@ -188,8 +188,9 @@ fn a_stream_taken_back_is_not_said_twice_and_leaves_what_came_before() {
     speech.adds("Let me check that. ");
     speech.starts();
     assert_eq!(speech.adds("It is all green. The fi"), ["It is all green."]);
+    assert!(speech.news().is_some_and(|(_, is_anew)| !is_anew));
     speech.takes_back();
-    assert_eq!(speech.text(), "Let me check that. ");
+    assert_eq!(speech.news(), Some(("Let me check that. ".into(), true)));
     speech.starts();
     assert_eq!(
         speech.adds("It is all green. Nothing is left. "),
@@ -271,4 +272,84 @@ fn a_whole_message_is_said_once_beside_what_is_streamed() {
         speech.kept_as("Looking into it now. It is done now."),
         ["It is done now."]
     );
+}
+
+#[test]
+fn a_snapshot_behind_what_was_said_neither_repeats_nor_breaks_off() {
+    let whole = "One is here now. Two is there now. Three is gone now. And that is it. ";
+    let said = [
+        "One is here now.",
+        "Two is there now.",
+        "Three is gone now.",
+        "And that is it.",
+    ];
+    for cut in 0..whole.len() {
+        for back in 0..=cut {
+            let mut speech = Speech::default();
+            let mut all = speech.starts();
+            all.extend(speech.adds(&whole[..cut]));
+            all.extend(speech.stands_at(&whole[..back]));
+            all.extend(speech.adds(&whole[back..]));
+            all.extend(speech.pauses());
+            assert_eq!(all, said, "cut at {cut}, back to {back}");
+        }
+    }
+}
+
+/// Texts of pieces that markdown is made of, whether or not they make sense.
+fn odd_texts() -> impl Iterator<Item = String> {
+    const PIECES: [&str; 34] = [
+        "```",
+        "````",
+        "~~~",
+        "`",
+        "\n",
+        "\n\n",
+        " ",
+        ". ",
+        "word",
+        "Two more words. ",
+        "|",
+        "| a | b |\n",
+        "- ",
+        "1. ",
+        "# ",
+        "> ",
+        "**",
+        "_",
+        "[",
+        "](",
+        ")",
+        "https://x.example/a.b",
+        "<",
+        ">",
+        "---",
+        "\n---\n",
+        "![",
+        "\\",
+        "rust\n",
+        "wf-form\n",
+        "!",
+        "é ",
+        "\r\n",
+        "    ",
+    ];
+    let mut seed = 7_u64;
+    let mut next = move |below: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap() % below
+    };
+    (0..4000).map(move |_| (0..=next(14)).map(|_| PIECES[next(PIECES.len())]).collect())
+}
+
+#[test]
+fn odd_markdown_is_said_the_same_however_its_words_come() {
+    for text in odd_texts() {
+        let whole = said(&text);
+        for size in [1, 2, 3, 5, 8] {
+            assert_eq!(said_in_pieces(&text, size), whole, "by {size}: {text:?}");
+        }
+    }
 }

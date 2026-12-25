@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use desk_mobile_core::{Unanswered, Why, Wire};
@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::keep::PING;
 use crate::{Coming, Conversation, Event, Outgoing, Way};
 
@@ -35,6 +36,7 @@ pub struct Asked {
 struct Inside {
     connects: Option<Why>,
     is_silent: bool,
+    slept: Duration,
     dialed: Vec<String>,
     asked: Vec<Asked>,
     rows: Vec<Value>,
@@ -43,6 +45,7 @@ struct Inside {
     says: VecDeque<Meets>,
     stops: VecDeque<Meets>,
     given_up: usize,
+    answered_stops: usize,
 }
 
 /// Counts what was asked and not waited for to its end.
@@ -105,6 +108,11 @@ impl Place {
         self.inside().connects = connects.err();
     }
 
+    /// The phone sleeps for `time`, which only the date tells.
+    pub fn sleeps(&self, time: Duration) {
+        self.inside().slept += time;
+    }
+
     /// It answers no ping any more.
     pub fn falls_silent(&self) {
         self.inside().is_silent = true;
@@ -133,6 +141,10 @@ impl Place {
 
     pub fn given_up(&self) -> usize {
         self.inside().given_up
+    }
+
+    pub fn answered_stops(&self) -> usize {
+        self.inside().answered_stops
     }
 
     pub fn dialed(&self) -> Vec<String> {
@@ -173,18 +185,37 @@ impl Way for Reach {
         if let Some(why) = refused {
             return Box::pin(async move { Err(Unanswered::new(why, "no")) });
         }
-        let (to_phone, hears) = mpsc::channel(256);
+        let (to_phone, mut told) = mpsc::channel(256);
+        let (carries, hears) = mpsc::channel(256);
         let (says, mut said) = mpsc::channel::<String>(256);
         let (gives, from_phone) = mpsc::channel(256);
-        let (place, pongs) = (Arc::clone(&self.0), to_phone.downgrade());
+        let place = Arc::clone(&self.0);
+        // As the real one: it is gone, with what is on its way, once the phone
+        // hears no more, and closes once the phone says no more.
         tokio::spawn(async move {
-            while let Some(said) = said.recv().await {
-                if said != PING {
-                    let _ = gives.send(said).await;
-                } else if !place.inside().is_silent
-                    && let Some(pongs) = pongs.upgrade()
-                {
-                    let _ = pongs.try_send(r#"{"type":"pong"}"#.into());
+            loop {
+                tokio::select! {
+                    told = told.recv() => {
+                        let Some(told) = told else { return };
+                        if carries.send(told).await.is_err() {
+                            return;
+                        }
+                    }
+                    said = said.recv() => match said {
+                        Some(said) if said == PING => {
+                            if !place.inside().is_silent {
+                                let _ = carries.try_send(r#"{"type":"pong"}"#.into());
+                            }
+                        }
+                        Some(said) => {
+                            sleep(Duration::from_millis(1)).await;
+                            if carries.is_closed() {
+                                return;
+                            }
+                            let _ = gives.send(said).await;
+                        }
+                        None => return,
+                    },
                 }
             }
         });
@@ -217,9 +248,13 @@ impl Way for Reach {
                 None => Meets::Answer(200, json!({ "messages": inside.rows, "more": false })),
             },
         };
+        let is_stop = path.ends_with("/stop");
         let place = Arc::clone(&self.0);
         Box::pin(async move {
             sleep(Duration::from_millis(1)).await;
+            if is_stop && matches!(meets, Meets::Answer(..)) {
+                place.inside().answered_stops += 1;
+            }
             match meets {
                 Meets::Answer(status, body) => Ok(Answer {
                     status,
@@ -265,7 +300,11 @@ impl Phone {
         let (place, lines) = place(is_hub);
         has(&place);
         let way = Arc::new(Reach(Arc::clone(&place)));
-        let (talk, events) = Conversation::open(way, "scout", held).unwrap();
+        let date = {
+            let place = Arc::clone(&place);
+            move || SystemTime::UNIX_EPOCH + place.inside().slept
+        };
+        let (talk, events) = Conversation::open_by(Clock::by(date), way, "scout", held).unwrap();
         Self {
             place,
             talk,

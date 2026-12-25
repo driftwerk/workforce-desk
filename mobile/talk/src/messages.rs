@@ -33,6 +33,10 @@ pub struct Outgoing {
     pub tried: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// What the workspace keeps the message as that this is sent for again, as
+    /// nobody answered it: only while nobody does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<String>,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
 }
@@ -137,7 +141,7 @@ impl Clock {
 pub struct Messages {
     waiting: VecDeque<Message>,
     /// Those the agent has, and those that are the person's to settle.
-    done: Vec<Outgoing>,
+    done: Vec<Message>,
     known: HashSet<Uuid>,
     /// Since when nothing can be sent.
     pub stuck_since: Option<Instant>,
@@ -148,12 +152,10 @@ impl Messages {
         let known = held.iter().map(|out| out.id).collect();
         let (done, waiting): (Vec<_>, Vec<_>) = held
             .into_iter()
-            .partition(|out| out.state == Standing::Kept);
+            .map(|out| Message::new(out, false, now))
+            .partition(|message| message.out.state == Standing::Kept);
         Self {
-            waiting: waiting
-                .into_iter()
-                .map(|out| Message::new(out, false, now))
-                .collect(),
+            waiting: waiting.into(),
             done,
             known,
             stuck_since: Some(now),
@@ -165,11 +167,11 @@ impl Messages {
     pub fn say(&mut self, message: Message) {
         let id = message.id();
         let is_new = self.known.insert(id);
-        let was = self.done.iter().position(|out| out.id == id);
+        let was = self.done.iter().position(|done| done.id() == id);
         let message = match (is_new, was) {
             (true, _) => message,
-            (false, Some(was)) if self.done[was].state.is_theirs() => {
-                let out = self.done.remove(was);
+            (false, Some(was)) if self.done[was].out.state.is_theirs() => {
+                let Message { out, .. } = self.done.remove(was);
                 let out = Outgoing {
                     state: Standing::Waiting,
                     why: None,
@@ -190,6 +192,10 @@ impl Messages {
         self.waiting.pop_front()
     }
 
+    pub fn next(&self) -> Option<&Message> {
+        self.waiting.front()
+    }
+
     pub fn has_next(&self) -> bool {
         !self.waiting.is_empty()
     }
@@ -199,29 +205,45 @@ impl Messages {
         self.waiting.push_front(message);
     }
 
-    pub fn is_kept(&mut self, out: Outgoing) {
-        self.settle(out, Standing::Kept, None);
+    pub fn is_kept(&mut self, message: Message) {
+        self.settle(message, Standing::Kept, None);
     }
 
-    pub fn is_refused(&mut self, out: Outgoing, why: String) -> Event {
-        let id = out.id;
-        self.settle(out, Standing::Refused, Some(why.clone()));
+    /// Those that are the person's to settle and that a place `has` after
+    /// all, which are kept.
+    pub fn found(&mut self, has: impl Fn(Uuid) -> bool) -> Vec<Message> {
+        self.done
+            .iter_mut()
+            .filter(|done| done.out.state.is_theirs() && has(done.id()))
+            .map(|done| {
+                done.out.state = Standing::Kept;
+                done.out.tried = true;
+                done.out.why = None;
+                done.clone()
+            })
+            .collect()
+    }
+
+    pub fn is_refused(&mut self, message: Message, why: String) -> Event {
+        let id = message.id();
+        self.settle(message, Standing::Refused, Some(why.clone()));
         Event::Refused { id, why }
     }
 
-    pub fn is_unsure(&mut self, out: Outgoing) -> Event {
-        let id = out.id;
-        self.settle(out, Standing::Unsure, Some(NOT_KNOWN.to_owned()));
+    pub fn is_unsure(&mut self, message: Message) -> Event {
+        let id = message.id();
+        self.settle(message, Standing::Unsure, Some(NOT_KNOWN.to_owned()));
         Event::Unsure { id }
     }
 
-    fn settle(&mut self, out: Outgoing, state: Standing, why: Option<String>) {
-        self.done.push(Outgoing {
+    fn settle(&mut self, message: Message, state: Standing, why: Option<String>) {
+        let out = Outgoing {
             state,
             tried: state != Standing::Refused,
             why,
-            ..out
-        });
+            ..message.out
+        };
+        self.done.push(Message { out, ..message });
     }
 
     /// Whether `message` isn't worth sending any more.
@@ -231,13 +253,13 @@ impl Messages {
             .is_some_and(|expires| now >= expires)
     }
 
-    /// Leaves `out`, which wasn't sent in time, to the person.
-    pub fn give_up(&mut self, out: Outgoing) -> Event {
-        let id = out.id;
-        match out.tried {
-            true => self.is_unsure(out),
+    /// Leaves `message`, which wasn't sent in time, to the person.
+    pub fn give_up(&mut self, message: Message) -> Event {
+        let id = message.id();
+        match message.out.tried {
+            true => self.is_unsure(message),
             false => {
-                self.settle(out, Standing::Refused, Some(NOT_SENT.to_owned()));
+                self.settle(message, Standing::Refused, Some(NOT_SENT.to_owned()));
                 Event::NotSent { id }
             }
         }
@@ -250,7 +272,7 @@ impl Messages {
             .partition(|message| message.is_spoken && self.stuck_since.is_some());
         self.waiting = waiting.into();
         for message in said {
-            self.give_up(message.out);
+            self.give_up(message);
         }
     }
 
@@ -261,7 +283,7 @@ impl Messages {
             .partition(|message| self.is_too_late(message, now));
         self.waiting = waiting.into();
         late.into_iter()
-            .map(|message| self.give_up(message.out))
+            .map(|message| self.give_up(message))
             .collect()
     }
 
@@ -277,11 +299,12 @@ impl Messages {
     /// All of them as the page's outbox has them, with `under_way` before
     /// what waits.
     pub fn as_outbox(&self, under_way: Option<Outgoing>) -> Vec<Outgoing> {
+        let out = |message: &Message| message.out.clone();
         self.done
             .iter()
-            .cloned()
+            .map(out)
             .chain(under_way)
-            .chain(self.waiting.iter().map(|message| message.out.clone()))
+            .chain(self.waiting.iter().map(out))
             .collect()
     }
 }
@@ -301,9 +324,11 @@ mod tests {
             "tried": true,
             "triedAt": "2026-12-25T21:00:01.000Z",
             "after": null,
+            "again": "row-1",
         });
         let message: Outgoing = serde_json::from_value(said.clone()).unwrap();
         assert_eq!(message.state, Standing::Held);
+        assert_eq!(message.again.as_deref(), Some("row-1"));
         assert_eq!(serde_json::to_value(message).unwrap(), said);
     }
 }

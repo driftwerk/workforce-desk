@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { fromHub, type HubMessage } from "../../src/chat/history";
 import type { ChatMessage, ServerMessage } from "../../src/chat/types";
 import cases from "./line.cases.json";
-import { begunOn, confirms, hasGoneOn, heardOn, isToRead, linePath, liveIn, lostLine, mayBeCommand, overIn, sentAs, settledLine, SILENT, unansweredIn, withoutTurns, wordOf, type Asked, type Heard, type Line, type Word } from "./line";
+import { begunOn, confirms, hasGoneOn, heardOn, isIdle, isToRead, lastUnanswered, linePath, liveIn, lostLine, mayBeCommand, overIn, sentAs, settledLine, SILENT, unansweredIn, withoutTurns, wordOf, type Asked, type Heard, type Line, type Word } from "./line";
 
 const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
 const hears = (line: Line, ...said: Partial<ServerMessage>[]): Line => said.reduce<Line>((l, m) => heardOn(l, { session_id: "s", ...m } as ServerMessage, 0), line);
@@ -14,11 +15,12 @@ type State = Heard["state"];
 interface Step {
   said?: ServerMessage;
   does?: string;
-  line?: { session?: string; confirms?: boolean; isSettled?: boolean; turns?: Record<string, [State, boolean]>; asked?: Asked | null };
+  line?: { session?: string; confirms?: boolean; isSettled?: boolean; isIdle?: boolean; turns?: Record<string, [State, boolean]>; asked?: Asked | null };
   counts?: boolean;
   reads?: boolean;
 }
 const LINES = cases.lines as unknown as { name: string; steps: Step[] }[];
+const UNANSWERED = cases.unanswered as unknown as { name: string; is: string | null; rows: HubMessage[] }[];
 const WORDS = cases.words as unknown as [ServerMessage, Word["type"] | null, string | null][];
 
 const done = (line: Line, does: string): Line => {
@@ -32,6 +34,7 @@ const shown = (line: Line): Required<NonNullable<Step["line"]>> => ({
   session: line.session!,
   confirms: confirms(line),
   isSettled: line.isSettled,
+  isIdle: isIdle(line),
   turns: Object.fromEntries(Object.entries(line.turns).map(([ref, t]) => [ref, [t.state, t.isBegun]])),
   asked: line.asked,
 });
@@ -55,6 +58,10 @@ describe("the cases shared with the spoken conversation", () => {
     const word = wordOf(said, "");
     expect([word?.type ?? null, word?.type === "refused" ? word.why : null]).toEqual([type, why]);
   });
+
+  it.each(UNANSWERED.map((c) => [c.name, c] as const))("knows what nobody answered: %s", (_, { is, rows }) =>
+    expect(lastUnanswered(rows.map(fromHub))?.message.id ?? null).toBe(is),
+  );
 
   it("opens a line and sends a message", () => {
     expect(linePath(cases.path.agent)).toBe(cases.path.path);
