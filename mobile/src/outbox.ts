@@ -3,6 +3,7 @@ export interface Outgoing {
   id: string;
   agent: string;
   text: string;
+  /** When the person wrote it, or had it sent again to a workspace. */
   at: string;
   /** `waiting` to be sent; `held` by the computer until its agent is free;
    *  `kept`, until the conversation shows it; `refused`; or `unsure`, which
@@ -40,6 +41,20 @@ export const isTheirs = (m: Outgoing): boolean => m.state === "refused" || m.sta
 
 /** Whether it can be taken back: where it goes can't have it, or can't say. */
 export const canTakeBack = (m: Outgoing): boolean => isTheirs(m) || ((m.state === "waiting" || m.state === "held") && !m.tried);
+
+/** How long a message may wait to go to a workspace: the person may have said
+ *  it elsewhere by then. */
+const WAITS_MS = 86_400_000;
+
+/** Whether it has waited too long to go unasked; so has one of which it isn't
+ *  known since when. */
+export const isOld = (m: Outgoing, now: number): boolean => !(now - Date.parse(m.at) < WAITS_MS);
+
+/** `box` with what never left the phone, and is old, given back for `why`. */
+export const aged = (box: Outbox, now: number, why: string): Outbox => {
+  const isDue = (m: Outgoing): boolean => (m.state === "waiting" || m.state === "held") && !m.tried && isOld(m, now);
+  return box.some(isDue) ? box.map((m) => (isDue(m) ? { ...m, state: "refused", why } : m)) : box;
+};
 
 /** `box` as the app finds it when it opens: what was on its way may not
  *  have arrived, so it goes again under the same id. */

@@ -11,7 +11,7 @@ import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
-import { forgetChats, readChat, restoreChat, resumeChats, resumeGivenUp, useChats } from "./chat";
+import { forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
@@ -261,7 +261,7 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
   let now = link();
   wakeLines(id);
   void readAgents(id);
-  const timer = setInterval(() => void readAgents(id).then(() => resumeGivenUp(id)), NEEDS_EVERY_MS);
+  const timer = setInterval(() => void readAgents(id).then(() => readGivenUp(id)), NEEDS_EVERY_MS);
   const stopReturns = onReturn(() => {
     renew();
     wakeLines(id);
@@ -361,7 +361,9 @@ export const followDesks = (): (() => void) => {
   };
   const stops = [useComputers.subscribe(now), useWorkspaces.subscribe(now)];
   now();
+  const timer = setInterval(giveBackAllOld, NEEDS_EVERY_MS);
   return () => {
+    clearInterval(timer);
     stops.forEach((stop) => stop());
     [...following.keys()].forEach(forget);
   };
