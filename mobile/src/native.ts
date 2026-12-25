@@ -60,17 +60,18 @@ const listening = <T>(heard: (said: T) => void): Channel<T> => new Channel<T>(he
 export const followComputers = (heard: (computers: Computer[] | null) => void): Promise<void> =>
   invoke("computers_follow", { events: listening(heard) }, { headers: once() });
 
-/** Tries again to read which computers there are. */
-export const openComputers = (): Promise<void> => invoke("computers_open");
+/** Tries again to read which computers and workspaces there are. */
+export const openKeys = (): Promise<void> => invoke("keys_open");
 
 export const reconnect = (id: string): Promise<void> => invoke("computer_reconnect", { id });
 
-export const renameComputer = (id: string, name: string): Promise<void> => invoke("computer_rename", { id, name });
+/** Whether the computer is called `name` now: not every name can be shown. */
+export const renameComputer = (id: string, name: string): Promise<boolean> => invoke("computer_rename", { id, name });
 
 /** Deletes a computer's keys and everything kept of it. */
 export const removeComputer = (id: string): Promise<void> => invoke("computer_remove", { id });
 
-/** What a computer is told this phone is, unless the person says otherwise:
+/** What this phone is said to be where it is connected, unless the person says otherwise:
  *  its model. */
 export const phoneName = (): Promise<string> => invoke("phone_name");
 
@@ -78,6 +79,86 @@ export const scanAndPair = (name: string, heard: (said: Pairing) => void): Promi
   invoke("pair_scan", { name, events: listening(heard) }, { headers: once() });
 
 export const cancelPairing = (): Promise<void> => invoke("pair_cancel");
+
+/** Where a workspace stands, as it last answered the app's native side. */
+export type WorkspaceState = "checking" | "connected" | "signedOut" | "offline" | "unreachable" | "unwell";
+
+/** A remote hub this phone is connected to. */
+export interface Workspace {
+  id: string;
+  /** What the person calls it here, else what it calls itself; null when
+   *  neither is known. */
+  name: string | null;
+  address: string;
+  /** Who it takes the person for. */
+  person: string | null;
+  state: WorkspaceState;
+}
+
+/** Why a workspace wasn't connected. */
+export type ConnectingEnd =
+  | "notAnAddress"
+  | "notSecure"
+  | "closed"
+  | "tooMany"
+  | "down"
+  | "notAWorkspace"
+  | "tooOld"
+  | "offline"
+  | "unreachable"
+  | "refused"
+  | "expired"
+  | "used"
+  | "failed";
+
+export type ConnectingStep =
+  | { type: "asking" }
+  /** `reached`: whether the workspace answered, when it was last asked. */
+  | { type: "waiting"; code: string; reached: boolean }
+  | { type: "connected" }
+  | { type: "ended"; why: ConnectingEnd };
+
+/** The workspace being connected. */
+export interface Connecting {
+  /** Its id; null for an address that can't be a workspace's, and until it
+   *  is known. */
+  hub: string | null;
+  address: string;
+  name: string | null;
+  step: ConnectingStep;
+}
+
+export interface Workspaces {
+  hubs: Workspace[];
+  joining: Connecting | null;
+  /** Those disconnected here that couldn't be told so. */
+  untold: Pick<Workspace, "name" | "address">[];
+}
+
+/** Every workspace, now and each time one changes; null while the iPhone
+ *  doesn't let the app read which there are. */
+export const followWorkspaces = (heard: (all: Workspaces | null) => void): Promise<void> =>
+  invoke("workspaces_follow", { events: listening(heard) }, { headers: once() });
+
+/** Asks the workspace at `address` to let this phone in, as `name`. How it
+ *  goes is told to who follows the workspaces. */
+export const connectWorkspace = (address: string, name: string): Promise<void> =>
+  invoke("workspace_connect", { address, name }, { headers: once() });
+
+export const stopConnecting = (): Promise<void> => invoke("workspace_connect_stop", {}, { headers: once() });
+
+/** Opens the page the person lets this phone in on, in the browser. */
+export const openApproval = (): Promise<void> => invoke("workspace_approve", {}, { headers: once() });
+
+export const checkWorkspace = (id: string): Promise<void> => invoke("workspace_check", { id });
+
+/** Whether the workspace is called `name` now: not every name can be shown. */
+export const renameWorkspace = (id: string, name: string): Promise<boolean> => invoke("workspace_rename", { id, name });
+
+/** Has a workspace forget this phone, and deletes its keys here. */
+export const disconnectWorkspace = (id: string): Promise<void> => invoke("workspace_disconnect", { id }, { headers: once() });
+
+export const untoldSeen = (address: string): Promise<void> => invoke("workspace_untold_seen", { address });
 
 /** Which of light and dark the iPhone's own parts take: its status bar and
  *  keyboard. */

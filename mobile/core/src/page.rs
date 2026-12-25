@@ -5,6 +5,9 @@ use serde::Deserialize as _;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+/// The most the page is given at once: an answer, or a socket's message.
+pub(crate) const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+
 /// The page's calls, by the id it gave each. The page makes one again when it
 /// can't tell what became of it: as iOS puts the app away, most often.
 #[derive(Default)]

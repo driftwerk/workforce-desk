@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { create } from "zustand";
 import { phoneName } from "./native";
 
@@ -10,7 +11,7 @@ interface PhoneName {
   set: (name: string) => void;
 }
 
-export const usePhoneName = create<PhoneName>((set) => ({
+export const usePhoneNames = create<PhoneName>((set) => ({
   name: localStorage.getItem(KEPT),
   set: (name) => {
     localStorage.setItem(KEPT, name);
@@ -19,11 +20,17 @@ export const usePhoneName = create<PhoneName>((set) => ({
 }));
 
 /** The name the person gave this phone, else its model. */
-export const readPhoneName = async (): Promise<void> => {
-  if (usePhoneName.getState().name !== null) return;
+const readPhoneName = async (): Promise<void> => {
+  if (usePhoneNames.getState().name !== null) return;
   const name = await phoneName().catch((e: unknown) => {
     console.warn("the phone’s model couldn’t be read:", e);
     return "iPhone";
   });
-  usePhoneName.setState((now) => ({ name: now.name ?? name }));
+  usePhoneNames.setState((now) => ({ name: now.name ?? name }));
+};
+
+/** What this phone is called where it is connected; null until it is known. */
+export const usePhoneName = (): string | null => {
+  useEffect(() => void readPhoneName(), []);
+  return usePhoneNames((s) => s.name);
 };

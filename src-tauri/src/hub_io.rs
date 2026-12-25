@@ -11,9 +11,11 @@
 use std::sync::Arc;
 
 use desk_core::Paths;
+use desk_core::net::pairing::{self, Answer as PairingAnswer, Device, PairedAs, Standing};
+use desk_core::net::{Unanswered, read_capped};
 use reqwest::header::CONTENT_TYPE;
-use reqwest::{Method, StatusCode, Url};
-use serde::{Deserialize, Serialize};
+use reqwest::{Method, Url};
+use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
 
 use crate::CommandResult;
@@ -24,8 +26,6 @@ use crate::paired::Paired;
 
 /// The most of a hub's answer the page is given.
 pub const MAX_ANSWER: usize = 32 * 1024 * 1024;
-/// The most a pairing answer may be.
-const MAX_PAIRING_ANSWER: usize = 64 * 1024;
 
 /// The methods the page asks hubs with.
 const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -115,7 +115,9 @@ impl HubIo {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string),
         };
-        let bytes = read_capped(&mut response, MAX_ANSWER).await?;
+        let bytes = read_capped(&mut response, MAX_ANSWER)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok((meta, bytes))
     }
 
@@ -673,26 +675,6 @@ fn socket_target(target: &str) -> Result<(&str, Option<String>), String> {
     Ok((path, rebuilt.query().map(str::to_string)))
 }
 
-/// `response`'s body, refused past `cap` bytes.
-async fn read_capped(response: &mut reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
-    let too_big = || "The workspace's answer is too big.".to_string();
-    if response.content_length().is_some_and(|n| n > cap as u64) {
-        return Err(too_big());
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("The workspace's answer broke off: {}", e.without_url()))?
-    {
-        if body.len() + chunk.len() > cap {
-            return Err(too_big());
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
-}
-
 /// The answer as the page reads it: the length of `meta`'s JSON (four
 /// bytes, big-endian), that JSON, then the body's bytes.
 fn framed(meta: &Meta, body: &[u8]) -> Vec<u8> {
@@ -875,20 +857,6 @@ pub async fn hub_socket_open(
 /// crate); any other kind pairs and then never resolves to anyone.
 const DEVICE_KIND: &str = "desktop_device";
 
-/// What a hub answered a pairing request with: its status and its JSON.
-#[derive(Debug, Serialize)]
-pub struct PairingAnswer {
-    pub status: u16,
-    pub body: serde_json::Value,
-}
-
-/// Who approved a pairing, as the hub says.
-#[derive(Debug, Serialize, PartialEq)]
-pub struct PairedAs {
-    pub name: Option<String>,
-    pub email: Option<String>,
-}
-
 /// How a pairing stands. An approved one has been kept: the page is told
 /// the hub's id and who approved it, never the token.
 #[derive(Debug, Serialize, PartialEq)]
@@ -917,16 +885,6 @@ fn pairing_client(url: &str) -> Result<(Url, reqwest::Client), String> {
     Ok((base, client))
 }
 
-/// A hub's answer to a pairing request, read as JSON (none when it isn't).
-async fn pairing_json(mut response: reqwest::Response) -> Result<PairingAnswer, String> {
-    let status = response.status().as_u16();
-    let bytes = read_capped(&mut response, MAX_PAIRING_ANSWER).await?;
-    Ok(PairingAnswer {
-        status,
-        body: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
-    })
-}
-
 /// Why a workspace couldn't be reached, in the person's words: what to
 /// check first. The client's own words ("error sending request…") stay in
 /// Desk's log, never on screen.
@@ -945,6 +903,14 @@ fn unreachable(url: &str, e: reqwest::Error) -> String {
     format!("Can't reach {host}: {why}.")
 }
 
+/// Why pairing at `url` got no answer, in the person's words.
+fn unanswered(url: &str, why: Unanswered) -> String {
+    match why {
+        Unanswered::Unreachable(e) => unreachable(url, e),
+        why => why.to_string(),
+    }
+}
+
 /// Asks the hub at `url` for a pairing code, as a desktop device named
 /// `device_name`; `identity_hint` (an email) matters only to a hub without
 /// browser approval. No token is sent.
@@ -954,97 +920,23 @@ pub async fn request_pairing(
     identity_hint: Option<&str>,
 ) -> Result<PairingAnswer, String> {
     let (base, client) = pairing_client(url)?;
-    let target = desk_core::net::at(&base, "/api/pair/device/request", None)?;
-    let mut body = serde_json::json!({ "device_name": device_name, "device_kind": DEVICE_KIND });
-    if let Some(hint) = identity_hint.map(str::trim).filter(|h| !h.is_empty()) {
-        body["identity_hint"] = hint.into();
-    }
-    let response = client
-        .post(target)
-        .json(&body)
-        .send()
+    let device = Device {
+        device_name,
+        device_kind: DEVICE_KIND,
+        client_id: None,
+        identity_hint: identity_hint.map(str::trim).filter(|h| !h.is_empty()),
+    };
+    pairing::request(&client, &base, &device)
         .await
-        .map_err(|e| unreachable(url, e))?;
-    pairing_json(response).await
-}
-
-/// A pairing code as hubs make them: letters, digits and dashes.
-fn code_ok(code: &str) -> bool {
-    !code.is_empty()
-        && code.len() <= 64
-        && code
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-fn text(v: &serde_json::Value) -> Option<String> {
-    v.as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-#[derive(Deserialize)]
-struct Status {
-    status: String,
-    token: Option<String>,
-    identity: Option<serde_json::Value>,
-}
-
-/// How a pairing code stands, as its hub said. Deliberately neither
-/// `Debug` nor `Serialize`: an approved one carries the token.
-pub enum Standing {
-    Pending,
-    Approved {
-        token: String,
-        identity: Option<PairedAs>,
-    },
-    Rejected,
-    Expired,
-    Used,
+        .map_err(|why| unanswered(url, why))
 }
 
 /// How pairing code `code` at `url` stands.
 pub async fn pairing_standing(url: &str, code: &str) -> Result<Standing, String> {
-    if !code_ok(code) {
-        return Err("That isn't a pairing code.".into());
-    }
     let (base, client) = pairing_client(url)?;
-    let target = desk_core::net::at(&base, &format!("/api/pair/device/status/{code}"), None)?;
-    let mut response = client
-        .get(target)
-        .send()
+    pairing::standing(&client, &base, code)
         .await
-        .map_err(|e| unreachable(url, e))?;
-    if response.status() == StatusCode::NOT_FOUND {
-        return Ok(Standing::Expired);
-    }
-    if !response.status().is_success() {
-        return Err(format!(
-            "The workspace could not say how the request went ({}).",
-            response.status().as_u16()
-        ));
-    }
-    let bytes = read_capped(&mut response, MAX_PAIRING_ANSWER).await?;
-    let status: Status = serde_json::from_slice(&bytes)
-        .map_err(|_| "The workspace's answer couldn't be read.".to_string())?;
-    Ok(match status.status.as_str() {
-        "approved" => match status.token.filter(|t| !t.trim().is_empty()) {
-            None => Standing::Used,
-            Some(token) => Standing::Approved {
-                token,
-                identity: status.identity.as_ref().and_then(|i| {
-                    let who = PairedAs {
-                        name: text(&i["display_name"]),
-                        email: text(&i["email"]),
-                    };
-                    (who.name.is_some() || who.email.is_some()).then_some(who)
-                }),
-            },
-        },
-        "rejected" => Standing::Rejected,
-        _ => Standing::Pending,
-    })
+        .map_err(|why| unanswered(url, why))
 }
 
 /// Asks for a pairing code, but only at a hub the person agreed to pair with
@@ -1110,6 +1002,7 @@ pub async fn pair_collect(
 pub(crate) mod tests {
     use super::*;
     use crate::paired::tests::{account, paired};
+    use reqwest::StatusCode;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

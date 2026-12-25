@@ -2,20 +2,24 @@ import { useCallback, useEffect, useState } from "react";
 import { useComputer } from "../computers";
 import { Icon } from "../icons";
 import { cancelPairing, openSettings, scanAndPair, type Pairing } from "../native";
-import { back, show } from "../nav";
-import { readPhoneName, usePhoneName } from "../phone";
-import { Button, IconButton, Sheet } from "../ui";
+import { back, push, show } from "../nav";
+import { usePhoneName, usePhoneNames } from "../phone";
+import { Button, Connected, Ended, IconButton, Sheet, useStepRead } from "../ui";
+import { useWorkspaces } from "../workspaces";
 import { PAIRING_ENDS } from "../words";
+import { WorkspaceList } from "./Workspaces";
 
-export function Welcome({ onConnect }: { onConnect: () => void }) {
+export function Welcome() {
+  const connected = useWorkspaces((s) => s.locked || !!s.all?.hubs.length || !!s.all?.untold.length);
   return (
     <main className="screen plain welcome">
       <p className="wordmark">desk</p>
       <h1>Pick up where you left off</h1>
       <p className="muted lead">Start something at your computer. Carry on from here, then go back to it later.</p>
-      <Button kind="main" onPress={onConnect}>
+      <Button kind="main" onPress={() => push({ page: "pair" })}>
         Connect my computer
       </Button>
+      {connected ? <WorkspaceList /> : <Button onPress={() => push({ page: "workspace" })}>Connect a workspace</Button>}
     </main>
   );
 }
@@ -25,18 +29,18 @@ const pairingEnded = (e: unknown): Pairing => {
   return { type: "ended", why: "failed" };
 };
 
-/** What this phone is called on the computer. */
-function NamePhone({ name, onClose }: { name: string; onClose: () => void }) {
+/** What this phone is called where it is connected. */
+export function NamePhone({ name, shownOn, onClose }: { name: string; shownOn: string; onClose: () => void }) {
   const [draft, setDraft] = useState(name);
   const words = draft.trim();
   const save = () => {
-    usePhoneName.getState().set(words);
+    usePhoneNames.getState().set(words);
     onClose();
   };
   return (
     <Sheet title="This phone’s name" onClose={onClose}>
       <label className="field">
-        Shown on your computer
+        Shown {shownOn}
         <input value={draft} maxLength={64} autoCapitalize="words" onChange={(e) => setDraft(e.target.value)} />
       </label>
       <Button kind="main" disabled={!words} onPress={save}>
@@ -52,9 +56,9 @@ export function Pair() {
   const [step, setStep] = useState<Pairing | null>(null);
   const [tries, setTries] = useState(0);
   const [naming, setNaming] = useState(false);
-  const name = usePhoneName((s) => s.name);
+  const name = usePhoneName();
   const scan = useCallback(() => setTries((n) => n + 1), []);
-  useEffect(() => void readPhoneName(), []);
+  useStepRead(step?.type ?? "scan");
   // The code may be in sight already: nothing is scanned under an old name.
   useEffect(() => {
     if (name === null || naming) return;
@@ -90,11 +94,11 @@ export function Pair() {
         {name !== null && (
           <Button onPress={() => setNaming(true)}>This phone is “{name}”. Change its name</Button>
         )}
-        {naming && name !== null && <NamePhone name={name} onClose={() => setNaming(false)} />}
+        {naming && name !== null && <NamePhone name={name} shownOn="on your computer" onClose={() => setNaming(false)} />}
       </main>
     );
-  if (step.type === "paired") return <Connected id={step.computer} />;
-  if (step.type === "ended") return step.why === "cancelled" ? null : <Ended why={step.why} onScan={scan} />;
+  if (step.type === "paired") return <Paired id={step.computer} />;
+  if (step.type === "ended") return step.why === "cancelled" ? null : <NotPaired why={step.why} onScan={scan} />;
   return (
     <main className="screen plain">
       <IconButton icon="back" label="Back" onPress={back} />
@@ -125,31 +129,18 @@ export function Pair() {
   );
 }
 
-function Connected({ id }: { id: string }) {
+function Paired({ id }: { id: string }) {
   const computer = useComputer(id);
   return (
-    <main className="screen plain">
-      <span className="badge">
-        <Icon name="check" size={36} />
-      </span>
-      <h1>You’re connected to {computer?.name ?? "your computer"}</h1>
-      <p className="muted lead">Its sessions, its boss and what needs you are here now. This phone reconnects by itself.</p>
-      <div className="bottom" />
-      <Button kind="main" onPress={() => show("sessions")}>
-        Open Desk
-      </Button>
-    </main>
+    <Connected to={computer?.name ?? "your computer"} action="Open Desk" onPress={() => show("sessions")}>
+      Its sessions, its boss and what needs you are here now. This phone reconnects by itself.
+    </Connected>
   );
 }
 
-function Ended({ why, onScan }: { why: keyof typeof PAIRING_ENDS; onScan: () => void }) {
-  const { title, text } = PAIRING_ENDS[why];
+function NotPaired({ why, onScan }: { why: keyof typeof PAIRING_ENDS; onScan: () => void }) {
   return (
-    <main className="screen plain">
-      <IconButton icon="back" label="Back" onPress={back} />
-      <h1>{title}</h1>
-      <p className="muted lead">{text}</p>
-      <div className="bottom" />
+    <Ended {...PAIRING_ENDS[why]}>
       {why === "noCamera" && (
         <Button kind="main" onPress={() => void openSettings()}>
           Open the iPhone’s Settings
@@ -158,6 +149,6 @@ function Ended({ why, onScan }: { why: keyof typeof PAIRING_ENDS; onScan: () => 
       <Button kind={why === "noCamera" ? "plain" : "main"} onPress={onScan}>
         Scan again
       </Button>
-    </main>
+    </Ended>
   );
 }

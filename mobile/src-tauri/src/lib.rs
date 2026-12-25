@@ -1,5 +1,6 @@
 //! Desk on the iPhone: what the page may ask of the phone and, over the link,
-//! of the person's computers.
+//! of the person's computers and, with a token the page never has, of their
+//! hubs.
 
 #![cfg(target_os = "ios")]
 
@@ -7,33 +8,55 @@ mod hub;
 mod keychain;
 mod latest;
 mod pairing;
+mod workspaces;
 
 use std::sync::Arc;
 
-use desk_mobile_core::{Calls, Computer, Computers, Name, Saved, Sockets};
+use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Sockets};
 use desk_mobile_link::over_the_relay;
 use latest::Latest;
 use pairing::Pairing;
-use tauri::async_runtime::{block_on, spawn};
+use serde::Serialize;
+use tauri::async_runtime::{JoinHandle, block_on, spawn};
 use tauri::ipc::{Channel, Invoke};
 use tauri::webview::{PageLoadEvent, WebviewWindowBuilder};
 use tauri::{App, AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tauri_plugin_desk_device::{Device, Style};
+use tokio::sync::watch;
 use url::Url;
 use uuid::Uuid;
 
 type Shared<'a> = State<'a, Arc<Computers>>;
 type Phone<'a> = State<'a, Device<Wry>>;
 
-/// The page being told of the computers.
+/// The page being told of the computers and of the hubs.
 #[derive(Default)]
-struct Following(Latest);
+struct Following {
+    computers: Latest,
+    hubs: Latest,
+}
 
 /// What went wrong, for the page's log.
 type Command<T = ()> = Result<T, String>;
 
 fn said(why: impl ToString) -> String {
     why.to_string()
+}
+
+/// Tells the page what `shown` holds, now and each time it changes.
+fn follow<T>(mut shown: watch::Receiver<T>, events: Channel<T>) -> JoinHandle<()>
+where
+    T: Clone + Send + Sync + Serialize + 'static,
+{
+    spawn(async move {
+        loop {
+            let all = shown.borrow_and_update().clone();
+            let _ = events.send(all);
+            if shown.changed().await.is_err() {
+                return;
+            }
+        }
+    })
 }
 
 // What changes something, or is told in turn, isn't async: those run one at a
@@ -45,16 +68,9 @@ fn computers_follow(
     following: State<'_, Following>,
     events: Channel<Option<Vec<Computer>>>,
 ) {
-    let mut shown = computers.shown();
-    following.0.replace(spawn(async move {
-        loop {
-            let all = shown.borrow_and_update().clone();
-            let _ = events.send(all);
-            if shown.changed().await.is_err() {
-                return;
-            }
-        }
-    }));
+    following
+        .computers
+        .replace(follow(computers.shown(), events));
 }
 
 #[tauri::command]
@@ -62,13 +78,11 @@ fn computer_reconnect(computers: Shared<'_>, id: Uuid) -> Command {
     computers.reconnect(id).map_err(said)
 }
 
+/// Whether `name` is what the computer is called now: not every name can be
+/// shown.
 #[tauri::command]
-fn computer_rename(computers: Shared<'_>, id: Uuid, name: String) -> Command {
-    computers
-        .rename(id, &name)
-        .map_err(said)?
-        .then_some(())
-        .ok_or_else(|| "That can't be a computer's name.".into())
+fn computer_rename(computers: Shared<'_>, id: Uuid, name: String) -> Command<bool> {
+    computers.rename(id, &name).map_err(said)
 }
 
 #[tauri::command]
@@ -87,8 +101,9 @@ fn saved_write(computers: Shared<'_>, computer: Uuid, name: Name, value: String)
 }
 
 #[tauri::command]
-async fn computers_open(computers: Shared<'_>) -> Command {
+async fn keys_open(computers: Shared<'_>, hubs: State<'_, Arc<Hubs>>) -> Command {
     computers.open();
+    hubs.open();
     Ok(())
 }
 
@@ -113,28 +128,45 @@ async fn open_link(device: Phone<'_>, url: Url) -> Command {
 }
 
 fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    let folder = app.path().app_data_dir()?.join("computers");
+    let data = app.path().app_data_dir()?;
+    let (computers_folder, hubs_folder) = (data.join("computers"), data.join("hubs"));
     let device = app.state::<Device<Wry>>();
-    if let Err(why) = device.keep_out_of_backups(&folder) {
-        tracing::warn!(error = %why, "what is saved is in the phone's backups");
+    for folder in [&computers_folder, &hubs_folder] {
+        if let Err(why) = device.keep_out_of_backups(folder) {
+            tracing::warn!(error = %why, "what is saved is in the phone's backups");
+        }
     }
-    let saved = Saved::at(folder.join("saved"));
-    let computers =
-        block_on(async { Computers::new(Box::new(keychain::Keychain), saved, over_the_relay()) });
-    let hears = Arc::clone(&computers);
-    if let Err(why) = device.follow_network(move |over| hears.network(over)) {
+    let saved = Saved::at(computers_folder.join("saved"));
+    let (computers, hubs) = block_on(async {
+        (
+            Computers::new(Box::new(keychain::Keychain), saved, over_the_relay()),
+            Hubs::new(Box::new(keychain::Keychain), &hubs_folder),
+        )
+    });
+    let hears = (Arc::clone(&computers), Arc::clone(&hubs));
+    let network = move |over: Option<String>| {
+        hears.1.network(over.is_some());
+        hears.0.network(over);
+    };
+    if let Err(why) = device.follow_network(network) {
         tracing::warn!(error = %why, "the phone's network can't be followed");
     }
-    let hears = Arc::clone(&computers);
+    let hears = (Arc::clone(&computers), Arc::clone(&hubs));
     let uncovered = move || {
-        hears.uncovered();
-        let computers = Arc::clone(&hears);
-        spawn(async move { computers.open() });
+        hears.0.uncovered();
+        hears.1.returns();
+        let (computers, hubs) = hears.clone();
+        spawn(async move {
+            computers.open();
+            hubs.open();
+        });
     };
     if let Err(why) = device.follow_active(uncovered) {
         tracing::warn!(error = %why, "the app can't tell when it is used again");
     }
+    app.manage(Places::new(Arc::clone(&computers), Arc::clone(&hubs)));
     app.manage(computers);
+    app.manage(hubs);
     open_page(app.handle())?;
     Ok(())
 }
@@ -161,15 +193,25 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn on_window(window: &Window<Wry>, event: &WindowEvent) {
-    let Some(computers) = window.try_state::<Arc<Computers>>() else {
+    let (Some(computers), Some(hubs)) = (
+        window.try_state::<Arc<Computers>>(),
+        window.try_state::<Arc<Hubs>>(),
+    ) else {
         return;
     };
-    let computers = Arc::clone(computers.inner());
+    let (computers, hubs) = (Arc::clone(computers.inner()), Arc::clone(hubs.inner()));
     match event {
-        WindowEvent::Suspended => computers.put_away(),
+        WindowEvent::Suspended => {
+            hubs.put_away();
+            computers.put_away();
+        }
         WindowEvent::Resumed => {
             computers.returns();
-            spawn(async move { computers.came_forward() });
+            hubs.returns();
+            spawn(async move {
+                computers.came_forward();
+                hubs.came_forward();
+            });
         }
         _ => {}
     }
@@ -218,7 +260,6 @@ pub fn run() {
             }
         })
         .invoke_handler(once(tauri::generate_handler![
-            computers_open,
             computer_reconnect,
             computer_remove,
             computer_rename,
@@ -228,6 +269,7 @@ pub fn run() {
             hub::socket_ack,
             hub::socket_close,
             hub::socket_send,
+            keys_open,
             open_link,
             open_settings,
             pairing::pair_cancel,
@@ -236,6 +278,14 @@ pub fn run() {
             saved_read,
             saved_write,
             style_set,
+            workspaces::workspace_approve,
+            workspaces::workspace_check,
+            workspaces::workspace_connect,
+            workspaces::workspace_connect_stop,
+            workspaces::workspace_disconnect,
+            workspaces::workspace_rename,
+            workspaces::workspace_untold_seen,
+            workspaces::workspaces_follow,
         ]))
         .run(tauri::generate_context!())
         .expect("Desk couldn't start");
