@@ -66,7 +66,8 @@ describe("a line to a workspace", () => {
     expect(reads(at, { type: "stream_delta", content: "x", turn_ref: "a" })).toBe(false);
     expect(reads(at, { type: "turn_end", turn_ref: "a" })).toBe(true);
     expect(reads(at, { type: "message", content: "x" })).toBe(true);
-    expect(reads(at, { type: "turn_end", turn_ref: "b" })).toBe(false);
+    expect(reads(at, { type: "turn_end", turn_ref: "b" })).toBe(true);
+    expect(reads(at, { type: "turn_end", turn_ref: "b", session_id: undefined })).toBe(false);
     expect(reads(at, { type: "error", content: "busy", turn_ref: "b" })).toBe(false);
     expect(isToRead(at, at, { type: "error", content: "of nobody" })).toBe(false);
   });

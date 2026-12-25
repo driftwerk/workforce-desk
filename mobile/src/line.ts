@@ -155,11 +155,17 @@ export const heardOn = (line: Line, said: ServerMessage, now: number): Line => {
 /** The frames that say the conversation has something new. */
 const READS = new Set(["connected", "resync", "session_rollover", "user_message", "injected", "image"]);
 
+/** Whether `said` ends a turn of this conversation that `line` never heard of:
+ *  the words given to a boss elsewhere have no other sign. */
+export const isForeignEnd = ({ turns }: Line, { type, session_id, turn_ref }: ServerMessage): boolean =>
+  type === "turn_end" && !!session_id && !!turn_ref && !(turn_ref in turns);
+
 /** Whether the conversation is to be read again, once what the workspace
  *  `said` made `was` into `line`. */
 export const isToRead = (was: Line, line: Line, said: ServerMessage): boolean => {
   if (!said.session_id && !said.turn_ref && said.type !== "connected") return false;
   if (READS.has(said.type)) return true;
+  if (isForeignEnd(was, said)) return true;
   const ref = said.turn_ref ?? OWN;
   if (said.turn_ref ? isEnd(said) && ref in was.turns : ENDS_OWN.has(said.type)) return true;
   return !!line.turns[ref]?.isBegun && !was.turns[ref]?.isBegun;

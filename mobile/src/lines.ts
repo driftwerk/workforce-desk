@@ -5,7 +5,7 @@ import { pairedHub } from "../../src/hub/net";
 import { backoff, detach, keepAlive, OPEN } from "../../src/hub/socket";
 import type { DeskSocket } from "../../src/hub/transport";
 import { partsOf, withoutPlace } from "./keys";
-import { begunOn, confirms, heardOn, isEnd, isPiece, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Word } from "./line";
+import { begunOn, confirms, heardOn, isEnd, isForeignEnd, isPiece, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Word } from "./line";
 import { hubOf, placeOf } from "./places";
 
 // The connections to workspaces, one to a conversation, each open for as
@@ -31,10 +31,13 @@ interface Sent {
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
+/** Called when the conversation is to be read, and what waits be sent; the
+ *  first alone when it `onlyReads`. */
+type Moved = (onlyReads?: boolean) => void;
+
 interface Wire {
   held: number;
-  /** Called when the conversation is to be read, and what waits be sent. */
-  moved: () => void;
+  moved: Moved;
   ws: DeskSocket | null;
   alive: ReturnType<typeof keepAlive> | null;
   tries: number;
@@ -113,8 +116,9 @@ const take = (key: string, wire: Wire, said: ServerMessage): void => {
   if (ref && word?.type === "busy") letGoOf(key, wire, [ref]);
   if (ref && word) told(wire, ref, word);
   awaitWords(key, wire);
-  // One that wasn't taken changes nothing: it's tried again later.
-  if (word?.type !== "busy" && isToRead(was, line, said)) wire.moved();
+  // One that wasn't taken changes nothing: it's tried again later. Nor does
+  // someone else's: two that wait would have each other try without end.
+  if (word?.type !== "busy" && isToRead(was, line, said)) wire.moved(isForeignEnd(was, said));
 };
 
 const showPieces = (key: string, wire: Wire): void => {
@@ -170,7 +174,7 @@ const letGoOf = (key: string, wire: Wire, refs: readonly string[]): void => {
 
 /** Keeps the conversation `key` connected until the returned function is
  *  called; `moved`, each time it's to be read again. */
-export const holdLine = (key: string, moved: () => void): (() => void) => {
+export const holdLine = (key: string, moved: Moved): (() => void) => {
   const wire: Wire = wires.get(key) ?? { held: 0, moved, ws: null, alive: null, tries: 0, again: undefined, settles: undefined, quiet: undefined, sent: new Map(), let: new Set(), stopped: new Set(), pieces: null, shows: undefined };
   wires.set(key, wire);
   wire.held++;

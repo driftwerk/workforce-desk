@@ -275,8 +275,43 @@ describe("an older workspace", () => {
     expect(screen.queryByText("Getting the conversation…")).toBeNull();
     await write("Hello");
     await pass(30_000);
-    expect(waiting("w")).toMatchObject([{ state: "refused", why: "This workspace is too old to show its chats here." }]);
+    expect(waiting("w")).toMatchObject([{ state: "waiting", tried: false, why: "This workspace is too old to show its chats here." }]);
+    expect(screen.getByRole("button", { name: "Don’t send" })).toBeDefined();
     expect(sentTo(hub)).toEqual([]);
+    const reads = (): number => native.asked.filter((a) => a.path.includes("/conversations/")).length;
+    const before = reads();
+    await pass(120_000);
+    expect(reads() - before).toBeLessThan(6);
+  });
+
+  it.each(["page", "notFound"] as const)("that only seemed so while it was brought up to date is sent what waits: %s", async (answer) => {
+    const hub = joins("w");
+    hub.hasConversations = answer;
+    await open();
+    await screen.findByText(/too old/);
+    await write("Hello");
+    hub.hasConversations = true;
+    await pass(65_000);
+    expect(hub.askedOf("scout")).toEqual(["Hello"]);
+    expect(screen.queryByText(/too old/)).toBeNull();
+  });
+
+  it.each(["page", "notFound"] as const)("isn’t said to have lost an agent, or to be old, while who is there can’t be read: %s", async (answer) => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("lostBefore");
+    const real = native.hubs.get("w")!;
+    await write("Hello");
+    native.hubs.set("w", { ...real, fetch: (...asked) => (asked[1] === "/api/agents" ? { status: 502 } : real.fetch(...asked)) });
+    hub.hasConversations = answer;
+    await pass(20_000);
+    expect(waiting("w")).toMatchObject([{ state: "waiting", tried: true }]);
+    expect(screen.queryByText(/too old|isn’t there any more/)).toBeNull();
+    native.hubs.set("w", real);
+    hub.hasConversations = true;
+    await pass(10_000);
+    expect(hub.askedOf("scout")).toEqual(["Hello"]);
   });
 
   it("that has no link is asked for one no more, and talked to all the same", async () => {
@@ -289,6 +324,11 @@ describe("an older workspace", () => {
     expect(links.mock.calls.filter(([path]) => path === "/ws/desk")).toHaveLength(1);
     await write("Hello");
     expect(await within(talk()).findByText("w heard: Hello")).toBeDefined();
+    hub.hasLink = true;
+    await pass(600_000);
+    expect(links.mock.calls.filter(([path]) => path === "/ws/desk")).toHaveLength(2);
+    await has(() => hub.deliver("scout", "By the link"));
+    expect(await within(talk()).findByText("By the link")).toBeDefined();
   });
 });
 
@@ -485,6 +525,47 @@ describe("a message to a workspace", () => {
     await pass(60_000);
     expect(reads()).toBe(before);
     expect(hub.connectedTo("scout")).toBe(0);
+    hub.agents = [...hub.agents, { id: "scout", name: "Scout" }];
+    await pass(70_000);
+    tab(/Sessions/);
+    tab(/Chat/);
+    await pass(1_000);
+    expect(hub.askedOf("scout")).toEqual(["Are you there"]);
+  });
+
+  it.each([true, false])("given up for want of its agent before goes once, if it isn’t there: %s", async (isThere) => {
+    const hub = joins("w");
+    if (isThere) hub.keep("scout", { from: "user", text: "From last week", client_id: `${ID}7` });
+    native.saved.set("w/outbox", JSON.stringify([{ id: `${ID}7`, agent: "scout", text: "From last week", at: "", state: "unsure", tried: true, why: "It isn’t there any more, or can’t take messages from a phone." }]));
+    await open();
+    await pass(10_000);
+    expect(hub.askedOf("scout")).toEqual(["From last week"]);
+    expect(sentTo(hub)).toHaveLength(isThere ? 0 : 1);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  it("that waits isn’t tried each time someone else’s is turned away", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("busy", "busy");
+    await write("After you");
+    await screen.findByText(/it’s still busy/);
+    hub.keep("scout", { from: "user", text: "Said to the boss at my desk", client_id: `dm:${ID}8` });
+    await has(() => hub.say("scout", { type: "turn_end", turn_ref: "from-the-mac" }));
+    expect(await within(talk()).findByText("Said to the boss at my desk")).toBeDefined();
+    await pass(1_000);
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("refused without a reason is the workspace’s refusal", async () => {
+    joins("w");
+    const real = native.hubs.get("w")!;
+    native.hubs.set("w", { ...real, fetch: (...asked) => (asked[1].includes("/conversations/") ? { status: 403 } : real.fetch(...asked)) });
+    await open();
+    await write("Hello");
+    expect(await screen.findByText("Not sent: The workspace couldn’t do that, and didn’t say why.")).toBeDefined();
+    expect(screen.queryByText(/^Desk couldn’t/)).toBeNull();
   });
 
   it.each([
@@ -742,6 +823,39 @@ describe("a message a workspace kept and never answered", () => {
     expect(within(talk()).getByText("Paid")).toBeDefined();
     expect(hub.askedOf("scout")).toEqual(["Pay the invoice"]);
     expect(new Set(sentTo(hub).map((f) => (f.desk as { message: string }).message)).size).toBe(1);
+  });
+
+  it("goes before what was written while that was found out", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    await write("And another thing");
+    await write("And one more");
+    await pass(5_000);
+    expect(sentTo(hub)).toHaveLength(1);
+    await pass(40_000);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", "Still there?", "And another thing", "And one more"]);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  it("holds up nothing written meanwhile when it needn’t go", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    await write("And another thing");
+    hub.keep("scout", { text: "I am" });
+    await pass(40_000);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", "And another thing"]);
   });
 
   it("that was answered meanwhile only has its answer shown", async () => {

@@ -84,6 +84,9 @@ const TAKEN_MS = 10_000;
 const HELD_MS = 3_000;
 const BUSY_MS = 15_000;
 const RETRY_MS = 5_000;
+/** The same for a workspace that seems to have no conversations: it's old,
+ *  or only being brought up to date. */
+const OLD_MS = 60_000;
 /** How long a workspace may take to keep a message that was lost sight of. */
 const KEEPS_MS = 5_000;
 /** When a conversation is read again after its agent was asked to stop: what
@@ -174,7 +177,7 @@ const isOnWorkspace = (key: string): boolean => {
 /** Keeps a workspace's conversation connected until the returned function is
  *  called: its answers are followed as they are written, with a screen or
  *  without. */
-export const follow = (key: string): (() => void) => holdLine(key, () => resume(key));
+export const follow = (key: string): (() => void) => holdLine(key, (onlyReads) => (onlyReads ? void readChat(key) : resume(key)));
 
 /** How to let go of each conversation that a message holds connected. */
 const minded = new Map<string, () => void>();
@@ -197,33 +200,40 @@ const NO_CHATS = "no_chats";
 const MAY_PASS: ReadonlySet<number> = new Set([401, 408, 429]);
 
 /** Whether `e` stays so however often its place is asked. */
-const isLasting = (e: unknown): e is HubError =>
-  e instanceof HubError && (e.code === NO_CHATS || (e.status >= 400 && e.status < 500 && !MAY_PASS.has(e.status)));
+const isLasting = (e: unknown): e is HubError => e instanceof HubError && e.status >= 400 && e.status < 500 && !MAY_PASS.has(e.status);
 
 const isMissing = (e: unknown): boolean => e instanceof HubError && e.status === 404;
 
-const readWhoIsThere = (id: string): Promise<unknown> => {
-  const place = placeOf(id);
-  return Promise.all([...(place && isWorkspace(place) ? [] : [readFloor(id)]), readAgents(id)]);
-};
+const readWhoIsThere = (id: string): Promise<unknown> => Promise.all([readFloor(id), readAgents(id)]);
 
 const sayWhy = (key: string, e: unknown): string => said(e, isOnWorkspace(key) ? "The workspace" : undefined);
 
-/** Whether `res`, to asking for the conversation with `agent`, says that its
- *  workspace keeps none: an older one answers what it doesn't have with its
- *  web page, or as it does for an agent it doesn't have. */
-const lacksChats = async (place: Workspace, agent: string, res: Response): Promise<boolean> => {
-  if (res.status !== 404 && res.status !== 405) return res.ok && !(res.headers.get("content-type") ?? "").includes("json");
-  await readAgents(place.id);
+/** Whether `agent` is in its workspace, by the list of agents last read; null
+ *  when that couldn't be. */
+const isIn = ({ id }: Workspace, agent: string): boolean | null => {
   const { desks, fresh } = useLive.getState();
-  return fresh[place.id]?.agents === "read" && agentOn(desks[place.id], agent).reach !== "gone";
+  return fresh[id]?.agents === "read" ? agentOn(desks[id], agent).reach !== "gone" : null;
+};
+
+/** Whether `res` says that there is no such thing: with a web page, as an
+ *  older workspace does and what stands before one while that restarts. */
+const saysNone = (res: Response): boolean =>
+  res.status === 404 || res.status === 405 || (res.ok && !(res.headers.get("content-type") ?? "").includes("json"));
+
+/** What it means that a workspace has no conversation with `agent`, by who it
+ *  says is there: only one that is gone stays so for sure. */
+const whyNone = async (place: Workspace, agent: string, isFirst: boolean): Promise<HubError> => {
+  await readAgents(place.id);
+  const there = isIn(place, agent);
+  if (there === false) return new HubError(404, NOT_TAKEN);
+  return there && isFirst ? new HubError(501, TOO_OLD, NO_CHATS) : new HubError(503, "unavailable");
 };
 
 const readPage = async (place: Place, key: string, before?: string): Promise<Read<ChatMessage>> => {
   const query = new URLSearchParams({ limit: String(PAGE), channel: DESK_DM, ...(before ? { before } : {}) });
   const path = `/api/desk/conversations/${encodeURIComponent(partsOf(key).id)}?${query}`;
   const res = await pairedHub(hubOf(place)).fetch("GET", path);
-  if (isWorkspace(place) && !before && (await lacksChats(place, partsOf(key).id, res))) throw new HubError(501, TOO_OLD, NO_CHATS);
+  if (isWorkspace(place) && saysNone(res)) throw await whyNone(place, partsOf(key).id, !before);
   if (!res.ok) throw await refusal(res);
   const page = (await res.json()) as { messages?: HubMessage[]; more?: boolean };
   const messages = (page.messages ?? []).map(fromHub);
@@ -235,7 +245,16 @@ const readPage = async (place: Place, key: string, before?: string): Promise<Rea
 const unread = async (key: string, e: unknown): Promise<void> => {
   patch(key, { problem: isMissing(e) ? null : sayWhy(key, e) });
   if (!isMissing(e)) doubt(partsOf(key).place, e);
-  else await readWhoIsThere(partsOf(key).place);
+  else if (!isOnWorkspace(key)) await readWhoIsThere(partsOf(key).place);
+};
+
+/** `box` with what was given up for want of its agent or of conversations, now
+ *  that `key` could be read: it goes after all, looked for first. */
+const revived = (key: string, box: Outbox): Outbox => {
+  const place = placeOf(partsOf(key).place);
+  const isGivenUp = (m: Outgoing): boolean => isTheirs(m) && (m.why === NOT_TAKEN || m.why === TOO_OLD);
+  if (!place || !isWorkspace(place) || isIn(place, partsOf(key).id) === false || !box.some(isGivenUp)) return box;
+  return box.map((m) => (isGivenUp(m) ? { ...m, state: "waiting", why: undefined } : m));
 };
 
 const lastAsked = (messages: readonly ChatMessage[]): string | undefined => messages.findLast((m) => m.role === "user")?.id;
@@ -259,7 +278,7 @@ export const readChat = takingTurns(async (key): Promise<unknown> => {
     const why = over.map((ref) => line.turns[ref]?.error).findLast(Boolean);
     if (why) patch(key, { why });
     showNoMore(key, over);
-    await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
+    await patchOutbox(key, (box) => revived(key, settled(box, page.messages.map((m) => m.clientId), kept)));
     return null;
   } catch (e) {
     await unread(key, e);
@@ -368,10 +387,11 @@ const isKept = async (key: string, place: Workspace, { id, after }: Outgoing): P
   }
 };
 
-/** Whether `agent` isn't in its workspace any more, by what that says now. */
-const isGone = (place: Workspace, agent: string): boolean => {
-  const { desks, fresh } = useLive.getState();
-  return fresh[place.id]?.agents === "read" && agentOn(desks[place.id], agent).reach === "gone";
+/** Whether `agent` isn't in its workspace any more, as that says once more. */
+const isGone = async (place: Workspace, agent: string): Promise<boolean> => {
+  if (isIn(place, agent) !== false) return false;
+  await readAgents(place.id);
+  return isIn(place, agent) === false;
 };
 
 /** Sends `message` to a workspace. It's known to be there only once its
@@ -396,12 +416,15 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   /** What follows when what comes before sending failed as `e`. */
   const unready = async (e: unknown): Promise<Then> => {
     doubt(place.id, e);
-    if (!isLasting(e)) return e instanceof HubError && e.status === 429 ? BUSY_MS : RETRY_MS;
-    await now({ state: tried ? "unsure" : "refused", why: isMissing(e) ? NOT_TAKEN : sayWhy(key, e) });
-    if (isMissing(e)) await readWhoIsThere(place.id);
-    return "next";
+    if (isLasting(e)) {
+      await now({ state: tried ? "unsure" : "refused", why: sayWhy(key, e) });
+      return "next";
+    }
+    if (!(e instanceof HubError)) return RETRY_MS;
+    if (e.code === NO_CHATS) await now({ state: "waiting", why: e.message });
+    return e.code === NO_CHATS ? OLD_MS : e.status === 429 ? BUSY_MS : RETRY_MS;
   };
-  if (isGone(place, message.agent)) return unready(new HubError(404, NOT_TAKEN));
+  if (await isGone(place, message.agent)) return unready(new HubError(404, NOT_TAKEN));
   const line = lineOf(key);
   if (!line.features) return "waits";
   if (!confirms(line)) {
@@ -467,9 +490,10 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
 const sendOne = (key: string, place: Place, message: Outgoing): Promise<Then> =>
   isWorkspace(place) ? sendToWorkspace(key, place, message) : sendToComputer(key, place, message);
 
-/** Sends what waits for one agent, in order, while its place can be reached. */
+/** Sends what waits for one agent, in order, while its place can be reached;
+ *  not before it's found out what becomes of one that comes first. */
 export const sendWaiting = async (key: string): Promise<void> => {
-  if (sending.has(key)) return;
+  if (sending.has(key) || chatOf(key).checking) return;
   clearTimeout(retries.get(key));
   retries.delete(key);
   sending.add(key);
@@ -558,10 +582,11 @@ const askAnew = async (key: string, message: ChatMessage): Promise<void> => {
     return unansweredIn(readOf(key).messages, lineOf(key))?.message.id === message.id;
   };
   try {
-    const goes = await isUnanswered();
-    patch(key, { checking: false });
-    if (goes) await send(key, crypto.randomUUID(), message.content);
+    const anew = (await isUnanswered()) ? [outgoing(partsOf(key).id, message.content, crypto.randomUUID(), new Date().toISOString())] : [];
+    await patchOutbox(key, (box) => (anew.length > 0 ? [...anew, ...box] : box));
   } finally {
+    patch(key, { checking: false });
+    void sendWaiting(key);
     letGo();
   }
 };
