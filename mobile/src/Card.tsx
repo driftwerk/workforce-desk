@@ -7,7 +7,8 @@ import { readNeeds, useLive } from "./live";
 import type { Computer } from "./native";
 import { isReached, isWorkspace, type Place } from "./places";
 import { Button } from "./ui";
-import { sameAsk, sameThing } from "./waiting";
+import { answersFor, sameThing, waits } from "../../src/needs/waiting";
+import { sameAsk } from "./waiting";
 
 /** Reads what waits on the person again when `cards` ask something their
  *  list doesn't have: those it still doesn't have after. */
@@ -54,8 +55,6 @@ const SETTLED: Record<Exclude<NeedState, "open" | "snoozed">, string> = {
   resolved: "Settled",
 };
 
-const waits = ({ state }: Item): boolean => state === "open" || state === "snoozed";
-
 /** What `item` says that isn't in the words `said` with it. */
 const beyond = (said: string, { title, what }: Item): string => {
   if (!said.includes(title)) return what.startsWith(title) ? what : [title, what].filter(Boolean).join("\n\n");
@@ -73,7 +72,7 @@ function Asked({ computer, item, said, here }: { computer: Computer; item: Item;
   const at = `list/${item.id}`;
   const how = useLive((s) => s.answers[`${computer.id}/${at}`]);
   const unread = useLive((s) => s.fresh[computer.id]?.needs !== "read");
-  const inNeeds = useLive((s) => !!s.desks[computer.id]?.floor?.needs.some((n) => sameThing(item, n)));
+  const inNeeds = useLive((s) => !!s.desks[computer.id]?.floor?.needs.some((n) => sameThing(item, n) && !answersFor(item, n)));
   const [seen, see] = useState(item);
   /** The item as it was when the person answered it, until it's read again. */
   const [given, give] = useState<Item | null>(null);

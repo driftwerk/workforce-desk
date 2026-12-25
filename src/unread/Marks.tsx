@@ -143,10 +143,15 @@ export const useUnreadRows = (): UnreadRow[] => {
   );
 };
 
-/** Everything the Unread page lists, each item once. */
-export const useTotal = (): Marked => {
-  const needs: readonly FloorNeed[] = useNeeds();
+const NONE: readonly FloorNeed[] = [];
+
+/** Everything the Unread page lists, each item once; without what the
+ *  sessions and agents wait on you for unless `needs`, as Needs you counts
+ *  those. */
+export const useTotal = (needs = true): Marked => {
+  const all: readonly FloorNeed[] = useNeeds();
   const rows = useUnreadRows();
   const drafts = useDesk((s) => s.roomDrafts);
-  return useMemo(() => totalOf({ needs, rows, drafts }), [needs, rows, drafts]);
+  const counted = needs ? all : NONE;
+  return useMemo(() => totalOf({ needs: counted, rows, drafts }), [counted, rows, drafts]);
 };

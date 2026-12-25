@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { agoText } from "../board/ticketRich";
 import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
 import { useDesk } from "../hub/store";
-import type { Session } from "../hub/types";
+import { heldKey } from "../hub/machines";
 import type { Agent, HubAccount } from "../chat/types";
 import { PlanCard } from "../crew/PlanCard";
 import { DmThreadBody } from "../rooms/DmThread";
@@ -12,7 +12,8 @@ import { openTarget } from "../shell/navigate";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import type { Need, NeedAct, Snooze } from "./api";
-import { actOnNeed, allNeeds, needsHubs, pickedNeed, useNeedsYou, type Held } from "./store";
+import { NeedsList } from "./NeedsSection";
+import { actOnNeed, needsHubs, pickedNeed, READ_EVERY_MS, useNeedsYou, type Held } from "./store";
 import { backAt, KIND_LABEL } from "./words";
 import { TalkCard } from "../talks/TalkCard";
 import { SlackDraftCard } from "../rooms/SlackDraft";
@@ -28,10 +29,6 @@ const SNOOZES: { until: Snooze; label: string }[] = [
   { until: "tomorrow", label: "Until tomorrow" },
   { until: "week", label: "Next week" },
 ];
-
-/** The key Desk knows session `id` by (see `keyOf`), when it knows it. */
-export const sessionKeyOf = (sessions: Record<string, Session>, id: string | undefined): string | null =>
-  (id && Object.entries(sessions).find(([, s]) => s.id === id)?.[0]) || null;
 
 /** The answer the form gives: what you wrote, else the choice you picked. */
 export const answerOf = (picked: string | null, typed: string): string | null => typed.trim() || picked;
@@ -62,7 +59,8 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [snoozeAt, setSnoozeAt] = useState<{ x: number; y: number } | null>(null);
   const snoozeBtn = useRef<HTMLButtonElement>(null);
-  const opens = useDesk((s) => sessionKeyOf(s.sessions, need.session));
+  const machine = useChat((s) => s.hubs.find((h) => h.id === hubId)?.machine);
+  const opens = useDesk((s) => heldKey(s.sessions, need.session, machine));
   const run = async (act: NeedAct) => {
     setBusy(true);
     setProblem(null);
@@ -248,23 +246,44 @@ function Item({ held, agent, hub }: { held: Held; agent: Agent | undefined; hub:
   );
 }
 
-/** Needs you, in the main area: the item picked in the sidebar, else the
- *  first that waits on you or is snoozed. */
+/** Needs you, in the main area: the item picked, else everything that
+ *  waits on you, each answered from its row. A picked item no hub lists is
+ *  looked for while its hub is read, then let go: never another in its
+ *  place. */
 export function NeedsView() {
   const hubs = useChat(useShallow(needsHubs));
   const items = useNeedsYou((s) => s.items);
   const chosen = useNeedsYou((s) => s.picked);
-  const picked = pickedNeed({ items, picked: chosen });
-  const first = allNeeds(items).find((h) => hubs.some((x) => x.id === h.hubId) && (h.need.state === "open" || h.need.state === "snoozed"));
-  const held = picked ?? first ?? null;
+  const looking = useNeedsYou((s) => !!chosen && !!s.reading[chosen.hubId]);
+  const listed = !!chosen && hubs.some((h) => h.id === chosen.hubId);
+  const held = listed ? pickedNeed({ items, picked: chosen }) : null;
   const agent = useChat((s) => (held ? s.roster.find((a) => a.hubId === held.hubId && a.id === held.need.boss) : undefined));
   const hub = hubs.find((h) => h.id === held?.hubId);
-  if (!held)
+  const gone = !!chosen && !held && !looking;
+  useEffect(() => {
+    if (gone) useNeedsYou.setState({ picked: null });
+  }, [gone]);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), READ_EVERY_MS);
+    return () => clearInterval(t);
+  }, []);
+  if (held) return <Item held={held} agent={agent} hub={hub} />;
+  if (chosen && looking)
     return (
       <main className="room needs-view needs-empty" aria-label="Needs you">
-        <h1 className="display-lg">Nothing needs you</h1>
-        <p className="muted">When Desk or a session needs your decision, it shows here and pops up.</p>
+        <p className="muted" role="status">
+          Looking for it…
+        </p>
       </main>
     );
-  return <Item held={held} agent={agent} hub={hub} />;
+  return (
+    <main className="room needs-view needs-page" aria-label="Needs you">
+      <h1 className="display-lg">Needs you</h1>
+      <p className="muted">What Desk and your sessions wait on you for, each answered here in one click.</p>
+      <div className="needs-page-list">
+        <NeedsList now={now} />
+      </div>
+    </main>
+  );
 }

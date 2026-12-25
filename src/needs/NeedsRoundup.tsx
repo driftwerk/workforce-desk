@@ -1,4 +1,5 @@
 import { useNeedsYou, openNeed, type Held } from "./store";
+import { waits } from "./waiting";
 import "../styles/needs.css";
 
 /** A boss's morning roundup of what needs you, read: its headline, the line
@@ -45,7 +46,7 @@ export function NeedsRoundup({ content, ids }: { content: string; ids: string[] 
           {lines.map(({ id, text }) => {
             const held = heldOf(items, id);
             const need = held?.need;
-            const open = !need || need.state === "open" || need.state === "snoozed";
+            const open = !need || waits(need);
             return (
               <li key={id}>
                 <button type="button" className={`link need-roundup-row${open ? "" : " settled"}`} disabled={!held} onClick={() => held && openNeed(held.hubId, id)}>
