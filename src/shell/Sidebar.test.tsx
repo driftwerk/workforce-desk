@@ -793,6 +793,18 @@ describe("unread in the sidebar", () => {
     fireEvent.click(row);
     expect(useDesk.getState()).toMatchObject({ view: "rooms", inbox: true });
   });
+
+  it("leaves what a session waits on you for to Needs you's count, not Unread's", async () => {
+    const { useUnread } = await import("../unread/summary");
+    useChat.setState({ hubs: [{ id: "local", label: "This computer", url: "", local: true, revision: "" }] });
+    useUnread.setState({ dms: { "local/allan": { count: 1, for_you: 1, first: null, last: null, capped: false } }, local: null });
+    useFloor.setState({ hubs: { local: ready(floorView({ needs: [need("q-1", asker("a"))] })) } });
+    useDesk.setState({ view: "dashboard", inbox: false });
+    sidebar();
+    expect(within(screen.getByRole("button", { name: /^Unread/ })).getByText("1 needs you")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Blocking work" })).getByText("Which branch?")).toBeTruthy();
+    useFloor.setState({ hubs: {} });
+  });
 });
 
 describe("picking rows in the sidebar", () => {

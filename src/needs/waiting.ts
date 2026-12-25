@@ -7,15 +7,16 @@ import type { Need as Item } from "./api";
 
 const sessionOf = (need: Need): string | null => (need.who.kind === "session" ? need.who.id : null);
 
-/** Whether `item` is the list's copy of `need`, which is answered there. */
-export const sameThing = (item: Item, need: Need): boolean => {
+/** Whether `item` decides exactly what `need` asks: the same card of
+ *  requests, or the same plan. */
+export const decidedBy = (item: Item, need: Need): boolean => {
   const at = need.answer.kind === "decide" ? need.answer.at : null;
-  return (
-    (!!item.approval && at?.kind === "batch" && at.batch === item.approval.batch) ||
-    (!!item.plan && at?.kind === "plan" && at.plan === item.plan.id) ||
-    (!!item.session && sessionOf(need) === item.session)
-  );
+  return (!!item.approval && at?.kind === "batch" && at.batch === item.approval.batch) || (!!item.plan && at?.kind === "plan" && at.plan === item.plan.id);
 };
+
+/** Whether `item` is the list's copy of `need`, which is answered there:
+ *  what decides it, or an item about the session it came from. */
+export const sameThing = (item: Item, need: Need): boolean => decidedBy(item, need) || (!!item.session && sessionOf(need) === item.session);
 
 /** Whether an item still waits on the person, now or once its snooze is up. */
 export const waits = (item: Item): boolean => item.state === "open" || item.state === "snoozed";
@@ -33,5 +34,7 @@ export const together = <N extends Need>(needs: readonly N[], items: readonly It
   return [...paired, ...live.filter((i) => !paired.some((p) => p.item === i)).map((item): Together<N> => ({ need: null, item }))];
 };
 
-/** Whether it is put off: its item is snoozed, its need too. */
-export const snoozed = (t: Together<Need>): boolean => t.item?.state === "snoozed";
+/** Whether it is put off: its item is snoozed, and its need too where that
+ *  item decides it. An item only about the same session never puts off
+ *  what the session asks. */
+export const snoozed = (t: Together<Need>): boolean => t.item?.state === "snoozed" && (!t.need || decidedBy(t.item, t.need));
