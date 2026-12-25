@@ -17,15 +17,11 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => p,
 }));
 
+import { capName, NAME_MAX, nameOfHost, normaliseHubUrl, NOT_AN_ADDRESS } from "./address";
 import {
   collectPairing,
   keepPending,
   lastEmail,
-  capName,
-  NAME_MAX,
-  nameOfHost,
-  normaliseHubUrl,
-  NOT_AN_ADDRESS,
   PairingEnded,
   PairingRefused,
   pairingStatus,

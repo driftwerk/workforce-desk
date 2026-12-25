@@ -3,14 +3,12 @@ import { useChat } from "../chat/store";
 import { workspaces } from "../chat/types";
 import { hubAccounts, openUrl } from "../platform";
 import { deskState } from "../restore/boot";
+import { capName, nameOfHost, normaliseHubUrl } from "./address";
 import {
   collectPairing,
   dropPending,
   keepPending,
   lastEmail,
-  capName,
-  nameOfHost,
-  normaliseHubUrl,
   PairingEnded,
   pendingPairing,
   rememberEmail,
