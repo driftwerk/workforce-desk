@@ -217,6 +217,26 @@ describe("a chat in a workspace", () => {
     await waitFor(() => expect(screen.queryByText(/asked for an approval/)).toBeNull());
   });
 
+  it("no longer says it once they went on in Desk meanwhile", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("works");
+    await write("Send it");
+    await has(() => {
+      hub.say("scout", { type: "permission_prompt", request_id: "r1", content: "send an email", turn_ref: hub.turn!.ref });
+      hub.write("Someone has to approve it.");
+      hub.end();
+    });
+    await screen.findByText(/asked for an approval/);
+    tab(/Sessions/);
+    hub.keep("scout", { from: "user", text: "Never mind", client_id: "3f0c1e2a-0000-4000-8000-0000000000aa" });
+    hub.keep("scout", { text: "All right" });
+    tab(/Chat/);
+    expect(await within(talk()).findByText("All right")).toBeDefined();
+    expect(screen.queryByText(/asked for an approval/)).toBeNull();
+  });
+
   it("begins anew at the person’s word, and goes on there", async () => {
     const hub = joins("w");
     hub.keep("scout", { text: "From before" });
