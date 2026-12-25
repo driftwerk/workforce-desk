@@ -785,6 +785,88 @@ describe("a form in a chat", () => {
   });
 });
 
+describe("while an agent works on an answer", () => {
+  const thinking = () => screen.queryByText(/ is thinking/);
+  const unsure = "This phone can’t tell whether Desk is still working.";
+  const state = (hub: SharedHub, over: Partial<BossView>) => act(() => hub.change("sam", ({ bosses }) => ({ bosses: bosses.map((b) => ({ ...b, ...over })) })));
+  const answer = (hub: SharedHub) =>
+    act(() =>
+      hub.change("sam", ({ messages, bosses }) => ({
+        messages: [...messages, { id: "answer", from: "desk", text: "All done", at: new Date().toISOString() }],
+        bosses: bosses.map((b) => ({ ...b, state: "idle" as const })),
+      })),
+    );
+  const chat = async (over: Partial<Person> = {}) => {
+    const hub = hubOf(over);
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByRole("textbox");
+    return hub;
+  };
+
+  it("says so at the end of the chat from when the computer has the message to the answer", async () => {
+    const hub = await chat();
+    await screen.findByText("Say something to Desk");
+    expect(thinking()).toBeNull();
+    write("Hello");
+    await screen.findByText("Desk is thinking");
+    const log = screen.getByRole("log");
+    expect(log.lastElementChild).toBe(thinking());
+    expect(thinking()!.getAttribute("role")).toBe("status");
+    state(hub, { state: "working", step: "Reading files" });
+    await screen.findByText("Desk is thinking · reading files");
+    answer(hub);
+    await screen.findByText("All done");
+    await waitFor(() => expect(thinking()).toBeNull());
+  });
+
+  it("says nothing before the computer has the message, or when it’s refused", async () => {
+    const hub = await chat();
+    await screen.findByText("Say something to Desk");
+    act(() => native.set("mac", { link: "offline" }));
+    await screen.findByText(/^You’re offline/);
+    write("Hello");
+    await screen.findByText("Waiting to send");
+    expect(thinking()).toBeNull();
+    expect(screen.queryByText(unsure)).toBeNull();
+    hub.says.push({ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } });
+    act(() => native.set("mac", { link: "online" }));
+    await screen.findByText("Not sent: This phone can’t do that.");
+    expect(thinking()).toBeNull();
+  });
+
+  it("doesn’t go on guessing when the computer never says it began", async () => {
+    await chat();
+    await screen.findByText("Say something to Desk");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    write("Hello");
+    await screen.findByText("Desk is thinking");
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(thinking()).toBeNull();
+  });
+
+  it("goes when the agent stops without an answer", async () => {
+    const hub = await chat();
+    await screen.findByText("Say something to Desk");
+    write("Hello");
+    state(hub, { state: "working" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop Desk" })).toBeDefined());
+    state(hub, { state: "idle" });
+    await waitFor(() => expect(thinking()).toBeNull());
+  });
+
+  it("says it can’t tell once the connection is lost", async () => {
+    await chat({ bosses: [boss({ state: "working" })] });
+    await screen.findByText("Desk is thinking");
+    act(() => native.set("mac", { link: "offline" }));
+    await screen.findByText(unsure);
+    expect(thinking()).toBeNull();
+    act(() => native.set("mac", { link: "online" }));
+    await screen.findByText("Desk is thinking");
+    expect(screen.queryByText(unsure)).toBeNull();
+  });
+});
+
 describe("who the chat is with", () => {
   const withoutBoss = (person: Partial<Person> = {}) => hubOf({ bosses: [], ...person });
   const inGroup = (over: Partial<BossView>) => boss({ scope: { kind: "group", group: "g" }, ...over });

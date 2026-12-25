@@ -25,11 +25,14 @@ interface Talked {
 }
 
 export interface Chat extends Talked {
+  /** The message the computer just took, until it says what the agent does
+   *  with it, or for a while. */
+  taken: string | null;
   stopping: boolean;
   problem: string | null;
 }
 
-export const NO_CHAT: Chat = { name: null, used: 0, read: null, stopping: false, problem: null };
+export const NO_CHAT: Chat = { name: null, used: 0, read: null, taken: null, stopping: false, problem: null };
 
 export const NOTHING_READ: Read<ChatMessage> = { messages: [], before: null };
 
@@ -51,6 +54,7 @@ export const useChats = create<Chats>(() => ({ chats: {}, drafts: {}, outboxes: 
 
 const KEPT_MESSAGES = 50;
 const PAGE = 50;
+const TAKEN_MS = 10_000;
 const HELD_MS = 3_000;
 const BUSY_MS = 15_000;
 const RETRY_MS = 5_000;
@@ -145,6 +149,8 @@ export const readChat = takingTurns(async (key) => {
     const page = await readPage(computer, key);
     patchTalked(key, { read: refreshed(readOf(key), page) });
     patch(key, { problem: null });
+    const { taken } = chatOf(key);
+    if (taken !== null && answeredIn(page.messages, taken)) begun(key);
     await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
   } catch (e) {
     await unread(key, e);
@@ -180,6 +186,23 @@ export const markRead = async (key: string): Promise<void> => {
 export const shownIn = (messages: readonly ChatMessage[]): ChatMessage[] =>
   messages.filter((m) => !m.note && !m.reactsTo && !m.notice && (m.content.trim() !== "" || !!m.attachments?.length));
 
+/** The computer took `message`: its agent is about to begin. */
+const took = (key: string, message: string): void => {
+  patch(key, { taken: message });
+  setTimeout(() => chatOf(key).taken === message && begun(key), TAKEN_MS);
+};
+
+/** Nothing more is guessed of the last message taken: the computer said. */
+export const begun = (key: string): void => {
+  if (chatOf(key).taken !== null) patch(key, { taken: null });
+};
+
+/** Whether `messages` answer the message of the phone's `id`. */
+const answeredIn = (messages: readonly ChatMessage[], id: string): boolean => {
+  const asked = messages.findIndex((m) => isCopy(m.clientId, id));
+  return asked >= 0 && shownIn(messages.slice(asked)).some((m) => m.role === "assistant");
+};
+
 /** Sends `message`: how long until it's worth sending again, or null once
  *  the computer has settled it. */
 const sendOne = async (key: string, computer: Computer, message: Outgoing): Promise<number | null> => {
@@ -193,7 +216,8 @@ const sendOne = async (key: string, computer: Computer, message: Outgoing): Prom
       return HELD_MS;
     }
     await now({ state: "kept" });
-    await Promise.all([readChat(key), ...(paused ? [readFloor(computer.id)] : [])]);
+    if (!paused) took(key, message.id);
+    await Promise.all([readChat(key), readFloor(computer.id)]);
     return null;
   } catch (e) {
     if (e instanceof HubError && e.status === 429) {
@@ -289,7 +313,7 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
 export const stopAgent = async (key: string): Promise<boolean | null> => {
   const computer = reached(key);
   if (!computer) return null;
-  patch(key, { stopping: true, problem: null });
+  patch(key, { stopping: true, problem: null, taken: null });
   try {
     return (await hubCall<{ stopped: boolean }>(hubOf(computer), "POST", dm(key, "stop"))).stopped;
   } catch (e) {

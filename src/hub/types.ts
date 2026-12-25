@@ -1937,6 +1937,9 @@ export interface BossView {
   /** `watch`, `suggest` or `act`. */
   level: string;
   state: "idle" | "working";
+  /** What its turn is doing, in a few words, while it works; absent from
+   *  older hubs. */
+  step?: string | null;
   /** What holds its turns, in plain words, while something does. */
   paused?: string | null;
   /** Its group's budget, the furthest along: none for the main boss, and

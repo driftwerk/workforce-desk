@@ -1,4 +1,5 @@
 import type { WorkChannel } from "../chat/channels";
+import { thinkingLine } from "../chat/thinking";
 import type { ReadPoint } from "../hub/types";
 import { readBy } from "../unread/badges";
 
@@ -70,12 +71,6 @@ export const stepped = (steps: readonly (string | null)[], at: string | null, by
 
 /** Channel `c`'s name, wherever it is shown. */
 export const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
-
-const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
-
-/** "thinking", with what its turn is doing when that says more. */
-export const thinkingLine = (step: string | undefined): string =>
-  step && step.toLowerCase() !== "thinking" ? `thinking · ${lowerFirst(step)}` : "thinking";
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 

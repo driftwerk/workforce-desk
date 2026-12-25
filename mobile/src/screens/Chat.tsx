@@ -1,9 +1,10 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { exerciseAnswered, formAnswer, formAnswerParts, formsAnswered } from "../../../src/chat/forms";
+import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { answerForm, draft, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats, type Chat } from "../chat";
+import { answerForm, begun, draft, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats, type Chat } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
@@ -104,18 +105,24 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   const agent = agentOn(desk, agentId, chat.name);
   const { boss, reach } = agent;
   const name = agent.name ?? "This agent";
-  const isRead = useLive((s) => s.fresh[id]?.needs === "read");
+  const reading = useLive((s) => s.fresh[id]?.needs);
+  const isRead = reading === "read";
   const online = computer.link === "online";
   const read = chat.read ?? NOTHING_READ;
   const messages = shownIn(read.messages);
   const last = messages.at(-1);
   const working = isRead && boss?.state === "working";
+  useEffect(() => {
+    if (working) begun(at);
+  }, [at, working]);
+  const busy = boss?.state === "working" || chat.taken !== null;
+  const lost = !online || reading === "failed";
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
   useEffect(() => {
     if (online) resume(at);
   }, [at, online]);
-  useListening(computer, at, useAwaited(last) || working);
+  useListening(computer, at, useAwaited(last) || working || chat.taken !== null);
   const [atEnd, setAtEnd] = useState(true);
   const covered = useNav((s) => s.over.length > 0);
   const inView = useInFront() && atEnd && !covered;
@@ -156,6 +163,12 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
+        {(working || (chat.taken !== null && !lost)) && <Thinking name={name} step={working ? boss.step : null} />}
+        {busy && lost && (
+          <p className="muted note" role="status">
+            This phone can’t tell whether {name} is still working.
+          </p>
+        )}
         {isRead && boss?.paused && <p className="muted note">{boss.paused}</p>}
         {stopNews && <p className="muted note">{stopNews}</p>}
         {chat.problem && online && (
@@ -187,6 +200,18 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     </main>
   );
 }
+
+/** Where the reply will come, while the agent works on it. */
+const Thinking = ({ name, step }: { name: string; step?: string | null }) => (
+  <p className="thinking muted" role="status">
+    <span className="dots" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
+    {name} is {thinkingLine(step)}
+  </p>
+);
 
 /** Why a conversation shows nothing. */
 function Quiet({ agent: { boss, reach }, name, chat, online }: { agent: Agent; name: string; chat: Chat; online: boolean }) {

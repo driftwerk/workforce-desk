@@ -209,3 +209,11 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .news[data-shown="true"] { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .news { transition: none; } }
 .words button { min-width: 44px; min-height: 44px; }
+
+.thinking { display: flex; align-items: center; gap: 10px; margin: 0; overflow-wrap: anywhere; }
+.dots { flex: none; display: flex; gap: 4px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--signal-text); animation: thinking 1.2s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .15s; }
+.dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes thinking { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }
