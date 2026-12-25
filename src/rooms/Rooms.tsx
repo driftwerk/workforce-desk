@@ -290,6 +290,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     () => timelineOf({ kept: history?.messages ?? [], loadedAt: history?.loadedAt ?? null, live: liveShown, around, byClientIds, starting, aside }),
     [history?.messages, history?.loadedAt, liveShown, around, byClientIds, starting, aside],
   );
+  const formsDone = useMemo(() => formsAnswered(timeline.shown), [timeline.shown]);
   const drawer = useStepsDrawer();
   const slot = useTurnSlot(isRunning(convo) && !answeringIn(convo), timeline.shown.findLast((m) => m.role === "user")?.id ?? null, stay);
   const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
@@ -461,7 +462,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
-  const formsDone = useMemo(() => formsAnswered(shown), [shown]);
   // Your latest message, what ↑ and Edit replace: one you typed, not one
   // the overseer sent on, a command, or one that never got there.
   const mineAt = shown.findLastIndex((m) => m.role === "user" && !m.undelivered && !m.command && !m.moved && !relayedOf(m, sentOn));
