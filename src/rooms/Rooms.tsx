@@ -4,7 +4,7 @@ import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, noticeRow, us
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
 import { ownNotes, toShow, type ConversationState } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
-import { formAnswer } from "../chat/forms";
+import { exerciseAnswered, formAnswer, formsAnswered } from "../chat/forms";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AttachButton, DropOverlay, PendingFiles, pasteFiles, useFileDrop, usePendingFiles } from "../attachments/Compose";
@@ -461,6 +461,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
+  const formsDone = useMemo(() => formsAnswered(shown), [shown]);
   // Your latest message, what ↑ and Edit replace: one you typed, not one
   // the overseer sent on, a command, or one that never got there.
   const mineAt = shown.findLastIndex((m) => m.role === "user" && !m.undelivered && !m.command && !m.moved && !relayedOf(m, sentOn));
@@ -735,7 +736,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                           onRetry={retry}
                           onRemove={discard}
                           orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
-                          answered={exerciseAnswered(m, i, lastYours)}
+                          answered={exerciseAnswered(m, i, lastYours) || formsDone.has(m.id)}
                           {...notes.shownWith(m)}
                           {...cards.get(m.id)}
                         />
@@ -954,11 +955,6 @@ export const DmMessage = memo(function DmMessage({
   if (noticeRow(message, !!conversation)) return <NoticeRow message={message} />;
   return <Message message={said} relayed={relayed} steps={message.steps} stepsInChip chips={chips} {...shown} />;
 });
-
-/** Whether `m`, at `i`, sets an exercise you've answered: one you wrote after
- *  (at `lastYours`). Only exercises: a form you passed by stays fillable. */
-export const exerciseAnswered = (m: ChatMessage, i: number, lastYours: number): boolean =>
-  m.role === "assistant" && i < lastYours && m.content.includes("```wf-learn");
 
 /** The answers to your message `m` in `shown`: those its turn said, by its
  *  client id, else what follows it until your next message. */

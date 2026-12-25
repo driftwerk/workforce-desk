@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boss, computer, item, need, nobody, priya, request, sam, says, session } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
+import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need } from "../../src/hub/types";
 import type { Computer } from "./native";
 
@@ -681,6 +682,106 @@ describe("the chat with the boss", () => {
     expect(await screen.findByText("https://evil.example/a")).toBeDefined();
     press("Open in the browser");
     await waitFor(() => expect(native.opened).toEqual(["https://evil.example/a"]));
+  });
+});
+
+describe("a form in a chat", () => {
+  const FIELDS = [
+    { name: "city", label: "City", type: "text", required: true },
+    { name: "nights", label: "Nights", type: "number" },
+    { name: "from", label: "From", type: "date" },
+    { name: "class", label: "Class", type: "select", options: ["Standard", "First"] },
+    { name: "seat", label: "Seat", type: "radio", options: ["Aisle", "Window"] },
+    { name: "extras", label: "Extras", type: "checkbox", options: ["Bike", "Dog"] },
+    { name: "flexible", label: "Flexible ticket", type: "checkbox" },
+  ];
+  const asked = { id: "form-1", from: "agent", text: `Where to?\n\n\`\`\`wf-form\n${JSON.stringify({ title: "Trip", submit_label: "Book it", fields: FIELDS })}\n\`\`\``, at: "2026-12-25T09:00:00Z" };
+  const VALUES = { city: "Leeds", nights: 2, from: "2027-01-04", class: "First", seat: "Window", extras: ["Dog"], flexible: true };
+  const chat = async (over: Partial<Person> = {}, says: SharedHub["says"][number][] = []) => {
+    const hub = hubOf({ messages: [asked] as Person["messages"], ...over });
+    hub.says.push(...says);
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByLabelText(/^City/);
+    return hub;
+  };
+  const city = () => screen.getByLabelText<HTMLInputElement>(/^City/);
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  const fill = () => {
+    fireEvent.change(city(), { target: { value: "Leeds" } });
+    fireEvent.change(screen.getByLabelText("Nights"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2027-01-04" } });
+    fireEvent.change(screen.getByLabelText("Class"), { target: { value: "First" } });
+    ["Window", "Dog", "Flexible ticket"].forEach((name) => fireEvent.click(screen.getByLabelText(name)));
+  };
+  const valuesIn = (text: string): unknown => JSON.parse(formAnswerParts(text)!.values);
+
+  it("is filled in and sent once, as Desk sends it, and stays answered", async () => {
+    const hub = await chat();
+    fill();
+    press("Book it");
+    await waitFor(() => expect(saysSent(hub)).toHaveLength(1));
+    const [sent] = saysSent(hub);
+    expect(valuesIn(sent!)).toEqual(VALUES);
+    expect(sent).toMatch(/^Submitted "Trip"\n- City: Leeds\n/);
+    await waitFor(() => expect(button("Submitted").disabled).toBe(true));
+    expect(screen.queryByText(/```json/)).toBeNull();
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Submitted" })).disabled).toBe(true);
+    expect(said()).toHaveLength(1);
+  });
+
+  it("isn’t sent before what it needs is filled in", async () => {
+    await chat();
+    press("Book it");
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(said()).toEqual([]);
+    expect(city().disabled).toBe(false);
+  });
+
+  it("goes once the computer is back, once only", async () => {
+    const hub = await chat({}, ["keptButLost"]);
+    act(() => native.set("mac", { link: "offline" }));
+    await screen.findByText(/^You’re offline/);
+    fill();
+    press("Book it");
+    await screen.findByText("Waiting to send");
+    expect(said()).toEqual([]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    act(() => native.set("mac", { link: "online" }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    await waitFor(() => expect(screen.queryByText("Waiting to send")).toBeNull());
+    expect(saysSent(hub)).toHaveLength(1);
+    expect(new Set(said().map((s) => s.id)).size).toBe(1);
+  });
+
+  it("says when it wasn’t sent, and keeps what was filled in to change", async () => {
+    await chat({}, [{ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } }]);
+    fill();
+    press("Book it");
+    await screen.findByText("Not sent: This phone can’t do that.");
+    expect(button("Submitted").disabled).toBe(true);
+    press("Don’t send");
+    await waitFor(() => expect(button("Book it").disabled).toBe(false));
+    expect(city().value).toBe("Leeds");
+    expect(city().disabled).toBe(false);
+  });
+
+  it("shows as answered when it was on the computer", async () => {
+    const answer = { id: "a-1", from: "user", text: formAnswer('Submitted "Trip"\n- City: York', { city: "York", flexible: false }), at: "2026-12-25T09:01:00Z" };
+    await chat({ messages: [asked, answer] as Person["messages"] });
+    expect(button("Submitted").disabled).toBe(true);
+    expect(city().disabled).toBe(true);
+  });
+
+  it("can’t be filled in where the phone can’t write", async () => {
+    const hub = hubOf({ agents: [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false }], dms: { juno: [asked] as Person["messages"] } });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    press("Choose an agent");
+    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    expect((await screen.findByLabelText<HTMLInputElement>(/^City/)).disabled).toBe(true);
   });
 });
 

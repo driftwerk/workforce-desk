@@ -1,8 +1,9 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { exerciseAnswered, formAnswer, formAnswerParts, formsAnswered } from "../../../src/chat/forms";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { draft, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats, type Chat } from "../chat";
+import { answerForm, draft, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats, type Chat } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
@@ -13,7 +14,7 @@ import { push, useNav } from "../nav";
 import { canTakeBack, isTheirs, type Outbox, type Outgoing } from "../outbox";
 import { useShown } from "../shown";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
-import { Markdown } from "../Markdown";
+import { Answerable, Markdown } from "../Markdown";
 import { NoAgents } from "./Agents";
 
 const LISTEN_MS = 3_000;
@@ -122,6 +123,13 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
   const days = daysOver(messages);
+  const lastTheirs = messages.findLastIndex((m) => m.role === "user");
+  const formsDone = useMemo(() => {
+    const unsent = outbox.filter((m) => m.agent === agentId).map((m) => ({ id: m.id, role: "user" as const, content: m.text }));
+    return formsAnswered([...read.messages, ...unsent]);
+  }, [read.messages, outbox, agentId]);
+  const canWrite = reach !== "readOnly" && reach !== "gone";
+  const submit = useCallback((summary: string, values: Record<string, unknown>) => answerForm(at, formAnswer(summary, values)), [at]);
 
   return (
     <main className="screen chat">
@@ -144,7 +152,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message message={m} />
+            <Message message={m} answered={formsDone.has(m.id) || exerciseAnswered(m, i, lastTheirs)} submit={canWrite ? submit : undefined} />
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
@@ -156,7 +164,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </p>
         )}
       </Log>
-      {reach === "readOnly" || reach === "gone" ? <Unreached name={name} place={place} reach={reach} /> : <Composer to={name} at={at} />}
+      {canWrite ? <Composer to={name} at={at} /> : <Unreached name={name} place={place} reach={reach} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
           <p>It stops what it’s doing now. Its sessions carry on.</p>
@@ -197,11 +205,16 @@ const Unreached = ({ name, place, reach }: { name: string; place: string; reach:
   </p>
 );
 
-const Message = memo(function Message({ message: m }: { message: ChatMessage }) {
+/** What the person wrote, as they read it: of a form they filled in, its
+ *  summary without the values under it. */
+const asRead = (text: string): string => formAnswerParts(text)?.summary ?? text;
+
+const Message = memo(function Message({ message: m, answered, submit }: { message: ChatMessage; answered: boolean; submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean> }) {
   const mine = m.role === "user";
+  const words = <Markdown text={m.content} />;
   return (
     <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
-      {m.content.trim() !== "" && (mine ? <p>{m.content}</p> : <Markdown text={m.content} />)}
+      {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : submit ? <Answerable answered={answered} submit={submit}>{words}</Answerable> : words)}
       {m.attachments?.map((a) => (
         <p key={a.artifact_id} className="muted">
           {a.filename || "A file"} · open it on your computer
@@ -236,7 +249,7 @@ function Waiting({ computer, message: m }: { computer: Computer; message: Outgoi
   const key = keyOf(computer.id, m.agent);
   return (
     <div className="outgoing">
-      <p className="bubble">{m.text}</p>
+      <p className="bubble">{asRead(m.text)}</p>
       <p className={isTheirs(m) ? "problem" : "muted"} role="status">
         {STANDS[m.state]}
         {m.why && `: ${m.why}`}

@@ -1,5 +1,5 @@
 import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
-import { useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { openLink } from "./native";
 import { Button, Sheet } from "./ui";
 
@@ -7,6 +7,8 @@ import { Button, Sheet } from "./ui";
 const OPENS: readonly string[] = ["https:", "http:", "mailto:"];
 
 const opens = (url: string): boolean => URL.canParse(url) && OPENS.includes(new URL(url).protocol);
+
+const Host = createContext<RichHost>({});
 
 /** Around what draws Markdown from a computer: a link opens nothing until
  *  the person has seen where it goes, and no picture is fetched. */
@@ -30,7 +32,7 @@ export function LinkGuard({ children }: { children: ReactNode }) {
     );
   return (
     <RichHostProvider host={host}>
-      {children}
+      <Host.Provider value={host}>{children}</Host.Provider>
       {asked && (
         <Sheet title="Open this link?" onClose={() => ask(null)}>
           <p className="address">{asked}</p>
@@ -48,6 +50,14 @@ export function LinkGuard({ children }: { children: ReactNode }) {
       )}
     </RichHostProvider>
   );
+}
+
+/** Around a message whose forms can be answered: `submit` takes an answer
+ *  and says whether it was sent. */
+export function Answerable({ answered, submit, children }: { answered: boolean; submit: NonNullable<RichHost["submitForm"]>; children: ReactNode }) {
+  const outer = useContext(Host);
+  const host = useMemo<RichHost>(() => ({ ...outer, answered, submitForm: submit }), [outer, answered, submit]);
+  return <RichHostProvider host={host}>{children}</RichHostProvider>;
 }
 
 export function Markdown({ text }: { text: string }) {

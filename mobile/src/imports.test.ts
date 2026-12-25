@@ -15,6 +15,7 @@ const files = new Map(
 
 const SHARED = [
   "src/chat/cards.ts",
+  "src/chat/forms.ts",
   "src/chat/history.ts",
   "src/chat/toolLine.ts",
   "src/chat/types.ts",

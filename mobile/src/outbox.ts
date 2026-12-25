@@ -42,7 +42,7 @@ export const reopened = (box: Outbox): Outbox => box.map((m) => (m.state === "se
 
 /** Whether a kept message known as `clientId` is the one sent as `id`: a
  *  computer keeps it under the id with a mark of its own before it. */
-const isCopy = (clientId: string | undefined, id: string): boolean => !!clientId && (clientId === id || clientId.endsWith(`:${id}`));
+export const isCopy = (clientId: string | undefined, id: string): boolean => !!clientId && (clientId === id || clientId.endsWith(`:${id}`));
 
 /** How many `box` holds that never left the phone, and how many were sent
  *  without an answer. */

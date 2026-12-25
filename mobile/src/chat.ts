@@ -9,7 +9,7 @@ import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
 import { readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer } from "./native";
-import { changed, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { changed, isCopy, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { restore, save, saveSoon } from "./saved";
 import { takingTurns } from "./turns";
@@ -240,13 +240,38 @@ export const draft = (key: string, text: string): void => {
   if (isOpen(partsOf(key).place)) useChats.setState(({ drafts }) => ({ drafts: { ...drafts, [key]: text } }));
 };
 
+const send = async (key: string, id: string, text: string): Promise<void> => {
+  choose(key);
+  await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, text, id, new Date().toISOString())]);
+  await sendWaiting(key);
+};
+
 export const say = async (key: string): Promise<void> => {
   const words = (useChats.getState().drafts[key] ?? "").trim();
   if (!words) return;
   draft(key, "");
-  choose(key);
-  await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, words, crypto.randomUUID(), new Date().toISOString())]);
-  await sendWaiting(key);
+  await send(key, crypto.randomUUID(), words);
+};
+
+/** Resolves once the message is the person's to change no more: true when
+ *  the computer has it, false when they took it back. */
+const arrived = (key: string, id: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const check = (): void => {
+      const left = waitingFor(key).find((m) => m.id === id);
+      if (left && left.state !== "kept") return;
+      stop();
+      resolve(!!left || readOf(key).messages.some((m) => isCopy(m.clientId, id)));
+    };
+    const stop = useChats.subscribe(check);
+    check();
+  });
+
+/** Sends what the person filled in, as any message; whether it arrived. */
+export const answerForm = async (key: string, text: string): Promise<boolean> => {
+  const id = crypto.randomUUID();
+  await send(key, id, text);
+  return arrived(key, id);
 };
 
 export const takeBack = async (key: string, message: string): Promise<void> => {
