@@ -419,7 +419,6 @@ describe("the Overview, where Desk starts", () => {
     expect(vi.mocked(useFloorTick).mock.calls.every(([on]) => on)).toBe(true);
     expect(useFloorTick).toHaveBeenCalled();
   });
-
 });
 
 describe("a Desk without its own hub", () => {
