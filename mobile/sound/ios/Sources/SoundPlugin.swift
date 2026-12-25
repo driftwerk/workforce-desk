@@ -55,6 +55,7 @@ class SoundPlugin: Plugin {
       var now: JsonObject = [
         "memory": memory.now,
         "mostMemory": memory.most,
+        "cpuMillis": worked(),
         "heat": heat(),
         "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
         "otherSound": AVAudioSession.sharedInstance().isOtherAudioPlaying,
@@ -83,6 +84,13 @@ class SoundPlugin: Plugin {
     guard read == KERN_SUCCESS else { return (0, 0) }
     return (info.phys_footprint, UInt64(max(0, info.ledger_phys_footprint_peak)))
   }
+}
+
+/// How long the app's threads have worked in all, in milliseconds.
+private func worked() -> Int {
+  var used = rusage()
+  guard getrusage(RUSAGE_SELF, &used) == 0 else { return 0 }
+  return [used.ru_utime, used.ru_stime].reduce(0) { $0 + $1.tv_sec * 1000 + Int($1.tv_usec) / 1000 }
 }
 
 @_cdecl("init_plugin_desk_sound")

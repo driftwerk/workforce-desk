@@ -1,15 +1,15 @@
 use std::fmt::{Display, Formatter};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use desk_voice::resample::{Resampler, SPEECH_RATE};
 use desk_voice::speech::SpeechFinder;
 
-use crate::bench::{Bench, LOOK, decibels, minutes, now, squares};
+use crate::bench::{LOOK, decibels, minutes, now, squares};
 use crate::phone::{Event, Heat, Piece};
+use crate::step::{Step, Steps};
 use crate::talk::Talk;
 
 /// Less than this between two pieces of sound is no gap.
@@ -97,8 +97,8 @@ pub(crate) struct Tally {
     failed: usize,
     routes: usize,
     pub hottest: Heat,
-    /// The voice detector broke, and what came after wasn't looked at.
-    pub deaf: bool,
+    /// The steps that broke on the way.
+    pub broke: Vec<&'static str>,
 }
 
 impl Tally {
@@ -107,7 +107,7 @@ impl Tally {
         *self = Self {
             ends: now,
             hottest: self.hottest,
-            deaf: self.deaf,
+            broke: std::mem::take(&mut self.broke),
             ..Self::default()
         };
     }
@@ -170,6 +170,13 @@ impl Tally {
         );
         if real >= long * ENOUGH {
             format!("PASSED: {of}")
+        } else if self.seconds >= long * ENOUGH {
+            format!(
+                "UNSURE: only silence arrived for {:.0} s, though it never stopped; {of}. Echo \
+                 cancelling can do that in a quiet room, and so can a microphone that was taken \
+                 away",
+                self.empty
+            )
         } else {
             format!(
                 "FAILED: {of}; nothing for {:.0} s, and only silence for {:.0} s",
@@ -233,31 +240,34 @@ pub(crate) enum Said {
 
 /// All that listens to the microphone.
 pub(crate) struct Ears {
-    /// None once it broke.
-    finder: Option<Box<dyn Finds>>,
+    finder: Box<dyn Finds>,
+    finding: Step,
     talk: Option<Box<Talk>>,
+    talking: Step,
     resampler: Resampler,
     stream: Stream,
     /// How long a piece lasts, in milliseconds, and its rate.
     shape: Option<(u64, u32)>,
-    quiet_since: Instant,
+    /// None until the sound has started: the person may first be asked for
+    /// the microphone.
+    quiet_since: Option<Instant>,
     quiet_said: bool,
-    tally: Arc<Mutex<Tally>>,
-    bench: Bench,
+    steps: Steps,
 }
 
 impl Ears {
-    pub fn new(finder: Box<dyn Finds>, tally: Arc<Mutex<Tally>>, bench: Bench) -> Self {
+    pub fn new(finder: Box<dyn Finds>, steps: Steps) -> Self {
         Self {
-            finder: Some(finder),
+            finder,
+            finding: steps.named("the voice detector"),
             talk: None,
+            talking: steps.named("what judges a stretch of speech"),
             resampler: Resampler::new(SPEECH_RATE, SPEECH_RATE),
             stream: Stream::default(),
             shape: None,
-            quiet_since: Instant::now(),
+            quiet_since: None,
             quiet_said: false,
-            tally,
-            bench,
+            steps,
         }
     }
 
@@ -267,8 +277,11 @@ impl Ears {
             match says.recv_timeout(LOOK) {
                 Ok(Said::Piece(piece)) => self.hear(&piece),
                 Ok(Said::Event(event)) => {
-                    locked(&self.tally).note(&event);
-                    self.bench.note(event);
+                    if matches!(event, Event::Started { .. }) {
+                        self.quiet_since.get_or_insert_with(Instant::now);
+                    }
+                    locked(&self.steps.tally).note(&event);
+                    self.steps.bench.note(event);
                 }
                 Ok(Said::Talk(talk)) => self.talk = Some(talk),
                 Err(RecvTimeoutError::Timeout) => self.wait(),
@@ -283,26 +296,28 @@ impl Ears {
     }
 
     fn wait(&mut self) {
-        if !self.quiet_said && self.quiet_since.elapsed() > SILENT_FOR {
+        let long = self.quiet_since.is_some_and(|t| t.elapsed() > SILENT_FOR);
+        if long && !self.quiet_said {
             self.quiet_said = true;
-            self.bench.note("the microphone has gone quiet");
+            self.steps.bench.note("the microphone has gone quiet");
         }
     }
 
     fn count(&mut self, piece: &Piece) -> Option<f64> {
         let missing = self.stream.follow(piece);
-        locked(&self.tally).take(piece, missing);
+        locked(&self.steps.tally).take(piece, missing);
         missing
     }
 
     fn hear(&mut self, piece: &Piece) {
-        self.quiet_since = Instant::now();
+        self.quiet_since = Some(Instant::now());
         let again = std::mem::take(&mut self.quiet_said);
         if let Some(seconds) = self.count(piece) {
-            self.bench
+            self.steps
+                .bench
                 .note(format!("GAP: {seconds:.2} s of sound missing"));
         } else if again {
-            self.bench.note("the microphone is heard again");
+            self.steps.bench.note("the microphone is heard again");
         }
         self.shaped(piece);
         let started = Instant::now();
@@ -311,11 +326,12 @@ impl Ears {
         let (stretches, speaking) = self.find(&sound);
         let found = resampled.elapsed();
         if let Some(talk) = &mut self.talk {
-            let at = self.bench.began().then(|| self.bench.elapsed());
-            talk.hear(&sound, speaking, at);
+            let bench = &self.steps.bench;
+            let at = bench.began().then(|| bench.elapsed());
+            self.talking.take(|| talk.hear(&sound, speaking, at));
         }
 
-        let mut tally = locked(&self.tally);
+        let mut tally = locked(&self.steps.tally);
         let heard = &mut tally.since_round;
         heard.stretches += stretches.len();
         heard.speech += stretches.iter().sum::<f64>();
@@ -325,21 +341,12 @@ impl Ears {
     }
 
     /// The stretches of speech that ended in `sound`, and whether there is
-    /// speech where it ends. A detector that breaks is said, and the sound is
-    /// still counted without it.
+    /// speech where it ends.
     fn find(&mut self, sound: &[f32]) -> (Vec<f64>, bool) {
-        let Some(finder) = &mut self.finder else {
-            return (Vec::new(), false);
-        };
-        catch_unwind(AssertUnwindSafe(|| (finder.feed(sound), finder.speaking()))).unwrap_or_else(
-            |_| {
-                self.finder = None;
-                locked(&self.tally).deaf = true;
-                self.bench
-                    .note("FAILED: the voice detector broke, and the test goes on without it");
-                (Vec::new(), false)
-            },
-        )
+        let finder = &mut self.finder;
+        self.finding
+            .take(|| (finder.feed(sound), finder.speaking()))
+            .unwrap_or_default()
     }
 
     /// Follows the rate the phone gives, and says what it is.
@@ -352,7 +359,7 @@ impl Ears {
             self.resampler = Resampler::new(piece.rate, SPEECH_RATE);
         }
         self.shape = Some(shape);
-        self.bench.note(format!(
+        self.steps.bench.note(format!(
             "the microphone gives {} ms at a time, at {} Hz",
             shape.0, shape.1
         ));
@@ -361,10 +368,11 @@ impl Ears {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::mpsc::channel;
 
     use super::*;
-    use crate::bench::tests::bench;
+    use crate::step::tests::steps;
 
     fn piece(at: f64, seconds: f64, value: f32) -> Piece {
         Piece {
@@ -446,17 +454,27 @@ mod tests {
     }
 
     #[test]
-    fn a_microphone_that_gave_only_zeros_fails() {
+    fn a_microphone_that_gave_only_zeros_is_told_apart_from_one_that_stopped() {
         let mut tally = Tally::default();
         tally.begin(1_000.0);
-        tally.take(&piece(1_000.0, 100.0, 0.0), None);
+        tally.take(&piece(1_000.0, 60.0, 0.1), None);
+        tally.take(&piece(1_060.0, 40.0, 0.0), None);
         tally.finish(1_100.0);
-        assert!(tally.verdict(LONG).starts_with("FAILED"));
+        let said = tally.verdict(LONG);
+        assert!(
+            said.starts_with("UNSURE: only silence arrived for 40 s, though it never stopped"),
+            "{said}"
+        );
         assert!(
             tally
                 .to_string()
-                .starts_with("100.0 s heard, 100.0 s of it empty; 0 gaps")
+                .starts_with("100.0 s heard, 40.0 s of it empty; 0 gaps")
         );
+        let mut both = Tally::default();
+        both.begin(1_000.0);
+        both.take(&piece(1_000.0, 50.0, 0.0), None);
+        both.finish(1_100.0);
+        assert!(both.verdict(LONG).starts_with("FAILED"));
     }
 
     #[test]
@@ -515,28 +533,48 @@ mod tests {
 
     #[test]
     fn a_voice_detector_that_breaks_is_said_and_the_sound_is_still_counted() {
-        let (bench, said) = bench();
-        let tally = Arc::<Mutex<Tally>>::default();
-        let mut ears = Ears::new(Box::new(Breaks(1)), Arc::clone(&tally), bench);
+        let (steps, said) = steps();
+        let tally = Arc::clone(&steps.tally);
+        let mut ears = Ears::new(Box::new(Breaks(1)), steps);
         for n in 0..3 {
             ears.hear(&piece(f64::from(n), 1.0, 0.1));
         }
-        assert!(ears.finder.is_none() && locked(&tally).deaf);
         assert_eq!(said.lines("the voice detector broke"), 1);
-        assert_eq!(locked(&tally).seconds, 3.0);
-        assert_eq!(locked(&tally).since_round.stretches, 1);
+        let mut tally = locked(&tally);
+        assert_eq!((tally.seconds, tally.since_round.stretches), (3.0, 1));
+        tally.begin(3.0);
+        assert_eq!(tally.broke, ["the voice detector"]);
     }
 
     #[test]
     fn what_had_come_when_it_ended_is_still_counted() {
-        let (bench, _) = bench();
-        let tally = Arc::<Mutex<Tally>>::default();
-        let ears = Ears::new(Box::new(Breaks(0)), Arc::clone(&tally), bench);
+        let (steps, _) = steps();
+        let tally = Arc::clone(&steps.tally);
+        let ears = Ears::new(Box::new(Breaks(0)), steps);
         let (tx, rx) = channel();
         for n in 0..5 {
             tx.send(Said::Piece(piece(f64::from(n), 1.0, 0.1))).unwrap();
         }
         ears.run(&rx, &AtomicBool::new(true));
         assert_eq!(locked(&tally).seconds, 5.0);
+    }
+
+    #[test]
+    fn a_microphone_is_quiet_only_once_the_sound_has_started() {
+        let long = SILENT_FOR + LOOK * 3;
+        for (starts, quiet) in [(false, 0), (true, 1)] {
+            let (steps, said) = steps();
+            let ears = Ears::new(Box::new(Breaks(0)), steps);
+            let (tx, rx) = channel();
+            if starts {
+                tx.send(Said::Event(started())).unwrap();
+            }
+            std::thread::scope(|all| {
+                all.spawn(move || ears.run(&rx, &AtomicBool::new(false)));
+                std::thread::sleep(long);
+                drop(tx);
+            });
+            assert_eq!(said.lines("gone quiet"), quiet);
+        }
     }
 }

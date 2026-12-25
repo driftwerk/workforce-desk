@@ -1,3 +1,4 @@
+use std::fmt::{Display, Formatter};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -8,14 +9,18 @@ use desk_voice::voiceprint::{Cohort, Embedding, Speakers};
 use eyre::{Result, eyre};
 
 use crate::ears::locked;
+use crate::step::{Step, Steps};
 use crate::times::ms;
 
 /// The longest stretch judged as one, as Desk's own listening has it.
 const LONGEST: u64 = SPEECH_RATE as u64 * 20;
 
+/// The most of real time separating may take, in percent.
+const BUSY_LIMIT: f64 = 50.0;
+
 /// What the models did over some time.
-#[derive(Debug, Default)]
-struct Work {
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Work {
     /// How much sound was separated, in samples, and how long that took.
     separated: usize,
     separating: Duration,
@@ -27,17 +32,105 @@ struct Work {
     theirs: usize,
 }
 
+impl Work {
+    fn since(self, before: Self) -> Self {
+        Self {
+            separated: self.separated - before.separated,
+            separating: self.separating - before.separating,
+            judged: self.judged - before.judged,
+            judging: self.judging - before.judging,
+            stretches: self.stretches - before.stretches,
+            behind: self.behind - before.behind,
+            theirs: self.theirs - before.theirs,
+        }
+    }
+
+    fn sound(self) -> f64 {
+        self.separated as f64 / f64::from(SPEECH_RATE)
+    }
+
+    /// How much of the time its sound lasted separating took, in percent, if
+    /// there was any.
+    pub fn busy(self) -> Option<f64> {
+        (self.separated > 0).then(|| 100.0 * self.separating.as_secs_f64() / self.sound())
+    }
+
+    /// What it says of separating voices on this phone.
+    pub fn verdict(self) -> String {
+        let Some(busy) = self.busy() else {
+            return "not measured".into();
+        };
+        let word = if busy <= BUSY_LIMIT {
+            "passes"
+        } else {
+            "TOO SLOW"
+        };
+        let left = match self.behind {
+            0 => "never too far behind, so Desk as it is today would have left it on".into(),
+            n => format!(
+                "too far behind {n} times, so Desk as it is today would have switched it off"
+            ),
+        };
+        format!(
+            "busy {busy:.0}% on {:.0} s of sound: {word} (limit {BUSY_LIMIT}%); {left}. Judge the \
+             phone by how busy it was: Desk wrongly counts the sound from just before a stretch \
+             as being behind",
+            self.sound()
+        )
+    }
+}
+
+impl Display for Work {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "as in a conversation: VoxLock on {:.1} s of it, busy {:.0}%, and too far behind {} \
+             times in {} stretches; whose voice {} times, {} each, the test voice's {} times",
+            self.sound(),
+            self.busy().unwrap_or_default(),
+            self.behind,
+            self.stretches,
+            self.judged,
+            ms(self.judging / self.judged.max(1)),
+            self.theirs
+        )
+    }
+}
+
+/// What a [`Talk`] did, for the notes: the rest of it is with what listens.
+/// Each clone goes on by itself from where this one is.
+#[derive(Clone, Default)]
+pub(crate) struct Worked {
+    all: Arc<Mutex<Work>>,
+    seen: Work,
+}
+
+impl Worked {
+    pub fn all(&self) -> Work {
+        *locked(&self.all)
+    }
+
+    /// What was done since this was last asked.
+    pub fn take(&mut self) -> Work {
+        let all = self.all();
+        all.since(std::mem::replace(&mut self.seen, all))
+    }
+}
+
 /// The model that keeps one voice, loaded once and timed at its work.
 #[derive(Clone)]
 struct Separating {
     model: Arc<Mutex<Box<dyn Denoiser>>>,
     work: Arc<Mutex<Work>>,
+    step: Step,
 }
 
 impl Denoiser for Separating {
     fn run(&mut self, samples: &[f32]) -> Vec<f32> {
         let started = Instant::now();
-        let made = locked(&self.model).run(samples);
+        let Some(made) = self.step.take(|| locked(&self.model).run(samples)) else {
+            return samples.to_vec();
+        };
         let mut work = locked(&self.work);
         work.separating += started.elapsed();
         work.separated += samples.len();
@@ -45,7 +138,7 @@ impl Denoiser for Separating {
     }
 
     fn reset(&mut self) {
-        locked(&self.model).reset();
+        self.step.take(|| locked(&self.model).reset());
     }
 }
 
@@ -54,6 +147,7 @@ impl Denoiser for Separating {
 struct Judging {
     speakers: Arc<dyn Speakers>,
     work: Arc<Mutex<Work>>,
+    step: Step,
 }
 
 impl Speakers for Judging {
@@ -63,7 +157,7 @@ impl Speakers for Judging {
 
     fn embed(&self, samples: &[f32]) -> Option<Embedding> {
         let started = Instant::now();
-        let made = self.speakers.embed(samples);
+        let made = self.step.take(|| self.speakers.embed(samples))?;
         let mut work = locked(&self.work);
         work.judging += started.elapsed();
         work.judged += 1;
@@ -89,32 +183,32 @@ pub(crate) struct Talk {
     every: Duration,
 }
 
-/// What [`Talk`] did, for the notes: the rest of it is with what listens.
-#[derive(Clone)]
-pub(crate) struct Worked(Arc<Mutex<Work>>);
-
 impl Talk {
-    /// One that knows the person by `voice`, with a round `every` so often.
+    /// One that knows the person by `voice`, with a round `every` so often. What
+    /// it does goes into `worked`.
     pub fn new(
         denoiser: Box<dyn Denoiser>,
         speakers: Arc<dyn Speakers>,
         voice: &[f32],
         every: Duration,
-    ) -> Result<(Self, Worked)> {
-        let work = Arc::<Mutex<Work>>::default();
+        worked: &Worked,
+        steps: &Steps,
+    ) -> Result<Self> {
         let voice = speakers
             .embed(voice)
             .ok_or_else(|| eyre!("the voice model made nothing of the speech"))?;
         let separating = Separating {
             model: Arc::new(Mutex::new(denoiser)),
-            work: Arc::clone(&work),
+            work: Arc::clone(&worked.all),
+            step: steps.named("VoxLock"),
         };
         let judging = Judging {
             speakers,
-            work: Arc::clone(&work),
+            work: Arc::clone(&worked.all),
+            step: steps.named("whose voice"),
         };
         let cohort = Cohort::pinned().norm;
-        let talk = Self {
+        Ok(Self {
             judge: judge(&separating, &judging, &voice, &cohort),
             separating,
             judging,
@@ -123,8 +217,7 @@ impl Talk {
             at: 0,
             since: None,
             every,
-        };
-        Ok((talk, Worked(work)))
+        })
     }
 
     /// Hears `sound`, which ends with speech or not, `elapsed` into the test
@@ -198,28 +291,10 @@ fn spoken_to(at: Duration, every: Duration) -> bool {
     (1.0 / 3.0..2.0 / 3.0).contains(&into.fract())
 }
 
-impl Worked {
-    /// What was done since this was last asked.
-    pub fn take(&self) -> String {
-        let work = std::mem::take(&mut *locked(&self.0));
-        let sound = work.separated as f64 / f64::from(SPEECH_RATE);
-        let busy = 100.0 * work.separating.as_secs_f64() / sound.max(1e-9);
-        let each = work.judging / work.judged.max(1);
-        format!(
-            "as in a conversation: VoxLock on {sound:.1} s of it, busy {busy:.0}%, and too far \
-             behind {} times in {} stretches; whose voice {} times, {} each, the test voice's {} times",
-            work.behind,
-            work.stretches,
-            work.judged,
-            ms(each),
-            work.theirs
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::step::tests::steps;
 
     struct Passes(Duration);
 
@@ -250,7 +325,14 @@ mod tests {
 
     fn talk(slow: Duration) -> (Talk, Worked) {
         let same = Same(Cohort::pinned().norm[0].clone());
-        Talk::new(Box::new(Passes(slow)), Arc::new(same), &[0.1; 100], EVERY).unwrap()
+        made(Box::new(Passes(slow)), same, &steps().0)
+    }
+
+    fn made(denoiser: Box<dyn Denoiser>, same: Same, steps: &Steps) -> (Talk, Worked) {
+        let worked = Worked::default();
+        let voice = [0.1; 100];
+        let talk = Talk::new(denoiser, Arc::new(same), &voice, EVERY, &worked, steps).unwrap();
+        (talk, worked)
     }
 
     /// Hears `seconds` from `from`, speech in it or not, ten times as fast as
@@ -278,7 +360,7 @@ mod tests {
         let (mut talk, worked) = talk(Duration::ZERO);
         hear(&mut talk, 0, 60, false);
         drop(talk);
-        let work = locked(&worked.0);
+        let work = worked.all();
         let separated = work.separated / SPEECH_RATE as usize;
         assert!((20..=23).contains(&separated), "{separated} s");
         assert!((38..=48).contains(&work.judged), "{} times", work.judged);
@@ -292,7 +374,7 @@ mod tests {
             talk.hear(&[0.1; TENTH], true, None);
         }
         drop(talk);
-        assert_eq!(locked(&worked.0).separated, 0);
+        assert_eq!(worked.all().separated, 0);
     }
 
     #[test]
@@ -300,9 +382,9 @@ mod tests {
         let (mut talk, worked) = talk(Duration::ZERO);
         hear(&mut talk, 0, 19, true);
         hear(&mut talk, 45, 2, false);
-        assert_eq!(locked(&worked.0).stretches, 1);
+        assert_eq!(worked.all().stretches, 1);
         hear(&mut talk, 45, 41, true);
-        assert_eq!(locked(&worked.0).stretches, 3);
+        assert_eq!(worked.all().stretches, 3);
     }
 
     #[test]
@@ -310,9 +392,62 @@ mod tests {
         let (mut talk, worked) = talk(Duration::from_millis(30));
         hear(&mut talk, 0, 60, false);
         drop(talk);
-        let work = locked(&worked.0);
+        let work = worked.all();
         assert!(work.behind > 1, "{} times", work.behind);
         let separated = work.separated / SPEECH_RATE as usize;
         assert!(separated >= 4, "{separated} s");
+    }
+
+    struct Breaks;
+
+    impl Denoiser for Breaks {
+        fn run(&mut self, _: &[f32]) -> Vec<f32> {
+            panic!("on purpose")
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn separating_that_breaks_is_named_and_telling_voices_apart_goes_on() {
+        let (steps, said) = steps();
+        let same = Same(Cohort::pinned().norm[0].clone());
+        let (mut talk, worked) = made(Box::new(Breaks), same, &steps);
+        hear(&mut talk, 0, 60, false);
+        drop(talk);
+        assert_eq!(said.lines("FAILED: VoxLock broke"), 1);
+        assert_eq!(locked(&steps.tally).broke, ["VoxLock"]);
+        let work = worked.all();
+        assert_eq!((work.separated, work.behind), (0, 0));
+        assert!(work.judged >= 38, "{} times", work.judged);
+        assert_eq!(work.verdict(), "not measured");
+    }
+
+    #[test]
+    fn a_verdict_on_separating_goes_by_how_busy_it_was() {
+        let second = SPEECH_RATE as usize;
+        let work = |busy, behind| Work {
+            separated: 100 * second,
+            separating: Duration::from_secs(busy),
+            behind,
+            ..Work::default()
+        };
+        let said = work(40, 3).verdict();
+        assert!(said.starts_with("busy 40% on 100 s of sound: passes (limit 50%); "));
+        assert!(said.contains("too far behind 3 times"));
+        assert!(said.contains("would have switched it off"));
+        assert!(work(60, 0).verdict().contains("TOO SLOW"));
+        assert!(work(60, 0).verdict().contains("would have left it on"));
+    }
+
+    #[test]
+    fn who_asks_what_was_done_is_told_it_once_whoever_else_asks() {
+        let mut one = Worked::default();
+        let mut other = one.clone();
+        locked(&one.all).judged = 2;
+        assert_eq!(one.take().judged, 2);
+        locked(&one.all).judged = 5;
+        assert_eq!((one.take().judged, other.take().judged), (3, 5));
+        assert_eq!(one.all().judged, 5);
     }
 }

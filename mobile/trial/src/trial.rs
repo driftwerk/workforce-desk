@@ -12,7 +12,7 @@ use tokio::sync::watch;
 
 use crate::bench::{Bench, Says};
 use crate::notes::Notes;
-use crate::pause::Watch;
+use crate::pause::pauses;
 use crate::phone::Phone;
 use crate::sound::{self, Plan};
 use crate::speed;
@@ -202,7 +202,7 @@ impl Trial {
         let measured = caught(|| {
             bench.say(format!("{title}\n{phone}, {}", self.phone.about()?));
             let noting = bench.clone();
-            let _watch = Watch::new(move |line| noting.note(line))?;
+            let _pauses = pauses(move |line| noting.note(line))?;
             if sound {
                 sound::run(&bench, &self.plan)
             } else {

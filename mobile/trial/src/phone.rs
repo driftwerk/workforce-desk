@@ -69,6 +69,8 @@ pub struct Condition {
     /// at its most since the app opened.
     pub memory: u64,
     pub most_memory: u64,
+    /// How long the app's threads have worked in all, in milliseconds.
+    pub cpu_millis: u64,
     pub heat: Heat,
     pub low_power: bool,
     /// Another app is playing.
@@ -223,11 +225,12 @@ pub(crate) mod tests {
         assert_eq!(on(Some(81), true), "Battery: 81%, charging");
         assert_eq!(on(None, false), "Battery: not known");
         let said: Condition = serde_json::from_str(
-            r#"{"memory":1,"mostMemory":2,"heat":"fair","lowPower":false,"otherSound":true,
+            r#"{"memory":1,"mostMemory":2,"cpuMillis":3,"heat":"fair","lowPower":false,"otherSound":true,
                 "locked":true,"inFront":false,"charging":false,"mobileData":true}"#,
         )
         .unwrap();
         assert_eq!((said.battery, said.mobile_data), (None, true));
+        assert_eq!(said.cpu_millis, 3);
         assert_eq!(said.around(), "locked, Desk behind, another app is playing");
     }
 

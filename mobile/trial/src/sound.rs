@@ -15,14 +15,19 @@ use crate::bench::{
     with_sample,
 };
 use crate::ears::{Ears, Said, Tally, locked};
-use crate::phone::megabytes;
-use crate::talk::{Talk, Worked};
+use crate::pause::Ticks;
+use crate::phone::{Condition, megabytes};
+use crate::step::Steps;
+use crate::talk::{Talk, Work, Worked};
 use crate::times::{Times, ms};
 
 /// The speech each round takes words from.
 const HEARD: Duration = Duration::from_secs(5);
 /// How much longer than its sound a sentence may take to play.
 const GRACE: Duration = Duration::from_secs(5);
+/// How often the phone's load is noted, so that what iOS ended the app over can
+/// be seen in what is left.
+const LOAD: Duration = Duration::from_secs(10);
 /// How long the microphone has to be heard from, before the test begins.
 const HEARD_WITHIN: Duration = Duration::from_secs(30);
 
@@ -85,6 +90,13 @@ impl Listening {
             over,
             ears: Some(ears),
         })
+    }
+}
+
+impl Listening {
+    /// Ends it, and gives when: what listens may take a moment more to stop.
+    fn end(self) -> f64 {
+        now()
     }
 }
 
@@ -237,16 +249,23 @@ fn played(length: Duration, how: Played) -> String {
 /// person can then be told to lock the phone, and the sound keeps the app
 /// going. It is left open, for iOS may pause the app the moment it closes.
 pub(crate) fn run(bench: &Bench, plan: &Plan) -> Result<()> {
+    let mut worked = Worked::default();
+    let loads = loads(bench, worked.clone())?;
     let finder = SpeechFinder::new(&bench.models)?;
     let tally = Arc::new(Mutex::new(Tally::default()));
-    let ears = Ears::new(Box::new(finder), Arc::clone(&tally), bench.clone());
+    let steps = Steps {
+        tally: Arc::clone(&tally),
+        bench: bench.clone(),
+    };
+    let ears = Ears::new(Box::new(finder), steps.clone());
     let listening = Listening::new(bench, ears)?;
     heard(bench, &tally, plan.microphone, HEARD_WITHIN)?;
 
+    bench.say("The models are being loaded");
     let transcriber = Transcriber::new(&bench.models)?;
     let speaker = Speaker::new(&bench.models)?;
     let speech = passage(&speaker, HEARD)?;
-    let (talk, worked) = talk(bench, &speech[..SAMPLE], plan.every)?;
+    let talk = talk(&steps, &speech[..SAMPLE], plan.every, &worked)?;
     let _ = listening.says.send(Said::Talk(Box::new(talk)));
     let speech = first(&speech, HEARD);
     if bench.stopped() {
@@ -272,21 +291,57 @@ pub(crate) fn run(bench: &Bench, plan: &Plan) -> Result<()> {
         tally.warm(at_first.heat);
     }
     bench.begin(plan.length);
-    let rounds = rounds(bench, plan, &tally, &worked, &round)?;
-    drop(listening);
-    locked(&tally).finish(now());
-    summed_up(bench, plan, &locked(&tally), &rounds)
+    let rounds = rounds(bench, plan, &tally, &mut worked, &round)?;
+    drop(loads);
+    let over = listening.end();
+    locked(&tally).finish(over);
+    summed_up(bench, plan, &locked(&tally), &rounds, worked.all())
 }
 
-fn talk(bench: &Bench, voice: &[f32], every: Duration) -> Result<(Talk, Worked)> {
+/// Notes the phone's load every [`LOAD`], until dropped.
+fn loads(bench: &Bench, mut worked: Worked) -> std::io::Result<Ticks> {
+    let bench = bench.clone();
+    let mut last = bench.phone.condition().ok().map(|c| (Instant::now(), c));
+    Ticks::every(LOAD, move || {
+        let Ok(phone) = bench.phone.condition() else {
+            return;
+        };
+        let at = Instant::now();
+        let cpu = last
+            .replace((at, phone))
+            .map(|(before, was)| processor(at - before, was, phone));
+        bench.note(load(&phone, cpu, worked.take()));
+    })
+}
+
+/// How much of one core the app used between two looks `apart`, in percent.
+fn processor(apart: Duration, was: Condition, is: Condition) -> f64 {
+    let worked = is.cpu_millis.saturating_sub(was.cpu_millis) as f64 / 1_000.0;
+    100.0 * worked / apart.as_secs_f64().max(1e-9)
+}
+
+fn load(phone: &Condition, cpu: Option<f64>, work: Work) -> String {
+    let share = |share: Option<f64>| share.map_or("-".into(), |s| format!("{s:.0}%"));
+    format!(
+        "load: {} MB, heat {}, CPU {}, VoxLock busy {}",
+        megabytes(phone.memory),
+        phone.heat,
+        share(cpu),
+        share(work.busy())
+    )
+}
+
+fn talk(steps: &Steps, voice: &[f32], every: Duration, worked: &Worked) -> Result<Talk> {
+    let bench = &steps.bench;
     let speakers = Embedder::new(&bench.models)?;
     let voxlock = with_sample(&bench.folder, voice, |sample| {
         Voxlock::new(&bench.models, sample, 1)
     })?;
-    Talk::new(Box::new(voxlock), Arc::new(speakers), voice, every)
+    let (voxlock, speakers) = (Box::new(voxlock), Arc::new(speakers));
+    Talk::new(voxlock, speakers, voice, every, worked, steps)
 }
 
-fn summed_up(bench: &Bench, plan: &Plan, tally: &Tally, rounds: &Rounds) -> Result<()> {
+fn summed_up(bench: &Bench, plan: &Plan, tally: &Tally, rounds: &Rounds, work: Work) -> Result<()> {
     let ran = bench.elapsed();
     let verdict = if !plan.microphone {
         "NOT TESTED: this was a simulator, whose microphone gives only silence".into()
@@ -297,9 +352,10 @@ fn summed_up(bench: &Bench, plan: &Plan, tally: &Tally, rounds: &Rounds) -> Resu
     };
     bench.say(format!("\nMicrophone: {verdict}"));
     bench.say(format!("In {}: {tally}", clock(ran)));
-    if tally.deaf {
-        bench.say("Voice detector: FAILED: it broke on the way");
+    for name in &tally.broke {
+        bench.say(format!("FAILED: {name} broke on the way"));
     }
+    bench.say(format!("Voice separation: {}", work.verdict()));
     if !bench.stopped() {
         bench.say(format!("Rounds: {}", rounds.verdict(plan)));
     }
@@ -333,10 +389,10 @@ fn summed_up(bench: &Bench, plan: &Plan, tally: &Tally, rounds: &Rounds) -> Resu
 }
 
 /// Which round is next, when `n` would be: those long overdue, as after iOS
-/// paused the app, are passed over.
-fn next(n: u32, elapsed: Duration, every: Duration) -> u32 {
-    let going = elapsed.as_secs_f64() / every.as_secs_f64().max(1e-9);
-    n.max(going as u32)
+/// paused the app, are passed over, but none that was never to be.
+fn next(n: u32, elapsed: Duration, plan: &Plan) -> u32 {
+    let going = elapsed.as_secs_f64() / plan.every.as_secs_f64().max(1e-9);
+    n.max((going as u32).min(plan.rounds()))
 }
 
 /// A round at the start and each time one is due, until the plan's end or
@@ -345,7 +401,7 @@ fn rounds(
     bench: &Bench,
     plan: &Plan,
     tally: &Mutex<Tally>,
-    worked: &Worked,
+    worked: &mut Worked,
     round: &Round,
 ) -> Result<Rounds> {
     let mut all = Rounds::default();
@@ -359,7 +415,7 @@ fn rounds(
         if bench.stopped() || plan.every * n > plan.length {
             return Ok(all);
         }
-        let going = next(n, bench.elapsed(), plan.every);
+        let going = next(n, bench.elapsed(), plan);
         if going > n {
             bench.note(format!("{} rounds were overdue, and left out", going - n));
             all.left_out += going - n;
@@ -404,12 +460,46 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_load_has_what_ios_ends_an_app_over() {
+        let was = Condition {
+            cpu_millis: 1_000,
+            ..Condition::default()
+        };
+        let is = Condition {
+            memory: 612_000_000,
+            cpu_millis: 15_300,
+            ..Condition::default()
+        };
+        let cpu = processor(Duration::from_secs(10), was, is);
+        assert_eq!(
+            load(&is, Some(cpu), Work::default()),
+            "load: 612 MB, heat nominal, CPU 143%, VoxLock busy -"
+        );
+    }
+
+    #[test]
+    fn it_ends_when_told_to_not_once_what_listens_has_stopped() {
+        let slow = Duration::from_millis(700);
+        let listening = Listening {
+            says: channel().0,
+            over: Arc::default(),
+            ears: Some(std::thread::spawn(move || std::thread::sleep(slow))),
+        };
+        let told = now();
+        let over = listening.end();
+        assert!(over - told < 0.3, "{}", over - told);
+        assert!(now() - told > 0.6, "it still waits for what listens");
+    }
+
+    #[test]
     fn rounds_long_overdue_are_passed_over() {
         let s = Duration::from_secs;
-        assert_eq!(next(3, s(180), s(60)), 3);
-        assert_eq!(next(3, s(200), s(60)), 3);
-        assert_eq!(next(3, s(500), s(60)), 8);
-        assert_eq!(next(3, s(10), s(60)), 3);
+        let plan = Plan::default();
+        assert_eq!(next(3, s(180), &plan), 3);
+        assert_eq!(next(3, s(200), &plan), 3);
+        assert_eq!(next(3, s(500), &plan), 8);
+        assert_eq!(next(3, s(10), &plan), 3);
+        assert_eq!(next(3, s(5_000), &plan), 16, "there are 16 in all");
     }
 
     #[test]
@@ -433,7 +523,14 @@ mod tests {
             took: vec![took(0, 300), took(1, 450), took(2, 900)],
             ..Rounds::default()
         };
-        summed_up(&bench, &Plan::default(), &Tally::default(), &rounds).unwrap();
+        summed_up(
+            &bench,
+            &Plan::default(),
+            &Tally::default(),
+            &rounds,
+            Work::default(),
+        )
+        .unwrap();
         let text = said.text();
         assert!(text.contains("Microphone: FAILED"), "{text}");
         assert!(
@@ -471,11 +568,12 @@ mod tests {
              1 not played to the end"
         );
         let (bench, said) = bench();
-        let mut deaf = Tally::default();
-        deaf.deaf = true;
-        summed_up(&bench, &plan, &deaf, &some).unwrap();
+        let mut tally = Tally::default();
+        tally.broke.push("the voice detector");
+        summed_up(&bench, &plan, &tally, &some, Work::default()).unwrap();
         assert_eq!(said.lines("Rounds: FAILED"), 1);
-        assert_eq!(said.lines("Voice detector: FAILED"), 1);
+        assert_eq!(said.lines("FAILED: the voice detector broke"), 1);
+        assert_eq!(said.lines("Voice separation: not measured"), 1);
     }
 
     #[test]
@@ -485,7 +583,14 @@ mod tests {
             microphone: false,
             ..Plan::default()
         };
-        summed_up(&bench, &plan, &Tally::default(), &Rounds::default()).unwrap();
+        summed_up(
+            &bench,
+            &plan,
+            &Tally::default(),
+            &Rounds::default(),
+            Work::default(),
+        )
+        .unwrap();
         assert_eq!(said.lines("Microphone: NOT TESTED"), 1);
         assert_eq!(said.lines("passes"), 0);
     }

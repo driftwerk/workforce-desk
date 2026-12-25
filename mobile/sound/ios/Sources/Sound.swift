@@ -1,4 +1,5 @@
 import AVFoundation
+import CallKit
 import Tauri
 import UIKit
 
@@ -29,7 +30,9 @@ final class Sound {
   private var tell: ((JsonObject) -> Void)?
   /// Why it last couldn't start, said once however often it is tried again.
   private var failure: String?
+  private var failures = 0
   private var retrying = false
+  private let calls = CXCallObserver()
 
   private init() {
     on(AVAudioSession.interruptionNotification, interrupted)
@@ -184,14 +187,15 @@ final class Sound {
     letGo()
     tell = nil
     failure = nil
+    failures = 0
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
   }
 
   /// Starts the engine again if it has stopped, or another if the last couldn't
-  /// be made.
+  /// be made or won't start.
   private func goOn(_ why: String) {
-    guard let engine else { return startAfresh(why) }
-    guard !engine.isRunning else { return }
+    if let engine, engine.isRunning { return }
+    guard let engine, failures < 3 else { return startAfresh(why) }
     attempt(why) {
       try session.setActive(true)
       try listen(engine)
@@ -207,8 +211,10 @@ final class Sound {
     do {
       try start()
       failure = nil
+      failures = 0
       started(why)
     } catch {
+      failures += 1
       let reason = said(error)
       if failure != reason {
         failure = reason
@@ -218,13 +224,15 @@ final class Sound {
     }
   }
 
-  /// iOS says nothing more once a start has failed, so it is tried again until
-  /// it works or the sound is closed.
+  /// iOS says nothing more once a start has failed, and doesn't always say that
+  /// an interruption is over, so it is tried again until it works or the sound
+  /// is closed. A call is left alone until it has ended.
   private func tryAgain() {
     guard !retrying, tell != nil else { return }
     retrying = true
     queue.asyncAfter(deadline: .now() + 5) {
       self.retrying = false
+      guard !self.calls.calls.contains(where: { !$0.hasEnded }) else { return self.tryAgain() }
       self.goOn("on trying again")
     }
   }
@@ -239,7 +247,7 @@ final class Sound {
       .flatMap(AVAudioSession.InterruptionType.init)
     guard type == .ended else {
       tell?(["kind": "interrupted"])
-      return
+      return tryAgain()
     }
     let options = AVAudioSession.InterruptionOptions(
       rawValue: info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)

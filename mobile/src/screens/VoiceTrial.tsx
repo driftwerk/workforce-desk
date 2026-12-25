@@ -18,14 +18,22 @@ const minutes = (n: number): string => (n === 1 ? "1 minute" : `${n} minutes`);
 const refusal = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const sentence = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 
-/** Whether the last run in `notes` came to its end. */
-const finished = (notes: string): boolean => notes.endsWith("\nEnd: finished\n");
+/** How each run in `notes` ended, in the words the trial keeps. */
+const ends = (notes: string): string[] => [...notes.matchAll(/^End: (.*)$/gm)].map((end) => end[1]!);
+export const FINISHED = "finished";
+export const STOPPED = "stopped by hand";
+export const CUT_SHORT = "the app closed before this finished";
 
-type Step = TrialRun | "over";
+type Step = TrialRun | "cut" | "over";
 
 /** What the person does next. A timing that iOS cut short isn't asked for
  *  again: it would be cut short again. */
-const nextOf = ({ missing, speed, sound }: Trial): Step => (missing > 0 ? "fetch" : !speed ? "speed" : finished(sound) ? "over" : "sound");
+const nextOf = ({ missing, speed, sound }: Trial): Step => {
+  if (missing > 0) return "fetch";
+  if (ends(speed).every((how) => how === STOPPED)) return "speed";
+  const last = ends(sound).at(-1);
+  return last === FINISHED ? "over" : last === CUT_SHORT ? "cut" : "sound";
+};
 
 /** Tries Desk's voice on this phone, a step at a time. */
 export function VoiceTrial() {
@@ -43,7 +51,7 @@ export function VoiceTrial() {
   useEffect(() => setCopied(false), [found]);
   const wrong = problem ?? trial?.problem;
   const start = (run: TrialRun, mobileData = false) => void attempt(startVoiceTrial(run, mobileData));
-  const over = trial !== null && !trial.running && nextOf(trial) === "over";
+  const toSend = trial !== null && ["cut", "over"].includes(nextOf(trial));
   return (
     <main className="screen">
       <Bar title="Voice trial" />
@@ -54,11 +62,11 @@ export function VoiceTrial() {
         </p>
       )}
       {wrong?.includes("allowed to use the microphone") && <Button onPress={() => void openSettings()}>Open the iPhone’s Settings</Button>}
-      {trial && (trial.running ? <Running trial={trial} run={trial.running} stop={() => void attempt(stopVoiceTrial())} /> : <Next trial={trial} start={start} />)}
+      {trial && (trial.running ? <Running trial={trial} run={trial.running} stop={() => void attempt(stopVoiceTrial())} /> : <Next trial={trial} copied={copied} start={start} />)}
       {found && !trial?.running && (
         <section className="group">
           <h2 className="heading">Results</h2>
-          <Button kind={over ? "main" : "plain"} onPress={() => void attempt(copyVoiceTrial().then(() => setCopied(true)))}>
+          <Button kind={toSend ? "main" : "plain"} onPress={() => void attempt(copyVoiceTrial().then(() => setCopied(true)))}>
             {copied ? "Copied. Now paste them into a message" : "Copy the results"}
           </Button>
           <pre className="command">{found}</pre>
@@ -96,7 +104,7 @@ function Running({ trial, run, stop }: { trial: Trial; run: TrialRun; stop: () =
         ) : (
           <Card title="The microphone works">
             <p>Now play music in another app. Then lock the phone, and leave it.</p>
-            <p className="muted">{minutes(trial.minutesLeft)} left. Desk speaks about once a minute. Come back here when it’s over.</p>
+            <p className="muted">{minutes(trial.minutesLeft)} left. Desk speaks about once a minute. Say a few words now and then too. Come back here when it’s over.</p>
           </Card>
         ))}
       <Button onPress={stop}>Stop</Button>
@@ -104,7 +112,7 @@ function Running({ trial, run, stop }: { trial: Trial; run: TrialRun; stop: () =
   );
 }
 
-function Next({ trial, start }: { trial: Trial; start: (run: TrialRun, mobileData?: boolean) => void }) {
+function Next({ trial, copied, start }: { trial: Trial; copied: boolean; start: (run: TrialRun, mobileData?: boolean) => void }) {
   const size = megabytes(trial.missing);
   const timeAgain = <Button onPress={() => start("speed")}>Time the voice models again</Button>;
   switch (nextOf(trial)) {
@@ -146,11 +154,20 @@ function Next({ trial, start }: { trial: Trial; start: (run: TrialRun, mobileDat
           {timeAgain}
         </>
       );
+    case "cut":
+      return (
+        <>
+          <Card title="The sound test was cut short">
+            <p className="muted">The iPhone closed Desk before the test was over. Copy the results below and send them first: they help find out why. Then you can try again.</p>
+          </Card>
+          {copied && <Button onPress={() => start("sound")}>Do the sound test again</Button>}
+        </>
+      );
     case "over":
       return (
         <>
           <Card title="It’s over">
-            <p className="muted">Copy the results below, and send them.</p>
+            <p className="muted">Copy the results below, and send them. Then remove the voice models here, before the next update of Desk.</p>
           </Card>
           {timeAgain}
           <Button onPress={() => start("sound")}>Do the sound test again</Button>

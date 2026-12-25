@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { StubNative } from "../dev/native";
+import trialSource from "../trial/src/trial.rs?raw";
+import notesSource from "../trial/src/notes.rs?raw";
 import plugin from "../sound/ios/Sources/SoundPlugin.swift?raw";
-import { VoiceTrial } from "./screens/VoiceTrial";
+import { CUT_SHORT, FINISHED, STOPPED, VoiceTrial } from "./screens/VoiceTrial";
 
 const SPEED = "Speed\nEnd: finished\n";
 const SOUND = "Sound\nEnd: finished\n";
@@ -52,6 +54,7 @@ it("asks for one step at a time, and ends with the results to send", async () =>
   await screen.findByRole("button", { name: "Start the sound test" });
   act(() => native.setTrial({ sound: SOUND }));
   await screen.findByText("It’s over");
+  expect(screen.getByText(/send them.*Then remove the voice models.*before the next update/)).toBeDefined();
   expect(document.querySelector("pre")!.textContent).toBe(`${SPEED}\n${SOUND}`);
   press("Copy the results");
   expect(await screen.findByRole("button", { name: "Copied. Now paste them into a message" })).toBeDefined();
@@ -68,7 +71,7 @@ it("says to play music and lock the phone only once the microphone works", async
   act(() => native.setTrial({ minutesLeft: 15 }));
   const words = (await screen.findByText(/lock the phone/)).textContent!;
   expect(words.indexOf("music")).toBeLessThan(words.indexOf("lock"));
-  expect(screen.getByText(/15 minutes left/)).toBeDefined();
+  expect(screen.getByText(/15 minutes left.*Say a few words now and then/)).toBeDefined();
   act(() => native.setTrial({ minutesLeft: 1 }));
   expect(await screen.findByText(/1 minute left/)).toBeDefined();
   press("Stop");
@@ -85,6 +88,34 @@ it("says where to allow a microphone that was refused, and lets it be tried agai
   expect(button("Start the sound test")).not.toBeNull();
   press("Start the sound test");
   await waitFor(() => expect(button("Open the iPhone’s Settings")).toBeNull());
+});
+
+it("knows how a run ended by the words the trial keeps", () => {
+  expect(trialSource).toContain(`"${FINISHED}"`);
+  expect(trialSource).toContain(`"${STOPPED}"`);
+  expect(notesSource).toContain(`"${CUT_SHORT}"`);
+});
+
+it("asks for the results of a sound test that iOS cut short before it offers another", async () => {
+  native.setTrial({ missing: 0, speed: SPEED, sound: `${SOUND}\nSound\nEnd: ${CUT_SHORT}\n` });
+  render(<VoiceTrial />);
+  await screen.findByText("The sound test was cut short");
+  expect(button("Do the sound test again")).toBeNull();
+  expect(button("Start the sound test")).toBeNull();
+  press("Copy the results");
+  await screen.findByRole("button", { name: "Do the sound test again" });
+  press("Do the sound test again");
+  expect(await screen.findByText("Say a few words")).toBeDefined();
+});
+
+it("stays on timing when that was stopped, but not once it was done", async () => {
+  const stopped = `Speed\nEnd: ${STOPPED}\n`;
+  native.setTrial({ missing: 0, speed: stopped });
+  render(<VoiceTrial />);
+  expect(await screen.findByRole("button", { name: "Start the timing" })).toBeDefined();
+  expect(button("Start the sound test")).toBeNull();
+  act(() => native.setTrial({ speed: `${SPEED}\n${stopped}` }));
+  expect(await screen.findByRole("button", { name: "Start the sound test" })).toBeDefined();
 });
 
 it("removes what there is, though only part was fetched", async () => {

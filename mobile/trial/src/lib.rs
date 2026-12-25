@@ -10,6 +10,7 @@ mod pause;
 mod phone;
 mod sound;
 mod speed;
+mod step;
 mod talk;
 mod times;
 mod trial;

@@ -7,25 +7,20 @@ const TICK: Duration = Duration::from_secs(1);
 /// A tick later than this, and iOS had paused the app.
 const LATE: Duration = Duration::from_secs(5);
 
-/// Says each time iOS had paused the app, until dropped.
-pub(crate) struct Watch {
+/// Does something every so often on a thread of its own, until dropped.
+pub(crate) struct Ticks {
     over: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl Watch {
-    pub fn new(says: impl Fn(String) + Send + 'static) -> std::io::Result<Self> {
+impl Ticks {
+    pub fn every(each: Duration, mut act: impl FnMut() + Send + 'static) -> std::io::Result<Self> {
         let (over, rx) = channel();
         let thread = std::thread::Builder::new()
-            .name("voice-trial-watch".into())
+            .name("voice-trial-ticks".into())
             .spawn(move || {
-                let mut last = SystemTime::now();
-                while rx.recv_timeout(TICK) == Err(RecvTimeoutError::Timeout) {
-                    let now = SystemTime::now();
-                    if let Some(line) = paused(last, now) {
-                        says(line);
-                    }
-                    last = now;
+                while rx.recv_timeout(each) == Err(RecvTimeoutError::Timeout) {
+                    act();
                 }
             })?;
         Ok(Self {
@@ -35,11 +30,23 @@ impl Watch {
     }
 }
 
-impl Drop for Watch {
+/// Says each time iOS had paused the app, until dropped.
+pub(crate) fn pauses(says: impl Fn(String) + Send + 'static) -> std::io::Result<Ticks> {
+    let mut last = SystemTime::now();
+    Ticks::every(TICK, move || {
+        let now = SystemTime::now();
+        if let Some(line) = paused(last, now) {
+            says(line);
+        }
+        last = now;
+    })
+}
+
+impl Drop for Ticks {
     fn drop(&mut self) {
         self.over.take();
         if self.thread.take().is_some_and(|t| t.join().is_err()) {
-            tracing::error!("the trial's watch broke");
+            tracing::error!("what the trial does every so often broke");
         }
     }
 }
@@ -75,7 +82,7 @@ mod tests {
     #[test]
     fn it_ends_as_soon_as_it_is_dropped() {
         let started = std::time::Instant::now();
-        drop(Watch::new(|_| {}).unwrap());
+        drop(pauses(|_| {}).unwrap());
         assert!(started.elapsed() < TICK);
     }
 }

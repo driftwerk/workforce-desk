@@ -179,6 +179,8 @@ fn everything_is_measured() {
     };
     assert!(lines("speech for ", "speech for 0.0 s in 0"));
     assert!(lines("VoxLock on ", "VoxLock on 0.0 s"));
+    assert!(lines("Voice separation: busy ", "not measured"));
+    assert!(shown.sound.matches(" load: ").count() >= 3);
     let earlier = shown.sound;
 
     *phone.microphone.lock().unwrap() = Microphone::Dies(Duration::from_secs(30));
