@@ -9,7 +9,7 @@ import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
-import { confirms, isIdle, lastUnanswered, liveIn, SILENT, type Asked, type Line } from "../line";
+import { atWorkIn, confirms, isIdle, lastUnanswered, SILENT, type Asked, type Line } from "../line";
 import { useLines } from "../lines";
 import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
@@ -147,10 +147,10 @@ const useComputerWork = (place: Place, at: string, { boss, doing }: Agent, { tak
  *  word its agent writes doesn't draw the conversation anew. */
 const useOfLine = <T extends string | boolean | null>(at: string, pick: (line: Line) => T): T => useLines((s) => pick(s[at] ?? SILENT));
 
-const isAtWork = (line: Line): boolean => liveIn(line).length > 0;
-const isStalled = ({ turns }: Line): boolean => Object.values(turns).some((t) => t.state === "stalled");
+const isAtWork = (line: Line): boolean => atWorkIn(line).length > 0;
+const isStalled = ({ turns, isRenewing }: Line): boolean => !isRenewing && Object.values(turns).some((t) => t.state === "stalled");
 const stepOf = (line: Line): string | null => {
-  const { phase, step } = liveIn(line).at(-1)?.working ?? {};
+  const { phase, step } = atWorkIn(line).at(-1)?.working ?? {};
   return phase === "sending" ? null : (step ?? null);
 };
 

@@ -704,12 +704,12 @@ export const askAgain = async (key: string, { message, failed }: Unanswered): Pr
 
 /** Asks a workspace's agent to stop. The workspace doesn't say whether it
  *  did: what the conversation has a little later does. */
-const askToStop = (key: string): "asked" | null => {
-  if (!stopOn(key)) {
-    patch(key, { problem: NOT_CONNECTED });
+const askToStop = async (key: string): Promise<"asked" | null> => {
+  patch(key, { stopping: true, problem: null });
+  if (!(await stopOn(key))) {
+    patch(key, { stopping: false, problem: NOT_CONNECTED });
     return null;
   }
-  patch(key, { stopping: true, problem: null });
   const readAfter = async (): Promise<void> => {
     for (const ms of AFTER_STOP_MS) {
       await sleep(ms);

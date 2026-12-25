@@ -396,6 +396,110 @@ describe("what is being written", () => {
   });
 });
 
+describe("a turn that says nothing for long", () => {
+  const UNSURE = /can’t tell whether Scout is still working/;
+  const stops = () => screen.queryByRole("button", { name: "Stop Scout" });
+
+  /** Has one run, and what the workspace says first on later connections
+   *  come only as `held` is called, but for what `isHeld` lets by. */
+  const running = async (hub: RemoteHub, isHeld: (type: string) => boolean): Promise<{ held: (() => void)[] }> => {
+    const held: (() => void)[] = [];
+    await open();
+    await settled();
+    hub.does.push("works");
+    await write("Take your time");
+    await has(() => hub.write("Half of it, "));
+    const real = native.hubs.get("w")!;
+    native.hubs.set("w", { ...real, socket: (path, say) => real.socket(path, (frame) => (isHeld((frame as { type: string }).type) ? void held.push(() => say(frame)) : say(frame))) });
+    return { held };
+  };
+  /** To the moment its connection is made anew. */
+  const untilRenewed = () => pass(120_500);
+
+  it("is back, with its words, when the workspace says late that it runs", async () => {
+    const hub = joins("w");
+    const { held } = await running(hub, (type) => type === "turn_snapshot");
+    await untilRenewed();
+    await pass(25_000);
+    expect(stops()).toBeNull();
+    await has(() => held.at(-1)!());
+    expect(stops()).not.toBeNull();
+    expect(within(talk()).getByText("Half of it,")).toBeDefined();
+    await has(() => {
+      hub.write("and the rest");
+      hub.end();
+    });
+    await pass(1_000);
+    expect(within(talk()).getAllByText("Half of it, and the rest")).toHaveLength(1);
+    expect(stops()).toBeNull();
+  });
+
+  it("shows its answer at its end, though the workspace never said that it ran", async () => {
+    const hub = joins("w");
+    await running(hub, (type) => type === "turn_snapshot");
+    await untilRenewed();
+    await pass(25_000);
+    await has(() => {
+      hub.write("and the rest");
+      hub.end();
+    });
+    await pass(1_000);
+    expect(within(talk()).getByText("Half of it, and the rest")).toBeDefined();
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("stays stopped once the person stopped it, though the workspace says that it runs", async () => {
+    const hub = joins("w");
+    await running(hub, () => false);
+    hub.stops = false;
+    press("Stop Scout");
+    await act(async () => void press("Stop"));
+    await has(() => hub.say("scout", { type: "turn_snapshot", text: "Half of it, ", turn_ref: hub.turn!.ref }));
+    expect(stops()).toBeNull();
+  });
+
+  it("is shown at work while this phone asks whether it is, for a few seconds", async () => {
+    const hub = joins("w");
+    const { held } = await running(hub, () => true);
+    await untilRenewed();
+    await pass(2_000);
+    expect(held.length).toBeGreaterThan(0);
+    expect(stops()).not.toBeNull();
+    expect(screen.queryAllByText(UNSURE)).toEqual([]);
+    await pass(4_000);
+    expect(stops()).toBeNull();
+    expect(screen.getAllByText(UNSURE).length).toBeGreaterThan(0);
+  });
+
+  it("can’t be told to run once its connection is lost, also while this phone asks", async () => {
+    const hub = joins("w");
+    await running(hub, () => true);
+    await untilRenewed();
+    await has(() => native.cut("w"));
+    expect(stops()).toBeNull();
+    expect(screen.getAllByText(UNSURE).length).toBeGreaterThan(0);
+  });
+
+  it.each([true, false])("is stopped as soon as it’s connected again, or it’s said that it couldn’t be: %s", async (connects) => {
+    const hub = joins("w");
+    const { held } = await running(hub, () => true);
+    await untilRenewed();
+    press("Stop Scout");
+    await act(async () => void press("Stop"));
+    const cancels = () => hub.heard.filter((f) => f.type === "cancel");
+    expect(cancels()).toEqual([]);
+    if (connects) {
+      await has(() => held.splice(0).forEach((says) => says()));
+      expect(cancels()).toHaveLength(1);
+      expect(stops()).toBeNull();
+      return;
+    }
+    await pass(5_000);
+    expect(cancels()).toEqual([]);
+    expect(screen.getByText("This phone isn’t connected to it just now. Try again in a moment.")).toBeDefined();
+  });
+});
+
 describe("a message to a workspace", () => {
   it("goes again, once, when the connection went before it was kept", async () => {
     const hub = joins("w");
@@ -848,6 +952,18 @@ describe("a message to a workspace", () => {
     await pass(20_000);
     expect(sentTo(hub)).toEqual([]);
     expect(waiting("w")).toMatchObject([{ state: "refused" }]);
+  });
+
+  it("turned away isn’t tried again at once as its own turn is said to end", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("busy", "busy");
+    await write("After you");
+    await screen.findByText(/it’s still busy/);
+    await has(() => hub.say("scout", { type: "turn_end", turn_ref: sentTo(hub)[0]!.turn_ref }));
+    await pass(1_000);
+    expect(sentTo(hub)).toHaveLength(1);
   });
 
   it("that waits isn’t tried each time someone else’s is turned away", async () => {

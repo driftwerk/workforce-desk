@@ -24,13 +24,16 @@ export interface Line {
   features: ReadonlySet<string> | null;
   /** Whether a turn that still ran would have said so by now. */
   isSettled: boolean;
+  /** Whether this phone has just begun to connect it anew of its own accord:
+   *  what ran then is taken to run still. */
+  isRenewing: boolean;
   /** The turns under way, whoever began each, and those over that the
    *  conversation wasn't read since. */
   turns: Record<string, Heard>;
   asked: Asked | null;
 }
 
-export const SILENT: Line = { session: null, features: null, isSettled: false, turns: {}, asked: null };
+export const SILENT: Line = { session: null, features: null, isSettled: false, isRenewing: false, turns: {}, asked: null };
 
 /** What came of a message that was sent:
  *  - `unsent`: it never left this phone;
@@ -111,6 +114,9 @@ const ENDS_OWN = new Set([...ENDS, "stream_end", "message"]);
 const isLive = ({ state }: Turn): boolean => state === "live";
 
 export const liveIn = ({ turns }: Line): Heard[] => Object.values(turns).filter(isLive);
+
+/** The turns to show as under way. */
+export const atWorkIn = ({ turns, isRenewing }: Line): Heard[] => Object.values(turns).filter((t) => isLive(t) || (isRenewing && t.state === "stalled"));
 
 /** `turns` as far as can be told while nothing is heard of them. */
 const unheard = (turns: Line["turns"]): Line["turns"] =>
