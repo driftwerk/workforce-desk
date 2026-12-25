@@ -15,10 +15,18 @@ describe("what waits on the person", () => {
     const items = [
       item("i1", { approval: { batch: "b1", card: "c", since: "" } }),
       item("i2", { plan: { id: "p1", revision: 2 } }),
-      item("i3", { session: "s1" }),
+      item("i3", { session: "s1", kind: "approval" }),
+      item("i5", { session: "s1" }),
       item("i4", { approval: { batch: "b2", card: "c", since: "" } }),
     ];
-    expect(waitingOn("mac", { floor: needs, items }).map((w) => w.key).sort()).toEqual(["floor/batch", "floor/plan", "floor/session", "list/i4"]);
+    expect(waitingOn("mac", { floor: needs, items }).map((w) => w.key).sort()).toEqual(["floor/batch", "floor/plan", "floor/session", "list/i4", "list/i5"]);
+  });
+
+  it("shows a session's question by the list's item that answers it, with its choices, once", () => {
+    const asks = floor(need("ask", { who: { kind: "session", id: "s1", name: "s1", engine: "claude" }, answer: { kind: "reply" } as Need["answer"] }));
+    const given = item("i", { session: "s1", choices: [{ label: "Ship it", suggested: true }] });
+    expect(waitingOn("mac", { floor: asks, items: [given] }).map((w) => w.key)).toEqual(["list/i"]);
+    expect(waitingOn("mac", { floor: asks, items: [{ ...given, choices: [] }] }).map((w) => w.key)).toEqual(["floor/ask"]);
   });
 
   it("puts off a card's requests with the item that decides them, and lists them again once that is settled", () => {
@@ -28,7 +36,7 @@ describe("what waits on the person", () => {
     expect(waitingOn("mac", { floor: needs, items: [item("i", { ...card, state: "dismissed" })] }).map((w) => w.key)).toEqual(["floor/batch"]);
   });
 
-  it("never puts off what a session asks for an item only about that session", () => {
+  it("never puts off what a session asks to allow for an item only about that session", () => {
     const needs = floor(need("session", { who: { kind: "session", id: "s1", name: "s1", engine: "claude" } }));
     expect(waitingOn("mac", { floor: needs, items: [item("i", { session: "s1", state: "snoozed" })] }).map((w) => w.key)).toEqual(["floor/session"]);
   });

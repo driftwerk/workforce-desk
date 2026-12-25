@@ -987,7 +987,7 @@ describe("a card in a chat", () => {
 
   it("leaves what a session waits on to Needs you, which can allow it", async () => {
     const waits = need("n", { who: { kind: "session", id: "one", name: "one" } } as Partial<Need>);
-    await chat({ messages: [says("**Needs you.** Run it?", asks())], needs: [waits], items: [item("i", { title: "Run it?", session: "one" })] });
+    await chat({ messages: [says("**Needs you.** Run it?", asks())], needs: [waits], items: [item("i", { title: "Run it?", kind: "approval", session: "one" })] });
     expect(await log().findByText("Answer this in Needs you.")).toBeDefined();
     expect(log().queryByRole("button")).toBeNull();
   });
