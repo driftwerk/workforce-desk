@@ -1255,13 +1255,16 @@ describe("a message a workspace kept and never answered", () => {
     await screen.findByText(/^Seeing whether/);
     const real = native.hubs.get("w")!;
     const { useLines } = await import("./lines");
+    let isNear = false;
     let isCut = false;
+    useLines.subscribe((all) => (isNear ||= !!all["w/scout"]?.isSettled));
     native.hubs.set("w", {
       ...real,
       fetch: async (...asked) => {
-        if (!isCut && asked[1].includes("/conversations/") && useLines.getState()["w/scout"]?.isSettled) {
+        if (isNear && !isCut && asked[1].includes("/conversations/")) {
           isCut = true;
-          native.cut("w");
+          setTimeout(() => native.cut("w"), 0);
+          await new Promise((resolve) => setTimeout(resolve, 50));
         }
         return real.fetch(...asked);
       },
