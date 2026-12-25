@@ -23,7 +23,7 @@ import {
   useBossWork,
   useBossWorks,
 } from "./bossState";
-import { notesAway } from "./BossConversation";
+import { NoticeRow, notesAway, wholeReplyOf } from "./BossConversation";
 import { DmThreadPanel } from "./DmThread";
 import { DirectMessage, Rooms, waitsInQueue } from "./Rooms";
 import { bossKey, threadKey } from "../chat/thread";
@@ -1086,5 +1086,31 @@ describe("a boss's turn answering you in a thread", () => {
     expect(waitsInQueue({ ...base, files: true })).toBe(false);
     expect(waitsInQueue({ ...base, followsUp: false, files: true })).toBe(true);
     expect(waitsInQueue({ ...base, busy: false, followsUp: false, files: true })).toBe(false);
+  });
+});
+
+describe("a turn's notice whose whole reply is kept beside it", () => {
+  const session = "5f0c2a8e-31b4-4c8e-9d61-0a7b6c2e9f10";
+  const text = `“Atlas” (session ${session.toUpperCase()}) finished its turn.\nIt works in folder ~/dev/web.\nFixed the session cookie expiry.\nWhole reply: 18,420 characters — crew.read {"digest_id":"d1"}.`;
+  const notice: ChatMessage = { id: "n1", role: "assistant", content: text, at: "2026-12-24T14:02:00Z", status: "complete", tools: [], delivery: "notice", notice: "turn_end" };
+
+  it("names the session whose reply it is", () => {
+    expect(wholeReplyOf(text)).toBe(session);
+    expect(wholeReplyOf(`“Atlas” (session ${session}) finished its turn.\nIts reply:\nMerged.`)).toBeNull();
+    expect(wholeReplyOf("Whole reply: 120 characters.")).toBeNull();
+  });
+
+  it("opens the session from Whole reply, when the session is here", () => {
+    const open = vi.fn();
+    useDesk.setState({ sessions: { [session]: { id: session, name: "Atlas", cwd: "/w" } as never }, open });
+    render(<NoticeRow message={notice} />);
+    fireEvent.click(screen.getByRole("button", { name: "Whole reply ›" }));
+    expect(open).toHaveBeenCalledWith(session);
+  });
+
+  it("offers no link to a session that isn't here", () => {
+    useDesk.setState({ sessions: {} });
+    render(<NoticeRow message={notice} />);
+    expect(screen.queryByRole("button", { name: "Whole reply ›" })).toBeNull();
   });
 });

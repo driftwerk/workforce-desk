@@ -24,7 +24,7 @@ import { drainer } from "../rooms/engine";
 import { themeUnwanted, themeWanted } from "../theme/handOver";
 import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
-import { announceElsewhere, bossTold, readAloud, readUpdate } from "../voice/useVoice";
+import { announceElsewhere, bossTold, quickTold, readAloud, readUpdate } from "../voice/useVoice";
 import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
@@ -118,7 +118,7 @@ export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | und
 
 /** Reads `said`, delivered as `d` by `agent` on `hub`, aloud: a boss's own
  *  words to you in its DM, or a thread of it, as its answer to what you
- *  said to it aloud there; announced, while you talk with the boss in
+ *  said to it aloud there, and a quick reply as said ahead of it; announced, while you talk with the boss in
  *  another of its conversations; else what the hub says is to be heard,
  *  else as an update, when you hear `agent`'s. */
 export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: HubMessage | undefined) {
@@ -127,6 +127,7 @@ export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: Hub
   const parent = threadParent(d.channel);
   const key = d.channel === DESK_DM ? agentKey(agent) : parent ? threadKey(agentKey(agent), parent) : null;
   if (key && said.mark?.told && bossTold(key, d.messageId, text)) return;
+  if (key && d.kind === "quick_reply" && quickTold(key, d.messageId, text)) return;
   if (key && announceElsewhere(agent, key, d.kind, said, text)) return;
   if (d.spoken) readAloud(agent, text);
   else readUpdate(hub, agent, d.kind, said, text);

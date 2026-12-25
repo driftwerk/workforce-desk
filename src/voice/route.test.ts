@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyConversation, type ConversationState, type Turn } from "../chat/conversation";
 import { agentKey, type Agent, type ChatMessage } from "../chat/types";
-import { asked, failureIn, forModel, hearingIn, missingAgent, newAnswers, resolveAgent, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
+import { added, asked, failureIn, forModel, hearingIn, missingAgent, newAnswers, resolveAgent, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
 
 const roster: Agent[] = [
   { hubId: "acme", id: "atlas", name: "Atlas", model: null, provider: null, isDefault: false },
@@ -174,5 +174,21 @@ describe("hearingIn", () => {
     expect(hearingIn("a", ["a"], { a: "es" })).toEqual({ learning: "es" });
     expect(hearingIn("a", ["a"], {})).toBe("multilingual");
     expect(hearingIn("a", [], { a: "es" })).toBe("english");
+  });
+});
+
+describe("what an answer adds to a quick reply already said", () => {
+  it("is the rest of an answer that opens with its words, whatever their spacing or case", () => {
+    expect(added("Prod is checked;  staging is next.", "prod is checked; staging\nis next. Both are green.")).toBe("Both are green.");
+  });
+
+  it("is nothing of an answer that only repeats it", () => {
+    expect(added("Prod is checked.", "Prod is checked.")).toBe("");
+  });
+
+  it("is all of an answer that doesn't open with it, or is shorter", () => {
+    expect(added("Prod is checked.", "Staging is next. Prod is checked.")).toBe("Staging is next. Prod is checked.");
+    expect(added("Prod is checked and green.", "Prod is checked.")).toBe("Prod is checked.");
+    expect(added("", "Prod is checked.")).toBe("Prod is checked.");
   });
 });
