@@ -31,6 +31,15 @@ describe("where a notification's Open goes", () => {
     expect(openingOf({ agentKey: "dw/ada" })).toEqual({ agent: "dw/ada" });
   });
 
+  it("finds a machine's session by its own id, under the key Desk holds it by", () => {
+    useDesk.setState({ sessions: { "box/s-2": { id: "s-2" } as never, "s-3": { id: "s-3" } as never, "a/s-4": { id: "s-4" } as never, "b/s-4": { id: "s-4" } as never } });
+    expect(openingOf({ agentKey: "dw/ada", open: { session: "s-2" } })).toEqual({ session: "box/s-2" });
+    expect(openingOf({ agentKey: "dw/ada", open: { session: "s-3" } })).toEqual({ session: "s-3" });
+    expect(openingOf({ agentKey: "dw/ada", open: { session: "s-4" } })).toEqual({ agent: "dw/ada" });
+    openNotice({ agentKey: "dw/ada", open: { session: "s-2" } });
+    expect(openTarget).toHaveBeenCalledWith({ kind: "session", sessionId: "box/s-2" });
+  });
+
   it("opens a web address as a chat's links do, leaving Desk where it is", () => {
     openNotice({ agentKey: "dw/ada", messageId: "m1", open: { url: "https://x.dev/pr/1" } });
     expect(openLink).toHaveBeenCalledWith("https://x.dev/pr/1");
