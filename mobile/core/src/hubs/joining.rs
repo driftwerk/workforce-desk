@@ -93,7 +93,11 @@ pub(super) fn given(
         .ok_or(End::NotAWorkspace)?;
     let page = approval_page(hub, &answer.body["approve_url"]).ok_or(End::TooOld)?;
     Ok(Given {
-        pending: Pending { code, page },
+        pending: Pending {
+            id: Uuid::new_v4(),
+            code,
+            page,
+        },
         name: text(&answer.body["name"]),
     })
 }

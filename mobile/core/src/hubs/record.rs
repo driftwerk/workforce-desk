@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
+use super::GivenUp;
 use super::door::Token;
 use crate::names::Names;
 
@@ -33,6 +34,8 @@ impl Access {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Pending {
+    /// Names this code where the code itself mustn't be.
+    pub(super) id: Uuid,
     pub(super) code: String,
     pub(super) page: Url,
 }
@@ -86,16 +89,26 @@ pub(super) fn shown_address(hub: &Url) -> String {
 }
 
 impl Record {
-    pub(super) fn new(address: Url) -> Self {
+    /// One this phone was connected to before is known there by `client_id`.
+    pub(super) fn new(address: Url, client_id: Option<Uuid>) -> Self {
         Self {
             id: Uuid::new_v4(),
             address,
-            client_id: Uuid::new_v4(),
+            client_id: client_id.unwrap_or_else(Uuid::new_v4),
             names: Names::default(),
             person: None,
             access: None,
             pending: None,
         }
+    }
+
+    pub(super) fn code_id(&self) -> Option<Uuid> {
+        self.pending.as_ref().map(|pending| pending.id)
+    }
+
+    pub(super) fn gives_up(&mut self) -> GivenUp {
+        let code = self.pending.take().map(|pending| pending.id);
+        GivenUp { hub: self.id, code }
     }
 
     pub(super) fn is_of(&mut self, person: Option<PairedAs>) {

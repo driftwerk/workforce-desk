@@ -28,6 +28,8 @@ pub(crate) mod testing {
     pub(crate) struct Keychain {
         pub(crate) items: Arc<Mutex<HashMap<String, Vec<u8>>>>,
         pub(crate) locked: Arc<AtomicBool>,
+        /// Whether it deletes nothing, though it can be written.
+        pub(crate) keeps: Arc<AtomicBool>,
     }
 
     impl Keychain {
@@ -50,6 +52,9 @@ pub(crate) mod testing {
         }
 
         fn delete(&self, name: &str) -> Result<(), Unreadable> {
+            if self.keeps.load(Ordering::SeqCst) {
+                return Err(Unreadable("kept".into()));
+            }
             self.unlocked()?.remove(name);
             Ok(())
         }
