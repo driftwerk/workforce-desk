@@ -341,12 +341,12 @@ export const KEY_REFUSED = "key_refused";
 /** Whether `e` is the hub refusing a change only a move may make. */
 export const crossesBoss = (e: unknown): boolean => e instanceof HubError && e.status === 409 && e.code === CROSSES_BOSS;
 
-/** What a hub said when it refused: its JSON `error` when it gives one,
- *  else a plain-text body as written (never JSON or a web page), else the
- *  status line. */
 /** What a refusal says that gives no reason. */
 export const NO_REASON = "Desk couldn’t do that.";
 
+/** What a hub said when it refused: its JSON `error` when it gives one,
+ *  else a plain-text body as written (never JSON or a web page), else the
+ *  status line. */
 export const refusal = async (res: Response): Promise<HubError> => {
   const text = (await res.text().catch(() => "")).trim();
   let message = text.startsWith("<") ? "" : text;

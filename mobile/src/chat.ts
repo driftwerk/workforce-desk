@@ -248,11 +248,14 @@ const unread = async (key: string, e: unknown): Promise<void> => {
   else if (!isOnWorkspace(key)) await readWhoIsThere(partsOf(key).place);
 };
 
-/** `box` with what was given up for want of its agent or of conversations, now
- *  that `key` could be read: it goes after all, looked for first. */
+/** Whether a workspace's message was given up for want of its agent or of
+ *  conversations. */
+const isGivenUp = (m: Outgoing): boolean => isTheirs(m) && (m.why === NOT_TAKEN || m.why === TOO_OLD);
+
+/** `box` with what was given up so, now that `key` could be read: it goes
+ *  after all, looked for first. */
 const revived = (key: string, box: Outbox): Outbox => {
   const place = placeOf(partsOf(key).place);
-  const isGivenUp = (m: Outgoing): boolean => isTheirs(m) && (m.why === NOT_TAKEN || m.why === TOO_OLD);
   if (!place || !isWorkspace(place) || isIn(place, partsOf(key).id) === false || !box.some(isGivenUp)) return box;
   return box.map((m) => (isGivenUp(m) ? { ...m, state: "waiting", why: undefined } : m));
 };
@@ -574,18 +577,30 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
 const askAnew = async (key: string, message: ChatMessage): Promise<void> => {
   const letGo = follow(key);
   patch(key, { checking: true });
-  const isUnanswered = async (): Promise<boolean> => {
-    if ((await readChat(key)) || lastUnanswered(readOf(key).messages)?.message.id !== message.id) return false;
+  /** Null when that can't be told just now. */
+  const isUnanswered = async (): Promise<boolean | null> => {
+    const unsaid = (e: unknown): false | null => (isLasting(e) ? false : null);
+    const first = await readChat(key);
+    if (first) return unsaid(first);
+    if (lastUnanswered(readOf(key).messages)?.message.id !== message.id) return false;
     const stands = await standsOn(key);
-    if (stands === null) patch(key, { problem: NOT_CONNECTED });
-    if (stands !== "idle" || (await readChat(key))) return false;
+    if (stands !== "idle") return stands === null ? null : false;
+    const second = await readChat(key);
+    if (second) return unsaid(second);
     return unansweredIn(readOf(key).messages, lineOf(key))?.message.id === message.id;
   };
+  // Forgetting the agent or its place ends it.
+  const isChecking = (): boolean => chatOf(key).checking;
   try {
-    const anew = (await isUnanswered()) ? [outgoing(partsOf(key).id, message.content, crypto.randomUUID(), new Date().toISOString())] : [];
+    let goes = await isUnanswered();
+    while (goes === null && isChecking()) {
+      await sleep(RETRY_MS);
+      goes = isChecking() && (await isUnanswered());
+    }
+    const anew = goes && isChecking() ? [outgoing(partsOf(key).id, message.content, crypto.randomUUID(), new Date().toISOString())] : [];
     await patchOutbox(key, (box) => (anew.length > 0 ? [...anew, ...box] : box));
   } finally {
-    patch(key, { checking: false });
+    if (isChecking()) patch(key, { checking: false });
     void sendWaiting(key);
     letGo();
   }
@@ -698,6 +713,14 @@ export const resumeChats = (place: string): void => {
     .map((id) => ({ key: keyOf(place, id), isGone: agentOn(desk, id).reach === "gone" }))
     .filter(({ key, isGone }) => !isGone || nextOf(waitingFor(key)))
     .forEach(({ key }) => resume(key));
+};
+
+/** Resumes a workspace's conversations with a message given up, once their
+ *  agent is there again. */
+export const resumeGivenUp = (place: string): void => {
+  const desk = useLive.getState().desks[place];
+  const agents = (useChats.getState().outboxes[place] ?? []).filter(isGivenUp).map((m) => m.agent);
+  [...new Set(agents)].filter((id) => agentOn(desk, id).reach !== "gone").forEach((id) => resume(keyOf(place, id)));
 };
 
 /** Whether a message is the person's to settle in a conversation that isn't

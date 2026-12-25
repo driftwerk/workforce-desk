@@ -11,7 +11,7 @@ import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
-import { forgetChats, readChat, restoreChat, resumeChats, useChats } from "./chat";
+import { forgetChats, readChat, restoreChat, resumeChats, resumeGivenUp, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
@@ -261,7 +261,7 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
   let now = link();
   wakeLines(id);
   void readAgents(id);
-  const timer = setInterval(() => void readAgents(id), NEEDS_EVERY_MS);
+  const timer = setInterval(() => void readAgents(id).then(() => resumeGivenUp(id)), NEEDS_EVERY_MS);
   const stopReturns = onReturn(() => {
     renew();
     wakeLines(id);

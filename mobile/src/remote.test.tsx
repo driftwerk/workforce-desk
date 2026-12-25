@@ -314,7 +314,7 @@ describe("an older workspace", () => {
     expect(hub.askedOf("scout")).toEqual(["Hello"]);
   });
 
-  it("that has no link is asked for one no more, and talked to all the same", async () => {
+  it("that has no link is asked for one ever so rarely, and talked to all the same", async () => {
     const hub = joins("w");
     hub.hasLink = false;
     const links = vi.spyOn(native.hubs.get("w")!, "lacks");
@@ -527,10 +527,25 @@ describe("a message to a workspace", () => {
     expect(hub.connectedTo("scout")).toBe(0);
     hub.agents = [...hub.agents, { id: "scout", name: "Scout" }];
     await pass(70_000);
-    tab(/Sessions/);
-    tab(/Chat/);
-    await pass(1_000);
     expect(hub.askedOf("scout")).toEqual(["Are you there"]);
+  });
+
+  it("is given back and goes after all while the person is elsewhere", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("busy");
+    await write("Are you there");
+    await screen.findByText(/it’s still busy/);
+    tab(/Sessions/);
+    const { agents } = hub;
+    hub.agents = [];
+    await pass(70_000);
+    expect(waiting("w")).toMatchObject([{ state: "refused" }]);
+    hub.agents = agents;
+    await pass(70_000);
+    expect(hub.askedOf("scout")).toEqual(["Are you there"]);
+    expect(waiting("w")).toEqual([]);
   });
 
   it.each([true, false])("given up for want of its agent before goes once, if it isn’t there: %s", async (isThere) => {
@@ -841,6 +856,45 @@ describe("a message a workspace kept and never answered", () => {
     await pass(40_000);
     expect(hub.askedOf("scout")).toEqual(["Still there?", "Still there?", "And another thing", "And one more"]);
     expect(waiting("w")).toEqual([]);
+  });
+
+  it.each(["the conversation can’t be read", "the workspace can’t be reached"])("still does when %s for a while", async (what) => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    await write("And another thing");
+    if (what.startsWith("the workspace")) {
+      native.unreached.add("w");
+      await has(() => native.setWorkspace("w", { state: "unreachable" }));
+    } else hub.fails = { status: 500, body: { error: "It broke." } };
+    await pass(100_000);
+    expect(sentTo(hub)).toHaveLength(1);
+    native.unreached.delete("w");
+    hub.fails = null;
+    await pass(150_000);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", "Still there?", "And another thing"]);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  it("is given up when its agent is gone meanwhile", async () => {
+    const hub = joins("w", {}, [{ id: "scout", name: "Scout", default: true }, { id: "ledger", name: "Ledger" }]);
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    hub.agents = hub.agents.slice(1);
+    await pass(30_000);
+    expect(screen.queryByText(/^Seeing whether/)).toBeNull();
+    expect(sentTo(hub)).toHaveLength(1);
+    expect(hub.connectedTo("scout")).toBe(0);
   });
 
   it("holds up nothing written meanwhile when it needn’t go", async () => {
