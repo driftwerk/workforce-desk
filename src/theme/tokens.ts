@@ -8,6 +8,8 @@ import { clampChroma, formatHex, oklch } from "culori";
  *    colours `ansiBlack`…`ansiWhite` and `ansiBrightBlack`…`ansiBrightWhite`
  *    (the bright ones follow their plain colour unless set). The programs
  *    in a terminal are told these when they ask (OSC 4, 10 and 11).
+ *  - `signalText`: the signal where it is read as text: itself where it
+ *    reads on every panel, else moved toward the text until it does.
  *  - `handle`: drag handles at rest (a column's resize grip, the edges
  *    between grid panes) — the border colour unless set.
  *  - `handleActive`: a drag handle hovered, dragged or focused — the
@@ -53,6 +55,7 @@ export const TOKENS = [
   "onSignal",
   "signalSoft",
   "signalSoftText",
+  "signalText",
   "working",
   "blocked",
   "onBlocked",
@@ -417,6 +420,7 @@ const surround = (c: Omit<Palette, Follower | Surround> & Partial<Palette>, dark
 
 /** The colours that follow others unless a theme sets them. */
 type Follower =
+  | "signalText"
   | "handle"
   | "handleActive"
   | "termCursor"
@@ -434,26 +438,32 @@ type Follower =
   | "ansiBrightCyan"
   | "ansiBrightWhite";
 
+/** `hex`, moved toward `text` until it reads on each of `grounds`; one that
+ *  reads is as it is. Text that doesn't read there itself gives way to black
+ *  or white. */
+const readableOn = (grounds: readonly string[], text: string, light: boolean): ((hex: string) => string) => {
+  const reads = (hex: string) => grounds.every((g) => contrast(hex, g) >= STATE_CONTRAST);
+  const toward = reads(text) ? text : light ? "#000000" : "#FFFFFF";
+  return (hex) => {
+    for (let p = 0; p <= 1; p += 0.05) {
+      const next = mix(hex, toward, p);
+      if (reads(next)) return next;
+    }
+    return toward;
+  };
+};
+
 const followers = (c: Omit<Palette, Follower | Surround> & Partial<Palette>): Record<Follower, string> => {
   const yellow = c.ansiYellow ?? c.blocked;
   const blue = c.ansiBlue ?? c.working;
   // The terminal's own ground, light or dark as `terminalLight` (xterm.ts)
   // has it: a theme's terminal may be dark in a light theme, or the other way.
   const light = luminance(c.sunken) >= 0.2;
-  // A derived colour is moved toward the terminal's text until it reads on
-  // the ground; one that reads is as it is. Text that doesn't read there
-  // itself gives way to black or white.
-  const toward = contrast(c.termText, c.sunken) >= STATE_CONTRAST ? c.termText : light ? "#000000" : "#FFFFFF";
-  const reads = (hex: string): string => {
-    for (let p = 0; p <= 1; p += 0.05) {
-      const next = mix(hex, toward, p);
-      if (contrast(next, c.sunken) >= STATE_CONTRAST) return next;
-    }
-    return toward;
-  };
+  const reads = readableOn([c.sunken], c.termText, light);
   // A bright colour is its plain one a quarter of the way to the text.
   const bright = (plain: string) => reads(mix(plain, c.text, 0.25));
   return {
+    signalText: readableOn([c.bg, c.surface, c.raised, c.sunken], c.text, !isDarkGround(c.bg))(c.signal),
     handle: c.border,
     handleActive: c.signal,
     termCursor: c.signal,

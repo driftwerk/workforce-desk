@@ -1,0 +1,144 @@
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import type { Look } from "../../src/floor/background";
+import type { Engine } from "../../src/hub/types";
+import { ENGINE_MARK, markFor, tokenVar } from "../../src/theme/tokens";
+import { Icon, type IconName } from "./icons";
+import { reconnect, type Computer } from "./native";
+import { back } from "./nav";
+import { linkWords, troubleWith } from "./words";
+
+export function Button({
+  children,
+  kind = "plain",
+  busy = false,
+  disabled = false,
+  onPress,
+}: {
+  children: ReactNode;
+  kind?: "main" | "plain" | "danger";
+  busy?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <button type="button" className={`button ${kind}`} disabled={disabled || busy} aria-busy={busy} onClick={onPress}>
+      {children}
+    </button>
+  );
+}
+
+export function IconButton({ icon, label, disabled = false, onPress }: { icon: IconName; label: string; disabled?: boolean; onPress: () => void }) {
+  return (
+    <button type="button" className="icon-button" aria-label={label} disabled={disabled} onClick={onPress}>
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+export function Title({ children, note, action }: { children: ReactNode; note?: ReactNode; action?: ReactNode }) {
+  return (
+    <header className="title">
+      <div>
+        <h1>{children}</h1>
+        {note && <p className="muted">{note}</p>}
+      </div>
+      {action}
+    </header>
+  );
+}
+
+/** The bar over a screen that covers the tabs, or a chat. */
+export function Bar({ title, note, mark, action, onBack = back }: { title: string; note?: ReactNode; mark?: ReactNode; action?: ReactNode; onBack?: (() => void) | null }) {
+  return (
+    <header className="bar">
+      {onBack && <IconButton icon="back" label="Back" onPress={onBack} />}
+      {mark}
+      <div className="bar-words">
+        <h1>{title}</h1>
+        {note && <p>{note}</p>}
+      </div>
+      {action}
+    </header>
+  );
+}
+
+const INITIALS: Partial<Record<Engine, string>> = { claude: "cc", codex: "cx", devin: "dv" };
+
+/** Who something is at a glance: an engine's letters or a name's first, in
+ *  the ring that says what it's doing. */
+export function Mark({ name, engine, look, small = false }: { name: string; engine?: Engine | null; look?: Look; small?: boolean }) {
+  const letters = (engine && INITIALS[engine]) ?? ([...name.trim()][0] ?? "?").toUpperCase();
+  return (
+    <span className={`mark${small ? " small" : ""}`} data-look={look} aria-hidden="true">
+      <span style={{ background: tokenVar(engine ? ENGINE_MARK : markFor(name)) }}>{letters}</span>
+    </span>
+  );
+}
+
+/** Where a computer stands, above what is its. */
+export function ComputerLine({ computer }: { computer: Computer }) {
+  return (
+    <div className="computer-line">
+      <h2>{computer.name}</h2>
+      <span data-link={computer.link}>{linkWords(computer)}</span>
+    </div>
+  );
+}
+
+/** Why a computer can't be reached, and trying it again; in a `strip` when
+ *  there's nothing the person can do. */
+export function TroubleCard({ computer, strip = false }: { computer: Computer; strip?: boolean }) {
+  const trouble = troubleWith(computer);
+  if (!trouble) return null;
+  if (strip && !trouble.retry)
+    return (
+      <p className="strip" role="status">
+        {trouble.title}. {trouble.text}
+      </p>
+    );
+  return (
+    <section className="card trouble" role="status">
+      <div>
+        <h3>{trouble.title}</h3>
+        <p className="muted">{trouble.text}</p>
+      </div>
+      {trouble.retry && <Button onPress={() => void reconnect(computer.id)}>Try again</Button>}
+    </section>
+  );
+}
+
+/** What the person can do on a screen, at its foot. */
+export const Foot = ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLElement> }) => (
+  <footer className="foot" ref={ref}>
+    {children}
+  </footer>
+);
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="empty">
+      <h2>{title}</h2>
+      {children && <p className="muted">{children}</p>}
+    </div>
+  );
+}
+
+/** A question over the screen, closed by its own buttons or beside it. */
+export function Sheet({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+    heading.current?.focus();
+  }, []);
+  return (
+    <dialog ref={dialog} className="sheet" aria-label={title} onCancel={onClose} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet-body">
+        <h2 ref={heading} tabIndex={-1}>
+          {title}
+        </h2>
+        {children}
+      </div>
+    </dialog>
+  );
+}

@@ -6,7 +6,7 @@ import type { DrawerTarget } from "./StepsDrawer";
 import { useChat } from "./store";
 import { liveOf, MOVING, STATUS, turnView } from "./turnStatus";
 import type { ToolCall } from "./types";
-import { useNow } from "./WorkingRow";
+import { useNow } from "../ui/useNow";
 
 /** How often the line's words are said again to a screen reader at most. */
 const SAID_EVERY_MS = 4000;

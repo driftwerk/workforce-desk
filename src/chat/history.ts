@@ -81,6 +81,7 @@ export const fromHub = (m: HubMessage): ChatMessage => {
         }
       : {}),
     ...(typeof m.mark?.moved === "string" ? { moved: m.mark.moved } : {}),
+    ...(typeof m.mark?.draft === "string" && m.from !== "user" ? { slackDraft: m.mark.draft } : {}),
     ...(m.desk && m.from !== "user" ? { desk: m.desk } : {}),
     ...(author ? { author } : {}),
     ...(m.mark?.delivery ? { delivery: m.mark.delivery } : {}),
@@ -157,7 +158,7 @@ export const FILE_PREFIX = "file:";
 
 /** `page` read again, its rows that say just what they did in `was` kept as
  *  they were: a message shown renders again only when it changed. */
-export const keepingSame = (was: readonly ChatMessage[], page: ChatMessage[]): ChatMessage[] => {
+export const keepingSame = <M extends { id: string }>(was: readonly M[], page: M[]): M[] => {
   const had = new Map(was.map((m) => [m.id, m]));
   return page.map((m) => {
     const before = had.get(m.id);
@@ -166,7 +167,7 @@ export const keepingSame = (was: readonly ChatMessage[], page: ChatMessage[]): C
 };
 
 /** `earlier` put before `messages`, each message once. */
-export const prepend = (earlier: ChatMessage[], messages: ChatMessage[]): ChatMessage[] => {
+export const prepend = <M extends { id: string }>(earlier: M[], messages: M[]): M[] => {
   const have = new Set(messages.map((m) => m.id));
   return [...earlier.filter((m) => !have.has(m.id)), ...messages];
 };

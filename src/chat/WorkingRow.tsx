@@ -1,20 +1,7 @@
-import { useEffect, useState } from "react";
+import { useNow } from "../ui/useNow";
 import { statusOf, type Working } from "./conversation";
 import { Actions } from "./Actions";
 import type { ToolCall } from "./types";
-
-/** Now, a second at a time while `ticking`: what a status line's timer
- *  counts from. */
-export function useNow(ticking = true): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!ticking) return;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [ticking]);
-  return now;
-}
 
 /** What an answer on its way is doing: animated dots, and the status line,
  *  "Thinking · 12s", a tool's line or a rate limit's wait. */

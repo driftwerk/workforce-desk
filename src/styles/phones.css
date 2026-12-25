@@ -1,0 +1,191 @@
+/* Settings → Phones: connecting a phone, the question when one comes, and
+   the phones that are connected. Tokens only. */
+
+.phone-connect {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 24px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card-fill);
+  box-shadow: 0 1px 2px var(--lift);
+}
+.phone-connect:focus,
+.settings-pane > .field-label:focus {
+  outline: none;
+}
+.phone-connect-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.phone-connect-text p {
+  margin: 0;
+}
+.phone-connect-text p:empty {
+  display: none;
+}
+/* Dark squares on a light ground whatever the theme: its text and its
+   background, whichever way round they are. */
+.phone-code {
+  flex: none;
+  width: 300px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  fill: var(--bg);
+}
+[data-theme="light"] .phone-code {
+  background: var(--bg);
+  fill: var(--text);
+}
+.phone-question {
+  display: contents;
+}
+.phone-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.phone-left {
+  font-variant-numeric: tabular-nums;
+}
+.phone-lost {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.phone-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.phone-none {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-fill);
+}
+.phone-icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.phone-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card-fill);
+  box-shadow: 0 1px 2px var(--lift);
+}
+.phone-row + .phone-row {
+  border-top: 1px solid var(--border);
+}
+.phone-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 16px 0;
+}
+.phone-row-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.phone-name {
+  overflow-wrap: anywhere;
+}
+.phone-row .switch-row {
+  padding: 10px 16px 14px 46px;
+}
+.phone-row .switch-row b {
+  font-weight: 500;
+}
+
+.phone-relay {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.phone-relay p {
+  margin: 0;
+}
+.phone-relay .seg button {
+  white-space: nowrap;
+}
+.phone-relay-own {
+  align-self: stretch;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.phone-relay-own .field {
+  flex: 1 1 260px;
+}
+
+.phone-allow-head {
+  align-items: center;
+}
+.phone-allow-head .phone-icon {
+  width: 28px;
+  height: 28px;
+  color: var(--signal);
+}
+.phone-allow-head h1 {
+  overflow-wrap: anywhere;
+}
+.phone-allow p {
+  margin: 0;
+}
+.phone-allow .switch-row {
+  padding: 0;
+}
+.phone-allow-no {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.phone-allow-no:empty {
+  display: none;
+}
+.phone-words {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.phone-words ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+.phone-words li {
+  padding: 14px 10px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  text-align: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 22px;
+  -webkit-user-select: text;
+  user-select: text;
+}

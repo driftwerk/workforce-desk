@@ -14,6 +14,7 @@ import { Hubs } from "./Hubs";
 import { Machines } from "./Machines";
 import { Memory } from "./Memory";
 import { NeedsYou } from "./NeedsYou";
+import { Phones } from "./Phones";
 import { Plans } from "./Plans";
 import { Profile } from "./Profile";
 import { Providers } from "./Providers";
@@ -96,6 +97,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       {section === "computer" && <Computer />}
       {section === "browser" && <Browser />}
       {section === "machines" && <Machines />}
+      {section === "phones" && <Phones />}
       {section === "providers" && <Providers />}
       {section === "connections" && <Connections />}
       {section === "engines" && <Engines />}

@@ -68,6 +68,7 @@ describe("a paired hub, in the app", () => {
     expect(call!.options!.headers).toEqual({
       "x-desk-hub": "dw-example-com",
       "x-desk-method": "GET",
+      "x-desk-once": expect.any(String),
       "x-desk-path": encodeURIComponent("/api/agents/a%20b/picture?v=2"),
     });
     expect(JSON.stringify(call)).not.toMatch(/authorization|dw\.example\.com/i);
@@ -81,6 +82,23 @@ describe("a paired hub, in the app", () => {
     const [call] = native.calls;
     expect(call!.options!.headers!["x-desk-type"]).toBe("application%2Fjson");
     expect(new TextDecoder().decode(call!.args as Uint8Array)).toBe('{"at":"x"}');
+  });
+
+  it("reads an answer that comes as a list of numbers", async () => {
+    const answer = framed({ status: 200, contentType: "application/json" }, new TextEncoder().encode('{"kept":true}'));
+    native.answer = () => [...new Uint8Array(answer)];
+    const res = await pairedHub(hub).fetch("POST", "/api/desk/dm/a/say", jsonBody({}));
+    expect(await res.json()).toEqual({ kept: true });
+  });
+
+  it("marks each request and socket, so that none is done twice", async () => {
+    native.answer = (cmd) => (cmd === "hub_fetch" ? framed({ status: 204, contentType: null }, new Uint8Array()) : 1);
+    const to = pairedHub(hub);
+    await Promise.all([to.fetch("POST", "/api/desk/a"), to.fetch("POST", "/api/desk/a")]);
+    to.socket("/ws/desk");
+    const ids = native.calls.map((c) => c.options?.headers?.["x-desk-once"]);
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(3);
   });
 
   it("opens a conversation's socket through the native side, its path naming no token", () => {

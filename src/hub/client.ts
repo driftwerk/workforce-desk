@@ -319,6 +319,8 @@ export class HubError extends Error {
     /** The session holding what the refusal is about, when the hub names
      *  one (a worktree another session works in). */
     readonly holder?: string,
+    /** How many seconds to wait before asking again, when the hub says. */
+    readonly retryIn?: number,
   ) {
     super(message);
   }
@@ -348,19 +350,21 @@ export const refusal = async (res: Response): Promise<HubError> => {
   let code: string | undefined;
   let hubs: string[] | undefined;
   let holder: string | undefined;
+  let retryIn: number | undefined;
   try {
     const body: unknown = JSON.parse(text);
     if (body && typeof body === "object") {
-      const { error, said, code: c, hubs: h, holder: held } = body as { error?: unknown; said?: unknown; code?: unknown; hubs?: unknown; holder?: unknown };
+      const { error, said, code: c, hubs: h, holder: held, retryInSeconds: wait } = body as Record<string, unknown>;
       message = typeof said === "string" && said.trim() ? said : typeof error === "string" && error.trim() ? error : "";
       if (typeof c === "string" && c) code = c;
       if (Array.isArray(h) && h.length && h.every((x) => typeof x === "string")) hubs = h as string[];
       if (typeof held === "string" && held) holder = held;
+      if (typeof wait === "number" && wait > 0) retryIn = wait;
     }
   } catch {
     /* a plain-text body */
   }
-  return new HubError(res.status, message || res.statusText || "Desk couldn’t do that.", code, hubs, holder);
+  return new HubError(res.status, message || res.statusText || "Desk couldn’t do that.", code, hubs, holder, retryIn);
 };
 
 /** Chooses `image` as the picture at `path` on a hub (null: chooses none,

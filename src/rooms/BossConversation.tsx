@@ -8,12 +8,15 @@ import { BossWorkLists } from "../floor/BossWork";
 import { clock, useMinute } from "../floor/time";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
+import { useDesk } from "../hub/store";
 import type { BossStanding, BossUpdates } from "../hub/types";
+import { UUID } from "../shell/hubLinks";
 import { ImageBudget } from "../shell/RemoteImage";
 import { plainError } from "../ui/plainError";
 import { firstLine } from "../unread/notices";
 import { readBossState, resumable, useBossWork } from "./bossState";
 import { overseerShown } from "./Overseer";
+import { OpenSession } from "./Said";
 
 /** Under the DM's header: working or what it waits on, in a quiet line; or
  *  paused, why and what ends it, with Resume where Resume lifts it. */
@@ -239,12 +242,23 @@ const NOTICE_KINDS: Readonly<Record<string, { label: string; dot: string }>> = {
 export const noticeRow = (m: ChatMessage, conversation: boolean): boolean =>
   !!m.notice || (conversation && m.delivery === "notice" && !overseerShown(m.desk));
 
+const WHOLE_REPLY = /^Whole reply: [\d,]+ characters/m;
+const SESSION_OF = new RegExp(`\\(session (${UUID})\\)`, "i");
+
+/** The session whose whole reply `text`, a turn's notice, says is kept
+ *  beside it; null when it says none is. */
+export const wholeReplyOf = (text: string): string | null =>
+  WHOLE_REPLY.test(text) ? (SESSION_OF.exec(text)?.[1]?.toLowerCase() ?? null) : null;
+
 /** A notice in the conversation: one compact row, its kind and first
- *  line, opening to all it says, which is rendered only once it is open. */
+ *  line, opening to all it says, which is rendered only once it is open;
+ *  a turn's whole reply kept beside it opens its session, when it's here. */
 export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMessage }) {
   const kind = message.notice ? NOTICE_KINDS[message.notice] : undefined;
   const text = message.content.trim();
   const head = firstLine(text);
+  const whole = wholeReplyOf(text);
+  const opens = useDesk((s) => !!whole && !!s.sessions[whole]);
   const label = kind && <span className="dm-notice-kind">{kind.label} · </span>;
   return (
     <div className="ev dm-notice" data-message-id={message.id}>
@@ -270,6 +284,7 @@ export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMes
           text={text}
         />
       )}
+      {opens && whole && <OpenSession link={{ sessionId: whole, name: "Whole reply" }} short />}
     </div>
   );
 });

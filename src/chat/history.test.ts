@@ -130,6 +130,21 @@ describe("reading a DM's history", () => {
     ]);
   });
 
+  it("reads the Slack draft an agent's row carries, never on your own words", async () => {
+    answer(() =>
+      json({
+        messages: [
+          { id: "h1", from: "agent", text: "A message to #ops waits for your OK.", mark: { delivery: "notice", draft: "d-1" } },
+          { id: "h2", from: "user", text: "mine", mark: { draft: "d-2" } },
+          { id: "h3", from: "agent", text: "odd", mark: { draft: 7 } },
+        ],
+        more: false,
+      }),
+    );
+    const page = await fetchHistory(hub, "allan");
+    expect(page!.messages.map((m) => m.slackDraft)).toEqual(["d-1", undefined, undefined]);
+  });
+
   it("says who said each message, where the hub does", async () => {
     answer(() =>
       json({

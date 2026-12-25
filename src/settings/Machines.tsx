@@ -9,6 +9,7 @@ import { UpdateSteps } from "../machines/UpdateSteps";
 import { isLive, olderThan, useUpdates } from "../updates/store";
 import { whatHappens } from "../updates/UpdateNotice";
 import { plainError } from "../ui/plainError";
+import { useNow } from "../ui/useNow";
 import { useEngineSummary } from "../machines/summary";
 import { dotOf, forgetKeyLine, keyChanged, rowLines, sessionsCount, thisComputer, thisComputerLower, twinNote } from "../machines/words";
 import { shortPrint } from "./EditReach";
@@ -26,17 +27,6 @@ export const useDeskVersion = (given: string | null = null): string | null => {
     if (inApp) void getVersion().then(setVersion).catch(() => undefined);
   }, []);
   return version;
-};
-
-/** Now, again every second while something on screen counts down. */
-export const useNow = (ticking: boolean): number => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!ticking) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [ticking]);
-  return now;
 };
 
 /** "Update Desk on {this computer}": a machine on a newer Desk is driven again

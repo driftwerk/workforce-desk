@@ -10,7 +10,7 @@ import { headlineOf } from "./questions";
 import { QuestionDetails } from "./QuestionDetails";
 import { askedText, deliveryText, editable, headOf, lineOf, outgoing, turnText, waitsOnYou, withWheel } from "./rows";
 import { useLine } from "./store";
-import { useNow } from "../chat/WorkingRow";
+import { useNow } from "../ui/useNow";
 import { machineOf, sessionKey, type MachineId } from "../hub/machines";
 
 const NONE: LineMessage[] = [];

@@ -6,9 +6,9 @@ import { writeTheme } from "../platform";
 import { NIGHT } from "../theme/builtin";
 import { useThemeStore } from "../theme/store";
 import { parseTheme } from "../theme/toml";
-import { derive } from "../theme/tokens";
+import { derive, TOKENS } from "../theme/tokens";
 import { Appearance } from "./Appearance";
-import { applyEdit, isBuiltin, uniqueId } from "./editing";
+import { applyEdit, DERIVED, isBuiltin, uniqueId } from "./editing";
 
 vi.mock("../platform", async (original) => ({
   ...(await original<typeof import("../platform")>()),
@@ -33,6 +33,11 @@ afterEach(() => {
 });
 
 describe("Appearance", () => {
+  it("offers every colour a theme derives", () => {
+    const set = ["bg", "text", "signal"];
+    expect(DERIVED.map(([t]) => t).sort()).toEqual(TOKENS.filter((t) => !set.includes(t)).sort());
+  });
+
   it("editing a built-in theme saves an editable copy", () => {
     vi.useFakeTimers();
     render(<Appearance />);

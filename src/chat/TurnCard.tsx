@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { AgentMark } from "../ui/Mark";
 import { elapsed, stepsLabel } from "../rooms/progress";
-import { useNow } from "./WorkingRow";
+import { useNow } from "../ui/useNow";
 import {
   agentStatus,
   clockTime,
