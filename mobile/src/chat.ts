@@ -456,7 +456,7 @@ const isGone = async (place: Workspace, agent: string): Promise<boolean> => {
  *  never goes twice, and one that may be neither there nor lost is the
  *  person's to settle. */
 const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing): Promise<Then> => {
-  const { id, text, tried } = message;
+  const { id, text, tried, again } = message;
   const now = (change: Partial<Outgoing>) => patchOutbox(key, (box) => changed(box, id, change));
   const isThere = async (): Promise<boolean> => {
     if (!(await isKept(key, place, message))) return false;
@@ -501,9 +501,9 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
       return "next";
     }
   }
-  if (message.again) {
+  if (again) {
     try {
-      const goes = await isUnanswered(key, message.again);
+      const goes = await isUnanswered(key, again);
       if (goes === null) return RETRY_MS;
       if (!goes) {
         await patchOutbox(key, (box) => without(box, id));
@@ -533,10 +533,10 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   const word = first.type === "begun" ? await sent.next() : first;
   switch (word.type) {
     case "unsent":
-      await now({ state: "waiting", tried });
+      await now({ state: "waiting", tried, again });
       return RETRY_MS;
     case "busy":
-      await now({ state: "held", tried });
+      await now({ state: "held", tried, again });
       return BUSY_MS;
     case "lost":
       await now({ state: "waiting" });
@@ -785,12 +785,13 @@ export const resumeChats = (place: string): void => {
     .forEach(({ key }) => resume(key));
 };
 
-/** Reads a workspace's conversations with a message given up, once their
- *  agent is there again: how it stands may be told now. */
+/** Resumes a workspace's conversations with a message given up, once their
+ *  agent is there again: how it stands may be told now, and what is behind
+ *  it be free to go. */
 export const readGivenUp = (place: string): void => {
   const desk = useLive.getState().desks[place];
   const agents = (useChats.getState().outboxes[place] ?? []).filter(isGivenUp).map((m) => m.agent);
-  [...new Set(agents)].filter((id) => agentOn(desk, id).reach !== "gone").forEach((id) => void readChat(keyOf(place, id)));
+  [...new Set(agents)].filter((id) => agentOn(desk, id).reach !== "gone").forEach((id) => resume(keyOf(place, id)));
 };
 
 /** Gives back what has waited too long to go, wherever: whether its workspace

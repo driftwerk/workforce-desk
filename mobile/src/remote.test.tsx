@@ -613,6 +613,22 @@ describe("a message to a workspace", () => {
     expect(sentTo(hub)).toEqual([]);
   });
 
+  it("found among the last ones frees what waits behind it, wherever the person is", async () => {
+    const hub = joins("w");
+    const { agents } = hub;
+    hub.agents = [];
+    const lost = { id: `${ID}7`, agent: "scout", text: "From before", at: ago(3_600_000), triedAt: ago(3_600_000), state: "unsure", tried: true, why: GONE };
+    native.saved.set("w/outbox", JSON.stringify([lost, { id: `${ID}8`, agent: "scout", text: "Behind it", at: ago(60_000), state: "waiting", tried: false }]));
+    await open();
+    await screen.findByRole("navigation");
+    tab(/Sessions/);
+    await pass(70_000);
+    hub.agents = agents;
+    hub.keep("scout", { from: "user", text: "From before", client_id: `${ID}7` });
+    await pass(130_000);
+    expect(hub.askedOf("scout")).toEqual(["From before", "Behind it"]);
+  });
+
   it("the person has sent again while it was looked for stays on its way", async () => {
     const hub = joins("w");
     leaves({ at: ago(3_600_000), triedAt: ago(3_600_000), state: "unsure", tried: true, why: GONE });
@@ -1140,6 +1156,24 @@ describe("a message a workspace kept and never answered", () => {
     hub.fails = null;
     await pass(150_000);
     expect(hub.askedOf("scout")).toEqual(["Still there?", "Still there?", "And another thing"]);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  it("isn’t sent once it was answered while the new one was turned away", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    hub.does.push("busy");
+    for (let s = 0; s < 60 && sentTo(hub).length < 2; s++) await pass(1_000);
+    expect(sentTo(hub)).toHaveLength(2);
+    hub.keep("scout", { text: "I am" });
+    await pass(60_000);
+    expect(sentTo(hub)).toHaveLength(2);
     expect(waiting("w")).toEqual([]);
   });
 
