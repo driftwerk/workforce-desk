@@ -204,6 +204,7 @@ fn what_is_heard_comes_in_pieces_to_who_listens_now() {
     let second = rx.recv_timeout(within).unwrap();
     assert_eq!((first.1, second.1), (48_000, 48_000));
     assert_eq!([first.0, second.0].concat(), block[..1_920]);
+    assert_eq!(conversation.block(), Duration::from_millis(50));
     assert_eq!(conversation.lag(), Duration::from_millis(10 + 50 + 20));
     drop(conversation);
     sound.heard(&block, 48_000);

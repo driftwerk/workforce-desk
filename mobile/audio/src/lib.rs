@@ -134,6 +134,11 @@ impl Voice {
         self.conversation.hear(input);
     }
 
+    /// How long a stretch of sound iOS really gives at once.
+    pub fn block(&self) -> Duration {
+        self.conversation.block()
+    }
+
     /// The person asked for a paused conversation to go on.
     pub fn carry_on(&self) {
         self.conversation.carry_on();

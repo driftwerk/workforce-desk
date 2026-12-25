@@ -143,7 +143,8 @@ final class Microphone {
   private func attempt(_ start: () throws -> Void) {
     do {
       try start()
-      log.notice("started, cancelling echo: \(self.cancelsEcho)")
+      log.notice(
+        "started, cancelling echo: \(self.cancelsEcho), \(self.session.ioBufferDuration) s at once")
       say(.started)
     } catch {
       log.error("couldn't start: \(error as NSError, privacy: .public)")

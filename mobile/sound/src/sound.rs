@@ -262,6 +262,12 @@ impl<P: Phone> Conversation<P> {
         unsaid.into_iter().for_each(|done| done());
     }
 
+    /// How long a stretch of sound iOS really gives at once, whatever it was
+    /// asked for: each waits that long before any of it is heard.
+    pub fn block(&self) -> Duration {
+        self.ear.heard().block
+    }
+
     /// How long after it was played the last of any speech may still be on its
     /// way to whoever hears.
     pub fn lag(&self) -> Duration {

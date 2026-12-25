@@ -21,7 +21,7 @@ pub struct Heard {
     /// When what it gave was last more than nothing at all.
     pub sound: Option<Instant>,
     /// How long a stretch it gives at once.
-    block: Duration,
+    pub block: Duration,
 }
 
 /// Takes sound from the thread iOS runs the microphone on, which must never

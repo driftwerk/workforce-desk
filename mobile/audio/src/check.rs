@@ -80,7 +80,7 @@ fn check() -> Result<String, String> {
     voice.stop();
     ended(&long)?;
     ended(&tone(&voice, 1))?;
-    let (state, lag) = (*voice.state().borrow(), voice.lag());
+    let (state, block, lag) = (*voice.state().borrow(), voice.block(), voice.lag());
 
     let cut_off = tone(&voice, 60);
     desk_audio_pretend(INTERRUPTED);
@@ -106,7 +106,7 @@ fn check() -> Result<String, String> {
     ended(&tone(&again, 1))?;
     drop(again);
     Ok(format!(
-        "{state:?}, {pieces} pieces in {took:?}, {lag:?} behind"
+        "{state:?}, {pieces} pieces in {took:?}, {block:?} at once, {lag:?} behind"
     ))
 }
 
