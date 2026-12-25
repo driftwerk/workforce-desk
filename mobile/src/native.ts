@@ -50,7 +50,8 @@ export type Pairing =
   | { type: "paired"; computer: string }
   | { type: "ended"; why: PairingEnd };
 
-/** What is kept of a computer, encrypted, on the native side. */
+/** What is kept of a place, a computer or a workspace, encrypted, on the
+ *  native side. */
 export type SavedName = "desk" | "chat" | "outbox";
 
 const listening = <T>(heard: (said: T) => void): Channel<T> => new Channel<T>(heard);
@@ -150,7 +151,8 @@ export const stopConnecting = (): Promise<void> => invoke("workspace_connect_sto
 /** Opens the page the person lets this phone in on, in the browser. */
 export const openApproval = (): Promise<void> => invoke("workspace_approve", {}, { headers: once() });
 
-export const checkWorkspace = (id: string): Promise<void> => invoke("workspace_check", { id });
+/** Asks a workspace where it stands: `quietly`, without saying so meanwhile. */
+export const checkWorkspace = (id: string, quietly = false): Promise<void> => invoke("workspace_check", { id, quietly });
 
 /** Whether the workspace is called `name` now: not every name can be shown. */
 export const renameWorkspace = (id: string, name: string): Promise<boolean> => invoke("workspace_rename", { id, name });
@@ -169,7 +171,7 @@ export const openSettings = (): Promise<void> => invoke("open_settings");
 /** Opens a web or mail address outside the app. */
 export const openLink = (url: string): Promise<void> => invoke("open_link", { url });
 
-export const readSaved = (computer: string, name: SavedName): Promise<string | null> => invoke("saved_read", { computer, name });
+export const readSaved = (place: string, name: SavedName): Promise<string | null> => invoke("saved_read", { place, name });
 
-export const writeSaved = (computer: string, name: SavedName, value: string): Promise<void> =>
-  invoke("saved_write", { computer, name, value }, { headers: once() });
+export const writeSaved = (place: string, name: SavedName, value: string): Promise<void> =>
+  invoke("saved_write", { place, name, value }, { headers: once() });

@@ -23,6 +23,7 @@ use record::{Access, Record, shown_address};
 pub use record::{Hub, HubState};
 
 use crate::records::Records;
+use crate::saved::{DataKey, Name, Saved};
 use crate::vault::{Unreadable, Vault};
 
 /// The kind of device a hub knows an iPhone as.
@@ -47,10 +48,11 @@ const KEPT_AGAIN: Duration = every(Duration::from_secs(1));
 /// moment to be back when it returns.
 const LOOKED_AGAIN: Duration = every(Duration::from_secs(1));
 
-/// The hubs this phone is connected to, and the one being connected. A
-/// token never leaves here but for its own hub.
+/// The hubs this phone is connected to, each with what is saved of it, and
+/// the one being connected. A token never leaves here but for its own hub.
 pub struct Hubs {
     records: Records,
+    saved: Saved,
     /// Where [`Kept::given_up`] outlives the app: what the vault refuses can't
     /// be noted there.
     given_up: PathBuf,
@@ -79,6 +81,9 @@ struct Entry {
     record: Record,
     state: HubState,
     check: Check,
+    /// Whether it said who its token lets in. Until it has, that may be
+    /// someone else than whom what is kept is of.
+    is_vetted: bool,
 }
 
 /// Whether a hub is being asked who this phone is there, and is to be again.
@@ -144,6 +149,7 @@ impl Entry {
             record,
             state: HubState::Checking,
             check: Check::Idle,
+            is_vetted: false,
         }
     }
 
@@ -240,6 +246,7 @@ impl Hubs {
     ) -> Arc<Self> {
         let hubs = Arc::new(Self {
             records: Records::new(vault, "hub", folder.join("ran-here")),
+            saved: Saved::at(folder.join("saved")),
             given_up: folder.join("given-up"),
             reach,
             clock,
@@ -270,7 +277,10 @@ impl Hubs {
         }
         let read = self
             .records
-            .read_all(|| self.records.delete_beside(UNTOLD))
+            .read_all(|| {
+                self.saved.forget_all().map_err(unkept)?;
+                self.records.delete_beside(UNTOLD)
+            })
             .and_then(|records| Ok((records, self.records.read_beside(UNTOLD)?)));
         let (mut records, untold): (Vec<Record>, _) = match read {
             Ok(read) => read,
@@ -279,6 +289,13 @@ impl Hubs {
                 return;
             }
         };
+        let replaced: Vec<Uuid> = records.iter().filter_map(|r| r.replaces).collect();
+        replaced.iter().for_each(|id| self.erase(*id));
+        records.retain(|record| !replaced.contains(&record.id));
+        let ids: Vec<Uuid> = records.iter().map(|record| record.id).collect();
+        if let Err(why) = self.saved.set_aside_others(&ids) {
+            tracing::error!(error = %why, "what is saved of no hub couldn't be put aside");
+        }
         kept.untold = untold;
         kept.given_up = std::fs::read(&self.given_up)
             .ok()
@@ -603,6 +620,7 @@ impl Hubs {
         self.records.write(id, &record)?;
         entry.record = record;
         entry.state = HubState::Checking;
+        entry.is_vetted = false;
         self.clear_untold(&mut kept);
         if kept.joining.as_ref().is_some_and(|j| j.hub == Some(id)) {
             kept.turn += 1;
@@ -629,13 +647,21 @@ impl Hubs {
     /// Asks a hub who this phone is there, then renews a token that is
     /// old. One already asking does it again after, and never beside.
     pub fn check(self: &Arc<Self>, id: Uuid) {
+        if let Some(entry) = self.kept().entry(id)
+            && entry.state != HubState::Connected
+        {
+            entry.state = HubState::Checking;
+        }
+        self.check_quietly(id);
+    }
+
+    /// As [`Self::check`], but says nothing of asking: where the hub stands
+    /// changes only by what it answers.
+    pub fn check_quietly(self: &Arc<Self>, id: Uuid) {
         let mut kept = self.kept();
         let Some(entry) = kept.entry(id).filter(|entry| entry.access().is_some()) else {
             return;
         };
-        if entry.state != HubState::Connected {
-            entry.state = HubState::Checking;
-        }
         let is_idle = entry.check == Check::Idle;
         entry.check = match is_idle {
             true => Check::Running,
@@ -735,14 +761,26 @@ impl Hubs {
             return;
         };
         entry.state = match look {
-            Look::Known { person, workspace } => {
+            Look::Known {
+                person,
+                id: person_id,
+                workspace,
+            } => {
+                if person_id.is_some()
+                    && entry.record.person_id.is_some()
+                    && person_id != entry.record.person_id
+                {
+                    return self.passes_on(&mut kept, id, person_id, person);
+                }
                 let mut record = entry.record.clone();
+                record.person_id = person_id.or(record.person_id);
                 record.is_of(person);
                 record.names.hear(workspace.as_deref());
                 if record != entry.record {
                     self.records.write_soon(id, &record);
                     entry.record = record;
                 }
+                entry.is_vetted = true;
                 HubState::Connected
             }
             Look::Nobody => HubState::SignedOut,
@@ -750,6 +788,97 @@ impl Hubs {
             Look::Unwell => HubState::Unwell,
         };
         kept.tell();
+    }
+
+    /// The hub `id` is someone else's now: it goes by a new id, and all that
+    /// was kept of it is deleted.
+    fn passes_on(
+        &self,
+        kept: &mut Kept,
+        id: Uuid,
+        person_id: Option<String>,
+        person: Option<PairedAs>,
+    ) {
+        let mut ids = kept.ids();
+        let Some(entry) = kept.entry(id) else { return };
+        let mut record = entry.record.of_another();
+        record.person_id = person_id;
+        record.is_of(person);
+        ids.push(record.id);
+        let written = self.records.write_list(&ids);
+        if let Err(why) = written.and_then(|()| self.records.write(record.id, &record)) {
+            tracing::warn!(error = %why, "that a hub is someone else's couldn't be kept yet");
+            entry.state = HubState::Unwell;
+            return kept.tell();
+        }
+        if let Some(joining) = kept.joining.as_mut().filter(|j| j.hub == Some(id)) {
+            joining.hub = Some(record.id);
+        }
+        if let Some(entry) = kept.entry(id) {
+            *entry = Entry {
+                state: HubState::Connected,
+                is_vetted: true,
+                ..Entry::new(record)
+            };
+        }
+        self.list(kept);
+        self.erase(id);
+        kept.tell();
+    }
+
+    /// Deletes all that was kept of a hub's last person. What can't be is
+    /// tried again as the app is next opened.
+    fn erase(&self, id: Uuid) {
+        let forgotten = self.saved.forget(id).map_err(unkept);
+        if let Err(why) = forgotten.and_then(|()| self.records.delete(id)) {
+            tracing::error!(error = %why, "what was kept of a hub's last person couldn't be deleted");
+        }
+    }
+
+    pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {
+        let mut kept = self.kept();
+        let key = kept.entry(id).and_then(|entry| entry.record.data.clone());
+        key.map_or(Ok(None), |key| {
+            self.saved
+                .read(id, name, &key)
+                .map_err(|why| why.to_string())
+        })
+    }
+
+    /// Saves something of a hub that is connected, under a key that is kept
+    /// before anything is.
+    pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
+        let mut kept = self.kept();
+        let entry = kept
+            .entry(id)
+            .filter(|entry| entry.access().is_some())
+            .ok_or("That workspace isn't connected to this phone any more.")?;
+        let key = match entry.record.data.clone() {
+            Some(key) => key,
+            None => {
+                let key = DataKey::generate();
+                let mut record = entry.record.clone();
+                record.data = Some(key.clone());
+                self.records
+                    .write(id, &record)
+                    .map_err(|why| why.to_string())?;
+                entry.record = record;
+                key
+            }
+        };
+        self.saved
+            .write(id, name, &key, value)
+            .map_err(|why| why.to_string())
+    }
+
+    pub(crate) fn has(&self, id: Uuid) -> bool {
+        self.kept().entry(id).is_some()
+    }
+
+    /// The way into a hub for the page: none until it has said whose it is.
+    pub(crate) fn page_door(&self, id: Uuid) -> Option<Door> {
+        self.kept().entry(id).filter(|entry| entry.is_vetted)?;
+        self.door(id)
     }
 
     /// The way into a hub that is connected.
@@ -806,6 +935,7 @@ impl Hubs {
             });
         }
         self.write_untold(&mut kept, untold)?;
+        self.saved.forget(id).map_err(unkept)?;
         self.records.delete(id)?;
         if let Some(entries) = &mut kept.entries {
             entries.retain(|entry| entry.record.id != id);
@@ -860,6 +990,10 @@ impl Hubs {
             let _ = shown.wait_for(is_gone).await;
         }
     }
+}
+
+fn unkept(why: std::io::Error) -> Unreadable {
+    Unreadable(why.to_string())
 }
 
 /// Asks a hub for a code, then waits for it to be approved.

@@ -74,6 +74,8 @@ impl From<Unanswered> for Failed {
 pub(super) enum Look {
     Known {
         person: Option<PairedAs>,
+        /// What the hub knows them by.
+        id: Option<String>,
         workspace: Option<String>,
     },
     /// The token is nobody's there.
@@ -172,6 +174,7 @@ impl Door {
                 match serde_json::from_slice::<Value>(&answer.body) {
                     Ok(me) if me.is_object() => Look::Known {
                         person: person(&me),
+                        id: text(&me["id"]),
                         workspace: text(&me["workspace"]),
                     },
                     _ => Look::Unwell,

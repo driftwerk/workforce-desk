@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-/// What is saved of a computer.
+/// What is saved of a place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Name {
@@ -29,8 +29,8 @@ impl Name {
     }
 }
 
-/// What one computer's data is encrypted with.
-#[derive(Clone)]
+/// What one place's data is encrypted with.
+#[derive(Clone, PartialEq)]
 pub(crate) struct DataKey(Zeroizing<[u8; 32]>);
 
 impl DataKey {
@@ -61,8 +61,9 @@ fn unreadable() -> io::Error {
     io::Error::new(ErrorKind::InvalidData, "it can't be decrypted")
 }
 
-/// The files of what is saved, a folder to a computer, each encrypted under
-/// that computer's key and bound to its place.
+/// The files of what is saved of places of one kind, computers or hubs: a
+/// folder to each, whose files are encrypted under its key and bound to where
+/// they are.
 #[derive(Debug, Clone)]
 pub struct Saved(PathBuf);
 
@@ -75,28 +76,28 @@ impl Saved {
         &self.0
     }
 
-    fn path(&self, computer: Uuid, name: Name) -> PathBuf {
-        self.0.join(computer.to_string()).join(name.file())
+    fn path(&self, place: Uuid, name: Name) -> PathBuf {
+        self.0.join(place.to_string()).join(name.file())
     }
 
-    fn place(computer: Uuid, name: Name) -> Aad<Vec<u8>> {
-        Aad::from(format!("{computer}/{}", name.file()).into_bytes())
+    fn bound_to(place: Uuid, name: Name) -> Aad<Vec<u8>> {
+        Aad::from(format!("{place}/{}", name.file()).into_bytes())
     }
 
     /// What was saved, or none: a file cut short or changed is as good as
     /// none.
     pub(crate) fn read(
         &self,
-        computer: Uuid,
+        place: Uuid,
         name: Name,
         key: &DataKey,
     ) -> io::Result<Option<String>> {
-        let file = match fs::read(self.path(computer, name)) {
+        let file = match fs::read(self.path(place, name)) {
             Ok(file) => file,
             Err(why) if why.kind() == ErrorKind::NotFound => return Ok(None),
             Err(why) => return Err(why),
         };
-        let opened = decrypted(file, Self::place(computer, name), key);
+        let opened = decrypted(file, Self::bound_to(place, name), key);
         if opened.is_none() {
             tracing::warn!(
                 file = name.file(),
@@ -108,7 +109,7 @@ impl Saved {
 
     pub(crate) fn write(
         &self,
-        computer: Uuid,
+        place: Uuid,
         name: Name,
         key: &DataKey,
         value: &str,
@@ -118,39 +119,39 @@ impl Saved {
         key.cipher()?
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce),
-                Self::place(computer, name),
+                Self::bound_to(place, name),
                 &mut sealed,
             )
             .map_err(|_| unreadable())?;
-        let path = self.path(computer, name);
+        let path = self.path(place, name);
         let writing = path.with_extension("new");
-        fs::create_dir_all(self.0.join(computer.to_string()))?;
+        fs::create_dir_all(self.0.join(place.to_string()))?;
         fs::write(&writing, [nonce.as_slice(), &sealed].concat())?;
         fs::rename(writing, path)
     }
 
-    /// Deletes everything of `computer`.
-    pub(crate) fn forget(&self, computer: Uuid) -> io::Result<()> {
-        gone(fs::remove_dir_all(self.0.join(computer.to_string())))
+    /// Deletes everything of `place`.
+    pub(crate) fn forget(&self, place: Uuid) -> io::Result<()> {
+        gone(fs::remove_dir_all(self.0.join(place.to_string())))
     }
 
-    /// Deletes what came from `computer`, but not what the person wrote and
+    /// Deletes what came from `place`, but not what the person wrote and
     /// is still to be sent.
-    pub(crate) fn forget_received(&self, computer: Uuid) -> io::Result<()> {
+    pub(crate) fn forget_received(&self, place: Uuid) -> io::Result<()> {
         Name::ALL
             .into_iter()
             .filter(|name| *name != Name::Outbox)
-            .try_for_each(|name| gone(fs::remove_file(self.path(computer, name))))
+            .try_for_each(|name| gone(fs::remove_file(self.path(place, name))))
     }
 
     fn aside(&self) -> PathBuf {
         self.0.with_file_name("aside")
     }
 
-    /// Puts aside everything but what is of `computers`. What was put aside
+    /// Puts aside everything but what is of `places`. What was put aside
     /// the last time is deleted now, unless it is of one of them after all.
-    pub(crate) fn set_aside_others(&self, computers: &[Uuid]) -> io::Result<()> {
-        let ours = |of: &Option<Uuid>| of.is_some_and(|of| computers.contains(&of));
+    pub(crate) fn set_aside_others(&self, places: &[Uuid]) -> io::Result<()> {
+        let ours = |of: &Option<Uuid>| of.is_some_and(|of| places.contains(&of));
         let aside = self.aside();
         for (of, path) in folders(&aside)? {
             let back = self.0.join(path.file_name().unwrap_or_default());
@@ -168,14 +169,14 @@ impl Saved {
         Ok(())
     }
 
-    /// Deletes everything of every computer.
+    /// Deletes everything of every place.
     pub(crate) fn forget_all(&self) -> io::Result<()> {
         gone(fs::remove_dir_all(self.aside()))?;
         gone(fs::remove_dir_all(&self.0))
     }
 }
 
-/// What is in `folder`, by the computer each is of.
+/// What is in `folder`, by the place each is of.
 fn folders(folder: &Path) -> io::Result<Vec<(Option<Uuid>, PathBuf)>> {
     let entries = match fs::read_dir(folder) {
         Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),

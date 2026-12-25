@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::GivenUp;
 use super::door::Token;
 use crate::names::Names;
+use crate::saved::DataKey;
 
 /// How old a token gets before it is renewed. A hub lets one live a month,
 /// unless it says otherwise.
@@ -53,6 +54,15 @@ pub(super) struct Record {
     pub(super) names: Names,
     /// Who it is connected as.
     person: Option<String>,
+    /// What the hub knows them by, whatever they are called.
+    #[serde(default)]
+    pub(super) person_id: Option<String>,
+    /// None until something of it was saved.
+    #[serde(default)]
+    pub(super) data: Option<DataKey>,
+    /// The record this one took the place of, which may still be there.
+    #[serde(default)]
+    pub(super) replaces: Option<Uuid>,
     /// None until it was first connected.
     pub(super) access: Option<Access>,
     pub(super) pending: Option<Pending>,
@@ -97,8 +107,22 @@ impl Record {
             client_id: client_id.unwrap_or_else(Uuid::new_v4),
             names: Names::default(),
             person: None,
+            person_id: None,
+            data: None,
+            replaces: None,
             access: None,
             pending: None,
+        }
+    }
+
+    /// The same hub, connected as someone else: nothing that was saved, or is
+    /// open, of the one before is theirs.
+    pub(super) fn of_another(&self) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            data: None,
+            replaces: Some(self.id),
+            ..self.clone()
         }
     }
 
