@@ -4,7 +4,7 @@ import type { Anchor } from "../shell/ui";
 /** Within this of the newest message counts as at it. */
 export const AT_NEWEST_PX = 80;
 /** How long after the last scroll a place is kept. */
-const SETTLE_MS = 250;
+export const SETTLE_MS = 250;
 /** How far up you scroll to leave the newest message while it grows. */
 const LEAVE_PX = 4;
 /** Slack for a fractional scrollTop: this near the end of the scrolling is
@@ -97,9 +97,10 @@ export function useFollowLatest({
   // Where the pane was and how tall it and what's in it were when last
   // seen: a scroll with the same sizes was made, not caused by a change.
   const last = useRef({ top: 0, height: 0, client: 0 });
-  // Your hand on it: the scrollbar held, until when the scrolling is still
-  // yours, and until when it's yours going up.
-  const hand = useRef({ dragging: false, until: 0, upUntil: 0 });
+  // Your hand on it: the scrollbar held, a press in what's in it (a
+  // selection dragged past its edge scrolls it), until when the scrolling
+  // is still yours, and until when it's yours going up.
+  const hand = useRef({ dragging: false, pressed: false, until: 0, upUntil: 0 });
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Away from the newest message and its end out of sight: what Jump to
   // latest shows for.
@@ -122,10 +123,11 @@ export function useFollowLatest({
     last.current = { top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight };
   };
   const write = (el: HTMLElement, top: number) => {
+    const was = el.scrollTop;
     el.scrollTop = top;
-    ours.current = el.scrollTop;
+    if (el.scrollTop !== was) ours.current = el.scrollTop;
   };
-  const yours = () => hand.current.dragging || Date.now() < hand.current.until;
+  const yours = () => hand.current.dragging || hand.current.pressed || Date.now() < hand.current.until;
   const field = (el: HTMLElement) => (now.current.fields ? fieldIn(el) : null);
 
   const keep = useCallback(
@@ -140,24 +142,26 @@ export function useFollowLatest({
           waiting.current = null;
         } else if (now.current.settled) waiting.current = null;
       }
+      // How far you've scrolled since last heard: kept, and left for the
+      // scroll still to come to judge.
+      const moved = !force && yours() ? el.scrollTop - last.current.top : 0;
       if (!atEnd.current && held.current) {
-        // Moved by you since last seen: where you are is held once the
-        // scroll is heard, not put back.
-        if (yours() && el.scrollTop !== last.current.top) return;
-        const h = held.current;
-        const row = messageRow(el, h.id);
+        const row = messageRow(el, held.current.id);
         // Its message gone (a kept copy took its place, under another id):
         // what's in sight now is held from here on.
         if (!row) held.current = firstInSight(el);
         else {
+          const h = { ...held.current, offset: held.current.offset - moved };
+          held.current = h;
           const off = row.getBoundingClientRect().top - el.getBoundingClientRect().top - h.offset;
           if (Math.abs(off) >= 1) write(el, el.scrollTop + off);
         }
         if (now.current.live && fromEnd(el) <= AT_MAX_PX) {
           atEnd.current = true;
           held.current = null;
+          place?.save(null);
         }
-      } else if (atEnd.current && now.current.live && (force || !field(el))) {
+      } else if (atEnd.current && now.current.live && !moved && (force || !field(el))) {
         const h = hand.current;
         const wait = Math.max(h.dragging ? GESTURE_MS : 0, h.upUntil - Date.now());
         // Your hand going up isn't fought: the end is followed again if
@@ -165,10 +169,10 @@ export function useFollowLatest({
         if (!force && wait > 0) retry.current = setTimeout(() => keep(), wait);
         else write(el, el.scrollHeight);
       }
-      see(el);
+      if (!moved || ours.current === el.scrollTop) see(el);
       measure();
     },
-    [measure],
+    [measure, place],
   );
 
   /** Goes to the newest message, and follows it from there. */
@@ -206,6 +210,7 @@ export function useFollowLatest({
       };
       const onScroll = () => {
         if (ours.current !== null && Math.abs(el.scrollTop - ours.current) <= 1) {
+          ours.current = null;
           see(el);
           return;
         }
@@ -251,14 +256,16 @@ export function useFollowLatest({
       // The scrollbar is the pane's own: a press on the pane itself, not on
       // what's in it, held until it's let go.
       const onPress = (e: PointerEvent) => {
-        if (e.target !== el) return;
-        hand.current.dragging = true;
+        const h = hand.current;
+        if (e.target !== el) return void (h.pressed = true);
+        h.dragging = true;
         gesture(true);
       };
       const onRelease = (e: PointerEvent) => {
-        if (!hand.current.dragging || (e.type === "pointermove" && e.buttons !== 0)) return;
-        hand.current.dragging = false;
-        gesture(false);
+        const h = hand.current;
+        if (!(h.dragging || h.pressed) || (e.type === "pointermove" && e.buttons !== 0)) return;
+        if (h.dragging) gesture(false);
+        h.dragging = h.pressed = false;
       };
       pad.current = padBelow(el);
       // The pane itself resizing: the window, the composer or its queue,

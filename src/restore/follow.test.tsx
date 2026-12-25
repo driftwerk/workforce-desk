@@ -190,6 +190,46 @@ describe("scrolling away", () => {
     expect(scrolled).toBe(at);
   });
 
+  it("leaves on a scroll up near the end that a render meets before it's heard", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    fireEvent.wheel(pane(), { deltaY: -30 });
+    scrolled -= 30;
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    fireEvent.scroll(pane());
+    const at = scrolled;
+    act(() => void vi.advanceTimersByTime(2_000));
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 400 }]} />);
+    expect(scrolled).toBe(at);
+  });
+
+  it("keeps what's read in place as an earlier page lands mid-scroll, before the scroll is heard", () => {
+    const older = rows(5).map((r) => ({ ...r, id: `p${r.id}` }));
+    const { rerender } = render(<Chat rows={rows(10)} />);
+    scrollBy(-450);
+    const reading = () => document.querySelector<HTMLElement>('[data-message-id="m2"]')!.getBoundingClientRect().top;
+    const was = reading();
+    fireEvent.wheel(pane(), { deltaY: -50 });
+    scrolled -= 50;
+    rerender(<Chat rows={[...older, ...rows(10)]} />);
+    fireEvent.scroll(pane());
+    expect(reading()).toBe(was + 50);
+    rerender(<Chat rows={[...older, ...rows(10)]} />);
+    expect(reading()).toBe(was + 50);
+  });
+
+  it("forgets the kept place once it follows the latest again", () => {
+    const save = vi.fn();
+    const { rerender } = render(<Chat rows={rows(10)} place={{ anchor: null, save }} />);
+    scrollBy(-100);
+    act(() => void vi.advanceTimersByTime(1_000));
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ id: "m5" }));
+    paneHeight = 600;
+    resized();
+    rerender(<Chat rows={rows(14)} place={{ anchor: null, save }} />);
+    expect(fromEnd()).toBe(0);
+    expect(save).toHaveBeenLastCalledWith(null);
+  });
+
   it("leaves on a slow scroll up, a few pixels at a time", () => {
     const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
     for (let i = 0; i < 15; i++) scrollBy(-2);
@@ -230,6 +270,21 @@ describe("scrolling away", () => {
     act(() => void vi.advanceTimersByTime(1_000));
     rerender(<Chat rows={rows(14)} />);
     expect(fromEnd()).toBe(0);
+  });
+
+  it("leaves for a selection dragged up past the pane's top as the reply grows", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    fireEvent.pointerDown(document.querySelector('[data-message-id="m9"]')!);
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 200 }]} />);
+    expect(fromEnd()).toBe(0);
+    document.querySelector<HTMLElement>('[data-message-id="a"]')!.dataset.h = "300";
+    scrolled -= 100;
+    fireEvent.scroll(pane());
+    const at = scrolled;
+    fireEvent.pointerUp(globalThis as unknown as Window);
+    act(() => void vi.advanceTimersByTime(2_000));
+    grow("a", 600);
+    expect(scrolled).toBe(at);
   });
 
   it("follows again once a wheel up moved nothing", () => {

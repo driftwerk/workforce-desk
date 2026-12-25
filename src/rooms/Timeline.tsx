@@ -235,9 +235,9 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
     [stay.pane],
   );
   // What you send shows: a message of yours new at the end of a live
-  // window takes the view to the end, wherever it was.
+  // window already shown takes the view to the end, wherever it was.
   const mine = live ? messages.findLast((m) => m.author === "you")?.id : undefined;
-  const sentLast = useRef(mine);
+  const sentLast = useRef({ mine, shown: false });
   // The answers on their way keep the room they've taken, and are
   // followed as they outgrow it while you're at the end.
   const slot = useTurnSlot(live && here.some((d) => !draftOver(d)), mine ?? null, stay);
@@ -245,10 +245,9 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
   // what you're reading leaves it where it is.
   useLayoutEffect(() => {
     slot.fit();
-    if (mine !== sentLast.current) {
-      sentLast.current = mine;
-      if (mine && messages.at(-1)?.id === mine) return stay.toLatest();
-    }
+    const was = sentLast.current;
+    sentLast.current = { mine, shown: live && all !== NO_MESSAGES };
+    if (was.shown && mine !== was.mine && mine && messages.at(-1)?.id === mine) return stay.toLatest();
     stay.keep();
   });
 

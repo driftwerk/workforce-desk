@@ -224,6 +224,18 @@ describe("a room's timeline", () => {
     expect(pane.scrollTop).toBe(640);
   });
 
+  it("opens at the kept place when the room is read after it mounts, though its newest message is yours", () => {
+    const now = Date.now();
+    useUi.setState({ anchors: { "room:r1": { id: "b", offset: 0 } } });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    const pane = container.querySelector<HTMLElement>(".room-scroll")!;
+    laidOut(pane);
+    sized(pane, 1200);
+    act(() => useDesk.setState({ timelines: { r1: [msg("a", now - 5000), msg("b", now - 4000), msg("c", now - 3000), msg("d", now - 2000, { author: "you" })] } }));
+    expect(pane.scrollTop).toBe(300);
+    expect(useUi.getState().anchors["room:r1"]).toEqual({ id: "b", offset: 0 });
+  });
+
   it("says it shows older messages, and goes to the newest", () => {
     const now = Date.now();
     const toNewest = vi.fn(async () => {});

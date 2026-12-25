@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useUi, type Anchor } from "../shell/ui";
-import { useFollowLatest, type Place } from "./follow";
+import { SETTLE_MS, useFollowLatest, type Place } from "./follow";
 
-/** How long after the last scroll its position is kept. */
-const SETTLE_MS = 250;
 /** How long a saved position waits for content tall enough to reach it. */
 const WAIT_MS = 4000;
 
