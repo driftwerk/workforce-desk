@@ -436,7 +436,7 @@ describe("a Desk without its own hub", () => {
     act(() => openOverview());
     shell();
     expect(view().getAttribute("aria-label")).toBe("Needs you");
-    expect(screen.getByRole("heading", { name: "Nothing needs you" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Dashboards" })).toBeNull();
     hub.dashboards = [dashboard("d0", "Overview")];
     act(() => useChat.setState({ hubs: [local, remote], hubFeatures: { local: new Set([LIBRARY_FEATURE]), w: new Set([NEEDS_FEATURE]) } }));
@@ -449,7 +449,7 @@ describe("a Desk without its own hub", () => {
     useChat.setState({ hubs: [local, remote], hubFeatures: { w: new Set([NEEDS_FEATURE]) } });
     shell();
     expect(screen.getByText("Dashboards need Desk’s own hub, which isn’t running just now.")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Nothing needs you" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
   });
 
   it("keeps the Overview's row, saying why, while no hub lists what needs you", () => {
