@@ -870,7 +870,11 @@ describe("a form in a chat", () => {
 });
 
 describe("while an agent works on an answer", () => {
-  const thinking = () => screen.queryByText(/ is thinking/);
+  const log = () => screen.getByRole("log");
+  const inLog = (text: string) => waitFor(() => within(log()).getByText(text));
+  const thinking = () => within(log()).queryByText(/ is thinking/);
+  /** What VoiceOver was last told apart from the conversation. */
+  const heard = () => document.querySelector(".heard")!.textContent;
   const unsure = "This phone can’t tell whether Desk is still working.";
   const state = (hub: SharedHub, over: Partial<BossView>) => act(() => hub.change("sam", ({ bosses }) => ({ bosses: bosses.map((b) => ({ ...b, ...over })) })));
   const answer = (hub: SharedHub) =>
@@ -905,16 +909,18 @@ describe("while an agent works on an answer", () => {
     await screen.findByText("Say something to Desk");
     expect(thinking()).toBeNull();
     write("Hello");
-    await screen.findByText("Desk is thinking");
-    const log = screen.getByRole("log");
-    expect(log.lastElementChild).toBe(thinking());
-    expect(thinking()!.getAttribute("role")).toBe("status");
+    await inLog("Desk is thinking");
+    expect(log().lastElementChild).toBe(thinking());
+    expect(heard()).toBe("Desk is thinking");
     state(hub, { state: "working" });
-    act(() => hub.change("sam", () => ({ working: [turn("desk", "Reading the billing notes")] })));
-    await screen.findByText("Desk is thinking · reading the billing notes");
+    act(() => hub.change("sam", () => ({ working: [turn("desk", "Reading the billing notes. It then writes to you.")] })));
+    await inLog("Desk is thinking · reading the billing notes");
+    expect(heard()).toBe("Desk is thinking");
+    expect(thinking()!.getAttribute("aria-live")).toBe("off");
     answer(hub);
     await screen.findByText("All done");
     await waitFor(() => expect(thinking()).toBeNull());
+    expect(heard()).toBe("");
   });
 
   it("says nothing before the computer has the message, or when it’s refused", async () => {
@@ -925,7 +931,7 @@ describe("while an agent works on an answer", () => {
     write("Hello");
     await screen.findByText("Waiting to send");
     expect(thinking()).toBeNull();
-    expect(screen.queryByText(unsure)).toBeNull();
+    expect(within(log()).queryByText(unsure)).toBeNull();
     hub.says.push({ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } });
     act(() => native.set("mac", { link: "online" }));
     await screen.findByText("Not sent: This phone can’t do that.");
@@ -937,7 +943,7 @@ describe("while an agent works on an answer", () => {
     await screen.findByText("Say something to Desk");
     vi.useFakeTimers({ shouldAdvanceTime: true });
     write("Hello");
-    await screen.findByText("Desk is thinking");
+    await inLog("Desk is thinking");
     await act(() => vi.advanceTimersByTimeAsync(11_000));
     expect(thinking()).toBeNull();
   });
@@ -946,36 +952,80 @@ describe("while an agent works on an answer", () => {
     const hub = await chat();
     await screen.findByText("Say something to Desk");
     write("Hello");
-    state(hub, { state: "working" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Stop Desk" })).toBeDefined());
-    state(hub, { state: "idle" });
+    act(() => hub.change("sam", () => ({ working: [turn("desk", "Now working on: Hello")] })));
+    await inLog("Desk is thinking");
+    act(() => hub.change("sam", () => ({ working: [] })));
     await waitFor(() => expect(thinking()).toBeNull());
   });
 
   it("shows any agent’s own answer being worked on, and nothing else it does", async () => {
     const agents = [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false, takesPhoneMessages: true }];
-    const hub = await chat({ agents, working: [turn("juno", "Old", { place: { kind: "room", room: "r", thread: null } }), turn("juno", "Old", { background: { kind: "work" } as unknown as Work["background"] })] });
+    const hub = await chat({ agents, working: [turn("juno", "Old", { place: { kind: "room", room: "r", thread: null } }), turn("juno", "Old", { place: { kind: "dm", thread: "t" } }), turn("juno", "Old", { background: { kind: "work" } as unknown as Work["background"] })] });
     press("Choose an agent");
     fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
     await screen.findByText("Say something to Juno");
     expect(thinking()).toBeNull();
     act(() => hub.change("sam", () => ({ working: [turn("juno", "From the turn before", { since: "2026-12-25T09:02:00Z" })] })));
-    await screen.findByText("Juno is thinking");
+    await inLog("Juno is thinking");
     act(() => hub.change("sam", () => ({ working: [turn("juno", "Checking the prices")] })));
-    await screen.findByText("Juno is thinking · checking the prices");
+    await inLog("Juno is thinking · checking the prices");
     act(() => hub.change("sam", () => ({ working: [] })));
     await waitFor(() => expect(thinking()).toBeNull());
   });
 
   it("says it can’t tell once the connection is lost", async () => {
-    await chat({ bosses: [boss({ state: "working" })] });
-    await screen.findByText("Desk is thinking");
+    await chat({ working: [turn("desk", "Working on it now.")] });
+    await inLog("Desk is thinking");
     act(() => native.set("mac", { link: "offline" }));
-    await screen.findByText(unsure);
+    await inLog(unsure);
     expect(thinking()).toBeNull();
     act(() => native.set("mac", { link: "online" }));
-    await screen.findByText("Desk is thinking");
-    expect(screen.queryByText(unsure)).toBeNull();
+    await inLog("Desk is thinking");
+    expect(within(log()).queryByText(unsure)).toBeNull();
+  });
+
+  it("says a boss works, not that it’s thinking here, when it works elsewhere", async () => {
+    await chat({ bosses: [boss({ state: "working" })], working: [turn("desk", "Old", { place: { kind: "slack", team: null, channel: "c", thread: null } })] });
+    await screen.findByRole("button", { name: "Stop Desk" });
+    expect(thinking()).toBeNull();
+  });
+
+  it("goes on saying it can’t tell for as long as the connection is lost", async () => {
+    await chat();
+    await screen.findByText("Say something to Desk");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    write("Hello");
+    await inLog("Desk is thinking");
+    act(() => native.set("mac", { link: "offline" }));
+    await inLog(unsure);
+    await act(() => vi.advanceTimersByTimeAsync(35_000));
+    expect(within(log()).getByText(unsure)).toBeDefined();
+    act(() => native.set("mac", { link: "online" }));
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    await waitFor(() => expect(within(log()).queryByText(unsure)).toBeNull());
+    expect(thinking()).toBeNull();
+  });
+
+  it("offers no Stop for an agent this phone can’t write to", async () => {
+    const agents = [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false, takesPhoneMessages: false }];
+    await chat({ agents, working: [turn("juno", "Checking the prices")] });
+    press("Choose an agent");
+    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    await inLog("Juno is thinking · checking the prices");
+    expect(screen.queryByRole("button", { name: "Stop Juno" })).toBeNull();
+  });
+
+  it("asks who works far less often than for the answer", async () => {
+    await chat();
+    await screen.findByText("Say something to Desk");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    write("Hello");
+    await inLog("Desk is thinking");
+    const asked = (path: string) => native.asked.filter((a) => a.path.startsWith(path)).length;
+    const [floor, talk] = [asked("/api/desk/floor"), asked("/api/desk/conversations/desk?")];
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(asked("/api/desk/conversations/desk?") - talk).toBeGreaterThanOrEqual(9);
+    expect(asked("/api/desk/floor") - floor).toBeLessThanOrEqual(3);
   });
 });
 

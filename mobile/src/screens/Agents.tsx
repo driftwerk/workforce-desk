@@ -103,7 +103,7 @@ function NotAll({ computer }: { computer: Computer }) {
 const standing = ({ boss, reach, doing }: Agent, { floor }: Fresh): string | null => {
   if (reach === "gone") return "No longer there";
   if (reach === "readOnly") return "Can’t take messages from a phone";
-  if (floor === "read" && doing) return "Working";
+  if (floor === "read" && (doing || boss?.state === "working")) return "Working";
   return boss && (isMain(boss) ? "Your main boss" : "A group’s boss");
 };
 

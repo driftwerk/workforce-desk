@@ -26,7 +26,7 @@ interface Talked {
 
 export interface Chat extends Talked {
   /** The message the computer just took, until it says what the agent does
-   *  with it, or for a while. */
+   *  with it, or for a while in which it could have. */
   taken: string | null;
   stopping: boolean;
   problem: string | null;
@@ -198,7 +198,13 @@ export const shownIn = (messages: readonly ChatMessage[]): ChatMessage[] =>
 /** The computer took `message`: its agent is about to begin. */
 const took = (key: string, message: string): void => {
   patch(key, { taken: message });
-  setTimeout(() => chatOf(key).taken === message && begun(key), TAKEN_MS);
+  const wait = (): unknown =>
+    setTimeout(() => {
+      if (chatOf(key).taken !== message) return;
+      if (reached(key)) begun(key);
+      else wait();
+    }, TAKEN_MS);
+  wait();
 };
 
 /** Nothing more is guessed of the last message taken: the computer said. */

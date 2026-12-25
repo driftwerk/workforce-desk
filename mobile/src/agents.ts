@@ -35,11 +35,21 @@ export interface Agent {
   doing: { now: string | null } | null;
 }
 
-const doingOf = ({ floor }: Roster, id: string, boss: BossView | null): Agent["doing"] => {
-  const turn = floor?.working?.find((w) => w.place.kind === "dm" && w.who.kind !== "session" && w.who.id === id && !w.background);
-  if (!turn) return boss?.state === "working" ? { now: null } : null;
+/** What the hub writes when it has nothing to tell. */
+const NOTHING_SAID = /^\s*(?:(?:now )?working on(?::| it now)|\(couldn[’']t )/i;
+
+/** The first sentence of what a computer says an agent does. */
+const briefly = (now: string): string | null => {
+  if (NOTHING_SAID.test(now)) return null;
+  const [line = ""] = now.trim().split("\n", 1);
+  return (/^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line).replace(/\.$/, "") || null;
+};
+
+const doingOf = ({ floor }: Roster, id: string): Agent["doing"] => {
+  const turn = floor?.working?.find((w) => w.place.kind === "dm" && !w.place.thread && w.who.kind !== "session" && w.who.id === id && !w.background);
+  if (!turn) return null;
   const { gist, since } = turn;
-  return { now: gist && Date.parse(gist.at) >= Date.parse(since) ? gist.now : null };
+  return { now: gist && Date.parse(gist.at) >= Date.parse(since) ? briefly(gist.now) : null };
 };
 
 const reachOf = ({ floor, agents }: Roster, id: string, boss: BossView | null): Agent["reach"] => {
@@ -54,7 +64,7 @@ const reachOf = ({ floor, agents }: Roster, id: string, boss: BossView | null): 
 export const agentOn = (roster: Roster = {}, id: string, was: string | null = null): Agent => {
   const boss = roster.floor?.bosses?.find((b) => b.agent === id) ?? null;
   const name = boss?.name || roster.agents?.find((a) => a.id === id)?.name || was;
-  return { id, name, boss, reach: reachOf(roster, id, boss), doing: doingOf(roster, id, boss) };
+  return { id, name, boss, reach: reachOf(roster, id, boss), doing: doingOf(roster, id) };
 };
 
 /** Every agent there, and those `also` known here, each once. */

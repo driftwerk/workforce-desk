@@ -20,6 +20,8 @@ import { Reply } from "../Reply";
 import { NoAgents } from "./Agents";
 
 const LISTEN_MS = 3_000;
+/** Who works is also heard as it changes, so it is read less often. */
+const FLOOR_EVERY = 5;
 const REPLY_WITHIN_MS = 120_000;
 
 const chooseAgent = (): void => push({ page: "agents" });
@@ -80,8 +82,11 @@ function Nobody({ computer }: { computer: Computer }) {
 const useListening = (computer: Computer, key: string, on: boolean): void =>
   useEffect(() => {
     if (!on || computer.link !== "online") return;
+    let times = 0;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void Promise.all([readFloor(computer.id), readChat(key)]);
+      if (document.visibilityState !== "visible") return;
+      void readChat(key);
+      if (++times % FLOOR_EVERY === 0) void readFloor(computer.id);
     }, LISTEN_MS);
     return () => clearInterval(timer);
   }, [computer, key, on]);
@@ -124,12 +129,14 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   const read = chat.read ?? NOTHING_READ;
   const messages = shownIn(read.messages);
   const last = messages.at(-1);
-  const working = isRead && doing !== null;
+  const thinking = isRead && doing !== null;
+  const working = thinking || (isRead && boss?.state === "working");
   useEffect(() => {
-    if (working) begun(at);
-  }, [at, working]);
+    if (thinking) begun(at);
+  }, [at, thinking]);
   const busy = doing !== null || chat.taken !== null;
   const lost = !online || reading === "failed";
+  const shows = thinking || (chat.taken !== null && !lost) ? "thinking" : busy && lost ? "unsure" : null;
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
   useEffect(() => {
@@ -161,7 +168,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         onBack={null}
         action={
           <>
-            {working && <IconButton icon="stop" label={`Stop ${name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
+            {working && canWrite && <IconButton icon="stop" label={`Stop ${name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
             <ChooseButton marked={elsewhere} />
           </>
         }
@@ -177,10 +184,10 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
-        {(working || (chat.taken !== null && !lost)) && <Thinking name={name} step={working ? doing.now : null} />}
-        {busy && lost && (
-          <p className="muted note" role="status">
-            This phone can’t tell whether {name} is still working.
+        {shows === "thinking" && <Thinking name={name} step={thinking ? doing.now : null} />}
+        {shows === "unsure" && (
+          <p className="muted note" aria-live="off">
+            {unsure(name)}
           </p>
         )}
         {isRead && boss?.paused && <p className="muted note">{boss.paused}</p>}
@@ -191,6 +198,9 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </p>
         )}
       </Log>
+      <p className="heard" role="status">
+        {shows === "thinking" ? `${name} is thinking` : shows === "unsure" ? unsure(name) : null}
+      </p>
       {canWrite ? <Composer to={name} at={at} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
@@ -215,9 +225,12 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   );
 }
 
-/** Where the reply will come, while the agent works on it. */
+const unsure = (name: string): string => `This phone can’t tell whether ${name} is still working.`;
+
+/** Where the reply will come, while the agent works on it. That it began is
+ *  read out apart from this, so that not each thing it does is. */
 const Thinking = ({ name, step }: { name: string; step?: string | null }) => (
-  <p className="thinking muted" role="status">
+  <p className="thinking muted" aria-live="off">
     <span className="dots" aria-hidden="true">
       <i />
       <i />
