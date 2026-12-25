@@ -104,6 +104,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  // Allan's DM, opened live, would go on reconnecting into the next test.
+  useChat.getState().forget("dw/allan");
   vi.unstubAllGlobals();
 });
 
