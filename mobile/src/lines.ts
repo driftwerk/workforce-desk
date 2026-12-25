@@ -5,7 +5,7 @@ import { pairedHub } from "../../src/hub/net";
 import { backoff, detach, keepAlive, OPEN } from "../../src/hub/socket";
 import type { DeskSocket } from "../../src/hub/transport";
 import { partsOf, withoutPlace } from "./keys";
-import { begunOn, confirms, heardOn, isEnd, isPiece, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Word } from "./line";
+import { begunOn, confirms, heardOn, isEnd, isForeignEnd, isPiece, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Word } from "./line";
 import { hubOf, placeOf } from "./places";
 
 // The connections to workspaces, one to a conversation, each open for as
@@ -19,6 +19,9 @@ export const lineOf = (key: string): Line => useLines.getState()[key] ?? SILENT;
 /** How long a turn may say nothing before it's asked whether it still runs. */
 const QUIET_MS = 120_000;
 
+/** How long a turn is taken to run still while that is asked. */
+const RENEWS_MS = 5_000;
+
 /** How often what is being written is shown anew: a workspace says it in many
  *  small pieces. */
 const PIECES_MS = 50;
@@ -31,16 +34,20 @@ interface Sent {
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
+/** Called when the conversation is to be read, and what waits be sent; the
+ *  first alone when it `onlyReads`. */
+type Moved = (onlyReads?: boolean) => void;
+
 interface Wire {
   held: number;
-  /** Called when the conversation is to be read, and what waits be sent. */
-  moved: () => void;
+  moved: Moved;
   ws: DeskSocket | null;
   alive: ReturnType<typeof keepAlive> | null;
   tries: number;
   again: ReturnType<typeof setTimeout> | undefined;
   settles: ReturnType<typeof setTimeout> | undefined;
   quiet: ReturnType<typeof setTimeout> | undefined;
+  renews: ReturnType<typeof setTimeout> | undefined;
   sent: Map<string, Sent>;
   /** The turns nothing more is to be shown of. */
   let: Set<string>;
@@ -78,8 +85,14 @@ const awaitTurns = (key: string, wire: Wire): void => {
   }, RECONNECT_GRACE_MS);
 };
 
+const endRenewal = (key: string, wire: Wire): void => {
+  clearTimeout(wire.renews);
+  if (lineOf(key).isRenewing) put(key, (line) => ({ ...line, isRenewing: false }));
+};
+
 const cut = (key: string, wire: Wire): void => {
   showPieces(key, wire);
+  endRenewal(key, wire);
   [wire.again, wire.settles, wire.quiet].forEach(clearTimeout);
   wire.alive?.stop();
   detach(wire.ws);
@@ -97,9 +110,17 @@ const reopen = (key: string, wire: Wire): void => {
   open(key, wire);
 };
 
+/** Connects anew a line that wasn't lost. */
+const renew = (key: string, wire: Wire): void => {
+  reopen(key, wire);
+  if (!wire.ws) return;
+  put(key, (line) => ({ ...line, isRenewing: true }));
+  wire.renews = setTimeout(() => endRenewal(key, wire), RENEWS_MS);
+};
+
 const awaitWords = (key: string, wire: Wire): void => {
   clearTimeout(wire.quiet);
-  if (liveIn(lineOf(key)).length > 0) wire.quiet = setTimeout(() => reopen(key, wire), QUIET_MS);
+  if (liveIn(lineOf(key)).length > 0) wire.quiet = setTimeout(() => renew(key, wire), QUIET_MS);
 };
 
 const take = (key: string, wire: Wire, said: ServerMessage): void => {
@@ -112,9 +133,11 @@ const take = (key: string, wire: Wire, said: ServerMessage): void => {
   const word = ref ? wordOf(said, line.turns[ref]?.text ?? "") : null;
   if (ref && word?.type === "busy") letGoOf(key, wire, [ref]);
   if (ref && word) told(wire, ref, word);
-  awaitWords(key, wire);
-  // One that wasn't taken changes nothing: it's tried again later.
-  if (word?.type !== "busy" && isToRead(was, line, said)) wire.moved();
+  // An answer to a ping says nothing of a turn.
+  if (line !== was) awaitWords(key, wire);
+  // One that wasn't taken changes nothing: it's tried again later. Nor does
+  // someone else's: two that wait would have each other try without end.
+  if (word?.type !== "busy" && isToRead(was, line, said)) wire.moved(isForeignEnd(was, said));
 };
 
 const showPieces = (key: string, wire: Wire): void => {
@@ -127,8 +150,11 @@ const showPieces = (key: string, wire: Wire): void => {
 
 const hear = (key: string, wire: Wire, said: ServerMessage): void => {
   const { turn_ref: ref } = said;
+  // One taken to be over that says how it stands runs still.
+  if (ref && said.type === "turn_snapshot" && !wire.stopped.has(ref)) wire.let.delete(ref);
   if (ref && wire.let.has(ref)) {
-    if (wire.stopped.has(ref) && isEnd(said)) wire.moved();
+    // Only read after one that wasn't stopped: one turned away ends so too.
+    if (isEnd(said)) wire.moved(!wire.stopped.has(ref));
     return;
   }
   if (wire.pieces?.turn_ref !== ref || !isPiece(lineOf(key), said)) showPieces(key, wire);
@@ -170,8 +196,8 @@ const letGoOf = (key: string, wire: Wire, refs: readonly string[]): void => {
 
 /** Keeps the conversation `key` connected until the returned function is
  *  called; `moved`, each time it's to be read again. */
-export const holdLine = (key: string, moved: () => void): (() => void) => {
-  const wire: Wire = wires.get(key) ?? { held: 0, moved, ws: null, alive: null, tries: 0, again: undefined, settles: undefined, quiet: undefined, sent: new Map(), let: new Set(), stopped: new Set(), pieces: null, shows: undefined };
+export const holdLine = (key: string, moved: Moved): (() => void) => {
+  const wire: Wire = wires.get(key) ?? { held: 0, moved, ws: null, alive: null, tries: 0, again: undefined, settles: undefined, quiet: undefined, renews: undefined, sent: new Map(), let: new Set(), stopped: new Set(), pieces: null, shows: undefined };
   wires.set(key, wire);
   wire.held++;
   open(key, wire);
@@ -245,12 +271,25 @@ export const sendOn = (key: string, id: string, text: string): OnItsWay => {
   return { next };
 };
 
+/** Resolves once `key` is connected, if it's being renewed, or that fails. */
+const renewed = (key: string): Promise<void> =>
+  new Promise((resolve) => {
+    const isDone = (line = SILENT): boolean => !line.isRenewing || !!line.features;
+    if (isDone(lineOf(key))) return resolve();
+    const stop = useLines.subscribe((all) => {
+      if (!isDone(all[key])) return;
+      stop();
+      resolve();
+    });
+  });
+
 /** Asks for what runs in the conversation to be stopped; whether that could
  *  be asked. */
-export const stopOn = (key: string): boolean => {
+export const stopOn = async (key: string): Promise<boolean> => {
+  await renewed(key);
   const wire = wires.get(key);
-  const { session, turns } = lineOf(key);
-  if (!wire?.ws || wire.ws.readyState !== OPEN || !session) return false;
+  const { features, session, turns } = lineOf(key);
+  if (!wire?.ws || wire.ws.readyState !== OPEN || !features || !session) return false;
   try {
     wire.ws.send(JSON.stringify({ type: "cancel", session_id: session, agent_id: partsOf(key).id }));
   } catch (e) {
@@ -273,7 +312,7 @@ export const forgetAsked = (key: string): void => {
  *  same name, which the connection there is wouldn't hear. */
 export const renewLine = (key: string): void => {
   const wire = wires.get(key);
-  if (wire) reopen(key, wire);
+  if (wire) renew(key, wire);
 };
 
 /** Connects a conversation that is held anew, to find out whether a turn runs

@@ -9,12 +9,12 @@ import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
-import { confirms, isIdle, lastUnanswered, liveIn, SILENT, type Asked, type Line } from "../line";
+import { atWorkIn, confirms, isIdle, lastUnanswered, SILENT, type Asked, type Line } from "../line";
 import { useLines } from "../lines";
 import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
 import { push, useNav } from "../nav";
-import { canTakeBack, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
+import { canTakeBack, isBehind, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameOf, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
@@ -147,10 +147,10 @@ const useComputerWork = (place: Place, at: string, { boss, doing }: Agent, { tak
  *  word its agent writes doesn't draw the conversation anew. */
 const useOfLine = <T extends string | boolean | null>(at: string, pick: (line: Line) => T): T => useLines((s) => pick(s[at] ?? SILENT));
 
-const isAtWork = (line: Line): boolean => liveIn(line).length > 0;
-const isStalled = ({ turns }: Line): boolean => Object.values(turns).some((t) => t.state === "stalled");
+const isAtWork = (line: Line): boolean => atWorkIn(line).length > 0;
+const isStalled = ({ turns, isRenewing }: Line): boolean => !isRenewing && Object.values(turns).some((t) => t.state === "stalled");
 const stepOf = (line: Line): string | null => {
-  const { phase, step } = liveIn(line).at(-1)?.working ?? {};
+  const { phase, step } = atWorkIn(line).at(-1)?.working ?? {};
   return phase === "sending" ? null : (step ?? null);
 };
 
@@ -231,7 +231,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   }, [read.messages, outbox, agentId]);
   const onlyReads = remote && !confirming;
   const canWrite = reach !== "readOnly" && reach !== "gone" && !onlyReads;
-  const unanswered = remote && canWrite && idle && !chat.stopping && !chat.checking && box.length === 0 ? lastUnanswered(read.messages) : null;
+  const unanswered = remote && canWrite && idle && !chat.stopping && box.length === 0 ? lastUnanswered(read.messages) : null;
   const submit = useCallback((summary: string, values: Record<string, unknown>) => answerForm(at, formAnswer(summary, values)), [at]);
 
   return (
@@ -275,11 +275,6 @@ function Conversation({ at, place }: { at: string; place: Place }) {
           </div>
         )}
         <Unsent place={place} box={box} />
-        {chat.checking && (
-          <p className="muted note" role="status">
-            Seeing whether {name} is still working on it…
-          </p>
-        )}
         <Written at={at} shown={ids} />
         {shows === "thinking" && <Thinking name={name} step={step} />}
         {shows === "unsure" && (
@@ -466,26 +461,28 @@ const NOT_YET = "Waiting to send: it’s still busy";
 const Unsent = ({ place, box, named = false }: { place: Place; box: Outbox; named?: boolean }) => (
   <>
     {box.map((m) => (
-      <Waiting key={m.id} place={place} message={m} named={named} />
+      <Waiting key={m.id} place={place} message={m} named={named} behind={isBehind(box, m)} />
     ))}
-    {!isReached(place) && box.some((m) => m.state === "waiting") && (
+    {!isReached(place) && box.some((m) => m.state === "waiting" && !isBehind(box, m)) && (
       <p className="muted note">What waits here goes when {nameOf(place)} is back.</p>
     )}
   </>
 );
 
-function Waiting({ place, message: m, named }: { place: Place; message: Outgoing; named: boolean }) {
+function Waiting({ place, message: m, named, behind }: { place: Place; message: Outgoing; named: boolean; behind: boolean }) {
   const key = keyOf(place.id, m.agent);
   const was = useChats((s) => s.chats[key]?.name ?? null);
   const desk = useLive((s) => s.desks[place.id]);
   const to = agentOn(desk, m.agent, was);
+  // The conversation shows what it's sent for again.
+  const isAgain = !!m.again && (m.state === "waiting" || m.state === "held");
   return (
     <div className="outgoing">
-      <p className="bubble">{asRead(m.text)}</p>
+      {!isAgain && <p className="bubble">{asRead(m.text)}</p>}
       <p className={isTheirs(m) ? "problem" : "muted"} role="status">
         {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
-        {m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}
-        {m.why && `: ${m.why}`}
+        {behind ? "Waiting for the one above" : isAgain ? `Seeing whether ${to.name ?? "the agent"} is still working on it…` : m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}
+        {m.why && !behind && `: ${m.why}`}
       </p>
       {isTheirs(m) && (
         <button type="button" className="link" onClick={() => void sendAgain(key, m.id)}>

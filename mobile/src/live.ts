@@ -11,7 +11,7 @@ import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
-import { forgetChats, readChat, restoreChat, resumeChats, useChats } from "./chat";
+import { forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
@@ -220,9 +220,14 @@ const onReturn = (back: () => void): (() => void) => {
   return () => document.removeEventListener("visibilitychange", turned);
 };
 
+/** How long a workspace that has no link isn't asked for one: it may only
+ *  have had none as it was brought up to date. */
+const NO_LINK_MS = 600_000;
+
 /** Hears a workspace: who is there, and what is said in the conversations
  *  that aren't open. */
 const hearWorkspace = ({ id }: Workspace): (() => void) => {
+  let again: ReturnType<typeof setTimeout> | undefined;
   const link = (): HubLink =>
     new HubLink(
       hubOf(placeOf(id)!),
@@ -237,7 +242,10 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
           if (channel === DESK_DM && useChats.getState().chats[key]?.read) void readChat(key);
         },
         closed: () => undefined,
-        unavailable: () => resumeChats(id),
+        unavailable: () => {
+          again = setTimeout(renew, NO_LINK_MS);
+          resumeChats(id);
+        },
       },
       async (hub) => {
         if ((await lacksLink(hub)) && (await readRoster(id))) return "legacy";
@@ -245,17 +253,22 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
         return null;
       },
     );
+  const renew = (): void => {
+    clearTimeout(again);
+    now.close();
+    now = link();
+  };
   let now = link();
   wakeLines(id);
   void readAgents(id);
-  const timer = setInterval(() => void readAgents(id), NEEDS_EVERY_MS);
+  const timer = setInterval(() => void readAgents(id).then(() => readGivenUp(id)), NEEDS_EVERY_MS);
   const stopReturns = onReturn(() => {
-    now.close();
-    now = link();
+    renew();
     wakeLines(id);
   });
   return () => {
     clearInterval(timer);
+    clearTimeout(again);
     stopReturns();
     now.close();
     restLines(id);
@@ -348,7 +361,9 @@ export const followDesks = (): (() => void) => {
   };
   const stops = [useComputers.subscribe(now), useWorkspaces.subscribe(now)];
   now();
+  const timer = setInterval(giveBackAllOld, NEEDS_EVERY_MS);
   return () => {
+    clearInterval(timer);
     stops.forEach((stop) => stop());
     [...following.keys()].forEach(forget);
   };

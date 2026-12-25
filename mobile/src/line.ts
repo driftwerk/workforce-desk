@@ -24,13 +24,16 @@ export interface Line {
   features: ReadonlySet<string> | null;
   /** Whether a turn that still ran would have said so by now. */
   isSettled: boolean;
+  /** Whether this phone has just begun to connect it anew of its own accord:
+   *  what ran then is taken to run still. */
+  isRenewing: boolean;
   /** The turns under way, whoever began each, and those over that the
    *  conversation wasn't read since. */
   turns: Record<string, Heard>;
   asked: Asked | null;
 }
 
-export const SILENT: Line = { session: null, features: null, isSettled: false, turns: {}, asked: null };
+export const SILENT: Line = { session: null, features: null, isSettled: false, isRenewing: false, turns: {}, asked: null };
 
 /** What came of a message that was sent:
  *  - `unsent`: it never left this phone;
@@ -112,6 +115,9 @@ const isLive = ({ state }: Turn): boolean => state === "live";
 
 export const liveIn = ({ turns }: Line): Heard[] => Object.values(turns).filter(isLive);
 
+/** The turns to show as under way. */
+export const atWorkIn = ({ turns, isRenewing }: Line): Heard[] => Object.values(turns).filter((t) => isLive(t) || (isRenewing && t.state === "stalled"));
+
 /** `turns` as far as can be told while nothing is heard of them. */
 const unheard = (turns: Line["turns"]): Line["turns"] =>
   Object.fromEntries(Object.entries(turns).map(([ref, t]) => [ref, isLive(t) ? { ...t, state: "stalled" as const } : t]));
@@ -155,11 +161,17 @@ export const heardOn = (line: Line, said: ServerMessage, now: number): Line => {
 /** The frames that say the conversation has something new. */
 const READS = new Set(["connected", "resync", "session_rollover", "user_message", "injected", "image"]);
 
+/** Whether `said` ends a turn of this conversation that `line` never heard of:
+ *  the words given to a boss elsewhere have no other sign. */
+export const isForeignEnd = ({ turns }: Line, { type, session_id, turn_ref }: ServerMessage): boolean =>
+  type === "turn_end" && !!session_id && !!turn_ref && !(turn_ref in turns);
+
 /** Whether the conversation is to be read again, once what the workspace
  *  `said` made `was` into `line`. */
 export const isToRead = (was: Line, line: Line, said: ServerMessage): boolean => {
   if (!said.session_id && !said.turn_ref && said.type !== "connected") return false;
   if (READS.has(said.type)) return true;
+  if (isForeignEnd(was, said)) return true;
   const ref = said.turn_ref ?? OWN;
   if (said.turn_ref ? isEnd(said) && ref in was.turns : ENDS_OWN.has(said.type)) return true;
   return !!line.turns[ref]?.isBegun && !was.turns[ref]?.isBegun;
@@ -216,6 +228,14 @@ export const lastUnanswered = (messages: readonly ChatMessage[]): Unanswered | n
   const after = messages.slice(at + 1);
   const isAnswered = after.some((m) => m.role === "assistant" && !m.note && !m.notice && !m.reactsTo);
   return isAnswered ? null : { message, failed: after.some((m) => m.role === "system" && m.status === "error"), isWhole: !TAKEN_OUT.test(message.content) };
+};
+
+/** Whether the person said something else before the message `id` was
+ *  answered. */
+export const hasGoneOn = (messages: readonly ChatMessage[], id: string): boolean => {
+  const at = messages.findIndex((m) => m.id === id);
+  const next = messages.findIndex((m, i) => i > at && m.role === "user");
+  return at < 0 || (next >= 0 && lastUnanswered(messages.slice(0, next)) !== null);
 };
 
 /** The person's last message, as `line` knows that nobody is at work on it

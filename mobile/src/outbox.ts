@@ -3,6 +3,7 @@ export interface Outgoing {
   id: string;
   agent: string;
   text: string;
+  /** When the person wrote it, or had it sent again to a workspace. */
   at: string;
   /** `waiting` to be sent; `held` by the computer until its agent is free;
    *  `kept`, until the conversation shows it; `refused`; or `unsure`, which
@@ -17,6 +18,9 @@ export interface Outgoing {
    *  after that. */
   after?: string | null;
   why?: string;
+  /** The message a workspace kept and never answered that this is sent for
+   *  again, only while nothing answers it. */
+  again?: string;
 }
 
 export type Outbox = readonly Outgoing[];
@@ -38,8 +42,33 @@ export const without = (box: Outbox, id: string): Outbox => box.filter((m) => m.
 /** Whether it's for the person to say what becomes of it. */
 export const isTheirs = (m: Outgoing): boolean => m.state === "refused" || m.state === "unsure";
 
+/** Whether `m` waits for the person to settle one before it. */
+export const isBehind = (box: Outbox, m: Outgoing): boolean =>
+  (m.state === "waiting" || m.state === "held") && box.slice(0, box.indexOf(m)).some((o) => o.agent === m.agent && isTheirs(o));
+
 /** Whether it can be taken back: where it goes can't have it, or can't say. */
 export const canTakeBack = (m: Outgoing): boolean => isTheirs(m) || ((m.state === "waiting" || m.state === "held") && !m.tried);
+
+/** How long a message may wait to go to a workspace: the person may have said
+ *  it elsewhere by then. */
+const WAITS_MS = 86_400_000;
+
+/** How far ahead of the clock a message may be dated. */
+const AHEAD_MS = 300_000;
+
+/** Whether it has waited too long to go unasked; so has one of which it isn't
+ *  known since when, as by a clock that was wrong. */
+const isOld = (m: Outgoing, now: number): boolean => {
+  const age = now - Date.parse(m.at);
+  return !(age < WAITS_MS && age > -AHEAD_MS);
+};
+
+/** `box` with what is old given back for `why`: `unsure`, if it may have left
+ *  the phone. */
+export const aged = (box: Outbox, now: number, why: string): Outbox => {
+  const isDue = (m: Outgoing): boolean => (m.state === "waiting" || m.state === "held") && isOld(m, now);
+  return box.some(isDue) ? box.map((m) => (isDue(m) ? { ...m, state: m.tried ? "unsure" : "refused", why } : m)) : box;
+};
 
 /** `box` as the app finds it when it opens: what was on its way may not
  *  have arrived, so it goes again under the same id. */

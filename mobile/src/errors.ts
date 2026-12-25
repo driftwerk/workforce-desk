@@ -1,4 +1,4 @@
-import { HubError } from "../../src/hub/client";
+import { HubError, NO_REASON } from "../../src/hub/client";
 
 /** Whether it never answered, rather than answered no. */
 export const unanswered = (e: unknown): boolean => !(e instanceof HubError && e.message);
@@ -17,6 +17,7 @@ const isName = (message: string): boolean => /^[a-z]+(_[a-z]+)*$/.test(message);
 export const said = (e: unknown, who = "Your computer"): string => {
   if (unanswered(e)) return `${who} didn’t answer. Try again in a moment.`;
   const { message } = e as HubError;
+  if (message === NO_REASON) return `${who} couldn’t do that, and didn’t say why.`;
   if (!isName(message)) return message;
   return Object.hasOwn(NAMED, message) ? NAMED[message]!(who) : `${who} couldn’t do that. Try it in Desk on your computer.`;
 };

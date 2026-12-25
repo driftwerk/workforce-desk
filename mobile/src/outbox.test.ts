@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canTakeBack, changed, keptOf, leftIn, nextOf, outgoing, reopened, settled } from "./outbox";
+import { aged, canTakeBack, changed, keptOf, leftIn, nextOf, outgoing, reopened, settled } from "./outbox";
 
 const box = [outgoing("desk", "one", "a", "t"), outgoing("desk", "two", "b", "t")];
 
@@ -18,6 +18,22 @@ describe("messages still to go", () => {
     expect(nextOf(reopened(unsure))).toBeNull();
     expect(canTakeBack(unsure[0]!)).toBe(true);
     expect(nextOf(settled(unsure, ["theirs:phone:1:a"], keptOf(unsure)))?.id).toBe("b");
+  });
+
+  it("are given back once they waited for a day, or are dated ahead of the clock", () => {
+    const now = Date.parse("2026-12-02T10:00:00Z");
+    const old = "2026-12-01T10:00:00Z";
+    const each = [outgoing("desk", "one", "a", old), outgoing("desk", "two", "b", "2026-12-01T10:00:01Z"), { ...outgoing("desk", "three", "c", old), tried: true }, outgoing("desk", "four", "d", old)];
+    expect(aged(each, now, "Too late.").map((m) => [m.id, m.state, m.why])).toEqual([
+      ["a", "refused", "Too late."],
+      ["b", "waiting", undefined],
+      ["c", "unsure", "Too late."],
+      ["d", "refused", "Too late."],
+    ]);
+    const young = each.slice(1, 2);
+    expect(aged(young, now, "Too late.")).toBe(young);
+    const dated = (at: string) => aged([outgoing("desk", "one", "a", at)], now, "Too late.")[0]!.state;
+    expect([dated("2026-12-02T10:04:00Z"), dated("2026-12-02T10:06:00Z"), dated("")]).toEqual(["waiting", "refused", "refused"]);
   });
 
   it("are counted by whether they ever left the phone", () => {
