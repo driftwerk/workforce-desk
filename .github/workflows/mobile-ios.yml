@@ -108,37 +108,33 @@ jobs:
           kill -0 "$pid" || { echo "::error::Desk is gone after starting"; exit 1; }
           ! grep -E "panicked at|Fatal error" "$log"
       # Fetches the models, times them, and keeps the sound going for a minute.
-      # The simulator's Mac may have no microphone: that ends the sound test
-      # with a word about it, and the app goes on.
+      # It is followed by the notes the app keeps, since simctl passes on
+      # nothing the app writes here.
       - name: The voice trial runs
         if: ${{ !cancelled() && steps.released.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 20
         run: |
           app=xyz.driftwerk.desk.mobile
           phone=$(xcrun simctl list devices booted --json | jq -r '[.devices[][]] | last | .udid')
-          log="$RUNNER_TEMP/logs/trial.log"
           xcrun simctl terminate "$phone" "$app" || true
           xcrun simctl privacy "$phone" grant microphone "$app"
-          kept=$(xcrun simctl get_app_container "$phone" "$app" data)
-          found="$RUNNER_TEMP/logs/found.txt"
-          notes() { find "$kept" -path '*voice-trial/*.txt' -exec cat {} + | tee "$found"; }
-          SIMCTL_CHILD_DESK_VOICE_TRIAL=60 xcrun simctl launch --console "$phone" "$app" > "$log" 2>&1 &
-          desk=$!
+          kept="$(xcrun simctl get_app_container "$phone" "$app" data)/Library/Application Support/$app/voice-trial"
           failed() {
-            cat "$log"; notes
-            find "$kept" -path '*voice-trial*' -exec ls -ld {} +
+            cat "$kept"/*.txt || true
             cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
             echo "::error::$1"; exit 1
           }
-          until grep -q 'the voice trial is over' "$log"; do
-            kill -0 "$desk" || failed "Desk is gone in its voice trial"
-            [ "$SECONDS" -lt 1300 ] || failed "The voice trial took too long"
+          pid=$(SIMCTL_CHILD_DESK_VOICE_TRIAL=60 xcrun simctl launch "$phone" "$app" | awk '{ print $NF }')
+          until grep -qs '^End: ' "$kept/sound.txt"; do
+            kill -0 "$pid" || failed "Desk is gone in its voice trial"
+            [ "$SECONDS" -lt 1080 ] || failed "The voice trial took too long"
             sleep 5
           done
-          kill "$desk"
-          notes
-          [ "$(grep -c '^End: ' "$found")" = 2 ] || failed "The voice trial didn't end as it should"
-          awk '/^Speed of the voice models/ { speed = 1 } speed && /^End: / { print; exit }' "$found" | grep -qx 'End: finished' || failed "The speed wasn't measured"
+          for run in speed sound; do
+            grep -qx 'End: finished' "$kept/$run.txt" || failed "The voice trial's $run run didn't finish"
+          done
+          cat "$kept/speed.txt" "$kept/sound.txt"
+          xcrun simctl terminate "$phone" "$app"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: ${{ !cancelled() }}
         with:
