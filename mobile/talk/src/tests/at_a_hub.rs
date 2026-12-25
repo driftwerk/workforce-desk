@@ -1281,8 +1281,10 @@ async fn a_turn_that_couldnt_be_asked_to_stop_isnt_said_to_have() {
         &[("turn_snapshot", json!({ "text": "Still" }))],
     )
     .await;
+    let began = Instant::now();
     assert_eq!(peer.hear().await["type"], "cancel");
     assert_eq!(peer.hear().await["desk"]["message"], json!(next));
+    assert!(began.elapsed() < Duration::from_millis(100));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1314,4 +1316,39 @@ async fn a_read_begun_before_the_phone_slept_holds_nothing_up() {
     let mut peer = line(&mut phone).await;
     let id = phone.say("Now or never");
     assert_eq!(peer.hear().await["desk"]["message"], json!(id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_lost_again_before_a_stop_settled_has_words_wait_again() {
+    let (mut phone, mut peer) = connected().await;
+    phone.say("Do a big thing");
+    let sent = peer.hear().await;
+    says(&peer, &sent, &[does("stream_start")]).await;
+    settle().await;
+    phone.place.connects(Err(Why::NeverLeft));
+    drop(peer);
+    settle().await;
+    phone.talk.stop();
+    phone.place.connects(Ok(()));
+    let peer = line(&mut phone).await;
+    sleep(Duration::from_secs(2)).await;
+    drop(peer);
+    let mut peer = line(&mut phone).await;
+    let began = Instant::now();
+    phone.say("Something else");
+    peer.hear().await;
+    assert_eq!(began.elapsed().as_secs(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_after_a_sleep_isnt_taken_to_arrive_over_the_old_line() {
+    let (mut phone, mut peer) = connected().await;
+    let id = phone.say("Do a big thing");
+    let sent = peer.hear().await;
+    says(&peer, &sent, &[does("stream_start")]).await;
+    phone.told().await;
+    phone.place.sleeps(TEN_MINUTES);
+    phone.talk.stop();
+    let told = plain(phone.told().await);
+    assert!(told.contains(&Event::NotStopped { id }), "{told:?}");
 }
