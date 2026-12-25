@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Apple's encryption question, answered once for every build. The encryption
+       the app brings itself is published, none of it proprietary, and for that
+       Apple asks for a document only in France's App Store. Answer it again
+       before the app is offered there, or uses encryption of another kind. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
   <key>NSCameraUsageDescription</key>
   <string>Desk uses the camera to scan the code your computer shows, to connect to it.</string>
   <key>NSLocalNetworkUsageDescription</key>
