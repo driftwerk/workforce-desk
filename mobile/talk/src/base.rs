@@ -28,7 +28,7 @@ impl Base {
     /// gone, whatever still comes over it.
     pub fn takes(&self, input: Input, now: Instant) -> Input {
         match input {
-            Input::Heard(_) if self.keep.is_silent(now) => Input::Woken,
+            Input::Heard(_) if self.keep.is_silent(now) => Input::Awake,
             input => input,
         }
     }
@@ -37,6 +37,14 @@ impl Base {
         self.rows
             .ask(now)
             .then(|| Act::read(Ask::Rows, Rows::target(&self.agent)))
+    }
+
+    /// The connection is left for a new one, and what was asked for meanwhile
+    /// is asked for again then.
+    pub fn leaves(&mut self, now: Instant) -> [Act; 2] {
+        self.keep.leave(now);
+        self.rows.forget_reading();
+        [Act::GiveUp(Ask::Rows), Act::Shut]
     }
 
     pub fn is_shut(&mut self, is_refused: bool, now: Instant) -> Option<Act> {

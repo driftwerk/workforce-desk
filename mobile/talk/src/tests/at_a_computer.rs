@@ -925,3 +925,45 @@ async fn one_said_again_after_an_interruption_is_answered_aloud() {
     delivered(&peer).await;
     assert_eq!(sentences(&phone.told().await), ["It is all green."]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_short_loss_costs_no_words_that_wait_behind_a_quiet_turn() {
+    let (mut phone, peer) = connected().await;
+    phone.place.has_floor(at_work("Works"));
+    phone.say("One");
+    settle().await;
+    let next = phone.say("Two");
+    sleep(Duration::from_secs(28)).await;
+    drop(peer);
+    let _peer = line(&mut phone).await;
+    assert!(!phone.told().await.contains(&Event::NotSent { id: next }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_begun_before_the_phone_slept_holds_nothing_up() {
+    let mut phone = Phone::with(false, Vec::new(), |place| place.hangs(true));
+    let _old = line(&mut phone).await;
+    settle().await;
+    phone.place.hangs(false);
+    phone.talk.wake();
+    let _peer = line(&mut phone).await;
+    let id = phone.say("Now or never");
+    phone.until(&Event::Kept { id }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_stops_answer_doesnt_settle_the_next() {
+    let (mut phone, _peer) = connected().await;
+    let stopped = json!({ "stopped": true });
+    let late = Meets::Late(Duration::from_secs(22), 200, stopped);
+    phone.place.next_stop(late);
+    phone.place.next_stop(Meets::Never);
+    let first = phone.say("One");
+    settle().await;
+    phone.talk.stop();
+    phone.until(&Event::NotStopped { id: first }).await;
+    let next = phone.say("Two");
+    phone.until(&Event::Kept { id: next }).await;
+    phone.talk.stop();
+    phone.until(&Event::NotStopped { id: next }).await;
+}

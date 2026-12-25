@@ -27,6 +27,8 @@ const KEEPS_WITHIN: Duration = Duration::from_secs(5);
 const DOUBTED_FOR: Duration = Duration::from_secs(20);
 /// How soon a message that wasn't taken is tried again.
 const BUSY_FOR: Duration = Duration::from_secs(3);
+/// How long new words wait for a turn to stop that couldn't be asked to.
+const STOPS_WITHIN: Duration = Duration::from_secs(3);
 const UNTOLD: &str = "Nobody can say whether this was answered.";
 
 /// How far a message sent has got.
@@ -68,6 +70,14 @@ enum Past {
     Awaited,
 }
 
+/// A stop that couldn't be asked for as the person interrupted.
+#[derive(Debug, Clone, Copy)]
+enum Owed {
+    OnceConnected,
+    /// What was to stop says by then whether it runs, if it does.
+    Until(Instant),
+}
+
 /// What becomes of the message that is next.
 enum Fate {
     Goes,
@@ -93,6 +103,7 @@ pub struct Hub {
     /// When the person interrupted: what came to the conversation before isn't
     /// said.
     hushed_at: Option<Instant>,
+    owed: Option<Owed>,
     asked: Recent<String>,
     settles_at: Option<Instant>,
     heard_at: Instant,
@@ -113,6 +124,7 @@ impl Hub {
             finished: Recent::default(),
             stopped: Recent::default(),
             hushed_at: None,
+            owed: None,
             asked: Recent::default(),
             settles_at: None,
             heard_at: now,
@@ -130,6 +142,7 @@ impl Hub {
     fn loses(&mut self, now: Instant) -> Option<Act> {
         let was_connected = self.line.features.is_some();
         self.line.lose();
+        self.owed = self.owed.map(|_| Owed::OnceConnected);
         self.settles_at = None;
         if let Some(turn) = &mut self.turn {
             turn.answer.is_behind = true;
@@ -143,8 +156,8 @@ impl Hub {
     }
 
     fn leaves(&mut self, now: Instant) -> Vec<Act> {
-        self.base.keep.leave(now);
-        [Act::Shut].into_iter().chain(self.loses(now)).collect()
+        let left = self.base.leaves(now);
+        left.into_iter().chain(self.loses(now)).collect()
     }
 
     fn hears(&mut self, text: &str, now: Instant) -> Vec<Act> {
@@ -162,6 +175,9 @@ impl Hub {
             self.finished.forget(reference);
         }
         let is_stopped = self.stopped.contains(reference);
+        if is_stopped && (runs_still || said.is_end()) {
+            self.owed = None;
+        }
         if is_stopped && runs_still {
             return vec![Act::Send(cancels(&self.line, &self.base.agent).to_string())];
         }
@@ -207,6 +223,7 @@ impl Hub {
 
     fn connected(&mut self, now: Instant) -> Act {
         self.base.keep.is_in();
+        self.owed = self.owed.map(|_| Owed::Until(now + STOPS_WITHIN));
         self.settles_at = Some(now + SETTLES_AFTER);
         Act::Tell(match self.line.confirms() {
             true => Event::Connected,
@@ -330,14 +347,18 @@ impl Hub {
     }
 
     fn stops(&mut self, now: Instant) -> Vec<Act> {
-        let is_connected = self.line.features.is_some();
+        let is_connected = self.line.features.is_some() && !self.base.keep.is_silent(now);
         let mut acts = Vec::new();
         let runs = self
             .line
             .live()
             .any(|live| !live.is_empty() || self.awaited.is_some());
-        if is_connected && (runs || self.turn.is_some()) {
-            acts.push(Act::Send(cancels(&self.line, &self.base.agent).to_string()));
+        match runs || self.turn.is_some() {
+            true if is_connected => {
+                acts.push(Act::Send(cancels(&self.line, &self.base.agent).to_string()));
+            }
+            true => self.owed = Some(Owed::OnceConnected),
+            false => {}
         }
         let references: Vec<String> = self.line.turns.keys().cloned().collect();
         for reference in references {
@@ -360,7 +381,10 @@ impl Hub {
                 self.base.messages.is_unsure(turn.message);
             }
             self.stopped.insert(turn.reference);
-            acts.push(Act::Tell(Event::Stopped { id }));
+            acts.push(Act::Tell(match is_connected {
+                true => Event::Stopped { id },
+                false => Event::NotStopped { id },
+            }));
         }
         acts.extend(self.base.read(now));
         acts
@@ -534,6 +558,7 @@ impl Hub {
         while self.can_send()
             && self.turn.is_none()
             && !self.line.is_taken()
+            && self.owed.is_none()
             && self.tries_at.is_none_or(|at| now >= at)
         {
             let next = self.base.messages.next();
@@ -660,12 +685,14 @@ impl Hub {
 
     fn is_woken(&mut self, now: Instant) -> Vec<Act> {
         let mut acts = Vec::new();
-        match self.base.keep.needs(now) {
+        match self.base.keep.needs(self.base.messages.has_next(), now) {
             Needs::Nothing => {}
             Needs::Opening => acts.push(Act::Open(path(&self.base.agent))),
             Needs::Ping => acts.push(Act::Send(PING.to_owned())),
             Needs::Leaving => acts.extend(self.leaves(now)),
         }
+        self.owed
+            .take_if(|owed| matches!(owed, Owed::Until(at) if now >= *at));
         if self.settles_at.is_some_and(|at| now >= at) && !self.line.is_settled {
             self.line.settle();
             acts.extend(self.base.read(now));
@@ -730,12 +757,17 @@ impl Talk for Hub {
 
     fn due(&self) -> Option<Instant> {
         let settles = self.settles_at.filter(|_| !self.line.is_settled);
+        let owed = match self.owed {
+            Some(Owed::Until(at)) => Some(at),
+            _ => None,
+        };
         let tries = self
             .tries_at
             .filter(|_| self.base.messages.has_next() && self.can_send() && self.turn.is_none());
         [
-            self.base.keep.due(),
+            self.base.keep.due(self.base.messages.has_next()),
             settles,
+            owed,
             tries,
             self.turn_due(),
             self.base.rows.due(),

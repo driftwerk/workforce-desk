@@ -166,8 +166,10 @@ pub struct Rows {
     has_baseline: bool,
     /// The messages of this conversation that went before it could be read.
     sent: Vec<Uuid>,
-    asked_at: Option<Instant>,
-    is_reading: bool,
+    /// When the latest reading that came to something was begun.
+    read_at: Option<Instant>,
+    /// When the one under way was.
+    reading: Option<Instant>,
     is_stale: bool,
     again: Option<Instant>,
 }
@@ -189,18 +191,22 @@ impl Rows {
     /// again after.
     pub fn ask(&mut self, now: Instant) -> bool {
         self.again = None;
-        if self.is_reading {
-            self.is_stale = true;
-            return false;
+        self.is_stale = self.is_reading();
+        if !self.is_stale {
+            self.reading = Some(now);
         }
-        self.is_reading = true;
-        self.asked_at = Some(now);
-        true
+        !self.is_stale
     }
 
-    /// When the latest reading was begun.
+    /// When the conversation was last read, unless it is being.
     pub fn read_at(&self) -> Option<Instant> {
-        self.asked_at.filter(|_| !self.is_reading)
+        self.read_at.filter(|_| !self.is_reading())
+    }
+
+    /// The reading under way is given up.
+    pub fn forget_reading(&mut self) {
+        self.reading = None;
+        self.is_stale = false;
     }
 
     /// The message `id` goes.
@@ -211,7 +217,7 @@ impl Rows {
     }
 
     pub fn is_reading(&self) -> bool {
-        self.is_reading
+        self.reading.is_some()
     }
 
     pub fn due(&self) -> Option<Instant> {
@@ -219,11 +225,12 @@ impl Rows {
     }
 
     pub fn came(&mut self, answer: Result<Answer, Unanswered>, now: Instant) -> Came {
-        self.is_reading = false;
+        let read_at = self.reading.take();
         let answer = match answer {
             Ok(answer) if answer.status == 200 => answer,
             Ok(answer) if matches!(answer.status, 403..=405) => {
                 self.is_known = true;
+                self.read_at = read_at;
                 return Came::None;
             }
             _ => return self.failed(now),
@@ -241,6 +248,7 @@ impl Rows {
             .filter_map(|row| read_of("a message", row))
             .collect();
         self.is_known = true;
+        self.read_at = read_at;
         if !std::mem::replace(&mut self.has_baseline, true) {
             let is_ours = |row: &Row| self.sent.iter().any(|id| row.is_copy(*id));
             let before = self.latest.iter().take_while(|row| !is_ours(row));

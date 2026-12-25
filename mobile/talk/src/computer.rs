@@ -771,13 +771,13 @@ impl Computer {
     }
 
     fn leaves(&mut self, now: Instant) -> Vec<Act> {
-        self.base.keep.leave(now);
-        [Act::Shut].into_iter().chain(self.loses()).collect()
+        let left = self.base.leaves(now);
+        left.into_iter().chain(self.loses()).collect()
     }
 
     fn is_woken(&mut self, now: Instant) -> Vec<Act> {
         let mut acts = Vec::new();
-        match self.base.keep.needs(now) {
+        match self.base.keep.needs(self.base.messages.has_next(), now) {
             Needs::Nothing => {}
             Needs::Opening => acts.push(Act::Open(SIGNALS.to_owned())),
             Needs::Ping => acts.push(Act::Send(PING.to_owned())),
@@ -859,7 +859,7 @@ impl Talk for Computer {
                 .map_or(stopping.until, |at| at.min(stopping.until))
         });
         [
-            self.base.keep.due(),
+            self.base.keep.due(self.base.messages.has_next()),
             again,
             stops,
             self.rows_due(),

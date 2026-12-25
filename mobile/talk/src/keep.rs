@@ -6,6 +6,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 const PINGS_EVERY: Duration = Duration::from_secs(30);
+/// How often while words wait: how long they do is told by when the place was
+/// last heard.
+const PINGS_WAITING: Duration = Duration::from_secs(5);
 const SILENT_FOR: Duration = Duration::from_secs(45);
 const FIRST_AGAIN: Duration = Duration::from_secs(1);
 /// The person waits for it as they speak.
@@ -21,7 +24,7 @@ pub const PING: &str = r#"{"type":"ping"}"#;
 enum State {
     Shut { again: Instant },
     Opening,
-    Open { since: Instant, pings: Instant },
+    Open { since: Instant, pinged: Instant },
 }
 
 #[derive(Debug)]
@@ -57,7 +60,7 @@ impl Keep {
         self.heard = now;
         self.state = State::Open {
             since: now,
-            pings: now + PINGS_EVERY,
+            pinged: now,
         };
     }
 
@@ -109,15 +112,25 @@ impl Keep {
         self.state = State::Shut { again: now };
     }
 
-    pub fn due(&self) -> Option<Instant> {
+    fn pings(pinged: Instant, do_words_wait: bool) -> Instant {
+        pinged
+            + match do_words_wait {
+                true => PINGS_WAITING,
+                false => PINGS_EVERY,
+            }
+    }
+
+    pub fn due(&self, do_words_wait: bool) -> Option<Instant> {
         match self.state {
             State::Shut { again } => Some(again),
             State::Opening => None,
-            State::Open { pings, .. } => Some(pings.min(self.heard + SILENT_FOR)),
+            State::Open { pinged, .. } => {
+                Some(Self::pings(pinged, do_words_wait).min(self.heard + SILENT_FOR))
+            }
         }
     }
 
-    pub fn needs(&mut self, now: Instant) -> Needs {
+    pub fn needs(&mut self, do_words_wait: bool, now: Instant) -> Needs {
         if self.is_silent(now) {
             return Needs::Leaving;
         }
@@ -126,8 +139,8 @@ impl Keep {
                 self.state = State::Opening;
                 Needs::Opening
             }
-            State::Open { pings, .. } if now >= *pings => {
-                *pings = now + PINGS_EVERY;
+            State::Open { pinged, .. } if now >= Self::pings(*pinged, do_words_wait) => {
+                *pinged = now;
                 Needs::Ping
             }
             _ => Needs::Nothing,

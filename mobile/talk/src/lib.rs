@@ -10,6 +10,7 @@
 //! its outbox holds and what is typed meanwhile, and has all of it back, with
 //! what became of each message, as it closes.
 
+mod asks;
 mod base;
 mod clock;
 mod computer;
@@ -30,11 +31,10 @@ mod written;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use desk_mobile_core::{Unanswered, Why, Wire};
-use desk_mobile_link::Answer;
+use desk_mobile_core::{Why, Wire};
 use serde_json::Map;
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::{AbortHandle, JoinHandle, JoinSet};
+use tokio::task::JoinHandle;
 use tokio::time::{sleep_until, timeout};
 use uuid::Uuid;
 
@@ -42,6 +42,7 @@ pub use event::{Asked, End, Event, Step};
 pub use messages::{Outgoing, Standing};
 pub use way::{Coming, Reached, Way};
 
+use asks::Asks;
 use clock::Clock;
 use messages::Message;
 use talk::{Act, Ask, Input, Talk};
@@ -87,11 +88,11 @@ impl Conversation {
         agent: &str,
         held: Vec<Outgoing>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Event>), Unsettled> {
-        Self::open_by(Clock::by(SystemTime::now), way, agent, held)
+        Self::open_by(Clock::default(), way, agent, held)
     }
 
     fn open_by(
-        mut clock: Clock,
+        clock: Clock,
         way: Arc<dyn Way>,
         agent: &str,
         held: Vec<Outgoing>,
@@ -104,7 +105,7 @@ impl Conversation {
         if let Some(theirs) = held.iter().find(|message| message.state.is_theirs()) {
             return Err(Unsettled { id: theirs.id });
         }
-        let (now, _) = clock.now();
+        let now = clock.now();
         let talk: Box<dyn Talk> = match way.is_hub() {
             true => Box::new(hub::Hub::new(agent.to_owned(), held, now)),
             false => Box::new(computer::Computer::new(agent.to_owned(), held, now)),
@@ -117,8 +118,7 @@ impl Conversation {
             talk,
             tells,
             wire: Line::Shut,
-            asks: JoinSet::new(),
-            says: None,
+            asks: Asks::default(),
         };
         let conversation = Self {
             agent: agent.to_owned(),
@@ -243,21 +243,6 @@ struct Shell {
     tells: mpsc::UnboundedSender<Event>,
     wire: Line,
     asks: Asks,
-    /// The latest message on its way.
-    says: Option<(Ask, AbortHandle)>,
-}
-
-type Asks = JoinSet<(Ask, Result<Answer, Unanswered>)>;
-
-/// The next answer to what was asked, but for what was given up.
-async fn answered(asks: &mut Asks) -> (Ask, Result<Answer, Unanswered>) {
-    loop {
-        match asks.join_next().await {
-            Some(Ok(answered)) => return answered,
-            Some(Err(_)) => {}
-            None => std::future::pending().await,
-        }
-    }
 }
 
 impl Shell {
@@ -274,8 +259,7 @@ impl Shell {
             let input = tokio::select! {
                 command = commands.recv() => match command {
                     Some(Command::Say { message, is_spoken }) => {
-                        let (now, _) = self.clock.now();
-                        Input::Say(Message::new(message, is_spoken, now))
+                        Input::Say(Message::new(message, is_spoken, self.clock.now()))
                     }
                     Some(Command::Stop) => Input::Stop,
                     Some(Command::Wake) => Input::Awake,
@@ -292,7 +276,7 @@ impl Shell {
                     None => return,
                 },
                 input = self.wire.next() => input,
-                (ask, answer) = answered(&mut self.asks) => Input::Answered(ask, answer),
+                (ask, answer) = self.asks.next() => Input::Answered(ask, answer),
                 () = wakes => Input::Woken,
             };
             self.takes(input);
@@ -300,9 +284,8 @@ impl Shell {
     }
 
     fn takes(&mut self, input: Input) {
-        let (now, date) = self.clock.now();
         self.talk
-            .takes(input, now, date)
+            .takes(input, self.clock.now(), SystemTime::now())
             .into_iter()
             .for_each(|act| self.does(act));
     }
@@ -321,27 +304,17 @@ impl Shell {
                 target,
                 body,
             } => {
-                let answer = self.way.ask(method, target, body);
-                let asked = self.asks.spawn(async move { (ask, answer.await) });
-                if let Ask::Say(_) = ask {
-                    self.says = Some((ask, asked));
-                }
+                self.asks.ask(ask, self.way.ask(method, target, body));
             }
-            Act::GiveUp(ask) => {
-                if let Some((_, asked)) = self.says.take_if(|(says, _)| *says == ask) {
-                    asked.abort();
-                }
-            }
+            Act::GiveUp(ask) => self.asks.give_up(ask),
         }
     }
 
     /// Sends nothing more, and lets what stops a turn out: over the
     /// connection, which closes once all it was given has left, or asked.
     async fn ends(&mut self) {
-        if let Some((_, asked)) = self.says.take() {
-            asked.abort();
-        }
-        if let Some(stop) = self.talk.still_stops(self.clock.now().0) {
+        self.asks.give_up_all(|ask| matches!(ask, Ask::Say(_)));
+        if let Some(stop) = self.talk.still_stops(self.clock.now()) {
             self.does(stop);
         }
         if let Line::Open(Wire { says, mut hears }) = std::mem::replace(&mut self.wire, Line::Shut)
@@ -349,7 +322,7 @@ impl Shell {
             drop(says);
             while hears.recv().await.is_some() {}
         }
-        while self.talk.is_stopping() && answered(&mut self.asks).await.0 != Ask::Stop {}
+        while self.talk.is_stopping() && self.asks.next().await.0 != Ask::Stop {}
     }
 
     /// A connection that takes nothing more is as good as gone, and is known

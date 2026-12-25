@@ -448,6 +448,10 @@
     {"name": "one with a file", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "attachments": [{"id": "f", "name": "a.txt"}]}]},
     {"name": "one that starts a thread", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "mark": {"starts_thread": true}}]},
     {"name": "one that moved elsewhere", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "mark": {"moved": "work:x"}}]},
+    {"name": "one whose id is written without its dashes", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a000040008000000000000001"}]},
+    {"name": "one another agent said", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "agent", "id": "b", "name": "B"}}]},
+    {"name": "one of an author no page knows, who is taken for none", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "visitor", "id": "v", "name": "V"}}]},
+    {"name": "one with something said unasked, which isn't a notice", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"noticed": true}}]},
     {"name": "none in an empty conversation", "is": null, "rows": []}
   ]
 }

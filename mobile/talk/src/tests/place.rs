@@ -2,14 +2,14 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use bytes::Bytes;
 use desk_mobile_core::{Unanswered, Why, Wire};
 use desk_mobile_link::Answer;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::clock::Clock;
@@ -19,6 +19,7 @@ use crate::{Coming, Conversation, Event, Outgoing, Way};
 /// What the next request to say something meets.
 pub enum Meets {
     Answer(u16, Value),
+    Late(Duration, u16, Value),
     /// It never leaves the phone.
     NeverLeaves,
     /// It gets there, and its answer doesn't come back.
@@ -37,6 +38,7 @@ struct Inside {
     connects: Option<Why>,
     is_silent: bool,
     slept: Duration,
+    do_reads_hang: bool,
     dialed: Vec<String>,
     asked: Vec<Asked>,
     rows: Vec<Value>,
@@ -108,9 +110,14 @@ impl Place {
         self.inside().connects = connects.err();
     }
 
-    /// The phone sleeps for `time`, which only the date tells.
+    /// The phone sleeps for `time`, which no timer tells.
     pub fn sleeps(&self, time: Duration) {
         self.inside().slept += time;
+    }
+
+    /// Whether what it is asked to read is never answered.
+    pub fn hangs(&self, do_reads_hang: bool) {
+        self.inside().do_reads_hang = do_reads_hang;
     }
 
     /// It answers no ping any more.
@@ -243,6 +250,7 @@ impl Way for Reach {
                 .pop_front()
                 .unwrap_or(Meets::Answer(200, json!({ "stopped": true }))),
             "floor" => Meets::Answer(200, inside.floor.clone()),
+            _ if inside.do_reads_hang => Meets::Never,
             _ => match inside.unread {
                 Some(status) => Meets::Answer(status, Value::Null),
                 None => Meets::Answer(200, json!({ "messages": inside.rows, "more": false })),
@@ -255,8 +263,11 @@ impl Way for Reach {
             if is_stop && matches!(meets, Meets::Answer(..)) {
                 place.inside().answered_stops += 1;
             }
+            if let Meets::Late(after, ..) = meets {
+                sleep(after).await;
+            }
             match meets {
-                Meets::Answer(status, body) => Ok(Answer {
+                Meets::Answer(status, body) | Meets::Late(_, status, body) => Ok(Answer {
                     status,
                     content_type: Some("application/json".into()),
                     body: Bytes::from(body.to_string()),
@@ -300,11 +311,9 @@ impl Phone {
         let (place, lines) = place(is_hub);
         has(&place);
         let way = Arc::new(Reach(Arc::clone(&place)));
-        let date = {
-            let place = Arc::clone(&place);
-            move || SystemTime::UNIX_EPOCH + place.inside().slept
-        };
-        let (talk, events) = Conversation::open_by(Clock::by(date), way, "scout", held).unwrap();
+        let (began, sleeps) = (Instant::now(), Arc::clone(&place));
+        let clock = Clock::by(move || began.elapsed() + sleeps.inside().slept);
+        let (talk, events) = Conversation::open_by(clock, way, "scout", held).unwrap();
         Self {
             place,
             talk,

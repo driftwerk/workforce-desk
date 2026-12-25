@@ -1,44 +1,53 @@
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use tokio::time::Instant;
 
-/// How far the two clocks may part without the phone having slept.
-const DRIFT: Duration = Duration::from_secs(1);
+#[cfg(target_vendor = "apple")]
+const COUNTS_SLEEP: rustix::time::ClockId = rustix::time::ClockId::Monotonic;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const COUNTS_SLEEP: rustix::time::ClockId = rustix::time::ClockId::Boottime;
 
-/// The time, sleep and all. [`Instant`] stands still while a phone sleeps, so
-/// how far the date went ahead of it is added. A date that is set forward
-/// counts as sleep too, by which something may be given back too early but
-/// never sent too late; one that is set back changes nothing.
+/// The time, sleep and all: [`Instant`] stands still on a phone that sleeps.
 pub struct Clock {
-    date: Box<dyn Fn() -> SystemTime + Send>,
-    seen: (Instant, SystemTime),
-    slept: Duration,
+    /// How long the phone has run, asleep or not.
+    ran: Box<dyn Fn() -> Duration + Send>,
+    began: (Instant, Duration),
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+        let ran = || {
+            let ran = rustix::time::clock_gettime(COUNTS_SLEEP);
+            Duration::try_from(ran).unwrap_or_default()
+        };
+        // Elsewhere no phone runs it, and what the system calls an instant is
+        // near enough.
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+        let ran = {
+            let began = std::time::Instant::now();
+            move || began.elapsed()
+        };
+        Self::by(ran)
+    }
 }
 
 impl Clock {
-    pub fn by(date: impl Fn() -> SystemTime + Send + 'static) -> Self {
+    pub fn by(ran: impl Fn() -> Duration + Send + 'static) -> Self {
         Self {
-            seen: (Instant::now(), date()),
-            date: Box::new(date),
-            slept: Duration::ZERO,
+            began: (Instant::now(), ran()),
+            ran: Box::new(ran),
         }
     }
 
-    pub fn now(&mut self) -> (Instant, SystemTime) {
-        let (instant, date) = (Instant::now(), (self.date)());
-        let awake = instant.duration_since(self.seen.0);
-        let passed = date.duration_since(self.seen.1).unwrap_or_default();
-        let slept = passed.saturating_sub(awake);
-        if slept > DRIFT {
-            self.slept += slept;
-        }
-        self.seen = (instant, date);
-        (instant + self.slept, date)
+    pub fn now(&self) -> Instant {
+        let (began, had_run) = self.began;
+        began + (self.ran)().saturating_sub(had_run)
     }
 
     /// When a timer is to wake for what is due at `due` of this clock.
     pub fn timer(&self, due: Instant) -> Instant {
-        due.checked_sub(self.slept).unwrap_or(self.seen.0)
+        Instant::now() + due.saturating_duration_since(self.now())
     }
 }
 
@@ -50,24 +59,26 @@ mod tests {
     use super::*;
 
     #[tokio::test(start_paused = true)]
-    async fn sleep_counts_and_a_date_set_back_doesnt() {
-        let began = Instant::now();
-        let date = Arc::new(AtomicU64::new(10_000));
-        let told = Arc::clone(&date);
-        let mut clock = Clock::by(move || {
-            SystemTime::UNIX_EPOCH + Duration::from_secs(told.load(Ordering::Relaxed))
+    async fn sleep_counts_and_a_timer_wakes_for_what_is_left() {
+        let ran = Arc::new(AtomicU64::new(1000));
+        let clock = Clock::by({
+            let ran = Arc::clone(&ran);
+            move || Duration::from_secs(ran.load(Ordering::Relaxed))
         });
-        let mut at = |set: u64| {
-            date.store(set, Ordering::Relaxed);
-            let now = clock.now().0;
-            assert_eq!(clock.timer(now), Instant::now());
-            (now - began).as_secs()
-        };
-        tokio::time::advance(Duration::from_secs(5)).await;
-        assert_eq!(at(10_005), 5);
-        assert_eq!(at(10_605), 605);
-        assert_eq!(at(9_000), 605);
-        tokio::time::advance(Duration::from_secs(5)).await;
-        assert_eq!(at(9_005), 610);
+        let began = clock.now();
+        ran.store(1600, Ordering::Relaxed);
+        assert_eq!(clock.now() - began, Duration::from_secs(600));
+        let left = clock.timer(began + Duration::from_secs(605)) - Instant::now();
+        assert_eq!(left, Duration::from_secs(5));
+        assert_eq!(clock.timer(began), Instant::now());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_phones_own_counts_from_when_it_started_sleep_and_all() {
+        let uptime = std::fs::read_to_string("/proc/uptime").unwrap();
+        let uptime: f64 = uptime.split(' ').next().unwrap().parse().unwrap();
+        let ran = (Clock::default().ran)().as_secs_f64();
+        assert!((ran - uptime).abs() < 5.0, "{ran} is not {uptime}");
     }
 }

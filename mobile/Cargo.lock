@@ -780,6 +780,7 @@ dependencies = [
  "desk-mobile-link",
  "desk-words",
  "humantime",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
