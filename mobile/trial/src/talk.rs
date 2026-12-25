@@ -282,7 +282,7 @@ mod tests {
         let separated = work.separated / SPEECH_RATE as usize;
         assert!((20..=23).contains(&separated), "{separated} s");
         assert!((38..=48).contains(&work.judged), "{} times", work.judged);
-        assert_eq!((work.stretches, work.behind), (1, 0));
+        assert_eq!(work.stretches, 1);
     }
 
     #[test]

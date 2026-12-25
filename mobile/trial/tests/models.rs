@@ -168,6 +168,7 @@ fn everything_is_measured() {
     assert!(shown.sound.ends_with("End: finished\n"));
     assert_eq!(shown.sound.matches(" round ").count(), 3);
     assert!(shown.sound.contains("Microphone: PASSED"));
+    assert!(shown.sound.contains("Rounds: PASSED: 3 of 3"));
     assert!(!shown.sound.contains("NO WORDS"));
     assert!(!shown.sound.contains("NOT PLAYED"));
     let lines = |words: &str, none: &str| {

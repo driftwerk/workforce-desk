@@ -97,6 +97,8 @@ pub(crate) struct Tally {
     failed: usize,
     routes: usize,
     pub hottest: Heat,
+    /// The voice detector broke, and what came after wasn't looked at.
+    pub deaf: bool,
 }
 
 impl Tally {
@@ -105,6 +107,7 @@ impl Tally {
         *self = Self {
             ends: now,
             hottest: self.hottest,
+            deaf: self.deaf,
             ..Self::default()
         };
     }
@@ -331,6 +334,7 @@ impl Ears {
         catch_unwind(AssertUnwindSafe(|| (finder.feed(sound), finder.speaking()))).unwrap_or_else(
             |_| {
                 self.finder = None;
+                locked(&self.tally).deaf = true;
                 self.bench
                     .note("FAILED: the voice detector broke, and the test goes on without it");
                 (Vec::new(), false)
@@ -517,7 +521,7 @@ mod tests {
         for n in 0..3 {
             ears.hear(&piece(f64::from(n), 1.0, 0.1));
         }
-        assert!(!ears.finder.is_some());
+        assert!(ears.finder.is_none() && locked(&tally).deaf);
         assert_eq!(said.lines("the voice detector broke"), 1);
         assert_eq!(locked(&tally).seconds, 3.0);
         assert_eq!(locked(&tally).since_round.stretches, 1);

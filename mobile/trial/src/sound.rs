@@ -37,6 +37,13 @@ pub struct Plan {
     pub microphone: bool,
 }
 
+impl Plan {
+    /// One at the start, and one each time it is due, the end included.
+    fn rounds(&self) -> u32 {
+        (self.length.as_secs_f64() / self.every.as_secs_f64().max(1e-9)) as u32 + 1
+    }
+}
+
 impl Default for Plan {
     fn default() -> Self {
         Self {
@@ -123,6 +130,35 @@ struct Took {
     words: Option<Duration>,
     opening: usize,
     sentence: Duration,
+    /// Whether the sentence was played to its end.
+    whole: bool,
+}
+
+/// What came of each round there was to be.
+#[derive(Default)]
+struct Rounds {
+    took: Vec<Took>,
+    failed: usize,
+    left_out: u32,
+}
+
+impl Rounds {
+    /// How many of those `plan` has went as they should, and what became of
+    /// the rest.
+    fn verdict(&self, plan: &Plan) -> String {
+        let planned = plan.rounds() as usize;
+        let wordless = self.took.iter().filter(|t| t.words.is_none()).count();
+        let cut = self.took.iter().filter(|t| !t.whole).count();
+        let well = self.took.iter().filter(|t| t.words.is_some() && t.whole);
+        let well = well.count();
+        let word = if well == planned { "PASSED" } else { "FAILED" };
+        let never = planned.saturating_sub(self.took.len() + self.failed + self.left_out as usize);
+        format!(
+            "{word}: {well} of {planned} went well; {} left out, {} failed, {never} never came, \
+             no words in {wordless}, {cut} not played to the end",
+            self.left_out, self.failed
+        )
+    }
 }
 
 struct Round<'a> {
@@ -167,22 +203,31 @@ impl Round<'_> {
             words,
             opening,
             sentence,
+            whole: playing.whole(length),
         };
         Ok((took, line))
     }
 }
 
+impl Played {
+    /// Whether all `length` of it was played.
+    fn whole(self, length: Duration) -> bool {
+        matches!(self, Self::Ended(took) if took >= length.mul_f64(0.9))
+    }
+}
+
 fn played(length: Duration, how: Played) -> String {
+    let whole = how.whole(length);
     let length = length.as_secs_f64();
     match how {
         Played::Never => "NOT PLAYED: the phone's sound wasn't going".into(),
         Played::NoEnd => format!("PLAYING NEVER ENDED ({length:.1} s of sound)"),
         Played::Ended(took) => {
             let took = took.as_secs_f64();
-            if took < length * 0.9 {
-                format!("PLAYING WAS CUT SHORT after {took:.1} of {length:.1} s")
-            } else {
+            if whole {
                 format!("played {length:.1} s in {took:.1} s")
+            } else {
+                format!("PLAYING WAS CUT SHORT after {took:.1} of {length:.1} s")
             }
         }
     }
@@ -227,10 +272,10 @@ pub(crate) fn run(bench: &Bench, plan: &Plan) -> Result<()> {
         tally.warm(at_first.heat);
     }
     bench.begin(plan.length);
-    let took = rounds(bench, plan, &tally, &worked, &round)?;
+    let rounds = rounds(bench, plan, &tally, &worked, &round)?;
     drop(listening);
     locked(&tally).finish(now());
-    summed_up(bench, plan, &locked(&tally), &took)
+    summed_up(bench, plan, &locked(&tally), &rounds)
 }
 
 fn talk(bench: &Bench, voice: &[f32], every: Duration) -> Result<(Talk, Worked)> {
@@ -241,7 +286,7 @@ fn talk(bench: &Bench, voice: &[f32], every: Duration) -> Result<(Talk, Worked)>
     Talk::new(Box::new(voxlock), Arc::new(speakers), voice, every)
 }
 
-fn summed_up(bench: &Bench, plan: &Plan, tally: &Tally, took: &[Took]) -> Result<()> {
+fn summed_up(bench: &Bench, plan: &Plan, tally: &Tally, rounds: &Rounds) -> Result<()> {
     let ran = bench.elapsed();
     let verdict = if !plan.microphone {
         "NOT TESTED: this was a simulator, whose microphone gives only silence".into()
@@ -252,6 +297,13 @@ fn summed_up(bench: &Bench, plan: &Plan, tally: &Tally, took: &[Took]) -> Result
     };
     bench.say(format!("\nMicrophone: {verdict}"));
     bench.say(format!("In {}: {tally}", clock(ran)));
+    if tally.deaf {
+        bench.say("Voice detector: FAILED: it broke on the way");
+    }
+    if !bench.stopped() {
+        bench.say(format!("Rounds: {}", rounds.verdict(plan)));
+    }
+    let took = &rounds.took;
     let words = Times(took.iter().filter_map(|t| t.words).collect());
     bench.say(format!(
         "Words for {} s of speech: {words}: {}",
@@ -295,8 +347,8 @@ fn rounds(
     tally: &Mutex<Tally>,
     worked: &Worked,
     round: &Round,
-) -> Result<Vec<Took>> {
-    let mut all = Vec::new();
+) -> Result<Rounds> {
+    let mut all = Rounds::default();
     let mut n = 0;
     loop {
         let due = (plan.every * n).min(plan.length);
@@ -310,15 +362,19 @@ fn rounds(
         let going = next(n, bench.elapsed(), plan.every);
         if going > n {
             bench.note(format!("{} rounds were overdue, and left out", going - n));
+            all.left_out += going - n;
             n = going;
             continue;
         }
         match round.go(bench, n as usize % OPENINGS.len()) {
             Ok((took, line)) => {
-                all.push(took);
+                all.took.push(took);
                 bench.note(format!("round {}: {line}", n + 1));
             }
-            Err(why) => bench.note(format!("round {} FAILED: {why:#}", n + 1)),
+            Err(why) => {
+                all.failed += 1;
+                bench.note(format!("round {} FAILED: {why:#}", n + 1));
+            }
         }
         let phone = bench.phone.condition()?;
         let heard = {
@@ -371,9 +427,13 @@ mod tests {
             words: None,
             opening,
             sentence: ms(sentence),
+            whole: true,
         };
-        let took = [took(0, 300), took(1, 450), took(2, 900)];
-        summed_up(&bench, &Plan::default(), &Tally::default(), &took).unwrap();
+        let rounds = Rounds {
+            took: vec![took(0, 300), took(1, 450), took(2, 900)],
+            ..Rounds::default()
+        };
+        summed_up(&bench, &Plan::default(), &Tally::default(), &rounds).unwrap();
         let text = said.text();
         assert!(text.contains("Microphone: FAILED"), "{text}");
         assert!(
@@ -386,13 +446,46 @@ mod tests {
     }
 
     #[test]
+    fn rounds_that_went_wrong_are_in_the_summary() {
+        let plan = Plan::default();
+        let took = |words, whole| Took {
+            words,
+            opening: 0,
+            sentence: Duration::ZERO,
+            whole,
+        };
+        let words = Some(Duration::ZERO);
+        let all = Rounds {
+            took: (0..16).map(|_| took(words, true)).collect(),
+            ..Rounds::default()
+        };
+        assert!(all.verdict(&plan).starts_with("PASSED: 16 of 16 went well"));
+        let some = Rounds {
+            took: vec![took(words, true), took(None, true), took(words, false)],
+            failed: 1,
+            left_out: 5,
+        };
+        assert_eq!(
+            some.verdict(&plan),
+            "FAILED: 1 of 16 went well; 5 left out, 1 failed, 7 never came, no words in 1, \
+             1 not played to the end"
+        );
+        let (bench, said) = bench();
+        let mut deaf = Tally::default();
+        deaf.deaf = true;
+        summed_up(&bench, &plan, &deaf, &some).unwrap();
+        assert_eq!(said.lines("Rounds: FAILED"), 1);
+        assert_eq!(said.lines("Voice detector: FAILED"), 1);
+    }
+
+    #[test]
     fn a_simulators_microphone_is_never_said_to_work() {
         let (bench, said) = bench();
         let plan = Plan {
             microphone: false,
             ..Plan::default()
         };
-        summed_up(&bench, &plan, &Tally::default(), &[]).unwrap();
+        summed_up(&bench, &plan, &Tally::default(), &Rounds::default()).unwrap();
         assert_eq!(said.lines("Microphone: NOT TESTED"), 1);
         assert_eq!(said.lines("passes"), 0);
     }
