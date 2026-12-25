@@ -8,7 +8,6 @@ import { useOverview } from "../overview/store";
 import { useUi } from "../shell/ui";
 import { Connections } from "./Connections";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 const opened = vi.hoisted(() => [] as string[]);
 const asked = vi.hoisted(() => [] as { agent: string; text: string }[]);
 vi.mock("../ui/askDesk", async (importOriginal) => ({

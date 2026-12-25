@@ -1,37 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import { useDesk } from "../hub/store";
-import { focusMainWindow, invoke, subscribe } from "../platform";
-import { openAgent } from "../rooms/AgentPanel";
+import { invoke, subscribe } from "../platform";
 import { useTheme } from "../theme/store";
-import type { Ringing } from "./alarm";
+import { partsOf, type Ringing } from "./alarm";
 import { answer, told } from "../notices/sync";
 import { actOnNeed } from "../needs/store";
-import { openNotice } from "./open";
+import { openRinging } from "./open";
 import { conduct } from "./ring";
-import { restoreAlarms, snooze, useAlarms } from "./store";
+import { restoreAlarms, snooze, takeDown, useAlarms } from "./store";
 import { chooseScreens, onAlarmAction, onAlarmFit, onAlarmReady, plan, sendAlarmState, type AlarmAction, type AlarmFit, type Screens } from "./window";
 
-/** Opens what `r` is about: a notification where it says, which answers
- *  it; else its agent's conversation, telling a reminder's hub it was
- *  opened. */
+/** Opens what `r`, one popup or one part of one, is about, taking it down
+ *  at once: its hub is told it was opened, or dismissed when what it is
+ *  about is gone, which opens nothing. */
 const open = (r: Ringing): void => {
-  if (r.notice) {
-    const { hubId, needs } = r.notice;
-    openNotice({ agentKey: r.agentKey, messageId: r.notice.messageId, open: r.notice.open, ...(needs ? { needs: { hubId, id: needs } } : {}) });
-    return answer(r.id, "opened");
-  }
-  void focusMainWindow().catch(() => undefined);
-  openAgent(r.agentKey);
-  told(r, "opened");
+  takeDown((x) => x.id === r.id);
+  void openRinging(r).then((went) => told(r, went ? "opened" : "dismissed"));
 };
 
 /** What each popup asks of its alarm. */
-const asked = ({ id, act }: AlarmAction): void => {
+const asked = ({ id, act, part }: AlarmAction): void => {
   if (act === "snooze") return snooze(id);
   if (act === "dismiss") return answer(id, "dismissed");
   const r = useAlarms.getState().ringing.find((x) => x.id === id);
   if (!r) return;
-  if (act === "open") return open(r);
+  if (act === "open") {
+    const opened = part ? partsOf(r).find((p) => p.id === part) : r.together ? undefined : r;
+    return opened && open(opened);
+  }
   const notice = r.notice;
   if (!notice?.needs) return;
   answer(id, "dismissed");

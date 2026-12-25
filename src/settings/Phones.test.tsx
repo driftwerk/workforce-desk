@@ -8,7 +8,6 @@ import { ANSWER_MS, CODE_MS, LOOK_MS } from "../phones/pairing";
 import { Dialog } from "../ui/Dialog";
 import { Phones, WATCH_MS } from "./Phones";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.0") }));
 
 const SECRET = "the-one-time-secret";

@@ -6,7 +6,6 @@ import { useUi } from "../shell/ui";
 import type { EngineInfo } from "../hub/types";
 import { Engines } from "./Engines";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 afterEach(cleanup);
 

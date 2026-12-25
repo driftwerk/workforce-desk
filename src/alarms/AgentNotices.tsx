@@ -10,7 +10,6 @@ import { historyOf, MAX_IMPORTANT_PER_HOUR, MAX_PER_HOUR, noticesOf, NOTICES_FEA
 import { useNotices } from "../notices/sync";
 import { useOverview } from "../overview/store";
 import { setAgentNotice, useSettings } from "../settings/store";
-import { notify } from "../shell/notify";
 import { useUi } from "../shell/ui";
 import "../styles/alarms.css";
 import "../styles/settings.css";
@@ -107,9 +106,8 @@ export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boole
   return { prefs: shown, problem, save };
 }
 
-/** Pops up a test notification of `agent`'s here, as theirs would show,
- *  with a system notification too when you chose one: never sent to the
- *  hub, never counted. */
+/** Pops up a test notification of `agent`'s here, as theirs would show:
+ *  never sent to the hub, never counted. */
 const tryNotice = (agent: Agent, own: AgentNotice) => {
   const key = agentKey(agent);
   const now = Date.now();
@@ -121,7 +119,6 @@ const tryNotice = (agent: Agent, own: AgentNotice) => {
     now,
   );
   if (r) raise({ ...r, trial: true });
-  if (own.system) void notify({ title: `${agent.name} · Notification`, body: title }).catch(() => undefined);
 };
 
 function Stepper({ label, value, least, most, onChange }: { label: string; value: number; least: number; most: number; onChange: (n: number) => void }) {
@@ -272,7 +269,6 @@ export function AgentNotices({ agent }: { agent: Agent }) {
               <div className="set-group alarm-wide">
                 <span className="set-label">Where {name}’s notifications go</span>
                 <Check label="Pop up in Desk" hint="this is the pop-up below" on={now.ring} onChange={(ring) => change({ ring })} />
-                <Check label="A system notification as well" hint="for when the pop-up is off or you are in another app" on={own.system === true} onChange={(system) => change({ system })} />
                 <Check label="Also send me a Slack message" hint={`your DM with ${name}, as a reminder falls back to`} on={prefs.slack_copy} onChange={(slack_copy) => save({ slack_copy })} />
                 <Check label="Say it on my phone’s voice device" hint={`only when you asked ${name} from there`} on={prefs.voice_copy} onChange={(voice_copy) => save({ voice_copy })} />
               </div>
@@ -337,7 +333,7 @@ export function AgentNotices({ agent }: { agent: Agent }) {
         </div>
       )}
       <p className="notice-kept small">
-        Where it pops up, size, sound and the system notification are kept on this computer, as Reminders’ are. Muting, quiet hours, Slack and the hourly limit are
+        Where it pops up, size and sound are kept on this computer, as Reminders’ are. Muting, quiet hours, Slack and the hourly limit are
         kept on {name}’s hub, so they hold on every computer you use.
       </p>
     </section>

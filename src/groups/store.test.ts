@@ -21,7 +21,6 @@ import {
 import { HubError } from "../hub/client";
 
 vi.mock("../platform", () => ({ loadSettings: vi.fn(), saveSettings: vi.fn(() => Promise.resolve()) }));
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const file = (more: Partial<Settings> = {}) =>
   ({

@@ -1,12 +1,11 @@
 import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
-import { ringsAloud } from "../alarms/store";
+import { heardLive, ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, splitKey, threadKey, threadParent } from "../chat/thread";
 import { agentKey, DESK_DM, FEATURES, hubShown, sender, type Agent, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
-import { useSettings } from "../settings/store";
 import { NOTICES_FEATURE } from "../notices/api";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
@@ -22,11 +21,13 @@ import { TALKS_FEATURE } from "../talks/api";
 import { talksMoved } from "../talks/store";
 import { drainer } from "../rooms/engine";
 import { themeUnwanted, themeWanted } from "../theme/handOver";
-import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
+import { DELIVERY_LABEL, notifyPlace, QUIET, type Notice } from "../unread/notices";
+import { firstLine } from "../ui/plain";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
 import { announceElsewhere, bossTold, quickTold, readAloud, readUpdate } from "../voice/useVoice";
 import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
+import type { MessageAt } from "../unread/places";
 import { useDesk } from "../hub/store";
 import { HubLink, type Changed, type ChangedIn, type Delivered } from "./link";
 import { probeLink } from "./probe";
@@ -84,17 +85,39 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
   else retries.set(hub.id, setTimeout(() => void catchUp(hub, link, Math.min(CATCH_UP_MAX_MS, wait * 2)), wait));
 }
 
+/** The key of the group's boss conversation of agent `agent` over `scope`
+ *  this Desk has read, if it has. */
+const bossConversation = (agent: string, scope: string): string | undefined => {
+  const { histories, conversations } = useChat.getState();
+  return [...Object.keys(histories), ...Object.keys(conversations)].find((key) => {
+    const at = splitKey(key);
+    return at.agent === agent && at.boss?.scope === scope && at.parent === undefined;
+  });
+};
+
+/** Where in `hub`'s conversation it was delivered to message `d` is, for
+ *  its Open: none in a group's boss conversation this Desk hasn't read. */
+const messageAt = (hub: HubRef, d: Delivered): MessageAt | null => {
+  const thread = threadParent(d.channel);
+  if (d.channel === DESK_DM || thread) return { id: d.messageId, ...(thread ? { thread } : {}) };
+  const conversation = d.channel.startsWith(BOSS_CHANNEL) ? bossConversation(agentKey({ hubId: hub.id, id: d.agentId }), d.channel.slice(BOSS_CHANNEL.length)) : undefined;
+  return conversation ? { id: d.messageId, conversation } : null;
+};
+
 /** What you're told of `d`, delivered into your DM with `name` on `hub`
  *  and kept there as `said`: a boss's own words to you are a message, as
  *  any is, and what your update settings say notifies is for you. */
 export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice {
   const told = !!said?.mark?.told;
   const notify = said?.mark?.notify;
+  const message = messageAt(hub, d);
   return {
     place: { kind: "dm", hub: hub.id, agent: d.agentId },
     urgency: d.kind === "notice" && !notify ? "new" : "forYou",
     quiet: !(notify ?? told) && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
+    from: name,
+    ...(message ? { message } : {}),
     title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
   };
@@ -133,12 +156,9 @@ export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: Hub
   else readUpdate(hub, agent, d.kind, said, text);
 }
 
-/** Whether agent `key`'s notifications come with a system notification
- *  too, as you chose for it on this computer. */
-const alsoSystem = (key: string): boolean => useSettings.getState().agentNotices[key]?.system === true;
-
 /** A message was delivered into one of your conversations on `hub`. */
 async function arrived(hub: HubAccount, d: Delivered) {
+  heardLive(sourceKey(hub.id, d.agentId, d.messageId));
   await drainer.drain(hub, d.agentId, d.channel).catch(() => false);
   const said = drainer.said(hub.id, d.agentId, d.messageId);
   const { roster, hubs } = useChat.getState();
@@ -148,7 +168,7 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, sender(agent?.name ?? d.agentId, hubShown(hubs, hub.id)));
-  if (notice && (d.kind !== "notification" || alsoSystem(agent ? agentKey(agent) : `${hub.id}/${d.agentId}`))) notifyPlace(notice);
+  if (notice && d.kind !== "notification") notifyPlace(notice);
   if (d.kind === "notification" || ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
 }

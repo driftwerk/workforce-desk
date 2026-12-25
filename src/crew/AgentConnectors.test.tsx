@@ -8,7 +8,6 @@ import { useDesk } from "../hub/store";
 import { AgentConnectors } from "./AgentConnectors";
 import { useAgentConfigs } from "./agentBrain";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", async (importOriginal) => ({ ...(await importOriginal<typeof import("../platform")>()), openUrl: vi.fn() }));
 
 const ALLAN: Agent = { hubId: "local", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };

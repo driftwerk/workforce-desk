@@ -10,7 +10,6 @@ import { DEFAULT_HOST, useHost } from "../shell/host";
 import { BY_HAND, RemoveMachine } from "./RemoveMachine";
 import { fakeNative, machine } from "./testing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({ machinesList: vi.fn(async () => []), onMachinesChanged: vi.fn(async () => () => {}), machinePluginDir: vi.fn(async () => null), inApp: false, openUrl: vi.fn() }));
 
 beforeEach(() => {

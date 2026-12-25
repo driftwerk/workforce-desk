@@ -11,7 +11,6 @@ import { useDesk } from "../hub/store";
 import { useSettings } from "../settings/store";
 import { Rooms } from "./Rooms";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
   RichMarkdown: ({ text }: { text: string }) => text,

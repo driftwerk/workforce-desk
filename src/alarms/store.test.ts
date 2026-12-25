@@ -9,8 +9,9 @@ vi.mock("../restore/boot", () => ({
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
 const { useSettings } = await import("../settings/store");
-const { alarmsFrom, AWAY_KEY, dismiss, LATE_MS, MISSED_MS, raise, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, sentAway, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
-const { ringing } = await import("./alarm");
+const { alarmsFrom, AWAY_KEY, COALESCE_MS, dismiss, LATE_MS, LIVE_MS, raise, raiseLive, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, sentAway, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
+const { headsUp, notifying, ringing } = await import("./alarm");
+const { resetNeeds, useNeedsYou } = await import("../needs/store");
 
 const NOW = Date.parse("2026-12-16T14:00:00Z");
 
@@ -32,6 +33,7 @@ beforeEach(() => {
   useDesk.setState({ detached: false });
   useChat.setState({ roster: [{ hubId: "dw", id: "ada", name: "Ada" } as never] });
   useSettings.setState({ agentAlarms: { "dw/ada": { sound: "tone_then_voice" } } });
+  resetNeeds();
 });
 
 afterEach(() => vi.useRealTimers());
@@ -48,7 +50,7 @@ describe("what rings", () => {
     expect(useAlarms.getState().ringing).toEqual([]);
   });
 
-  it("rings an agent's notification by what it says, once, and never one a day old", async () => {
+  it("rings an agent's notification by what it says, once, and never one no longer live", async () => {
     const notified = (id: string, at: number): HubMessage => ({
       id,
       from: "assistant",
@@ -56,7 +58,7 @@ describe("what rings", () => {
       at: new Date(at).toISOString(),
       mark: { delivery: "notification", notification: { id: `n-${id}`, title: "Merged", body: "All three", importance: "important", open: { session: "s-1" } } },
     });
-    alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000), notified("n2", NOW - MISSED_MS - 1)], NOW);
+    alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000), notified("n2", NOW - LIVE_MS - 1)], NOW);
     alarmsFrom("dw", "ada", [notified("n1", NOW - 60_000)], NOW);
     await Promise.resolve();
     expect(useAlarms.getState().ringing).toEqual([
@@ -66,7 +68,7 @@ describe("what rings", () => {
         name: "Merged",
         text: "All three",
         snoozes: 0,
-        notice: { hubId: "dw", agentId: "ada", id: "n-n1", messageId: "n1", open: { session: "s-1" }, important: true, sentAt: NOW - 60_000, late: false },
+        notice: { hubId: "dw", agentId: "ada", id: "n-n1", messageId: "n1", open: { session: "s-1" }, important: true, sentAt: NOW - 60_000 },
       }),
     ]);
   });
@@ -80,7 +82,7 @@ describe("what rings", () => {
       mark: { delivery: "notification", notification: { id: `n-${id}`, title: "Merged" } },
     });
     const stop = restoreAlarms();
-    alarmsFrom("dw", "ada", [notified("live", NOW - 60_000), notified("late", NOW - LATE_MS - 1), notified("day", NOW - MISSED_MS - 1)], NOW);
+    alarmsFrom("dw", "ada", [notified("live", NOW - 60_000), notified("late", NOW - LATE_MS - 1), notified("day", NOW - 24 * 3_600_000 - 1)], NOW);
     alarmsFrom("dw", "ada", [notified("late", NOW - LATE_MS - 1)], NOW);
     const { away } = useAlarms.getState();
     expect(sentAway(away, "dw", "n-live")).toBe(false);
@@ -218,5 +220,58 @@ describe("snoozing", () => {
     stop();
     raise(alarm("after"));
     expect(state.has(RINGING_KEY)).toBe(false);
+  });
+});
+
+describe("a notification kept or shown", () => {
+  const notice = (id: string, sentAt: number, needs?: string) =>
+    notifying({}, { id, hubId: "dw", agentId: "ada", agent: "Ada", agentKey: "dw/ada", messageId: id, notification: { id, title: id, ...(needs ? { needs } : {}) }, sentAt }, NOW)!;
+
+  it("rings again after a restart only while it is live, and a heads-up never outlasts Desk", () => {
+    state.set(RINGING_KEY, [notice("stale", NOW - LIVE_MS - 1), notice("fresh", NOW - 1_000), alarm("reminder")]);
+    const stop = restoreAlarms(NOW);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["fresh", "reminder"]);
+    raise(headsUp({ id: "x", place: { kind: "session", session: "s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW));
+    expect((state.get(RINGING_KEY) as { id: string }[]).map((r) => r.id)).toEqual(["fresh", "reminder"]);
+    stop();
+  });
+
+  it("pops up a session waiting on you once: its heads-up gives way to its hub's notification of it, and to its own newer one", () => {
+    const stop = restoreAlarms(NOW);
+    const up = (id: string) => headsUp({ id, place: { kind: "session", session: "box/s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW);
+    raiseLive(up("blocked"), NOW);
+    raiseLive(up("asking"), NOW + 2 * COALESCE_MS);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["heads-up:asking"]);
+    raiseLive(notice("n1", NOW, "i1"), NOW + 4 * COALESCE_MS);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1", "heads-up:asking"]);
+    useNeedsYou.setState({ items: { dw: [{ id: "i1", state: "open", session: "s1" } as never] } });
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1"]);
+    raiseLive(up("again"), NOW + 6 * COALESCE_MS);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1"]);
+    stop();
+  });
+
+  it("keeps a session's heads-up beside a notification that only tells of it", () => {
+    const stop = restoreAlarms(NOW);
+    const told = { ...notice("n1", NOW), notice: { ...notice("n1", NOW).notice!, open: { session: "s1" } } };
+    raiseLive(told, NOW);
+    raiseLive(headsUp({ id: "blocked", place: { kind: "session", session: "s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW), NOW + 2 * COALESCE_MS);
+    raiseLive({ ...told, id: "n2" }, NOW + 4 * COALESCE_MS);
+    expect(useAlarms.getState().ringing.map((r) => r.id).sort()).toEqual(["heads-up:blocked", "n1", "n2"]);
+    stop();
+  });
+
+  it("is taken down once its item of Needs you is settled elsewhere, alone or together", () => {
+    const stop = restoreAlarms(NOW);
+    raiseLive(notice("a", NOW, "i1"), NOW);
+    raiseLive(notice("b", NOW, "i2"), NOW + 1_000);
+    raiseLive(notice("c", NOW, "i3"), NOW + 1_000 + COALESCE_MS + 1);
+    expect(useAlarms.getState().ringing.map((r) => [r.id, r.kind])).toEqual([
+      ["c", "notification"],
+      ["a", "together"],
+    ]);
+    useNeedsYou.setState({ items: { dw: [{ id: "i1", state: "answered" } as never, { id: "i2", state: "open" } as never, { id: "i3", state: "dismissed" } as never] } });
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "a", together: { away: false, parts: [expect.objectContaining({ id: "b" })] } })]);
+    stop();
   });
 });

@@ -13,7 +13,6 @@ import { DEFAULT_HOST, useHost } from "../shell/host";
 import { EngineBlocks } from "../settings/EngineBlocks";
 import { fakeNative, noEngines, withEngine } from "./testing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

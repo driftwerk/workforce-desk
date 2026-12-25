@@ -13,7 +13,6 @@ import { fakeNative, noEngines, withEngine } from "../machines/testing";
 import { DEFAULT_HOST, useHost } from "../shell/host";
 import { Accounts, sharedText } from "./Accounts";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   inApp: false,
   openUrl: vi.fn(),

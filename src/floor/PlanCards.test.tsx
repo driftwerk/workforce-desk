@@ -15,7 +15,6 @@ import { useFloor } from "./store";
 import { NOW, at, fakeFetch, fakeHub, hub, ready, view } from "./testing";
 import { clock, dayClock } from "./time";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   cancelLogin: vi.fn(),
   cliInstalled: vi.fn(async () => true),

@@ -12,7 +12,6 @@ import { useHubLayout } from "../groups/store";
 import { useSettings } from "../settings/store";
 import { groupSays, NewSession } from "./NewSession";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

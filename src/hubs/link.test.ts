@@ -20,7 +20,7 @@ vi.mock("../rooms/engine", () => ({
     said: (_hub: string, _agent: string, id: string) => said.messages.find((m) => m.id === id),
   },
 }));
-vi.mock("../shell/notify", () => ({ notify: async (n: { title: string; body: string }) => void notified.push(n) }));
+vi.mock("../alarms/store", async (real) => ({ ...(await real<object>()), raiseLive: (r: { name: string; text: string }) => void notified.push({ title: r.name, body: r.text }) }));
 vi.mock("../voice/useVoice", () => ({ announceElsewhere: () => false, readAloud: (_agent: unknown, text: string) => void spoken.push(text), readUpdate: () => undefined }));
 const calendarsMoved = vi.hoisted(() => [] as string[]);
 vi.mock("../calendars/store", () => ({ calendarsMoved: async (h: HubAccount) => void calendarsMoved.push(h.id) }));

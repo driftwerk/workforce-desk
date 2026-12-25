@@ -5,7 +5,6 @@ import { useDesk } from "../hub/store";
 import type { AccountStanding, EngineAccount } from "../hub/types";
 import { newerFor, passStanding } from "./standing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const standing = (hitAt: string | null, readAt: string | null = null): AccountStanding => ({
   windows: readAt ? [{ usedPercent: 100, resetsAt: "2026-11-12T09:00:00Z", minutes: 10_080 }] : [],

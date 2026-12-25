@@ -8,7 +8,6 @@ import { fakeNative, machine } from "../machines/testing";
 import { DEFAULT_HOST, useHost } from "../shell/host";
 import { EditReach } from "./EditReach";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({ machinesList: vi.fn(async () => []), onMachinesChanged: vi.fn(async () => () => {}), machinePluginDir: vi.fn(async () => null), inApp: false, openUrl: vi.fn() }));
 
 beforeEach(() => useHost.setState(DEFAULT_HOST));

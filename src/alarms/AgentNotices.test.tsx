@@ -11,7 +11,6 @@ vi.mock("../platform", async (original) => ({
   invoke: vi.fn(() => Promise.resolve(null)),
 }));
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
-vi.mock("../shell/notify", () => ({ notify: vi.fn(() => Promise.resolve()) }));
 
 const hub = vi.hoisted(() => ({
   kept: null as NoticePrefs | null,
@@ -49,7 +48,6 @@ const { useSettings } = await import("../settings/store");
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
 const { useOverview } = await import("../overview/store");
-const { notify } = await import("../shell/notify");
 const { AgentNotices, withPatch } = await import("./AgentNotices");
 const { resetAlarms, useAlarms } = await import("./store");
 const { useUi } = await import("../shell/ui");
@@ -70,13 +68,12 @@ beforeEach(async () => {
   useDesk.setState({ detached: false });
   useChat.setState({ hubs: [dw], roster: [ada], hubFeatures: { dw: new Set(["desk.notices"]) } });
   useOverview.setState({ manager: null });
-  vi.mocked(loadSettings).mockResolvedValue({ ...older, agentNotices: { "dw/ada": { sound: "tone_then_voice", system: true } as never } });
+  vi.mocked(loadSettings).mockResolvedValue({ ...older, agentNotices: { "dw/ada": { sound: "tone_then_voice", position: "top", system: true } as never } });
   await useSettings.getState().load();
 });
 
 afterEach(() => {
   cleanup();
-  vi.mocked(notify).mockClear();
 });
 
 describe("an agent's Notifications settings", () => {
@@ -94,10 +91,10 @@ describe("an agent's Notifications settings", () => {
 
   it("shows how the hub keeps them and how this computer shows them, keeping only what this Desk can show", async () => {
     await shown();
-    expect(useSettings.getState().agentNotices).toEqual({ "dw/ada": { system: true } });
+    expect(useSettings.getState().agentNotices).toEqual({ "dw/ada": { position: "top" } });
     expect(screen.getByRole("switch", { name: /Let Ada notify me/ }).getAttribute("aria-checked")).toBe("true");
     expect((screen.getByRole("checkbox", { name: /Pop up in Desk/ }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("checkbox", { name: /A system notification as well/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: /system notification/ })).toBeNull();
     expect((screen.getByRole("checkbox", { name: /Also send me a Slack message/ }) as HTMLInputElement).checked).toBe(false);
     expect((screen.getByRole("checkbox", { name: /Say it on my phone’s voice device/ }) as HTMLInputElement).checked).toBe(true);
     expect(radio("What you hear", "Alarm only").getAttribute("aria-checked")).toBe("true");
@@ -108,8 +105,7 @@ describe("an agent's Notifications settings", () => {
     await shown();
     fireEvent.click(radio("Where it pops up", "Bottom left"));
     fireEvent.click(radio("What you hear", "Ada says it"));
-    fireEvent.click(screen.getByRole("checkbox", { name: /A system notification as well/ }));
-    expect(vi.mocked(saveSettings).mock.lastCall![0].agentNotices).toEqual({ "dw/ada": { position: "bottom_left", sound: "voice", system: false } });
+    expect(vi.mocked(saveSettings).mock.lastCall![0].agentNotices).toEqual({ "dw/ada": { position: "bottom_left", sound: "voice" } });
     expect(hub.puts).toEqual([]);
   });
 
@@ -180,11 +176,10 @@ describe("an agent's Notifications settings", () => {
     expect(hub.puts).toHaveLength(1);
   });
 
-  it("tries a notification here, with its system notification, never through the hub", async () => {
+  it("tries a notification here, never through the hub", async () => {
     await shown();
     fireEvent.click(screen.getByRole("button", { name: "Try it now" }));
     expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ kind: "notification", agent: "Ada", trial: true, name: "A test notification" })]);
-    expect(notify).toHaveBeenCalledWith({ title: "Ada · Notification", body: "A test notification" });
     expect(hub.puts).toEqual([]);
   });
 });

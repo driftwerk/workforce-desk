@@ -17,7 +17,6 @@ vi.mock("../restore/boot", () => ({
 const invoked = vi.hoisted(() => [] as [string, unknown][]);
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (cmd: string, args: unknown) => void invoked.push([cmd, args])) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", async (real) => ({ ...(await real<object>()), inApp: true }));
 vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,

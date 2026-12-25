@@ -8,7 +8,6 @@ import type { PaneContent } from "./engine";
 import { createGrid, newTerminal, useGrids } from "./store";
 import { setMachineHome, useTerminalPane, useTerminals } from "./terminals";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   inApp: false,
   machinesList: vi.fn(async () => []),

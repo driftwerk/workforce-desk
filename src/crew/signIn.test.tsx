@@ -12,7 +12,6 @@ import { useProviders } from "../providers/store";
 import { useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 const startLogin = vi.hoisted(() => vi.fn(async (_plan: string, _to?: unknown) => {}));
 const progress = vi.hoisted(() => ({ f: null as null | ((plan: string, p: unknown) => void) }));
 vi.mock("../platform", () => ({

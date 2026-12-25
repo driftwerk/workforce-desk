@@ -3,7 +3,6 @@ import type { PlanReading } from "../hub/types";
 import type { DeskStateStore } from "../restore/store";
 import { barsOf, moveInTopBar, placed, sanitize, setTopBarPercent, setTopBarSide, shortLabel, showInTopBar, showLimit, TOP_BAR_KEY, widgets, type Account, type TopBarUi } from "./topBar";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   onNativeState: vi.fn(() => Promise.resolve(() => {})),
   subscribe: vi.fn(() => () => {}),

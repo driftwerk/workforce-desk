@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { openNotice } from "../alarms/open";
-import { MISSED_MS, sentAway, useAlarms } from "../alarms/store";
+import { sentAway, useAlarms } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { agentKey, hubShown, sender, type Agent, type HubAccount } from "../chat/types";
 import { clock, dayClock, dayName } from "../floor/time";
@@ -33,6 +33,10 @@ export interface Chip {
   text: string;
   tone: "sig" | "warn" | null;
 }
+
+/** How long a notification nobody answered shows as unseen, before it
+ *  shows as missed. */
+export const MISSED_MS = 24 * 60 * 60_000;
 
 /** What `n`'s row says became of it, as of `now`: whether it matters, why
  *  it was held, and what you did with it where. One nobody answered for a
@@ -235,7 +239,7 @@ function Waiting({ hubs, whose, moved }: { hubs: readonly HubAccount[]; whose: W
 
 /** Opens `n` from History as its pop-up's Open did, and tells its hub. */
 const open = (hub: HubAccount, n: Notice, key: string): void => {
-  openNotice({
+  void openNotice({
     agentKey: key,
     ...(n.message_id ? { messageId: n.message_id } : {}),
     ...(n.open ? { open: n.open } : {}),

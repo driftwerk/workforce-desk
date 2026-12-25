@@ -21,7 +21,6 @@ import {
 } from "../hub/keyCopies";
 import { CopyOffers } from "./CopyOffers";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 afterEach(() => {
   cleanup();

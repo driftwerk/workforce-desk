@@ -20,7 +20,6 @@ vi.mock("../chat/history", async (real) => ({
 }));
 const opened = vi.hoisted(() => [] as unknown[]);
 vi.mock("../shell/navigate", async (real) => ({ ...(await real<object>()), openTarget: (t: unknown, o: unknown) => void opened.push([t, o]) }));
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const { useChat } = await import("../chat/store");
 const { useAccounts } = await import("../engines/accounts");

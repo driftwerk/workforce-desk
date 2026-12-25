@@ -10,7 +10,6 @@ import { orderChipSays, orderSays, sortedSaid } from "./OrderChip";
 import { ticket } from "./testing";
 import { BOARD_VIEWS_KEY, boardViews, hidesDone, plansOpen, readViews, setBoardView, useBoardViews } from "./views";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   onNativeState: vi.fn(() => Promise.resolve(() => {})),
   subscribe: vi.fn(() => () => {}),

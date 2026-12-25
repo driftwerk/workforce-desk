@@ -8,7 +8,6 @@ import type { AccountNeed } from "../hub/types";
 import { Plans } from "../settings/Plans";
 import { AccountNeeds } from "./AccountNeeds";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 beforeEach(() => useAccounts.setState({ needs: [], leftInTerminals: [] }));
 afterEach(cleanup);

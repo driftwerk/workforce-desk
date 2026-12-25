@@ -13,7 +13,6 @@ import { StartSession } from "./StartSession";
 import { useBoard } from "./store";
 import { ACME, ticket } from "./testing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

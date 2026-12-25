@@ -202,20 +202,18 @@ describe("how a notification rings", () => {
   });
 
   it("sounds once with no snooze, says its title, and keeps its own", () => {
-    const r = notifying({ position: "bottom_left", sound: "voice", system: true }, sent({ importance: "important", open: { url: "https://github.com/acme/web/pull/415" } }), 1_000)!;
+    const r = notifying({ position: "bottom_left", sound: "voice" }, sent({ importance: "important", open: { url: "https://github.com/acme/web/pull/415" } }), 1_000)!;
     expect(r).toMatchObject({ kind: "notification", position: "bottom_left", sound: "voice", repeatMinutes: 0, snoozes: 0, louder: false, say: "All three PRs are merged", at: 1_000 });
-    expect(r).not.toHaveProperty("system");
     expect([titleOf(r), noteOf(r), soundsUntil(r)]).toEqual(["All three PRs are merged", "#412, #413 and #415 landed.", 1_000]);
-    expect(r.notice).toEqual({ hubId: "dw", agentId: "ada", id: "n-1", messageId: "m9", open: { url: "https://github.com/acme/web/pull/415" }, important: true, sentAt: 900, late: false });
+    expect(r.notice).toEqual({ hubId: "dw", agentId: "ada", id: "n-1", messageId: "m9", open: { url: "https://github.com/acme/web/pull/415" }, important: true, sentAt: 900 });
   });
 
   it("keeps only what this Desk can show of an agent's own way", () => {
-    expect(knownAgentNotices({ "dw/ada": { sound: "tone_then_voice", position: "top", system: true, snoozes: 3 }, "dw/bob": { sound: "loud" } })).toEqual({ "dw/ada": { position: "top", system: true } });
+    expect(knownAgentNotices({ "dw/ada": { sound: "tone_then_voice", position: "top", system: true, snoozes: 3 }, "dw/bob": { sound: "loud" } })).toEqual({ "dw/ada": { position: "top" } });
     expect(knownNotice(undefined)).toEqual({});
   });
 
-  it("is silent when it arrived late, and doesn't ring where its agent's don't", () => {
-    expect(notifying({}, sent(), 1_000, true)).toMatchObject({ sound: "silent", notice: { late: true } });
+  it("doesn't ring where its agent's don't", () => {
     expect(notifying({ ring: false }, sent(), 1_000)).toBeNull();
   });
 
@@ -234,7 +232,7 @@ describe("how a notification rings", () => {
   });
 
   it("is kept and taken up again with its own, and one kept without it is none", () => {
-    const r = notifying({}, sent({ open: { room: "r-1" } }), 1_000, true)!;
+    const r = notifying({}, sent({ open: { room: "r-1" } }), 1_000)!;
     expect(keptRinging(JSON.parse(JSON.stringify(r)))).toEqual(r);
     expect(keptRinging({ ...r, notice: undefined })).toBeNull();
     expect(keptRinging({ ...r, notice: { ...r.notice, sentAt: "then" } })).toBeNull();

@@ -8,7 +8,7 @@ vi.mock("../restore/boot", () => ({
 const sent = vi.hoisted(() => [] as unknown[]);
 const conversationAt = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (cmd: string) => (cmd === "boss_conversation" ? conversationAt.current : null)) }));
-vi.mock("../shell/notify", async (real) => ({ ...(await real<object>()), notify: async (n: unknown) => void sent.push(n) }));
+vi.mock("../alarms/store", async (real) => ({ ...(await real<object>()), raiseLive: (r: { name: string; text: string }) => void sent.push({ title: r.name, body: r.text }) }));
 
 const { useDesk } = await import("../hub/store");
 const { useReads } = await import("./reads");
@@ -19,7 +19,7 @@ const { useCharges } = await import("../crew/chargeStore");
 const { useBossUpdatesOf } = await import("../rooms/bossState");
 
 const room = { kind: "room", room: "r1" } as const;
-const n = (over: Partial<Notice> = {}): Notice => ({ place: room, urgency: "forYou", id: "x", title: "t", body: "b", ...over });
+const n = (over: Partial<Notice> = {}): Notice => ({ place: room, urgency: "forYou", id: "x", from: "Ada", title: "t", body: "b", ...over });
 
 beforeEach(() => {
   state.clear();
@@ -89,6 +89,24 @@ describe("sessions", () => {
     noticesFrom({ type: "session", session: s("blocked", "2") });
     noticesFrom({ type: "session", session: s("blocked", "3") });
     expect(sent).toEqual([{ title: "acme-web needs you", body: "Waiting for an answer" }]);
+  });
+
+  it("take down what popped up of one once it no longer waits on you, or is gone", async () => {
+    const { noticesFrom } = await import("./notices");
+    const { raise, resetAlarms, useAlarms } = await import("../alarms/store");
+    const { headsUp } = await import("../alarms/alarm");
+    resetAlarms();
+    const s = (id: string, state: string, updatedAt: string) => ({ id, name: id, state, live: true, updatedAt, pending: null }) as never;
+    const up = (session: string) => headsUp({ id: session, place: { kind: "session", session }, asks: true, from: session, title: `${session} needs you`, body: "" }, 0);
+    const shown = () => useAlarms.getState().ringing.map((r) => r.id);
+    noticesFrom({ type: "snapshot", sessions: [s("s1", "blocked", "1"), s("s2", "blocked", "1"), s("s3", "blocked", "1")], restore: [], rooms: [] });
+    ["s1", "s2", "s3"].forEach((id) => raise(up(id)));
+    noticesFrom({ type: "session", session: s("s1", "working", "2") });
+    expect(shown()).toEqual(["heads-up:s3", "heads-up:s2"]);
+    noticesFrom({ type: "removed", id: "s2" });
+    expect(shown()).toEqual(["heads-up:s3"]);
+    noticesFrom({ type: "snapshot", sessions: [s("s3", "idle", "3")], restore: [], rooms: [] });
+    expect(shown()).toEqual([]);
   });
 });
 
@@ -175,19 +193,12 @@ describe("a session a boss runs", () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
-  it("tells you it is done only when that boss's finished work comes right away", async () => {
-    for (const finished of ["roundup", "ask"]) {
-      answer = settings({ finished });
-      await becomes("done", finished);
-      await settled();
-      asked.mockClear();
-    }
-    answer = settings({ finished: "roundup", roundup: "never" });
-    await becomes("done", "never");
-    await vi.waitFor(() => expect(sent).toEqual([{ title: "acme-api is done", body: "Merged." }]));
+  it("never pops up that it is done, whatever that boss's settings say: its row says so", async () => {
     answer = settings({ finished: "right_away" });
     await becomes("done", "now");
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await new Promise((go) => setTimeout(go, 0));
+    expect(sent).toEqual([]);
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it("follows a boss served from another hub by your settings in its group's conversation there", async () => {
@@ -208,9 +219,9 @@ describe("a session a boss runs", () => {
     answer = settings({ needs_you: "ask", finished: "roundup" });
     charge("person");
     await becomes("blocked", "1");
-    await becomes("done", "2");
+    await becomes("blocked", "2");
     useCharges.setState({ bySession: {} });
-    await becomes("done", "3");
+    await becomes("blocked", "3");
     expect(sent).toHaveLength(3);
     expect(asked).not.toHaveBeenCalled();
     answer = () => Response.json({ error: "not found" }, { status: 404 });
@@ -237,15 +248,30 @@ describe("a machine's sessions", () => {
     const s = (state: string) => ({ id: "s1", name: "web-d2", engine: "claude", state, live: true, pending: null, updatedAt: state }) as never;
     noticesFrom({ type: "snapshot", sessions: [s("working")], restore: [], rooms: [] });
     noticesFrom({ type: "snapshot", sessions: [s("working")], restore: [], rooms: [], machine: "devbox" });
-    noticesFrom({ type: "session", session: s("done"), machine: "devbox" });
-    expect(sent).toMatchObject([{ title: "web-d2 is done" }]);
-    // This computer's s1 still shows working: done there is news of its own.
-    noticesFrom({ type: "session", session: s("done") });
+    noticesFrom({ type: "session", session: s("blocked"), machine: "devbox" });
+    expect(sent).toMatchObject([{ title: "web-d2 needs you" }]);
+    // This computer's s1 still shows working: blocked there is news of its own.
+    noticesFrom({ type: "session", session: s("blocked") });
     expect(sent).toHaveLength(2);
     // Their unread sessions count with this computer's, by key.
     const local = { floor: "f", rooms: [], sessions: [{ id: "s1", since: "a", urgency: "forYou" as const }], activity: { count: 0, lastAt: null }, brief: null, update: null };
     const theirs = { ...local, sessions: [{ id: "s1", since: "b", urgency: "new" as const }] };
     expect(withMachines(local, { devbox: theirs })!.sessions.map((u) => u.id)).toEqual(["s1", "devbox/s1"]);
     expect(withMachines(local, {})).toBe(local);
+  });
+});
+
+describe("what tells you", () => {
+  it("is Desk's own popup alone: nothing of Desk sends a system notification", () => {
+    const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*"], { query: "?raw", import: "default", eager: true });
+    const sending = Object.entries(sources).filter(([, source]) => source.includes("plugin-notification") || source.includes("sendNotification"));
+    expect(sending.map(([path]) => path)).toEqual([]);
+  });
+
+  it("pops up a heads-up that opens its place, only while Desk isn't in front", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValueOnce(true);
+    notifyPlace(n({ id: "front", urgency: "needs" }));
+    notifyPlace(n({ id: "away", urgency: "needs", from: "Ada", title: "Ada needs you · Ops" }));
+    expect(sent).toEqual([{ title: "Ada needs you · Ops", body: "b" }]);
   });
 });

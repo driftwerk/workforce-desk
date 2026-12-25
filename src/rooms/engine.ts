@@ -16,7 +16,8 @@ import { resolveMentions } from "./mentions";
 import { ROOMS_PREFIX } from "./order";
 import { addressees, contextFor, legacyAsk, MAX_HOPS, memberKey, memberOf, rosterLine, rosterOf, roomChannel } from "./routing";
 import { newestRun, ofPlace, placeKey } from "./window";
-import { firstLine, notifyPlace, QUICK_MS, type Notice } from "../unread/notices";
+import { notifyPlace, QUICK_MS, type Notice } from "../unread/notices";
+import { firstLine } from "../ui/plain";
 
 // Asking a room's members. Each member answers on a conversation of its own
 // for the room (`room.channel` on its hub), one ask at a time across the
@@ -145,8 +146,8 @@ function told(a: Ask, what: { kind: "waiting"; ask: string; id: string } | { kin
   const who = displayName(a.member);
   const where = `${room.name}${a.threadId ? " ▸ thread" : ""}`;
   const place: Notice["place"] = a.threadId ? { kind: "thread", room: room.id, thread: a.threadId } : { kind: "room", room: room.id };
-  if (what.kind === "waiting") notifyPlace({ place, urgency: "needs", id: `prompt:${what.id}`, title: `${who} needs you · ${where}`, body: firstLine(what.ask) });
-  else if (what.kind === "failed") notifyPlace({ place, urgency: "needs", id: `failed:${a.id}`, title: `${who}’s answer failed · ${where}`, body: firstLine(what.why) });
+  if (what.kind === "waiting") notifyPlace({ place, urgency: "needs", id: `prompt:${what.id}`, from: who, title: `${who} needs you · ${where}`, body: firstLine(what.ask) });
+  else if (what.kind === "failed") notifyPlace({ place, urgency: "needs", id: `failed:${a.id}`, from: who, title: `${who}’s answer failed · ${where}`, body: firstLine(what.why) });
   else
     notifyPlace({
       place,
@@ -154,6 +155,7 @@ function told(a: Ask, what: { kind: "waiting"; ask: string; id: string } | { kin
       urgency: a.speaker.kind === "person" ? "forYou" : "new",
       quick: Date.now() - a.sentAt < QUICK_MS,
       id: `answered:${a.id}`,
+      from: who,
       title: `${who} answered · ${where}`,
       body: firstLine(what.text),
     });

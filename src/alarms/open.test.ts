@@ -55,12 +55,19 @@ describe("where a notification's Open goes", () => {
     expect(focusMainWindow).toHaveBeenCalledTimes(2);
   });
 
-  it("else opens the agent's conversation at its message, reading around it when it isn't shown", () => {
+  it("else opens the agent's conversation at its message, reading around it when it isn't shown", async () => {
     const showAround = vi.fn(() => Promise.resolve());
-    useChat.setState({ showAround, histories: {} });
-    openNotice({ agentKey: "dw/ada", messageId: "m1" });
+    useChat.setState({ showAround, histories: {}, roster: [{ hubId: "dw", id: "ada", name: "Ada" } as never] });
+    expect(await openNotice({ agentKey: "dw/ada", messageId: "m1" })).toBe(true);
     expect(openAgent).toHaveBeenCalledWith("dw/ada");
     expect(useUi.getState().flash?.id).toBe("m1");
     expect(showAround).toHaveBeenCalledWith("dw/ada", "m1");
+  });
+
+  it("opens nothing for an agent gone from your roster", async () => {
+    useChat.setState({ roster: [] });
+    expect(await openNotice({ agentKey: "dw/gone", messageId: "m1" })).toBe(false);
+    expect(openAgent).not.toHaveBeenCalled();
+    expect(focusMainWindow).not.toHaveBeenCalled();
   });
 });

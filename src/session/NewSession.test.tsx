@@ -6,7 +6,6 @@ import { useDesk } from "../hub/store";
 import { installCli } from "../platform";
 import { isModelName, NewSession, noneOf, whyNotStart } from "./NewSession";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

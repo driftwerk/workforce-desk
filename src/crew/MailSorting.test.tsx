@@ -4,7 +4,6 @@ import type { Agent, HubAccount } from "../chat/types";
 import type { SortRule } from "../hub/client";
 import { MailSorting, useMailSorting } from "./MailSorting";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const fetchOnHub = vi.hoisted(() => vi.fn());
 const openTarget = vi.hoisted(() => vi.fn());

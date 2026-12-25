@@ -8,7 +8,6 @@ import { agent, approval, fakeFetch, fakeHub, hub, need, view, work, type FakeHu
 import { renderHook } from "@testing-library/react";
 import type { FloorView } from "../hub/types";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 let hubs: Record<string, FakeHub>;
 let stop: () => void;

@@ -13,7 +13,6 @@ import { LedgerPanel, byDay } from "./Ledger";
 import { SpendCard } from "./SpendCard";
 import { useSpend } from "./store";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const names: Names = {
   session: (id) => ({ "s-1": "acme-api" })[id],

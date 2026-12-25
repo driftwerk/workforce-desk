@@ -7,7 +7,6 @@ import { SpendCard } from "./SpendCard";
 import { CostChip } from "./SpendStrip";
 import { useSpend } from "./store";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 afterEach(cleanup);
 beforeEach(() => useSpend.setState({ views: {}, supported: null, failed: false }));

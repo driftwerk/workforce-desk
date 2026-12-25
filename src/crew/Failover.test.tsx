@@ -9,7 +9,6 @@ import { useProviders } from "../providers/store";
 import { useAgentConfigs } from "./agentBrain";
 import { Failover } from "./Failover";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const agent = { hubId: "local", id: "ledger", name: "Ledger", model: null, provider: "claude-code", isDefault: false } as unknown as Agent;
 const plan = (id: string, name: string, connected: boolean) =>

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", async (original) => ({ ...(await original<object>()), saveSettings: vi.fn(() => Promise.resolve()), loadSettings: vi.fn() }));
 
 import type { Layout } from "./model";
