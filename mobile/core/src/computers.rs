@@ -140,7 +140,10 @@ impl Computers {
         if kept.entries.is_some() {
             return;
         }
-        let records = self.records.read_all(|| self.saved.forget_all());
+        let records = self.records.read_all(|| {
+            let forgotten = self.saved.forget_all();
+            forgotten.map_err(|why| Unreadable(why.to_string()))
+        });
         match records {
             Ok(records) => {
                 let ids: Vec<Uuid> = records.iter().map(|record: &Record| record.id).collect();

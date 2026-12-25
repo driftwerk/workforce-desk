@@ -30,6 +30,10 @@ impl Records {
         format!("{}s", self.kind)
     }
 
+    fn beside(&self, name: &str) -> String {
+        format!("{}-{name}", self.list())
+    }
+
     fn item(&self, id: Uuid) -> String {
         format!("{}-{id}", self.kind)
     }
@@ -38,7 +42,7 @@ impl Records {
     /// whatever else `forget` does.
     pub(crate) fn read_all<T: DeserializeOwned>(
         &self,
-        forget: impl FnOnce() -> io::Result<()>,
+        forget: impl FnOnce() -> Result<(), Unreadable>,
     ) -> Result<Vec<T>, Unreadable> {
         let failed = |why: io::Error| Unreadable(why.to_string());
         let ids = self.listed()?;
@@ -52,12 +56,10 @@ impl Records {
             self.delete(id)?;
         }
         self.vault.delete(&self.list())?;
-        forget()
-            .and_then(|()| {
-                self.ran_here
-                    .parent()
-                    .map_or(Ok(()), std::fs::create_dir_all)
-            })
+        forget()?;
+        self.ran_here
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&self.ran_here, []))
             .map(|()| Vec::new())
             .map_err(failed)
@@ -65,11 +67,7 @@ impl Records {
 
     /// Fails while the vault can't be used.
     pub(crate) fn listed(&self) -> Result<Vec<Uuid>, Unreadable> {
-        Ok(self
-            .vault
-            .read(&self.list())?
-            .and_then(|list| serde_json::from_slice(&list).ok())
-            .unwrap_or_default())
+        self.read_or_default(&self.list())
     }
 
     fn read<T: DeserializeOwned>(&self, id: Uuid) -> Result<Option<T>, Unreadable> {
@@ -95,8 +93,40 @@ impl Records {
     }
 
     pub(crate) fn write_list(&self, ids: &[Uuid]) -> Result<(), Unreadable> {
-        let list = serde_json::to_vec(ids).map_err(|why| Unreadable(why.to_string()))?;
-        self.vault.write(&self.list(), &list)
+        self.write_plain(&self.list(), &ids)
+    }
+
+    /// What is kept beside the records as `name`: nothing at first.
+    pub(crate) fn read_beside<T: DeserializeOwned + Default>(
+        &self,
+        name: &str,
+    ) -> Result<T, Unreadable> {
+        self.read_or_default(&self.beside(name))
+    }
+
+    fn read_or_default<T: DeserializeOwned + Default>(&self, name: &str) -> Result<T, Unreadable> {
+        Ok(self
+            .vault
+            .read(name)?
+            .and_then(|value| serde_json::from_slice(&value).ok())
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn write_beside(
+        &self,
+        name: &str,
+        value: &impl Serialize,
+    ) -> Result<(), Unreadable> {
+        self.write_plain(&self.beside(name), value)
+    }
+
+    fn write_plain(&self, name: &str, value: &impl Serialize) -> Result<(), Unreadable> {
+        let value = serde_json::to_vec(value).map_err(|why| Unreadable(why.to_string()))?;
+        self.vault.write(name, &value)
+    }
+
+    pub(crate) fn delete_beside(&self, name: &str) -> Result<(), Unreadable> {
+        self.vault.delete(&self.beside(name))
     }
 
     pub(crate) fn delete(&self, id: Uuid) -> Result<(), Unreadable> {

@@ -47,12 +47,11 @@ pub fn workspace_check(hubs: Shared<'_>, id: Uuid) {
     hubs.check(id);
 }
 
+/// Whether `name` is what the workspace is called now: not every name can be
+/// shown.
 #[tauri::command]
-pub fn workspace_rename(hubs: Shared<'_>, id: Uuid, name: String) -> Command {
-    hubs.rename(id, &name)
-        .map_err(said)?
-        .then_some(())
-        .ok_or_else(|| "That can't be a workspace's name.".into())
+pub fn workspace_rename(hubs: Shared<'_>, id: Uuid, name: String) -> Command<bool> {
+    hubs.rename(id, &name).map_err(said)
 }
 
 #[tauri::command]
@@ -61,6 +60,6 @@ pub async fn workspace_disconnect(hubs: Shared<'_>, id: Uuid) -> Command {
 }
 
 #[tauri::command]
-pub fn workspace_untold_seen(hubs: Shared<'_>) {
-    hubs.untold_seen();
+pub fn workspace_untold_seen(hubs: Shared<'_>, address: String) -> Command {
+    hubs.untold_seen(&address).map_err(said)
 }

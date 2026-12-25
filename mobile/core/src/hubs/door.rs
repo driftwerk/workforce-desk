@@ -16,11 +16,12 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 use zeroize::Zeroizing;
 
+use crate::page::MAX_MESSAGE;
+
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// The person waits for it.
 const REVOKED_WITHIN: Duration = Duration::from_secs(10);
 const OPENED_WITHIN: Duration = Duration::from_secs(10);
-const MAX_ANSWER: usize = 16 * 1024 * 1024;
 
 /// What a hub knows this phone by. Deliberately not `Debug`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,7 +119,7 @@ impl Door {
         Ok(Answer {
             status: response.status().as_u16(),
             content_type,
-            body: read_capped(&mut response, MAX_ANSWER).await?.into(),
+            body: read_capped(&mut response, MAX_MESSAGE).await?.into(),
         })
     }
 
@@ -126,7 +127,6 @@ impl Door {
     pub async fn socket(
         &self,
         target: &str,
-        max_message: usize,
     ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Failed> {
         let mut url = self.at(target)?;
         let (scheme, connector) = match url.scheme() {
@@ -145,8 +145,8 @@ impl Door {
             .headers_mut()
             .insert(AUTHORIZATION, self.token.header()?);
         let config = WebSocketConfig::default()
-            .max_message_size(Some(max_message))
-            .max_frame_size(Some(max_message));
+            .max_message_size(Some(MAX_MESSAGE))
+            .max_frame_size(Some(MAX_MESSAGE));
         let opened = connect_async_tls_with_config(request, Some(config), true, connector);
         timeout(OPENED_WITHIN, opened)
             .await

@@ -35,6 +35,8 @@ pub(crate) struct Inside {
     pub(crate) instead: HashMap<&'static str, (u16, String)>,
     /// The paths whose answers are lost on their way.
     pub(crate) loses: HashSet<&'static str>,
+    /// How many of the next requests are lost before they come.
+    pub(crate) drops: u32,
     /// Called as a new token is made, before it is sent.
     pub(crate) as_given: Option<Box<dyn Fn() + Send>>,
     renewing: u32,
@@ -192,6 +194,13 @@ async fn serve(mut stream: TcpStream, inside: Arc<Mutex<Inside>>) {
         body: serde_json::from_slice(&read[head_ends + 4..][..length]).unwrap_or(Value::Null),
     };
     let path = what[1].to_owned();
+    {
+        let mut inside = inside.lock().unwrap();
+        if inside.drops > 0 {
+            inside.drops -= 1;
+            return;
+        }
+    }
     let is_renewal = path.ends_with("/rotate");
     if is_renewal {
         {

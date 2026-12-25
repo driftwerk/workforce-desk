@@ -1,3 +1,4 @@
+use std::future::pending;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -7,7 +8,8 @@ use uuid::Uuid;
 use crate::asks::{asks_for_desk, asks_for_hub};
 use crate::computers::Computers;
 use crate::hubs::{Door, Hubs};
-use crate::sockets::{Gives, MAX_MESSAGE, Sockets};
+use crate::page::MAX_MESSAGE;
+use crate::sockets::{Gives, Sockets};
 
 /// Everywhere the page may ask for something, by one id: the person's
 /// computers and their hubs, each held to what may be asked of its kind.
@@ -74,10 +76,12 @@ impl Places {
         Ok(match self.find(id, "GET", &target)? {
             Place::Computer(link) => sockets.open(
                 async move { link.socket(&target, MAX_MESSAGE).await },
+                pending(),
                 gives,
             ),
             Place::Hub(door) => sockets.open(
-                async move { door.socket(&target, MAX_MESSAGE).await },
+                async move { door.socket(&target).await },
+                self.hubs.gone(id),
                 gives,
             ),
         })

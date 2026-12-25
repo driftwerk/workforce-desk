@@ -2,13 +2,13 @@ mod door;
 mod joining;
 mod record;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use desk_net::Unanswered;
 use desk_net::pairing::{self, Device, PairedAs, Standing};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
@@ -27,6 +27,8 @@ use crate::vault::{Unreadable, Vault};
 
 /// The kind of device a hub knows an iPhone as.
 const DEVICE_KIND: &str = "ios_device";
+/// What is kept beside the hubs of those that couldn't be told.
+const UNTOLD: &str = "untold";
 
 const fn every(time: Duration) -> Duration {
     if cfg!(test) {
@@ -49,6 +51,9 @@ const LOOKED_AGAIN: Duration = every(Duration::from_secs(1));
 /// token never leaves here but for its own hub.
 pub struct Hubs {
     records: Records,
+    /// Where the ids of [`Kept::given_up`] outlive the app: what the vault
+    /// refuses can't be noted there.
+    given_up: PathBuf,
     reach: Reach,
     clock: fn() -> SystemTime,
     runtime: Handle,
@@ -63,7 +68,9 @@ struct Kept {
     joining: Option<Joining>,
     /// Counts the attempts to connect a hub: only the last has a say.
     turn: u64,
-    untold: Option<Untold>,
+    untold: Vec<Untold>,
+    /// The hubs whose codes were given up, though the vault still has them.
+    given_up: Vec<Uuid>,
     is_offline: bool,
     shown: watch::Sender<Option<Shown>>,
 }
@@ -87,11 +94,11 @@ enum Check {
 pub struct Shown {
     pub hubs: Vec<Hub>,
     pub joining: Option<Joining>,
-    pub untold: Option<Untold>,
+    pub untold: Vec<Untold>,
 }
 
 /// A hub let go here that couldn't be told, and may still list this phone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Untold {
     pub name: Option<String>,
     pub address: String,
@@ -196,6 +203,7 @@ impl Hubs {
     ) -> Arc<Self> {
         let hubs = Arc::new(Self {
             records: Records::new(vault, "hub", folder.join("ran-here")),
+            given_up: folder.join("given-up"),
             reach,
             clock,
             runtime: Handle::current(),
@@ -223,18 +231,32 @@ impl Hubs {
         if kept.entries.is_some() {
             return;
         }
-        let records: Vec<Record> = match self.records.read_all(|| Ok(())) {
-            Ok(records) => records,
+        let read = self
+            .records
+            .read_all(|| self.records.delete_beside(UNTOLD))
+            .and_then(|records| Ok((records, self.records.read_beside(UNTOLD)?)));
+        let (mut records, untold): (Vec<Record>, _) = match read {
+            Ok(read) => read,
             Err(why) => {
                 tracing::warn!(error = %why, "the hubs can't be read yet");
                 return;
             }
         };
+        kept.untold = untold;
+        kept.given_up = std::fs::read(&self.given_up)
+            .ok()
+            .and_then(|ids| serde_json::from_slice(&ids).ok())
+            .unwrap_or_default();
+        records
+            .iter_mut()
+            .filter(|record| kept.given_up.contains(&record.id))
+            .for_each(|record| record.pending = None);
         let pending = records
             .iter()
             .find_map(|record| Some((record.clone(), record.pending.clone()?)));
         kept.entries = Some(records.into_iter().map(Entry::new).collect());
         self.give_up_all_but(&mut kept, pending.as_ref().map(|(record, _)| record.id));
+        self.settle(&mut kept);
         if let Some((record, pending)) = pending {
             let step = Step::Waiting {
                 code: pending.code.clone(),
@@ -268,6 +290,7 @@ impl Hubs {
     /// The app came to the front.
     pub fn came_forward(self: &Arc<Self>) {
         self.open();
+        self.settle(&mut self.kept());
         self.check_all(|_| true);
     }
 
@@ -354,16 +377,54 @@ impl Hubs {
         *entries = stay;
         for entry in entries.iter_mut() {
             if Some(entry.record.id) != but && entry.record.pending.take().is_some() {
-                self.records.write_soon(entry.record.id, &entry.record);
+                kept.given_up.push(entry.record.id);
             }
         }
-        for entry in &go {
-            if let Err(why) = self.records.delete(entry.record.id) {
-                tracing::warn!(error = %why, "a hub given up is still kept");
-            }
+        kept.given_up.extend(go.iter().map(|entry| entry.record.id));
+        self.settle(kept);
+    }
+
+    /// Has the vault forget the codes given up. What it refuses now is noted
+    /// beside it, and tried again as the app is opened or comes back.
+    fn settle(&self, kept: &mut Kept) {
+        if kept.given_up.is_empty() {
+            return;
         }
-        if !go.is_empty() {
-            self.list(kept);
+        let mut left = std::mem::take(&mut kept.given_up);
+        left.retain(|id| {
+            let forgotten = match kept.entry(*id) {
+                Some(entry) => self.records.write(*id, &entry.record),
+                None => self.records.delete(*id),
+            };
+            forgotten
+                .inspect_err(|why| tracing::warn!(error = %why, "a hub given up is still kept"))
+                .is_err()
+        });
+        kept.given_up = left;
+        self.list(kept);
+        self.note_given_up(kept);
+    }
+
+    fn note_given_up(&self, kept: &Kept) {
+        let noted = match kept.given_up.is_empty() {
+            true => match std::fs::remove_file(&self.given_up) {
+                Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+                _ => Ok(()),
+            },
+            false => serde_json::to_vec(&kept.given_up)
+                .map_err(Into::into)
+                .and_then(|ids| std::fs::write(&self.given_up, ids)),
+        };
+        if let Err(why) = noted {
+            tracing::warn!(error = %why, "the hubs given up couldn't be noted");
+        }
+    }
+
+    /// The vault has what is now so of the hub `id`, whatever was given up.
+    fn is_settled(&self, kept: &mut Kept, id: Uuid) {
+        if kept.given_up.contains(&id) {
+            kept.given_up.retain(|given_up| *given_up != id);
+            self.note_given_up(kept);
         }
     }
 
@@ -393,6 +454,7 @@ impl Hubs {
                 End::Failed
             })?;
         entry.record = record.clone();
+        self.is_settled(&mut kept, attempt.id);
         let step = Step::Waiting {
             code: code.clone(),
             reached: true,
@@ -464,10 +526,12 @@ impl Hubs {
             why => why,
         };
         tracing::info!(?why, "a hub wasn't connected");
-        if let Some(entry) = kept.entry(attempt.id)
-            && entry.record.pending.take().is_some()
-        {
-            self.records.write_soon(attempt.id, &entry.record);
+        let pending = kept
+            .entry(attempt.id)
+            .and_then(|entry| entry.record.pending.take());
+        if pending.is_some() {
+            kept.given_up.push(attempt.id);
+            self.settle(&mut kept);
         }
         kept.step(Step::Ended { why });
         kept.tell();
@@ -494,6 +558,7 @@ impl Hubs {
         self.records.write(id, &record)?;
         entry.record = record;
         entry.state = HubState::Checking;
+        self.is_settled(&mut kept, id);
         if kept.joining.as_ref().is_some_and(|j| j.hub == Some(id)) {
             kept.turn += 1;
             kept.step(Step::Connected);
@@ -516,8 +581,7 @@ impl Hubs {
         ids.into_iter().for_each(|id| self.check(id));
     }
 
-    /// Asks a hub who this phone is there, and first renews a token that is
-    /// old. One already asking does it again after, and never beside.
+    /// Asks a hub who this phone is there, then renews a token that is old. One already asking does it again after, and never beside.
     pub fn check(self: &Arc<Self>, id: Uuid) {
         let mut kept = self.kept();
         let Some(entry) = kept.entry(id).filter(|entry| entry.access().is_some()) else {
@@ -538,7 +602,7 @@ impl Hubs {
     }
 
     async fn checks(self: Arc<Self>, id: Uuid) {
-        while let Some(door) = self.renewed(id).await {
+        while let Some(door) = self.door(id) {
             let look = match door.look().await {
                 Look::Unreachable => {
                     sleep(LOOKED_AGAIN).await;
@@ -546,32 +610,51 @@ impl Hubs {
                 }
                 look => look,
             };
-            if !self.looked(id, &door.token, look) {
+            let is_known = matches!(look, Look::Known { .. });
+            self.looked(id, &door.token, look);
+            if is_known {
+                self.renew(id, &door).await;
+            }
+            if !self.is_asked_again(id) {
                 return;
             }
         }
     }
 
-    /// The way into a hub, its token renewed if that is due and can be done.
-    async fn renewed(&self, id: Uuid) -> Option<Door> {
-        let door = self.door(id)?;
-        if self.is_due(id) && self.could_keep() {
-            match door.renew().await {
-                Renewal::New(token) => {
-                    while let Err(why) = self.replaces(id, &door.token, &token) {
-                        tracing::warn!(error = %why, "a hub's new token couldn't be kept yet");
-                        sleep(KEPT_AGAIN).await;
-                    }
-                }
-                Renewal::Superseded => {
-                    if let Err(why) = self.replaces(id, &door.token, &door.token) {
-                        tracing::warn!(error = %why, "a hub's record wasn't updated");
-                    }
-                }
-                Renewal::Later => {}
-            }
+    /// Renews the token of `door` if that is due. Only for a hub that has just
+    /// answered: the answer to this can't be had twice.
+    async fn renew(&self, id: Uuid, door: &Door) {
+        if !self.is_due(id) || !self.could_keep() {
+            return;
         }
-        self.door(id)
+        match door.renew().await {
+            Renewal::New(token) => {
+                while let Err(why) = self.replaces(id, &door.token, &token) {
+                    tracing::warn!(error = %why, "a hub's new token couldn't be kept yet");
+                    sleep(KEPT_AGAIN).await;
+                }
+            }
+            Renewal::Superseded => {
+                if let Err(why) = self.replaces(id, &door.token, &door.token) {
+                    tracing::warn!(error = %why, "a hub's record wasn't updated");
+                }
+            }
+            Renewal::Later => {}
+        }
+    }
+
+    /// Whether a check was asked for as one ran, which is to run now.
+    fn is_asked_again(&self, id: Uuid) -> bool {
+        let mut kept = self.kept();
+        let Some(entry) = kept.entry(id) else {
+            return false;
+        };
+        let again = entry.check == Check::Again;
+        entry.check = match again {
+            true => Check::Running,
+            false => Check::Idle,
+        };
+        again
     }
 
     fn is_due(&self, id: Uuid) -> bool {
@@ -599,37 +682,28 @@ impl Hubs {
         Ok(())
     }
 
-    /// Takes in what a hub made of `token`: whether it is to be asked again.
-    fn looked(&self, id: Uuid, token: &Token, look: Look) -> bool {
+    /// Takes in what a hub made of `token`, unless it goes by another by now.
+    fn looked(&self, id: Uuid, token: &Token, look: Look) {
         let mut kept = self.kept();
-        let Some(entry) = kept.entry(id) else {
-            return false;
+        let Some(entry) = kept.entry(id).filter(|entry| entry.opens_with(token)) else {
+            return;
         };
-        let is_so = entry.opens_with(token);
-        let again = entry.check == Check::Again || !is_so;
-        entry.check = match again {
-            true => Check::Running,
-            false => Check::Idle,
-        };
-        if is_so {
-            entry.state = match look {
-                Look::Known { person, workspace } => {
-                    let mut record = entry.record.clone();
-                    record.is_of(person);
-                    record.names.hear(workspace.as_deref());
-                    if record != entry.record {
-                        self.records.write_soon(id, &record);
-                        entry.record = record;
-                    }
-                    HubState::Connected
+        entry.state = match look {
+            Look::Known { person, workspace } => {
+                let mut record = entry.record.clone();
+                record.is_of(person);
+                record.names.hear(workspace.as_deref());
+                if record != entry.record {
+                    self.records.write_soon(id, &record);
+                    entry.record = record;
                 }
-                Look::Nobody => HubState::SignedOut,
-                Look::Unreachable => HubState::Unreachable,
-                Look::Unwell => HubState::Unwell,
-            };
-        }
+                HubState::Connected
+            }
+            Look::Nobody => HubState::SignedOut,
+            Look::Unreachable => HubState::Unreachable,
+            Look::Unwell => HubState::Unwell,
+        };
         kept.tell();
-        again
     }
 
     /// The way into a hub that is connected.
@@ -674,6 +748,16 @@ impl Hubs {
             Revoked::Nobody => record.pending.is_none(),
             Revoked::Unheard => false,
         };
+        if !is_told {
+            let untold = Untold {
+                name: record.names.shown().cloned(),
+                address: shown_address(&record.address),
+            };
+            self.write_untold(&mut kept, |all| {
+                all.retain(|one| one.address != untold.address);
+                all.push(untold);
+            })?;
+        }
         self.records.delete(id)?;
         if let Some(entries) = &mut kept.entries {
             entries.retain(|entry| entry.record.id != id);
@@ -683,21 +767,40 @@ impl Hubs {
             kept.turn += 1;
             kept.joining = None;
         }
-        if !is_told {
-            kept.untold = Some(Untold {
-                name: record.names.shown().cloned(),
-                address: shown_address(&record.address),
-            });
-        }
         kept.tell();
         Ok(())
     }
 
-    /// The person has read of the hub that couldn't be told.
-    pub fn untold_seen(&self) {
+    /// The person has read of the hub at `address`, which couldn't be told.
+    pub fn untold_seen(&self, address: &str) -> Result<(), Unreadable> {
         let mut kept = self.kept();
-        kept.untold = None;
+        self.write_untold(&mut kept, |all| all.retain(|one| one.address != address))?;
         kept.tell();
+        Ok(())
+    }
+
+    fn write_untold(
+        &self,
+        kept: &mut Kept,
+        change: impl FnOnce(&mut Vec<Untold>),
+    ) -> Result<(), Unreadable> {
+        let mut untold = kept.untold.clone();
+        change(&mut untold);
+        self.records.write_beside(UNTOLD, &untold)?;
+        kept.untold = untold;
+        Ok(())
+    }
+
+    /// Waits until the hub `id` is let go here.
+    pub(crate) fn gone(&self, id: Uuid) -> impl Future<Output = ()> + Send + 'static {
+        let mut shown = self.shown();
+        async move {
+            let is_gone = |now: &Option<Shown>| {
+                now.as_ref()
+                    .is_some_and(|now| now.hubs.iter().all(|hub| hub.id != id))
+            };
+            let _ = shown.wait_for(is_gone).await;
+        }
     }
 }
 

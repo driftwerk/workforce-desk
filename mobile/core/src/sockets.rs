@@ -15,13 +15,13 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// The most the page is given that it hasn't taken yet.
 const WINDOW: usize = 1024 * 1024;
-pub(crate) const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 const WAITING: usize = 64;
 /// How long a socket the page closed has to send the last of what it was given.
 const FAREWELL: Duration = Duration::from_secs(2);
 /// How a socket that broke is said to have closed.
 const BROKE: u16 = 1006;
 const NO_CODE: u16 = 1005;
+const GONE: &str = "This phone is no longer connected there.";
 
 /// What passes between the page and a socket. To the page, text is an event
 /// in JSON and bytes are a frame.
@@ -75,10 +75,11 @@ impl Sockets {
     }
 
     /// Takes on the socket that `opening` comes to: its id. How it goes is
-    /// told to `gives`.
+    /// told to `gives`, until what it was opened to is `gone`.
     pub(crate) fn open<S, E>(
         &self,
         opening: impl Future<Output = Result<WebSocketStream<S>, E>> + Send + 'static,
+        gone: impl Future<Output = ()> + Send + 'static,
         gives: Gives,
     ) -> u32
     where
@@ -97,7 +98,11 @@ impl Sockets {
         self.open_now().insert(id, open);
         let all = Arc::clone(&self.open);
         tokio::spawn(async move {
-            relay(opening, said, closed, &gives, &credit).await;
+            let (code, reason) = tokio::select! {
+                ended = relay(opening, said, closed, &gives, &credit) => ended,
+                () = gone => (BROKE, GONE.to_owned()),
+            };
+            gives(self::closed(code, &reason));
             all.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
@@ -140,13 +145,15 @@ fn event(event: &serde_json::Value) -> Frame {
     Frame::Text(event.to_string())
 }
 
+/// Opens a socket and carries it to its end: the close's code and reason.
 async fn relay<S, E>(
     opening: impl Future<Output = Result<WebSocketStream<S>, E>>,
     mut said: mpsc::Receiver<Frame>,
     is_closed: oneshot::Receiver<()>,
     gives: &Gives,
     credit: &Credit,
-) where
+) -> (u16, String)
+where
     S: AsyncRead + AsyncWrite + Unpin,
     E: Display,
 {
@@ -158,15 +165,14 @@ async fn relay<S, E>(
                 sleep(FAREWELL).await;
                 (NO_CODE, String::new())
             };
-            let (code, reason) = tokio::select! {
+            tokio::select! {
                 ended = pump(socket, &mut said, gives, credit) => ended,
                 ended = left => ended,
-            };
-            gives(closed(code, &reason));
+            }
         }
         Err(why) => {
             gives(event(&json!({ "type": "error" })));
-            gives(closed(BROKE, &why.to_string()));
+            (BROKE, why.to_string())
         }
     }
 }
@@ -235,12 +241,15 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+
     use desk_mobile_link::Link;
     use desk_mobile_link::testing::Computer;
     use tokio::sync::mpsc::UnboundedReceiver;
     use tokio::time::timeout;
 
     use super::*;
+    use crate::page::MAX_MESSAGE;
 
     struct Page {
         sockets: Sockets,
@@ -266,7 +275,7 @@ mod tests {
             });
             let (link, path) = (Arc::clone(&self.link), path.to_owned());
             let opening = async move { link.socket(&path, MAX_MESSAGE).await };
-            (self.sockets.open(opening, gives), given)
+            (self.sockets.open(opening, pending(), gives), given)
         }
     }
 
