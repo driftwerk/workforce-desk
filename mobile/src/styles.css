@@ -82,7 +82,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .trouble { display: flex; flex-direction: column; gap: 12px; }
 .trouble h3 { font-size: 1rem; }
 .empty { padding: 28px 16px; text-align: center; }
-.talk > .empty { margin: auto; }
+.talk-list > .empty { margin: auto; }
 .empty h2 { font-size: 1.05rem; }
 
 .chips { flex: none; display: flex; gap: 8px; overflow-x: auto; padding: 2px 4px; scrollbar-width: none; }
@@ -170,7 +170,8 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .over > .screen.chat { padding-bottom: 0; }
 .over > .screen.chat .talk::after { content: ""; flex: none; height: env(safe-area-inset-bottom); }
 .talk { overflow-anchor: none; outline-offset: -2px; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; padding: 0 4px; }
-.talk > :first-child { margin-top: auto; }
+.talk-list { flex: 1 0 auto; display: flex; flex-direction: column; gap: 15px; }
+.talk-list > :first-child { margin-top: auto; }
 .about { flex: none; padding: 0 4px; }
 .about summary { display: flex; align-items: center; min-height: 44px; color: var(--muted); font-size: .88rem; }
 .about summary::-webkit-details-marker { display: none; }

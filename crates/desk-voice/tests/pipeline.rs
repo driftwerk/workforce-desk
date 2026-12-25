@@ -1,6 +1,6 @@
 //! The real sherpa-onnx models end to end: Kokoro says a request, and the
 //! listener has to wake on the name and transcribe the rest. Ignored by
-//! default because it needs the models (about 240 MB, downloaded into the
+//! default because it needs the models (about 275 MB, downloaded into the
 //! Desk folder on first run):
 //!
 //! `cargo test -p desk-voice --test pipeline -- --ignored --nocapture`
@@ -594,7 +594,7 @@ fn wav(path: &std::path::Path) -> Vec<f32> {
 }
 
 /// A DM held by an agent heard in more than English hears Portuguese as
-/// Portuguese, on Parakeet v3 (about 490 MB more, fetched on first run).
+/// Portuguese, on Parakeet v3 (about 670 MB more, fetched on first run).
 /// Needs a 16 kHz Portuguese clip: `DESK_PT_CLIP=pt.wav cargo test -p
 /// desk-voice --test pipeline portuguese -- --ignored --nocapture`
 #[test]

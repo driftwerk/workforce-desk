@@ -1397,7 +1397,7 @@ describe("while an agent works on an answer", () => {
     expect(thinking()).toBeNull();
     write("Hello");
     await inLog("Desk is thinking");
-    expect(log().lastElementChild).toBe(thinking());
+    expect(log().querySelector(".talk-list")!.lastElementChild).toBe(thinking());
     expect(heard()).toBe("Desk is thinking");
     state(hub, { state: "working" });
     act(() => hub.change("sam", () => ({ working: [turn("desk", "Reading the billing notes. It then writes to you.")] })));

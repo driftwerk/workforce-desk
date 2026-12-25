@@ -78,25 +78,27 @@ const COMPARED_LENGTHS: [f32; 3] = [0.8, 1.5, 3.0];
 const CHOSEN_ON: [f32; 3] = [1.5, 3.0, 6.0];
 
 /// The candidates CAM++ ([`SPEAKER`]) was chosen over, from the same
-/// sherpa-onnx release. Only the harness fetches them.
+/// publisher. Only the harness fetches them.
 const RESNET34: Model = Model {
     id: "wespeaker-en-voxceleb-resnet34-lm",
     sources: &[Source {
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/wespeaker_en_voxceleb_resnet34_LM.onnx",
         sha256: "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
         size: 26_530_589,
         files: Files::Single("speaker.onnx"),
     }],
+    earlier: &[],
 };
 
 const RESNET293: Model = Model {
     id: "wespeaker-en-voxceleb-resnet293-lm",
     sources: &[Source {
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet293_LM.onnx",
+        url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/wespeaker_en_voxceleb_resnet293_LM.onnx",
         sha256: "2aabeca5e19cc249b2cffe709953ca7302e7eb6477b9e2ce81ab919be7e9ddcd",
         size: 114_336_566,
         files: Files::Single("speaker.onnx"),
     }],
+    earlier: &[],
 };
 
 /// How each enrolment step is read: where the person is, as a condition.

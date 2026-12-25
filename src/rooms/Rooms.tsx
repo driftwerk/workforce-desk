@@ -234,8 +234,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const settled = !history || history.state === "ready" || history.state === "absent";
   const read = history?.state === "ready" || history?.state === "absent" || history?.state === "failed";
-  // Where you're reading stays put; at the newest message, it follows.
-  const stay = useStayPut(activeAgent ? `dm:${activeAgent}` : null, read);
+  const around = useChat((s) => (activeAgent ? s.around[activeAgent] : undefined));
+  // Where you're reading stays put; at the newest message, it follows,
+  // unless what's shown is the stretch around a search match.
+  const stay = useStayPut(activeAgent ? `dm:${activeAgent}` : null, read, !around);
   // How far the DM was read when it opened, once that's known (null: not
   // at all), and the message its New line goes before once the
   // conversation is read (null: none).
@@ -243,7 +245,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const readAtOpen = useRef<ReadPoint | null | undefined>(undefined);
   if (readAtOpen.current === undefined && readsLoaded && activeAgent) readAtOpen.current = useReads.getState().dms[activeAgent] ?? null;
   const newLine = useRef<string | null | undefined>(undefined);
-  const openedAtLine = useRef(false);
   // The newest message's time when you last were at the end: Jump to
   // latest counts what the agent said after it.
   const leftAt = useRef(0);
@@ -278,7 +279,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const detached = useDesk((s) => s.detached);
   const starting = useChat((s) => (activeAgent ? s.starting[activeAgent] : undefined));
   const search = useDmSearch(hub, agent?.id ?? "");
-  const around = useChat((s) => (activeAgent ? s.around[activeAgent] : undefined));
   const showAround = useChat((s) => s.showAround);
   const leaveAround = useChat((s) => s.leaveAround);
   const toShowAt = useRef<string | null>(null);
@@ -353,16 +353,12 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   }, [inPane, known, watchDm]);
 
   // Every render may change what's shown: kept where it was, or at the end.
-  // A DM opened with something unread opens at its New line.
   useLayoutEffect(() => {
     slot.fit();
     const match = toShowAt.current;
     if (match && paneEl?.querySelector(`[data-message-id="${CSS.escape(match)}"]`)) {
       toShowAt.current = null;
       stay.showAt(match, Math.round((paneEl.clientHeight ?? 0) / 3));
-    } else if (typeof newLine.current === "string" && !openedAtLine.current) {
-      openedAtLine.current = true;
-      stay.showAt(newLine.current);
     } else stay.keep();
   });
 

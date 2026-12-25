@@ -103,7 +103,7 @@ function SessionTalk({ computer, session: s, fresh }: { computer: Computer; sess
   const messages = read?.messages ?? [];
   const days = daysOver(messages);
   return (
-    <Log label={`Conversation in ${nameOf(s)}`} first={messages[0]?.id}>
+    <Log label={`Conversation in ${nameOf(s)}`}>
       {read?.before && online && <Button onPress={() => void readTalkBefore(key)}>Earlier messages</Button>}
       {messages.map((m, i) => (
         <Fragment key={m.id}>
@@ -157,7 +157,7 @@ const SaidMessage = memo(function SaidMessage({ message: m }: { message: Said })
   const theirs = m.role === "engine";
   const mine = m.role === "person";
   return (
-    <article className={theirs ? "said" : "said asked"} aria-label={[from, m.at && clock(m.at)].filter(Boolean).join(", ")}>
+    <article data-message-id={m.id} className={theirs ? "said" : "said asked"} aria-label={[from, m.at && clock(m.at)].filter(Boolean).join(", ")}>
       {!theirs && !mine && <p className="aside">{from}</p>}
       {m.text && (theirs ? <Markdown text={m.text} /> : <p className={mine ? "bubble" : "bubble other"}>{m.text}</p>)}
       {m.tools.length > 0 && <p className="aside">Used {m.tools.join(", ")}</p>}

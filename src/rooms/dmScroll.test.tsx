@@ -466,7 +466,7 @@ describe("a DM as its live messages become the hub's copies", () => {
 });
 
 describe("coming back to a DM", () => {
-  it("opens at a New line before what you haven't read", async () => {
+  it("opens at the latest, with a New line before what you haven't read", async () => {
     useReads.setState({ dms: { [KEY]: { at: at(15), message: "k15" } } });
     await open();
     const line = screen.getByRole("separator", { name: "New messages" });
@@ -476,7 +476,10 @@ describe("coming back to a DM", () => {
         ?.getAttribute("data-message-id") ??
         line.nextElementSibling?.getAttribute("data-message-id"),
     ).toBe("k17");
-    expect(atEnd()).toBe(false);
+    expect(atEnd()).toBe(true);
+    tall.set("k19", 600);
+    resized();
+    expect(atEnd()).toBe(true);
   });
 });
 
@@ -498,30 +501,30 @@ describe("Jump to latest shows only when the end is out of sight", () => {
     expect(jumpPill()).toBeNull();
   });
 
-  it("doesn't show when a DM opens at a New line with all that's new in sight", async () => {
+  it("doesn't show when a DM opens at a New line with all that's new in sight, and follows from there", async () => {
     useReads.setState({ dms: { [KEY]: { at: at(17), message: "k17" } } });
     await open();
     expect(screen.getByRole("separator", { name: "New messages" })).toBeTruthy();
     expect(atEnd()).toBe(true);
     expect(jumpPill()).toBeNull();
-    // The new answer finishes drawing taller than the pane: now there's
-    // more below, and the pill says so.
+    // The new answer finishes drawing taller than the pane: the end is
+    // followed.
     tall.set("k19", 600);
     resized();
-    expect(jumpPill()).not.toBeNull();
+    expect(atEnd()).toBe(true);
+    expect(jumpPill()).toBeNull();
   });
 
-  it("counts what Allan says next as new when it lands below a New line held in sight", async () => {
+  it("follows what Allan says next below a New line held with the end in sight", async () => {
     useReads.setState({ dms: { [KEY]: { at: at(17), message: "k17" } } });
     const s = await open();
     expect(jumpPill()).toBeNull();
-    // A long answer: the New line stays where it is, the answer runs on
-    // below what's in sight.
     tall.set("a1", 300);
     await streams(s, "t-next", "a1", ["one", "more"]);
     await ends(s, "t-next", "a1");
     resized();
-    expect(jumpPill()?.textContent).toContain("1 new");
+    expect(atEnd()).toBe(true);
+    expect(jumpPill()).toBeNull();
   });
 
   it("doesn't show when a kept place opens with the end in sight", async () => {

@@ -24,7 +24,7 @@ All run on device through sherpa-onnx, which Desk already ships (`sherpa-onnx = 
 | Speaker embedding (enrolment, personal VAD, verification) | WeSpeaker VoxCeleb CAM++-LM, chosen by the harness over ResNet34-LM and ResNet293-LM | 29 MB | CC BY 4.0 (WeSpeaker's VoxCeleb models follow the dataset's licence) |
 | Target-speaker extraction | VoxLock 1.1.1 (`voxlock_enroll.onnx` + `voxlock_chunk_int8.onnx`), a 27M-parameter causal band-split RNN conditioned on a 3-second voice sample | 79 MB | Apache-2.0 |
 
-The candidates come from sherpa-onnx's `speaker-recongition-models` release and VoxLock's `sherpa-onnx-models` release, both of which publish SHA-256 digests. The embedding model is chosen by measurement, not by VoxCeleb EER: VoxCeleb's trials are long, and Desk's are short commands in noise. Phase 1's harness ran all three candidates on short, noisy trials and recorded per-window latency, and pins the best one that embeds a 1.5 s window in under 30 ms on one thread: CAM++-LM (29 MB; see Phase 1, What phase 1 measured).
+The candidates come from sherpa-onnx's `speaker-recongition-models` release and VoxLock's `sherpa-onnx-models` release, both of which publish SHA-256 digests. Desk fetches the embedding model from sherpa-onnx's publisher on Hugging Face, at a fixed commit, as a release's file can be replaced. The embedding model is chosen by measurement, not by VoxCeleb EER: VoxCeleb's trials are long, and Desk's are short commands in noise. Phase 1's harness ran all three candidates on short, noisy trials and recorded per-window latency, and pins the best one that embeds a 1.5 s window in under 30 ms on one thread: CAM++-LM (29 MB; see Phase 1, What phase 1 measured).
 
 NOTICE gains a "Models Desk downloads" section crediting WeSpeaker, VoxCeleb (CC BY 4.0), VoxLock (Apache-2.0), LibriSpeech (CC BY 4.0, for the committed cohort) and the DEMAND noise corpus (CC BY 4.0, test-only).
 
@@ -170,13 +170,13 @@ The switch isn't reachable in this phase (see Phase 4). The code is wired in, an
 - Its voice sample is `sample.wav`, the clearest 3 s of enrolment speech. "Clearest" means the 3 s window with the highest score against the enrolled centroid and the highest speech-to-noise ratio.
 - It runs on its own thread, fed the 16 kHz stream, and hands back aligned extracted samples.
 - To bound CPU, it runs from 0.5 s before each Silero onset (on the raw stream) until 1 s after the segment ends. In between, its state is reset and it passes nothing. The pre-roll is replayed from the raw ring, so its LSTM warms on real audio before the speech.
-- If it falls behind real time by more than a second, it stops, says so once (`notice`), and the pipeline continues with personal VAD and verification on raw audio. Extraction never holds up listening.
+- If running it has come to take a second longer than the audio it ran lasts, less what it has since made up, or more than 10 s of audio waits to be run, it stops, says so once (`notice`), and the pipeline continues with personal VAD and verification on raw audio. How fast audio is handed over doesn't count. Extraction never holds up listening beyond 400 ms for an utterance it has still to make. It tries again from the start of later speech, after 30 s of microphone audio, then twice as long each time, to at most 8 minutes; after 3 minutes of audio run without giving up, the next pause is 30 s again.
 
 **Measured:**
 
 - Verification and kept-speech results with and without extraction on overlapped mixes, at 10, 5 and 0 dB signal-to-interference ratio.
 - Parakeet word error rate on the person's words in the same mixes, with and without extraction.
-- The real-time factor on the devbox, with one and two threads.
+- The real-time factor on the devbox, with one and two threads. It was 0.40 with one thread for 100 ms pieces. VoxLock costs about 20 ms a call however little it is given (2.17 of real time at 10 ms pieces, 1.3 at 20 ms, 0.93 at 32 ms), so what is fed is gathered into 100 ms before it is run, unless the speech has ended or the audio is asked for.
 
 ## Phase 4: Test my room, calibration and the switch
 

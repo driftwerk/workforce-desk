@@ -26,7 +26,7 @@ use self::socket::{Opening, Outgoing};
 use crate::conversation::Timing;
 use crate::decode::Audio;
 use crate::hub::Sessions;
-use crate::personal::{Judge, Judged};
+use crate::personal::Judge;
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Sound, Wake};
 use crate::voices::{Member, live_voice};
@@ -432,10 +432,7 @@ impl Worker {
             None => (self.clock - heard.len() as u64, self.clock),
         };
         let lead = Some(at.saturating_sub(SPEECH_RATE as u64 * 3 / 5)).filter(|l| *l < from);
-        let theirs = self
-            .judge
-            .as_mut()
-            .is_none_or(|j| matches!(j.verify(from, to, lead, true), Judged::You { .. }));
+        let theirs = self.judge.as_mut().is_none_or(|j| j.admits(from, to, lead));
         if self.judge.is_some() {
             self.events
                 .heard(if theirs { Who::You } else { Who::Someone });

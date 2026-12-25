@@ -6,7 +6,7 @@
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use desk_voice::extract::{Denoiser, Voxlock};
+use desk_voice::extract::{Denoiser, Extractor, Voxlock};
 use desk_voice::mix::{mixed, rms};
 use desk_voice::models::{ASR, VOXLOCK};
 use desk_voice::speech::Transcriber;
@@ -232,4 +232,44 @@ fn extraction_is_measured() {
     }
     std::fs::write(corpus.home.join("extraction-report.txt"), out).unwrap();
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The share of real time VoxLock takes over audio that comes 20 ms at a
+/// time, run as it comes and as [`Extractor`] runs it.
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn small_pieces_are_measured() {
+    const PIECE: usize = SPEECH_RATE as usize / 50;
+    let home = corpus::home();
+    let models = Models::new(home.join("models"));
+    models
+        .ensure(&[&VOXLOCK], &AtomicBool::new(false), &mut |_| {})
+        .unwrap();
+    let speech = corpus::speakers(&home, &TEST_CLEAN, 8)[0]
+        .utterances
+        .concat();
+    let speech = &speech[..SPEECH_RATE as usize * 8];
+    let sample = std::env::temp_dir().join(format!("desk-voice-pieces-{}.wav", std::process::id()));
+    std::fs::write(&sample, wav(&speech[..SPEECH_RATE as usize * 3])).unwrap();
+    let seconds = speech.len() as f64 / f64::from(SPEECH_RATE);
+
+    let mut voxlock = Voxlock::new(&models, &sample, 1).unwrap();
+    let started = Instant::now();
+    speech.chunks(PIECE).for_each(|c| {
+        voxlock.run(c);
+    });
+    let alone = started.elapsed().as_secs_f64() / seconds;
+
+    let mut extractor = Extractor::voxlock(&models, &sample, 1).unwrap();
+    let started = Instant::now();
+    extractor.begin(0, Vec::new());
+    speech.chunks(PIECE).for_each(|c| extractor.feed(c));
+    let made = (speech.len() - SPEECH_RATE as usize) as u64;
+    while extractor.extracted(0, made).is_none() {
+        assert!(!extractor.behind(), "it gave up");
+    }
+    let gathered = started.elapsed().as_secs_f64() / seconds;
+    println!("20 ms pieces: {alone:.2}x real time run as they come, {gathered:.2}x gathered");
+    std::fs::remove_file(&sample).ok();
+    assert!(gathered < 1.0);
 }

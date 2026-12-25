@@ -27,7 +27,6 @@ vi.mock("../platform", () => ({
 
 const { deskState } = await import("./boot");
 const { draftKey, keepFileDrafts, useDraft, withKeptChanges } = await import("./drafts");
-const { anchorOf, applyAnchor } = await import("./scroll");
 const { edited, opened, saved, useDrafts } = await import("../crew/files");
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
@@ -157,38 +156,5 @@ describe("unsaved file changes", () => {
     expect(deskState.get("draft.file.local/scout/SOUL.md")).toBeUndefined();
     expect(withKeptChanges(opened("x", null), "local/scout", "SOUL.md").text).toBe("x");
     stop();
-  });
-});
-
-describe("a conversation's scroll position", () => {
-  /** A pane 100px tall at the window's top, with messages 50px tall. */
-  const pane = (scrollTop: number, ids: string[]) => {
-    const el = document.createElement("div");
-    Object.defineProperties(el, {
-      scrollHeight: { value: ids.length * 50 },
-      clientHeight: { value: 100 },
-    });
-    el.scrollTop = scrollTop;
-    el.getBoundingClientRect = () => ({ top: 0, bottom: 100 }) as DOMRect;
-    ids.forEach((id, i) => {
-      const m = document.createElement("article");
-      m.dataset.messageId = id;
-      m.getBoundingClientRect = () => ({ top: i * 50 - el.scrollTop, bottom: i * 50 + 50 - el.scrollTop }) as DOMRect;
-      el.append(m);
-    });
-    return el;
-  };
-  const ids = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"];
-
-  it("is kept only when scrolled up from the newest message", () => {
-    expect(anchorOf(pane(300, ids))).toBeNull();
-    expect(anchorOf(pane(110, ids))).toEqual({ id: "m2", offset: -10 });
-  });
-
-  it("puts the same message back where it was, once it's there", () => {
-    const later = pane(0, ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]);
-    expect(applyAnchor(later, { id: "m2", offset: -10 })).toBe(true);
-    expect(later.scrollTop).toBe(110);
-    expect(applyAnchor(pane(0, ["m9"]), { id: "m2", offset: 0 })).toBe(false);
   });
 });
