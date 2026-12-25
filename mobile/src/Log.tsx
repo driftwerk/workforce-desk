@@ -1,27 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { dayName } from "../../src/floor/time";
+import { useFollowLatest } from "../../src/restore/follow";
 
-/** How near its end a conversation still counts as read to the end. */
-const NEAR_PX = 80;
-
-/** The field in `log` the person is filling in, if any. */
-const fieldIn = (log: HTMLElement): Element | null => {
-  const at = document.activeElement;
-  return at && log.contains(at) && at.matches(":is(input, select, textarea):enabled") ? at : null;
-};
-
-/** A conversation that opens at its end and stays there as more is said,
- *  unless the person has scrolled back or fills in a form: then what they
- *  read stays put, also as earlier messages come in above it. */
+/** A conversation that opens at its end and follows it as more is said
+ *  while the person is there (see useFollowLatest), and goes back to it
+ *  whenever they write. */
 export function Log({
   label,
-  first,
   own,
   onEnd,
   children,
 }: {
   label: string;
-  first: string | undefined;
   /** The last thing the person wrote that isn't in it yet: a new one is
    *  followed. */
   own?: string;
@@ -29,53 +19,24 @@ export function Log({
   onEnd?: (inView: boolean) => void;
   children: ReactNode;
 }) {
-  const log = useRef<HTMLDivElement>(null);
-  const seen = useRef({ atEnd: true, height: 0, first, owns: new Set([own]) });
+  const { pane, list, keep, toLatest, away } = useFollowLatest();
+  const owns = useRef(new Set([own]));
   useLayoutEffect(() => {
-    const el = log.current!;
-    const was = seen.current;
-    const written = own !== undefined && !was.owns.has(own);
-    const atEnd = was.atEnd || written;
-    if (atEnd && (written || !fieldIn(el))) el.scrollTop = el.scrollHeight;
-    else if (first !== was.first) el.scrollTop += el.scrollHeight - was.height;
-    if (atEnd !== was.atEnd) onEnd?.(atEnd);
-    seen.current = { atEnd, height: el.scrollHeight, first, owns: was.owns.add(own) };
+    if (own === undefined || owns.current.has(own)) return keep();
+    owns.current.add(own);
+    toLatest();
   });
+  const told = useRef(!away);
   useEffect(() => {
-    const el = log.current!;
-    const follow = () => {
-      if (seen.current.atEnd && !fieldIn(el)) el.scrollTop = el.scrollHeight;
-    };
-    const resized = new ResizeObserver(() => {
-      follow();
-      fieldIn(el)?.scrollIntoView({ block: "nearest" });
-    });
-    resized.observe(el);
-    // What a message holds may change without the conversation doing so.
-    const changed = new MutationObserver(() => {
-      follow();
-      seen.current.height = el.scrollHeight;
-    });
-    changed.observe(el, { childList: true, characterData: true, subtree: true });
-    return () => {
-      resized.disconnect();
-      changed.disconnect();
-    };
-  }, []);
+    if (told.current === !away) return;
+    told.current = !away;
+    onEnd?.(!away);
+  }, [away, onEnd]);
   return (
-    <div
-      ref={log}
-      className="talk"
-      role="log"
-      aria-label={label}
-      tabIndex={0}
-      onScroll={({ currentTarget: el }) => {
-        const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_PX;
-        if (atEnd !== seen.current.atEnd) onEnd?.(atEnd);
-        seen.current.atEnd = atEnd;
-      }}
-    >
-      {children}
+    <div ref={pane} className="talk" role="log" aria-label={label} tabIndex={0}>
+      <div ref={list} className="talk-list">
+        {children}
+      </div>
     </div>
   );
 }

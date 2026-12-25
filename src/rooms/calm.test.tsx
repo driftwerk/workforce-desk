@@ -186,7 +186,7 @@ describe("a DM while its agent works", () => {
     expect(within(line()).getByRole("button", { name: /^Last turn: Thought for/ })).toBeTruthy();
   });
 
-  it("lets an answer that outgrows its room grow below what you're reading, with the way back to it", async () => {
+  it("follows an answer that outgrows its room while you're at the end", async () => {
     const s = await open();
     const ref = await working(s);
     const pane = document.querySelector<HTMLElement>(".dm-scroll")!;
@@ -207,9 +207,8 @@ describe("a DM while its agent works", () => {
       s.receive({ type: "stream_delta", session_id: SESSION, turn_ref: ref, id: "a1", content: "A long answer." });
       await drawn();
     });
-    expect(pane.scrollTop).toBe(800);
-    fireEvent.click(screen.getByRole("button", { name: /^Jump to latest/ }));
     expect(pane.scrollTop).toBe(1_600);
+    expect(screen.queryByRole("button", { name: /^Jump to latest/ })).toBeNull();
     vi.restoreAllMocks();
   });
 

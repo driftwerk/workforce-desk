@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 import { dayText } from "../board/ticketRich";
 import { SidePanel } from "../panels/Stage";
-import { useFollowEnd } from "../restore/scroll";
+import { useFollowLatest } from "../restore/follow";
 import { time } from "../rooms/Message";
 import { Mark } from "../ui/Mark";
 import { plainError } from "../ui/plainError";
@@ -72,8 +72,8 @@ function TalkView({ talkRef }: { talkRef: TalkRef }) {
   const { talk, messages, last, names } = useTalk(talkRef);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const { pane, list, follow } = useFollowEnd(true, true);
-  useLayoutEffect(follow, [follow, messages?.length]);
+  const { pane, list, keep } = useFollowLatest();
+  useLayoutEffect(() => keep(), [keep, messages?.length]);
   if (!talk || !names)
     return (
       <SidePanel label="Conversation between agents" noun="the conversation" onClose={closeTalk}>

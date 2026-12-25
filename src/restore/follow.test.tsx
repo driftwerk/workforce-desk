@@ -1,0 +1,331 @@
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { useLayoutEffect } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RESERVE_PX } from "../chat/activity";
+import { useFollowLatest, type Place } from "./follow";
+import { useTurnSlot } from "./slot";
+
+// A chat laid out as the webview would: each row as tall as it says, one
+// under the other, in a pane 400px tall whose scrollTop the webview keeps
+// between 0 and the end of its scrolling.
+const PANE_PX = 400;
+let paneHeight = PANE_PX;
+let scrolled = 0;
+
+const heightOf = (el: Element): number =>
+  el.classList.contains("turn-slot") ? Number.parseFloat((el as HTMLElement).style.height) || 0 : Number((el as HTMLElement).dataset.h ?? 0);
+const list = () => document.querySelector<HTMLElement>(".list")!;
+const pane = () => document.querySelector<HTMLElement>(".pane")!;
+const listHeight = () => [...list().children].reduce((h, c) => h + heightOf(c), 0);
+const maxTop = () => Math.max(0, listHeight() - paneHeight);
+const fromEnd = () => maxTop() - scrolled;
+
+const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+
+function layout(this: Element): DOMRect {
+  if (this.classList.contains("pane")) return rect(0, paneHeight);
+  if (this.classList.contains("list")) return rect(-scrolled, listHeight());
+  const row = this.closest(".list > *") ?? this;
+  const rows = [...list().children];
+  const above = rows.slice(0, rows.indexOf(row)).reduce((h, c) => h + heightOf(c), 0);
+  return rect(above - scrolled, heightOf(row));
+}
+
+// The ResizeObservers made, in the order they were: each called as the
+// webview would once what it watches changes size.
+let observers: (() => void)[] = [];
+const resized = () => act(() => observers.forEach((o) => o()));
+
+beforeEach(() => {
+  scrolled = 0;
+  paneHeight = PANE_PX;
+  observers = [];
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(layout);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("pane") ? paneHeight : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("pane") ? Math.max(listHeight(), paneHeight) : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("pane") ? scrolled : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation(function (this: HTMLElement, v: number) {
+    if (this.classList.contains("pane")) scrolled = Math.min(maxTop(), Math.max(0, v));
+  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(heard: () => void) {
+        observers.push(heard);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+type Row = { id: string; h: number };
+
+function Chat({ rows, place, settled, live }: { rows: Row[]; place?: Place; settled?: boolean; live?: boolean }) {
+  const stay = useFollowLatest({ place, settled, live });
+  useLayoutEffect(() => stay.keep());
+  return (
+    <>
+      <div ref={stay.pane} className="pane">
+        <div ref={stay.list} className="list">
+          {rows.map((r) => (
+            <article key={r.id} data-message-id={r.id} data-h={r.h} />
+          ))}
+        </div>
+      </div>
+      {stay.away && (
+        <button type="button" onClick={stay.toLatest}>
+          Jump to latest
+        </button>
+      )}
+    </>
+  );
+}
+
+const rows = (n: number, h = 100): Row[] => Array.from({ length: n }, (_, i) => ({ id: `m${i}`, h }));
+
+/** What the webview does as the person scrolls by `by` with `how`. */
+const scrollBy = (by: number, how: "wheel" | "touch" | "key" | "bar" = "wheel") => {
+  const el = pane();
+  if (how === "wheel") fireEvent.wheel(el, { deltaY: by });
+  else if (how === "touch") fireEvent.touchStart(el);
+  else if (how === "key") fireEvent.keyDown(el, { key: by < 0 ? "PageUp" : "PageDown" });
+  else fireEvent.pointerDown(el);
+  scrolled = Math.min(maxTop(), Math.max(0, scrolled + by));
+  fireEvent.scroll(el);
+  if (how === "touch") fireEvent.touchEnd(el);
+  if (how === "bar") fireEvent.pointerUp(globalThis as unknown as Window);
+};
+
+/** A row growing by itself (an image loading, a chart drawing). */
+const grow = (id: string, h: number) => {
+  document.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!.dataset.h = String(h);
+  resized();
+};
+
+describe("following the latest", () => {
+  it("opens at the latest", () => {
+    render(<Chat rows={rows(10)} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("stays at the latest as messages arrive", () => {
+    const { rerender } = render(<Chat rows={rows(10)} />);
+    rerender(<Chat rows={rows(12)} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("stays pinned to a reply streaming in, word by word", () => {
+    const { rerender } = render(<Chat rows={rows(5)} />);
+    for (let h = 20; h <= 900; h += 40) rerender(<Chat rows={[...rows(5), { id: "a", h }]} />);
+    expect(scrolled).toBe(500 + 900 - PANE_PX);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("stays pinned as an image loads late, with no render", () => {
+    render(<Chat rows={rows(6)} />);
+    grow("m5", 700);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("stays pinned as quick replies give way to a longer reply", () => {
+    const { rerender } = render(<Chat rows={[...rows(6), { id: "quick", h: 300 }]} />);
+    rerender(<Chat rows={[...rows(6), { id: "reply", h: 50 }]} />);
+    fireEvent.scroll(pane());
+    rerender(<Chat rows={[...rows(6), { id: "reply", h: 800 }]} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("isn't let go by a scroll the content caused: the end drawing shorter, then growing before the scroll is heard", () => {
+    const { rerender } = render(<Chat rows={[...rows(6), { id: "a", h: 400 }]} />);
+    rerender(<Chat rows={[...rows(6), { id: "a", h: 100 }]} />);
+    grow("a", 600);
+    fireEvent.scroll(pane());
+    rerender(<Chat rows={[...rows(6), { id: "a", h: 900 }]} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("stays pinned as the window or the composer resizes the pane", () => {
+    render(<Chat rows={rows(10)} />);
+    paneHeight = 250;
+    resized();
+    expect(fromEnd()).toBe(0);
+  });
+});
+
+describe("scrolling away", () => {
+  it.each(["wheel", "touch", "key", "bar"] as const)("stops following once the person scrolls up (%s), and what grows doesn't move them", (how) => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    scrollBy(-300, how);
+    const reading = () => document.querySelector<HTMLElement>('[data-message-id="m4"]')!.getBoundingClientRect().top;
+    const was = reading();
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 900 }]} />);
+    grow("m3", 300);
+    expect(reading()).toBe(was);
+    expect(fromEnd()).toBe(1_100);
+  });
+
+  it("leaves however near the end the person scrolls up from, and isn't pulled back by a reply streaming meanwhile", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    fireEvent.wheel(pane(), { deltaY: -30 });
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 140 }]} />);
+    scrolled -= 30;
+    fireEvent.scroll(pane());
+    const at = scrolled;
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 400 }]} />);
+    act(() => void vi.advanceTimersByTime(2_000));
+    expect(scrolled).toBe(at);
+  });
+
+  it("follows again once a wheel up moved nothing", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    fireEvent.wheel(pane(), { deltaY: -30 });
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 300 }]} />);
+    act(() => void vi.advanceTimersByTime(2_000));
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("follows again once the person scrolls back down to the end", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    scrollBy(-400);
+    act(() => void vi.advanceTimersByTime(2_000));
+    scrollBy(360);
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 600 }]} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("shows the way to the latest while away, and goes there", () => {
+    const { getByText, queryByText, rerender } = render(<Chat rows={rows(10)} />);
+    expect(queryByText("Jump to latest")).toBeNull();
+    scrollBy(-400);
+    rerender(<Chat rows={rows(14)} />);
+    fireEvent.click(getByText("Jump to latest"));
+    expect(fromEnd()).toBe(0);
+    rerender(<Chat rows={rows(16)} />);
+    expect(fromEnd()).toBe(0);
+    expect(queryByText("Jump to latest")).toBeNull();
+  });
+
+  it("is moved by a scroll Desk made itself only as Desk said", () => {
+    const { rerender } = render(<Chat rows={rows(10)} />);
+    scrolled = 100;
+    fireEvent.scroll(pane());
+    rerender(<Chat rows={rows(11)} />);
+    expect(scrolled).toBe(100);
+  });
+});
+
+describe("opening and sending", () => {
+  it("jumps to the latest on sending, wherever the person was", () => {
+    function Sending({ n }: { n: number }) {
+      const stay = useFollowLatest();
+      useLayoutEffect(() => (n > 10 ? stay.toLatest() : stay.keep()), [n]);
+      return (
+        <div ref={stay.pane} className="pane">
+          <div ref={stay.list} className="list">
+            {rows(n).map((r) => (
+              <article key={r.id} data-message-id={r.id} data-h={r.h} />
+            ))}
+          </div>
+        </div>
+      );
+    }
+    const { rerender } = render(<Sending n={10} />);
+    scrollBy(-500);
+    rerender(<Sending n={11} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("opens where the person had scrolled up to, once that message is shown", () => {
+    const save = vi.fn();
+    const place = { anchor: { id: "m4", offset: 0 }, save };
+    const { rerender } = render(<Chat rows={[]} place={place} settled={false} />);
+    rerender(<Chat rows={rows(10)} place={place} settled />);
+    expect(scrolled).toBe(400);
+    rerender(<Chat rows={rows(12)} place={place} settled />);
+    expect(scrolled).toBe(400);
+  });
+
+  it("opens at the latest when the kept place is gone", () => {
+    const place = { anchor: { id: "gone", offset: 0 }, save: vi.fn() };
+    render(<Chat rows={rows(10)} place={place} settled />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("follows from a place held with nothing after it to scroll to", () => {
+    const place = { anchor: { id: "m8", offset: 0 }, save: vi.fn() };
+    const { rerender } = render(<Chat rows={rows(10)} place={place} settled />);
+    expect(fromEnd()).toBe(0);
+    rerender(<Chat rows={rows(13)} place={place} settled />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("keeps the place the person scrolled to once they settle there", () => {
+    const save = vi.fn();
+    render(<Chat rows={rows(10)} place={{ anchor: null, save }} />);
+    scrollBy(-350);
+    act(() => void vi.advanceTimersByTime(300));
+    expect(save).toHaveBeenLastCalledWith({ id: "m2", offset: -50 });
+  });
+
+  it("doesn't follow the end of an older stretch", () => {
+    const { rerender } = render(<Chat rows={rows(10)} live={false} />);
+    const at = scrolled;
+    rerender(<Chat rows={rows(14)} live={false} />);
+    expect(scrolled).toBe(at);
+  });
+});
+
+describe("a running turn's room", () => {
+  function Turn({ rows, running }: { rows: Row[]; running: boolean }) {
+    const stay = useFollowLatest();
+    const slot = useTurnSlot(running, rows.findLast((r) => r.id.startsWith("u"))?.id ?? null, stay);
+    useLayoutEffect(() => {
+      slot.fit();
+      stay.keep();
+    });
+    return (
+      <div ref={stay.pane} className="pane">
+        <div ref={slot.list} className="list">
+          {rows.map((r) => (
+            <article key={r.id} data-message-id={r.id} data-h={r.h} />
+          ))}
+          {slot.held && <div ref={slot.spacer} className="turn-slot" />}
+        </div>
+      </div>
+    );
+  }
+
+  it("is followed as the reply outgrows it", () => {
+    const before = [...rows(8), { id: "u1", h: 60 }];
+    const { rerender } = render(<Turn running rows={before} />);
+    expect(fromEnd()).toBe(0);
+    rerender(<Turn running rows={[...before, { id: "a", h: RESERVE_PX - 40 }]} />);
+    rerender(<Turn running rows={[...before, { id: "a", h: RESERVE_PX + 600 }]} />);
+    expect(fromEnd()).toBe(0);
+    grow("a", RESERVE_PX + 900);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("grows below the person once they've scrolled up", () => {
+    const before = [...rows(8), { id: "u1", h: 60 }];
+    const { rerender } = render(<Turn running rows={[...before, { id: "a", h: 40 }]} />);
+    scrollBy(-200);
+    const at = scrolled;
+    rerender(<Turn running rows={[...before, { id: "a", h: RESERVE_PX + 600 }]} />);
+    expect(scrolled).toBe(at);
+  });
+});

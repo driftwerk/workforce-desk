@@ -4399,9 +4399,11 @@ samp,
   cursor: pointer;
 }
 
-/* A DM keeps its reader in place itself (see useStayPut): the webview's own
-   anchoring, which only some engines have, would move it twice. */
-.dm-scroll {
+/* A chat keeps its reader in place itself (see useFollowLatest): the
+   webview's own anchoring, which only some engines have, would move it
+   twice. */
+.timeline > .room-scroll,
+.talk-full-messages {
   overflow-anchor: none;
 }
 .dm-list {
