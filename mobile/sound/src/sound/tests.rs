@@ -213,3 +213,32 @@ fn what_is_heard_comes_in_pieces_to_who_listens_now() {
     sound.heard(&block, 48_000);
     assert!(rx.recv_timeout(within).is_err(), "nobody listens any more");
 }
+
+/// The phone says how it does on its own queue, which must not come to wait for
+/// somebody who reads the state and asks for something in the same breath.
+#[test]
+fn whoever_reads_the_state_may_ask_for_more_meanwhile() {
+    let (sound, conversation) = started();
+    let conversation = Arc::new(conversation);
+    let (tx, rx) = channel();
+    let (reads, says) = (Arc::clone(&conversation), Arc::clone(&sound));
+    let done = tx.clone();
+    std::thread::spawn(move || {
+        let state = reads.state();
+        for _ in 0..20_000 {
+            let shown = state.borrow();
+            reads.lag();
+            drop(shown);
+        }
+        done.send(()).unwrap();
+    });
+    std::thread::spawn(move || {
+        for _ in 0..20_000 {
+            says.said(Event::Look, GOING);
+        }
+        tx.send(()).unwrap();
+    });
+    for _ in 0..2 {
+        rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    }
+}

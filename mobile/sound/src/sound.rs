@@ -133,8 +133,9 @@ impl<P: Phone> Sound<P> {
         };
         inner.in_use = true;
         inner.keeper.open();
-        self.show(&inner);
         self.phone.ask();
+        drop(inner);
+        self.show();
         Ok(Conversation {
             sound: Arc::clone(self),
             ear,
@@ -189,8 +190,8 @@ impl<P: Phone> Sound<P> {
                 && inner.spoke.is_some_and(|at| now - at < BREATH),
             looks: inner.keeper.looks(),
         };
-        self.show(&inner);
         drop(inner);
+        self.show();
         unsaid.into_iter().for_each(|done| done());
         answer
     }
@@ -212,10 +213,13 @@ impl<P: Phone> Sound<P> {
         }
     }
 
-    fn show(&self, inner: &Inner) {
-        let now = inner.keeper.state();
-        self.state
-            .send_if_modified(|shown| std::mem::replace(shown, now) != now);
+    /// Shows the state as it is by now. Nothing else may be locked: whoever
+    /// reads the state holds it, and may be asking for something of ours.
+    fn show(&self) {
+        self.state.send_if_modified(|shown| {
+            let now = locked(&self.inner).keeper.state();
+            std::mem::replace(shown, now) != now
+        });
     }
 }
 
@@ -286,11 +290,11 @@ impl<P: Phone> Drop for Conversation<P> {
             inner.in_use = false;
             inner.spoke = None;
             inner.keeper.close();
-            self.sound.show(&inner);
             self.sound.phone.hush();
             self.sound.phone.close();
             inner.take_speech()
         };
+        self.sound.show();
         unsaid.into_iter().for_each(|done| done());
     }
 }
