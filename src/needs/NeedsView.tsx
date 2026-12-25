@@ -14,7 +14,7 @@ import { plainError } from "../ui/plainError";
 import type { Need, NeedAct } from "./api";
 import { NeedsPage } from "./NeedsPage";
 import { needTitle } from "./title";
-import { actOnNeed, needsHubs, openNeedsPage, pickedNeed, useNeedsYou, type Held } from "./store";
+import { actOnNeed, heldKeyOf, needsHubs, openNeedsPage, pickedNeed, useNeedsYou, type Held } from "./store";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import { TalkCard } from "../talks/TalkCard";
 import { SlackDraftCard } from "../rooms/SlackDraft";
@@ -261,7 +261,7 @@ export function NeedsView() {
   useEffect(() => {
     if (gone) useNeedsYou.setState({ picked: null });
   }, [gone]);
-  if (held) return <Item held={held} agent={agent} hub={hub} />;
+  if (held) return <Item key={heldKeyOf(held.hubId, held.need.id)} held={held} agent={agent} hub={hub} />;
   if (chosen && looking)
     return (
       <main className="room needs-view needs-empty" aria-label="Needs you">

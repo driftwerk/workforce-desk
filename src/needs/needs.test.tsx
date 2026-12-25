@@ -690,6 +690,17 @@ describe("Needs you's view", () => {
     expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
   });
 
+  it("opens each item afresh, never keeping the last one's place", async () => {
+    hub.items = [need("a"), need("b")];
+    await needsMoved(dw);
+    act(() => openNeed("dw", "a"));
+    render(<NeedsView />);
+    const first = screen.getByRole("main");
+    act(() => openNeed("dw", "b"));
+    expect(screen.getByRole("heading", { name: "Erase the staging records b?" })).toBeTruthy();
+    expect(screen.getByRole("main")).not.toBe(first);
+  });
+
   it("never shows another item for one no hub lists: it looks, then lets it go", async () => {
     hub.items = [need("a")];
     await needsMoved(dw);
