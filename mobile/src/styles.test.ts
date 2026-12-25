@@ -1,27 +1,32 @@
 import { describe, expect, it } from "vitest";
 import css from "./styles.css?raw";
 
-/** What `selector` is given in `styles`, all its rules together. */
-const given = (styles: string, selector: string): string =>
-  [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, to]) => to!.trim() === selector).map(([, , rule]) => rule).join(";");
+const BLOCK = String.raw`\{((?:[^{}]*\{[^{}]*\})*)\s*\}`;
+const LESS_MOTION = new RegExp(String.raw`@media \(prefers-reduced-motion: reduce\) ${BLOCK}`, "g");
 
-/** What the frames of `name` change. */
-const changed = (name: string): Set<string> => {
-  const frames = new RegExp(`@keyframes ${name} \\{((?:[^{}]*\\{[^{}]*\\})*)\\s*\\}`).exec(css)?.[1] ?? "";
-  return new Set([...frames.matchAll(/([a-z-]+):/g)].map((m) => m[1]!));
+/** The animations `styles` gives the dots, with the selector of each. */
+const animations = (styles: string): string[][] =>
+  [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, to]) => /\.dots|\*/.test(to!))
+    .flatMap(([, to, rule]) => [...rule!.matchAll(/(animation(?!-delay)[a-z-]*): ([^;]+)/g)].map((m) => [to!.trim(), m[1]!, m[2]!]));
+
+/** The values the frames of `name` give each property. */
+const frames = (name: string): Record<string, Set<string>> => {
+  const values: Record<string, Set<string>> = {};
+  const block = new RegExp(`@keyframes ${name} ${BLOCK}`).exec(css)?.[1] ?? "";
+  for (const [, property, value] of block.matchAll(/([a-z-]+): ([^;]+);/g)) (values[property!] ??= new Set()).add(value!);
+  return values;
 };
 
-const animation = (rule: string): string => /animation(?:-name)?: ?([a-z-]+)/.exec(rule)?.[1] ?? "none";
-
 describe("the dots of an agent thinking", () => {
-  const LESS = /@media \(prefers-reduced-motion: reduce\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g;
-
-  it("move", () => {
-    expect(changed(animation(given(css.replaceAll(LESS, ""), ".dots i")))).toEqual(new Set(["opacity", "transform"]));
+  it("rise and fall as they brighten, without end", () => {
+    expect(animations(css.replaceAll(LESS_MOTION, ""))).toEqual([[".dots i", "animation", "thinking 1.2s ease-in-out infinite"]]);
+    expect(frames("thinking")).toEqual({ opacity: new Set([".35", "1"]), transform: new Set(["none", "translateY(-5px)"]) });
   });
 
   it("only fade when the person wants less motion, and never stand still", () => {
-    const less = [...css.matchAll(LESS)].map((m) => m[1]).join("\n");
-    expect(changed(animation(given(less, ".dots i")))).toEqual(new Set(["opacity"]));
+    const less = [...css.matchAll(LESS_MOTION)].map((m) => m[1]).join("\n");
+    expect(animations(less)).toEqual([[".dots i", "animation", "thinking-still 2s ease-in-out infinite"]]);
+    expect(frames("thinking-still")).toEqual({ opacity: new Set([".25", "1"]) });
   });
 });
