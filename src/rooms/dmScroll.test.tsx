@@ -466,7 +466,7 @@ describe("a DM as its live messages become the hub's copies", () => {
 });
 
 describe("coming back to a DM", () => {
-  it("opens at a New line before what you haven't read", async () => {
+  it("opens at the latest, with a New line before what you haven't read", async () => {
     useReads.setState({ dms: { [KEY]: { at: at(15), message: "k15" } } });
     await open();
     const line = screen.getByRole("separator", { name: "New messages" });
@@ -476,7 +476,10 @@ describe("coming back to a DM", () => {
         ?.getAttribute("data-message-id") ??
         line.nextElementSibling?.getAttribute("data-message-id"),
     ).toBe("k17");
-    expect(atEnd()).toBe(false);
+    expect(atEnd()).toBe(true);
+    tall.set("k19", 600);
+    resized();
+    expect(atEnd()).toBe(true);
   });
 });
 

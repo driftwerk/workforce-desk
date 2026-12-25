@@ -190,6 +190,48 @@ describe("scrolling away", () => {
     expect(scrolled).toBe(at);
   });
 
+  it("leaves on a slow scroll up, a few pixels at a time", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    for (let i = 0; i < 15; i++) scrollBy(-2);
+    const at = scrolled;
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 500 }]} />);
+    act(() => void vi.advanceTimersByTime(2_000));
+    expect(scrolled).toBe(at);
+    expect(fromEnd()).toBe(430);
+  });
+
+  it("hears the keys pressed with nothing focused, but not those typed in a field elsewhere", () => {
+    render(
+      <>
+        <Chat rows={[...rows(10), { id: "a", h: 100 }]} />
+        <textarea aria-label="Box" />
+      </>,
+    );
+    // The reply grows before its observer is heard, then the keys scroll.
+    const pageUp = (on: Element, h: number) => {
+      fireEvent.keyDown(on, { key: "PageUp" });
+      document.querySelector<HTMLElement>('[data-message-id="a"]')!.dataset.h = String(h);
+      scrolled -= 300;
+      fireEvent.scroll(pane());
+    };
+    pageUp(document.querySelector("textarea")!, 300);
+    expect(fromEnd()).toBe(0);
+    pageUp(document.body, 500);
+    const at = scrolled;
+    grow("a", 900);
+    expect(scrolled).toBe(at);
+    expect(fromEnd()).toBeGreaterThan(300);
+  });
+
+  it("lets go of the scrollbar once the pointer moves with no button down, though its release went unheard", () => {
+    const { rerender } = render(<Chat rows={rows(10)} />);
+    fireEvent.pointerDown(pane());
+    fireEvent.pointerMove(globalThis as unknown as Window, { buttons: 0 });
+    act(() => void vi.advanceTimersByTime(1_000));
+    rerender(<Chat rows={rows(14)} />);
+    expect(fromEnd()).toBe(0);
+  });
+
   it("follows again once a wheel up moved nothing", () => {
     const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
     fireEvent.wheel(pane(), { deltaY: -30 });
@@ -225,6 +267,39 @@ describe("scrolling away", () => {
     fireEvent.scroll(pane());
     rerender(<Chat rows={rows(11)} />);
     expect(scrolled).toBe(100);
+  });
+});
+
+describe("a field being filled in", () => {
+  function Form({ n, fields }: { n: number; fields?: boolean }) {
+    const stay = useFollowLatest({ fields });
+    useLayoutEffect(() => stay.keep());
+    return (
+      <div ref={stay.pane} className="pane">
+        <div ref={stay.list} className="list">
+          {rows(n).map((r) => (
+            <article key={r.id} data-message-id={r.id} data-h={r.h}>
+              {r.id === "m5" && <input aria-label="City" />}
+            </article>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  it("isn't moved from on a phone", () => {
+    const { getByLabelText, rerender } = render(<Form n={10} fields />);
+    getByLabelText("City").focus();
+    const at = scrolled;
+    rerender(<Form n={13} fields />);
+    expect(scrolled).toBe(at);
+  });
+
+  it("doesn't stop a computer's chat following", () => {
+    const { getByLabelText, rerender } = render(<Form n={10} />);
+    getByLabelText("City").focus();
+    rerender(<Form n={13} />);
+    expect(fromEnd()).toBe(0);
   });
 });
 

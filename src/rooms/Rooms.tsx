@@ -243,7 +243,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const readAtOpen = useRef<ReadPoint | null | undefined>(undefined);
   if (readAtOpen.current === undefined && readsLoaded && activeAgent) readAtOpen.current = useReads.getState().dms[activeAgent] ?? null;
   const newLine = useRef<string | null | undefined>(undefined);
-  const openedAtLine = useRef(false);
   // The newest message's time when you last were at the end: Jump to
   // latest counts what the agent said after it.
   const leftAt = useRef(0);
@@ -353,16 +352,12 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   }, [inPane, known, watchDm]);
 
   // Every render may change what's shown: kept where it was, or at the end.
-  // A DM opened with something unread opens at its New line.
   useLayoutEffect(() => {
     slot.fit();
     const match = toShowAt.current;
     if (match && paneEl?.querySelector(`[data-message-id="${CSS.escape(match)}"]`)) {
       toShowAt.current = null;
       stay.showAt(match, Math.round((paneEl.clientHeight ?? 0) / 3));
-    } else if (typeof newLine.current === "string" && !openedAtLine.current) {
-      openedAtLine.current = true;
-      stay.showAt(newLine.current);
     } else stay.keep();
   });
 

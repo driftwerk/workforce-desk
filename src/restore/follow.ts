@@ -10,8 +10,8 @@ const LEAVE_PX = 4;
 /** Slack for a fractional scrollTop: this near the end of the scrolling is
  *  at it. */
 const AT_MAX_PX = 1;
-/** How long after a wheel, a key or a lifted finger the scrolling is still
- *  the person's: a fling's momentum outlasts the touch. */
+/** How long after a wheel, a key or a finger the scrolling is still the
+ *  person's: a fling's momentum outlasts the touch. */
 const GESTURE_MS = 800;
 
 /** Keys that scroll a pane up, and down. */
@@ -71,17 +71,23 @@ const typingIn = (target: EventTarget | null): boolean =>
  *  you. Back at the end, or sent there (`toLatest`), it follows again.
  *
  *  Scrolled up, the message you're reading keeps its place through any
- *  change of height above or below it. Held at the very end anyway (a New
- *  line or a kept place with little after it), it follows from there.
- *  Nothing but you moves it, so the webview's own scroll anchoring is off
- *  for it in CSS. A field in it being filled in is never moved from.
+ *  change of height above or below it. Held at the very end anyway (a
+ *  kept place with little after it), it follows from there. Nothing but
+ *  you moves it, so the webview's own scroll anchoring is off for it in
+ *  CSS. With `fields` (a phone, whose keyboard takes room), a field in it
+ *  being filled in stays in view and is never moved from.
  *
  *  `place` is where you were reading, put back when the chat opens once
  *  that message is shown: until `settled` (the conversation read), a place
  *  not shown yet is waited for; after, the chat opens at its end. While
  *  not `live` (an older stretch shown), its end isn't the newest and
  *  isn't followed. */
-export function useFollowLatest({ place = null, settled = true, live = true }: { place?: Place | null; settled?: boolean; live?: boolean } = {}) {
+export function useFollowLatest({
+  place = null,
+  settled = true,
+  live = true,
+  fields = false,
+}: { place?: Place | null; settled?: boolean; live?: boolean; fields?: boolean } = {}) {
   const node = useRef<HTMLElement | null>(null);
   const atEnd = useRef(true);
   const held = useRef<Anchor | null>(null);
@@ -91,16 +97,16 @@ export function useFollowLatest({ place = null, settled = true, live = true }: {
   // Where the pane was and how tall it and what's in it were when last
   // seen: a scroll with the same sizes was made, not caused by a change.
   const last = useRef({ top: 0, height: 0, client: 0 });
-  // Your hand on it: a finger down or the scrollbar held, until when the
-  // scrolling still is yours, and until when it's yours going up.
-  const hand = useRef({ touching: false, dragging: false, until: 0, upUntil: 0 });
+  // Your hand on it: the scrollbar held, until when the scrolling is still
+  // yours, and until when it's yours going up.
+  const hand = useRef({ dragging: false, until: 0, upUntil: 0 });
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Away from the newest message and its end out of sight: what Jump to
   // latest shows for.
   const [away, setAway] = useState(false);
   const pad = useRef(0);
-  const now = useRef({ settled, live });
-  now.current = { settled, live };
+  const now = useRef({ settled, live, fields });
+  now.current = { settled, live, fields };
 
   // What `away` was set to last: set again only when it changes, so a
   // streamed word draws nothing more.
@@ -119,10 +125,8 @@ export function useFollowLatest({ place = null, settled = true, live = true }: {
     el.scrollTop = top;
     ours.current = el.scrollTop;
   };
-  const yours = () => {
-    const h = hand.current;
-    return h.touching || h.dragging || Date.now() < h.until;
-  };
+  const yours = () => hand.current.dragging || Date.now() < hand.current.until;
+  const field = (el: HTMLElement) => (now.current.fields ? fieldIn(el) : null);
 
   const keep = useCallback(
     (force = false) => {
@@ -137,6 +141,9 @@ export function useFollowLatest({ place = null, settled = true, live = true }: {
         } else if (now.current.settled) waiting.current = null;
       }
       if (!atEnd.current && held.current) {
+        // Moved by you since last seen: where you are is held once the
+        // scroll is heard, not put back.
+        if (yours() && el.scrollTop !== last.current.top) return;
         const h = held.current;
         const row = messageRow(el, h.id);
         // Its message gone (a kept copy took its place, under another id):
@@ -150,9 +157,9 @@ export function useFollowLatest({ place = null, settled = true, live = true }: {
           atEnd.current = true;
           held.current = null;
         }
-      } else if (atEnd.current && now.current.live && (force || !fieldIn(el))) {
+      } else if (atEnd.current && now.current.live && (force || !field(el))) {
         const h = hand.current;
-        const wait = Math.max(h.touching || h.dragging ? GESTURE_MS : 0, h.upUntil - Date.now());
+        const wait = Math.max(h.dragging ? GESTURE_MS : 0, h.upUntil - Date.now());
         // Your hand going up isn't fought: the end is followed again if
         // it didn't take you anywhere.
         if (!force && wait > 0) retry.current = setTimeout(() => keep(), wait);
@@ -208,13 +215,17 @@ export function useFollowLatest({ place = null, settled = true, live = true }: {
         // what's followed or held is put back.
         if (!yours() && (el.scrollHeight !== was.height || el.clientHeight !== was.client)) return keep();
         // Yours: where you are now is where to stay. Any scroll up leaves
-        // the newest message, however near it; back within reach, you're
-        // at it again, and at the very end whichever way you came.
+        // the newest message, however near it and however slowly; back
+        // within reach, you're at it again, and at the very end whichever
+        // way you came.
         waiting.current = null;
+        const h = hand.current;
+        const goingUp = Date.now() < h.upUntil;
         // A fling goes on scrolling after the finger lifts: still yours.
-        if (yours()) hand.current.until = Date.now() + GESTURE_MS;
-        const up = el.scrollTop < was.top - LEAVE_PX;
+        if (yours()) h.until = Date.now() + GESTURE_MS;
+        const up = el.scrollTop < was.top - (goingUp ? 0 : LEAVE_PX);
         atEnd.current = fromEnd(el) <= AT_MAX_PX || (!up && nearEnd(el));
+        if (atEnd.current) h.upUntil = 0;
         held.current = atEnd.current ? null : firstInSight(el);
         see(el);
         measure();
@@ -227,52 +238,55 @@ export function useFollowLatest({ place = null, settled = true, live = true }: {
         if (up) h.upUntil = h.until;
       };
       const onWheel = (e: WheelEvent) => gesture(e.deltaY < 0);
+      // Keys scroll the pane when nothing else has the focus, or something
+      // in it does.
       const onKey = (e: KeyboardEvent) => {
-        if (typingIn(e.target)) return;
+        const at = e.target;
+        if (typingIn(at) || (at instanceof Node && at !== document.body && !el.contains(at))) return;
         if (UP_KEYS.has(e.key) || (e.key === " " && e.shiftKey)) gesture(true);
         else if (DOWN_KEYS.has(e.key) || e.key === " ") gesture(false);
       };
-      const onTouch = () => {
-        hand.current.touching = true;
-        gesture(true);
-      };
-      const onLift = () => {
-        hand.current.touching = false;
-        gesture(true);
-      };
+      // Which way a finger goes is told by the scroll it makes.
+      const onTouch = () => gesture(true);
       // The scrollbar is the pane's own: a press on the pane itself, not on
-      // what's in it.
+      // what's in it, held until it's let go.
       const onPress = (e: PointerEvent) => {
-        if (e.target === el) hand.current.dragging = true;
+        if (e.target !== el) return;
+        hand.current.dragging = true;
+        gesture(true);
       };
-      const onRelease = () => {
-        if (!hand.current.dragging) return;
+      const onRelease = (e: PointerEvent) => {
+        if (!hand.current.dragging || (e.type === "pointermove" && e.buttons !== 0)) return;
         hand.current.dragging = false;
         gesture(false);
       };
       pad.current = padBelow(el);
       // The pane itself resizing: the window, the composer or its queue,
-      // or the keyboard taking room; a field being filled in stays in view.
+      // or the keyboard taking room.
       const ro =
         typeof ResizeObserver === "undefined"
           ? null
           : new ResizeObserver(() => {
               pad.current = padBelow(el);
-              fieldIn(el)?.scrollIntoView({ block: "nearest" });
+              field(el)?.scrollIntoView({ block: "nearest" });
               keep();
             });
       ro?.observe(el);
-      const opts = { passive: true };
-      el.addEventListener("scroll", onScroll, opts);
-      el.addEventListener("wheel", onWheel, opts);
-      el.addEventListener("keydown", onKey);
-      el.addEventListener("touchstart", onTouch, opts);
-      el.addEventListener("touchmove", onTouch, opts);
-      el.addEventListener("touchend", onLift, opts);
-      el.addEventListener("touchcancel", onLift, opts);
-      el.addEventListener("pointerdown", onPress, opts);
-      globalThis.addEventListener("pointerup", onRelease, opts);
-      globalThis.addEventListener("pointercancel", onRelease, opts);
+      const passive = { passive: true };
+      const on: [EventTarget, string, EventListener][] = [
+        [el, "scroll", onScroll],
+        [el, "wheel", onWheel as EventListener],
+        [el, "touchstart", onTouch],
+        [el, "touchmove", onTouch],
+        [el, "touchend", onTouch],
+        [el, "touchcancel", onTouch],
+        [el, "pointerdown", onPress as EventListener],
+        [globalThis, "keydown", onKey as EventListener],
+        [globalThis, "pointerup", onRelease as EventListener],
+        [globalThis, "pointercancel", onRelease as EventListener],
+        [globalThis, "pointermove", onRelease as EventListener],
+      ];
+      for (const [target, type, listener] of on) target.addEventListener(type, listener, passive);
       off.current = () => {
         // A place not saved yet is saved as the pane goes (another tab).
         if (timer !== undefined) {
@@ -281,16 +295,7 @@ export function useFollowLatest({ place = null, settled = true, live = true }: {
         }
         clearTimeout(retry.current);
         ro?.disconnect();
-        el.removeEventListener("scroll", onScroll);
-        el.removeEventListener("wheel", onWheel);
-        el.removeEventListener("keydown", onKey);
-        el.removeEventListener("touchstart", onTouch);
-        el.removeEventListener("touchmove", onTouch);
-        el.removeEventListener("touchend", onLift);
-        el.removeEventListener("touchcancel", onLift);
-        el.removeEventListener("pointerdown", onPress);
-        globalThis.removeEventListener("pointerup", onRelease);
-        globalThis.removeEventListener("pointercancel", onRelease);
+        for (const [target, type, listener] of on) target.removeEventListener(type, listener);
       };
       keep();
     },

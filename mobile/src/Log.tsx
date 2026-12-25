@@ -19,7 +19,7 @@ export function Log({
   onEnd?: (inView: boolean) => void;
   children: ReactNode;
 }) {
-  const { pane, list, keep, toLatest, away } = useFollowLatest();
+  const { pane, list, keep, toLatest, away } = useFollowLatest({ fields: true });
   const owns = useRef(new Set([own]));
   useLayoutEffect(() => {
     if (own === undefined || owns.current.has(own)) return keep();
