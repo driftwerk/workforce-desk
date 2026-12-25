@@ -1,6 +1,5 @@
 import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
-import { nameOfHost } from "../../src/hubs/address";
 import type { Session } from "../../src/hub/types";
 import type { Computer, ConnectingEnd, LinkState, PairingEnd, Workspace, WorkspaceState } from "./native";
 import { isTheirs, type Outbox } from "./outbox";
@@ -75,9 +74,6 @@ export const PAIRING_ENDS: Record<Exclude<PairingEnd, "cancelled">, { title: str
   failed: { title: "Something went wrong", text: "Nothing was connected. Make a new code and try again." },
 };
 
-/** A workspace as the person knows it: its name, else what its address says. */
-export const workspaceName = ({ name, address }: Pick<Workspace, "name" | "address">): string => name ?? nameOfHost(address);
-
 /** Where a workspace stands, beside its name. */
 export const WORKSPACE_STATES: Record<WorkspaceState, string> = {
   checking: "Connecting…",
@@ -89,8 +85,6 @@ export const WORKSPACE_STATES: Record<WorkspaceState, string> = {
 };
 
 export const personWords = ({ person }: Pick<Workspace, "person">): string => (person ? `Connected as ${person}.` : "Connected.");
-
-export const CHATS_LATER = "Its chats come to this phone in the next version.";
 
 /** What the person is told of a workspace that can't be used. */
 export const workspaceTrouble = (state: WorkspaceState): string | null => {
@@ -128,13 +122,13 @@ export const CONNECTING_ENDS: Record<ConnectingEnd, { title: string; text: strin
 
 const messages = (n: number): string => (n === 1 ? "1 message" : `${n} messages`);
 
-/** What the person wrote an agent that its computer doesn't have. */
+/** What the person wrote an agent that isn't there yet. */
 export const leftWords = (left: Outbox): string => {
   const theirs = left.filter(isTheirs).length;
   return theirs > 0 ? `${messages(theirs)} for you to look at` : `${messages(left.length)} waiting to send`;
 };
 
-/** What becomes of what the person wrote, as a computer goes. */
+/** What becomes of what the person wrote, as a place goes. */
 export const lostWords = ({ unsent, unsure }: { unsent: number; unsure: number }): string =>
   [
     ...(unsent > 0 ? [`${messages(unsent)} you wrote ${unsent === 1 ? "was" : "were"} never sent.`] : []),

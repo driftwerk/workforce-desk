@@ -43,8 +43,11 @@ pub async fn workspace_approve(hubs: Shared<'_>, device: Phone<'_>) -> Command {
 }
 
 #[tauri::command]
-pub fn workspace_check(hubs: Shared<'_>, id: Uuid) {
-    hubs.check(id);
+pub fn workspace_check(hubs: Shared<'_>, id: Uuid, quietly: bool) {
+    match quietly {
+        true => hubs.check_quietly(id),
+        false => hubs.check(id),
+    }
 }
 
 /// Whether `name` is what the workspace is called now: not every name can be

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boss, computer, item, need, nobody, priya, request, sam, says, session, workspace } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
+import { RemoteHub } from "../dev/remote";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
 import type { Computer, ConnectingStep } from "./native";
@@ -137,11 +138,13 @@ describe("a workspace", () => {
     await waitFor(() => expect(native.opened).toEqual(["https://hub.example.com/pair"]));
     act(() => native.setWorkspaces({ hubs: [workspace("w")], joining: { hub: "w", address: "https://hub.example.com", name: null, step: { type: "connected" } } }));
     expect(await screen.findByText("You’re connected to Example Works")).toBeDefined();
-    expect(screen.getByText(/Connected as Sam Example\. Its chats come to this phone in the next version\./)).toBeDefined();
+    expect(screen.getByText(/Connected as Sam Example\. Its agents are in Chat/)).toBeDefined();
     press("Done");
+    expect(await screen.findByRole("heading", { name: "Chat" })).toBeDefined();
+    tab(/Needs you/);
+    press("Settings");
     fireEvent.click(await screen.findByRole("button", { name: /Example Works/ }));
     expect(screen.getByRole("dialog", { name: "Example Works" })).toBeDefined();
-    expect(native.asked).toEqual([]);
   });
 
   it("asks for an address that is one, and changes it when that didn’t help", async () => {
@@ -184,10 +187,12 @@ describe("a workspace", () => {
 
   it("is listed apart from the computers, and never asked as one", async () => {
     native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    native.hubs.set("w", new RemoteHub("w").as());
     await openSettings();
     const { useComputers } = await import("./computers");
     expect(useComputers.getState().list?.map((c) => c.id)).toEqual(["mac"]);
-    expect(native.asked.every((a) => a.computer === "mac")).toBe(true);
+    await waitFor(() => expect(native.asked.some((a) => a.computer === "w")).toBe(true));
+    expect(native.asked.filter((a) => a.computer === "w").every((a) => /^\/api\/(agents|desk\/conversations\/scout)\b/.test(a.path))).toBe(true);
   });
 
   it("that can’t be read yet keeps nothing else from the person", async () => {

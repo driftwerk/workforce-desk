@@ -16,6 +16,7 @@ import { Settings } from "./screens/Settings";
 import { ConnectWorkspace } from "./screens/Workspaces";
 import { usePaintedTheme } from "./theme";
 import { Button, readHeading } from "./ui";
+import { useWorkspaces } from "./workspaces";
 import { LinkGuard } from "./Markdown";
 
 const TABS: Record<Tab, { label: string; icon: IconName; screen: () => ReactNode }> = {
@@ -59,6 +60,7 @@ export function App() {
   const painted = usePaintedTheme();
   const list = useComputers((s) => s.list);
   const locked = useComputers((s) => s.locked);
+  const workspaces = useWorkspaces();
   const over = useNav((s) => s.over.at(-1));
   useHeadingRead(over);
   if (locked) return <Locked />;
@@ -67,7 +69,7 @@ export function App() {
   if (over?.page === "pair") return <Pair />;
   if (over?.page === "workspace") return <ConnectWorkspace />;
   if (removed) return <Removed computer={removed} />;
-  if (paired(list).length === 0) return <Welcome />;
+  if (paired(list).length === 0 && !workspaces.all?.hubs.length) return workspaces.all || workspaces.locked ? <Welcome /> : null;
   return (
     <LinkGuard>
       <Tabs covered={!!over} />
@@ -98,7 +100,8 @@ function Locked() {
 }
 
 function Tabs({ covered }: { covered: boolean }) {
-  const tab = useNav((s) => s.tab);
+  const hasComputers = paired(useComputers((s) => s.list)).length > 0;
+  const tab = useNav((s) => s.tab) ?? (hasComputers ? "sessions" : "chat");
   const waiting = useCount();
   return (
     <div className="tabbed" inert={covered}>

@@ -9,6 +9,7 @@ use crate::asks::{asks_for_desk, asks_for_hub};
 use crate::computers::Computers;
 use crate::hubs::{Door, Hubs};
 use crate::page::MAX_MESSAGE;
+use crate::saved::Name;
 use crate::sockets::{Gives, Sockets};
 
 /// Everywhere the page may ask for something, by one id: the person's
@@ -29,9 +30,13 @@ impl Places {
     }
 
     fn find(&self, id: Uuid, method: &str, target: &str) -> Result<Place, String> {
-        if let Some(door) = self.hubs.door(id) {
+        if self.hubs.has(id) {
             return match asks_for_hub(method, target) {
-                true => Ok(Place::Hub(door)),
+                true => self
+                    .hubs
+                    .page_door(id)
+                    .map(Place::Hub)
+                    .ok_or_else(|| "The workspace hasn't answered yet.".into()),
                 false => Err("The page may not ask a workspace for that.".into()),
             };
         }
@@ -42,6 +47,22 @@ impl Places {
                 .map(Place::Computer)
                 .map_err(|why| why.to_string()),
             false => Err("The page may not ask a computer for that.".into()),
+        }
+    }
+
+    /// What was saved of the place `id` as `name`.
+    pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {
+        match self.hubs.has(id) {
+            true => self.hubs.read(id, name),
+            false => self.computers.read(id, name),
+        }
+    }
+
+    /// Saves something of the place `id`, while it is connected.
+    pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
+        match self.hubs.has(id) {
+            true => self.hubs.save(id, name, value),
+            false => self.computers.save(id, name, value),
         }
     }
 

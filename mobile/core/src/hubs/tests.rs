@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 use super::fake::{CODE, FakeHub};
 use super::*;
 use crate::vault::testing::Keychain;
-use crate::{Computers, Frame, Places, Saved, Sockets};
+use crate::{Computers, Frame, Name, Places, Saved, Sockets};
 
 const REQUEST: &str = "POST /api/pair/device/request";
 const STATUS: &str = "GET /api/pair/device/status/";
@@ -812,6 +812,218 @@ async fn an_app_that_was_deleted_leaves_no_token() {
     assert_eq!(phone.kept(), "");
 }
 
+/// What is on the disk of hubs, by its path under their folder.
+fn on_disk(phone: &Phone) -> Vec<String> {
+    fn files(folder: &Path, all: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.path().is_dir() {
+                true => files(&entry.path(), all),
+                false => all.push(entry.path().to_string_lossy().into_owned()),
+            }
+        }
+    }
+    let mut all = Vec::new();
+    files(&phone.folder.path().join("hubs"), &mut all);
+    all.retain(|file| !file.ends_with("ran-here"));
+    all
+}
+
+#[tokio::test]
+async fn what_is_saved_of_a_hub_is_read_after_the_app_was_closed_and_goes_with_it_alone() {
+    let (phone, hub, other_hub) = (Phone::new(), FakeHub::start().await, FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    app.hubs.save(id, Name::Outbox, "a plain secret").unwrap();
+    other_hub.inside().standing = "approved";
+    app.asks(&other_hub);
+    let is_there =
+        |shown: &Shown| shown.hubs.len() == 2 && shown.hubs[1].state == HubState::Connected;
+    let other = app.until(is_there).await.hubs[1].id;
+    app.hubs.save(other, Name::Outbox, "another").unwrap();
+    app.ends().await;
+    for file in on_disk(&phone) {
+        let bytes = std::fs::read(file).unwrap();
+        assert!(!bytes.windows(6).any(|bytes| bytes == b"secret"));
+    }
+
+    let app = phone.start();
+    let read = |of| app.hubs.read(of, Name::Outbox).unwrap();
+    assert_eq!(read(id).as_deref(), Some("a plain secret"));
+    assert_eq!(read(other).as_deref(), Some("another"));
+    assert_eq!(app.hubs.read(id, Name::Chat).unwrap(), None);
+
+    app.hubs.disconnect(id).await.unwrap();
+    assert_eq!(read(id), None);
+    assert!(app.hubs.save(id, Name::Outbox, "late").is_err());
+    let left = on_disk(&phone);
+    assert_eq!(left.len(), 1);
+    assert!(left[0].contains(&other.to_string()));
+    assert_eq!(read(other).as_deref(), Some("another"));
+}
+
+#[tokio::test]
+async fn what_is_saved_of_a_hub_stays_as_the_same_person_connects_it_again() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    app.hubs.save(id, Name::Outbox, "mine").unwrap();
+    assert_eq!(app.connect(&hub).await, id);
+    let read = app.hubs.read(id, Name::Outbox).unwrap();
+    assert_eq!(read.as_deref(), Some("mine"));
+}
+
+#[tokio::test]
+async fn a_hub_connected_again_as_someone_else_has_nothing_of_the_one_before() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    assert!(app.hubs.rename(id, "Mine").unwrap());
+    app.hubs.save(id, Name::Outbox, "from Ada").unwrap();
+
+    hub.inside().person = "grace";
+    hub.inside().loses.insert("/api/me");
+    hub.inside().standing = "approved";
+    app.asks(&hub);
+    app.until_state(HubState::Unreachable).await;
+    assert!(
+        app.hubs.page_door(id).is_none(),
+        "nothing goes to it before it said who that is"
+    );
+
+    hub.inside().loses.clear();
+    app.hubs.came_forward();
+    let now = app.until_state(HubState::Connected).await;
+    assert_ne!(now.id, id);
+    assert_eq!(now.name.as_deref(), Some("Mine"));
+    assert!(app.hubs.page_door(now.id).is_some());
+    assert_eq!(app.hubs.read(now.id, Name::Outbox).unwrap(), None);
+    assert_eq!(app.hubs.read(id, Name::Outbox).unwrap(), None);
+    assert_eq!(on_disk(&phone), Vec::<String>::new());
+    assert!(!phone.kept().contains(&format!("hub-{id}")));
+    app.ends().await;
+    let app = phone.start();
+    assert_eq!(app.until_state(HubState::Connected).await.id, now.id);
+}
+
+#[tokio::test]
+async fn the_record_of_a_hubs_last_person_is_deleted_though_the_app_ended_before() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    app.hubs.save(id, Name::Outbox, "from Ada").unwrap();
+    app.ends().await;
+    let mut record = phone.record(id);
+    let new = Uuid::new_v4();
+    record["id"] = json!(new);
+    record["replaces"] = json!(id);
+    record["data"] = json!(null);
+    let items = [
+        (format!("hub-{new}"), record.to_string().into_bytes()),
+        ("hubs".into(), json!([id, new]).to_string().into_bytes()),
+    ];
+    phone.keychain.items.lock().unwrap().extend(items);
+
+    let app = phone.start();
+    assert_eq!(app.until_state(HubState::Connected).await.id, new);
+    assert_eq!(app.now().hubs.len(), 1);
+    assert_eq!(on_disk(&phone), Vec::<String>::new());
+    assert!(!phone.kept().contains(&format!("hub-{id}")));
+    assert_eq!(phone.record(new)["replaces"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_hubs_last_person_is_deleted_later_when_that_fails() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    hub.inside().person = "grace";
+    phone.keychain.keeps.store(true, Ordering::SeqCst);
+    app.hubs.check(id);
+    let new = app
+        .until(|shown| shown.hubs[0].id != id && shown.hubs[0].state == HubState::Connected)
+        .await
+        .hubs[0]
+        .id;
+    app.ends().await;
+    phone.start().ends().await;
+    assert_eq!(phone.record(new)["replaces"], json!(id));
+    assert!(phone.kept().contains(&format!("hub-{id}=")));
+    phone.keychain.keeps.store(false, Ordering::SeqCst);
+    phone.start().ends().await;
+    assert_eq!(phone.record(new)["replaces"], Value::Null);
+    assert!(!phone.kept().contains(&format!("hub-{id}=")));
+}
+
+#[tokio::test]
+async fn a_hub_that_is_someone_elses_isnt_opened_before_that_could_be_kept() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    app.hubs.save(id, Name::Outbox, "from Ada").unwrap();
+    assert!(app.hubs.page_door(id).is_some());
+    hub.inside().person = "grace";
+    phone.lock(true);
+    app.hubs.check(id);
+    app.until_state(HubState::Unwell).await;
+    assert!(app.hubs.page_door(id).is_none());
+    phone.lock(false);
+    app.hubs.check(id);
+    let now = app.until_state(HubState::Connected).await.id;
+    assert_ne!(now, id);
+    assert_eq!(app.hubs.read(now, Name::Outbox).unwrap(), None);
+}
+
+#[tokio::test]
+async fn nothing_is_saved_of_a_hub_that_hasnt_said_whose_it_is() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let nameless = json!({ "display_name": "Ada Example" }).to_string();
+    hub.inside().instead.insert("/api/me", (200, nameless));
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    assert!(app.hubs.save(id, Name::Outbox, "whose").is_err());
+    assert_eq!(on_disk(&phone), Vec::<String>::new());
+    hub.inside().instead.clear();
+    app.check(&hub).await;
+    app.hubs.save(id, Name::Outbox, "Ada's").unwrap();
+}
+
+#[tokio::test]
+async fn a_record_of_before_anything_was_saved_is_still_read_and_saved_with() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let id = phone.connected(&hub).await;
+    let mut record = phone.record(id);
+    for new in ["data", "personId"] {
+        record.as_object_mut().unwrap().remove(new).unwrap();
+    }
+    let item = (format!("hub-{id}"), record.to_string().into_bytes());
+    phone.keychain.items.lock().unwrap().extend([item]);
+    let app = phone.start();
+    assert_eq!(app.until_state(HubState::Connected).await.id, id);
+    phone.lock(true);
+    assert!(app.hubs.save(id, Name::Chat, "hello").is_err());
+    phone.lock(false);
+    app.hubs.save(id, Name::Chat, "hello").unwrap();
+    app.ends().await;
+    let read = phone.start().hubs.read(id, Name::Chat).unwrap();
+    assert_eq!(read.as_deref(), Some("hello"));
+}
+
+#[tokio::test]
+async fn a_hub_asked_quietly_is_never_said_to_be_asked() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    hub.inside().loses.insert("/api/me");
+    app.hubs.check_quietly(id);
+    app.until_state(HubState::Unreachable).await;
+    let before = hub.times(ME);
+    app.hubs.check_quietly(id);
+    assert_eq!(app.now().hubs[0].state, HubState::Unreachable);
+    hub.until_asked(ME, before + 1).await;
+    app.hubs.check(id);
+    assert_eq!(app.now().hubs[0].state, HubState::Checking);
+}
+
 #[tokio::test]
 async fn hubs_are_read_once_the_phone_is_unlocked() {
     let (phone, hub) = (Phone::new(), FakeHub::start().await);
@@ -852,14 +1064,23 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
     assert_eq!(app.now().hubs.len(), 1);
 
     let places = Places::new(Arc::clone(&first), Arc::clone(&app.hubs));
-    let me = places.request(id, "GET", "/api/me", None).await.unwrap();
-    assert_eq!(me.status, 200);
+    let agents = places
+        .request(id, "GET", "/api/agents", None)
+        .await
+        .unwrap();
+    assert_eq!(agents.status, 200);
     for (method, target) in [
+        ("GET", "/api/me"),
         ("POST", "/api/pair/device/rotate"),
         ("GET", "/api/pair/device/status/K7Q2XM"),
         ("GET", "/api/vault"),
         ("GET", "https://elsewhere.example.com/api/me"),
         ("GET", "/api/desk/conversations/..%2F..%2Fpair"),
+        ("POST", "/api/desk/dm/scout/say"),
+        ("POST", "/api/desk/dm/scout/stop"),
+        ("GET", "/api/desk/floor"),
+        ("DELETE", "/api/desk/conversations/scout/messages/1"),
+        ("GET", "/ws?agent_id=scout&token=stolen"),
     ] {
         let said = places.request(id, method, target, None).await;
         assert!(said.is_err(), "{method} {target}");
@@ -914,7 +1135,10 @@ async fn a_hubs_socket_is_opened_with_the_token_beside_its_address() {
     let other_hub = FakeHub::start().await;
     other_hub.inside().standing = "approved";
     app.asks(&other_hub);
-    let both = app.until(|shown| shown.hubs.len() == 2).await;
+    let is_in = |hub: &Hub| hub.state == HubState::Connected;
+    let both = app
+        .until(|shown| shown.hubs.len() == 2 && shown.hubs.iter().all(is_in))
+        .await;
     let (gives, mut others) = tokio::sync::mpsc::unbounded_channel();
     let gives = Box::new(move |frame| gives.send(frame).unwrap());
     let other = places

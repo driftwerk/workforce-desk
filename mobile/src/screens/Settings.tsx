@@ -23,26 +23,28 @@ export function Settings() {
       <Bar title="Settings" />
       <section className="group">
         <h2 className="heading">Computers</h2>
-        <ul className="card rows">
-          {computers.map((c) => (
-            <li key={c.id}>
-              <button type="button" className="row" onClick={() => setOpen(c.id)}>
-                <Icon name="computer" />
-                <span className="row-words">
-                  <b>{c.name}</b>
-                  {c.link !== "online" && <span className="muted">{linkWords(c)}</span>}
-                </span>
-                {c.link === "online" && (
-                  <span className="tag" data-tone="done">
-                    Online
+        {computers.length > 0 && (
+          <ul className="card rows">
+            {computers.map((c) => (
+              <li key={c.id}>
+                <button type="button" className="row" onClick={() => setOpen(c.id)}>
+                  <Icon name="computer" />
+                  <span className="row-words">
+                    <b>{c.name}</b>
+                    {c.link !== "online" && <span className="muted">{linkWords(c)}</span>}
                   </span>
-                )}
-                <Icon name="next" size={18} />
-              </button>
-            </li>
-          ))}
-        </ul>
-        <Button onPress={() => push({ page: "pair" })}>Connect another</Button>
+                  {c.link === "online" && (
+                    <span className="tag" data-tone="done">
+                      Online
+                    </span>
+                  )}
+                  <Icon name="next" size={18} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Button onPress={() => push({ page: "pair" })}>{computers.length > 0 ? "Connect another" : "Connect my computer"}</Button>
       </section>
       <WorkspaceList />
       <section className="group">

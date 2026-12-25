@@ -30,8 +30,7 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
     let conversation = path.strip_prefix("/api/desk/conversations/");
     let is_asked = match method {
         "GET" => {
-            matches!(path, "/api/me" | "/api/agents" | "/ws/desk" | "/ws")
-                || conversation.is_some_and(is_agent)
+            matches!(path, "/api/agents" | "/ws/desk" | "/ws") || conversation.is_some_and(is_agent)
         }
         "PUT" => conversation
             .and_then(|rest| rest.strip_suffix("/read"))
@@ -108,7 +107,6 @@ mod tests {
     #[test]
     fn a_hub_is_asked_only_what_its_chats_need() {
         for (method, target) in [
-            ("GET", "/api/me"),
             ("GET", "/api/agents"),
             ("GET", "/ws/desk"),
             ("GET", "/ws?agent_id=a&rich=tables"),
@@ -120,10 +118,11 @@ mod tests {
         for (method, target) in [
             ("GET", ""),
             ("GET", "/"),
-            ("GET", "api/me"),
-            ("GET", "//example.com/api/me"),
-            ("GET", "https://example.com/api/me"),
-            ("GET", "/api/me/"),
+            ("GET", "api/agents"),
+            ("GET", "//example.com/api/agents"),
+            ("GET", "https://example.com/api/agents"),
+            ("GET", "/api/agents/"),
+            ("GET", "/api/me"),
             ("GET", "/api/vault"),
             ("GET", "/api/desk/floor"),
             ("GET", "/api/desk/conversations"),
@@ -144,8 +143,8 @@ mod tests {
             ("PUT", "/api/desk/conversations/a"),
             ("DELETE", "/api/desk/conversations/a"),
             ("GET", "/ws?token=abc"),
-            ("GET", "/api/me?a=1&%74oken=abc"),
-            ("get", "/api/me"),
+            ("GET", "/api/agents?a=1&%74oken=abc"),
+            ("get", "/api/agents"),
         ] {
             assert!(!asks_for_hub(method, target), "{method} {target}");
         }

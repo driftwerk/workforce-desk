@@ -12,12 +12,13 @@ export type Page =
   | { page: "workspace" };
 
 interface Nav {
-  tab: Tab;
+  /** None until the person chose one. */
+  tab: Tab | null;
   /** The screens over the tab, the one shown last. */
   over: Page[];
 }
 
-export const useNav = create<Nav>(() => ({ tab: "sessions", over: [] }));
+export const useNav = create<Nav>(() => ({ tab: null, over: [] }));
 
 export const show = (tab: Tab): void => useNav.setState({ tab, over: [] });
 export const push = (page: Page): void => useNav.setState(({ over }) => ({ over: [...over, page] }));

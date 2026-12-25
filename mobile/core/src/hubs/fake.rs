@@ -29,6 +29,8 @@ pub(crate) struct Inside {
     /// How the code stands.
     pub(crate) standing: &'static str,
     given: u32,
+    /// Whom it takes the phone's next codes to be approved by.
+    pub(crate) person: &'static str,
     pub(crate) token: Option<String>,
     pub(crate) previous: Option<String>,
     /// What a path is answered with, whatever it would be.
@@ -96,7 +98,7 @@ impl Inside {
             }
             "GET /api/me" => (
                 200,
-                json!({ "display_name": "Ada Example", "workspace": "Example Works" }),
+                json!({ "id": self.person, "display_name": "Ada Example", "workspace": "Example Works" }),
             ),
             _ => (200, json!({ "asked": asked.what })),
         }
@@ -109,6 +111,7 @@ impl FakeHub {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let inside = Arc::new(Mutex::new(Inside {
             standing: "pending",
+            person: "ada",
             ..Inside::default()
         }));
         let hub = Self {

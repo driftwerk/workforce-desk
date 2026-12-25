@@ -91,13 +91,13 @@ fn computer_remove(computers: Shared<'_>, id: Uuid) -> Command {
 }
 
 #[tauri::command]
-fn saved_read(computers: Shared<'_>, computer: Uuid, name: Name) -> Command<Option<String>> {
-    computers.read(computer, name)
+fn saved_read(places: State<'_, Places>, place: Uuid, name: Name) -> Command<Option<String>> {
+    places.read(place, name)
 }
 
 #[tauri::command]
-fn saved_write(computers: Shared<'_>, computer: Uuid, name: Name, value: String) -> Command {
-    computers.save(computer, name, &value)
+fn saved_write(places: State<'_, Places>, place: Uuid, name: Name, value: String) -> Command {
+    places.save(place, name, &value)
 }
 
 #[tauri::command]
