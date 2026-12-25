@@ -342,6 +342,10 @@ impl Personal {
                 }
             }
         }
+        if e.running != Running::Idle && e.extractor.behind() {
+            e.extractor.end();
+            e.running = Running::Idle;
+        }
     }
 
     fn extract_speech(&mut self, on: bool) {
@@ -352,10 +356,8 @@ impl Personal {
             return;
         };
         e.running = match (on, e.running) {
-            (true, Running::Idle) => {
-                e.extractor.begin(at, before);
-                Running::Speaking
-            }
+            (true, Running::Idle) if e.extractor.begin(at, before) => Running::Speaking,
+            (true, Running::Idle) => Running::Idle,
             (true, _) => Running::Speaking,
             (false, Running::Speaking) => Running::Tail(end + EXTRACT_TAIL),
             (false, running) => running,
@@ -524,8 +526,8 @@ impl Judge for Personal {
 
     fn notice(&mut self) -> Option<String> {
         let e = self.extraction.as_mut()?;
-        (e.extractor.behind() && !std::mem::replace(&mut e.told, true)).then(|| {
-            "Only my voice couldn't keep up with separating voices, so it is listening without."
+        (e.extractor.has_given_up() && !std::mem::replace(&mut e.told, true)).then(|| {
+            "Only my voice couldn't keep up with separating voices, so it is listening without for now."
                 .to_string()
         })
     }
@@ -745,6 +747,45 @@ mod tests {
             panic!("the person is heard");
         };
         assert!(audio.iter().all(|s| *s == 0.0), "raw");
+    }
+
+    /// Speech of `level`, two seconds long, begun in the tail of what came
+    /// before if it is still going, and what it is judged to be.
+    fn says(p: &mut Personal, level: f32) -> Judged {
+        let from = p.heard.end();
+        p.speaking(true);
+        for _ in 0..20 {
+            feed(p, level, 0.1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        p.speaking(false);
+        p.verify(from, p.heard.end(), None, true)
+    }
+
+    fn marked(judged: Judged) -> bool {
+        let Judged::You { audio } = judged else {
+            panic!("the person is heard");
+        };
+        audio.iter().all(|s| *s == 9.0)
+    }
+
+    #[test]
+    fn extraction_that_gave_up_starts_again_later_and_is_told_of_once() {
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Marks)));
+        for round in 0..2 {
+            p.speaking(true);
+            feed(&mut p, 0.0, 3.0);
+            assert_eq!(p.notice().is_some(), round == 0, "told the first time");
+            assert_eq!(p.notice(), None);
+            p.speaking(false);
+            assert!(!marked(says(&mut p, 0.0)), "raw while it waits");
+            assert_eq!(says(&mut p, 0.8), Judged::Someone);
+            feed(&mut p, 0.0, 30.0 * f32::from(1u8 << round));
+            assert!(marked(says(&mut p, 0.0)), "extracted again, round {round}");
+            assert_eq!(says(&mut p, 0.8), Judged::Someone);
+            assert_eq!(p.notice(), None);
+            feed(&mut p, 0.0, 2.0);
+        }
     }
 
     #[test]

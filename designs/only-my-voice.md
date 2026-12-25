@@ -170,7 +170,7 @@ The switch isn't reachable in this phase (see Phase 4). The code is wired in, an
 - Its voice sample is `sample.wav`, the clearest 3 s of enrolment speech. "Clearest" means the 3 s window with the highest score against the enrolled centroid and the highest speech-to-noise ratio.
 - It runs on its own thread, fed the 16 kHz stream, and hands back aligned extracted samples.
 - To bound CPU, it runs from 0.5 s before each Silero onset (on the raw stream) until 1 s after the segment ends. In between, its state is reset and it passes nothing. The pre-roll is replayed from the raw ring, so its LSTM warms on real audio before the speech.
-- If it falls behind real time by more than a second, it stops, says so once (`notice`), and the pipeline continues with personal VAD and verification on raw audio. Extraction never holds up listening.
+- If it falls behind real time by more than a second, it stops, says so once (`notice`), and the pipeline continues with personal VAD and verification on raw audio. Extraction never holds up listening. Only speech fed as it is heard counts towards that second, not the pre-roll. It tries again from the start of later speech, after 30 s of microphone audio, then twice as long each time it gives up, to at most 8 minutes.
 
 **Measured:**
 
