@@ -5,17 +5,18 @@
 //! is the instant `raw[i]` is.
 //!
 //! It runs only around speech, so as to bound the CPU it takes. Between, its
-//! state is reset and it passes nothing. If it falls more than a second
-//! behind real time it stops and listening goes on with the raw audio, until
-//! it tries again from the start of later speech, after a pause that doubles
-//! each time.
+//! state is reset and it passes nothing. If running it has come to take a
+//! second longer than what it ran lasts, or too much waits to be run, it stops
+//! and listening goes on with the raw audio, until it tries again from the
+//! start of later speech, after a pause that doubles each time until it has
+//! kept up for a while.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eyre::{Result, eyre};
 use sherpa_onnx::{
@@ -26,10 +27,15 @@ use sherpa_onnx::{
 use crate::models::{Models, VOXLOCK};
 use crate::resample::SPEECH_RATE;
 
-/// How much of the speech fed as it is heard may be waiting to be run before
-/// extraction gives up: a second. What it starts with is heard already, so it
-/// isn't counted.
-const MOST_BEHIND: u64 = SPEECH_RATE as u64;
+/// How much longer than the audio it ran lasts running it may have taken,
+/// less what it has since made up, before extraction gives up.
+const MOST_BEHIND: Duration = Duration::from_secs(1);
+/// How much fed audio may wait to be run, so a separator that doesn't return
+/// isn't queued for without end. A listener held up hands over what it missed
+/// all at once, so this is well above [`MOST_BEHIND`].
+const MOST_WAITING: u64 = SPEECH_RATE as u64 * 10;
+/// How much audio run without giving up makes the next pause the first again.
+const GOOD_RUN: u64 = SPEECH_RATE as u64 * 180;
 /// How much microphone audio passes before the first try after giving up, and
 /// the most that passes before any.
 const FIRST_PAUSE: u64 = SPEECH_RATE as u64 * 30;
@@ -138,7 +144,19 @@ struct Shared {
     queued: AtomicU64,
     /// Samples fed and not yet run.
     backlog: AtomicU64,
+    /// Where the audio given ends.
+    given: AtomicU64,
     behind: AtomicBool,
+    retry: Mutex<Retry>,
+}
+
+impl Shared {
+    fn give_up(&self) {
+        if !self.behind.swap(true, Ordering::SeqCst) {
+            let mut retry = lock(&self.retry);
+            *retry = retry.after_giving_up(self.given.load(Ordering::SeqCst));
+        }
+    }
 }
 
 /// When extraction that gave up tries again.
@@ -164,6 +182,21 @@ impl Retry {
 struct Worker {
     denoiser: Box<dyn Denoiser>,
     shared: Arc<Shared>,
+    /// What [`MOST_BEHIND`] bounds.
+    lag: Duration,
+    /// Samples run since it last gave up.
+    kept_up: u64,
+}
+
+impl Worker {
+    fn new(denoiser: Box<dyn Denoiser>, shared: Arc<Shared>) -> Self {
+        Self {
+            denoiser,
+            shared,
+            lag: Duration::ZERO,
+            kept_up: 0,
+        }
+    }
 }
 
 impl Worker {
@@ -192,9 +225,24 @@ impl Worker {
     }
 
     fn run(&mut self, audio: &[f32]) {
-        if !self.shared.behind.load(Ordering::SeqCst) {
-            let made = self.denoiser.run(audio);
-            lock(&self.shared.made).push(&made);
+        if self.shared.behind.load(Ordering::SeqCst) {
+            (self.lag, self.kept_up) = (Duration::ZERO, 0);
+            return;
+        }
+        let started = Instant::now();
+        let made = self.denoiser.run(audio);
+        let took = started.elapsed();
+        lock(&self.shared.made).push(&made);
+        let lasts = Duration::from_secs_f64(audio.len() as f64 / f64::from(SPEECH_RATE));
+        self.lag = (self.lag + took).saturating_sub(lasts);
+        if self.lag > MOST_BEHIND {
+            self.shared.give_up();
+            (self.lag, self.kept_up) = (Duration::ZERO, 0);
+            return;
+        }
+        self.kept_up += audio.len() as u64;
+        if self.kept_up >= GOOD_RUN {
+            lock(&self.shared.retry).pause = 0;
         }
     }
 }
@@ -207,9 +255,6 @@ pub struct Extractor {
     tx: Option<Sender<Command>>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
-    /// Where the audio given ends.
-    given: u64,
-    retry: Retry,
 }
 
 impl Extractor {
@@ -217,10 +262,7 @@ impl Extractor {
     pub fn start(denoiser: Box<dyn Denoiser>) -> Self {
         let shared = Arc::new(Shared::default());
         let (tx, rx): (Sender<Command>, Receiver<Command>) = channel();
-        let mut worker = Worker {
-            denoiser,
-            shared: Arc::clone(&shared),
-        };
+        let mut worker = Worker::new(denoiser, Arc::clone(&shared));
         let thread = std::thread::Builder::new()
             .name("voice-extract".into())
             .spawn(move || rx.iter().for_each(|c| worker.process(c)))
@@ -229,8 +271,6 @@ impl Extractor {
             tx: Some(tx),
             shared,
             thread,
-            given: 0,
-            retry: Retry::default(),
         }
     }
 
@@ -249,19 +289,13 @@ impl Extractor {
 
     /// Whether it has ever fallen that far behind.
     pub fn has_given_up(&self) -> bool {
-        self.retry != Retry::default()
-    }
-
-    fn give_up(&mut self) {
-        if !self.shared.behind.swap(true, Ordering::SeqCst) {
-            self.retry = self.retry.after_giving_up(self.given);
-        }
+        *lock(&self.shared.retry) != Retry::default()
     }
 
     fn send(&mut self, command: Command) {
         self.shared.queued.fetch_add(1, Ordering::SeqCst);
         if self.tx.as_ref().is_none_or(|tx| tx.send(command).is_err()) {
-            self.give_up();
+            self.shared.give_up();
         }
     }
 
@@ -270,12 +304,14 @@ impl Extractor {
     /// on. `false` if it gave up and isn't to try again yet.
     pub fn begin(&mut self, at: u64, audio: Vec<f32>) -> bool {
         if self.behind() {
-            if at < self.retry.at || self.shared.queued.load(Ordering::SeqCst) > 0 {
+            if at < lock(&self.shared.retry).at || self.shared.queued.load(Ordering::SeqCst) > 0 {
                 return false;
             }
             self.shared.behind.store(false, Ordering::SeqCst);
         }
-        self.given = at + audio.len() as u64;
+        self.shared
+            .given
+            .store(at + audio.len() as u64, Ordering::SeqCst);
         self.send(Command::Begin(at, audio));
         true
     }
@@ -283,9 +319,9 @@ impl Extractor {
     /// The audio that follows what has been given.
     pub fn feed(&mut self, audio: &[f32]) {
         let len = audio.len() as u64;
-        self.given += len;
-        if self.shared.backlog.fetch_add(len, Ordering::SeqCst) + len > MOST_BEHIND {
-            self.give_up();
+        self.shared.given.fetch_add(len, Ordering::SeqCst);
+        if self.shared.backlog.fetch_add(len, Ordering::SeqCst) + len > MOST_WAITING {
+            self.shared.give_up();
         }
         self.send(Command::Feed(audio.to_vec()));
     }
@@ -296,8 +332,8 @@ impl Extractor {
     }
 
     /// What was extracted from `[from, to)` of the microphone's audio, waiting
-    /// a moment for extraction to reach `to`. `None` if it was not extracting
-    /// then, or is behind.
+    /// a moment for it if there is work queued that may make it. `None` if it
+    /// was not extracting then, or is behind.
     pub fn extracted(&self, from: u64, to: u64) -> Option<Vec<f32>> {
         if self.behind() {
             return None;
@@ -307,10 +343,12 @@ impl Extractor {
             .shared
             .ready
             .wait_timeout_while(made, WAIT, |m| {
-                self.shared.queued.load(Ordering::SeqCst) > 0 || (m.running && m.end_at() < to)
+                !self.behind()
+                    && self.shared.queued.load(Ordering::SeqCst) > 0
+                    && m.slice(from, to).is_none()
             })
             .unwrap_or_else(|e| e.into_inner());
-        made.slice(from, to)
+        (!self.behind()).then(|| made.slice(from, to)).flatten()
     }
 }
 
@@ -357,10 +395,45 @@ mod tests {
     }
 
     fn worker(denoiser: impl Denoiser + 'static) -> Worker {
-        Worker {
-            denoiser: Box::new(denoiser),
-            shared: Arc::default(),
+        Worker::new(Box::new(denoiser), Arc::default())
+    }
+
+    /// Takes `times` as long over audio as the audio lasts.
+    struct Slower(f64);
+
+    impl Denoiser for Slower {
+        fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+            let lasts = samples.len() as f64 / f64::from(SPEECH_RATE);
+            std::thread::sleep(Duration::from_secs_f64(lasts * self.0));
+            samples.to_vec()
         }
+
+        fn reset(&mut self) {}
+    }
+
+    /// Stays at its second piece of audio and after until let go.
+    struct Held {
+        ran: bool,
+        release: Receiver<()>,
+    }
+
+    impl Denoiser for Held {
+        fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+            if std::mem::replace(&mut self.ran, true) {
+                let _ = self.release.recv_timeout(Duration::from_secs(5));
+            }
+            samples.to_vec()
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    fn drained(extractor: &Extractor) {
+        let done = (0..1_000).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            extractor.shared.queued.load(Ordering::SeqCst) == 0
+        });
+        assert!(done, "it gets through what it was given");
     }
 
     fn give(w: &mut Worker, command: Command) {
@@ -496,51 +569,113 @@ mod tests {
 
     #[test]
     fn a_separator_slower_than_real_time_gives_up() {
-        struct Slower;
-        impl Denoiser for Slower {
-            fn run(&mut self, samples: &[f32]) -> Vec<f32> {
-                let audio = samples.len() as f64 / f64::from(SPEECH_RATE);
-                std::thread::sleep(Duration::from_secs_f64(audio * 1.5));
-                samples.to_vec()
-            }
-            fn reset(&mut self) {}
-        }
-        let mut extractor = Extractor::start(Box::new(Slower));
-        let start = std::time::Instant::now();
+        let mut extractor = Extractor::start(Box::new(Slower(1.5)));
         extractor.begin(0, vec![0.0; SPEECH_RATE as usize * 39 / 50]);
-        let gave_up = (1..=50u32).any(|i| {
-            std::thread::sleep((Duration::from_millis(100) * i).saturating_sub(start.elapsed()));
+        for _ in 0..30 {
             extractor.feed(&vec![0.0; SPEECH_RATE as usize / 10]);
-            extractor.behind()
-        });
-        assert!(gave_up);
-        assert_eq!(extractor.extracted(0, 100), None);
-    }
-
-    #[test]
-    fn what_it_starts_with_is_not_being_behind_but_more_than_a_second_fed_is() {
-        struct Stuck;
-        impl Denoiser for Stuck {
-            fn run(&mut self, _: &[f32]) -> Vec<f32> {
-                std::thread::sleep(Duration::from_millis(300));
-                Vec::new()
-            }
-            fn reset(&mut self) {}
         }
-        let mut extractor = Extractor::start(Box::new(Stuck));
-        let second = vec![0.0; SPEECH_RATE as usize];
-        extractor.begin(0, [second.clone(), second.clone()].concat());
-        extractor.feed(&second);
-        assert!(!extractor.behind(), "a second is not more than a second");
-        extractor.feed(&[0.0]);
+        drained(&extractor);
         assert!(extractor.behind());
         assert!(extractor.has_given_up());
         assert_eq!(extractor.extracted(0, 100), None);
     }
 
+    #[test]
+    fn a_slow_separator_gives_up_over_short_stretches_none_a_second_behind_alone() {
+        let mut extractor = Extractor::start(Box::new(Slower(1.5)));
+        let half = vec![0.0; SPEECH_RATE as usize / 2];
+        let gave_up_after = (1..=8u64).find(|i| {
+            extractor.begin(i * u64::from(SPEECH_RATE), half.clone());
+            extractor.feed(&half);
+            extractor.end();
+            drained(&extractor);
+            extractor.behind()
+        });
+        assert!(
+            gave_up_after.is_some_and(|i| i > 1),
+            "{gave_up_after:?} stretches"
+        );
+    }
+
+    #[test]
+    fn audio_handed_over_at_once_after_a_hold_up_is_not_being_behind() {
+        let mut extractor = Extractor::start(Box::new(Slower(0.4)));
+        extractor.begin(0, Vec::new());
+        let piece = vec![0.0; 1_600];
+        for _ in 0..30 {
+            extractor.feed(&piece);
+        }
+        drained(&extractor);
+        assert!(!extractor.behind());
+        assert_eq!(
+            extractor.extracted(0, 48_000).map(|a| a.len()),
+            Some(48_000)
+        );
+    }
+
+    #[test]
+    fn a_separator_that_does_not_return_is_not_queued_for_without_end() {
+        let (release, held) = channel();
+        let mut extractor = Extractor::start(Box::new(Held {
+            ran: true,
+            release: held,
+        }));
+        extractor.begin(0, Vec::new());
+        extractor.feed(&vec![0.0; MOST_WAITING as usize]);
+        assert!(!extractor.behind());
+        extractor.feed(&[0.0]);
+        assert!(extractor.behind());
+        assert_eq!(extractor.extracted(0, 100), None);
+        drop(release);
+    }
+
+    #[test]
+    fn what_is_made_already_comes_back_at_once_while_more_is_queued() {
+        let (release, held) = channel();
+        let mut extractor = Extractor::start(Box::new(Held {
+            ran: false,
+            release: held,
+        }));
+        extractor.begin(0, vec![0.5; 1_000]);
+        extractor.feed(&[0.5; 1_000]);
+        assert!(extractor.extracted(0, 1_000).is_some(), "once it is made");
+        let asked = Instant::now();
+        assert_eq!(extractor.extracted(0, 1_000), Some(vec![0.5; 1_000]));
+        assert!(asked.elapsed() < WAIT / 2, "{:?}", asked.elapsed());
+        drop(release);
+    }
+
+    #[test]
+    fn a_long_enough_run_without_giving_up_makes_the_next_pause_the_first_again() {
+        let mut w = worker(Delaying::new(0));
+        w.shared.give_up();
+        w.shared.behind.store(false, Ordering::SeqCst);
+        w.shared.give_up();
+        let pause = |w: &Worker| lock(&w.shared.retry).pause;
+        assert_eq!(pause(&w), FIRST_PAUSE * 2);
+        let ten_seconds = vec![0.0; SPEECH_RATE as usize * 10];
+        let run = |w: &mut Worker, times| {
+            for _ in 0..times {
+                give(w, Command::Feed(ten_seconds.clone()));
+            }
+        };
+        w.shared.behind.store(false, Ordering::SeqCst);
+        run(&mut w, 17);
+        w.shared.give_up();
+        give(&mut w, Command::Feed(ten_seconds.clone()));
+        assert_eq!(pause(&w), FIRST_PAUSE * 4);
+        w.shared.behind.store(false, Ordering::SeqCst);
+        run(&mut w, 17);
+        assert_eq!(pause(&w), FIRST_PAUSE * 4, "not yet, counted from the last");
+        run(&mut w, 1);
+        assert_eq!(pause(&w), 0);
+        w.shared.give_up();
+        assert_eq!(pause(&w), FIRST_PAUSE);
+    }
+
     /// Falls behind at once: more than a second fed in one piece.
     fn flood(extractor: &mut Extractor) {
-        extractor.feed(&vec![0.0; SPEECH_RATE as usize + 1]);
+        extractor.feed(&vec![0.0; MOST_WAITING as usize + 1]);
         assert!(extractor.behind());
     }
 
@@ -558,7 +693,7 @@ mod tests {
         let mut extractor = Extractor::start(Box::new(Delaying::new(800)));
         assert!(extractor.begin(0, Vec::new()));
         flood(&mut extractor);
-        let gave_up_at = u64::from(SPEECH_RATE) + 1;
+        let gave_up_at = MOST_WAITING + 1;
         let due = gave_up_at + FIRST_PAUSE;
         std::thread::sleep(Duration::from_millis(50));
         assert!(!extractor.begin(due - 1, signal.clone()));
@@ -575,17 +710,23 @@ mod tests {
 
     #[test]
     fn it_does_not_try_again_while_it_is_still_at_work() {
-        struct Held(Receiver<()>);
-        impl Denoiser for Held {
-            fn run(&mut self, _: &[f32]) -> Vec<f32> {
-                let _ = self.0.recv();
-                Vec::new()
+        struct Entered(Sender<()>, Held);
+        impl Denoiser for Entered {
+            fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+                let _ = self.0.send(());
+                self.1.run(samples)
             }
             fn reset(&mut self) {}
         }
         let (release, held) = channel();
-        let mut extractor = Extractor::start(Box::new(Held(held)));
+        let (entered, running) = channel();
+        let held = Held {
+            ran: true,
+            release: held,
+        };
+        let mut extractor = Extractor::start(Box::new(Entered(entered, held)));
         extractor.begin(0, Vec::new());
+        running.recv_timeout(Duration::from_secs(5)).unwrap();
         flood(&mut extractor);
         assert!(!extractor.begin(LONGEST_PAUSE * 2, Vec::new()));
         drop(release);
