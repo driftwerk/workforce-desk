@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
 import { useComputer } from "../computers";
@@ -6,7 +6,7 @@ import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Bar, Button, Empty, Foot, TroubleCard } from "../ui";
-import { Beside, ItemAnswers, ItemWords, UseComputer, type Giving } from "../ItemAnswers";
+import { Beside, ItemAnswers, ItemWords, TakesComputer, type Giving } from "../ItemAnswers";
 import { answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, sameAsk, titleOf, tooLongHere, toneOf, waitingOn, type Waiting } from "../waiting";
 
 /** One thing waiting on the person, as it was when they opened it, and its
@@ -64,9 +64,9 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           </Button>
         </Foot>
       ) : shown.from === "floor" ? (
-        <FloorAnswers computer={computer} need={shown.need} at={needKey} how={how} giving={giving} />
+        <FloorAnswers computer={computer} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
       ) : (
-        <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={computer} item={shown.item} at={needKey} giving={giving} />
+        <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={computer} item={shown.item} at={needKey} how={how} giving={giving} />
       )}
     </main>
   );
@@ -109,6 +109,26 @@ function Request({ request }: { request: ShownRequest }) {
   );
 }
 
+/** Whether everything above `foot`, which stays in view, has been on the
+ *  screen since `shown` was. */
+const useReadToEnd = (foot: RefObject<HTMLElement | null>, shown: string): boolean => {
+  const [read, setRead] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const look = () => {
+      const last = foot.current?.previousElementSibling;
+      if (last && last.getBoundingClientRect().bottom <= foot.current!.getBoundingClientRect().top + 1) setRead(shown);
+    };
+    look();
+    document.addEventListener("scroll", look, true);
+    window.addEventListener("resize", look);
+    return () => {
+      document.removeEventListener("scroll", look, true);
+      window.removeEventListener("resize", look);
+    };
+  }, [foot, shown]);
+  return read === shown;
+};
+
 /** The longest command a card of the list shows whole, on its one line. */
 const CARD_LINE = 60;
 
@@ -134,11 +154,13 @@ export const onlyThere = (need: Need, name: string, how: Answered | undefined): 
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };
 
-/** The answers `need` takes from the phone, each in one tap; `inline`, on
- *  a card of the list rather than its own page. */
+/** The answers `need`, asking to run `command`, takes from the phone, each
+ *  in one tap; `inline`, on a card of the list rather than its own page,
+ *  where what the card couldn't show whole is allowed once read to the end. */
 export function FloorAnswers({
   computer,
   need,
+  command,
   at,
   how,
   giving,
@@ -146,6 +168,7 @@ export function FloorAnswers({
 }: {
   computer: Computer;
   need: Need;
+  command: string | null;
   at: string;
   how: Answered | undefined;
   giving: Giving;
@@ -153,26 +176,33 @@ export function FloorAnswers({
 }) {
   const why = onlyThere(need, computer.name, how);
   const offers = offersOf(need).filter((o) => !why || o.choice !== "allow");
-  const { answer } = need;
-  const Last = inline ? Beside : Foot;
+  const asked = need.answer.kind === "decide" ? need.answer.at : null;
+  const foot = useRef<HTMLElement>(null);
+  const read = useReadToEnd(foot, need.request?.revision ?? "");
+  const unread = !inline && !read && !shownWhole(need, command) && offers.some((o) => o.choice === "allow");
+  const answers = (asked ? offers : []).map(({ choice, label }) => (
+    <Button
+      key={choice}
+      kind={choice === "allow" ? "main" : "plain"}
+      busy={giving.busy}
+      disabled={giving.away || (choice === "allow" && unread)}
+      onPress={() => asked && giving.settle(decide(computer.id, at, answerTo(need, asked, choice), choice))}
+    >
+      {label}
+    </Button>
+  ));
   return (
     <>
-      {why && (inline ? <p className="muted">{why}</p> : <UseComputer>{why}</UseComputer>)}
-      {answer.kind === "decide" && offers.length > 0 && (
-        <Last>
-          {offers.map(({ choice, label }) => (
-            <Button
-              key={choice}
-              kind={choice === "allow" ? "main" : "plain"}
-              busy={giving.busy}
-              disabled={giving.away}
-              onPress={() => giving.settle(decide(computer.id, at, answerTo(need, answer.at, choice), choice))}
-            >
-              {label}
-            </Button>
-          ))}
-        </Last>
-      )}
+      {why && <TakesComputer inline={inline}>{why}</TakesComputer>}
+      {answers.length > 0 &&
+        (inline ? (
+          <Beside>{answers}</Beside>
+        ) : (
+          <Foot ref={foot}>
+            {unread && <p className="muted">Read to the end to allow it.</p>}
+            {answers}
+          </Foot>
+        ))}
     </>
   );
 }

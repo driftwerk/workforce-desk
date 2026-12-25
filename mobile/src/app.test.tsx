@@ -368,14 +368,22 @@ describe("what needs the person", () => {
     expect(native.asked.find((a) => a.path === "/api/desk/needs/decide")?.body).toMatchObject({ choice: "allow", at: { revision: "r1" } });
   });
 
-  it("is read first on its own page when its card can’t show it whole, and allowed there without reading to the end", async () => {
+  it("is read first on its own page when its card can’t show it whole, and allowed there once its end was on the screen", async () => {
     const hub = hubOf({ needs: [run({ request: request("npm test\nrm -rf build") })] });
     await open1(hub);
     const card = within(await screen.findByRole("region", { name: "Run this command?" }));
     expect(card.queryByRole("button", { name: "Allow once" })).toBeNull();
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.className === "foot" ? new DOMRect(0, 500, 0, 100) : new DOMRect(0, 0, 0, 2_000);
+    });
     fireEvent.click(card.getByRole("button", { name: "Read it first" }));
     expect(over().getByText(/rm -rf build/).tagName).toBe("PRE");
-    expect(over().getByRole<HTMLButtonElement>("button", { name: "Allow once" }).disabled).toBe(false);
+    const allow = () => over().getByRole<HTMLButtonElement>("button", { name: "Allow once" });
+    expect(allow().disabled).toBe(true);
+    expect(over().getByText("Read to the end to allow it.")).toBeDefined();
+    rects.mockRestore();
+    fireEvent.scroll(document.querySelector(".footed")!);
+    expect(allow().disabled).toBe(false);
     press("Allow once");
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
   });
@@ -422,6 +430,20 @@ describe("what needs the person", () => {
     fireEvent.click(card.getByRole("button", { name: /Monthly/ }));
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
     expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Monthly" } });
+  });
+
+  it("says on its card that only the computer says yes to a plan, and why when asked to", async () => {
+    const hub = hubOf({
+      items: [item("i", { title: "Run the nightly plan?", plan: { id: "p1", revision: 1 }, choices: [{ label: "Approve and run", suggested: true }, { label: "Keep the plan as it is", suggested: false }] })],
+    });
+    hub.needFaceId.add("i");
+    await open1(hub);
+    const card = within(await screen.findByRole("region", { name: "Run the nightly plan?" }));
+    expect(card.getByText(/Saying yes to this takes Desk on/)).toBeDefined();
+    fireEvent.click(card.getByRole("button", { name: /Approve and run/ }));
+    expect(await card.findByText(/Approve it in Desk on your computer/)).toBeDefined();
+    fireEvent.click(card.getByRole("button", { name: /Keep the plan as it is/ }));
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
   });
 
   it("is done from its card when it is the person’s own to do", async () => {

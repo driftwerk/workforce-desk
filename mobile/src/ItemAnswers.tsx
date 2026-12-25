@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Need as Item, NeedAct } from "../../src/needs/api";
-import { actOn } from "./live";
+import { actOn, type Answered } from "./live";
 import type { Computer } from "./native";
 import { Button, Foot } from "./ui";
 
@@ -19,6 +19,10 @@ export const UseComputer = ({ children }: { children: ReactNode }) => (
 
 export const Beside = ({ children }: { children: ReactNode }) => <div className="beside">{children}</div>;
 
+/** Why an answer takes the computer: a line on a card, else its own card. */
+export const TakesComputer = ({ inline, children }: { inline: boolean; children: ReactNode }) =>
+  inline ? <p className="muted">{children}</p> : <UseComputer>{children}</UseComputer>;
+
 export const ItemWords = ({ item }: { item: Item }) => (
   <>
     {item.what && <p>{item.what}</p>}
@@ -31,14 +35,20 @@ export const ItemWords = ({ item }: { item: Item }) => (
  *  put aside as not needed. */
 const decidedOnly = (item: Item): boolean => !!(item.approval || item.plan || item.talk || item.draft);
 
+/** Whether a yes to `item` is only the computer's to give: a plan, a
+ *  request to talk or a draft, which a phone may only turn down. */
+const yesThere = (item: Item): boolean => !!(item.plan || item.talk || item.draft);
+
 /** The answers `item` takes, each given in one tap: its choices, the one
  *  Desk suggests first among equals, and Done for what only the person
  *  does. `inline`, where it stands among other things rather than on a
- *  page of its own; `brief`, on a card of the list, without putting it off. */
+ *  page of its own; `brief`, on a card of the list, without putting it off.
+ *  What its computer said of an answer it took there (`how`) shows. */
 export function ItemAnswers({
   computer,
   item,
   at,
+  how,
   inline = false,
   brief = false,
   giving: { busy, away, settle },
@@ -46,14 +56,17 @@ export function ItemAnswers({
   computer: Computer;
   item: Item;
   at: string;
+  how?: Answered | undefined;
   inline?: boolean;
   brief?: boolean;
   giving: Giving;
 }) {
   const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
   const Last = inline || brief ? Beside : Foot;
+  const why = how?.state === "useComputer" ? how.why : yesThere(item) && item.choices.length > 0 ? `Saying yes to this takes Desk on ${computer.name}; saying no works here.` : null;
   return (
     <>
+      {why && <TakesComputer inline={inline || brief}>{why}</TakesComputer>}
       {item.choices.length > 0 && (
         <div className="choices" role="group" aria-label="Your answer">
           {item.choices.map((c) => (

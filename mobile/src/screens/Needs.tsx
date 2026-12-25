@@ -113,9 +113,9 @@ function Card({ waiting, computer, now }: { waiting: Waiting; computer: Computer
       )}
       <div className="need-answers">
         {waiting.from === "list" ? (
-          <ItemAnswers computer={computer} item={waiting.item} at={key} brief giving={giving} />
+          <ItemAnswers computer={computer} item={waiting.item} at={key} how={how} brief giving={giving} />
         ) : whole ? (
-          <FloorAnswers computer={computer} need={waiting.need} at={key} how={how} giving={giving} inline />
+          <FloorAnswers computer={computer} need={waiting.need} command={waiting.command} at={key} how={how} giving={giving} inline />
         ) : (
           <Button onPress={open}>Read it first</Button>
         )}
