@@ -78,10 +78,10 @@ const typingIn = (target: EventTarget | null): boolean =>
  *
  *  Scrolled up, the message you're reading keeps its place through any
  *  change of height above or below it. Held at the very end anyway (a
- *  kept place with little after it), it follows from there. Nothing but
- *  you moves it, so the webview's own scroll anchoring is off for it in
- *  CSS. With `fields` (a phone, whose keyboard takes room), a field in it
- *  being filled in stays in view and is never moved from.
+ *  kept place with little after it), it follows what's said next.
+ *  Nothing but you moves it, so the webview's own scroll anchoring is off
+ *  for it in CSS. With `fields` (a phone, whose keyboard takes room), a
+ *  field in it being filled in stays in view and is never moved from.
  *
  *  `place` is where you were reading, put back when the chat opens once
  *  that message is shown: until `settled` (the conversation read), a place
@@ -128,7 +128,7 @@ export function useFollowLatest({
     setAway(is);
   }, []);
   const see = (el: HTMLElement) => {
-    last.current = { top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight };
+    last.current = { top: Math.min(el.scrollTop, el.scrollHeight - el.clientHeight), height: el.scrollHeight, client: el.clientHeight };
   };
   const write = (el: HTMLElement, top: number) => {
     const was = el.scrollTop;
@@ -173,7 +173,7 @@ export function useFollowLatest({
           if (Math.abs(off) >= 1) write(el, el.scrollTop + off);
           if (!moved || ours.current === el.scrollTop) held.current = h;
         }
-      } else if (atEnd.current && now.current.live && !moved && (force || !field(el))) {
+      } else if (atEnd.current && now.current.live && moved >= 0 && (force || !field(el))) {
         const h = hand.current;
         const wait = Math.max(h.dragging ? GESTURE_MS : 0, h.upUntil - Date.now());
         // Your hand going up isn't fought: the end is followed again if

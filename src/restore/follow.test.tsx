@@ -11,6 +11,8 @@ import { useTurnSlot } from "./slot";
 const PANE_PX = 400;
 let paneHeight = PANE_PX;
 let scrolled = 0;
+// How far past the end the webview has the pane while it bounces.
+let bounce = 0;
 
 const heightOf = (el: Element): number =>
   el.classList.contains("turn-slot") ? Number.parseFloat((el as HTMLElement).style.height) || 0 : Number((el as HTMLElement).dataset.h ?? 0);
@@ -38,6 +40,7 @@ const resized = () => act(() => observers.forEach((o) => o()));
 
 beforeEach(() => {
   scrolled = 0;
+  bounce = 0;
   paneHeight = PANE_PX;
   observers = [];
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -51,10 +54,12 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function (this: HTMLElement) {
     if (!this.classList.contains("pane")) return 0;
     scrolled = Math.min(scrolled, maxTop());
-    return scrolled;
+    return scrolled + bounce;
   });
   vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation(function (this: HTMLElement, v: number) {
-    if (this.classList.contains("pane")) scrolled = Math.min(maxTop(), Math.max(0, v));
+    if (!this.classList.contains("pane")) return;
+    bounce = 0;
+    scrolled = Math.min(maxTop(), Math.max(0, v));
   });
   vi.stubGlobal(
     "ResizeObserver",
@@ -243,6 +248,32 @@ describe("scrolling away", () => {
     fireEvent.pointerUp(globalThis as unknown as Window);
     act(() => void vi.advanceTimersByTime(2_000));
     rerender(<Chat rows={[...rows(6), { id: "a", h: 1_200 }]} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("keeps following as a fling down bounces at the end while the reply grows", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    fireEvent.wheel(pane(), { deltaY: 200 });
+    bounce = 20;
+    fireEvent.scroll(pane());
+    bounce = 12;
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 122 }]} />);
+    fireEvent.scroll(pane());
+    bounce = 0;
+    act(() => void vi.advanceTimersByTime(2_000));
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 400 }]} />);
+    expect(fromEnd()).toBe(0);
+  });
+
+  it("keeps following when a scroll down meets what grew at the end before either is heard", () => {
+    const { rerender } = render(<Chat rows={[...rows(10), { id: "a", h: 100 }]} />);
+    document.querySelector<HTMLElement>('[data-message-id="a"]')!.dataset.h = "400";
+    fireEvent.wheel(pane(), { deltaY: 50 });
+    scrolled += 50;
+    rerender(<Chat rows={[...rows(10), { id: "a", h: 400 }]} />);
+    fireEvent.scroll(pane());
+    act(() => void vi.advanceTimersByTime(2_000));
+    grow("a", 700);
     expect(fromEnd()).toBe(0);
   });
 
