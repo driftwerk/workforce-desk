@@ -397,6 +397,7 @@ impl Hub {
         let is_live = self.line.live().any(|live| live == turn.reference);
         match answer {
             Some((_, true, why)) => {
+                self.line.let_go(&turn.reference);
                 self.past.insert(id, Past::Over);
                 acts.push(Act::Tell(Event::Failed { id, why }));
             }
