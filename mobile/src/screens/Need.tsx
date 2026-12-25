@@ -1,12 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
-import type { Need as Item, NeedAct } from "../../../src/needs/api";
 import { useComputer } from "../computers";
-import { actOn, decide, useLive, type Answered } from "../live";
+import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Bar, Button, Empty, Foot, TroubleCard } from "../ui";
+import { ItemAnswers, ItemWords, UseComputer, type Giving } from "../ItemAnswers";
 import { answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, sameAsk, titleOf, tooLongHere, toneOf, waitingOn, type Waiting } from "../waiting";
 
 /** One thing waiting on the person, as it was when they opened it, and its
@@ -71,19 +71,6 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
     </main>
   );
 }
-
-/** What stands in the way of an answer, and what follows one. */
-interface Giving {
-  busy: boolean;
-  away: boolean;
-  settle: (answer: Promise<boolean>) => void;
-}
-
-const UseComputer = ({ children }: { children: ReactNode }) => (
-  <section className="card">
-    <p>{children}</p>
-  </section>
-);
 
 function FloorNeed({ need, command }: { need: Need; command: string | null }) {
   const from = cameFrom(need);
@@ -177,66 +164,6 @@ function FloorAnswers({ computer, need, at, how, giving }: { computer: Computer;
               {label}
             </Button>
           ))}
-        </Foot>
-      )}
-    </>
-  );
-}
-
-const ItemWords = ({ item }: { item: Item }) => (
-  <>
-    {item.what && <p>{item.what}</p>}
-    {item.why && <p className="muted">{item.why}</p>}
-    {item.holdingUp && <p className="muted">Holding up: {item.holdingUp}</p>}
-  </>
-);
-
-function ItemAnswers({ computer, item, at, giving: { busy, away, settle } }: { computer: Computer; item: Item; at: string; giving: Giving }) {
-  const [picked, pick] = useState<string | null>(item.choices.find((c) => c.suggested)?.label ?? null);
-  const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
-  const decidedOnly = !!(item.approval || item.plan || item.talk || item.draft);
-  const elsewhere = decidedOnly || !!item.session;
-  const chosen = item.choices.some((c) => c.label === picked) ? picked : null;
-  return (
-    <>
-      {elsewhere && <UseComputer>Answer this in Desk on {computer.name}.</UseComputer>}
-      {!elsewhere && item.choices.length > 0 && (
-        <fieldset className="choices" disabled={busy || away}>
-          <legend className="heading">Your answer</legend>
-          {item.choices.map((c) => (
-            <label key={c.label} className="card choice">
-              <input type="radio" name={item.id} checked={chosen === c.label} onChange={() => pick(c.label)} />
-              <span>
-                <b>{c.label}</b>
-                {c.suggested && <span className="suggested">Suggested</span>}
-                {c.then && <span className="muted">{c.then}</span>}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-      )}
-      <div className="beside">
-        <Button busy={busy} disabled={away} onPress={() => act({ act: "snooze", until: "tomorrow" })}>
-          Tomorrow
-        </Button>
-        {!decidedOnly && (
-          <Button busy={busy} disabled={away} onPress={() => act({ act: "dismiss" })}>
-            Dismiss
-          </Button>
-        )}
-      </div>
-      {!elsewhere && (item.choices.length > 0 || item.forYou) && (
-        <Foot>
-          {item.choices.length > 0 && (
-            <Button kind="main" busy={busy} disabled={away || !chosen} onPress={() => chosen && act({ act: "answer", answer: chosen })}>
-              Answer
-            </Button>
-          )}
-          {item.forYou && (
-            <Button kind={item.choices.length > 0 ? "plain" : "main"} busy={busy} disabled={away} onPress={() => act({ act: "done" })}>
-              Done
-            </Button>
-          )}
         </Foot>
       )}
     </>

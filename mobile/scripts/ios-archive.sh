@@ -14,8 +14,7 @@ apple=src-tauri/gen/apple
 made=$(mktemp -d)
 trap 'rm -rf "$made"' EXIT
 
-sips -g hasAlpha "$apple/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png" | grep -q 'hasAlpha: no' ||
-  die "the icon has an alpha channel, which App Store Connect refuses"
+node scripts/ios-icon.mjs check "$apple/Assets.xcassets/AppIcon.appiconset"
 
 rm -rf "$apple"/build/*.xcarchive
 npm run tauri ios build -- --target aarch64 --archive-only --no-sign --ci \

@@ -1727,7 +1727,8 @@ export interface ChargeView {
 
 /** Where a turn, and anything it asks, can be found. */
 export type Place =
-  | { kind: "dm" }
+  /** `thread` when it's in a thread there; absent from older hubs. */
+  | { kind: "dm"; thread?: string | null }
   | { kind: "room"; room: string; thread: string | null }
   | { kind: "call" }
   | { kind: "session" }

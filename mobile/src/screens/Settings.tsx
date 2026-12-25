@@ -6,7 +6,7 @@ import { removeComputer, renameComputer, type Computer } from "../native";
 import { push } from "../nav";
 import { leftIn } from "../outbox";
 import { chooseTheme, useLooks, type Choice } from "../theme";
-import { useChats } from "../chat";
+import { NO_MESSAGES, useChats } from "../chat";
 import { Bar, Button, Sheet } from "../ui";
 import { linkWords, lostWords } from "../words";
 
@@ -66,7 +66,7 @@ function ComputerSheet({ computer, onClose }: { computer: Computer; onClose: () 
   const [name, setName] = useState(computer.name);
   const [removing, setRemoving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const lost = useChats((s) => lostWords(leftIn(s.chats[computer.id]?.outbox ?? [])));
+  const lost = useChats((s) => lostWords(leftIn(s.outboxes[computer.id] ?? NO_MESSAGES)));
   const done = (call: Promise<void>) => call.then(onClose, (e: unknown) => setProblem(said(e)));
   const words = name.trim();
   if (removing)

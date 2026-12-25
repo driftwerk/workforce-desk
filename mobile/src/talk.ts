@@ -4,6 +4,7 @@ import { HubError, hubCall } from "../../src/hub/client";
 import type { Engine } from "../../src/hub/types";
 import { computerOf, hubOf, isOnline } from "./computers";
 import { said } from "./errors";
+import { partsOf, withoutPlace } from "./keys";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { takingTurns } from "./turns";
 
@@ -43,23 +44,17 @@ const TALKS_HELD = 8;
 /** How many pages without a message are passed over for one tap. */
 const EMPTY_PAGES = 4;
 
-export const talkKey = (computer: string, session: string): string => `${computer}/${session}`;
 const talkOf = (key: string): Talk => useTalks.getState().talks[key] ?? NO_TALK;
 
-const parts = (key: string): { computer: string; session: string } => {
-  const at = key.indexOf("/");
-  return { computer: key.slice(0, at), session: key.slice(at + 1) };
-};
-
 const patch = (key: string, change: Partial<Talk>): void => {
-  const computer = computerOf(parts(key).computer);
+  const computer = computerOf(partsOf(key).place);
   if (!computer || computer.link === "removed") return;
   useTalks.setState(({ talks }) => ({ talks: { ...talks, [key]: { ...(talks[key] ?? NO_TALK), ...change } } }));
 };
 
 const readPage = async (key: string, before: string | null, passing = EMPTY_PAGES): Promise<Read<Said>> => {
-  const { computer, session } = parts(key);
-  const from = computerOf(computer);
+  const { place, id: session } = partsOf(key);
+  const from = computerOf(place);
   if (!from) throw new Error("the computer is gone");
   const query = new URLSearchParams({ limit: String(PAGE), ...(before ? { before } : {}) });
   const page = await hubCall<Read<Said>>(hubOf(from), "GET", `/api/desk/sessions/${encodeURIComponent(session)}/conversation?${query}`);
@@ -84,7 +79,7 @@ export const whyUnread = (e: unknown, engine: Engine, computer: string, has: boo
 
 /** Reads the end of a session's conversation again. */
 export const readTalk = takingTurns(async (key) => {
-  if (!isOnline(parts(key).computer)) return;
+  if (!isOnline(partsOf(key).place)) return;
   try {
     const page = await readPage(key, null);
     const was = talkOf(key).read;
@@ -98,7 +93,7 @@ export const readTalk = takingTurns(async (key) => {
  *  read again from its end. */
 export const readTalkBefore = async (key: string): Promise<void> => {
   const before = talkOf(key).read?.before;
-  if (!before || !isOnline(parts(key).computer)) return;
+  if (!before || !isOnline(partsOf(key).place)) return;
   try {
     const page = await readPage(key, before);
     const was = talkOf(key).read;
@@ -122,4 +117,4 @@ export const leaveTalk = (key: string): void =>
   });
 
 export const forgetTalks = (computer: string): void =>
-  useTalks.setState(({ talks }) => ({ talks: Object.fromEntries(Object.entries(talks).filter(([key]) => parts(key).computer !== computer)) }));
+  useTalks.setState(({ talks }) => ({ talks: withoutPlace(talks, computer) }));

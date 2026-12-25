@@ -106,7 +106,7 @@ export function Pair() {
       {step.type === "words" ? (
         <>
           <h1>Now allow it on your computer</h1>
-          <p className="muted lead">Check that it shows the same three words. If they differ, choose Decline there.</p>
+          <p className="muted lead">Check that it shows the same three words. If they differ, choose Don’t allow there.</p>
           <ul className="three-words">
             {step.words.map((w) => (
               <li key={w}>{w}</li>

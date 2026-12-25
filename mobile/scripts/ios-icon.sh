@@ -1,14 +1,8 @@
 #!/bin/bash
-# Draws the app's icon into the Xcode project. App Store Connect refuses one with
-# an alpha channel, which `tauri icon` always writes; JPEG has none to keep.
+# Draws the app's icon into the Xcode project. It has its own source: the Mac's
+# leaves a margin round its green square, which an iPhone fills in.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-npx tauri icon ../src-tauri/icons/icon.png --ios-color '#111210' --output src-tauri/gen/icons
-opaque=$(mktemp -d)
-trap 'rm -rf "$opaque"' EXIT
-sips -s format jpeg -s formatOptions 100 src-tauri/gen/icons/ios/*.png --out "$opaque" >/dev/null
-for icon in "$opaque"/*; do
-  name=$(basename "${icon%.*}")
-  sips -s format png "$icon" --out "src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/$name.png" >/dev/null
-done
+npx tauri icon icons/icon.svg --ios-color '#d4ff3a' --output src-tauri/gen/icons
+node scripts/ios-icon.mjs opaque src-tauri/gen/icons/ios src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset

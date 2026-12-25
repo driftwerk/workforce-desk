@@ -1,10 +1,10 @@
-/** A message to a boss that the conversation doesn't show yet. */
+/** A message to an agent that the conversation doesn't show yet. */
 export interface Outgoing {
   id: string;
   agent: string;
   text: string;
   at: string;
-  /** `waiting` to be sent; `held` by the computer until its boss is free;
+  /** `waiting` to be sent; `held` by the computer until its agent is free;
    *  `kept`, until the conversation shows it; `refused`; or `unsure`, sent
    *  before its computer was paired again, which can't tell whether it has
    *  it: the native side marks it so. */
@@ -42,7 +42,7 @@ export const reopened = (box: Outbox): Outbox => box.map((m) => (m.state === "se
 
 /** Whether a kept message known as `clientId` is the one sent as `id`: a
  *  computer keeps it under the id with a mark of its own before it. */
-const isCopy = (clientId: string | undefined, id: string): boolean => !!clientId && (clientId === id || clientId.endsWith(`:${id}`));
+export const isCopy = (clientId: string | undefined, id: string): boolean => !!clientId && (clientId === id || clientId.endsWith(`:${id}`));
 
 /** How many `box` holds that never left the phone, and how many were sent
  *  without an answer. */
