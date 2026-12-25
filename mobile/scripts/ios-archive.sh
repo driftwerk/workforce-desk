@@ -28,7 +28,17 @@ built="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist") $(plutil -ext
 [ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Info.plist")" = false ] ||
   die "the app doesn't carry the answer to Apple's encryption question, so TestFlight would ask it of every build"
 
+# Without it the app ends as it opens, and nothing here opens it.
+speech=$app/Frameworks/SherpaOnnxC.framework
+[ -f "$speech/SherpaOnnxC" ] || die "the speech library isn't in the app"
+[ "$(plutil -extract UIBackgroundModes.0 raw "$app/Info.plist")" = audio ] ||
+  die "a conversation would stop as the phone is locked"
+[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ] ||
+  die "iOS would end the app as it asks for the microphone"
+codesign --force --sign - "$speech"
 # Signing takes the entitlements from the app itself, so it carries them under a
 # signature that names nobody.
 codesign --force --sign - --entitlements "$apple"/*_iOS/*_iOS.entitlements "$app"
 tar -C "$made" -czf "$packed" Desk.xcarchive
+kilobytes() { du -sk "$1" | cut -f1; }
+echo "sizes in KB: the app $(kilobytes "$app"), of it the speech library $(kilobytes "$speech"); packed $(kilobytes "$packed")"

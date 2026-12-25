@@ -172,6 +172,7 @@ impl Progress<'_> {
 }
 
 /// `~/Library/Application Support/Desk/voice/models` (or under `DESK_HOME`).
+#[cfg(not(target_os = "ios"))]
 pub fn default_dir(paths: &desk_core::Paths) -> PathBuf {
     paths.root.join("voice").join("models")
 }

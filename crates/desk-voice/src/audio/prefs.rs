@@ -116,6 +116,7 @@ pub fn set(prefs: AudioPrefs) {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }
@@ -127,6 +128,7 @@ pub fn set_held(held: bool) {
 
 /// Whether the microphone is to be heard now: always, unless push to talk
 /// only is on and the key isn't held.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn hearing() -> bool {
     !PUSH_TO_TALK_ONLY.load(Ordering::SeqCst) || HELD.load(Ordering::SeqCst)
 }

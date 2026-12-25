@@ -116,8 +116,8 @@ jobs:
           tool: cargo-deny@0.20.2
       - run: cargo fmt --all --check
       # The rest is for iOS alone: mobile-ios.yml builds it.
-      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link --all-targets -- -D warnings
-      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link
+      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-sound --all-targets -- -D warnings
+      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-sound
       - run: cargo deny --config ../deny.toml check licenses
 
   mac:
