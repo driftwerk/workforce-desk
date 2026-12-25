@@ -75,9 +75,15 @@ let readsBegun = 0;
  *  begun by then: a read begun before is older than it. */
 const acted = new Map<string, { hubId: string; after: number; need: Need }>();
 
+/** Each hub's newest read kept, by when it began. */
+const landed = new Map<string, number>();
+
 /** `read`, the list of hub `hubId` its `begun`th read had, less what an
- *  act here left newer since that read began. */
-const fresher = (hubId: string, read: Need[], begun: number): Need[] => {
+ *  act here left newer since that read began; null when a read begun
+ *  after it was kept first. */
+const fresher = (hubId: string, read: Need[], begun: number): Need[] | null => {
+  if (begun < (landed.get(hubId) ?? 0)) return null;
+  landed.set(hubId, begun);
   for (const [key, a] of acted) if (a.hubId === hubId && a.after < begun) acted.delete(key);
   return read.map((x) => acted.get(heldKeyOf(hubId, x.id))?.need ?? x);
 };
@@ -88,7 +94,8 @@ export async function needsMoved(hub: HubAccount): Promise<void> {
   const begun = ++readsBegun;
   useNeedsYou.setState((s) => ({ reading: { ...s.reading, [hub.id]: true } }));
   try {
-    kept(hub.id, fresher(hub.id, await needsOf(hub).list(), begun));
+    const read = fresher(hub.id, await needsOf(hub).list(), begun);
+    if (read) kept(hub.id, read);
     useNeedsYou.setState((s) => ({ reads: { ...s.reads, [hub.id]: null } }));
   } catch (e) {
     console.warn(`couldn’t read what needs you on ${hub.label}:`, e);
@@ -206,5 +213,6 @@ export async function undoNeed(held: Held): Promise<void> {
 export const resetNeeds = (): void => {
   dialogsRead.clear();
   acted.clear();
+  landed.clear();
   useNeedsYou.setState(NONE);
 };
