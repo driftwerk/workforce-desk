@@ -18,8 +18,10 @@ const ofSession = (item: Item, need: Need): boolean => !!item.session && session
 
 /** Whether `item` gives the person what session `need` waits on them for,
  *  answered straight to the session: never a request it asks to allow,
- *  which only its own decision settles. */
-const asksFor = (item: Item, need: Need): boolean => ofSession(item, need) && need.answer.kind !== "decide";
+ *  which only its own decision settles, nor an item that decides something
+ *  else of its own. */
+const asksFor = (item: Item, need: Need): boolean =>
+  ofSession(item, need) && need.answer.kind !== "decide" && !(item.approval || item.plan || item.talk || item.draft);
 
 /** Whether `item` is the list's word of the request session `need` asks to
  *  allow. */
@@ -53,6 +55,10 @@ export const together = <N extends Need>(needs: readonly N[], items: readonly It
   }, []);
   return [...paired, ...live.filter((i) => !paired.some((p) => p.item === i)).map((item): Together<N> => ({ need: null, item }))];
 };
+
+/** Whether `item`, settled, settled `need` too: it decided it, or gave
+ *  the session its answer. */
+export const settles = (item: Item, need: Need): boolean => decidedBy(item, need) || (answersFor(item, need) && item.state === "answered");
 
 /** Whether it is put off: its item is snoozed, and its need too where that
  *  item decides it. */

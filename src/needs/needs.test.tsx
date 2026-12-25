@@ -312,6 +312,39 @@ describe("the sidebar", () => {
     expect(screen.getByRole("button", { name: /^Allow “Run npm test\?”/ })).toBeTruthy();
   });
 
+  it("keeps a session's request to allow while only another of its approvals was settled", async () => {
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [approval("p-1", "s-1", { ask: "Run npm test?" })], asOf: new Date(NOW).toISOString() })) } });
+    hub.items = [need("i", { kind: "approval", session: "s-1", state: "answered", settledAt: new Date(NOW + 60_000).toISOString() })];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    expect(screen.getByRole("button", { name: /^Allow “Run npm test\?”/ })).toBeTruthy();
+  });
+
+  it("takes a session's question as settled only once the list's item answered it", async () => {
+    const ask = floorNeed("q-1", session("s-1"), { ask: "Ship it?" });
+    const choices = [{ label: "Ship it", suggested: true }];
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [ask], asOf: new Date(NOW).toISOString() })) } });
+    const settledAt = new Date(NOW + 60_000).toISOString();
+    hub.items = [need("i", { session: "s-1", choices, state: "dismissed", settledAt })];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    expect(screen.getByText("Ship it?")).toBeTruthy();
+    cleanup();
+    hub.items = [need("i", { session: "s-1", choices, state: "answered", settledAt })];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    expect(screen.queryByText("Ship it?")).toBeNull();
+  });
+
+  it("never lets a plan of a session's stand for the question the session asks", async () => {
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [floorNeed("q-1", session("s-1"), { ask: "Ship it?" })] })) } });
+    hub.items = [need("i", { session: "s-1", title: "Run the nightly plan?", plan: { id: "p1", revision: 1 } as never, choices: [{ label: "Approve and run", suggested: true }] })];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    expect(screen.getByText("Ship it?")).toBeTruthy();
+    expect(screen.getByText("Run the nightly plan?")).toBeTruthy();
+  });
+
   it("answers once, however fast it is clicked", async () => {
     hub.items = [need("a")];
     await needsMoved(dw);
