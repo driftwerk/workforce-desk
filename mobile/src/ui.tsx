@@ -27,9 +27,22 @@ export function Button({
   );
 }
 
-export function IconButton({ icon, label, disabled = false, onPress }: { icon: IconName; label: string; disabled?: boolean; onPress: () => void }) {
+export function IconButton({
+  icon,
+  label,
+  marked = false,
+  disabled = false,
+  onPress,
+}: {
+  icon: IconName;
+  label: string;
+  /** Whether something behind it needs the person: `label` says what. */
+  marked?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
   return (
-    <button type="button" className="icon-button" aria-label={label} disabled={disabled} onClick={onPress}>
+    <button type="button" className="icon-button" data-marked={marked || undefined} aria-label={label} disabled={disabled} onClick={onPress}>
       <Icon name={icon} />
     </button>
   );

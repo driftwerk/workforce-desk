@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { draft, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats, type Chat } from "../chat";
+import { draft, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Chat } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
@@ -10,16 +10,25 @@ import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
 import type { Computer } from "../native";
 import { push, useNav } from "../nav";
-import { canTakeBack, isTheirs, type Outbox, type Outgoing } from "../outbox";
+import { canTakeBack, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
 import { useShown } from "../shown";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
+import { lostWords } from "../words";
 import { Markdown } from "../Markdown";
 import { NoAgents } from "./Agents";
 
 const LISTEN_MS = 3_000;
 const REPLY_WITHIN_MS = 120_000;
 
-const ChooseButton = () => <IconButton icon="agents" label="Choose an agent" onPress={() => push({ page: "agents" })} />;
+const chooseAgent = (): void => push({ page: "agents" });
+
+const UNSETTLED = "A message to another agent wasn’t sent, or may not have been";
+
+/** Takes the person to the agents, and says when a message to one that
+ *  isn't shown is theirs to settle. */
+function ChooseButton({ marked }: { marked: boolean }) {
+  return <IconButton icon="agents" label={marked ? `Choose an agent. ${UNSETTLED}` : "Choose an agent"} marked={marked} onPress={chooseAgent} />;
+}
 
 export function ChatTab() {
   const computers = paired(useComputers((s) => s.list));
@@ -42,35 +51,38 @@ export function ChatTab() {
 function Nobody({ computer }: { computer: Computer }) {
   const desk = useLive((s) => s.desks[computer.id]);
   const outbox = useChats((s) => s.outboxes[computer.id] ?? NO_MESSAGES);
+  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => partsOf(key).place === computer.id));
+  const offers = !!desk?.floor && agentsOn(desk).length > 0;
   return (
     <main className="screen">
-      <Bar title="Chat" note={computer.name} onBack={null} action={<ChooseButton />} />
+      <Bar title="Chat" note={computer.name} onBack={null} action={!offers && <ChooseButton marked={elsewhere} />} />
       <TroubleCard computer={computer} strip />
-      {desk?.floor && agentsOn(desk).length > 0 ? (
+      {offers ? (
         <>
           <Empty title="Who do you want to talk to?" />
-          <Button kind="main" onPress={() => push({ page: "agents" })}>
+          <Button kind="main" onPress={chooseAgent}>
             Choose an agent
           </Button>
+          {elsewhere && <p className="problem">{UNSETTLED}.</p>}
         </>
       ) : (
         <NoAgents computer={computer} desk={desk} />
       )}
-      <Unsent computer={computer} box={outbox} />
+      <Unsent computer={computer} box={outbox} named />
     </main>
   );
 }
 
 /** Reads again while an answer is on its way: a phone hears that one came,
  *  not each word as it's written. */
-const useListening = (computer: Computer, key: string, on: boolean): void =>
+const useListening = (computer: Computer, key: string, isBoss: boolean, on: boolean): void =>
   useEffect(() => {
     if (!on || computer.link !== "online") return;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void Promise.all([readFloor(computer.id), readChat(key)]);
+      if (document.visibilityState === "visible") void Promise.all([...(isBoss ? [readFloor(computer.id)] : []), readChat(key)]);
     }, LISTEN_MS);
     return () => clearInterval(timer);
-  }, [computer, key, on]);
+  }, [computer, key, isBoss, on]);
 
 const hearFront = (heard: () => void): (() => void) => {
   document.addEventListener("visibilitychange", heard);
@@ -103,7 +115,8 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   const agent = agentOn(desk, agentId, chat.name);
   const { boss, reach } = agent;
   const name = agent.name ?? "This agent";
-  const isRead = useLive((s) => s.fresh[id]?.needs === "read");
+  const isRead = useLive((s) => s.fresh[id]?.floor === "read");
+  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => key === at));
   const online = computer.link === "online";
   const read = chat.read ?? NOTHING_READ;
   const messages = shownIn(read.messages);
@@ -114,7 +127,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   useEffect(() => {
     if (online) resume(at);
   }, [at, online]);
-  useListening(computer, at, useAwaited(last) || working);
+  useListening(computer, at, boss !== null, useAwaited(last) || working);
   const [atEnd, setAtEnd] = useState(true);
   const covered = useNav((s) => s.over.length > 0);
   const inView = useInFront() && atEnd && !covered;
@@ -133,7 +146,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         action={
           <>
             {working && <IconButton icon="stop" label={`Stop ${name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
-            <ChooseButton />
+            <ChooseButton marked={elsewhere} />
           </>
         }
       />
@@ -156,7 +169,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </p>
         )}
       </Log>
-      {reach === "readOnly" || reach === "gone" ? <Unreached name={name} place={place} reach={reach} /> : <Composer to={name} at={at} />}
+      {reach === "readOnly" || reach === "gone" ? <Unreached at={at} name={name} place={place} reach={reach} box={box} /> : <Composer to={name} at={at} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
           <p>It stops what it’s doing now. Its sessions carry on.</p>
@@ -182,20 +195,41 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
 
 /** Why a conversation shows nothing. */
 function Quiet({ agent: { boss, reach }, name, chat, online }: { agent: Agent; name: string; chat: Chat; online: boolean }) {
-  if (chat.read) return boss ? <Empty title={`Say something to ${name}`}>It runs your sessions and answers here.</Empty> : <Empty title="Nothing said yet" />;
+  if (chat.read && reach === "takes") return <Empty title={`Say something to ${name}`}>{boss ? "It runs your sessions and answers here." : "It answers here."}</Empty>;
+  if (chat.read) return <Empty title="Nothing said yet" />;
   if (reach === "gone") return <Empty title="This phone kept nothing of this conversation" />;
   if (!online) return <Empty title="This phone hasn’t read this conversation yet" />;
   return chat.problem ? null : <Empty title="Getting the conversation…" />;
 }
 
-/** Why there is nowhere to write to an agent. */
-const Unreached = ({ name, place, reach }: { name: string; place: string; reach: Exclude<Agent["reach"], "takes" | "unknown"> }) => (
-  <p className="strip" role="status">
-    {reach === "gone"
-      ? `${name} is no longer on ${place}. Choose another agent to talk to.`
-      : `${name} can’t take messages from a phone yet: only bosses can. Talk to it in Desk on ${place}.`}
-  </p>
-);
+/** Why there is nowhere to write to an agent, and letting go of one that is
+ *  gone. */
+function Unreached({ at, name, place, reach, box }: { at: string; name: string; place: string; reach: "readOnly" | "gone"; box: Outbox }) {
+  const [asked, ask] = useState(false);
+  if (reach === "readOnly")
+    return (
+      <p className="strip" role="status">
+        {name} can’t take messages from a phone. Talk to it in Desk on {place}.
+      </p>
+    );
+  return (
+    <>
+      <p className="strip" role="status">
+        {name} is no longer on {place}. Choose another agent to talk to.
+      </p>
+      <Button onPress={() => ask(true)}>Remove from this phone</Button>
+      {asked && (
+        <Sheet title={`Remove ${name}?`} onClose={() => ask(false)}>
+          <p>What this phone kept of your conversation is deleted. {lostWords(leftIn(box))}</p>
+          <Button kind="danger" onPress={() => void forgetAgent(at)}>
+            Remove
+          </Button>
+          <Button onPress={() => ask(false)}>Keep it</Button>
+        </Sheet>
+      )}
+    </>
+  );
+}
 
 const Message = memo(function Message({ message: m }: { message: ChatMessage }) {
   const mine = m.role === "user";
@@ -214,17 +248,18 @@ const Message = memo(function Message({ message: m }: { message: ChatMessage }) 
 const STANDS: Record<Outgoing["state"], string> = {
   waiting: "Waiting to send",
   sending: "Sending…",
-  held: "On its way: your boss is busy",
+  held: "On its way: it’s still busy",
   kept: "Sent",
   refused: "Not sent",
   unsure: "May already have been sent",
 };
 
-/** What the person wrote that the conversation doesn't show yet. */
-const Unsent = ({ computer, box }: { computer: Computer; box: Outbox }) => (
+/** What the person wrote that the conversation doesn't show yet; `named`,
+ *  with who each is for. */
+const Unsent = ({ computer, box, named = false }: { computer: Computer; box: Outbox; named?: boolean }) => (
   <>
     {box.map((m) => (
-      <Waiting key={m.id} computer={computer} message={m} />
+      <Waiting key={m.id} computer={computer} message={m} named={named} />
     ))}
     {computer.link !== "online" && box.some((m) => m.state === "waiting") && (
       <p className="muted note">What waits here goes when {computer.name} is back.</p>
@@ -232,12 +267,15 @@ const Unsent = ({ computer, box }: { computer: Computer; box: Outbox }) => (
   </>
 );
 
-function Waiting({ computer, message: m }: { computer: Computer; message: Outgoing }) {
+function Waiting({ computer, message: m, named }: { computer: Computer; message: Outgoing; named: boolean }) {
   const key = keyOf(computer.id, m.agent);
+  const was = useChats((s) => s.chats[key]?.name ?? null);
+  const to = useLive((s) => agentOn(s.desks[computer.id], m.agent, was).name);
   return (
     <div className="outgoing">
       <p className="bubble">{m.text}</p>
       <p className={isTheirs(m) ? "problem" : "muted"} role="status">
+        {named && `To ${to ?? "an agent that’s gone"} · `}
         {STANDS[m.state]}
         {m.why && `: ${m.why}`}
       </p>
