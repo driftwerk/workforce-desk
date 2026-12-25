@@ -8,8 +8,8 @@ import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types"
 import { HubLink } from "../../src/hubs/link";
 import { needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
-import { mainBoss } from "./boss";
-import { forgetChat, restoreChat, resumeChat } from "./chat";
+import type { Listed } from "./agents";
+import { forgetChats, restoreChat, resumeChats } from "./chat";
 import { computerOf, hubOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import type { Computer } from "./native";
@@ -23,11 +23,14 @@ export interface Desk {
   sessions?: Record<string, Session>;
   floor?: FloorView;
   items?: Item[];
-  /** The person's own agent, read while no boss is over everything: null
-   *  when they have none. */
+  /** The agents the person may see there. */
+  agents?: Listed[];
+  /** The person's own agent, as an earlier version of the app kept it. */
   own?: string | null;
   appearance?: Appearance | null;
 }
+
+export type Reading = "unread" | "read" | "failed";
 
 /** How much of a `Desk` is so now, rather than what was last known. */
 export interface Fresh {
@@ -35,13 +38,17 @@ export interface Fresh {
   sessions: boolean;
   /** How the last reading of what waits on the person went, since it
    *  connected. */
-  needs: "unread" | "read" | "failed";
+  needs: Reading;
+  /** The same of its floor alone: its bosses, and what they are doing. */
+  floor: Reading;
+  /** The same of its agents. */
+  agents: Reading;
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", conversations: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
 
 /** How an answer the person gave stands: on its way, one only their
  *  computer can take, or not taken. */
@@ -96,22 +103,20 @@ const reading = (what: string, read: (hub: HubRef) => Promise<Partial<Desk>>): (
     }
   });
 
-/** The person's own agent, as the hub picks it. */
-const defaultAgent = async (hub: HubRef): Promise<string | null> => {
-  const { agents } = await hubCall<{ agents: { id: string; default?: boolean }[] }>(hub, "GET", "/api/agents");
-  return agents.find((a) => a.default)?.id ?? null;
+const readBosses = reading("the floor", async (hub) => ({ floor: await floorOf(hub).floor(startOfLocalDay()) }));
+
+export const readFloor = async (id: string): Promise<boolean> => {
+  const read = await readBosses(id);
+  freshen(id, { floor: read ? "read" : "failed" });
+  return read;
 };
 
-export const readFloor = reading("the floor", async (hub) => {
-  const floor = await floorOf(hub).floor(startOfLocalDay());
-  if (!floor.bosses?.length || mainBoss(floor.bosses)) return { floor };
-  try {
-    return { floor, own: await defaultAgent(hub) };
-  } catch (e) {
-    console.warn("the person’s agents couldn’t be read:", e);
-    return { floor };
-  }
+const readRoster = reading("the person’s agents", async (hub) => {
+  const { agents } = await hubCall<{ agents: (Pick<Listed, "id" | "takesPhoneMessages"> & { name?: string | null; default?: boolean })[] }>(hub, "GET", "/api/agents");
+  return { agents: agents.map((a) => ({ id: a.id, name: a.name || a.id, default: !!a.default, takesPhoneMessages: a.takesPhoneMessages })) };
 });
+
+export const readAgents = async (id: string): Promise<void> => freshen(id, { agents: (await readRoster(id)) ? "read" : "failed" });
 
 const readItems = reading("what needs you", async (hub) => ({ items: await needsOf(hub).list() }));
 
@@ -125,20 +130,24 @@ const readAppearance = reading("how Desk looks", async (hub) => {
   return { appearance: appearanceOf(appearance) };
 });
 
+const onEveryOnline = (read: (id: string) => Promise<void>) => async (): Promise<void> => {
+  const online = paired(useComputers.getState().list).filter((c) => c.link === "online");
+  await Promise.all(online.map((c) => read(c.id)));
+};
+
 /** Reads what waits on the person again, on every computer online. */
-export const refreshNeeds = (): Promise<void> =>
-  Promise.all(
-    paired(useComputers.getState().list)
-      .filter((c) => c.link === "online")
-      .map((c) => readNeeds(c.id)),
-  ).then(() => undefined);
+export const refreshNeeds = onEveryOnline((id) => readNeeds(id));
+
+/** Reads who the person can talk to again, on every computer online. */
+export const refreshAgents = onEveryOnline(async (id) => void (await Promise.all([readFloor(id), readAgents(id)])));
 
 const hear = (computer: Computer): (() => void) => {
   const hub = hubOf(computer);
   const moved = () => {
     const floor = readFloor(computer.id);
-    void floor.then(() => resumeChat(computer.id));
+    void floor.then(() => resumeChats(computer.id));
     void readNeeds(computer.id, floor);
+    void readAgents(computer.id);
   };
   const stopEvents = new DeskHub(pairedHub(hub)).events(
     (e) => patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) })),
@@ -176,15 +185,15 @@ const begin = async (id: string): Promise<void> => {
     desks: kept ? { ...desks, [id]: { ...kept, ...desks[id] } } : desks,
     restored: { ...restored, [id]: true },
   }));
-  await restoreChat(id);
-  resumeChat(id);
+  await restoreChat(id, kept);
+  resumeChats(id);
 };
 
 const forget = (id: string): void => {
   following.get(id)?.stop?.();
   following.delete(id);
   forgetSaves(id);
-  forgetChat(id);
+  forgetChats(id);
   forgetTalks(id);
   leaveComputer(id);
   useLive.setState(({ desks, restored, fresh, answers }) => ({

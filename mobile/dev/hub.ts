@@ -10,9 +10,12 @@ export interface Person {
   needs: Need[];
   items: Item[];
   bosses: BossView[];
+  /** What was said with the first of the bosses. */
   messages: HubMessage[];
+  /** What was said with each other agent, by its id. */
+  dms: Record<string, HubMessage[]>;
   /** Their agents, one of them theirs by default. */
-  agents: { id: string; name: string; default: boolean }[];
+  agents: { id: string; name: string; default: boolean; takesPhoneMessages?: boolean }[];
   /** What was said in each session, by its id. */
   talks: Record<string, Said[]>;
 }
@@ -95,16 +98,22 @@ export class SharedHub {
     };
   }
 
-  private say(person: string, { id, text }: { id: string; text: string }): Reply {
+  /** What `person` and `agent` said to each other. */
+  saidWith(person: string, agent: string): HubMessage[] {
+    const { bosses, messages, dms } = this.people[person]!;
+    return dms[agent] ?? (agent === bosses[0]?.agent ? messages : []);
+  }
+
+  private say(person: string, agent: string, { id, text }: { id: string; text: string }): Reply {
     const next = this.says.shift();
     if (next === "lost") throw "The connection was lost.";
     if (next && next !== "keptButLost") return next;
     const client_id = `theirs:phone:0:${id}`;
-    this.change(person, ({ messages }) => ({
-      messages: messages.some((m) => m.client_id === client_id)
-        ? messages
-        : [...messages, { id: `row-${messages.length}`, from: "user", text, at: new Date().toISOString(), client_id }],
-    }));
+    const was = this.saidWith(person, agent);
+    const said = was.some((m) => m.client_id === client_id)
+      ? was
+      : [...was, { id: `${agent}-row-${was.length}`, from: "user", text, at: new Date().toISOString(), client_id }];
+    this.change(person, ({ bosses, dms }) => (agent === bosses[0]?.agent && !dms[agent] ? { messages: said } : { dms: { ...dms, [agent]: said } }));
     if (next === "keptButLost") throw "The connection was lost.";
     return ok({ kept: true });
   }
@@ -128,8 +137,8 @@ export class SharedHub {
     return { status: 204 };
   }
 
-  private page(person: string, query: URLSearchParams): Reply {
-    const { messages } = this.people[person]!;
+  private page(person: string, agent: string, query: URLSearchParams): Reply {
+    const messages = this.saidWith(person, agent);
     const before = query.get("before");
     const until = before ? messages.findIndex((m) => m.id === before) : messages.length;
     const from = Math.max(0, until - Number(query.get("limit") ?? 50));
@@ -168,16 +177,22 @@ export class SharedHub {
     if (route === "GET /api/desk/appearance") return ok({ appearance: this.appearance });
     if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });
     if (route === "POST /api/desk/needs/decide") return this.decide(person, body as { at: DecideRef; choice: string });
-    const [, boss] = /^\/api\/desk\/(?:dm|conversations)\/([^/]+)\/?/.exec(pathname) ?? [];
-    if (boss && !mine.bosses.some((b) => b.agent === boss)) return refused(403, "That isn't a boss.", "phone_not_allowed");
-    if (boss && route === `POST /api/desk/dm/${boss}/say`) return this.say(person, body as { id: string; text: string });
-    if (boss && route === `POST /api/desk/dm/${boss}/stop`) {
-      const stopped = mine.bosses[0]?.state === "working";
-      this.change(person, ({ bosses }) => ({ bosses: bosses.map((b) => ({ ...b, state: "idle" })) }));
-      return ok({ stopped });
+    const [, of, at, what] = /^\/api\/desk\/(dm|conversations)\/([^/]+)(?:\/(\w+))?$/.exec(pathname) ?? [];
+    const agent = decodeURIComponent(at ?? "");
+    if (of === "dm") {
+      const boss = mine.bosses.find((b) => b.agent === agent);
+      if (!(mine.agents.find((a) => a.id === agent)?.takesPhoneMessages ?? boss)) return refused(404, "There is no such boss on this Desk.");
+      if (route.startsWith("POST") && what === "say") return this.say(person, agent, body as { id: string; text: string });
+      if (route.startsWith("POST") && what === "stop") {
+        this.change(person, ({ bosses }) => ({ bosses: bosses.map((b) => (b === boss ? { ...b, state: "idle" } : b)) }));
+        return ok({ stopped: boss?.state === "working" });
+      }
     }
-    if (boss && route === `GET /api/desk/conversations/${boss}`) return this.page(person, searchParams);
-    if (boss && route === `PUT /api/desk/conversations/${boss}/read`) return { status: 204 };
+    if (of === "conversations") {
+      if (![...mine.agents.map((a) => a.id), ...mine.bosses.map((b) => b.agent)].includes(agent)) return refused(404, `no agent named "${agent}"`);
+      if (method === "GET" && !what) return this.page(person, agent, searchParams);
+      if (method === "PUT" && what === "read") return { status: 204 };
+    }
     return refused(403, "This phone can't do that.", "phone_not_allowed");
   }
 }

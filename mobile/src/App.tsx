@@ -4,6 +4,7 @@ import { openComputers } from "./native";
 import { Icon, type IconName } from "./icons";
 import { heardNews, useLive } from "./live";
 import { push, show, useNav, type Page, type Tab } from "./nav";
+import { Agents } from "./screens/Agents";
 import { ChatTab } from "./screens/Chat";
 import { NeedPage } from "./screens/Need";
 import { Needs, useCount } from "./screens/Needs";
@@ -30,6 +31,8 @@ const Over = ({ page }: { page: Page }) => {
       return <SessionPage computer={page.computer} id={page.id} />;
     case "need":
       return <NeedPage computer={page.computer} need={page.key} />;
+    case "agents":
+      return <Agents />;
     case "settings":
       return <Settings />;
     case "pair":
