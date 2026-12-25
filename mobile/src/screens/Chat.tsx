@@ -15,7 +15,7 @@ import { canTakeBack, isTheirs, leftIn, type Outbox, type Outgoing } from "../ou
 import { useShown } from "../shown";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
 import { lostWords } from "../words";
-import { Answerable, Markdown } from "../Markdown";
+import { Reply } from "../Reply";
 import { NoAgents } from "./Agents";
 
 const LISTEN_MS = 3_000;
@@ -136,7 +136,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
   const days = daysOver(messages);
-  const lastTheirs = messages.findLastIndex((m) => m.role === "user");
+  const lastTheirs = box.length > 0 ? messages.length : messages.findLastIndex((m) => m.role === "user");
   const formsDone = useMemo(() => {
     const unsent = outbox.filter((m) => m.agent === agentId).map((m) => ({ id: m.id, role: "user" as const, content: m.text }));
     return formsAnswered([...read.messages, ...unsent]);
@@ -165,7 +165,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message message={m} answered={formsDone.has(m.id) || exerciseAnswered(m, i, lastTheirs)} submit={canWrite ? submit : undefined} />
+            <Message at={at} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs)} submit={canWrite ? submit : undefined} />
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
@@ -243,12 +243,21 @@ function Unreached({ at, name, place, reach, box }: { at: string; name: string; 
  *  summary without the values under it. */
 const asRead = (text: string): string => formAnswerParts(text)?.summary ?? text;
 
-const Message = memo(function Message({ message: m, answered, submit }: { message: ChatMessage; answered: boolean; submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean> }) {
+interface Shown {
+  at: string;
+  message: ChatMessage;
+  /** Which of its forms were answered. */
+  answered?: readonly boolean[];
+  /** Whether its exercises were. */
+  practised: boolean;
+  submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
+}
+
+const Message = memo(function Message({ at, message: m, answered, practised, submit }: Shown) {
   const mine = m.role === "user";
-  const words = <Markdown text={m.content} />;
   return (
     <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
-      {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : submit ? <Answerable answered={answered} submit={submit}>{words}</Answerable> : words)}
+      {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {m.attachments?.map((a) => (
         <p key={a.artifact_id} className="muted">
           {a.filename || "A file"} · open it on your computer

@@ -768,6 +768,68 @@ describe("a form in a chat", () => {
     expect(city().disabled).toBe(false);
   });
 
+  it("keeps what was filled in wherever the person goes in the app", async () => {
+    await chat({}, [{ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } }]);
+    const away = async () => {
+      tab(/Sessions/);
+      tab(/Chat/);
+      await screen.findByLabelText(/^City/);
+    };
+    const all = () => ({
+      city: city().value,
+      nights: screen.getByLabelText<HTMLInputElement>("Nights").value,
+      from: screen.getByLabelText<HTMLInputElement>("From").value,
+      class: screen.getByLabelText<HTMLSelectElement>("Class").value,
+      ticked: ["Aisle", "Window", "Bike", "Dog", "Flexible ticket"].filter((name) => screen.getByLabelText<HTMLInputElement>(name).checked),
+    });
+    fill();
+    const filled = all();
+    await away();
+    expect(all()).toEqual(filled);
+    press("Book it");
+    await screen.findByText("Not sent: This phone can’t do that.");
+    await away();
+    press("Don’t send");
+    await waitFor(() => expect(button("Book it").disabled).toBe(false));
+    expect(all()).toEqual(filled);
+    expect(filled).toEqual({ city: "Leeds", nights: "2", from: "2027-01-04", class: "First", ticked: ["Window", "Dog", "Flexible ticket"] });
+  });
+
+  it("locks each of two forms in a message as it is answered, and no other", async () => {
+    const one = (title: string, name: string) => `\`\`\`wf-form\n${JSON.stringify({ title, submit_label: `Send ${title}`, fields: [{ name, label: name, type: "text" }] })}\n\`\`\``;
+    const hub = hubOf({ messages: [{ ...asked, text: `First\n\n${one("Trip", "Town")}\n\nThen\n\n${one("Stay", "Hotel")}` }] as Person["messages"] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    fireEvent.change(await screen.findByLabelText("Town"), { target: { value: "Leeds" } });
+    press("Send Trip");
+    await waitFor(() => expect(saysSent(hub)).toHaveLength(1));
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect((await screen.findByLabelText<HTMLInputElement>("Town")).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Hotel").disabled).toBe(false);
+    expect(button("Send Stay").disabled).toBe(false);
+  });
+
+  it("stays sent when more was said than the phone reads at once", async () => {
+    const hub = await chat();
+    hub.fails.set("GET /api/desk/conversations/desk", { status: 200, body: { messages: [{ id: "later", from: "agent", text: "Later", at: "2026-12-25T10:00:00Z" }], more: true } });
+    fill();
+    press("Book it");
+    await waitFor(() => expect(said()).toHaveLength(1));
+    await screen.findByText("Later");
+    expect(screen.queryByRole("button", { name: "Book it" })).toBeNull();
+  });
+
+  it("holds an exercise done offline as done", async () => {
+    const quiz = { ...asked, text: '```wf-learn\n{"kind":"qa","lang":"pt-BR","question":"O que você fez?"}\n```' };
+    const hub = hubOf({ messages: [quiz] as Person["messages"] });
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "desk", text: "My answers", at: "", state: "refused", tried: true }]));
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByText("My answers");
+    expect(await screen.findByText("This question was answered already.")).toBeDefined();
+  });
+
   it("shows as answered when it was on the computer", async () => {
     const answer = { id: "a-1", from: "user", text: formAnswer('Submitted "Trip"\n- City: York', { city: "York", flexible: false }), at: "2026-12-25T09:01:00Z" };
     await chat({ messages: [asked, answer] as Person["messages"] });

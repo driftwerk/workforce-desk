@@ -23,37 +23,76 @@ export function formAnswerParts(text: string): { summary: string; values: string
 
 type Said = Pick<ChatMessage, "id" | "role" | "content">;
 
-const FORM = /^ {0,3}(`{3,})wf-form[^\n]*\n([\s\S]*?)\n {0,3}\1`*[ \t]*$/gm;
+/** A form in a message, at the lines from `from` up to `to` of it. */
+export interface FormBlock {
+  form: FormSpec;
+  /** As the agent wrote it. */
+  payload: Record<string, unknown>;
+  from: number;
+  to: number;
+  /** In a list or a quote. */
+  nested: boolean;
+}
 
-const formsIn = (text: string): FormSpec[] =>
-  [...text.matchAll(FORM)].flatMap(([, , payload]) => {
-    const form = validateForm(parsePayload(payload!));
-    return form.ok ? [form.spec] : [];
-  });
+const OPENS = /^((?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)([^`]*)$/;
+
+const blockOf = (payload: string, at: Pick<FormBlock, "from" | "to" | "nested">): FormBlock[] => {
+  const written = parsePayload(payload);
+  const form = validateForm(written);
+  return form.ok ? [{ form: form.spec, payload: written as Record<string, unknown>, ...at }] : [];
+};
+
+/** The forms in a message, in order: a sample of one in a longer block of
+ *  code isn't one. The last may be left open, as it is while it's said. */
+export const formsIn = (text: string): FormBlock[] => {
+  const lines = text.split(/\r?\n/);
+  const found: FormBlock[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const [, before = "", fence = "", word] = OPENS.exec(lines[i]!) ?? [];
+    if (!fence) continue;
+    const nested = !/^ {0,3}$/.test(before);
+    const inside = nested ? /^[ \t>]*/ : /^ {0,3}(?=[`~])/;
+    const from = i;
+    const body: string[] = [];
+    let closed = false;
+    while (!closed && ++i < lines.length) {
+      const line = lines[i]!.replace(inside, "");
+      if (nested && /^[^ \t>]/.test(lines[i]!)) break;
+      closed = line.startsWith(fence) && line.replaceAll(fence[0]!, "").trim() === "";
+      if (!closed) body.push(line);
+    }
+    const to = closed ? i + 1 : i;
+    if (!closed) i--;
+    if (word === "wf-form") found.push(...blockOf(body.join("\n"), { from, to, nested }));
+  }
+  return found;
+};
 
 /** Whether `answer` is what filling in `form` says: the form's name, and
  *  values for its fields alone. */
-const answers = (form: FormSpec, answer: { summary: string; values: string }): boolean =>
-  answer.summary.split("\n", 1)[0] === `Submitted "${form.title ?? "form"}"` &&
-  Object.keys(JSON.parse(answer.values) as object).every((name) => form.fields.some((field) => field.name === name));
+const answers = (form: FormSpec, { summary, values }: { summary: string; values: string }): boolean =>
+  `${summary}\n`.startsWith(`Submitted "${form.title ?? "form"}"\n`) &&
+  Object.keys(JSON.parse(values) as object).every((name) => form.fields.some((field) => field.name === name));
 
-/** The messages of a conversation, oldest first, whose forms have all been
- *  answered in it, on whichever device: each answer is to the last form
- *  before it that it fits and that had none. */
-export const formsAnswered = (messages: readonly Said[]): ReadonlySet<string> => {
-  const open: { id: string; form: FormSpec }[] = [];
-  const asked = new Set<string>();
+/** Which forms of each message that has any were answered, by the message's
+ *  id and in their order, on whichever device: each answer in `messages`,
+ *  oldest first, is to the last form before it that it fits and that had
+ *  none. */
+export const formsAnswered = (messages: readonly Said[]): ReadonlyMap<string, readonly boolean[]> => {
+  const asked: { form: FormSpec; done: boolean[]; n: number }[] = [];
+  const all = new Map<string, boolean[]>();
   for (const { id, role, content } of messages) {
-    if (role === "assistant")
-      formsIn(content).forEach((form) => {
-        open.push({ id, form });
-        asked.add(id);
-      });
+    const blocks = role === "assistant" && content.includes("wf-form") ? formsIn(content) : [];
+    if (blocks.length) {
+      const done = blocks.map(() => false);
+      all.set(id, done);
+      asked.push(...blocks.map(({ form }, n) => ({ form, done, n })));
+    }
     const answer = role === "user" ? formAnswerParts(content) : null;
-    const to = answer ? open.findLastIndex(({ form }) => answers(form, answer)) : -1;
-    if (to >= 0) open.splice(to, 1);
+    const to = answer && asked.findLast(({ form, done, n }) => !done[n] && answers(form, answer));
+    if (to) to.done[to.n] = true;
   }
-  return new Set([...asked].filter((id) => !open.some((left) => left.id === id)));
+  return all;
 };
 
 /** Whether `m`, at `i`, sets an exercise you've answered: one you wrote after

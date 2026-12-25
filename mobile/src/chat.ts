@@ -35,19 +35,24 @@ export const NOTHING_READ: Read<ChatMessage> = { messages: [], before: null };
 
 export const NO_MESSAGES: Outbox = [];
 
+/** What the person put in a form's fields, by their names. */
+export type Filled = Record<string, string | boolean | string[]>;
+
 interface Chats {
   /** By `<computer>/<agent>`, as the drafts are. */
   chats: Record<string, Chat>;
   /** What the person has begun to write, apart from what a conversation
    *  is drawn from. */
   drafts: Record<string, string>;
+  /** What they have begun to fill in, by conversation and form. */
+  filled: Record<string, Record<string, Filled>>;
   /** The messages still to go to each computer, whichever agent each is
    *  for. None for one whose chats haven't been restored: nothing is kept
    *  over what wasn't read yet. */
   outboxes: Record<string, Outbox>;
 }
 
-export const useChats = create<Chats>(() => ({ chats: {}, drafts: {}, outboxes: {} }));
+export const useChats = create<Chats>(() => ({ chats: {}, drafts: {}, filled: {}, outboxes: {} }));
 
 const KEPT_MESSAGES = 50;
 /** How many conversations are kept of a computer, the last used of them. */
@@ -244,6 +249,12 @@ export const draft = (key: string, text: string): void => {
   if (isOpen(partsOf(key).place)) useChats.setState(({ drafts }) => ({ drafts: { ...drafts, [key]: text } }));
 };
 
+export const filledIn = (key: string, form: string): Filled => useChats.getState().filled[key]?.[form] ?? {};
+
+export const fill = (key: string, form: string, values: Filled): void => {
+  if (isOpen(partsOf(key).place)) useChats.setState(({ filled }) => ({ filled: { ...filled, [key]: { ...filled[key], [form]: values } } }));
+};
+
 const send = async (key: string, id: string, text: string): Promise<void> => {
   choose(key);
   await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, text, id, new Date().toISOString())]);
@@ -274,8 +285,9 @@ const arrived = (key: string, id: string): Promise<boolean> =>
 /** Sends what the person filled in, as any message; whether it arrived. */
 export const answerForm = async (key: string, text: string): Promise<boolean> => {
   const id = crypto.randomUUID();
-  await send(key, id, text);
-  return arrived(key, id);
+  const sent = send(key, id, text);
+  const [there] = await Promise.all([arrived(key, id), sent]);
+  return there;
 };
 
 export const takeBack = async (key: string, message: string): Promise<void> => {
@@ -378,16 +390,17 @@ const stopRetrying = (isOne: (key: string) => boolean): void =>
 export const forgetAgent = async (key: string): Promise<void> => {
   const { place } = partsOf(key);
   stopRetrying((k) => k === key);
-  useChats.setState(({ chats: { [key]: _chat, ...chats }, drafts: { [key]: _draft, ...drafts } }) => ({ chats, drafts }));
+  useChats.setState(({ chats: { [key]: _chat, ...chats }, drafts: { [key]: _draft, ...drafts }, filled: { [key]: _filled, ...filled } }) => ({ chats, drafts, filled }));
   saveSoon(place, "chat", () => keptOn(place));
   await patchOutbox(key, () => NO_MESSAGES);
 };
 
 export const forgetChats = (place: string): void => {
   stopRetrying((key) => partsOf(key).place === place);
-  useChats.setState(({ chats, drafts, outboxes: { [place]: _box, ...outboxes } }) => ({
+  useChats.setState(({ chats, drafts, filled, outboxes: { [place]: _box, ...outboxes } }) => ({
     chats: withoutPlace(chats, place),
     drafts: withoutPlace(drafts, place),
+    filled: withoutPlace(filled, place),
     outboxes,
   }));
 };

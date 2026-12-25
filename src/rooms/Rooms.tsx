@@ -736,7 +736,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                           onRetry={retry}
                           onRemove={discard}
                           orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
-                          answered={exerciseAnswered(m, i, lastYours) || formsDone.has(m.id)}
+                          answered={exerciseAnswered(m, i, lastYours) || !!formsDone.get(m.id)?.every(Boolean)}
                           {...notes.shownWith(m)}
                           {...cards.get(m.id)}
                         />
