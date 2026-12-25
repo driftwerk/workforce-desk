@@ -282,8 +282,8 @@ export const advance = (place: Place, point: ReadPoint): Promise<void> => {
   return Promise.all([write(place, point, "advance"), checkInRead(place, point)]).then(() => undefined);
 };
 
-// The overseer's check-in is one thing in two places: the brief (the
-// Floor's "Desk report") and its answer in the overseer's DM. The check-in
+// The overseer's check-in is one thing in two places: the brief (Unread's
+// "Desk report") and its answer in the overseer's DM. The check-in
 // is kept as its turn begins and the answer lands in the DM after, so the
 // DM read through the brief's time has read it, and the brief read has
 // read the first answer after that time in the DM.

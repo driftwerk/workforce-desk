@@ -6,6 +6,7 @@ import { useChat } from "../chat/store";
 import { Said, useRun } from "../calendars/run";
 import { paneJustDragged, startPaneDrag, useDragPress, useGridDrag } from "../grids/drag";
 import { laidOut, splitterKey, splitters, STEPS, type LibraryContent, type Pane, type Rect } from "../grids/engine";
+import { useFloorTick } from "../floor/store";
 import { PresetRadios, SplitterHandle } from "../grids/GridView";
 import { libraryOf, type Item } from "../library/api";
 import { linksOf } from "../library/feeds";
@@ -14,6 +15,8 @@ import { libraryHubs, useLibrary, type Held } from "../library/store";
 import { SEARCH_WAIT_MS } from "../library/Library";
 import { WidgetCard } from "../library/WidgetCard";
 import { makeAsk, sourceOf, statusOf, unreachableText } from "../library/words";
+import { NeedsView } from "../needs/NeedsView";
+import { useOverviewReads } from "../overview/store";
 import { allThemes, useTheme, useThemeStore } from "../theme/store";
 import { cssVariables, derive } from "../theme/tokens";
 import { dimVariables } from "../theme/xterm";
@@ -23,7 +26,6 @@ import { DESK_THEME, type Dashboard } from "./api";
 import { contentOf, DASHBOARD_PRESETS, libraryIn, panesOf, presetOfPanes } from "./layout";
 import {
   closeArea,
-  dashboardIn,
   dashboardsHub,
   emptyArea,
   layOutAs,
@@ -34,6 +36,8 @@ import {
   renameDashboard,
   setEditing,
   setTheme,
+  shownDashboard,
+  startsOnNeeds,
   unparkArea,
   useDashboards,
 } from "./store";
@@ -394,22 +398,28 @@ function Board({ dashboard }: { dashboard: Dashboard }) {
   );
 }
 
-/** The Dashboards view: the dashboard open, else a way to one. */
+/** The Dashboards view: the dashboard picked, else the Overview (see
+ *  `shownDashboard`); on a computer without a hub of its own, what needs
+ *  you on the others (see `startsOnNeeds`); else a way to one. */
 export function DashboardView() {
   const hub = useChat(dashboardsHub);
-  const { listed, dashboard, any } = useDashboards(useShallow((s) => ({ listed: s.listed, dashboard: dashboardIn(s, s.open), any: s.dashboards.length > 0 })));
+  const needs = useChat(startsOnNeeds);
+  const { listed, dashboard } = useDashboards(useShallow((s) => ({ listed: s.listed, dashboard: shownDashboard(s) })));
   const { said, run } = useRun();
+  // Where Desk starts: what waits on you (from the hubs whose links don't
+  // say when it moves), the overview and the overseer are read every minute.
+  useFloorTick(true);
+  useOverviewReads();
   useEffect(() => {
     if (hub && !listed) void readDashboards().catch((e: unknown) => console.warn("couldn’t read your dashboards:", e));
   }, [hub, listed]);
   if (dashboard) return <Board key={dashboard.id} dashboard={dashboard} />;
+  if (needs) return <NeedsView />;
   const words = !hub
     ? "Dashboards need Desk’s own hub, which isn’t running just now."
     : !listed
       ? "Reading your dashboards…"
-      : any
-        ? "Pick a dashboard in the sidebar."
-        : "No dashboards yet. Make one, then add widgets and apps from your Library.";
+      : "No dashboards yet. Make one, then add widgets and apps from your Library.";
   return (
     <main className="screen dashboard dash-none" aria-label="Dashboards">
       <p className="muted">{words}</p>

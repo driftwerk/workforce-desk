@@ -73,9 +73,18 @@ const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
   ...over,
 });
 
-/** The hub's answers: its banner's state, its resume, and `{}` for the rest. */
+/** The hub's answers: its banner's state, its resume, an empty work list,
+ *  and `{}` for the rest. */
 const serve = (state: () => Response, resumed: () => Response = () => json({ resumed: [] })) =>
-  servePictures((url) => (url.pathname.endsWith("/state") ? state() : url.pathname.endsWith("/resume") ? resumed() : json({})));
+  servePictures((url) =>
+    url.pathname.endsWith("/state")
+      ? state()
+      : url.pathname.endsWith("/resume")
+        ? resumed()
+        : url.pathname.endsWith("/work")
+          ? json({ runtime: "conversation", conversations: [] })
+          : json({}),
+  );
 
 const reads = (fetch: ReturnType<typeof servePictures>) => fetch.mock.calls.filter((call: unknown[]) => String(call[0]).endsWith("/api/desk/boss/allan/state")).length;
 
@@ -179,6 +188,26 @@ describe("a boss's DM as its conversation", () => {
     expect((await screen.findByRole("status", { name: "Where Allan is" })).textContent).toBe("Waiting on 2 watches.");
     expect(posts(fetch)).toEqual(["/api/desk/boss/allan/resume"]);
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  });
+
+  it("folds its work list and watches above the conversation, as over a group", async () => {
+    const listed: BossWork = {
+      runtime: "conversation",
+      conversations: [
+        {
+          scope: "main",
+          work: [{ kind: "task", title: "Ship the export", detail: "", state: "open", holder: { kind: "boss" }, ticket: null, pr: null, waitsOn: null, dueAt: null, evidence: null, children: [] }],
+          moreWork: 0,
+          watches: [],
+        },
+      ],
+    };
+    servePictures((url) =>
+      url.pathname.endsWith("/state") ? json(conversation(standing({ openWork: 1 }))) : url.pathname.endsWith("/work") ? json(listed) : json({}),
+    );
+    show([]);
+    expect((await screen.findByText("Allan’s work here · 1 open")).closest("details")).toBeTruthy();
+    expect(await screen.findByText("Ship the export")).toBeTruthy();
   });
 
   it("says why Resume failed, until the conversation is paused anew", async () => {
@@ -419,7 +448,9 @@ describe("the working notes your setting hides", () => {
         ? json(conversation(standing()))
         : url.pathname.endsWith("/updates")
           ? json({ settings: { working_notes: notes }, preset: null, options, nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" })
-          : json({}),
+          : url.pathname.endsWith("/work")
+            ? json({ runtime: "conversation", conversations: [] })
+            : json({}),
     );
   const ROWS = [
     msg("u1", { role: "user", content: "Keep the export moving." }),

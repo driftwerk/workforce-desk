@@ -31,14 +31,13 @@ import { CloseButton, Dialog } from "../ui/Dialog";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { paneJustDragged, useGridDrag, usePaneDrag } from "./drag";
 import { nameParts } from "./head";
-import { BoardChips, BoardPaneBody, FloorMeta, FloorPaneBody, FloorPaneScope, KindIcon, RoomPaneBody, RoomPaneMarks, setPaneFilter, usePaneFilter, useViewLabel, type ViewLabel } from "./kinds";
+import { BoardChips, BoardPaneBody, FloorPaneBody, KindIcon, RoomPaneBody, RoomPaneMarks, setPaneFilter, usePaneFilter, useViewLabel, type ViewLabel } from "./kinds";
 import { FILTERS } from "../board/board";
 import { PanePicker } from "./Picker";
 import { useBoard } from "../board/store";
 import { arrangedBoards, useBoardOrder } from "../board/order";
 import { arranged, useRoomOrder } from "../rooms/order";
-import { useLayout } from "../groups/store";
-import { boardContent, floorContent, roomContent } from "./engine";
+import { boardContent, roomContent } from "./engine";
 import { findContent, knownContent, parkedOrder, sessionContent, sessionKeyIn, STEPS, terminalContent, terminalKeyIn, type Pane as PaneData, type PaneContent, type Rect, type Zone } from "./engine";
 import { closePane, createGrid, flashDone, hostedBy, movePane, newTerminal, replacePane, setFocus, swapInPane, toggleFill, unfill, useGrids, writes } from "./store";
 import { FocusIcon, OutOfSight, UnfocusIcon, useOutOfSight } from "../panels/Stage";
@@ -86,7 +85,7 @@ export interface Label {
   asking: Session | null;
   cwd: string | null;
   mono: boolean;
-  /** A room, a board or the Floor: what its header says of it. */
+  /** A room, a board or a kept Floor pane: what its header says of it. */
   view?: ViewLabel;
 }
 
@@ -199,7 +198,7 @@ function useRemovePane(gridId: string, pane: PaneData, label: Label): { remove: 
               title: `Close ${label.name}’s pane?`,
               says: label.view.gone
                 ? "It’s no longer there, so nothing is lost."
-                : `${label.view.kind === "room" ? "The room" : label.view.kind === "board" ? "The board" : "The Floor"} stays as it is; you can put it in a grid again from the sidebar.`,
+                : `${label.view.kind === "room" ? "The room" : "The board"} stays as it is; you can put it in a grid again from the sidebar.`,
               action: "Close pane",
             }
         : pane.content?.kind === "session"
@@ -267,7 +266,7 @@ const RemoveIcon = () => (
  *  that it drags. */
 const headTitle = (label: Label, held: boolean): string | undefined => {
   if (!held) return undefined;
-  const says = [label.name, label.meta, label.tracked && "Tracked — on the Floor", label.cwd].filter(Boolean).join(" · ");
+  const says = [label.name, label.meta, label.tracked && "Tracked — in the sidebar", label.cwd].filter(Boolean).join(" · ");
   return `${says}\nDrag to move`;
 };
 
@@ -374,7 +373,7 @@ export function GridPane({
       closeEntries={close}
       menuLabel="Pane options"
       headProps={{ className: "gpane-handle", title: headTitle(label, true), onPointerDown: handle.onPointerDown }}
-      place={label.tracked && <span className="gpane-badge">Tracked — on the Floor</span>}
+      place={label.tracked && <span className="gpane-badge">Tracked — in the sidebar</span>}
     />
   ) : (
     <header className={`gpane-head ${pane.content ? "gpane-handle" : ""}`} title={headTitle(label, !!pane.content)} onPointerDown={handle.onPointerDown}>
@@ -392,7 +391,6 @@ export function GridPane({
           {label.meta}
         </span>
       )}
-      {pane.content?.kind === "floor" && !label.view?.gone && <FloorMeta id={`${said}-meta`} />}
       <span className="gpane-fill" />
       {pane.content?.kind === "room" && <RoomPaneMarks room={pane.content.room} />}
       {pane.content?.kind === "board" && !label.view?.gone && <BoardChips gridId={gridId} paneId={pane.id} />}
@@ -428,14 +426,14 @@ export function GridPane({
       <PaneBody gridId={gridId} pane={pane} />
     </OutOfSight>
   );
-  const shown = (
+  return (
     <section
       ref={box}
       className={`gpane ${pane.content ? `gpane-k-${pane.content.kind}` : ""} ${session ? "gpane-chrome" : ""} ${focused ? "gpane-focused" : ""} ${label.asking ? "gpane-asking" : ""} ${pane.content ? "" : "gpane-vacant"} ${lifted ? "gpane-lifted" : ""} ${filling ? "gpane-filling" : ""}`}
       style={fill === "hidden" ? { display: "none" } : fill ? WHOLE : boxStyle(pane.rect)}
       aria-label={label.name}
       // What a narrow header no longer shows, still said.
-      aria-describedby={session ? undefined : [(label.meta || pane.content?.kind === "floor") && `${said}-meta`, label.cwd && `${said}-cwd`].filter(Boolean).join(" ") || undefined}
+      aria-describedby={session ? undefined : [label.meta && `${said}-meta`, label.cwd && `${said}-cwd`].filter(Boolean).join(" ") || undefined}
       data-drop-pane={pane.id}
       data-grid={gridId}
       onPointerDownCapture={() => setFocus(gridId, pane.id)}
@@ -480,8 +478,6 @@ export function GridPane({
       {removing && <RemoveSession session={removing} onClose={() => setRemoving(null)} />}
     </section>
   );
-  // A Floor pane reads the Floor once, for its header and its body.
-  return pane.content?.kind === "floor" ? <FloorPaneScope group={pane.content.group ?? null}>{shown}</FloorPaneScope> : shown;
 }
 
 /** A pane being dragged: its name, following the pointer. */
@@ -589,7 +585,7 @@ const PaneBody = memo(function PaneBody({ gridId, pane }: { gridId: string; pane
     case "board":
       return <BoardPaneBody key={c.board} gridId={gridId} paneId={pane.id} board={c.board} />;
     case "floor":
-      return <FloorPaneBody key={c.group ?? ""} group={c.group ?? null} />;
+      return <FloorPaneBody />;
     default:
       return (
         <div className="gpane-empty">
@@ -676,7 +672,6 @@ function usePaneMenu(gridId: string, pane: PaneData, onClose: () => void): { ent
     useBoard((s) => s.boards),
     useBoardOrder((s) => s.order),
   );
-  const groups = useLayout().groups;
   // Selected as they're kept (a list made in the selector would be new on
   // every read, which zustand takes for a change).
   const order = useGrids((s) => s.order);
@@ -701,17 +696,9 @@ function usePaneMenu(gridId: string, pane: PaneData, onClose: () => void): { ent
       ...shown.map((x): MenuEntry => ({ kind: "item", label: sessionName(x.id, x.name, x), kbd: STATE_LABEL[shownState(x)], onSelect: () => put({ kind: "session", sessionId: x.id }) })),
       ...(roster.length ? [{ kind: "separator" as const }] : []),
       ...roster.slice(0, 12).map((a): MenuEntry => ({ kind: "item", label: a.name, onSelect: () => put({ kind: "agent", agent: agentKey(a) }) })),
-      { kind: "separator" },
+      ...(rooms.length || boards.length ? [{ kind: "separator" as const }] : []),
       ...(rooms.length ? [{ kind: "item" as const, label: "Room", submenu: rooms.map((r): MenuEntry => ({ kind: "item", label: r.name, onSelect: () => put(roomContent(r.id)) })) }] : []),
       ...(boards.length ? [{ kind: "item" as const, label: "Board", submenu: boards.map((b): MenuEntry => ({ kind: "item", label: b.name, onSelect: () => put(boardContent(b.id)) })) }] : []),
-      {
-        kind: "item",
-        label: "Floor",
-        submenu: [
-          { kind: "item", label: "Everything", onSelect: () => put(floorContent()) },
-          ...groups.map((g): MenuEntry => ({ kind: "item", label: g.name, onSelect: () => put(floorContent(g.id)) })),
-        ],
-      },
     ];
   };
   const others = grids.filter((g) => g.id !== gridId);

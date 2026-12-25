@@ -132,7 +132,7 @@ export const deleteAsk = (boss: string, group: string) => ({
 
 const NOT_CONNECTED = "Desk isn’t ready just now; try again in a moment.";
 
-/** Reads again who oversees what, and the Floor, after a change. */
+/** Reads again who oversees what, and the floor, after a change. */
 const heard = async (): Promise<void> => {
   const s = useOverview.getState();
   await s.loadManager();

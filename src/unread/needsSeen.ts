@@ -8,7 +8,7 @@ import { useWatching, watched } from "./watching";
 // An agent's question asked in its DM is a reply like any other there: with
 // the DM on screen in a focused Desk window it needs nothing more of you,
 // and once you've opened the DM it's seen, so it waits on no badge, no
-// Floor row and no Unread row. One asked while you were elsewhere counts as
+// Needs you row and no Unread row. One asked while you were elsewhere counts as
 // usual until you open the DM. (Its hub settles it once you answer.) An
 // approval asked there still needs you. Seen needs are kept with Desk's
 // state (see `watchNeedsSeen`), so every window, and the next start, agree;
@@ -63,7 +63,7 @@ export const NEEDS_DISMISSED_KEY = "unread.needs.dismissed";
 /** The needs set aside as not needed, by need key. */
 export const useNeedsDismissed = create<{ gone: ReadonlySet<string> }>(() => ({ gone: new Set() }));
 
-/** Sets `key` aside: it waits on no badge, Floor row or Unread row. */
+/** Sets `key` aside: it waits on no badge, Needs you row or Unread row. */
 export function dismissNeed(key: string): void {
   const gone = new Set(useNeedsDismissed.getState().gone).add(key);
   useNeedsDismissed.setState({ gone });

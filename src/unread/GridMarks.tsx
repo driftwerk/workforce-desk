@@ -19,7 +19,7 @@ import { Marks, useBadgeData, useRoomBadgeOf } from "./Marks";
 
 export interface GridSummary {
   /** The things in its panes that wait on you: each asking or blocked,
-   *  or with a need on the Floor, once. */
+   *  or with a need in Needs you, once. */
   needs: number;
   /** Its sessions and agents working. */
   working: number;

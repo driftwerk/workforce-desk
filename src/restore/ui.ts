@@ -1,9 +1,8 @@
-// `ui.main`: what the main window shows — the Floor, Rooms or another view, the room or DM
-// that's open, the session card, the DM beside the Floor, the right-hand
-// panels' widths and the one focused, whether the Floor's Activity list is
-// open or docked, the settings page and its section, each boss's open work
-// channel,
-// each agent's tab, the app open and the panes' scroll positions. Dialogs aren't kept: they
+// `ui.main`: what the main window shows — a dashboard, Rooms or another
+// view, the room or DM that's open, the session card, the DM beside the
+// dashboard, the right-hand panels' widths and the one focused, the
+// settings page and its section, each boss's open work channel, each
+// agent's tab, the app open and the panes' scroll positions. Dialogs aren't kept: they
 // reopen on nothing.
 
 import { useChat } from "../chat/store";
@@ -26,7 +25,7 @@ export interface MainUi {
   dm: string | null;
   /** The open session card's id. */
   session: string | null;
-  /** The agent key whose DM is in the side panel beside the Floor. */
+  /** The agent key whose DM is in the side panel beside the dashboard. */
   panelAgent: string | null;
   /** The grid the Grids view shows (none: there are no grids). */
   grid: string | null;
@@ -46,8 +45,6 @@ export interface MainUi {
   panelWidths: Partial<Record<PanelKind, number>>;
   /** The panel filling the main area, and the one beside it. */
   panelFocus: PanelFocus | null;
-  /** The Floor's Activity list is open (false: docked as a tab). */
-  activity: boolean;
   /** Rooms shows the Unread page; absent from an older Desk's. */
   inbox?: boolean;
   /** The app the Apps view shows; absent from an older Desk's. */
@@ -58,7 +55,7 @@ export interface MainUi {
 
 export const DEFAULT_UI: MainUi = {
   v: 1,
-  view: "floor",
+  view: "dashboard",
   room: null,
   dm: null,
   session: null,
@@ -73,7 +70,6 @@ export const DEFAULT_UI: MainUi = {
   anchors: {},
   panelWidths: {},
   panelFocus: null,
-  activity: true,
   inbox: false,
   app: null,
   dashboard: null,
@@ -104,6 +100,8 @@ export const sanitize = (raw: unknown): MainUi => {
     x && typeof x === "object" && !Array.isArray(x)
       ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter((e): e is [string, T] => ok(e[1])))
       : {};
+  // The Floor, as an older Desk kept it, is the Overview now.
+  const floor = o.view === "floor";
   return {
     v: 1,
     view: VIEWS.find((v) => v === o.view) ?? DEFAULT_UI.view,
@@ -133,10 +131,9 @@ export const sanitize = (raw: unknown): MainUi => {
       ),
     ),
     panelFocus: focusOf(o.panelFocus),
-    activity: o.activity !== false,
     inbox: o.inbox === true,
     app: appOf(o.app),
-    dashboard: text(o.dashboard),
+    dashboard: floor ? null : text(o.dashboard),
   };
 };
 
@@ -161,7 +158,6 @@ export const capture = (): MainUi => {
     anchors: ui.anchors,
     panelWidths: ui.panelWidths,
     panelFocus: ui.panelFocus,
-    activity: ui.activityOpen,
     inbox: desk.inbox,
     app: useLibrary.getState().app,
     dashboard: useDashboards.getState().open,
@@ -186,7 +182,6 @@ export const apply = (ui: MainUi): void => {
     anchors: ui.anchors,
     panelWidths: ui.panelWidths,
     panelFocus: ui.panelFocus,
-    activityOpen: ui.activity,
   });
   if (ui.room) void useDesk.getState().reloadRoom(ui.room);
   if (ui.dm) useChat.getState().reopenDm();

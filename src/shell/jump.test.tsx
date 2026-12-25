@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBoard } from "../board/store";
 import { useBoardOrder } from "../board/order";
 import { ACME, ticket } from "../board/testing";
+import { useDashboards } from "../dashboards/store";
 import { MAIN_GRID } from "../grids/model";
 import type { GridStorage } from "../grids/storage";
 import { createGrid, startGrids, useGrids } from "../grids/store";
@@ -59,7 +60,7 @@ function Harness() {
 const sidebar = () => render(<Harness />);
 
 describe("the sidebar's order for the Go to keys", () => {
-  it("is the Dashboard, then the grids, rooms and boards of the open sections, nine at most", () => {
+  it("is the Overview, then the grids, rooms and boards of the open sections, nine at most", () => {
     const lists = { grids: ["g1", "g2"], rooms: ["r1"], boards: ["b1"] };
     expect(jumps(lists, {})).toEqual([
       { kind: "dashboard" },
@@ -77,10 +78,13 @@ describe("the sidebar's order for the Go to keys", () => {
 describe("⌘1 to ⌘9", () => {
   it("open the sidebar's items in order, from wherever you are, Settings too", () => {
     useUi.setState({ settings: "appearance" });
+    useDashboards.setState({ open: "d2" });
     sidebar();
     expect(screen.queryByRole("navigation")).toBeNull();
     press(1);
-    expect(useDesk.getState().view).toBe("floor");
+    // ⌘1 is the Overview, whichever dashboard was picked before.
+    expect(useDesk.getState().view).toBe("dashboard");
+    expect(useDashboards.getState().open).toBeNull();
     expect(useUi.getState().settings).toBeNull();
     // ⌘2 and ⌘3: the grids; ⌘4 and ⌘5 the rooms; ⌘6 the board.
     press(3);
@@ -107,7 +111,7 @@ describe("⌘1 to ⌘9", () => {
     const term = document.body.appendChild(document.createElement("div"));
     term.setAttribute("data-terminal", "");
     press(1, { metaKey: true }, term);
-    expect(useDesk.getState().view).toBe("floor");
+    expect(useDesk.getState().view).toBe("dashboard");
     field.remove();
     term.remove();
   });
@@ -123,14 +127,14 @@ describe("⌘1 to ⌘9", () => {
     expect(useDesk.getState().view).toBe("rooms");
     dialog.remove();
     press(1);
-    expect(useDesk.getState().view).toBe("floor");
+    expect(useDesk.getState().view).toBe("dashboard");
   });
 
   it("skip boards on a hub without them, and a folded Rooms", () => {
     useBoard.setState({ supported: false });
     act(() => setSectionOpen("rooms", false));
     sidebar();
-    // ⌘1 the Dashboard, ⌘2 and ⌘3 the grids; nothing after.
+    // ⌘1 the Overview, ⌘2 and ⌘3 the grids; nothing after.
     press(4);
     expect(useDesk.getState().view).toBe("rooms");
     expect(useDesk.getState().openRoom).not.toHaveBeenCalled();
@@ -144,7 +148,7 @@ describe("⌘1 to ⌘9", () => {
     press(1);
     expect(useDesk.getState().view).toBe("rooms");
     act(() => void fireEvent.keyDown(window, { code: "Digit1", key: "1", ctrlKey: true, altKey: true }));
-    expect(useDesk.getState().view).toBe("floor");
+    expect(useDesk.getState().view).toBe("dashboard");
   });
 
   it("are shown on the lit row: ⌘2 on the first grid, while it shows", () => {
@@ -157,7 +161,8 @@ describe("⌘1 to ⌘9", () => {
     // A room lit in Rooms shows its own.
     press(4);
     expect(document.querySelector(".gi-kbd")?.textContent).toBe("⌘4");
-    expect(screen.getByRole("button", { name: /^Dashboard/ }).title).toBe("Dashboard (⌘1)");
-    expect(screen.getByRole("button", { name: /^Dashboard/ }).getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+    const overview = within(screen.getByRole("list", { name: "Dashboards" })).getByRole("button", { name: "Overview" });
+    expect(overview.title).toBe("Overview (⌘1)");
+    expect(overview.getAttribute("aria-keyshortcuts")).toBe("Meta+1");
   });
 });

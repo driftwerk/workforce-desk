@@ -24,7 +24,7 @@ export const browserOf = (hub: HubRef) => ({
   /** The browsers open now. */
   live: async (): Promise<BrowserLive[]> => (await deskCall<{ live: BrowserLive[] }>(hub, "GET", "/api/desk/browser")).live,
   /** Stop: the turns using the browser end, it closes, and its session allowances go. */
-  stop: (agent?: string): Promise<BrowserStopped> => deskCall(hub, "POST", "/api/desk/browser/stop", agent ? { agent } : {}),
+  stop: (): Promise<BrowserStopped> => deskCall(hub, "POST", "/api/desk/browser/stop", {}),
   /** Brings `agent`'s tab in the person's Chrome to the front of its
    *  window; false when Chrome isn't connected or the agent has no tab open. */
   show: async (agent: string): Promise<boolean> =>

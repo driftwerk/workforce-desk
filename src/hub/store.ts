@@ -11,9 +11,9 @@ import { byTime, later } from "../rooms/time";
 import { afterPage, inWindow, isLive, ofPlace, placeKey, shown, type PageDir, type PlaceKey, type Window } from "../rooms/window";
 import type { DeskEvent, Room, RoomMessage, Session } from "./types";
 
-/** The main window's views: the Floor, Rooms, Grids, a board,
- *  Notifications, Needs you, Calendars, the Library, a dashboard and an app. */
-export const VIEWS = ["rooms", "floor", "grids", "board", "notices", "needs", "calendars", "library", "dashboard", "apps"] as const;
+/** The main window's views: a dashboard, Rooms, Grids, a board,
+ *  Notifications, Needs you, Calendars, the Library and an app. */
+export const VIEWS = ["dashboard", "rooms", "grids", "board", "notices", "needs", "calendars", "library", "apps"] as const;
 export type View = (typeof VIEWS)[number];
 
 /** One engine the page talks to: this computer's (`local`) or a machine's. Each
@@ -334,7 +334,7 @@ export const useDesk = create<DeskState>((set, get) => ({
       roomDrafts: answered(s.roomDrafts, message),
     })),
   openId: null,
-  view: "floor",
+  view: "dashboard",
   inbox: false,
   setInbox: (inbox) => set(inbox ? { inbox, view: "rooms" } : { inbox }),
   loaded: false,
@@ -446,7 +446,7 @@ export const useDesk = create<DeskState>((set, get) => ({
     };
   },
   // The session opens as a column beside whatever the main area shows,
-  // the Floor included.
+  // a dashboard included.
   open: (openId) => set({ openId }),
   setView: (view) => set({ view }),
   openRoom: async (id) => {

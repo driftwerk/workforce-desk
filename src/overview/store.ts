@@ -1,4 +1,5 @@
 import { heardSettled } from "../rooms/settled";
+import { useEffect } from "react";
 import { create } from "zustand";
 import { HubError, type DeskHub } from "../hub/client";
 import { deskListeners, useDesk } from "../hub/store";
@@ -214,6 +215,28 @@ export const useOverview = create<OverviewStore>((set, get) => ({
     set((s) => ({ decided: { ...s.decided, [approvalId]: decision } }));
   },
 }));
+
+/** How often the overview and the overseer are read again while Desk shows
+ *  where it starts. */
+export const OVERVIEW_EVERY_MS = 60_000;
+
+/** Reads the overview and the overseer now and every minute while it's
+ *  mounted: who oversees what, set from anywhere, shows without waiting
+ *  for Desk to reconnect. */
+export const useOverviewReads = (): void => {
+  const hub = useDesk((s) => s.hub);
+  useEffect(() => {
+    if (!hub) return;
+    const read = () => {
+      const s = useOverview.getState();
+      void s.loadOverview();
+      void s.loadManager();
+    };
+    read();
+    const t = setInterval(read, OVERVIEW_EVERY_MS);
+    return () => clearInterval(t);
+  }, [hub]);
+};
 
 const stub = (id: string): Suggestion => ({ id, at: "", text: "", action: {}, state: "open" });
 

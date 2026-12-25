@@ -1,6 +1,7 @@
-// Rooms, boards and the Floor in a grid's panes: each the real view, under a
-// header that says what it is; several at once in one grid; read as the room
-// view reads; and a narrow or short pane laid out for its size.
+// Rooms and boards in a grid's panes: each the real view, under a header
+// that says what it is; several at once in one grid; read as the room view
+// reads; a narrow or short pane laid out for its size; and a kept Floor
+// pane, which points to the Overview.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -18,8 +19,6 @@ vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../rooms/engine", async (real) => ({ ...(await real<object>()), say: vi.fn(async () => {}) }));
-// The Floor's reads go to the hub every minute: here the stores are set.
-vi.mock("../floor/Floor", async (real) => ({ ...(await real<object>()), useFloorReads: () => {} }));
 
 const { useDesk } = await import("../hub/store");
 const { emitTo } = await import("@tauri-apps/api/event");
@@ -27,9 +26,7 @@ const { useChat } = await import("../chat/store");
 const { useUi } = await import("../shell/ui");
 const { useBoard } = await import("../board/store");
 const { useFloor } = await import("../floor/store");
-const { useOverview } = await import("../overview/store");
 const { useSettings } = await import("../settings/store");
-const { useHubLayout } = await import("../groups/hubLayout");
 const { useReads } = await import("../unread/reads");
 const { useUnread } = await import("../unread/summary");
 const { useWatching } = await import("../unread/watching");
@@ -187,7 +184,6 @@ beforeEach(() => {
     },
     day: 0,
   });
-  useOverview.setState({ overview: { brief: null, counts: { working: 2, needsYou: 2, doneToday: 0 }, items: [] }, manager: null, activitySupport: "no" });
 });
 afterEach(() => {
   cleanup();
@@ -325,48 +321,31 @@ describe("a board in a pane", () => {
   });
 });
 
-describe("the Floor in a pane", () => {
-  it("is the Floor's main column, with its counts in the pane's header", () => {
-    grid("halves", floor);
-    const p = pane("Floor");
-    expect(within(p).getByRole("region", { name: "Right now" })).toBeTruthy();
-    expect(within(p).getByText("Run the staging migration?")).toBeTruthy();
-    expect(within(p).getByText("Which branch?")).toBeTruthy();
-    expect(within(p).getByRole("region", { name: "Today" })).toBeTruthy();
-    expect(p.querySelector(".gpane-head .gpane-meta")?.textContent).toBe("2 working · 2 need you · 0 done today");
-  });
-
-  it("of one group, shows that group's alone, in its header and its short counts too", () => {
-    grid("halves", platform);
-    const p = pane("Floor ›\u00a0Platform");
-    expect(within(p).getByText("Run the staging migration?")).toBeTruthy();
-    expect(within(p).queryByText("Which branch?")).toBeNull();
-    expect(p.querySelector(".gpane-head .gpane-meta")?.textContent).toBe("1 working · 1 needs you · 0 done today");
-    const counts = within(p).getByRole("list", { name: "Counts" });
-    expect(within(counts).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["1 working", "1 needs you", "0 done"]);
-  });
-
-  it("of a group since removed says so, once the sidebar's groups are known for sure", () => {
-    useSettings.setState({ loaded: false });
-    useHubLayout.setState({ layout: null, kept: null });
-    grid("halves", { kind: "floor", group: "g-gone" });
-    // Not known yet: no "removed group" for a moment.
-    expect(within(pane("Floor")).getByText("Reading the Floor…")).toBeTruthy();
-    act(() => {
-      useSettings.setState({ loaded: true });
-      useHubLayout.setState({ kept: false });
-    });
-    expect(within(pane("Floor ›\u00a0a removed group")).getByText(/no longer in the sidebar/)).toBeTruthy();
+describe("a Floor pane a grid kept", () => {
+  it("points to the Overview, a group's as the whole Floor's, and opens it in the main window", () => {
+    const { container } = grid("halves", floor, platform);
+    const panes = screen.getAllByRole("region", { name: "Floor" });
+    expect(panes).toHaveLength(2);
+    for (const p of panes) {
+      expect(p.querySelector(".gpane-head .gpane-meta")?.textContent).toBe("now the Overview");
+      expect(within(p).getByText("The Floor is now the Overview: a dashboard of what runs and what waits on you.")).toBeTruthy();
+    }
+    useDesk.setState({ view: "rooms" });
+    fireEvent.click(within(panes[0]!).getByRole("button", { name: "Open the Overview" }));
+    expect(useDesk.getState().view).toBe("dashboard");
+    // Kept as saved, for a Desk that still shows it.
+    expect(useGrids.getState().grids[MAIN_GRID]!.panes.map((p) => p.content)).toEqual([floor, platform]);
+    const ids = [...container.querySelectorAll("[id]")].map((el) => el.id);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
   });
 });
 
 describe("several at once in one grid", () => {
-  it("two boards, a room, the Floor and a group's Floor: each works, and no two elements share an id", () => {
-    const { container } = grid("nine", acme, docs, room, floor, platform);
+  it("two boards and a room: each works, and no two elements share an id", () => {
+    const { container } = grid("nine", acme, docs, room);
     expect(within(pane("Acme")).getByText("Ticket 1")).toBeTruthy();
     expect(within(pane("Docs site")).getByText("Ticket 6")).toBeTruthy();
-    expect(within(pane("Floor")).getByText("Which branch?")).toBeTruthy();
-    expect(within(pane("Floor ›\u00a0Platform")).queryByText("Which branch?")).toBeNull();
+    expect(within(pane("Engineering")).getByText("said a")).toBeTruthy();
     // Each board keeps its own filter.
     fireEvent.click(within(within(pane("Acme")).getByRole("group", { name: "Show" })).getByRole("button", { name: "Pinned" }));
     expect(within(pane("Docs site")).getByText("Ticket 6")).toBeTruthy();
@@ -399,21 +378,19 @@ describe("narrow and short panes, in grids.css", () => {
     return all.join("\n");
   };
 
-  it("a narrow board shows its tabs and the picked column alone; the Floor's plan meters fold to a line", () => {
+  it("a narrow board shows its tabs and the picked column alone", () => {
     const narrow = block(`max-width: ${NARROW_PANE}px`);
     expect(narrow).toMatch(/\.board-in-pane \.board-tabs \{\s*display: flex;/);
     expect(narrow).toMatch(/\.board-in-pane \.board-col:not\(\.board-col-on\) \{\s*display: none;/);
-    expect(narrow).toMatch(/\.floor-in-pane \.plan-window \{\s*flex-direction: row;/);
   });
 
-  it("a short board shows its counts, a short Floor its", () => {
+  it("a short board shows its counts", () => {
     const short = block(`max-height: ${SHORT_PANE}px`);
     expect(short).toMatch(/\.board-in-pane \.board-short \{\s*display: grid;/);
-    expect(short).toMatch(/\.gpane-body \.floor-short \{\s*display: flex;/);
   });
 
-  it("are measured on the pane's body, for rooms, boards and the Floor", () => {
-    expect(css).toMatch(/\.gpane-k-room \.gpane-body,\s*\.gpane-k-board \.gpane-body,\s*\.gpane-k-floor \.gpane-body \{\s*container: gpane \/ size;/);
+  it("are measured on the pane's body, for rooms and boards", () => {
+    expect(css).toMatch(/\.gpane-k-room \.gpane-body,\s*\.gpane-k-board \.gpane-body \{\s*container: gpane \/ size;/);
   });
 });
 

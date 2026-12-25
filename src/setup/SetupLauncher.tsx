@@ -35,10 +35,10 @@ export const firstRun = async (): Promise<boolean> => {
  *  read: a first run opens the setup in Desk's agent's DM; anyone already
  *  set up has it marked as offered, quietly, and finds it in Settings. */
 export function SetupLauncher() {
-  // The main window's: it puts the setup's views where the DM and the Floor show them.
+  // The main window's: it puts the setup's views where the DM and the dashboard view show them.
   useEffect(() => {
-    useSetupViews.setState({ inDm: SetupGuide, onFloor: SetupOnFloor });
-    return () => useSetupViews.setState({ inDm: null, onFloor: null });
+    useSetupViews.setState({ inDm: SetupGuide, onDashboard: SetupOnDashboard });
+    return () => useSetupViews.setState({ inDm: null, onDashboard: null });
   }, []);
   const loaded = useSettings((s) => s.loaded);
   const started = useSettings((s) => !!s.setup?.started);
@@ -58,9 +58,10 @@ export function SetupLauncher() {
   return null;
 }
 
-/** The setup on the Floor while it's open: whole, where there's no agent
- *  to say it; else a line to go back to it in the agent's DM. */
-export function SetupOnFloor() {
+/** The setup above the dashboard view while it's open: whole, where
+ *  there's no agent to say it; else a line to go back to it in the agent's
+ *  DM. */
+export function SetupOnDashboard() {
   const open = useSetupOpen();
   const agent = useDeskAgent();
   const progress = useProgress();

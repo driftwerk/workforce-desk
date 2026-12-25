@@ -3,7 +3,6 @@ import {
   boardContent,
   contentKey,
   findContent,
-  floorContent,
   knownContent,
   roomContent,
   storedContent,
@@ -430,7 +429,7 @@ const laidOutIds = (panes: Pane[]) =>
     .sort((a, b) => a.rect!.y - b.rect!.y || a.rect!.x - b.rect!.x)
     .map((p) => p.id);
 
-describe("rooms, boards and the Floor as what panes hold", () => {
+describe("rooms, boards and a kept Floor as what panes hold", () => {
   const room = { kind: "room", room: "r1" } as const;
   const board = { kind: "board", board: "b1" } as const;
   const all = { kind: "floor" } as const;
@@ -441,8 +440,6 @@ describe("rooms, boards and the Floor as what panes hold", () => {
     expect(contentKey(board)).toBe("board:b1");
     expect(contentKey(all)).toBe("floor:");
     expect(contentKey(platform)).toBe("floor:g-platform");
-    expect(contentKey(floorContent(null))).toBe(contentKey(all));
-    expect(contentKey(floorContent("g-platform"))).toBe(contentKey(platform));
     // A room and a board with the same id are still two things.
     expect(contentKey(roomContent("x"))).not.toBe(contentKey(boardContent("x")));
     const panes = [
@@ -450,11 +447,11 @@ describe("rooms, boards and the Floor as what panes hold", () => {
       { id: "b", rect: { x: 6, y: 0, w: 6, h: 12 }, content: platform },
     ];
     expect(findContent(panes, roomContent("r1"))?.id).toBe("a");
-    expect(findContent(panes, floorContent("g-platform"))?.id).toBe("b");
+    expect(findContent(panes, platform)?.id).toBe("b");
     expect(findContent(panes, all)).toBeUndefined();
   });
 
-  it("are stored as they are; the Floor of everything without a group", () => {
+  it("are stored as they are; a kept Floor of everything without a group", () => {
     expect(storedContent(room)).toEqual(room);
     expect(storedContent(board)).toEqual(board);
     expect(storedContent(platform)).toEqual(platform);

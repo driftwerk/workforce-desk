@@ -3,7 +3,7 @@ import { useChat } from "../chat/store";
 import { localIso } from "../hub/floor";
 import { deskListeners } from "../hub/store";
 import { merged } from "./merge";
-import { SETTLE_MS, TICK_MS, floorHeard, floorUnheard, useFloor, useFloorTick, useLocalFloor, watchFloor } from "./store";
+import { SETTLE_MS, TICK_MS, floorHeard, floorUnheard, useFloor, useFloorTick, watchFloor } from "./store";
 import { agent, approval, fakeFetch, fakeHub, hub, need, view, work, type FakeHub } from "./testing";
 import { renderHook } from "@testing-library/react";
 import type { FloorView } from "../hub/types";
@@ -88,17 +88,13 @@ describe("the floor's store", () => {
     const route = hubs.local!.floor;
     hubs.local!.floor = null;
     useChat.setState({ hubs: [hub("local", { local: true })] });
-    const shown = renderHook(() => useLocalFloor());
     await settle();
     expect(floorOf("local")?.state).toBe("unsupported");
-    expect(shown.result.current).toBe(false);
     hubs.local!.floor = route;
     const { unmount } = renderHook(() => useFloorTick(true));
     await vi.advanceTimersByTimeAsync(TICK_MS + SETTLE_MS);
     expect(floorOf("local")?.state).toBe("ready");
-    expect(shown.result.current).toBe(true);
     unmount();
-    shown.unmount();
   });
 
   it("reads a hub that failed before it ever answered on the minute, even while its link is up", async () => {

@@ -162,7 +162,7 @@ beforeEach(() => {
   net.notes = "important";
   net.fetch.mockReset();
   net.fetch.mockImplementation(async (_method: string, path: string) =>
-    json(path.includes("/updates") ? updates(net.notes) : path.includes("/state") ? { runtime: "conversation", conversations: [] } : {}),
+    json(path.includes("/updates") ? updates(net.notes) : path.includes("/state") || path.includes("/work") ? { runtime: "conversation", conversations: [] } : {}),
   );
   send.mockClear();
   enqueue.mockClear();

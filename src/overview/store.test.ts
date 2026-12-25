@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DeskHub } from "../hub/client";
+import { useDesk } from "../hub/store";
 import type { ActivityEvent } from "../hub/types";
-import { HELD, heard, held, PAGE, type Feed } from "./store";
+import { HELD, heard, held, OVERVIEW_EVERY_MS, PAGE, useOverview, useOverviewReads, type Feed } from "./store";
 
 const ev = (n: number): ActivityEvent => ({
   id: `e${String(n).padStart(4, "0")}`,
@@ -77,5 +80,30 @@ describe("a live event into an Activity list", () => {
     expect(after.events).toHaveLength(PAGE);
     expect(after.events[0]!.text).toBe("started again");
     expect(after.more).toBe(false);
+  });
+});
+
+describe("the overview's minute read", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    useDesk.setState({ hub: null });
+    useOverview.setState({ manager: null, managerSupport: "unknown", overview: null, overviewSupport: "unknown" });
+  });
+
+  it("reads the overseer and the overview at once and every minute while mounted, and stops after", async () => {
+    vi.useFakeTimers();
+    const manager = { agentId: "desk" };
+    const hub = { manager: vi.fn(async () => manager), overview: vi.fn(async () => ({ brief: null, counts: { working: 0, needsYou: 0, doneToday: 0 }, items: [] })) };
+    useDesk.setState({ hub: hub as unknown as DeskHub });
+    const shown = renderHook(() => useOverviewReads());
+    await act(async () => {});
+    expect(hub.manager).toHaveBeenCalledTimes(1);
+    expect(useOverview.getState().manager).toEqual(manager);
+    await act(async () => void vi.advanceTimersByTime(OVERVIEW_EVERY_MS));
+    expect(hub.manager).toHaveBeenCalledTimes(2);
+    expect(hub.overview).toHaveBeenCalledTimes(2);
+    shown.unmount();
+    await act(async () => void vi.advanceTimersByTime(OVERVIEW_EVERY_MS * 2));
+    expect(hub.manager).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,6 @@
 // Continuing a session in another engine (session memory §5, SMD3): one way
 // in from every place that offers it (the session card, its Memory tab, a
-// pane's menu, the sidebar's, a Floor tile's), one dialog (HandoffDialog),
+// pane's menu, the sidebar's), one dialog (HandoffDialog),
 // and where each session's work came from and went, as its card shows it.
 
 import { create } from "zustand";

@@ -18,6 +18,7 @@ import {
   type Names,
 } from "../spend/budgets";
 import { useBudgets } from "../spend/budgetStore";
+import { SpendCard } from "../spend/SpendCard";
 import { hearBudget, type Known } from "../spend/sentence";
 import { useEdited } from "../ui/useEdited";
 
@@ -85,6 +86,7 @@ export function Budgets() {
         then waits for you, and an agent's new turns wait; while a total is over, agents can't start new sessions. Your own sessions and prompts
         always go ahead.
       </p>
+      <SpendCard />
       {problem && (
         <p className="small state-blocked" role="alert">
           {problem}

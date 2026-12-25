@@ -36,7 +36,7 @@ describe("an answer's progress", () => {
     ]);
   });
 
-  it("says it's waiting on you while it asks, here or on the Floor", () => {
+  it("says it's waiting on you while it asks, here or in Needs you", () => {
     const prompt = { requestId: "p", tool: "t", content: "", options: {} as never, turnRef: null };
     expect(progressOf(draft({ prompts: [prompt] }), T0)).toMatchObject({ waiting: true, header: "Waiting on you", mode: "steps" });
     expect(progressOf(draft(), T0, true)).toMatchObject({ waiting: true });

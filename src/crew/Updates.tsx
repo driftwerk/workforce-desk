@@ -591,7 +591,7 @@ function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; p
         </table>
       </div>
       {offered.needsYouOff && (
-        <span className="oversee-sub">Needs you Off: cards wait on the Floor and are counted in the roundup; nothing pings you. A reply to what you just said always comes.</span>
+        <span className="oversee-sub">Needs you Off: cards wait in Needs you and are counted in the roundup; nothing pings you. A reply to what you just said always comes.</span>
       )}
 
       {offered.workingNotes && (

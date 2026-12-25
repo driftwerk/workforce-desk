@@ -256,13 +256,13 @@ function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: Boss
   // the older one shown until it is read.
   const stale = plan.revision > detail.revision;
   // The person has seen this revision: what approving it approves (the
-  // change, else the tickets) was on screen, or Look brought it there. The
-  // Floor may approve it then, and not before.
+  // change, else the tickets) was on screen, or Look brought it there.
+  // Needs you may approve it then, and not before.
   const changeRef = useRef<HTMLDivElement>(null);
   const ticketsRef = useRef<HTMLDivElement>(null);
   // Its budget and Approve: seen too, so the cap is never approved unseen.
   const footRef = useRef<HTMLDivElement>(null);
-  // The Floor's Look scrolls to the DM's card, never the board's.
+  // Needs you's Look scrolls to the DM's card, never the board's.
   const looking = usePlans((s) => !!s.looking[plan.id]) && !panel;
   useEffect(() => {
     const el = changeRef.current ?? ticketsRef.current;
@@ -322,7 +322,7 @@ function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: Boss
   };
   const store = usePlans.getState();
   // Approving, turning a change down and going on are the person's own,
-  // answered as the Floor answers them.
+  // answered as Needs you answers them.
   // A proposal's cap as typed: the proposal's kept as it is (nothing
   // sent), another amount, or none (its budget taken off).
   const capAmount = parseAmount(cap, "usd");
@@ -528,7 +528,7 @@ function WholePlan({ detail, plan, panel }: { detail: BossPlanDetail; plan: Boss
       {plan.held && !ended && (
         <div className="pc-notice-line" role="status">
           <span>
-            New starts are held: {plan.held}. Continue on the Floor lets them start again.
+            New starts are held: {plan.held}. Continue on the Unread page lets them start again.
             {detail.spend?.period === "total" && detail.spend.status === "over"
               ? " Continued while it is over a budget for the whole plan, the plan runs uncapped for the rest of its run."
               : ""}

@@ -350,7 +350,9 @@ describe("the plan cards, one per account", () => {
   it("keep this computer's ChatGPT ticked in the top bar once its first reading comes, and untick it at once", () => {
     show(usage({}));
     render(<Plans />);
-    const shows = () => within(screen.getByText("ChatGPT on this computer").closest(".hub-row") as HTMLElement).getByRole("checkbox", { name: "Show" });
+    // Settings → Plans shows the plan cards above its top bar rows: the row's the one with a tick.
+    const row = () => screen.getAllByText("ChatGPT on this computer").map((t) => t.closest(".hub-row")).find(Boolean) as HTMLElement;
+    const shows = () => within(row()).getByRole("checkbox", { name: "Show" });
     act(() => void fireEvent.click(shows()));
     act(() => show(usage({ readings: [reading([gmailWeek(20)], { kind: "chatgpt", account: "acct-codex", plan: "pro" })] })));
     expect((shows() as HTMLInputElement).checked).toBe(true);

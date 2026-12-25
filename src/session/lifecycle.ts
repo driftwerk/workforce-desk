@@ -134,7 +134,7 @@ const hubOf = (machine: MachineId = LOCAL) => {
 };
 
 /** Removes session `key` (see `keyOf`) from Desk, and its engine's
- *  transcript when asked; out of the sidebar, the Floor, Unread and every
+ *  transcript when asked; out of the sidebar, Needs you, Unread and every
  *  pane here at once (its engine says so too). */
 export async function removeSession(key: string, transcript: boolean): Promise<Removed> {
   const { machine, id } = splitKey(key);

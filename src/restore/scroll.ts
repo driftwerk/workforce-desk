@@ -9,7 +9,7 @@ const WAIT_MS = 4000;
 /** A ref for a scrolling pane whose position is kept as `pane` and put back
  *  when it mounts — once its content (read from the hub, often after it
  *  mounts) is tall enough, and unless it has been scrolled meanwhile. With
- *  `pane` null, nothing is kept (a grid pane's Floor scrolls on its own). */
+ *  `pane` null, nothing is kept. */
 export function useSavedScroll<T extends HTMLElement>(pane: string | null): (el: T | null) => void {
   const el = useRef<T | null>(null);
   const cleanup = useRef<(() => void) | null>(null);

@@ -3,7 +3,7 @@ import { create } from "zustand";
 /** Whether Windows' setup of Desk inside WSL is showing. */
 interface SetupStore {
   open: boolean;
-  /** The person chose "Not now": the Floor offers it again. */
+  /** The person chose "Not now": Dashboards offer it again. */
   skipped: boolean;
   show: () => void;
   hide: () => void;

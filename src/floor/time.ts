@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 const DAY_MS = 86_400_000;
 
 const parsed = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : NaN);
@@ -68,4 +70,14 @@ export const durationOf = (from: string | number | Date, to: string | number | D
   const ms = new Date(to).getTime() - new Date(from).getTime();
   const m = Number.isNaN(ms) ? 0 : Math.max(0, Math.floor(ms / 60_000));
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+};
+
+/** The clock the floor's times are said against, moving every minute. */
+export const useMinute = (): number => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
 };

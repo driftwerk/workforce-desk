@@ -154,7 +154,7 @@ describe("a session's line", () => {
     expect(screen.getByText("Not on Desk's line: it runs in another terminal.")).toBeTruthy();
   });
 
-  it("takes focus in the answer when Reply… on the Floor asks for it", async () => {
+  it("takes focus in the answer when Reply… in Needs you asks for it", async () => {
     thread = [msg({ id: "q", to: YOU, text: "Ship it?" })];
     await show();
     act(() => requestFocus("line:s1"));

@@ -601,7 +601,7 @@ const handSaid = (on: boolean | null, name: string): string =>
     ? `When you ask ${name} elsewhere to keep something on track, they pass it to your Desk boss in your words.`
     : on === false
       ? `Off: when you ask ${name} elsewhere to keep something on track, nothing is passed to your Desk boss, and they tell you so.`
-      : `Not said yet: the first time you ask ${name} elsewhere to keep something on track, Desk asks you on the Floor whether they may pass it to your Desk boss.`;
+      : `Not said yet: the first time you ask ${name} elsewhere to keep something on track, Desk asks you in Needs you whether they may pass it to your Desk boss.`;
 
 const LOG_SAID: Record<string, (d: Record<string, unknown>) => string> = {
   rule: () => "Changed what they see",

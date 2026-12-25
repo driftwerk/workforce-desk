@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BatchCard } from "../chat/BatchCard";
 import { useChat } from "../chat/store";
-import { useMinute } from "../floor/RightNow";
+import { useMinute } from "../floor/time";
 import { MoreIcon } from "../groups/rows";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Popover } from "../ui/Popover";

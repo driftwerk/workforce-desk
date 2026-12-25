@@ -28,7 +28,7 @@ export type KnowsRule = {
   revision: number;
   changedAt: string | null;
   /** Whether the agent may hand the person's boss requests: null until
-   *  they say, when it is off and Desk asks them on the Floor the first
+   *  they say, when it is off and Desk asks them in Needs you the first
    *  time it does; missing from a hub that doesn't keep it yet. */
   mayHand?: boolean | null;
 };

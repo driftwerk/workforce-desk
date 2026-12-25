@@ -5,7 +5,7 @@ import { sessionKeyOfItem, type OnHub } from "./needs";
 const slackUrl = (place: Extract<Place, { kind: "slack" }>): string =>
   `https://slack.com/app_redirect?${new URLSearchParams({ ...(place.team ? { team: place.team } : {}), channel: place.channel })}`;
 
-/** What opens beside the Floor for an agent or session: one of this
+/** What opens beside the main view for an agent or session: one of this
  *  computer's sessions' card (another hub's opens nowhere here), else the
  *  agent's DM. */
 export const besideOf = (item: OnHub): Target | null => {

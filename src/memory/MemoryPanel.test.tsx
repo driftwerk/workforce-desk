@@ -88,7 +88,7 @@ describe("what Desk remembers of a session", () => {
     expect(screen.getByRole("switch", { name: "Remember" }).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("reads the Floor again after a forget, and says no summary once it has none", async () => {
+  it("reads the floor again after a forget, and says no summary once it has none", async () => {
     const floor = (gist: boolean) => ({
       state: "ready" as const,
       offset: 0,

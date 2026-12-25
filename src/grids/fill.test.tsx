@@ -53,7 +53,7 @@ beforeEach(() => {
   startGrids(storage.store, { kind: "main" }, { deliver: vi.fn(), rename: vi.fn() });
   const sessions: Record<string, Session> = {};
   for (let i = 0; i < 4; i++) sessions[`s${i}`] = session(`s${i}`, `task-${i}`);
-  useDesk.setState({ sessions, hub: { closeTerminal: vi.fn() } as never, openId: null, view: "floor" });
+  useDesk.setState({ sessions, hub: { closeTerminal: vi.fn() } as never, openId: null, view: "dashboard" });
   useTerminals.setState({ byId: {}, known: true, programs: {}, problems: {} });
   useSettings.setState({ keys: defaultShortcuts() });
 });

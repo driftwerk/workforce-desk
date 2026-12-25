@@ -11,7 +11,10 @@ export const onceEach = (needs: readonly AccountNeed[]): AccountNeed[] => {
   return needs.filter((n) => !seen.has(n.id) && (seen.add(n.id), true));
 };
 
-/** The Floor's needs about the person's accounts: one at its limit while
+/** Whether anything about the person's accounts waits on them. */
+export const useAccountsAsk = (): boolean => useAccounts((s) => s.needs.length > 0 || s.leftInTerminals.length > 0);
+
+/** What needs you about the person's accounts: one at its limit while
  *  another has room ("Switch all"), every one at its limit, one that has
  *  reset after its sessions were moved off ("Switch back"), a session in a
  *  terminal of its own on a full plan, and which account this computer's

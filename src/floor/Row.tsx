@@ -5,7 +5,7 @@ import { useDesk } from "../hub/store";
 import type { Who } from "../hub/types";
 import type { Look } from "./background";
 import type { Tagged } from "./merge";
-import { isAgentTurn, nameOf, ownName, sessionKeyOfItem, turnAgentOf } from "./needs";
+import { isAgentTurn, nameOf, sessionKeyOfItem, turnAgentOf } from "./needs";
 import { useFloor } from "./store";
 import { clock } from "./time";
 import type { MachineId } from "../hub/machines";
@@ -18,7 +18,7 @@ type Whose = { hubId?: string; local: boolean; machine?: MachineId; who: Who };
  *  turn Desk can't put to its agent (it knows no folder for it, or the
  *  agent's hub lists no such agent) is no one the person can do anything
  *  with: null. */
-export const useWho = (): ((item: Whose) => Who | null) => {
+const useWho = (): ((item: Whose) => Who | null) => {
   const sessions = useDesk((s) => s.sessions);
   const restore = useDesk((s) => s.restore);
   const roster = useChat((s) => s.roster);
@@ -40,27 +40,6 @@ export const useWho = (): ((item: Whose) => Who | null) => {
   );
 };
 
-/** What a session is about, in a word Desk can say without its prompt: the
- *  person's name for it, else the hub's, else its folder's; null for an
- *  agent, or a session with no name to read. */
-export const useSubject = (): ((item: Pick<Whose, "local" | "machine" | "who">) => string | null) => {
-  const sessions = useDesk((s) => s.sessions);
-  const restore = useDesk((s) => s.restore);
-  const names = useSessionNames();
-  return useCallback(
-    ({ local, machine, who }: Pick<Whose, "local" | "machine" | "who">): string | null => {
-      if (who.kind !== "session") return null;
-      const key = sessionKeyOfItem({ local, machine, who });
-      const own = (key ? names[key] : undefined) ?? ownName(who);
-      if (own) return own;
-      const cwd = key ? (sessions[key] ?? (local ? restore.find((r) => r.id === who.id) : undefined))?.cwd : undefined;
-      const folder = cwd?.split(/[\\/]/).filter(Boolean).pop() ?? "";
-      return folder && !isAgentTurn({ name: folder, cwd }) ? ownName({ name: folder }) : null;
-    },
-    [sessions, restore, names],
-  );
-};
-
 /** What a hub's agent or session is called here, kept current. */
 export const useWhoName = (item: Whose): string => {
   const who = useWho()(item) ?? item.who;
@@ -77,15 +56,13 @@ export const useStaleNote = (item: Tagged): string | undefined => {
 };
 
 /** One row of the floor: who, when, and what, opening where it is (when
- *  it opens anywhere here); `tabbed` false leaves it to a button beside it
- *  to open it from the keyboard. */
+ *  it opens anywhere here); from the keyboard, a button beside it opens it. */
 export function FloorRow({
   item,
   look,
   time,
   children,
   onOpen,
-  tabbed = true,
 }: {
   item: Tagged & { who: Who };
   /** Its dot. */
@@ -93,7 +70,6 @@ export function FloorRow({
   time: string;
   children: ReactNode;
   onOpen?: () => void;
-  tabbed?: boolean;
 }) {
   const name = useWhoName(item);
   const stale = useStaleNote(item);
@@ -110,7 +86,7 @@ export function FloorRow({
   );
   const className = `floor-item ${item.stale ? "floor-stale" : ""}`;
   return onOpen ? (
-    <button type="button" className={className} title={stale} tabIndex={tabbed ? undefined : -1} onClick={onOpen}>
+    <button type="button" className={className} title={stale} tabIndex={-1} onClick={onOpen}>
       {body}
     </button>
   ) : (

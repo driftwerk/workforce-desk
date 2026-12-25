@@ -88,7 +88,7 @@ interface ChatStore {
   /** Each open DM's earlier messages, by agent key. */
   histories: Record<string, History>;
   activeAgent: string | null;
-  /** The agent whose DM is open in the side panel beside the Floor. */
+  /** The agent whose DM is open in the side panel beside the dashboard. */
   panelAgent: string | null;
   /** What each hub offers Desk, by hub id, as its connections and link say. */
   hubFeatures: Record<string, ReadonlySet<string>>;

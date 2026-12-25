@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A DM with an agent on another hub (Allan, on a workspace's hub), while
 // you talk to him: read while it's on screen, its replies there badge
-// nothing and ask nothing of the Floor, and one that comes while you're
+// nothing and ask nothing of Needs you, and one that comes while you're
 // elsewhere badges until you open it again.
 
 const state = vi.hoisted(() => new Map<string, unknown>());
@@ -300,7 +300,7 @@ describe("Allan's DM while you talk to him", () => {
     expect(badge).toEqual({ count: 0, dot: false });
   });
 
-  it("a question he asks there asks nothing of the Floor or his badge; one asked elsewhere does until you open it", () => {
+  it("a question he asks there asks nothing of Needs you or his badge; one asked elsewhere does until you open it", () => {
     talking();
     showAll();
     act(() => floorWith([asked("q1", T2)]));

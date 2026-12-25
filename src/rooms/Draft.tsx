@@ -33,7 +33,7 @@ export function Draft({ roomId, draft, name }: { roomId: string; draft: RoomDraf
   const stopped = draftOver(draft);
   const note = draft.state === "failed" ? draft.error : draft.state === "stopped" ? stoppedNote(draft.took ?? 0) : NOTE[draft.state];
   const cancellable = draft.state === "queued" || draft.state === "busy";
-  // A need the Floor placed on its thread for its member waits on you too.
+  // A need placed on its thread for its member waits on you too.
   const asked = useNeeds().some(
     (n) => n.place.kind === "room" && n.place.room === roomId && n.place.thread === draft.threadId && `${n.hubId}/${n.who.id}` === draft.member,
   );

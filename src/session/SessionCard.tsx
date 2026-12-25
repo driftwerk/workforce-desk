@@ -1,6 +1,7 @@
 import { RichMarkdown } from "@workforce/rich";
 import { useId, useRef, useState } from "react";
 import { usePutInGrid } from "../grids/PutInGrid";
+import { Holding } from "../floor/BossWork";
 import { LineageChips } from "../handoff/LineageChips";
 import { runs } from "./actions";
 import { SessionChrome, panelId, tabId, type SessionTab } from "./SessionChrome";
@@ -83,6 +84,7 @@ export function SessionCard({ session }: { session: Session }) {
           below either. */}
       <div className="session-view" role="tabpanel" id={panelId(tabIds, "session")} aria-labelledby={tabId(tabIds, "session")} hidden={tab !== "session"}>
         <LineageChips session={session} />
+        <Holding session={session.id} />
         {/* Only what waits on you gets a bar of its own. */}
         <BreakerBanner sessionId={key} />
         <DriverBar session={session} />

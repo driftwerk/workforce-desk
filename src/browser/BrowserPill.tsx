@@ -3,14 +3,12 @@ import { useBrowser, useLocalBrowser } from "./store";
 import "../styles/browser.css";
 
 /** "Desk is using the browser": the page it is on and which browser, with
- *  Stop. In the title bar for every agent, on the overseer's Floor card for
- *  its own (`agent`). Opening it shows what the browser did. */
-export function BrowserPill({ agent, place }: { agent?: string; place: "titlebar" | "band" | "card" }) {
+ *  Stop, for every agent. Opening it shows what the browser did. */
+export function BrowserPill({ place }: { place: "titlebar" | "band" }) {
   const browser = useLocalBrowser();
-  const all = useBrowser((s) => s.live);
+  const live = useBrowser((s) => s.live);
   const stopping = useBrowser((s) => s.stopping);
   const problem = useBrowser((s) => s.problem);
-  const live = all.filter((l) => !agent || l.agent === agent);
   const [now] = live;
   if (!browser || !now) return null;
   const more = live.length - 1;
@@ -27,7 +25,7 @@ export function BrowserPill({ agent, place }: { agent?: string; place: "titlebar
         <span className="faint">· {now.host ?? "a blank page"}</span>
         {more > 0 && <span className="faint">· {more} more</span>}
       </button>
-      <button type="button" className="btn btn-sm btn-danger" disabled={stopping} onClick={() => void useBrowser.getState().stop(browser, agent)}>
+      <button type="button" className="btn btn-sm btn-danger" disabled={stopping} onClick={() => void useBrowser.getState().stop(browser)}>
         {stopping ? "Stopping…" : "Stop"}
       </button>
       {problem && (

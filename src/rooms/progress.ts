@@ -49,7 +49,7 @@ const OVER: Partial<Record<RoomDraft["state"], string>> = { failed: "Failed", in
 /** Whether a draft can't go on: failed, interrupted or stopped. */
 export const draftOver = (d: RoomDraft): boolean => !!OVER[d.state];
 
-/** A draft's progress at `now`; `asked` when a Floor need placed in its
+/** A draft's progress at `now`; `asked` when a need placed in its
  *  thread names its member. */
 export const progressOf = (d: RoomDraft, now: number, asked = false): Progress => {
   const over = draftOver(d);

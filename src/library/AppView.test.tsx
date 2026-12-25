@@ -197,7 +197,7 @@ describe("the sidebar's Apps", () => {
     hub.items = [app(), app({ id: "a2", name: "Security scan", status: "draft", published: null })];
     useChat.setState({ hubs: [dw], hubFeatures: { dw: new Set([LIBRARY_FEATURE, APPS_FEATURE]) } });
     await act(() => readLibrary(dw));
-    useDesk.setState({ view: "floor" });
+    useDesk.setState({ view: "dashboard" });
     render(<AppsSection />);
     const scan = screen.getByRole("button", { name: /Security scan/ });
     expect(within(scan).getByText("draft")).toBeTruthy();

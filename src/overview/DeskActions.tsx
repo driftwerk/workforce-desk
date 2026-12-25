@@ -160,7 +160,7 @@ function SuggestionCard({ mentioned, inline }: { mentioned: Mentioned; inline: b
 }
 
 /** A question a session asked on its line that the overseer gave you:
- *  answered here, or already answered (here, on the Floor, in the
+ *  answered here, or already answered (here, in Needs you, in the
  *  session's thread, or by the overseer). `inline`: under the message that
  *  already says the question, so only its answers show. */
 function QuestionCard({ question, inline }: { question: Question; inline: boolean }) {

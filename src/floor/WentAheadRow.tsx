@@ -8,7 +8,7 @@ import { dayClock } from "./time";
 import { sessionKeyOfItem } from "./needs";
 
 /** A question a session asked you and went ahead without: what it chose,
- *  with Go to session (its pane beside the Floor, questions shown) and
+ *  with Go to session (its pane beside the main view, questions shown) and
  *  Dismiss. It no longer needs you. */
 export function WentAheadRow({ item, now }: { item: FloorWentAhead; now: number }) {
   const name = useWhoName(item);
@@ -16,8 +16,8 @@ export function WentAheadRow({ item, now }: { item: FloorWentAhead; now: number 
   const [problem, setProblem] = useState<string | null>(null);
   const here = sessionKeyOfItem(item);
   return (
-    <div className="floor-need floor-need-acts floor-went-ahead">
-      <FloorRow item={item} look="idle" time={`asked ${dayClock(item.askedAt, now)} · no answer by ${dayClock(item.wentAheadAt, now)}`} tabbed={false}>
+    <div className="floor-need floor-went-ahead">
+      <FloorRow item={item} look="idle" time={`asked ${dayClock(item.askedAt, now)} · no answer by ${dayClock(item.wentAheadAt, now)}`}>
         {item.ask}
         {item.chose && <span className="faint"> It chose: {item.chose}</span>}
       </FloorRow>

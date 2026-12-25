@@ -151,7 +151,7 @@ export function RemoveSessions({ sessions, onClose }: { sessions: Closable[]; on
   return (
     <Confirm title={`Remove ${plural(n, "session")}?`} action={`Remove ${n}`} disabled={!n} onConfirm={() => settle(sessions, remove, "removed", setRefused)} onClose={onClose}>
       <p className="muted">
-        Desk forgets each — its card, its Floor turns, its unread and its Activity — and won't pick it up again.
+        Desk forgets each — its card, its turns, its unread and its activity — and won't pick it up again.
         {stopping ? ` ${stopping === n ? "They're" : `${stopping} of them ${stopping === 1 ? "is" : "are"}`} running in Desk, so they stop.` : ""}
         {elsewhere ? ` ${elsewhere === n ? "They keep" : `${elsewhere} of them ${elsewhere === 1 ? "keeps" : "keep"}`} running in their own terminals; Desk stops tracking them.` : ""} You
         can track them again from Settings → Sessions.

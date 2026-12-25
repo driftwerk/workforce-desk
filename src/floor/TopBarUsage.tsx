@@ -57,7 +57,7 @@ function Sides({ ui }: { ui: TopBarUi }) {
   const { percent } = ui;
   const { accounts, now } = useTopBarAccounts();
   // The board is read every minute while something shows here, as the
-  // Floor does while it's open.
+  // Unread page does while it's open.
   useFloorTick(true);
   const sides = useMemo(() => widgets(ui, accounts, now), [ui, accounts, now]);
   return (

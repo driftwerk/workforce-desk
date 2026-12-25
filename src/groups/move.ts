@@ -1,5 +1,5 @@
 // Moving something to another group: one way in from every place that moves
-// one (the sidebar's drag, menu and keys, a pane's menu, a Floor tile, a
+// one (the sidebar's drag, menu and keys, a pane's menu, a
 // board card, a room's details and a boss's settings), and one dialog
 // (MoveDialog.tsx). What only rearranges the sidebar happens at once; what
 // crosses from one boss's part of Desk to another's is previewed by the hub
@@ -56,7 +56,7 @@ export const useMove = create<MoveState>((set) => ({
 }));
 
 /** The sidebar group sidebar item `key` is in now (`ungrouped` for none). */
-export const groupOfKey = (key: string): string => currentLayout().groups.find((g) => g.items.includes(key))?.id ?? UNGROUPED;
+const groupOfKey = (key: string): string => currentLayout().groups.find((g) => g.items.includes(key))?.id ?? UNGROUPED;
 
 /** A session of this computer's hub, as the move dialog moves it. */
 export const sessionSubject = (id: string, name: string): MoveSubject => ({ kind: "session", id, name, from: groupOfKey(sessionItem(id)) });
@@ -146,7 +146,7 @@ export async function moveRow(
   useMove.getState().open({ subject, to, preview, placed });
 }
 
-/** Whatever a move changed, read again: who oversees what, the Floor, which
+/** Whatever a move changed, read again: who oversees what, the floor, which
  *  sessions bosses run, and a moved room's group. */
 export const afterMove = async (kind: MoveSubject["kind"]): Promise<void> => {
   const s = useOverview.getState();

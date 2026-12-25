@@ -88,7 +88,7 @@ export function endSession(session: Session): void {
 export const approvalsSwitchable = (session: Session): boolean =>
   session.live && answersInDesk(session.engine, session.caps) && !!session.terminalId;
 
-/** Switches where a session's approvals are answered: in Desk (the Floor, the
+/** Switches where a session's approvals are answered: in Desk (Needs you, the
  *  card, the overseer within its level) or in its terminal. */
 export const setApprovalsInDesk = (session: Session, inDesk: boolean): void => {
   hubFor(session)?.update(session.id, { approvals: inDesk ? "desk" : "terminal" }).catch(useDesk.getState().fail);

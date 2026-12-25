@@ -1,6 +1,6 @@
 // A hub's plans, for tests: Acme's boss Sarah proposes a plan of four
 // tickets on Acme's board, and the routes answer as the hub's do. Approving
-// it (by the plan's route or the Floor's decide) moves its tickets to To do
+// it (by the plan's route or Needs you's decide) moves its tickets to To do
 // and starts the ready ones, as the runner would, announcing each.
 
 import { vi } from "vitest";
@@ -235,7 +235,7 @@ export class PlanHub {
     return json({ plan: this.plan, change: "minor", applied: true, summary: "Changed the plan" });
   }
 
-  /** Answers a plan route (or the Floor's decide of one); null for any other. */
+  /** Answers a plan route (or Needs you's decide of one); null for any other. */
   route(method: string, path: string, body: unknown): Response | null {
     const route = `${method} ${path.split("?")[0]}`;
     const base = `/api/desk/plans/${PLAN}`;
@@ -249,7 +249,7 @@ export class PlanHub {
       case `PATCH ${base}`:
         return this.edit(b as { revision?: number; tickets?: DraftTicket[] });
       // The gateway's token has no one to approve as: only the person's
-      // device does, through the Floor's decide.
+      // device does, through Needs you's decide.
       case `POST ${base}/approve`:
         return json({ error: "not allowed" }, 403);
       case `POST ${base}/pause`:
@@ -302,7 +302,7 @@ export class PlanHub {
 }
 
 /** `fetch` for this computer's hub at `http://local.test` as a paired hub
- *  is reached: the Floor's read of `plans`' need, and its decide. */
+ *  is reached: the floor's read of `plans`' need, and its decide. */
 export const webFor = (plans: PlanHub, decided: unknown[] = []) =>
   async (input: string | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(input);

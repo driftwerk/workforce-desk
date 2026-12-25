@@ -1,7 +1,7 @@
 // "What goes in this pane?": an empty pane's picker. One search over
 // everything a pane can show, and a tab for each kind — sessions, agents, a
-// terminal, rooms, boards and the Floor (of everything, or of one group).
-// What's in this grid already is listed, greyed: it's there.
+// terminal, rooms and boards. What's in this grid already is listed,
+// greyed: it's there.
 
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useChat } from "../chat/store";
@@ -10,7 +10,6 @@ import { arrangedBoards, useBoardOrder } from "../board/order";
 import { useBoard } from "../board/store";
 import { shownState } from "../floor/background";
 import { useSessionNames } from "../groups/names";
-import { useLayout } from "../groups/store";
 import { SYSTEM_TITLE, targetWords } from "../hub/boardSync";
 import { sortedSessions } from "../hub/sessions";
 import { localSessions, useDesk } from "../hub/store";
@@ -19,11 +18,11 @@ import { arranged, useRoomOrder } from "../rooms/order";
 import { memberKey } from "../rooms/routing";
 import { useSettings } from "../settings/store";
 import { shortcutLabel } from "../shortcuts/keys";
-import { boardContent, findContent, floorContent, roomContent, type PaneContent } from "./engine";
+import { boardContent, findContent, roomContent, type PaneContent } from "./engine";
 import { STATE_LABEL } from "./Pane";
 import { replacePane, useGrids } from "./store";
 
-export type PickKind = "session" | "agent" | "terminal" | "room" | "board" | "floor";
+export type PickKind = "session" | "agent" | "terminal" | "room" | "board";
 
 export const PICK_TABS: readonly { id: PickKind; label: string; noun: string }[] = [
   { id: "session", label: "Sessions", noun: "Session" },
@@ -31,7 +30,6 @@ export const PICK_TABS: readonly { id: PickKind; label: string; noun: string }[]
   { id: "terminal", label: "Terminal", noun: "Terminal" },
   { id: "room", label: "Rooms", noun: "Room" },
   { id: "board", label: "Boards", noun: "Board" },
-  { id: "floor", label: "Floor", noun: "Floor" },
 ];
 
 /** One thing the picker offers. */
@@ -54,7 +52,6 @@ function usePicks(): Pick[] {
   const author = useAuthor();
   const boards = useBoard((s) => s.boards);
   const boardOrder = useBoardOrder((s) => s.order);
-  const groups = useLayout().groups;
   const keys = useSettings((s) => s.keys.newTerminal);
   return useMemo(
     () => [
@@ -71,10 +68,8 @@ function usePicks(): Pick[] {
       ...arrangedBoards(boards, boardOrder).map(
         (b): Pick => ({ kind: "board", key: `board:${b.id}`, name: b.name, meta: b.sync ? `${SYSTEM_TITLE[b.sync.system]} ${targetWords(b.sync.system, b.sync.target)}` : (b.prefix ?? ""), content: boardContent(b.id) }),
       ),
-      { kind: "floor", key: "floor:", name: "Everything", meta: "the whole Floor", content: floorContent() },
-      ...groups.map((g): Pick => ({ kind: "floor", key: `floor:${g.id}`, name: `Floor › ${g.name}`, meta: "one group", content: floorContent(g.id) })),
     ],
-    [sessions, names, roster, hubs, rooms, roomOrder, author, boards, boardOrder, groups, keys],
+    [sessions, names, roster, hubs, rooms, roomOrder, author, boards, boardOrder, keys],
   );
 }
 
@@ -194,7 +189,7 @@ export function PanePicker({ gridId, paneId }: { gridId: string; paneId: string 
         {shown.length === 0 && <p className="faint small gpick-none">{typed ? `Nothing matches “${typed}”.` : EMPTY[tab]}</p>}
       </div>
       <p className="gpick-foot faint small">
-        {tab === "floor" && !typed ? "The Floor can show everything, or one group’s." : "Or drag a room, board, session or agent here from the sidebar."}
+        Or drag a room, board, session or agent here from the sidebar.
       </p>
     </div>
   );
@@ -206,5 +201,4 @@ const EMPTY: Record<PickKind, string> = {
   terminal: "",
   room: "No rooms yet.",
   board: "No boards yet.",
-  floor: "",
 };

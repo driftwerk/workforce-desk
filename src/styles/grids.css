@@ -645,7 +645,7 @@ body.gsplitting-h * {
   padding: 2px;
 }
 
-/* ── A room, a board or the Floor in a pane ─────────────────────────────── */
+/* ── A room or a board in a pane, or the Floor's pointer ────────────────── */
 
 /* Its kind, where a session's dot is. */
 .gpane-kind {
@@ -663,8 +663,8 @@ body.gsplitting-h * {
   padding: 1px 8px;
   font-size: 11.5px;
 }
-/* A room's, a board's or the Floor's header has little else in it: what
-   it is stays (cut short) after a session's would have gone. */
+/* A room's or a board's header (or a kept Floor pane's) has little else
+   in it: what it is stays (cut short) after a session's would have gone. */
 @container gpane-head (min-width: 300px) {
   .gpane-k-room .gpane-meta,
   .gpane-k-board .gpane-meta,
@@ -680,8 +680,7 @@ body.gsplitting-h * {
 /* What it shows sizes to its pane: narrow and short panes have layouts
    of their own (below). */
 .gpane-k-room .gpane-body,
-.gpane-k-board .gpane-body,
-.gpane-k-floor .gpane-body {
+.gpane-k-board .gpane-body {
   container: gpane / size;
 }
 
@@ -800,68 +799,6 @@ body.gsplitting-h * {
   }
   .board-in-pane .board-short {
     display: grid;
-  }
-}
-
-/* The Floor: its main column, tighter than the Floor view's; narrow, the
-   cards stack and each plan's meters fold to a line; short, its counts. */
-.floor-in-pane {
-  padding: 10px;
-  gap: 10px;
-}
-.floor-in-pane .floor-card {
-  padding: 12px 14px;
-}
-.floor-in-pane .plan-cards {
-  gap: 10px;
-}
-.floor-short {
-  display: none;
-  list-style: none;
-  margin: 0;
-  padding: 10px 12px;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: 13px;
-}
-.floor-short li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-@container gpane (max-width: 520px) {
-  .floor-in-pane .plan-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .floor-in-pane .plan-card .floor-card-head .muted,
-  .floor-in-pane .plan-window > .small,
-  .floor-in-pane .plan-window-head .floor-time {
-    display: none;
-  }
-  .floor-in-pane .plan-window {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-  }
-  .floor-in-pane .plan-window-head {
-    flex: none;
-    min-width: 120px;
-  }
-  .floor-in-pane .plan-bar {
-    flex: 1;
-    height: 5px;
-  }
-  .floor-in-pane .today-legend {
-    display: none;
-  }
-}
-@container gpane (max-height: 240px) {
-  .floor-in-pane {
-    display: none;
-  }
-  .gpane-body .floor-short {
-    display: flex;
   }
 }
 

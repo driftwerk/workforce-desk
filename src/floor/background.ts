@@ -16,13 +16,10 @@ export const STATE_WORDS: Readonly<Record<SessionState, string>> = {
 };
 
 /** "2 background tasks". */
-export const backgroundTasks = (b: Background): string => `${b.count} background ${b.count === 1 ? "task" : "tasks"}`;
+const backgroundTasks = (b: Background): string => `${b.count} background ${b.count === 1 ? "task" : "tasks"}`;
 
 /** "Waiting on 2 background tasks · 6m". */
 export const backgroundLine = (b: Background, now = Date.now()): string => `Waiting on ${backgroundTasks(b)} · ${durationOf(b.since, now)}`;
-
-/** What a working session is held up on: "waiting for a build slot, 3m". */
-export const waitsLine = (w: NonNullable<Session["waits"]>, now = Date.now()): string => `${w.words}, ${durationOf(w.since, now)}`;
 
 /** The background work a session shows as waiting on, if its turn ended
  *  while that work still runs. */
@@ -73,8 +70,8 @@ export const sessionLine = (
  *  started still runs is working, not done. */
 export const shownState = (s: Pick<Session, "state" | "background">): SessionState => (backgroundOf(s) ? "working" : s.state);
 
-/** How a state is drawn: the dot, ring and tile classes (`dot-…`, `ring-…`,
- *  `tile-…`); background work is drawn as working's quieter kin, and what
+/** How a state is drawn: the dot and ring classes (`dot-…`, `ring-…`);
+ *  background work is drawn as working's quieter kin, and what
  *  its boss deals with calmly ("handled"), never as needing the person. */
 export type Look = SessionState | "background" | "handled";
 

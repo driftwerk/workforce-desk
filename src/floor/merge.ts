@@ -18,8 +18,8 @@ export interface Tagged {
 
 export type FloorNeed = Need & Tagged;
 export type FloorWentAhead = WentAhead & Tagged;
-export type FloorWork = Work & Tagged;
-export type FloorLane = Lane & Tagged;
+type FloorWork = Work & Tagged;
+type FloorLane = Lane & Tagged;
 export type FloorParagraph = FloorSummary & Pick<Tagged, "hubId" | "local" | "machine">;
 
 export interface Merged {

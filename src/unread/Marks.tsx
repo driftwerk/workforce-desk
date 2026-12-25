@@ -27,7 +27,7 @@ export function Marks({ badge }: { badge: Marked }) {
   return null;
 }
 
-/** Whether `hub` has a Floor, which lists what its agents ask. */
+/** Whether `hub` has a floor, which lists what its agents ask. */
 export const useHasFloor = (): ((hub: string) => boolean) => {
   const hubs = useFloor((s) => s.hubs);
   return (hub: string) => hubs[hub]?.state === "ready";

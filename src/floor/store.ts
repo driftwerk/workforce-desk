@@ -12,8 +12,6 @@ import { usePlans as useBossPlans } from "../crew/planStore";
 import { missing } from "../overview/store";
 import { plainError } from "../ui/plainError";
 import { useWatching, watched } from "../unread/watching";
-import { scoped, useFloorScope } from "./scope";
-import { useLayout } from "../groups/store";
 import { answeredInRoom, stillNeeds, useNeedsDismissed, useNeedsSeen, yourPosts } from "../unread/needsSeen";
 import { merged, type Merged } from "./merge";
 import { countsByItem } from "./needs";
@@ -244,7 +242,7 @@ export const watchFloor = (): (() => void) => {
     const local = useChat.getState().hubs.find((h) => h.local)?.id;
     if (!local || !supported().includes(local)) return;
     // A question on a session's line changing where it stands (asked, gone
-    // ahead without, answered, dismissed) moves the Floor, whatever the
+    // ahead without, answered, dismissed) moves the floor, whatever the
     // hub's link says: its floor signal doesn't cover the lines.
     const lineQuestion = e.type === "line" && e.message.kind === "ask";
     // A boss's plan proposed, changed or approved: its need comes or goes.
@@ -324,13 +322,6 @@ export const useFloorTick = (on: boolean): void => {
  *  floor changed, so what waits on you there may have moved. */
 export const useFloorRead = (hubId: string): string | null => useFloor((s) => s.hubs[hubId]?.at ?? null);
 
-/** Whether this computer's hub has a floor: with an older one, the Floor
- *  and Activity stay as they were. */
-export const useLocalFloor = (): boolean => {
-  const localId = useChat((s) => s.hubs.find((h) => h.local)?.id);
-  return useFloor((s) => !!localId && s.hubs[localId]?.state === "ready");
-};
-
 /** Every hub's floor as one, less the questions agents asked in DMs that
  *  are on screen here or were opened since (see `needsSeen`). */
 export const useMerged = (): Merged => {
@@ -341,25 +332,20 @@ export const useMerged = (): Merged => {
   const asked = useLine((s) => s.asked);
   const gone = useNeedsDismissed((s) => s.gone);
   const posts = useDesk((s) => yourPosts(s.timelines));
-  // Under a pane showing one group's Floor: that group's alone.
-  const scope = useFloorScope();
-  const groups = useLayout().groups;
-  const day = useFloor((s) => s.day);
   return useMemo(() => {
-    const whole = merged(hubs, list);
-    const all = scope ? scoped(whole, scope, groups, day) : whole;
+    const all = merged(hubs, list);
     const needs = all.needs.filter(
       (n) => stillNeeds(n, seen, (key) => watched(w, key)) && !lineSettled(n, asked, NOT_WAITING) && !gone.has(n.key) && !answeredInRoom(n, posts),
     );
     const wentAhead = all.wentAhead.filter((n) => !lineSettled(n, asked, CLOSED));
     if (needs.length === all.needs.length && wentAhead.length === all.wentAhead.length) return all;
     return { ...all, needs, wentAhead, counts: { ...all.counts, needsYou: needs.length } };
-  }, [hubs, list, seen, w, asked, gone, posts, scope, scope ? groups : null, scope ? day : 0]);
+  }, [hubs, list, seen, w, asked, gone, posts]);
 };
 
 /** Where a question on this computer's lines no longer waits on you, and
  *  where it is closed for good. A question only moves forward, so what the
- *  line heard since the Floor was read is the newer word. */
+ *  line heard since the floor was read is the newer word. */
 const NOT_WAITING: ReadonlySet<LineAsked> = new Set(["answered", "dismissed", "withdrawn", "lapsed"]);
 const CLOSED: ReadonlySet<LineAsked> = new Set(["answered", "dismissed", "withdrawn"]);
 
