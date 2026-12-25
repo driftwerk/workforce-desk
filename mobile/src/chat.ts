@@ -20,7 +20,8 @@ interface Talked {
   name: string | null;
   /** The higher, the later the person chose it; 0 when they never did. */
   used: number;
-  read: Read<ChatMessage>;
+  /** None until it was first read. */
+  read: Read<ChatMessage> | null;
 }
 
 export interface Chat extends Talked {
@@ -28,7 +29,9 @@ export interface Chat extends Talked {
   problem: string | null;
 }
 
-export const NO_CHAT: Chat = { name: null, used: 0, read: { messages: [], before: null }, stopping: false, problem: null };
+export const NO_CHAT: Chat = { name: null, used: 0, read: null, stopping: false, problem: null };
+
+export const NOTHING_READ: Read<ChatMessage> = { messages: [], before: null };
 
 export const NO_MESSAGES: Outbox = [];
 
@@ -56,6 +59,7 @@ const NOT_TAKEN = "It isn’t there any more, or can’t take messages from a ph
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
 
 const chatOf = (key: string): Chat => useChats.getState().chats[key] ?? NO_CHAT;
+const readOf = (key: string): Read<ChatMessage> => chatOf(key).read ?? NOTHING_READ;
 
 const isOpen = (place: string): boolean => place in useChats.getState().outboxes;
 
@@ -70,6 +74,7 @@ const patch = (key: string, change: Partial<Chat>): void => {
 /** Changes what is kept of a conversation, and its agent's name with it. */
 const patchTalked = (key: string, change: Partial<Talked>): void => {
   const { place, id } = partsOf(key);
+  if (!isOpen(place)) return;
   patch(key, { ...change, name: agentOn(useLive.getState().desks[place], id, chatOf(key).name).name });
   saveSoon(place, "chat", () => keptOn(place));
 };
@@ -125,39 +130,45 @@ const readPage = async (computer: Computer, key: string, before?: string): Promi
   return { messages, before: page.more ? (messages[0]?.id ?? null) : null };
 };
 
+/** Says why a conversation wasn't read: nothing of one whose agent is gone,
+ *  which who is there now says. */
+const unread = async (key: string, e: unknown): Promise<void> => {
+  patch(key, { problem: isMissing(e) ? null : said(e) });
+  if (isMissing(e)) await readWhoIsThere(partsOf(key).place);
+};
+
 export const readChat = takingTurns(async (key) => {
   const computer = reached(key);
   if (!computer) return;
   const kept = keptOf(waitingFor(key));
   try {
     const page = await readPage(computer, key);
-    patchTalked(key, { read: refreshed(chatOf(key).read, page) });
+    patchTalked(key, { read: refreshed(readOf(key), page) });
     patch(key, { problem: null });
     await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
   } catch (e) {
-    if (!isMissing(e)) return patch(key, { problem: said(e) });
-    patch(key, { problem: null });
-    await Promise.all([patchOutbox(key, (box) => settled(box, [], kept)), readWhoIsThere(computer.id)]);
+    await unread(key, e);
+    if (isMissing(e)) await patchOutbox(key, (box) => settled(box, [], kept));
   }
 });
 
 export const readEarlier = async (key: string): Promise<void> => {
   const computer = reached(key);
-  const { before } = chatOf(key).read;
+  const { before } = readOf(key);
   if (!computer || !before) return;
   try {
     const page = await readPage(computer, key, before);
-    const was = chatOf(key).read;
+    const was = readOf(key);
     if (was.before === before) patchTalked(key, { read: withEarlier(was, page) });
   } catch (e) {
-    patch(key, { problem: said(e) });
+    await unread(key, e);
   }
 };
 
 /** Tells the computer the conversation was read up to its last message. */
 export const markRead = async (key: string): Promise<void> => {
   const computer = reached(key);
-  const last = chatOf(key).read.messages.at(-1);
+  const last = readOf(key).messages.at(-1);
   if (!computer || !last) return;
   await putConversationRead(hubOf(computer), partsOf(key).id, { channel: DESK_DM, at: last.at, message: last.id, mark: "advance" }).catch(
     (e: unknown) => console.warn("the conversation couldn’t be marked read:", e),
@@ -273,7 +284,7 @@ const keptOn = (place: string): Kept => ({
   agents: Object.fromEntries(
     Object.entries(useChats.getState().chats)
       .filter(([key]) => partsOf(key).place === place)
-      .map(([key, { name, used, read }]) => [partsOf(key).id, { name, used, read: endOf(read, KEPT_MESSAGES) }]),
+      .map(([key, { name, used, read }]) => [partsOf(key).id, { name, used, read: read && endOf(read, KEPT_MESSAGES) }]),
   ),
 });
 

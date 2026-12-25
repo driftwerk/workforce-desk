@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { draft, markRead, NO_CHAT, NO_MESSAGES, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats } from "../chat";
+import { draft, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats, type Chat } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
@@ -46,7 +46,7 @@ function Nobody({ computer }: { computer: Computer }) {
     <main className="screen">
       <Bar title="Chat" note={computer.name} onBack={null} action={<ChooseButton />} />
       <TroubleCard computer={computer} strip />
-      {agentsOn(desk).length > 0 ? (
+      {desk?.floor && agentsOn(desk).length > 0 ? (
         <>
           <Empty title="Who do you want to talk to?" />
           <Button kind="main" onPress={() => push({ page: "agents" })}>
@@ -105,7 +105,8 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   const name = agent.name ?? "This agent";
   const isRead = useLive((s) => s.fresh[id]?.needs === "read");
   const online = computer.link === "online";
-  const messages = shownIn(chat.read.messages);
+  const read = chat.read ?? NOTHING_READ;
+  const messages = shownIn(read.messages);
   const last = messages.at(-1);
   const working = isRead && boss?.state === "working";
   const [stopAsked, askStop] = useState(false);
@@ -138,10 +139,8 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
       />
       <TroubleCard computer={computer} strip />
       <Log label={`Conversation with ${name}`} first={messages[0]?.id} own={box.at(-1)?.id} onEnd={setAtEnd}>
-        {chat.read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
-        {messages.length === 0 &&
-          box.length === 0 &&
-          (boss ? <Empty title={`Say something to ${name}`}>It runs your sessions and answers here.</Empty> : <Empty title="Nothing to show yet" />)}
+        {read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
+        {messages.length === 0 && box.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} />}
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
@@ -179,6 +178,14 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
       )}
     </main>
   );
+}
+
+/** Why a conversation shows nothing. */
+function Quiet({ agent: { boss, reach }, name, chat, online }: { agent: Agent; name: string; chat: Chat; online: boolean }) {
+  if (chat.read) return boss ? <Empty title={`Say something to ${name}`}>It runs your sessions and answers here.</Empty> : <Empty title="Nothing said yet" />;
+  if (reach === "gone") return <Empty title="This phone kept nothing of this conversation" />;
+  if (!online) return <Empty title="This phone hasn’t read this conversation yet" />;
+  return chat.problem ? null : <Empty title="Getting the conversation…" />;
 }
 
 /** Why there is nowhere to write to an agent. */
