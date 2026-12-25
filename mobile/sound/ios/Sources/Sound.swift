@@ -157,6 +157,7 @@ final class Sound {
   }
 
   private func listen(_ engine: AVAudioEngine) throws {
+    heardAt = -.infinity
     let input = engine.inputNode
     input.removeTap(onBus: 0)
     guard input.inputFormat(forBus: 0).sampleRate > 0, input.outputFormat(forBus: 0).channelCount > 0
