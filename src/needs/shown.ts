@@ -6,7 +6,7 @@ import type { FloorNeed } from "../floor/merge";
 import { useFloor, useMerged, type HubFloor } from "../floor/store";
 import type { Need } from "./api";
 import { heldKeyOf, needsHubs, useNeedsYou } from "./store";
-import { sameThing, snoozed, together, waits } from "./waiting";
+import { settles, snoozed, together, waits } from "./waiting";
 
 // Needs you as the sidebar and its page list it: every hub's floor (what
 // its sessions and agents stopped on) and its list (the boss's items), each
@@ -31,8 +31,8 @@ const rank = (s: Shown): number => (s.snoozed ? 2 : s.blocking ? 0 : 1);
  *  `items`, as of when each hub's floor says it was read (`floorAt`, by its
  *  clock, as the list's are), and what is being
  *  answered now (`busy`, by need key or `hub/item`): work held up first,
- *  then the rest, snoozed last, oldest first in each. A need whose copy on
- *  the list was settled since its floor was read is gone with it, and what
+ *  then the rest, snoozed last, oldest first in each. A need an item of the
+ *  list settled since its floor was read is gone with it, and what
  *  is being answered is out until its hub says how it went. */
 export const shownOf = (
   needs: readonly FloorNeed[],
@@ -45,7 +45,7 @@ export const shownOf = (
     .flatMap((hubId) => {
       const list = items[hubId] ?? [];
       const read = Date.parse(floorAt(hubId) ?? "");
-      const settledSince = (n: FloorNeed) => list.some((i) => !waits(i) && sameThing(i, n) && Date.parse(i.settledAt ?? "") > read);
+      const settledSince = (n: FloorNeed) => list.some((i) => !waits(i) && settles(i, n) && Date.parse(i.settledAt ?? "") > read);
       return together(
         needs.filter((n) => n.hubId === hubId && !settledSince(n)),
         list,
