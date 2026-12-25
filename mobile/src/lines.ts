@@ -5,7 +5,7 @@ import { pairedHub } from "../../src/hub/net";
 import { backoff, detach, keepAlive, OPEN } from "../../src/hub/socket";
 import type { DeskSocket } from "../../src/hub/transport";
 import { partsOf, withoutPlace } from "./keys";
-import { begunOn, confirms, heardOn, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withoutTurns, wordOf, type Line, type Word } from "./line";
+import { begunOn, confirms, heardOn, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Word } from "./line";
 import { hubOf, placeOf } from "./places";
 
 // The connections to workspaces, one to a conversation, each open for as
@@ -149,7 +149,9 @@ export const holdLine = (key: string, moved: () => void): (() => void) => {
     if (--wire.held > 0 || wires.get(key) !== wire) return;
     wires.delete(key);
     cut(key, wire);
-    useLines.setState(({ [key]: _gone, ...rest }) => rest, true);
+    // What was asked still waits on the person when they come back.
+    const { asked } = lineOf(key);
+    useLines.setState(({ [key]: _gone, ...rest }) => (asked ? { ...rest, [key]: { ...SILENT, asked } } : rest), true);
   };
 };
 
@@ -226,6 +228,18 @@ export const stopOn = (key: string): boolean => {
   letGoOf(key, wire, Object.keys(turns));
   awaitWords(key, wire);
   return true;
+};
+
+/** The person has gone on since the agent asked something of them. */
+export const forgetAsked = (key: string): void => {
+  if (lineOf(key).asked) put(key, withNothingAsked);
+};
+
+/** Connects a conversation anew: a workspace may have begun another under the
+ *  same name, which the connection there is wouldn't hear. */
+export const renewLine = (key: string): void => {
+  const wire = wires.get(key);
+  if (wire) reopen(key, wire);
 };
 
 /** Shows no more of the turns `refs`: the conversation shows what came of

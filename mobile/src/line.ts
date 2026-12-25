@@ -169,6 +169,8 @@ export const settledLine = (line: Line): Line => ({
   turns: Object.fromEntries(Object.entries(line.turns).map(([ref, t]) => [ref, t.state === "stalled" ? { ...t, working: null, state: "ended" as const } : t])),
 });
 
+export const withNothingAsked = (line: Line): Line => (line.asked ? { ...line, asked: null } : line);
+
 export const begunOn = (line: Line, ref: string, now: number): Line => ({ ...line, asked: null, turns: { ...line.turns, [ref]: { ...newTurn(ref, now), isBegun: false } } });
 
 export const withoutTurns = (line: Line, refs: readonly string[]): Line =>
@@ -185,6 +187,8 @@ export interface Unanswered {
   asNew: boolean;
 }
 
+/** What the person's own turns go by. Words that a boss took into work of its
+ *  own have a mark before that: it comes to them, and says when it has. */
 const IS_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** The person's last message in `messages`, as `line` knows that nobody is at
@@ -194,8 +198,8 @@ export const unansweredIn = (messages: readonly ChatMessage[], line: Line): Unan
   if (!confirms(line) || !line.isSettled || Object.keys(line.turns).length > 0) return null;
   const at = messages.findLastIndex((m) => m.role === "user");
   const message = messages[at];
-  if (!message?.clientId || message.attachments?.length || (message.author && message.author.kind !== "you")) return null;
+  if (!message?.clientId || !IS_ID.test(message.clientId) || message.attachments?.length || (message.author && message.author.kind !== "you")) return null;
   const after = messages.slice(at + 1);
   const isAnswered = after.some((m) => m.role === "assistant" && !m.note && !m.notice && !m.reactsTo);
-  return isAnswered ? null : { message, asNew: after.length > 0 || !IS_ID.test(message.clientId) };
+  return isAnswered ? null : { message, asNew: after.length > 0 };
 };

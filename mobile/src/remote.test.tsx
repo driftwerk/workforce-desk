@@ -199,6 +199,38 @@ describe("a chat in a workspace", () => {
     expect(native.asked.some((a) => /floor|needs-you/.test(a.path))).toBe(false);
   });
 
+  it("still says what waits on the person when they come back to it, until they go on", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("works");
+    await write("Send it");
+    await has(() => {
+      hub.say("scout", { type: "permission_prompt", request_id: "r1", content: "send an email", turn_ref: hub.turn!.ref });
+      hub.write("Someone has to approve it.");
+      hub.end();
+    });
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect(await screen.findByText(/asked for an approval/)).toBeDefined();
+    await write("Thanks");
+    await waitFor(() => expect(screen.queryByText(/asked for an approval/)).toBeNull());
+  });
+
+  it("begins anew at the person’s word, and goes on there", async () => {
+    const hub = joins("w");
+    hub.keep("scout", { text: "From before" });
+    await open();
+    await screen.findByText("From before");
+    hub.does.push({ command: "New session started" });
+    await write("/new");
+    expect(await within(talk()).findByText("New session started")).toBeDefined();
+    await waitFor(() => expect(screen.queryByText("From before")).toBeNull());
+    await write("Hello again");
+    expect(await within(talk()).findByText("w heard: Hello again")).toBeDefined();
+    expect(sentTo(hub).at(-1)).toMatchObject({ session_id: "w-scout-1" });
+  });
+
   it("shows what the workspace answers itself, though it keeps none of it", async () => {
     const hub = joins("w");
     await open();
@@ -512,6 +544,41 @@ describe("a message a workspace kept and never answered", () => {
     expect(screen.queryByText(/not answered/)).toBeNull();
     await pass(5_000);
     expect(await unanswered()).toBeDefined();
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("goes as a new one where the workspace won’t take the same one up again", async () => {
+    const hub = joins("w");
+    await open();
+    await settled();
+    hub.does.push("works");
+    await write("Look into it");
+    await within(talk()).findByText("Look into it");
+    press("Stop Scout");
+    press("Stop");
+    await pass(5_000);
+    hub.answeredUnseen.add(hub.saidWith("scout")[0]!.client_id!);
+    await act(async () => void press("Send again"));
+    expect(await within(talk()).findByText("w heard: Look into it")).toBeDefined();
+    expect(hub.askedOf("scout")).toEqual(["Look into it", "Look into it"]);
+    expect(sentTo(hub)).toHaveLength(3);
+  });
+
+  it("isn’t what a boss took into work of its own, between two things it says", async () => {
+    const hub = joins("w");
+    hub.isBoss = true;
+    await open();
+    await settled();
+    await write("Keep an eye on it");
+    await within(talk()).findByText("Keep an eye on it");
+    await has(() => {
+      hub.say("scout", { type: "stream_start" });
+      hub.say("scout", { type: "stream_delta", content: "Looking" });
+      hub.say("scout", { type: "stream_end" });
+    });
+    await pass(60_000);
+    expect(screen.queryByText(/not answered/)).toBeNull();
+    expect(waiting("w")).toEqual([]);
     expect(sentTo(hub)).toHaveLength(1);
   });
 

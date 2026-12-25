@@ -84,12 +84,12 @@ describe("a message nobody answered", () => {
   it("isn’t one with an answer, nor one that isn’t the person’s", () => {
     expect(unansweredIn([row({}), row({ id: "a", role: "assistant" })], settled)).toBeNull();
     expect(unansweredIn([row({ clientId: undefined })], settled)).toBeNull();
+    expect(unansweredIn([row({ clientId: `dm:${ID}` })], settled)).toBeNull();
     expect(unansweredIn([row({ author: { kind: "overseer", id: "o", name: "O" } })], settled)).toBeNull();
   });
 
   it("goes as a new one once its workspace holds that something answered it", () => {
     expect(unansweredIn([row({}), row({ id: "f", role: "system", status: "error" })], settled)).toMatchObject({ asNew: true });
     expect(unansweredIn([row({}), row({ id: "n", role: "assistant", note: true })], settled)).toMatchObject({ asNew: true });
-    expect(unansweredIn([row({ clientId: `dm:${ID}` })], settled)).toMatchObject({ asNew: true });
   });
 });

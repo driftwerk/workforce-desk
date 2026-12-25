@@ -7,8 +7,8 @@ import { putConversationRead } from "../../src/hubs/surface";
 import { agentOn, firstOf } from "./agents";
 import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
-import { confirms, liveIn, mayBeCommand, overIn, type Unanswered } from "./line";
-import { forgetLines, holdLine, lineOf, sendOn, showNoMore, stopOn } from "./lines";
+import { confirms, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
+import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer, Workspace } from "./native";
 import { changed, isCopy, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
@@ -210,6 +210,8 @@ const unread = async (key: string, e: unknown): Promise<void> => {
   else await readWhoIsThere(partsOf(key).place);
 };
 
+const lastAsked = (messages: readonly ChatMessage[]): string | undefined => messages.findLast((m) => m.role === "user")?.id;
+
 export const readChat = takingTurns(async (key) => {
   const place = reached(key);
   if (!place) return;
@@ -218,6 +220,8 @@ export const readChat = takingTurns(async (key) => {
   const over = overIn(line);
   try {
     const page = await readPage(place, key);
+    const asked = lastAsked(readOf(key).messages);
+    if (line.asked && asked && asked !== lastAsked(page.messages)) forgetAsked(key);
     patchTalked(key, { read: refreshed(readOf(key), page) });
     patch(key, { problem: null });
     const { taken } = chatOf(key);
@@ -371,7 +375,7 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   }
   if (liveIn(lineOf(key)).some((t) => t.ref)) {
     await now({ state: "held" });
-    return "waits";
+    return BUSY_MS;
   }
   if (chatOf(key).read === null) await readChat(key);
   const { read } = chatOf(key);
@@ -397,6 +401,7 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
     case "command":
       patch(key, { asides: [...chatOf(key).asides, { after: shownIn(readOf(key).messages).at(-1)?.id ?? null, asked: text, answer: word.answer, at: new Date().toISOString() }] });
       await patchOutbox(key, (box) => without(box, id));
+      renewLine(key);
       return "next";
     case "refused": {
       const there = await isThere();
@@ -497,6 +502,12 @@ export const askAgain = async (key: string, { message, asNew }: Unanswered): Pro
   if (asNew) return send(key, crypto.randomUUID(), message.content);
   choose(key);
   const { type } = await sendOn(key, message.clientId!, message.content).next();
+  if (type === "ended") {
+    // It holds that this one was answered, by something it doesn't show.
+    await readChat(key);
+    const still = unansweredIn(readOf(key).messages, lineOf(key));
+    if (still?.message.id === message.id) return send(key, crypto.randomUUID(), message.content);
+  }
   if (type === "unsent" || type === "lost") patch(key, { problem: NOT_CONNECTED });
   if (type === "busy") patch(key, { problem: BUSY });
 };

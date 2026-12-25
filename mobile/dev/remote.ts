@@ -29,6 +29,7 @@ interface Chat {
 }
 
 interface Socket {
+  session: string;
   path: string;
   agent: string;
   say: Say;
@@ -57,6 +58,12 @@ export class RemoteHub {
   fails: Reply | "lost" | null = null;
   /** Whether a turn that is stopped had its message kept. */
   keepsStopped = true;
+  /** The messages it holds as answered, by something it doesn't show. */
+  readonly answeredUnseen = new Set<string>();
+  /** Whether its agents are bosses, that take words into work of their own. */
+  isBoss = false;
+  /** How often a conversation was begun anew. */
+  private begun = 0;
   turn: Turn | null = null;
   private readonly sockets = new Set<Socket>();
   private rows = 0;
@@ -69,13 +76,19 @@ export class RemoteHub {
     this.agents = agents;
   }
 
+  /** Begins the conversation with `agent` anew. */
+  renew(agent: string): void {
+    this.dms[agent] = [];
+    this.begun++;
+  }
+
   as(): StubHub {
     return {
       fetch: (method, path) => this.answer(method, new URL(path, "https://hub.example.com")),
       socket: (path, say) => {
         const url = new URL(path, "https://hub.example.com");
         const agent = url.searchParams.get("agent_id") ?? "";
-        const socket = { path: url.pathname, agent, say };
+        const socket = { path: url.pathname, agent, say, session: this.sessionOf(agent) };
         this.sockets.add(socket);
         if (url.pathname === "/ws/desk") say({ type: "hello", features: ["desk.deliveries"] });
         else say({ type: "connected", session_id: this.sessionOf(agent), features: this.features });
@@ -86,7 +99,7 @@ export class RemoteHub {
   }
 
   private sessionOf(agent: string): string {
-    return `${this.name}-${agent}`;
+    return `${this.name}-${agent}${this.begun ? `-${this.begun}` : ""}`;
   }
 
   private answer(method: string, { pathname, searchParams }: URL): Reply {
@@ -124,7 +137,7 @@ export class RemoteHub {
 
   /** Says `frame` to every connection to `agent`. */
   say(agent: string, frame: object): void {
-    [...this.sockets].filter((s) => s.path === "/ws" && s.agent === agent).forEach((s) => s.say({ session_id: this.sessionOf(agent), ...frame }));
+    [...this.sockets].filter((s) => s.path === "/ws" && s.agent === agent && s.session === this.sessionOf(agent)).forEach((s) => s.say({ session_id: this.sessionOf(agent), ...frame }));
   }
 
   /** Says `frame` to every connection there is, as it's of nobody. */
@@ -177,8 +190,12 @@ export class RemoteHub {
     const does = this.does.shift();
     if (does === "lostBefore") return this.cut();
     if (this.turn || does === "busy") return tell({ type: "error", content: "busy" });
+    if (this.isBoss) {
+      this.keep(agent, { from: "user", text: content, client_id: `dm:${desk.message}` });
+      return tell({ type: "turn_end" });
+    }
     const at = this.saidWith(agent).findIndex((m) => m.client_id === desk.message);
-    if (at >= 0 && this.saidWith(agent).slice(at + 1).some((m) => m.from !== "user")) return tell({ type: "turn_end" });
+    if (this.answeredUnseen.has(desk.message) || (at >= 0 && this.saidWith(agent).slice(at + 1).some((m) => m.from !== "user"))) return tell({ type: "turn_end" });
     tell({ type: "typing" });
     if (does === "silent") return;
     if (does === "vanishes") return tell({ type: "turn_end" });
@@ -186,7 +203,9 @@ export class RemoteHub {
     if (typeof does === "object" && "command" in does) {
       tell({ type: "stream_start" });
       tell({ type: "stream_delta", content: does.command });
-      return tell({ type: "turn_end", command: true });
+      tell({ type: "turn_end", command: true });
+      if (content === "/new") this.renew(agent);
+      return;
     }
     this.keepAsked(agent, frame);
     if (does === "lostAfter") return this.cut();
