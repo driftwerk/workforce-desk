@@ -13,7 +13,7 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import type { Need, NeedAct } from "./api";
 import { NeedsPage } from "./NeedsPage";
-import { plainLine } from "./title";
+import { needTitle } from "./title";
 import { actOnNeed, needsHubs, openNeedsPage, pickedNeed, useNeedsYou, type Held } from "./store";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import { TalkCard } from "../talks/TalkCard";
@@ -79,7 +79,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
           ✓
         </span>
         <span className="need-result">
-          <b>{plainLine(need.title)}</b> {need.result}
+          <b>{needTitle(need.title, need.kind === "approval")}</b> {need.result}
         </span>
         {need.undo && (
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run({ act: "undo" })}>
@@ -104,7 +104,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
             {need.holdingUp && <> · {need.holdingUp}</>}
           </span>
         </div>
-        <h1 className="need-title display-md">{plainLine(need.title)}</h1>
+        <h1 className="need-title display-md">{needTitle(need.title, need.kind === "approval")}</h1>
         <div className="need-cols">
           <div>
             <div className="sec-label">What it is</div>

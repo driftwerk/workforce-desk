@@ -248,6 +248,9 @@ function useInSight(count: number) {
   return { scroller, first, last, reveal };
 }
 
+/** What keeps a line the same line as rows come and go above it. */
+const entryKey = (e: Entry): string => (e.kind === "head" ? e.group.id : e.shown.key);
+
 /** The list: every group's head and its rows, drawn only where in sight,
  *  and the line keys move to, wherever it is.
  *  ↑ ↓ Home End move between lines, Space picks one (a head, its group),
@@ -267,27 +270,36 @@ function List({
   onPick: (rows: readonly Shown[]) => void;
   onUnpick: () => void;
 }) {
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState<{ key: string; at: number }>({ key: "", at: 0 });
   const moved = useRef(false);
+  /** Focus is in the list, or was on a line that has since gone. */
+  const within = useRef(false);
   const { scroller, first, last, reveal } = useInSight(entries.length);
-  const at = Math.min(active, entries.length - 1);
+  const found = entries.findIndex((e) => entryKey(e) === active.key);
+  const at = found >= 0 ? found : Math.max(0, Math.min(active.at, entries.length - 1));
+  const activeKey = entries[at] ? entryKey(entries[at]) : "";
   useEffect(() => {
-    if (!moved.current) return;
+    const el = scroller.current;
+    const lost = within.current && document.activeElement === document.body;
+    if (!moved.current && !lost) return;
     moved.current = false;
-    scroller.current?.querySelector<HTMLElement>(`[data-at="${at}"] [tabindex="0"]`)?.focus({ preventScroll: true });
-  }, [at, scroller]);
+    el?.querySelector<HTMLElement>(`[data-at="${at}"] [tabindex="0"]`)?.focus({ preventScroll: true });
+  }, [at, activeKey, scroller]);
   const move = (to: number) => {
     const next = Math.max(0, Math.min(entries.length - 1, to));
+    if (entryKey(entries[next]!) === activeKey) return;
     moved.current = true;
     reveal(next);
-    setActive(next);
+    setActive({ key: entryKey(entries[next]!), at: next });
   };
   const rowsOf = (e: Entry): readonly Shown[] => (e.kind === "row" ? [e.shown] : e.group.rows);
   const onKey = (e: KeyboardEvent) => {
-    const entry = entries[at];
-    if (!entry || !(e.target instanceof HTMLElement) || !e.target.matches(".need-line-open, .need-group-toggle")) return;
+    if (!(e.target instanceof HTMLElement) || !e.target.matches(".need-line-open, .need-group-toggle")) return;
+    const from = Number(e.target.closest<HTMLElement>("[data-at]")?.dataset.at);
+    const entry = entries[from];
+    if (!entry) return;
     const page = Math.max(1, Math.floor((scroller.current?.clientHeight || FIRST_H) / LINE_H) - 1);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: entries.length - 1, PageDown: at + page, PageUp: at - page }[e.key];
+    const to = { ArrowDown: from + 1, ArrowUp: from - 1, Home: 0, End: entries.length - 1, PageDown: from + page, PageUp: from - page }[e.key];
     if (to !== undefined) {
       e.preventDefault();
       move(to);
@@ -304,11 +316,16 @@ function List({
   };
   const pickedOf = (rows: readonly Shown[]) => rows.filter((s) => picked.has(s.key)).length;
   return (
-    <div ref={scroller} className="needs-scroll">
+    <div
+      ref={scroller}
+      className="needs-scroll"
+      onFocus={() => (within.current = true)}
+      onBlur={(e) => (within.current = e.currentTarget.contains(e.relatedTarget))}
+    >
       <ul className="needs-lines" aria-label="What needs you" data-picking={picked.size > 0 || undefined} style={{ height: entries.length * LINE_H }} onKeyDown={onKey}>
         {[...(at < first || at >= last ? [at] : []), ...Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i)].map((n) => {
           const entry = entries[n]!;
-          const focus = () => setActive(n);
+          const focus = () => setActive({ key: entryKey(entry), at: n });
           return entry.kind === "head" ? (
             <Head
               key={entry.group.id}
@@ -463,7 +480,8 @@ export function NeedsPage() {
   const [picks, setPicks] = useState<ReadonlySet<string>>(new Set());
   const groups = useMemo(() => groupsOf(shown, now), [shown, now]);
   const entries = useMemo(() => entriesOf(groups, open), [groups, open]);
-  const picked = shown.filter((s) => picks.has(s.key));
+  const picked = useMemo(() => shown.filter((s) => picks.has(s.key)), [shown, picks]);
+  const pickedKeys = useMemo(() => new Set(picked.map((s) => s.key)), [picked]);
   const waiting = shown.filter((s) => !s.snoozed);
   const fold = (id: GroupId) => {
     const group = groups.find((g) => g.id === id);
@@ -480,7 +498,7 @@ export function NeedsPage() {
   };
   return (
     <main className="room needs-view needs-page" aria-label="Needs you">
-      <header className="needs-head">
+      <header className="page-head">
         <h1>Needs you</h1>
         {waiting.length > 0 && <span className={`chip ${waiting.some((s) => s.blocking) ? "warn" : "sig"}`}>{waiting.length} waiting</span>}
       </header>
@@ -494,7 +512,7 @@ export function NeedsPage() {
       )}
       <Settled />
       {picked.length > 0 && <Picked rows={picked} onDone={unpick} />}
-      {shown.length > 0 && <List entries={entries} picked={picks} now={now} onFold={fold} onPick={pick} onUnpick={() => setPicks(new Set())} />}
+      {shown.length > 0 && <List entries={entries} picked={pickedKeys} now={now} onFold={fold} onPick={pick} onUnpick={() => setPicks(new Set())} />}
       {!shown.length && !failed.length && <p className="needs-none small faint">{known ? "Nothing needs you." : "Reading what needs you…"}</p>}
     </main>
   );

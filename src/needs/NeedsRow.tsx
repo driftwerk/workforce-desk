@@ -44,9 +44,7 @@ export function NeedsRow() {
         <path d="M7 4.2v3.3M7 9.6v.2" strokeLinecap="round" />
       </svg>
       <span className="gi-name">Needs you</span>
-      {unread && (
-<span className="side-needs-unread" role="img" aria-label={`Couldn’t check ${unread}`} />
-      )}
+      {unread && <span className="side-needs-unread" role="img" aria-label={`Couldn’t check ${unread}`} />}
       {waiting.length > 0 && <Badge count={waiting.length} says={says} tone={blocking ? "needs" : undefined} />}
     </button>
   );

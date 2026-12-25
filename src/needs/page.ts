@@ -2,11 +2,12 @@ import type { FloorNeed } from "../floor/merge";
 import type { Need } from "./api";
 import type { Shown } from "./shown";
 import { needTitle } from "./title";
+import { decidedBy } from "./waiting";
 
 // Needs you's page as it lists what waits on you, from none to hundreds:
-// what came in the last day grouped by what kind of thing it is, what work waits on
-// first and newest first in each; what is older folded under one group, and
-// what you snoozed under another.
+// what came in the last day grouped by what kind of thing it is, what work
+// waits on first and newest first in each; what is older folded under one
+// group, and what you snoozed under another.
 
 /** How old something is before it folds under Older. */
 export const DAY_MS = 24 * 60 * 60_000;
@@ -64,12 +65,13 @@ const byUrgency = (a: Shown, b: Shown): number => Number(b.blocking) - Number(a.
  *  what is snoozed. Empty groups are left out. */
 export const groupsOf = (shown: readonly Shown[], now: number): Group[] => {
   const waiting = shown.filter((s) => !s.snoozed);
-  const fresh = waiting.filter((s) => now - Date.parse(s.since) < DAY_MS);
+  const isFresh = (s: Shown) => now - Date.parse(s.since) < DAY_MS;
+  const fresh = waiting.filter(isFresh);
   const kinds = [...new Map(fresh.map((s) => [groupOfKind(kindOf(s)).id, groupOfKind(kindOf(s))])).values()].map(
     ({ id, label }): Group => ({ id: `kind:${id}`, label, rows: fresh.filter((s) => groupOfKind(kindOf(s)).id === id).sort(byUrgency), folded: false }),
   );
   const tail: Group[] = [
-    { id: "older", label: "Older than a day", rows: waiting.filter((s) => !fresh.includes(s)).sort(newestFirst), folded: true },
+    { id: "older", label: "Older than a day", rows: waiting.filter((s) => !isFresh(s)).sort(newestFirst), folded: true },
     { id: "snoozed", label: "Snoozed", rows: shown.filter((s) => s.snoozed).sort(newestFirst), folded: true },
   ];
   return [...kinds.sort((a, b) => byUrgency(a.rows[0]!, b.rows[0]!)), ...tail].filter((g) => g.rows.length > 0);
@@ -91,5 +93,6 @@ const decidedOnly = (item: Need): boolean => !!(item.approval || item.plan || it
  *  setting aside would leave waiting, or decide without the person. */
 export const canSetAside = (s: Shown): boolean => (!s.need || s.need.answer.kind !== "decide") && (!s.item || !decidedOnly(s.item));
 
-/** Whether `s` may be snoozed with others: only an open item of the list. */
-export const canSnooze = (s: Shown): boolean => s.item?.state === "open";
+/** Whether `s` may be snoozed with others: an open item of the list, one
+ *  that puts off its need too when it has one (see `snoozed`). */
+export const canSnooze = (s: Shown): boolean => s.item?.state === "open" && (!s.need || decidedBy(s.item, s.need));

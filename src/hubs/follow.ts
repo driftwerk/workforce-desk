@@ -67,15 +67,15 @@ const stopRetrying = (hubId: string) => {
 };
 
 /** How long after its notices move a hub's Needs you list is read again:
- *  however many move together, as when many are set aside at once, it is
- *  read once. */
-export const NEEDS_SETTLE_MS = 400;
+ *  however many move in that while, as when many are set aside at once, it
+ *  is read once. */
+const NEEDS_SETTLE_MS = 400;
 
 /** Needs you reads waiting for a hub's notices to settle, by hub. */
 const needsAfter = new Map<string, ReturnType<typeof setTimeout>>();
 
 const needsSettled = (hub: HubAccount) => {
-  clearTimeout(needsAfter.get(hub.id));
+  if (needsAfter.has(hub.id)) return;
   needsAfter.set(
     hub.id,
     setTimeout(() => {
@@ -83,6 +83,11 @@ const needsSettled = (hub: HubAccount) => {
       void needsMoved(hub);
     }, NEEDS_SETTLE_MS),
   );
+};
+
+const needsUnsettled = (hubId: string) => {
+  clearTimeout(needsAfter.get(hubId));
+  needsAfter.delete(hubId);
 };
 
 /** Drains whatever changed on `hub` since Desk last looked; tried again
@@ -272,6 +277,7 @@ const unfollow = (id: string) => {
   links.get(id)?.close();
   links.delete(id);
   stopRetrying(id);
+  needsUnsettled(id);
   libraryGone(id);
   feedsGone(id);
   shownGone(id);

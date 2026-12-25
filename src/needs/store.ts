@@ -225,12 +225,12 @@ export async function undoNeed(held: Held): Promise<void> {
   }
 }
 
-/** For a test: forget what was read. */
 /** Which of Needs you's groups were opened or folded, and how far down its
  *  page was, kept while an item is looked at so going back finds it as it
  *  was left. */
 export const usePageLeft = create<{ open: Partial<Record<GroupId, boolean>>; top: number }>(() => ({ open: {}, top: 0 }));
 
+/** For a test: forget what was read. */
 export const resetNeeds = (): void => {
   dialogsRead.clear();
   acted.clear();

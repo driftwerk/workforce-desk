@@ -55,7 +55,7 @@ vi.mock("../hub/client", async (original) => ({
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { NEEDS_FEATURE } = await import("./api");
-const { actOnNeed, dialogHeard, needsMoved, openNeed, resetNeeds, settleNeed, useNeedsYou } = await import("./store");
+const { actOnNeed, dialogHeard, needsMoved, openNeed, resetNeeds, settleNeed, UNDO_MS, useNeedsYou } = await import("./store");
 const { useFloor } = await import("../floor/store");
 const { NeedsView } = await import("./NeedsView");
 const { DecisionCard, answerOf } = await import("./NeedsView");
@@ -381,25 +381,79 @@ describe("the page", () => {
     expect(document.activeElement).toBe(keep);
   });
 
-  it("tells a session's line and a session asking when their questions are set aside, and keeps only the rest to take back", async () => {
-    const line = floorNeed("line:l-1", session("s-1"), lately);
-    const asking = floorNeed("q-2", session("s-2"), lately);
-    const plain = floorNeed("q-3", agentWho("bea"), { ...lately });
-    useFloor.setState({ hubs: { dw: ready(view({ needs: [line, asking, plain] })) } });
-    const dismissLine = vi.fn(() => Promise.resolve({ id: "l-1", state: "dismissed" }));
-    const dismissAsked = vi.fn(() => Promise.resolve({}));
-    useDesk.setState({
-      sessions: { "s-2": { id: "s-2", state: "asking", asked: { why: "Which branch?" } } } as never,
-      hub: { dismissLine, dismissAsked } as never,
+  describe("a session's own questions set aside", () => {
+    const setUp = () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(NOW);
+      const line = floorNeed("line:l-1", session("s-1"), lately);
+      const asking = floorNeed("q-2", session("s-2"), lately);
+      const plain = floorNeed("q-3", agentWho("bea"), { ...lately });
+      useFloor.setState({ hubs: { dw: ready(view({ needs: [line, asking, plain] })) } });
+      const dismissLine = vi.fn(() => Promise.resolve({ id: "l-1", kind: "ask", to: { kind: "session", id: "s-1" }, delivery: "dismissed" }));
+      const dismissAsked = vi.fn(() => Promise.resolve({}));
+      useDesk.setState({
+        sessions: { "s-2": { id: "s-2", state: "asking", asked: { why: "Which branch?" } } } as never,
+        hub: { dismissLine, dismissAsked } as never,
+      });
+      render(<NeedsPage />);
+      fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 3/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+      return { dismissLine, dismissAsked };
+    };
+
+    it("tells the session's line and the session asking once Undo is gone, every row leaving at once", async () => {
+      const { dismissLine, dismissAsked } = setUp();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect([...useNeedsDismissed.getState().gone].sort()).toEqual(["dw/line:l-1", "dw/q-2", "dw/q-3"]);
+      expect(dismissLine).not.toHaveBeenCalled();
+      expect(dismissAsked).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+      expect(dismissLine).toHaveBeenCalledWith("l-1");
+      expect(dismissAsked).toHaveBeenCalledWith("s-2");
+      expect(useBulk.getState().last).toBeNull();
     });
+
+    it("takes all of it back on Undo, and never tells the sessions", async () => {
+      const { dismissLine, dismissAsked } = setUp();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+      expect([...useNeedsDismissed.getState().gone]).toEqual([]);
+      expect(dismissLine).not.toHaveBeenCalled();
+      expect(dismissAsked).not.toHaveBeenCalled();
+    });
+
+    it("brings back what a session couldn't be told, and says so", async () => {
+      const { dismissAsked } = setUp();
+      dismissAsked.mockImplementation(() => Promise.reject(new HubError(503, "The hub is restarting.")));
+      await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+      expect([...useNeedsDismissed.getState().gone].sort()).toEqual(["dw/line:l-1", "dw/q-3"]);
+      expect(screen.getByRole("alert").textContent).toContain("1 wasn’t told: Something broke while Desk was doing that.");
+    });
+  });
+
+  it("snoozes nothing whose snooze would leave its need waiting", async () => {
+    const asked = floorNeed("q-1", session("s-1"), { ask: "Which branch?", since: new Date(NOW - 60_000).toISOString() });
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [asked] })) } });
+    hub.items = [need("a", { session: "s-1", title: "Which branch?", choices: [] })];
+    await needsMoved(dw);
     render(<NeedsPage />);
-    fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 3/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
-    await settled();
-    expect(dismissLine).toHaveBeenCalledWith("l-1");
-    expect(dismissAsked).toHaveBeenCalledWith("s-2");
-    expect([...useNeedsDismissed.getState().gone]).toEqual(["dw/q-3"]);
-    expect(useBulk.getState().last?.needs).toEqual(["dw/q-3"]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pick Which branch?" }));
+    expect((screen.getByRole("button", { name: /^Snooze/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("picks the row that has focus with Space, even when rows came in above it", async () => {
+    hub.items = [need("a"), need("b", { since: new Date(NOW - 120_000).toISOString() })];
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    const b = screen.getByText("Erase the staging records b?").closest("button")!;
+    b.focus();
+    fireEvent.focus(b);
+    hub.items = [need("z", { since: new Date(NOW).toISOString() }), ...hub.items];
+    await act(() => needsMoved(dw));
+    fireEvent.keyDown(document.activeElement!, { key: " " });
+    expect(screen.getByRole("checkbox", { name: "Pick Erase the staging records b?" })).toHaveProperty("checked", true);
+    expect(screen.getByRole("checkbox", { name: "Pick Erase the staging records z?" })).toHaveProperty("checked", false);
   });
 
   it("answers from the row in one click, as read: it leaves at once, and comes back with the hub's words when refused", async () => {
