@@ -46,7 +46,7 @@ export function Thread({ session, history = false }: { session: Session; history
   const { thread, loaded, problem, connected } = useThread(session);
   const line = lineOf(session);
   const now = useNow();
-  // Reply… on the Floor focuses the first question waiting on you.
+  // Reply… in Needs you focuses the first question waiting on you.
   const first = thread.find(waitsOnYou)?.id;
   return (
     <section className="line" aria-label={`${session.displayName ?? session.name}'s line`}>

@@ -2,7 +2,6 @@ import { parse } from "smol-toml";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_OVERSIGHT,
-  fullBudgetText,
   isUnbound,
   oversightOf,
   parseBudget,
@@ -87,9 +86,6 @@ describe("[oversight] in an agent's config", () => {
     const kept = parse(withOversight(CONFIG, o)) as { oversight: { full: Record<string, unknown> } };
     expect(kept.oversight.full.budget_cleared_at).toBe("2026-11-11T14:02:00.000Z");
     expect(oversightOf(`[oversight.full]\nbudget_cleared_at = "today"\n`).full.budgetClearedAt).toBeNull();
-    expect(fullBudgetText({ spentUsd: 0, budgetUsd: 200, spent: false })).toBe("Act fully: $0.00 of $200.00 real money today");
-    expect(fullBudgetText({ spentUsd: 1210.5, budgetUsd: 200, spent: true })).toBe("Act fully stopped: $1,210.50 of $200.00 real money spent today");
-    expect(fullBudgetText({ spentUsd: null, budgetUsd: 25, spent: false })).toBe("Act fully: today’s real money not read yet, of $25.00");
   });
 
   it("checks repos, workflows, a budget and the hold as typed, in the hub's words", () => {

@@ -4,6 +4,7 @@ import { useChat } from "../chat/store";
 import type { WorkUsageView } from "../hub/types";
 import { useFloor } from "./store";
 import { hub, ready, view } from "./testing";
+import { Plans } from "../settings/Plans";
 import { WorkUsageCard } from "./WorkUsageCard";
 
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
@@ -50,6 +51,12 @@ describe("the background work card", () => {
         "4.2% of your weekly Claude plan this week · 0.8% today · 80 turns",
       ),
     ).toBeTruthy();
+  });
+  it("is on Settings → Plans", () => {
+    show(data);
+    render(<Plans />);
+    const card = within(screen.getByRole("region", { name: "Plans" })).getByRole("region", { name: "Background work on your plans" });
+    expect(within(card).getByText("email check")).toBeTruthy();
   });
   it("is not there with no work in the week, or an older hub", () => {
     show({ ...data, works: [{ ...data.works[0]!, week: span(0) }] });

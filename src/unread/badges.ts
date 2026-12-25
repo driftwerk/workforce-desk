@@ -2,14 +2,14 @@ import type { FloorNeed } from "../floor/merge";
 import { itemKeyOf } from "../floor/needs";
 import { sessionOf, type ItemKey } from "../groups/model";
 import type { RoomDraft } from "../hub/store";
-import type { Count, ReadPoint, RoomSummary, SessionUnread, Unread, UnreadSummary } from "../hub/types";
+import type { ReadPoint, RoomSummary, SessionUnread, Unread, UnreadSummary } from "../hub/types";
 import type { ConversationUnread } from "../hubs/surface";
 import { instant } from "../rooms/time";
 import { countRows, type UnreadRow } from "./rows";
 
 // Every badge Desk shows, from one set of rules: a number counts what needs
 // you and what's for you, a dot means only something new. Each item is
-// counted once: a Floor need by the item it belongs to (a room's by its
+// counted once: a need by the item it belongs to (a room's by its
 // room, never by its agent's DM), and once in the total.
 
 export interface Badge {
@@ -111,7 +111,7 @@ const settledBadly = (d: RoomDraft) => d.state === "failed" || d.state === "stop
 const busy = (d: RoomDraft) => d.state !== "failed" && d.state !== "stopped" && d.state !== "interrupted";
 
 /** A room's: what's for you in its timeline and threads, the needs placed
- *  in it, failed and stopped answers, and on a hub without a Floor (whose
+ *  in it, failed and stopped answers, and on a hub without a floor (whose
  *  needs nobody lists) what its drafts ask. */
 export const badgeOfRoom = (
   s: RoomSummary | undefined,
@@ -134,11 +134,6 @@ export const badgeOfGroup = (items: readonly Badge[]): Badge =>
     items.some((b) => b.dot),
   );
 export const badgeOfGrid = badgeOfGroup;
-
-/** The Floor's: needs as a number, an unread brief as one more, new
- *  Activity as a dot. */
-export const badgeOfFloor = (needs: readonly FloorNeed[], activity: Count | undefined, brief: string | null | undefined): Badge =>
-  badge(needs.length + (brief ? 1 : 0), (activity?.count ?? 0) > 0);
 
 /** Everything, each item once, as the Unread page lists it: every need on
  *  every hub, failed and stopped drafts, and what's for you in the page's

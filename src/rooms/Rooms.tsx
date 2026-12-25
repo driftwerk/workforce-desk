@@ -648,7 +648,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
       ) : (
         <>
           {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
-          {overGroup && conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
+          {conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">

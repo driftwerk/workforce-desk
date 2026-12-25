@@ -23,7 +23,7 @@ export interface Asking {
 /** Answering a session's question: one of the answers offered, Desk's draft,
  *  or your own words. The first answer stands; another one gets "Already
  *  answered". With `focusKey`, the reply field takes focus when asked to
- *  (Reply… on the Floor). */
+ *  (Reply… in Needs you). */
 export function LineAnswer({ asking, focusKey, compact = false }: { asking: Asking; focusKey?: string; compact?: boolean }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);

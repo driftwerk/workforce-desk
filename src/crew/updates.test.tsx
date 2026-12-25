@@ -228,7 +228,7 @@ describe("a boss that runs as one conversation", () => {
     await act(async () => fireEvent.click(screen.getByRole("radio", { name: /^Off/ })));
     await vi.waitFor(() => expect(changes).toEqual([{ needs_you: "ask" }, { stopped: "roundup" }, { working_notes: "off" }]));
     expect((screen.getByRole("radio", { name: "Needs you: Off" }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText(/cards wait on the Floor/)).toBeTruthy();
+    expect(screen.getByText(/cards wait in Needs you/)).toBeTruthy();
     expect(screen.getByRole("group", { name: "Working notes" })).toBeTruthy();
   });
 

@@ -70,9 +70,13 @@ vi.mock("../hub/client", async (original) => ({
   hubCall: vi.fn(async (hub: { id: string }, method: string, path: string, body?: unknown) => hubs.get(hub.id)!.held(method, path, body)),
 }));
 
+vi.mock("../floor/store", async (original) => ({ ...(await original<typeof import("../floor/store")>()), useFloorTick: vi.fn() }));
+
 const { useChat } = await import("../chat/store");
+const { useFloorTick } = await import("../floor/store");
 const { useDesk } = await import("../hub/store");
 const { LIBRARY_FEATURE } = await import("../library/api");
+const { NEEDS_FEATURE } = await import("../needs/api");
 const { resetLibrary } = await import("../library/store");
 const { resetFeeds } = await import("../library/feeds");
 const { dropOnGrid, moveGridDrag, startPaneDrag, useGridDrag } = await import("../grids/drag");
@@ -80,7 +84,7 @@ const { useThemeStore } = await import("../theme/store");
 const { DashboardView } = await import("./DashboardView");
 const { DashboardsSection } = await import("./DashboardsSection");
 const { resetShown } = await import("../library/shown");
-const { addToDashboard, changeDashboard, dashboardsMoved, openDashboard, readDashboards, resetDashboards, setEditing, useDashboards } = await import("./store");
+const { addToDashboard, changeDashboard, dashboardsMoved, openDashboard, openOverview, readDashboards, resetDashboards, setEditing, shownDashboard, useDashboards } = await import("./store");
 
 const AT = "2026-12-23T09:00:00Z";
 const FEED_ID = "0b8f6a3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -370,15 +374,88 @@ describe("dashboards", () => {
     expect(saves()).toEqual([]);
   });
 
-  it("deletes a dashboard once asked to confirm", async () => {
-    hub.dashboards = [dashboard("d1", "Money")];
+  it("deletes a dashboard once asked to confirm, and shows the Overview in its place", async () => {
+    hub.dashboards = [dashboard("d0", "Overview"), dashboard("d1", "Money")];
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Money options" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete dashboard…" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete dashboard" }));
     await settled();
     expect(hub.calls).toContainEqual({ method: "DELETE", path: "/api/desk/dashboards/d1", body: undefined });
-    expect(useDashboards.getState().dashboards).toEqual([]);
-    expect(useDesk.getState().view).toBe("library");
+    expect(useDashboards.getState().dashboards.map((d) => d.id)).toEqual(["d0"]);
+    expect(useDesk.getState().view).toBe("dashboard");
+    expect(view().getAttribute("aria-label")).toBe("Overview");
+  });
+});
+
+describe("the Overview, where Desk starts", () => {
+  it("is what shows while no dashboard is picked: the one named Overview, whatever its case, as the hub knows it, else the first", () => {
+    const overview = dashboard("d0", "Overview");
+    const money = dashboard("d1", "Money");
+    expect(shownDashboard({ dashboards: [money, overview], open: null })?.id).toBe("d0");
+    expect(shownDashboard({ dashboards: [money, overview], open: "d1" })?.id).toBe("d1");
+    expect(shownDashboard({ dashboards: [money, overview], open: "gone" })?.id).toBe("d0");
+    expect(shownDashboard({ dashboards: [money, dashboard("d2", "OVERVIEW")], open: null })?.id).toBe("d2");
+    expect(shownDashboard({ dashboards: [money], open: null })?.id).toBe("d1");
+    expect(shownDashboard({ dashboards: [], open: null })).toBeUndefined();
+  });
+
+  it("opens from anywhere, Settings closed, and carries ⌘1 in the sidebar", async () => {
+    hub.dashboards = [dashboard("d1", "Money"), dashboard("d0", "Overview")];
+    await mount();
+    act(() => openOverview());
+    expect(useDesk.getState().view).toBe("dashboard");
+    expect(useDashboards.getState().open).toBeNull();
+    expect(view().getAttribute("aria-label")).toBe("Overview");
+    const side = screen.getByRole("list", { name: "Dashboards" });
+    expect(within(side).getByRole("button", { name: "Overview" }).getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+    expect(within(side).getByRole("button", { name: "Money" }).getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("reads what waits on you every minute while it shows, as Desk's start", async () => {
+    vi.mocked(useFloorTick).mockClear();
+    hub.dashboards = [dashboard("d0", "Overview")];
+    await mount(null);
+    expect(vi.mocked(useFloorTick).mock.calls.every(([on]) => on)).toBe(true);
+    expect(useFloorTick).toHaveBeenCalled();
+  });
+});
+
+describe("a Desk without its own hub", () => {
+  const remote = { id: "w", url: "https://w", label: "Work", local: false, revision: "t" } as HubAccount;
+  const shell = () =>
+    render(
+      <>
+        <DashboardsSection />
+        <DashboardView />
+      </>,
+    );
+
+  it("starts on what needs you on its other hubs, and on the Overview once its own hub is there", async () => {
+    useChat.setState({ hubs: [remote], hubFeatures: { w: new Set([NEEDS_FEATURE]) } });
+    act(() => openOverview());
+    shell();
+    expect(view().getAttribute("aria-label")).toBe("Needs you");
+    expect(screen.getByRole("heading", { name: "Nothing needs you" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Dashboards" })).toBeNull();
+    hub.dashboards = [dashboard("d0", "Overview")];
+    act(() => useChat.setState({ hubs: [local, remote], hubFeatures: { local: new Set([LIBRARY_FEATURE]), w: new Set([NEEDS_FEATURE]) } }));
+    await settled();
+    await settled();
+    expect(view().getAttribute("aria-label")).toBe("Overview");
+  });
+
+  it("waits for its own hub while it starts, rather than flashing what needs you", () => {
+    useChat.setState({ hubs: [local, remote], hubFeatures: { w: new Set([NEEDS_FEATURE]) } });
+    shell();
+    expect(screen.getByText("Dashboards need Desk’s own hub, which isn’t running just now.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Nothing needs you" })).toBeNull();
+  });
+
+  it("keeps the Overview's row, saying why, while no hub lists what needs you", () => {
+    useChat.setState({ hubs: [remote], hubFeatures: {} });
+    shell();
+    expect(screen.getByText("Dashboards need Desk’s own hub, which isn’t running just now.")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Dashboards" })).getByRole("button", { name: "Overview" })).toBeTruthy();
   });
 });

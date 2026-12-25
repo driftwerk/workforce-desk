@@ -23,8 +23,10 @@ vi.mock("../shell/navigate", async (real) => ({ ...(await real<object>()), openT
 vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const { useChat } = await import("../chat/store");
+const { useAccounts } = await import("../engines/accounts");
 const { useFloor } = await import("../floor/store");
-const { approval, ready, view } = await import("../floor/testing");
+const { approval, need, ready, session, view } = await import("../floor/testing");
+const { useLine } = await import("../line/store");
 const { useDesk } = await import("../hub/store");
 const { useOverview } = await import("../overview/store");
 const { useUpdates } = await import("../updates/store");
@@ -90,7 +92,10 @@ beforeEach(() => {
     local: summary,
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useAccounts.setState({ needs: [], leftInTerminals: [] });
+});
 
 const section = (name: string) => screen.getByRole("region", { name });
 const nothing = () =>
@@ -102,7 +107,7 @@ const nothing = () =>
   });
 
 describe("the Unread page", () => {
-  it("is cards: what needs you with the Floor's actions, what's unread for you first, and what's in flight", () => {
+  it("is cards: what needs you with its actions, what's unread for you first, and what's in flight", () => {
     render(<Unread />);
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Needs you", "Unread", "In flight"]);
     expect(screen.getByRole("heading", { level: 1, name: "Unread" })).toBeTruthy();
@@ -147,6 +152,22 @@ describe("the Unread page", () => {
     render(<Unread />);
     expect(screen.getByText("You’re all caught up")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Read just now" })).toBeNull();
+  });
+
+  it("isn't caught up while your accounts need you or a session went ahead without you, and lists what your accounts need first", () => {
+    render(<Unread />);
+    nothing();
+    act(() => useAccounts.setState({ needs: [{ kind: "allFull", id: "all-full", engine: "claude", resets: [[{ id: "a-w", name: "Work" }, null]] }] }));
+    expect(screen.getByText("Every Claude account is at its limit")).toBeTruthy();
+    expect(screen.queryByText("You’re all caught up")).toBeNull();
+    act(() => useAccounts.setState({ needs: [] }));
+    expect(screen.getByText("You’re all caught up")).toBeTruthy();
+    act(() => {
+      useLine.setState({ asked: {} });
+      useFloor.setState({ hubs: { local: ready(view({ wentAhead: [{ id: "line:q9", who: session("s1", "acme-web"), ask: "Retire the legacy routes?", chose: "keep both", askedAt: at(3), wentAheadAt: at(4) }] })) } });
+    });
+    expect(section("It went ahead without you")).toBeTruthy();
+    expect(screen.queryByText("You’re all caught up")).toBeNull();
   });
 
   it("opens a DM beside, and marks a row read, keeps it dimmed, and marks it unread", async () => {
@@ -204,5 +225,54 @@ describe("the Unread page", () => {
     field.focus();
     key("j");
     expect(document.activeElement).toBe(field);
+  });
+
+  it("answers a breaker’s hold and a settings file changed outside Desk in place", async () => {
+    const decide = vi.fn(async (_hub: string, _need: { id: string }, _choice: string) => {});
+    useFloor.setState({
+      decide,
+      hubs: {
+        local: ready(
+          view({
+            needs: [
+              need("b1", session("s1", "acme-web"), { kind: "approval", ask: "Spent its day's budget", answer: { kind: "decide", at: { kind: "breaker", subject: "session:s1" } } }),
+              need("c1", session("s1", "acme-web"), { kind: "approval", ask: "Use the settings file changed outside Desk?", answer: { kind: "decide", at: { kind: "config", agentId: "scout", hash: "h1" } } }),
+            ],
+          }),
+        ),
+      },
+    });
+    render(<Unread />);
+    const needs = within(section("Needs you"));
+    fireEvent.click(needs.getByRole("button", { name: /^Continue “Spent/ }));
+    fireEvent.click(needs.getByRole("button", { name: /^Deny “Use the settings/ }));
+    expect(decide.mock.calls.map(([, n, choice]) => [n.id, choice])).toEqual([
+      ["b1", "allow"],
+      ["c1", "deny"],
+    ]);
+    expect(needs.getByRole("button", { name: /^Keep paused “Spent/ })).toBeTruthy();
+    expect(needs.getByRole("button", { name: /^Allow “Use the settings/ })).toBeTruthy();
+  });
+
+  it("lists the questions a session went ahead without apart, with Go to session, until they're dismissed", () => {
+    useLine.setState({ asked: {} });
+    useFloor.setState({
+      hubs: {
+        local: ready(
+          view({
+            wentAhead: [{ id: "line:q2", who: session("s1", "acme-web"), ask: "Retire the legacy routes?", chose: "keep both routes for now.", askedAt: at(3), wentAheadAt: at(4) }],
+          }),
+        ),
+      },
+    });
+    render(<Unread />);
+    const went = within(section("It went ahead without you"));
+    expect(went.getByText("Retire the legacy routes?")).toBeTruthy();
+    expect(went.getByText(/It chose: keep both routes for now\./)).toBeTruthy();
+    fireEvent.click(went.getByRole("button", { name: "Go to acme-web" }));
+    expect(opened).toContainEqual([{ kind: "session", sessionId: "s1" }, { beside: true }]);
+    expect(went.getByRole("button", { name: "Dismiss “Retire the legacy routes?” from acme-web" })).toBeTruthy();
+    act(() => useLine.setState({ asked: { q2: "dismissed" } }));
+    expect(screen.queryByRole("region", { name: "It went ahead without you" })).toBeNull();
   });
 });

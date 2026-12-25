@@ -3,7 +3,7 @@ import { ENGINE_TITLE } from "../engines/engines";
 import { useDesk } from "../hub/store";
 import type { SpendRow } from "../hub/types";
 import { breakdownText, tokensText, totalTokens, totalsText, unpricedText, usdText } from "./spend";
-import { useSpend, type FloorPeriod } from "./store";
+import { useSpend, type SpendWindow } from "./store";
 import { useBudgets } from "./budgetStore";
 import { fillOf, standingText } from "./budgets";
 import { useUi } from "../shell/ui";
@@ -12,26 +12,22 @@ import type { BudgetView } from "../hub/types";
 /** Sessions the card lists at most. */
 const TOP = 5;
 
-const PERIOD: Record<FloorPeriod, string> = { day: "Today", week: "This week" };
+const PERIOD: Record<SpendWindow, string> = { day: "Today", week: "This week" };
 
 /** The sessions that spent most today or this week, from the hub's ledger:
- *  tokens and API-equivalent dollars; a row opens its session. */
+ *  tokens and API-equivalent dollars; a row opens its session. Desk's own
+ *  budget is the one Settings → Budgets, around it, reads. */
 export function SpendCard() {
   const hub = useDesk((s) => s.hub);
   const load = useSpend((s) => s.load);
   const supported = useSpend((s) => s.supported);
   const failed = useSpend((s) => s.failed);
-  const [period, setPeriod] = useState<FloorPeriod>("day");
+  const [period, setPeriod] = useState<SpendWindow>("day");
   const view = useSpend((s) => s.views[period]);
   const budgets = useBudgets((s) => s.view);
-  const budgetsKept = useBudgets((s) => s.supported);
-  const loadBudgets = useBudgets((s) => s.load);
   useEffect(() => {
-    if (hub) {
-      void load();
-      void loadBudgets();
-    }
-  }, [hub, load, loadBudgets]);
+    if (hub) void load();
+  }, [hub, load]);
   if (supported === false || (!view && !failed)) return null;
   const rows = view?.rows.slice(0, TOP) ?? [];
   const unpriced = view && unpricedText(view.total);
@@ -41,7 +37,7 @@ export function SpendCard() {
       <div className="floor-card-head">
         <h2 className="display floor-card-title">Spend</h2>
         <div className="seg" role="radiogroup" aria-label="Period">
-          {(Object.keys(PERIOD) as FloorPeriod[]).map((p) => (
+          {(Object.keys(PERIOD) as SpendWindow[]).map((p) => (
             <button key={p} type="button" role="radio" aria-checked={period === p} onClick={() => setPeriod(p)}>
               {PERIOD[p]}
             </button>
@@ -66,7 +62,7 @@ export function SpendCard() {
         </>
       )}
       {limit && <Limit budget={limit} />}
-      <SpendLinks budgeted={!!budgets && budgets.budgets.length > 0} kept={budgetsKept !== false} />
+      <LedgerLink />
     </section>
   );
 }
@@ -96,7 +92,7 @@ function Row({ row, total }: { row: SpendRow; total: number }) {
 }
 
 /** Desk's own total for `period`, when the person set one. */
-const deskLimit = (budgets: readonly BudgetView[], period: FloorPeriod): BudgetView | null =>
+const deskLimit = (budgets: readonly BudgetView[], period: SpendWindow): BudgetView | null =>
   budgets.find((b) => b.scope.kind === "desk" && b.group === null && b.period === period && b.standing) ?? null;
 
 /** Desk's total against its budget: the bar, and the words. */
@@ -116,20 +112,14 @@ function Limit({ budget }: { budget: BudgetView }) {
   );
 }
 
-/** Where the numbers go further: the ledger's calls, and the budgets. */
-function SpendLinks({ budgeted, kept }: { budgeted: boolean; kept: boolean }) {
-  const openSettings = useUi((u) => u.openSettings);
+/** Where the numbers go further: the ledger's calls. */
+function LedgerLink() {
   const setLedger = useUi((u) => u.setLedger);
   return (
     <p className="spend-links small">
       <button type="button" className="link" onClick={() => setLedger(true)}>
         Ledger
       </button>
-      {kept && (
-        <button type="button" className="link" onClick={() => openSettings("budgets")}>
-          {budgeted ? "Budgets" : "Set a budget"}
-        </button>
-      )}
     </p>
   );
 }

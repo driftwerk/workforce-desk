@@ -183,7 +183,7 @@ export function MemoryPanel({
           engine={session.engine}
           onForget={async () => {
             const notice = await hub!.forgetMemory(session.id);
-            // Its summary went with it: the Floor is read again for it.
+            // Its summary went with it: the floor is read again for it.
             const floor = useFloor.getState();
             await Promise.all([load(), ...Object.keys(floor.hubs).map((h) => floor.load(h))]);
             return notice;

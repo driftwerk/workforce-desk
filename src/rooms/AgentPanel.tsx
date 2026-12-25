@@ -27,10 +27,10 @@ export const openAgentSettings = (key: string): void => {
   openInRooms(key);
 };
 
-/** Opens your DM with agent `key` beside the Floor, on the Floor, even
- *  when a grid shows it; in Rooms anywhere else. */
+/** Opens your DM with agent `key` beside the dashboard, on the dashboard
+ *  view, even when a grid shows it; in Rooms anywhere else. */
 export const openAgentBeside = (key: string): void => {
-  if (useDesk.getState().view === "floor") useChat.getState().setPanelAgent(key);
+  if (useDesk.getState().view === "dashboard") useChat.getState().setPanelAgent(key);
   else openInRooms(key);
 };
 
@@ -41,14 +41,14 @@ export const openAgent = (key: string): void => {
   openAgentBeside(key);
 };
 
-/** The agent whose DM shows beside the Floor: only on the Floor, and once
- *  the roster has it. */
+/** The agent whose DM shows beside the dashboard: only on the dashboard
+ *  view, and once the roster has it. */
 export function useAgentPanel(): Agent | undefined {
-  const floor = useDesk((s) => s.view === "floor");
-  return useChat((s) => (floor && s.panelAgent ? s.roster.find((a) => agentKey(a) === s.panelAgent) : undefined));
+  const dashboard = useDesk((s) => s.view === "dashboard");
+  return useChat((s) => (dashboard && s.panelAgent ? s.roster.find((a) => agentKey(a) === s.panelAgent) : undefined));
 }
 
-/** A DM beside the Floor: the conversation, which says where a grid shows
+/** A DM beside the dashboard: the conversation, which says where a grid shows
  *  it, else can go to one, and can open in full in Rooms. */
 export function AgentPanel({ agent }: { agent: Agent }) {
   const key = agentKey(agent);

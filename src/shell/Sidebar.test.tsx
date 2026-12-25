@@ -18,7 +18,7 @@ import { ACME, ticket } from "../board/testing";
 import { useUi } from "./ui";
 import { servePictures } from "../pictures/testing";
 import { useFloor } from "../floor/store";
-import { agent, need, ready, session as asker, view as floorView } from "../floor/testing";
+import { need, ready, session as asker, view as floorView } from "../floor/testing";
 import type { Session } from "../hub/types";
 import { clearSelection, useSelection } from "../groups/selection";
 
@@ -49,7 +49,7 @@ beforeEach(() => {
   useBoard.setState({ boards: {}, tickets: {}, supported: null, shown: null, open: null });
   useRoomOrder.setState({ order: [] });
   useSettings.setState({ shortcuts: {}, keys: defaultShortcuts(), groups: [], sessionNames: {} });
-  useDesk.setState({ view: "floor", rooms: {}, sessions: {} });
+  useDesk.setState({ view: "dashboard", rooms: {}, sessions: {} });
   useGrids.setState({ ready: false, role: { kind: "main" }, order: [], grids: {}, active: MAIN_GRID, focus: {}, open: {}, undo: {}, flash: null });
   startGrids(memory(), { kind: "main" }, { deliver: vi.fn(), rename: vi.fn() });
 });
@@ -117,9 +117,9 @@ describe("Sidebar", () => {
     useBoard.setState({ boards: { [ACME.id]: ACME, [GLOBEX.id]: GLOBEX }, supported: true, shown: null });
     sidebar();
     const boards = screen.getByRole("region", { name: "Boards" });
-    // In the middle with Grids, Rooms and Groups, after Rooms; no row at the top.
+    // In the middle with Dashboards, Grids, Rooms and Groups, after Rooms; no row at the top.
     const regions = [...document.querySelectorAll(".side-scroll > [role=region]")].map((r) => r.getAttribute("aria-label"));
-    expect(regions).toEqual(["Grids", "Rooms", "Boards", "Groups"]);
+    expect(regions).toEqual(["Dashboards", "Grids", "Rooms", "Boards", "Groups"]);
     expect(within(document.querySelector<HTMLElement>(".side-top")!).queryByRole("button", { name: /^Board/ })).toBeNull();
     // The same + as Rooms' and Groups'.
     const plus = within(boards).getByRole("button", { name: "New board" });
@@ -239,7 +239,7 @@ describe("Sidebar", () => {
     expect(head("Boards").getAttribute("aria-expanded")).toBe("false");
     // Closed again by hand while it's still shown, it stays closed.
     fireEvent.click(head("Rooms"));
-    act(() => useDesk.setState({ view: "floor" }));
+    act(() => useDesk.setState({ view: "dashboard" }));
     expect(head("Rooms").getAttribute("aria-expanded")).toBe("false");
     act(() => useDesk.setState({ view: "board" }));
     expect(head("Boards").getAttribute("aria-expanded")).toBe("true");
@@ -278,13 +278,16 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: /^Settings/ }).textContent).toBe("Settings ⌃⌥,");
   });
 
-  it("keeps Ask anyone and the Dashboard at the top, the actions, voice and look at the bottom, and scrolls the rest", () => {
+  it("keeps Ask anyone at the top, the actions, voice and look at the bottom, and scrolls the rest, Dashboards right after Needs you", () => {
     const { container } = sidebar();
     const top = container.querySelector(".side-top")!;
     const middle = container.querySelector(".side-scroll")!;
     const foot = container.querySelector(".side-foot")!;
     expect(within(top as HTMLElement).getByRole("button", { name: /Ask anyone/ })).toBeTruthy();
-    expect(within(top as HTMLElement).getByRole("button", { name: /^Dashboard/ })).toBeTruthy();
+    expect(within(top as HTMLElement).queryByRole("button", { name: /^Dashboard/ })).toBeNull();
+    // First in the middle, after Needs you while something needs you (none here).
+    const sections = [...middle.querySelectorAll<HTMLElement>(":scope > [role=region]")].map((r) => r.getAttribute("aria-label"));
+    expect(sections.slice(0, 2)).toEqual(["Dashboards", "Grids"]);
     // No tabs: one sidebar, whatever the main area shows.
     expect(container.querySelector("[role=tablist]")).toBeNull();
     expect(within(middle as HTMLElement).getByRole("region", { name: "Grids" })).toBeTruthy();
@@ -429,30 +432,21 @@ describe("grids in the sidebar", () => {
   });
 });
 
-describe("the Dashboard in the sidebar", () => {
-  const dash = () => screen.getByRole("button", { name: /^Dashboard/ });
-  afterEach(() => useFloor.setState({ hubs: {} }));
+describe("Dashboards in the sidebar", () => {
+  const overview = () => within(screen.getByRole("list", { name: "Dashboards" })).getByRole("button", { name: "Overview" });
 
-  it("opens the Dashboard, lit while it shows, and counts what needs you in amber", () => {
-    useChat.setState({ hubs: [{ id: "local", label: "This computer", url: "", local: true, revision: "" }] });
-    useFloor.setState({ hubs: { local: ready(floorView({ needs: [need("q-1", agent("scout")), need("q-2", asker("s9"))] })) } });
+  it("are there while Desk's own hub isn't: the Overview's row, lit while it shows, with ⌘1, closing Settings", () => {
+    useChat.setState({ hubs: [] });
     useDesk.setState({ view: "rooms", inbox: false });
     useUi.setState({ settings: "appearance" });
     sidebar();
-    expect(dash().getAttribute("aria-current")).toBeNull();
-    const badge = dash().querySelector(".badge")!;
-    expect(badge.classList.contains("badge-needs")).toBe(true);
-    expect(within(dash()).getByText("2 need you")).toBeTruthy();
-    fireEvent.click(dash());
-    expect(useDesk.getState().view).toBe("floor");
+    expect(overview().getAttribute("aria-current")).toBeNull();
+    expect(overview().getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+    fireEvent.click(overview());
+    expect(useDesk.getState().view).toBe("dashboard");
     expect(useUi.getState().settings).toBeNull();
-    expect(dash().getAttribute("aria-current")).toBe("page");
-    expect(dash().classList.contains("on")).toBe(true);
-  });
-
-  it("has no badge while nothing needs you", () => {
-    sidebar();
-    expect(dash().querySelector(".badge")).toBeNull();
+    expect(overview().getAttribute("aria-current")).toBe("page");
+    expect(overview().classList.contains("on")).toBe(true);
   });
 });
 
@@ -494,10 +488,10 @@ describe("grid rows", () => {
   });
 
   it("lights the shown grid only while a grid shows, as a room's row is lit only in Rooms", () => {
-    useDesk.setState({ view: "floor" });
+    useDesk.setState({ view: "dashboard" });
     sidebar();
     expect(gridRow("Main").getAttribute("aria-current")).toBeNull();
-    // Picked from the Dashboard, it shows, and its row is lit.
+    // Picked from the Overview, it shows, and its row is lit.
     fireEvent.click(gridRow("Main"));
     expect(useDesk.getState().view).toBe("grids");
     expect(gridRow("Main").getAttribute("aria-current")).toBe("true");
@@ -506,7 +500,7 @@ describe("grid rows", () => {
   });
 
   it("shows a new grid from its +, from wherever you were", () => {
-    useDesk.setState({ view: "floor" });
+    useDesk.setState({ view: "dashboard" });
     sidebar();
     fireEvent.click(screen.getByRole("button", { name: "New grid" }));
     expect(useDesk.getState().view).toBe("grids");
@@ -525,7 +519,7 @@ describe("grid rows", () => {
     expect(gridRow("Main").querySelector(".gi-meta")!.textContent).toBe("quiet · away");
   });
 
-  it("shows a grid from the Dashboard: an away one brought back, one in its own window brought forward", async () => {
+  it("shows a grid from the Overview: an away one brought back, one in its own window brought forward", async () => {
     const windows = await import("../grids/windows");
     const forward = vi.spyOn(windows, "focusGridWindow").mockResolvedValue();
     const place = (open: boolean) =>
@@ -541,13 +535,13 @@ describe("grid rows", () => {
     expect(useDesk.getState().view).toBe("rooms");
     // Away: shown here, from wherever you were.
     place(false);
-    act(() => useDesk.setState({ view: "floor" }));
+    act(() => useDesk.setState({ view: "dashboard" }));
     fireEvent.click(gridRow("Main"));
     expect(useGrids.getState().grids[MAIN_GRID]!.placement.kind).toBe("main");
     expect(useDesk.getState().view).toBe("grids");
-    // Moved back from its menu, from the Dashboard, it shows.
+    // Moved back from its menu, from the Overview, it shows.
     place(false);
-    act(() => useDesk.setState({ view: "floor" }));
+    act(() => useDesk.setState({ view: "dashboard" }));
     fireEvent.click(screen.getByRole("button", { name: "Main options" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Move back to the main window" }));
     expect(useDesk.getState().view).toBe("grids");
@@ -569,7 +563,7 @@ describe("grid rows", () => {
     useDesk.setState({ sessions: { a: s("a", "blocked"), b: s("b", "asking"), c: s("c", "working") } });
     show(MAIN_GRID, ["a", "c"]);
     show(two, ["b"]);
-    // a waits on you twice over (blocked, and a need on the Floor): once.
+    // a waits on you twice over (blocked, and a need in Needs you): once.
     useFloor.setState({ hubs: { local: ready(floorView({ needs: [need("q-1", asker("a"))] })) } });
     sidebar();
     const toggle = within(screen.getByRole("region", { name: "Grids" })).getByRole("button", { name: /^Grids/ });
@@ -591,7 +585,7 @@ describe("grid rows", () => {
     const { revealIn } = await import("../grids/windows");
     useDesk.setState({ sessions: { a: s("a", "working") } });
     show(MAIN_GRID, ["a"]);
-    useDesk.setState({ view: "floor" });
+    useDesk.setState({ view: "dashboard" });
     sidebar();
     fireEvent.click(within(screen.getByRole("region", { name: "Grids" })).getByRole("button", { name: /^Grids/ }));
     expect(screen.queryByRole("list", { name: "Grids" })).toBeNull();
@@ -792,7 +786,7 @@ describe("unread in the sidebar", () => {
   it("opens the Unread page from its row, which counts everything once", async () => {
     const { useUnread } = await import("../unread/summary");
     useUnread.setState({ dms: { "local/allan": { count: 1, for_you: 1, first: null, last: null, capped: false } }, local: null });
-    useDesk.setState({ view: "floor", inbox: false });
+    useDesk.setState({ view: "dashboard", inbox: false });
     sidebar();
     const row = screen.getByRole("button", { name: /^Unread/ });
     expect(within(row).getByText("1 needs you")).toBeTruthy();

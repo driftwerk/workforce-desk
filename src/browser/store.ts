@@ -20,8 +20,8 @@ interface BrowserState {
   problem: string | null;
   read: (browser: BrowserOf) => Promise<void>;
   /** Stop: the turns using the browser end, it closes, and its session
-   *  allowances go; one agent's, or every one. */
-  stop: (browser: BrowserOf, agent?: string) => Promise<void>;
+   *  allowances go, every agent's. */
+  stop: (browser: BrowserOf) => Promise<void>;
 }
 
 export const useBrowser = create<BrowserState>((set, get) => ({
@@ -40,11 +40,11 @@ export const useBrowser = create<BrowserState>((set, get) => ({
       if (e instanceof HubError && e.status === 404) set({ supported: false, live: [] });
     }
   },
-  stop: async (browser, agent) => {
+  stop: async (browser) => {
     set({ stopping: true, problem: null });
     try {
-      await browser.stop(agent);
-      set({ live: get().live.filter((l) => agent && l.agent !== agent) });
+      await browser.stop();
+      set({ live: [] });
     } catch (e) {
       set({ problem: plainError(e) });
     }

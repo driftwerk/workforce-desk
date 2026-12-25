@@ -1,5 +1,5 @@
 // The columns that open on the right of the main area — a session, a room's
-// thread, a DM beside the Floor — and how wide each is. Each kind keeps the
+// thread, a DM beside the dashboard — and how wide each is. Each kind keeps the
 // width it was dragged to (in `ui.main`, so it survives a restart); what's
 // drawn is that width fitted into the window, so a narrower window shrinks
 // the columns without losing the widths they come back to.

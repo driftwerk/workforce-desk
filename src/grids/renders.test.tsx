@@ -116,8 +116,8 @@ it("draws no pane again when a session it doesn't show moves", () => {
 });
 
 // Every grid's row is in the sidebar whatever the main area shows, so a
-// session's event, a word an agent streams, a room's message or a need on
-// the Floor draws again only the row of the grid it's in, and only when
+// session's event, a word an agent streams, a room's message or a need
+// draws again only the row of the grid it's in, and only when
 // what that row says changes.
 it("draws a grid's sidebar row again only for what that row says", async () => {
   const { useUnread } = await import("../unread/summary");

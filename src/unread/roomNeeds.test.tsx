@@ -86,7 +86,7 @@ describe("an agent's question in a room", () => {
     render(
       <>
         <Probe />
-        <NeedRow need={n} now={Date.parse(at(70))} actions />
+        <NeedRow need={n} now={Date.parse(at(70))} />
       </>,
     );
     expect(badge.count).toBe(1);

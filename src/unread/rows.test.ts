@@ -52,9 +52,16 @@ describe("the Unread page's rows", () => {
     const local = { id: "local", label: "This computer", url: "", local: true, revision: "" };
     const robin = { hubId: "local", id: "desk", name: "Robin", model: null, provider: null, isDefault: true };
     const where = (over: Partial<RowSources>) => unreadRows({ ...base, hubs: [...(base.hubs ?? []), local], ...over }).find((r) => r.key === "brief")!.where;
-    expect(where({})).toBe("On the Floor");
+    expect(where({})).toBe("From Desk");
     expect(where({ roster: [...base.roster, robin] })).toBe("From Robin");
-    expect(where({ roster: [...base.roster, { ...robin, name: "Desk" }], brief: { ...base.brief!, by: { id: "desk", name: "Robin" } } })).toBe("On the Floor");
+    expect(where({ roster: [...base.roster, { ...robin, name: "Desk" }], brief: { ...base.brief!, by: { id: "desk", name: "Robin" } } })).toBe("From Desk");
+  });
+
+  it("opens the report in the overseer's DM, where it's read and answered", () => {
+    const local = { id: "local", label: "This computer", url: "", local: true, revision: "" };
+    const brief = (over: Partial<RowSources>) => unreadRows({ ...base, ...over }).find((r) => r.key === "brief")!;
+    expect(brief({ hubs: [...(base.hubs ?? []), local], brief: { ...base.brief!, by: { id: "desk", name: "Desk" } } }).open).toEqual({ kind: "agent", key: "local/desk" });
+    expect(brief({ hubs: (base.hubs ?? []).filter((h) => !h.local) }).open).toBeNull();
   });
 
   it("leaves out an update already seen", () => {

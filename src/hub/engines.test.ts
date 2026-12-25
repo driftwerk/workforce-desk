@@ -240,7 +240,7 @@ describe("several engines", () => {
     ]);
   });
 
-  it("let a machine go with its sessions, and the one open beside the Floor", () => {
+  it("let a machine go with its sessions, and the one open beside the main view", () => {
     stops.push(useDesk.getState().connect(brokered));
     const stop = useDesk.getState().connectMachine("devbox", machineTransport("devbox"));
     open("local");

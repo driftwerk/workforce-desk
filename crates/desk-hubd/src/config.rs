@@ -582,7 +582,7 @@ pub fn render(paths: &Paths, ports: &HubPorts, memories: Memories, setup: &Setup
         "subscription".into(),
         table(&[("chatgpt_direct", Value::Boolean(true))]),
     );
-    // The Floor's lines are written on another signed-in plan of the person's
+    // The floor's lines are written on another signed-in plan of the person's
     // when the agent's own has no usable login.
     doc.insert(
         "floor".into(),

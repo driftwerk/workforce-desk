@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { NeedRow } from "../floor/NeedRow";
-import { useMinute } from "../floor/RightNow";
-import { useNeeds } from "../floor/store";
-import { dayClock, durationOf, since } from "../floor/time";
+import { useFloorTick, useMerged } from "../floor/store";
+import { AccountNeeds, useAccountsAsk } from "../floor/AccountNeeds";
+import { WentAheadRow } from "../floor/WentAheadRow";
+import { dayClock, durationOf, since, useMinute } from "../floor/time";
 import { useDesk, type RoomDraft, localSessions } from "../hub/store";
 import { flightRows, type FlightRow } from "../rooms/flight";
 import { MemberMark } from "../rooms/MemberMark";
@@ -21,10 +22,11 @@ import { firstLine, groupRows, plural, type RowMark, type UnreadRow } from "./ro
 import { useLocalUnread, useUnreadDms, useUnreadRows } from "./Marks";
 import { useUnread } from "./summary";
 
-// Everything new for you, in one place, drawn as the Floor is: what needs
-// you, what's unread in every DM, room, thread and session, Desk's report
-// and its update, and the answers still on their way in your rooms. Each
-// section is a card; each row says who and what in words.
+// Everything new for you, in one place: what needs you, what your accounts
+// need, what a session went ahead without you on, what's unread in every
+// DM, room, thread and session, Desk's report and its update, and the
+// answers still on their way in your rooms. Each section is a card; each
+// row says who and what in words.
 
 /** Unread rows (or a room's group of them) shown at first, and more each time. */
 const PAGE = 50;
@@ -120,7 +122,7 @@ function StuckRow({ room, draft }: { room: string; draft: RoomDraft }) {
   const name = author(draft.member).name;
   const word = draft.state === "stopped" ? "was stopped" : "failed";
   return (
-    <div className="floor-need floor-need-acts" role="listitem">
+    <div className="floor-need" role="listitem">
       <button type="button" className="floor-item" onClick={() => openTarget({ kind: "room", roomId: room, threadId: draft.threadId })}>
         <span className="floor-item-head">
           <span className="dot dot-failed" aria-hidden="true" />
@@ -155,11 +157,8 @@ function Row({ row, dim, now, nested = false, onRead }: { row: UnreadRow; dim: b
   const line = preview?.line ?? row.line;
   const title = nested ? (row.place.kind === "room" ? "Room timeline" : row.title) : row.title;
   const where = nested ? (row.place.kind === "thread" ? "Thread" : "") : row.where;
-  const opens = !!row.open || row.place.kind === "brief";
-  const open = () => {
-    if (row.open) openTarget(row.open, { beside: true });
-    else if (row.place.kind === "brief") useDesk.getState().setView("floor");
-  };
+  const opens = !!row.open;
+  const open = () => row.open && openTarget(row.open, { beside: true });
   const mark = dim ? "read" : row.urgency === "forYou" && row.count > 0 ? needsYou(row.count) : "new";
   const time = row.at ? since(row.at, now) : "";
   const label = [title, where, mark, time].filter(Boolean).join(", ") + (line ? `: ${line}` : "");
@@ -238,7 +237,7 @@ function Row({ row, dim, now, nested = false, onRead }: { row: UnreadRow; dim: b
   );
 }
 
-/** A section of the page, as the Floor's cards are. */
+/** A section of the page: a card. */
 function Card({
   label,
   tone,
@@ -329,7 +328,10 @@ function useRowKeys(page: RefObject<HTMLElement | null>): void {
 /** The Unread page. */
 export function Unread() {
   const now = useMinute();
-  const needs = useNeeds();
+  const { needs, wentAhead } = useMerged();
+  const accountsAsk = useAccountsAsk();
+  // What needs you is read every minute while it's listed here.
+  useFloorTick(true);
   const local = useLocalUnread();
   const localAt = useUnread((s) => s.localAt);
   const dms = useUnreadDms();
@@ -358,7 +360,7 @@ export function Unread() {
   const counted = local !== null || localAt !== null;
   const loading = connected && !counted;
   const away = !connected && !counted;
-  const caughtUp = counted && rows.length === 0 && needing === 0;
+  const caughtUp = counted && rows.length === 0 && needing === 0 && wentAhead.length === 0 && !accountsAsk;
 
   const readRow = (r: UnreadRow) => void advance(r.place, r.read).catch(fail);
   const markAll = async () => {
@@ -430,15 +432,25 @@ export function Unread() {
         </span>
       </header>
       <div className="unread-scroll">
+        <AccountNeeds />
         {needing > 0 && (
           <Card label="Needs you" tone="blocked" count={needing}>
             {needs.map((n) => (
               <div key={n.key} role="listitem">
-                <NeedRow need={n} now={now} actions />
+                <NeedRow need={n} now={now} />
               </div>
             ))}
             {stuck.map(({ room, draft }) => (
               <StuckRow key={draft.id} room={room} draft={draft} />
+            ))}
+          </Card>
+        )}
+        {wentAhead.length > 0 && (
+          <Card label="It went ahead without you" tone="muted" count={wentAhead.length}>
+            {wentAhead.map((w) => (
+              <div key={w.key} role="listitem">
+                <WentAheadRow item={w} now={now} />
+              </div>
             ))}
           </Card>
         )}

@@ -5,8 +5,7 @@ import { splitKey } from "../chat/thread";
 import type { Agent, ChatMessage } from "../chat/types";
 import { workingNotesOf, type WorkingNotes } from "../crew/cadence";
 import { BossWorkLists } from "../floor/BossWork";
-import { useMinute } from "../floor/RightNow";
-import { clock } from "../floor/time";
+import { clock, useMinute } from "../floor/time";
 import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
@@ -66,9 +65,8 @@ export function BossBanner({ chatKey, hub, agent, name, standing }: { chatKey: s
   );
 }
 
-/** Above a group's boss conversation, folded: the boss's work list and
- *  watches over that group, as the Floor shows a boss's, read while
- *  `shown`. */
+/** Above a boss's conversation, folded: its work list and watches there
+ *  (over a group, that group's), read while `shown`. */
 export function BossConversationWork({ chatKey, hub, boss, shown }: { chatKey: string; hub: HubRef; boss: Agent; shown: boolean }) {
   const { state, work } = useBossWork(chatKey, hub, boss.id, shown);
   const now = useMinute();

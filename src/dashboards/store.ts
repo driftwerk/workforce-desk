@@ -18,6 +18,7 @@ import {
   type Zone,
 } from "../grids/engine";
 import { useDesk } from "../hub/store";
+import { needsHubs } from "../needs/store";
 import { LIBRARY_FEATURE } from "../library/api";
 import { useUi } from "../shell/ui";
 import { plainError } from "../ui/plainError";
@@ -53,6 +54,13 @@ export const FIRST_NAME = "My dashboard";
 export const dashboardsHub = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): HubAccount | undefined =>
   s.hubs.find((h) => h.local && s.hubFeatures[h.id]?.has(LIBRARY_FEATURE));
 
+/** Where Desk starts on a computer with no hub of its own (Windows before
+ *  WSL, a Desk only linked to others) while another hub lists what needs
+ *  you: there, so their work shows rather than a setup card. A hub of its
+ *  own still starting is waited for. */
+export const startsOnNeeds = (s: { hubs: readonly HubAccount[]; hubFeatures: Record<string, ReadonlySet<string>> }): boolean =>
+  !s.hubs.some((h) => h.local) && needsHubs(s).length > 0;
+
 const api = () => {
   const hub = dashboardsHub(useChat.getState());
   if (!hub) throw new Error("Dashboards need Desk’s own hub, which isn’t running just now.");
@@ -62,8 +70,19 @@ const api = () => {
 const byName = (a: Dashboard, b: Dashboard): number => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 
 /** Dashboard `id` as Desk has it. */
-export const dashboardIn = (s: Pick<DashboardsState, "dashboards">, id: string | null): Dashboard | undefined =>
+const dashboardIn = (s: Pick<DashboardsState, "dashboards">, id: string | null): Dashboard | undefined =>
   id === null ? undefined : s.dashboards.find((d) => d.id === id);
+
+/** The name of the dashboard every person starts with, which the hub
+ *  knows it by, whatever its case. */
+export const OVERVIEW = "Overview";
+
+const isOverview = (d: Dashboard): boolean => d.name.toLowerCase() === OVERVIEW.toLowerCase();
+
+/** The dashboard the view shows: the one picked, else the Overview, else
+ *  the first. */
+export const shownDashboard = (s: Pick<DashboardsState, "dashboards" | "open">): Dashboard | undefined =>
+  dashboardIn(s, s.open) ?? s.dashboards.find(isOverview) ?? s.dashboards[0];
 
 /** The plans waiting to be saved, by dashboard, and the dashboards being
  *  saved now. */
@@ -76,7 +95,7 @@ const busy = (id: string): boolean => waiting.has(id) || saving.has(id);
 const keep = (d: Dashboard): void =>
   useDashboards.setState((s) => ({ dashboards: [...s.dashboards.filter((x) => x.id !== d.id), d].sort(byName) }));
 
-const say = (id: string, said: string | null): void => useDashboards.setState((s) => (s.open === id ? { said } : s));
+const say = (id: string, said: string | null): void => useDashboards.setState((s) => (shownDashboard(s)?.id === id ? { said } : s));
 
 /** Reads your dashboards again; those with changes not yet saved stay as
  *  they are here. */
@@ -141,7 +160,18 @@ export const changeAreas = (id: string, change: (panes: Pane[]) => Pane[] | null
 
 /** Opens dashboard `id`. */
 export function openDashboard(id: string): void {
-  useDashboards.setState((s) => ({ open: id, editing: s.open === id && s.editing, said: s.open === id ? s.said : null }));
+  useDashboards.setState((s) => {
+    const same = shownDashboard(s)?.id === id;
+    return { open: id, editing: same && s.editing, said: same ? s.said : null };
+  });
+  useUi.getState().closeSettings();
+  useDesk.getState().setView("dashboard");
+}
+
+/** Opens the Overview: where Desk starts, ⌘1, and what a kept Floor pane
+ *  opens. */
+export function openOverview(): void {
+  useDashboards.setState({ open: null, editing: false, said: null });
   useUi.getState().closeSettings();
   useDesk.getState().setView("dashboard");
 }
@@ -186,7 +216,6 @@ export async function deleteDashboard(id: string): Promise<void> {
     dashboards: s.dashboards.filter((d) => d.id !== id),
     ...(s.open === id ? { open: null, editing: false, said: null } : {}),
   }));
-  if (useDashboards.getState().open === null && useDesk.getState().view === "dashboard") useDesk.getState().setView("library");
 }
 
 /** Shows `shown` on dashboard `id`: in its first empty area, else beside

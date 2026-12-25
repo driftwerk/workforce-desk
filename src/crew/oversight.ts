@@ -1,6 +1,6 @@
 import { parse, stringify } from "smol-toml";
 import type { DeskHub } from "../hub/client";
-import type { BossRuntime, FullBudget, OversightLevel } from "../hub/types";
+import type { BossRuntime, OversightLevel } from "../hub/types";
 
 /** An agent's `[oversight]`: whether it oversees the crew and how. */
 export interface Oversight {
@@ -351,15 +351,6 @@ const clearedAt = (v: unknown): string | null => {
 /** Dollars as Desk says them: $1,000.00. */
 export const usd = (n: number): string =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-/** Act fully's budget in a line, as the Floor heads a boss's section:
- *  real money only. */
-export const fullBudgetText = (b: FullBudget): string => {
-  if (b.spentUsd === null) return `Act fully: today’s real money not read yet, of ${usd(b.budgetUsd)}`;
-  return b.spent
-    ? `Act fully stopped: ${usd(b.spentUsd)} of ${usd(b.budgetUsd)} real money spent today`
-    : `Act fully: ${usd(b.spentUsd)} of ${usd(b.budgetUsd)} real money today`;
-};
 
 export const MAX_MINUTES = 1440;
 export const MAX_CHECKINS = 500;

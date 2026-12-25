@@ -49,7 +49,7 @@ const paneOf = (gridId: string, c: PaneContent) => useGrids.getState().grids[gri
 beforeEach(() => {
   useGrids.setState({ ready: false, role: { kind: "main" }, order: [], grids: {}, active: MAIN_GRID, focus: {}, open: {}, undo: {}, flash: null });
   startGrids(memory(), { kind: "main" }, { deliver: vi.fn(), rename: vi.fn() });
-  useDesk.setState({ view: "floor", sessions: { s1: session() }, openId: "s1" });
+  useDesk.setState({ view: "dashboard", sessions: { s1: session() }, openId: "s1" });
   useTerminals.setState({ byId: {}, known: true, programs: {}, problems: {} });
 });
 afterEach(cleanup);

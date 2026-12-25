@@ -128,7 +128,7 @@ export const SHORTCUTS = [
   {
     id: "goTo",
     name: "Go to a sidebar item",
-    about: "With 1 to 9 as the last key: 1 opens the Dashboard, 2 to 9 the grids, rooms and boards under it, in the order the sidebar shows them.",
+    about: "With 1 to 9 as the last key: 1 opens the Overview, 2 to 9 the grids, rooms and boards, in the order the sidebar shows them.",
     keys: "Primary+1",
     scope: "app",
   },

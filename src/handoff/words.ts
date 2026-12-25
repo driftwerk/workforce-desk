@@ -12,9 +12,6 @@ const engineAt = (engine: Engine | null, at: string | null): string =>
 /** On the session the work went on in: "continued from Claude Code · 10:42". */
 export const continuedFrom = (from: Pick<Hop, "engine" | "at"> | Continued): string => `continued from ${engineAt(from.engine, from.at)}`;
 
-/** On a Floor tile, where there's less room: "from Claude Code · 10:42". */
-export const fromShort = (from: Continued): string => `from ${engineAt(from.engine, from.at)}`;
-
 /** On the session the work left: "continued in Codex · 10:42". */
 export const continuedIn = (to: Hop): string => `continued in ${engineAt(to.engine, to.at)}`;
 

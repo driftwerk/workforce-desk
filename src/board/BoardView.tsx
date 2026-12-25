@@ -15,7 +15,7 @@ import { agentItem, sessionItem } from "../groups/model";
 import { PLUGINS, SENSORS, DragChip, MoreIcon, below, type Operation } from "../groups/rows";
 import { useDesk, localSessions } from "../hub/store";
 import type { Board as BoardT, SyncSystem, Ticket, TicketState } from "../hub/types";
-import { useMinute } from "../floor/RightNow";
+import { useMinute } from "../floor/time";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { useWidth } from "../ui/useWidth";
 import { leftFilterOf, syncStatus, targetWords } from "../hub/boardSync";
@@ -58,7 +58,7 @@ import { plansOpen, setBoardView, useBoardView } from "./views";
 import type { TicketMove } from "../hub/types";
 import { PLAN_MAX, adoptable, bossOfBoard, handover, pickedSaid, planAsk, whyNotAdoptable } from "./planFrom";
 
-/** Whether a ticket's session or agent waits on the person, by the Floor's
+/** Whether a ticket's session or agent waits on the person, by the floor's
  *  own rule (its needs, else the session's state). */
 export const useWaiting = (): ((t: Ticket) => boolean) => {
   const sessions = useDesk((s) => localSessions(s.sessions));

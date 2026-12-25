@@ -9,9 +9,6 @@ import { filledPane, flashPanes, shownGrid, useGrids } from "../grids/store";
 import { itemOf, placesOf } from "../grids/where";
 import { InGrid, inGridSays, useGridNames } from "../grids/InGrid";
 import { addToGrid as placeInGrid } from "../grids/windows";
-import { putInGrid, useInGridMark } from "../grids/putIn";
-import { floorItem } from "../grids/where";
-import { floorContent } from "../grids/engine";
 import { openAgentSettings } from "../rooms/AgentPanel";
 import { SideWork } from "../rooms/WorkChannels";
 import { sortedSessions } from "../hub/sessions";
@@ -316,7 +313,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
         ? openId === sessionKey(item.session)
         : view === "rooms"
           ? !activeRoom && activeAgent === agentKey(item.agent)
-          : view === "floor" && panelAgent === agentKey(item.agent);
+          : view === "dashboard" && panelAgent === agentKey(item.agent);
   const openKey = visible.find((key) => isOn(items.get(key)!)) ?? null;
   // Opened from anywhere, the row open is the one picked, unless several
   // are or a confirm is acting on those picked.
@@ -914,8 +911,6 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
       : [
           ...starting(id),
           ...choosing(id),
-          // The group's Floor: what its sessions and agents need and do.
-          putInGrid(floorContent(id), "its Floor"),
           { kind: "item", label: "Boss…", onSelect: () => setBossSheetOf(id) },
           { kind: "item", label: "Memory…", onSelect: () => setMemoryOf(id) },
           { kind: "item", label: "Rename group", kbd: "F2", onSelect: () => setEditing({ kind: "group", id }) },
@@ -1205,8 +1200,6 @@ function GroupSection({
   useDroppable({ id, type: "group", accept: GROUP_ACCEPTS, element: section, collisionPriority: 1 });
   const open = !group.collapsed;
   const listId = useId();
-  // Its Floor in a grid: the row says so, as a room's or a board's does.
-  const floorMark = useInGridMark(floorItem(group.id));
   return (
     <>
       {dropBefore && <div className="drop-line drop-line-group" aria-hidden="true" />}
@@ -1244,7 +1237,7 @@ function GroupSection({
               className={`grp-toggle ${noted ? "grp-toggle-bossed" : ""}`}
               aria-expanded={open}
               aria-controls={open ? listId : undefined}
-              aria-describedby={fixed ? undefined : [hint, floorMark.id].filter(Boolean).join(" ")}
+              aria-describedby={fixed ? undefined : hint}
               onClick={onToggle}
               onDoubleClick={(e) => {
                 e.preventDefault();
@@ -1275,7 +1268,6 @@ function GroupSection({
               </span>
               {!fixed && <GroupDot id={group.id} />}
               <span className="grp-name">{group.name}</span>
-              {!fixed && floorMark.mark}
               {noted ? (
                 // Shown at the header's end; said here, with its name.
                 <span className="sr-only">

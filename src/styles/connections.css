@@ -591,7 +591,8 @@
   flex-direction: column;
   gap: 10px;
 }
-.update-notice + .setup-dock {
+.update-notice ~ .setup-dock,
+.stage-notes:not(:empty) + .setup-dock {
   margin-top: 10px;
 }
 .setup-dock-item {

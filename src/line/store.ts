@@ -11,8 +11,8 @@ interface LineState {
   threads: Record<string, LineMessage[]>;
   /** Sessions whose thread couldn't be read, and why, by key. */
   problems: Record<string, string>;
-  /** Where each question heard of since the Floor was read now stands:
-   *  answered or dismissed anywhere, it leaves the Floor at once; by its
+  /** Where each question heard of since the floor was read now stands:
+   *  answered or dismissed anywhere, it leaves what needs you at once; by its
    *  key on its engine. */
   asked: Record<string, LineAsked>;
   /** Reads session `key`'s thread from its engine. */

@@ -2,8 +2,8 @@ import { create } from "zustand";
 import { deskListeners, useDesk } from "../hub/store";
 import type { SpendPeriod, SpendView } from "../hub/types";
 
-/** The Floor's periods: today and this week, in the hub's timezone. */
-export type FloorPeriod = Extract<SpendPeriod, "day" | "week">;
+/** The spend card's periods: today and this week, in the hub's timezone. */
+export type SpendWindow = Extract<SpendPeriod, "day" | "week">;
 
 /** Sessions read for each period: enough for every session card's strip. */
 const LIMIT = 200;
@@ -13,7 +13,7 @@ const SETTLE_MS = 2000;
 interface SpendState {
   /** By period, each session's spend; null before the first read, or from
    *  a hub without a ledger. */
-  views: Partial<Record<FloorPeriod, SpendView | null>>;
+  views: Partial<Record<SpendWindow, SpendView | null>>;
   /** The hub has a ledger: false once it said it hasn't. */
   supported: boolean | null;
   failed: boolean;
@@ -68,5 +68,5 @@ deskListeners.add((e) => {
 });
 
 /** A session's spend in `period`, when it spent anything. */
-export const useSessionSpend = (id: string, period: FloorPeriod) =>
+export const useSessionSpend = (id: string, period: SpendWindow) =>
   useSpend((s) => s.views[period]?.rows.find((r) => r.session === id) ?? null);

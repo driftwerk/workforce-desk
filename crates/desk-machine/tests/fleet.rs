@@ -746,7 +746,7 @@ fn a_restarted_helper_is_followed_to_its_new_token() {
         status(link.socket(), &old).as_deref(),
         Some("HTTP/1.1 401 Unauthorized")
     );
-    // Read again over ssh, as chat and the Floor do on a 401: the new one.
+    // Read again over ssh, as chat and the floor do on a 401: the new one.
     let after = link.read().unwrap().unwrap();
     assert_ne!(after.device_token.as_deref(), Some(old.as_str()));
     assert_eq!(

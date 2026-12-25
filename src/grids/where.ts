@@ -25,12 +25,8 @@ export interface Place {
 export const roomItem = (room: string): ItemKey => `room:${room}`;
 /** A board's row in the sidebar, as the grids name it. */
 export const boardItem = (board: string): ItemKey => `board:${board}`;
-/** The Floor, of group `group` (from that group's row) or of everything. */
-export const floorItem = (group?: string | null): ItemKey => `floor:${group ?? ""}`;
-
 /** The sidebar item content is: a session (in a pane of its own, or the
- *  one running in a terminal), an agent, a room, a board, or the Floor
- *  (of a group, or of everything). */
+ *  one running in a terminal), an agent, a room or a board. */
 export const itemOf = (sessions: Record<string, Session>, content: PaneContent | null): ItemKey | null => {
   if (!content) return null;
   switch (content.kind) {
@@ -42,8 +38,6 @@ export const itemOf = (sessions: Record<string, Session>, content: PaneContent |
       return roomItem(content.room);
     case "board":
       return boardItem(content.board);
-    case "floor":
-      return floorItem(content.group);
     case "terminal": {
       const tracked = trackedIn(sessions, terminalKeyIn(content));
       return tracked ? sessionItem(sessionKey(tracked)) : null;

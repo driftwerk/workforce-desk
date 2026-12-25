@@ -152,9 +152,10 @@ describe("the spend card", () => {
     more: 0,
   };
 
-  it("shows Desk's budget and how far along it is, with the ledger and budgets a click away", async () => {
-    const hub = { spend: vi.fn(async () => spendView), budgets: vi.fn(async () => budgetsView({ budgets: [budget()] })) };
+  it("shows Desk's budget the page read and how far along it is, with the ledger a click away", async () => {
+    const hub = { spend: vi.fn(async () => spendView), budgets: vi.fn() };
     useDesk.setState({ hub: hub as unknown as DeskHub });
+    useBudgets.setState({ view: budgetsView({ budgets: [budget()] }), supported: true });
     useUi.setState({ ledger: false, settings: null });
     render(<SpendCard />);
     await act(async () => {});
@@ -162,8 +163,7 @@ describe("the spend card", () => {
     expect(screen.getByRole("img", { name: "83% of Desk's budget" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Ledger" }));
     expect(useUi.getState().ledger).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Budgets" }));
-    expect(useUi.getState().settings).toBe("budgets");
+    expect(hub.budgets).not.toHaveBeenCalled();
   });
 
   it("offers no budgets from a hub that keeps none", async () => {
@@ -175,13 +175,22 @@ describe("the spend card", () => {
     expect(screen.getByRole("button", { name: "Ledger" })).toBeTruthy();
   });
 
-  it("offers to set a budget when there is none", async () => {
-    const hub = { spend: vi.fn(async () => spendView), budgets: vi.fn(async () => budgetsView()) };
+  it("says no budget's standing when there is none", async () => {
+    const hub = { spend: vi.fn(async () => spendView), budgets: vi.fn() };
     useDesk.setState({ hub: hub as unknown as DeskHub });
+    useBudgets.setState({ view: budgetsView(), supported: true });
     render(<SpendCard />);
     await act(async () => {});
     expect(screen.queryByText(/Desk's budget/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Set a budget" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ledger" })).toBeTruthy();
+  });
+
+  it("is on Settings → Budgets, under its intro", async () => {
+    const hub = { spend: vi.fn(async () => spendView), budgets: vi.fn(async () => budgetsView({ budgets: [budget()] })) };
+    useDesk.setState({ hub: hub as unknown as DeskHub });
+    render(<Budgets />);
+    const card = await screen.findByRole("region", { name: "Spend" });
+    expect(await within(card).findByText(/today · 83%/)).toBeTruthy();
   });
 });
 

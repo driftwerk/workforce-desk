@@ -29,7 +29,7 @@
 #     removed, none is listed, and none oversees its sessions;
 #   - it runs no memory store and fetches no model, and what an earlier
 #     version kept for the store is removed;
-#   - on its next start the hub forgets the chat sessions and Floor rows
+#   - on its next start the hub forgets the chat sessions and floor rows
 #     the earlier Desk agent left in Postgres, never another agent's or
 #     Desk's own sessions, and lets go every session that boss ran;
 #   - connection --json says the version installed, and the owner is the
@@ -361,7 +361,7 @@ if [ -n "$machine" ]; then
        VALUES ('$other', 'scout', 'desk', 'smoke', 'main', now(), now())" >/dev/null
   sql "INSERT INTO floor.gists (owner, subject, now_text, now_at, turn, by_model)
        VALUES (NULL, 'agent:desk', 'watching', now(), gen_random_uuid(), false)" >/dev/null ||
-    fail "couldn't plant the earlier agent's Floor gist"
+    fail "couldn't plant the earlier agent's floor gist"
   # The first start forgot the Desk agent once (nothing of it was there) and
   # noted so; as an upgrade from an earlier version finds things, no note.
   [ -e "$DESK_HOME/hub/data/host/forgotten-agent-desk" ] || fail "the hub didn't note it forgot the Desk agent"
@@ -405,7 +405,7 @@ if [ -n "$machine" ]; then
   [ "$(sql "SELECT count(*) FROM sessions.sessions WHERE id = '$other'")" = 1 ] ||
     fail "another agent's session went with them"
   [ "$(sql "SELECT count(*) FROM floor.gists WHERE subject = 'agent:desk'")" = 0 ] ||
-    fail "the earlier agent's Floor gist is still there"
+    fail "the earlier agent's floor gist is still there"
   released() { [ "$(sql "SELECT count(*) FROM desk.charges WHERE session = '$sid' AND released_at IS NOT NULL")" = 1 ]; }
   until_ok 60 released || fail "the earlier boss still runs session $sid"
   [ -e "$DESK_HOME/hub/data/host/forgotten-agent-desk" ] || fail "the hub didn't note it forgot the Desk agent again"

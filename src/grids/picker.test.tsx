@@ -17,7 +17,6 @@ vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../floor/Floor", async (real) => ({ ...(await real<object>()), useFloorReads: () => {} }));
 
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
@@ -29,7 +28,7 @@ const { MAIN_GRID } = await import("./model");
 const { createGrid, deliver, layOut, startGrids, useGrids } = await import("./store");
 const { putInGrid, whereInGrid, InGridRow, openFromRow } = await import("./putIn");
 const { entriesOf } = await import("../ui/Menu");
-const { roomItem, boardItem, floorItem } = await import("./where");
+const { roomItem, boardItem } = await import("./where");
 const { ACME } = await import("../board/testing");
 const { hub } = await import("../floor/testing");
 type GridStorage = import("./storage").GridStorage;
@@ -75,16 +74,14 @@ const tab = (name: string) => fireEvent.click(within(picker()).getByRole("tab", 
 const row = (name: RegExp) => within(picker()).getByRole("button", { name });
 
 describe("an empty pane's picker", () => {
-  it("has a tab for each kind, rooms, boards and the Floor among them", () => {
+  it("has a tab for each kind, rooms and boards among them, and no Floor", () => {
     render(<Canvas />);
-    expect(within(picker()).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Sessions", "Agents", "Terminal", "Rooms", "Boards", "Floor"]);
+    expect(within(picker()).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Sessions", "Agents", "Terminal", "Rooms", "Boards"]);
     expect(row(/acme-api/)).toBeTruthy();
     tab("Rooms");
     expect(row(/Engineering/).textContent).toBe("EngineeringAllan, you");
     tab("Boards");
     expect(row(/Storefront/)).toBeTruthy();
-    tab("Floor");
-    expect(within(picker()).getAllByRole("button").map((b) => b.querySelector(".gpick-name")?.textContent)).toEqual(["Everything", "Floor › Platform"]);
   });
 
   it("puts what's chosen in this pane", () => {
@@ -115,9 +112,10 @@ describe("an empty pane's picker", () => {
     expect(within(picker()).queryByRole("tablist")).toBeNull();
     expect(within(picker()).getAllByRole("listitem").map((b) => b.textContent)).toEqual(["StorefrontBoard · ACM"]);
     fireEvent.change(search, { target: { value: "platform" } });
-    expect(within(picker()).getAllByRole("listitem").map((b) => b.textContent)).toEqual(["Floor › PlatformFloor · one group"]);
+    expect(within(picker()).queryAllByRole("listitem")).toEqual([]);
+    fireEvent.change(search, { target: { value: "release" } });
     fireEvent.keyDown(search, { key: "Enter" });
-    expect(grid().panes.map((p) => p.content)).toEqual([{ kind: "floor", group: "g-platform" }]);
+    expect(grid().panes.map((p) => p.content)).toEqual([{ kind: "room", room: "r2" }]);
   });
 
   it("opens a terminal from its Terminal tab", () => {
@@ -129,18 +127,30 @@ describe("an empty pane's picker", () => {
 });
 
 describe("a pane's Replace menu", () => {
-  it("offers rooms, boards and the Floor too", () => {
+  it("offers rooms and boards too, and no Floor", () => {
     deliver(MAIN_GRID, { kind: "session", sessionId: "s1" });
     render(<Canvas />);
     fireEvent.click(screen.getByRole("button", { name: "Pane options" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Replace" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Floor" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Platform" }));
+    expect(screen.queryByRole("menuitem", { name: "Floor" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Room" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Release watch" }));
+    expect(grid().panes.map((p) => p.content)).toEqual([{ kind: "room", room: "r2" }]);
+  });
+});
+
+describe("a Floor pane a grid kept", () => {
+  it("stays as it was saved, and opens the Overview in its place", () => {
+    deliver(MAIN_GRID, { kind: "floor", group: "g-platform" });
+    render(<Canvas />);
+    expect(screen.getByText(/The Floor is now the Overview/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open the Overview" }));
+    expect(useDesk.getState().view).toBe("dashboard");
     expect(grid().panes.map((p) => p.content)).toEqual([{ kind: "floor", group: "g-platform" }]);
   });
 });
 
-describe("Put in a grid ›, from a room's, a board's or a group's row", () => {
+describe("Put in a grid ›, from a room's or a board's row", () => {
   const room1: PaneContent = { kind: "room", room: "r1" };
   const item = (e: MenuEntry) => (e.kind === "item" ? e : null)!;
 
@@ -181,20 +191,14 @@ describe("Put in a grid ›, from a room's, a board's or a group's row", () => {
       <>
         <InGridRow item={roomItem("r1")} row={(mark, id) => <span data-testid="r1" aria-describedby={id ?? undefined}>{mark}</span>} />
         <InGridRow item={boardItem(ACME.id)} row={(mark, id) => <span data-testid="board" aria-describedby={id ?? undefined}>{mark}</span>} />
-        <InGridRow item={floorItem("g-platform")} row={(mark, id) => <span data-testid="group" aria-describedby={id ?? undefined}>{mark}</span>} />
       </>,
     );
     const r1 = screen.getByTestId("r1");
     expect(document.getElementById(r1.getAttribute("aria-describedby")!)?.textContent).toBe("In grid Main");
     expect(screen.getByTestId("board").getAttribute("aria-describedby")).toBeNull();
     act(() => deliver(MAIN_GRID, { kind: "board", board: ACME.id }));
-    // A group's row is marked while its Floor is in a grid.
     const board = screen.getByTestId("board");
     expect(document.getElementById(board.getAttribute("aria-describedby")!)?.textContent).toBe("In grid Main");
-    expect(screen.getByTestId("group").getAttribute("aria-describedby")).toBeNull();
-    act(() => deliver(MAIN_GRID, { kind: "floor", group: "g-platform" }));
-    const group = screen.getByTestId("group");
-    expect(document.getElementById(group.getAttribute("aria-describedby")!)?.textContent).toBe("In grid Main");
   });
 });
 

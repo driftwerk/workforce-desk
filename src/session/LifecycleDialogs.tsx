@@ -55,8 +55,8 @@ export function RemoveSession({ session, onClose, onRemoved }: { session: Sessio
     >
       <p className="muted">
         {elsewhere
-          ? "It keeps running in its own terminal. Desk forgets it — its card, its Floor turns, its unread and its Activity — and won't pick it up again."
-          : `Desk forgets it — its card, its Floor turns, its unread and its Activity — and won't pick it up again.${session.live ? " It's running, so it stops." : ""}`}{" "}
+          ? "It keeps running in its own terminal. Desk forgets it — its card, its turns, its unread and its activity — and won't pick it up again."
+          : `Desk forgets it — its card, its turns, its unread and its activity — and won't pick it up again.${session.live ? " It's running, so it stops." : ""}`}{" "}
         You can track it again from Settings → Sessions.
       </p>
       <label className="confirm-check small">

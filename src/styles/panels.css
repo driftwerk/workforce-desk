@@ -1,5 +1,5 @@
 /* The main area and the columns on its right (panels/Stage.tsx): sessions,
-   room threads, DMs beside the Floor. Every colour is a theme token
+   room threads, DMs beside a dashboard. Every colour is a theme token
    (theme/tokens.ts); the drag handles have their own, --handle and
    --handle-active, which a theme can override and which otherwise follow
    --border and --signal. */

@@ -34,8 +34,8 @@ export type PaneContent =
   | { kind: "room"; room: string }
   /** A board of this computer's hub, by id: its columns of tickets. */
   | { kind: "board"; board: string }
-  /** The Floor's main column: everything, or one sidebar group's items
-   *  (`group`, a group id) when it names one. */
+  /** The Floor, of everything or of one sidebar group (`group`): kept as
+   *  an older Desk saved it, and shown as a way to the Overview. */
   | { kind: "floor"; group?: string }
   /** An item of a Library, on a dashboard: never in a grid. */
   | LibraryContent;
@@ -65,9 +65,6 @@ export const roomContent = (room: string): Extract<PaneContent, { kind: "room" }
 
 /** What shows board `board`. */
 export const boardContent = (board: string): Extract<PaneContent, { kind: "board" }> => ({ kind: "board", board });
-
-/** What shows the Floor: of group `group`, or of everything when none. */
-export const floorContent = (group?: string | null): Extract<PaneContent, { kind: "floor" }> => (group ? { kind: "floor", group } : { kind: "floor" });
 
 /** What shows session `key` (see `keyOf`): this computer's without a machine. */
 export const sessionContent = (key: string): Extract<PaneContent, { kind: "session" }> => {

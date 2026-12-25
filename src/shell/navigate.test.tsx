@@ -26,7 +26,7 @@ beforeEach(() => {
     timelines: { r1: [message("m-1")] },
     openId: null,
     activeRoom: null,
-    view: "floor",
+    view: "dashboard",
     hub: null,
   });
   useChat.setState({ roster: [{ hubId: "b", id: "scout", name: "Scout", model: null, provider: null, isDefault: false }] });

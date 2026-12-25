@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("Who oversees the crew, on the Floor", () => {
+describe("Who oversees the crew, in the setup", () => {
   it("asks only while no one oversees, with the default agent picked, and Act writes Act's switches once", async () => {
     const hub = fakeHub();
     useDesk.setState({ hub });
@@ -64,7 +64,7 @@ describe("Who oversees the crew, on the Floor", () => {
     await waitFor(() => expect(screen.queryByRole("heading", { name: "No one oversees your crew" })).toBeNull());
   });
 
-  it("isn't shown while someone oversees, without an agent, or once put off", () => {
+  it("isn't shown while someone oversees, or without an agent", () => {
     useDesk.setState({ hub: fakeHub() });
     useOverview.setState({ manager: { agentId: "ledger", level: "act" } });
     const { unmount } = render(<OverseerCard />);
@@ -72,14 +72,6 @@ describe("Who oversees the crew, on the Floor", () => {
     unmount();
     useOverview.setState({ manager: { agentId: null, level: null } });
     useChat.setState({ roster: [] });
-    render(<OverseerCard />);
-    expect(screen.queryByRole("heading", { name: "No one oversees your crew" })).toBeNull();
-    cleanup();
-    useChat.setState({ roster: [desk] });
-    render(<OverseerCard />);
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("heading", { name: "No one oversees your crew" })).toBeNull();
-    cleanup();
     render(<OverseerCard />);
     expect(screen.queryByRole("heading", { name: "No one oversees your crew" })).toBeNull();
   });

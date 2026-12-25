@@ -9,22 +9,8 @@ import { parseBudget, setAgentOversight } from "../crew/oversight";
 import { PRESET_NAME, withPreset, type Preset } from "../crew/presets";
 import { suggestFull, type FullSuggestion } from "../crew/suggest";
 import { plainError } from "../ui/plainError";
-import { useSubHeading } from "./FloorShell";
-import { openLocalDm } from "../overview/people";
-import { BossBanner } from "../rooms/BossConversation";
-import { BossWorkLists, useLocalBossWork } from "./BossWork";
-import { useMinute } from "./RightNow";
 
-const DISMISSED_KEY = "desk.overseer-card.dismissed";
-const wasDismissed = (): boolean => {
-  try {
-    return localStorage.getItem(DISMISSED_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-
-/** Whether the Floor asks who oversees the crew: the hub keeps an
+/** Whether the setup asks who oversees the crew: the hub keeps an
  *  overseer, none oversees what no group's boss does, and there is an
  *  agent of this computer's to ask it of. */
 export const asksForOverseer = (
@@ -53,44 +39,11 @@ interface FullPick {
   budget: string;
 }
 
-/** The Floor's card of who oversees the crew: while no one does, the pick
- *  of who; while a boss that runs as one conversation does, where it
- *  stands, its work list and its watches. A classic boss has none. */
-export function OverseerCard({ inSetup = false }: { inSetup?: boolean } = {}) {
-  const overseer = useOverview((s) => s.manager?.agentId ?? null);
-  return overseer && !inSetup ? <OverseerWork id={overseer} /> : <PickOverseer inSetup={inSetup} />;
-}
-
-/** The overseer's own card, while it runs as one conversation: where it
- *  stands, as its DM's banner says it, then its work list and watches. */
-function OverseerWork({ id }: { id: string }) {
-  const H = useSubHeading();
-  const ids = useId();
-  const { agent, hub, conversing, standing, work, open } = useLocalBossWork(id);
-  const now = useMinute();
-  if (!agent || !hub || !conversing || !standing) return null;
-  return (
-    <section className="floor-card overseer-card overseer-work" aria-labelledby={`${ids}-title`}>
-      <div className="floor-card-head">
-        <H id={`${ids}-title`} className="display floor-card-title">
-          {agent.name} oversees your crew
-        </H>
-        <button type="button" className="btn btn-ghost btn-sm floor-card-close" onClick={() => openLocalDm(agent.id)}>
-          Message {agent.name}
-        </button>
-      </div>
-      <BossBanner chatKey={agentKey(agent)} hub={hub} agent={agent.id} name={agent.name} standing={standing} />
-      <BossWorkLists work={work} open={open} boss={agent} now={now} />
-    </section>
-  );
-}
-
-/** The Floor's card while no one oversees the crew: pick who, and how
+/** The setup's step while no one oversees the crew: pick who, and how
  *  much it does on its own, in one step; Act fully's budget is suggested
  *  from this week's spend before anything is written. Overseeing is the person's to
  *  set, so this is Desk's own card, never an agent's. */
-function PickOverseer({ inSetup }: { inSetup: boolean }) {
-  const H = useSubHeading();
+export function OverseerCard() {
   const hub = useDesk((s) => s.hub);
   const sessions = useDesk((s) => s.sessions);
   const support = useOverview((s) => s.managerSupport);
@@ -102,7 +55,6 @@ function PickOverseer({ inSetup }: { inSetup: boolean }) {
     localHub,
     (manager?.bosses ?? []).map((b) => b.agentId),
   );
-  const [dismissed, setDismissed] = useState(wasDismissed);
   const [who, setWho] = useState<string | null>(null);
   const [preset, setPreset] = useState<Preset>("act");
   const [full, setFull] = useState<FullPick | "finding" | null>(null);
@@ -127,12 +79,7 @@ function PickOverseer({ inSetup }: { inSetup: boolean }) {
       .then((s) => setFull({ metered: s.metered, budget: String(s.budgetUsd) }));
   }, [hub, wantsFull, full, sessions]);
 
-  if (
-    (dismissed && !inSetup) ||
-    !agent ||
-    !asksForOverseer(support, manager?.agentId, candidates.length)
-  )
-    return null;
+  if (!agent || !asksForOverseer(support, manager?.agentId, candidates.length)) return null;
 
   const pick = full && full !== "finding" ? full : null;
   // Blank is no budget; one given is one the hub takes.
@@ -142,15 +89,6 @@ function PickOverseer({ inSetup }: { inSetup: boolean }) {
   const budgetProblem = budget && "problem" in budget ? budget.problem : null;
   // Act fully waits for its suggested budget, so a quick click never saves none.
   const ready = !wantsFull || (pick !== null && !budgetProblem);
-
-  const dismiss = () => {
-    try {
-      localStorage.setItem(DISMISSED_KEY, "1");
-    } catch {
-      /* asked again next time */
-    }
-    setDismissed(true);
-  };
 
   const apply = async () => {
     if (!hub || !ready) return;
@@ -177,29 +115,10 @@ function PickOverseer({ inSetup }: { inSetup: boolean }) {
       className="floor-card overseer-card"
       aria-labelledby={`${ids}-title`}
     >
-      {/* In the setup, its step says what it is: the title stays for its name. */}
-      <div className={`floor-card-head${inSetup ? " sr-only" : ""}`}>
-        <H id={`${ids}-title`} className="display floor-card-title">
-          No one oversees your crew
-        </H>
-        {/* In the setup, its own Skip puts it off. */}
-        {!inSetup && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm floor-card-close"
-            onClick={dismiss}
-          >
-            Not now
-          </button>
-        )}
-      </div>
-      {!inSetup && (
-        <p className="small muted">
-          An overseer keeps track of every agent and session, tells you what
-          needs you and, at Act, does the work itself. You can change any of
-          this later in its settings.
-        </p>
-      )}
+      {/* Its step says what it is: the title stays for its name. */}
+      <h2 id={`${ids}-title`} className="sr-only">
+        No one oversees your crew
+      </h2>
       {candidates.length > 1 && (
         <label className="overseer-who">
           <span className="small">Who oversees</span>

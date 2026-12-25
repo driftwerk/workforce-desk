@@ -1,5 +1,5 @@
 // ⌘1 to ⌘9 (the Go to shortcut, with any last digit): the sidebar's items in
-// the order it shows them. 1 is the Dashboard; then each grid, room and
+// the order it shows them. 1 is the Overview; then each grid, room and
 // board, of the sections that are open, so the numbers are of the rows you
 // see. The lit row shows its number.
 
@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { openBoard } from "../board/BoardsSection";
 import { useBoardOrder } from "../board/order";
 import { useBoard } from "../board/store";
+import { openOverview } from "../dashboards/store";
 import { roomContent } from "../grids/engine";
 import { showGrid } from "../grids/Grids";
 import { openFromRow } from "../grids/putIn";
@@ -32,7 +33,7 @@ export const goTo = (j: Jump): void => {
   useUi.getState().closeSettings();
   switch (j.kind) {
     case "dashboard":
-      return useDesk.getState().setView("floor");
+      return openOverview();
     case "grid":
       return void showGrid(j.id);
     case "room":

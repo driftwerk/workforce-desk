@@ -75,7 +75,7 @@ export function LineageChips({ session }: { session: Session }) {
   );
 }
 
-export const SwapIcon = () => (
+const SwapIcon = () => (
   <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
     <path d="M2 4.5h9M8.5 2l2.5 2.5L8.5 7M12 9.5H3M5.5 7L3 9.5 5.5 12" />
   </svg>

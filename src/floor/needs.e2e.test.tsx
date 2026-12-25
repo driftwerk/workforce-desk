@@ -7,16 +7,16 @@ import type { GridStorage } from "../grids/storage";
 import { deliver, layOut, startGrids, useGrids } from "../grids/store";
 import { EMPTY_LAYOUT } from "../groups/model";
 import type { DeskHub } from "../hub/client";
-import { localIso } from "../hub/floor";
 import { useDesk } from "../hub/store";
 import type { Overview, Session } from "../hub/types";
 import { useOverview } from "../overview/store";
 import { useSettings } from "../settings/store";
 import { Sidebar } from "../shell/Sidebar";
 import { defaultShortcuts } from "../shortcuts/keys";
-import { Floor } from "./Floor";
+import { Unread } from "../unread/Unread";
+import { PlanCards } from "./PlanCards";
 import { SETTLE_MS, TICK_MS, useFloor, watchFloor } from "./store";
-import { NOW, agent, approval, at, fakeFetch, fakeHub, hub, need, session, view, work, type FakeHub } from "./testing";
+import { NOW, agent, approval, at, fakeFetch, fakeHub, hub, need, session, view, type FakeHub } from "./testing";
 import { clock } from "./time";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -68,7 +68,8 @@ const shell = async () => {
   render(
     <>
       <Sidebar onAsk={() => {}} onNewSession={() => {}} onNewRoom={() => {}} onNewCrew={() => {}} onSettings={() => {}} />
-      <Floor onNewSession={() => {}} />
+      <Unread />
+      <PlanCards />
     </>,
   );
   await settle();
@@ -82,15 +83,6 @@ beforeEach(() => {
       floor: view({
         needs: [approval("wait:t1:ap-1", "s1", { who: session("s1", "api-e7"), since: at(12) })],
         working: [],
-        lanes: [
-          {
-            who: session("s1", "api-e7"),
-            spans: [
-              { kind: "working", from: at(40), to: at(12) },
-              { kind: "waiting", from: at(12), to: null },
-            ],
-          },
-        ],
         counts: { working: 0, needsYou: 1, doneToday: 2 },
       }),
       usage: {
@@ -124,7 +116,7 @@ beforeEach(() => {
   useGrids.setState({ ready: false, role: { kind: "main" }, order: [], grids: {}, active: MAIN_GRID, focus: {}, open: {}, undo: {}, flash: null });
   startGrids(memory(), { kind: "main" }, { deliver: vi.fn(), rename: vi.fn() });
   useDesk.setState({
-    view: "floor",
+    view: "dashboard",
     rooms: {},
     sessions: { s1: live("s1", "api-e7") },
     openId: null,
@@ -153,54 +145,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const rail = () => screen.getByRole("complementary", { name: "Activity" });
-const needsTab = () => within(rail()).getByRole("radio", { name: /Needs you/ });
-const counts = () => screen.getByText(/working ·/).textContent;
+const card = () => screen.getByRole("region", { name: "Needs you" });
+const shown = () => card().querySelector("h2")?.textContent;
 /** The items' badges; a group's header sums its own. */
 const badges = () => screen.getAllByText(/^\d+ needs? you$/, { selector: ".gi .badge > *" }).map((b) => parseInt(b.textContent!, 10));
-const rightNowNeeds = () =>
-  within(screen.getByRole("region", { name: "Right now" }))
-    .getByRole("group", { name: /^Needs you · / })
-    .getAttribute("aria-label");
 
-describe("the Floor across hubs", () => {
-  it("counts what needs you the same everywhere, and drops what was answered elsewhere on the next read", async () => {
+describe("what needs you across hubs", () => {
+  it("counts it the same everywhere, and drops what was answered elsewhere on the next read", async () => {
     await shell();
-    expect(counts()).toBe("0 working · 3 need you · 2 done today");
-    expect(within(needsTab()).getByText("3")).toBeTruthy();
-    expect(rightNowNeeds()).toBe("Needs you · 3");
+    expect(shown()).toBe("Needs you · 3");
     expect(badges().reduce((a, b) => a + b, 0)).toBe(3);
     hubs.b!.floor = view({ needs: [need("question:t8", agent("ada", "Ada"), { since: at(20) })], counts: { working: 0, needsYou: 1, doneToday: 0 } });
     window.dispatchEvent(new Event("focus"));
     await settle();
-    expect(counts()).toBe("0 working · 2 need you · 2 done today");
-    expect(within(needsTab()).getByText("2")).toBeTruthy();
-    expect(rightNowNeeds()).toBe("Needs you · 2");
+    expect(shown()).toBe("Needs you · 2");
     expect(badges().reduce((a, b) => a + b, 0)).toBe(2);
   });
 
-  it("allows from the rail, and says so when another device answered first", async () => {
+  it("allows from its card, and lets it go when another device answered first", async () => {
     await shell();
-    fireEvent.click(needsTab());
     hubs.local!.decide = () => 409;
-    await act(async () => fireEvent.click(within(rail()).getByRole("button", { name: /^Allow “/ })));
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: /^Allow “/ })));
     expect(hubs.local!.decided).toEqual([{ at: { kind: "session", sessionId: "s1", approvalId: "wait:t1:ap-1" }, choice: "allow" }]);
-    expect(within(rail()).getByText("Already answered")).toBeTruthy();
-    expect(counts()).toBe("0 working · 2 need you · 2 done today");
-  });
-
-  it("reads the new day at midnight, and its lanes start again", async () => {
-    const midnight = new Date(NOW);
-    midnight.setHours(24, 0, 0, 0);
-    stop();
-    vi.setSystemTime(midnight.getTime() - MIN);
-    stop = watchFloor();
-    await shell();
-    expect(screen.getByRole("group", { name: "api-e7" })).toBeTruthy();
-    hubs.local!.floor = view();
-    await act(() => vi.advanceTimersByTimeAsync(MIN + SETTLE_MS + 1));
-    expect(hubs.local!.days.at(-1)).toBe(localIso(midnight));
-    expect(screen.getByText("Nothing has run yet today.")).toBeTruthy();
+    expect(shown()).toBe("Needs you · 2");
+    expect(within(card()).queryByRole("button", { name: /^Allow “/ })).toBeNull();
   });
 
   it("shows a plan window reset when it resets, without reading again", async () => {
@@ -213,68 +181,44 @@ describe("the Floor across hubs", () => {
     expect(within(claude).getByText(`Reset at ${clock(later(3))} · no use seen since.`)).toBeTruthy();
   });
 
-  it("shows eight of twenty sessions' lanes", async () => {
-    hubs.local!.floor = view({
-      lanes: Array.from({ length: 20 }, (_, i) => ({
-        who: session(`x${i}`, `s-${i}`),
-        spans: [{ kind: "working" as const, from: at(100 - i), to: at(50 - i) }],
-      })),
-    });
-    await shell();
-    const today = screen.getByRole("region", { name: "Today" });
-    expect(within(today).getAllByRole("group")).toHaveLength(8);
-    expect(within(today).getByRole("button", { name: "Show 12 more" })).toBeTruthy();
-  });
-
   it("marks an unreachable hub's needs and holds their actions until it's back", async () => {
     await shell();
-    fireEvent.click(needsTab());
     hubs.b!.down = true;
     await act(() => vi.advanceTimersByTimeAsync(TICK_MS + SETTLE_MS));
-    const reply = within(rail()).getAllByRole("button", { name: /^Reply to / });
+    const reply = within(card()).getAllByRole("button", { name: /^Reply to / });
     expect(reply.every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
     expect(reply[0]!.title).toMatch(/^Hub b unreachable since /);
-    expect(counts()).toBe("0 working · 3 need you · 2 done today");
+    expect(shown()).toBe("Needs you · 3");
     hubs.b!.down = false;
     await act(() => vi.advanceTimersByTimeAsync(TICK_MS + SETTLE_MS));
     expect(
-      within(rail())
+      within(card())
         .getAllByRole("button", { name: /^Reply to / })
         .every((b) => !(b as HTMLButtonElement).disabled),
     ).toBe(true);
   });
 });
 
-describe("what's happening, beside what's in a grid", () => {
-  const happeningRow = (name: string) =>
-    within(screen.getByRole("group", { name: "What’s happening" }))
+describe("what needs you, beside what's in a grid", () => {
+  const needRow = (name: string) =>
+    within(card())
       .getAllByRole("button")
-      .find((b) => b.querySelector("b")?.textContent === name)!;
+      .find((b) => b.classList.contains("floor-item") && b.textContent?.includes(name))!;
   const sidebarRow = (name: string) =>
     screen.getAllByRole("button").find((b) => b.dataset.item && b.querySelector(".gi-name")?.textContent === name)!;
 
   beforeEach(() => {
-    hubs.local!.floor = { ...hubs.local!.floor!, working: [work(session("s1", "api-e7"), { since: at(5) })] };
-    hubs.b!.floor = { ...hubs.b!.floor!, working: [work(agent("scout", "Scout"), { since: at(4) })] };
     layOut(MAIN_GRID, "halves");
     deliver(MAIN_GRID, { kind: "session", sessionId: "s1" });
     deliver(MAIN_GRID, { kind: "agent", agent: "b/scout" });
     useChat.setState({ panelAgent: null });
   });
 
-  it("opens a session that's in a grid in its card beside the Floor, and stays on the Floor", async () => {
+  it("opens a session that's in a grid in its card beside the page, and stays there", async () => {
     await shell();
-    fireEvent.click(happeningRow("api-e7"));
-    expect(useDesk.getState().view).toBe("floor");
+    fireEvent.click(needRow("api-e7"));
+    expect(useDesk.getState().view).toBe("dashboard");
     expect(useDesk.getState().openId).toBe("s1");
-    expect(useGrids.getState().flash).toBeNull();
-  });
-
-  it("opens an agent that's in a grid in its DM beside the Floor, and stays on the Floor", async () => {
-    await shell();
-    fireEvent.click(happeningRow("Scout"));
-    expect(useDesk.getState().view).toBe("floor");
-    expect(useChat.getState().panelAgent).toBe("b/scout");
     expect(useGrids.getState().flash).toBeNull();
   });
 
@@ -283,7 +227,7 @@ describe("what's happening, beside what's in a grid", () => {
     fireEvent.click(sidebarRow("api-e7"));
     expect(useDesk.getState().view).toBe("grids");
     expect(useDesk.getState().openId).toBeNull();
-    useDesk.setState({ view: "floor" });
+    useDesk.setState({ view: "dashboard" });
     fireEvent.click(sidebarRow("Scout"));
     expect(useDesk.getState().view).toBe("grids");
     expect(useChat.getState().panelAgent).toBeNull();

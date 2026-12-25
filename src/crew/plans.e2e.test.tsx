@@ -1,9 +1,10 @@
 // A boss's plan, end to end against a fake hub: Desk's own client over a
 // transport that answers the plan, board and engine routes as the hub does
-// and announces on its events socket what changed, and the Floor read over
-// `fetch` from the same hub. Sarah's plan is approved from her DM, or from
-// the Floor; either way it runs (its first wave's sessions start, and both
-// say so). A revision Sarah made meanwhile is shown, and asked again.
+// and announces on its events socket what changed, and what needs you read
+// over `fetch` from the same hub. Sarah's plan is approved from her DM, or
+// from the Unread page's Needs you; either way it runs (its first wave's
+// sessions start, and both say so). A revision Sarah made meanwhile is
+// shown, and asked again.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -12,7 +13,6 @@ import { Board, PANEL_OVERLAY_PX } from "../board/BoardView";
 import { useBoard } from "../board/store";
 import { setBoardView, useBoardViews } from "../board/views";
 import { useChat } from "../chat/store";
-import { RightNow } from "../floor/RightNow";
 import { useFloor, watchFloor } from "../floor/store";
 import { useDesk } from "../hub/store";
 import type { DeskSocket, DeskTransport } from "../hub/transport";
@@ -20,6 +20,7 @@ import type { DeskEvent } from "../hub/types";
 import { DeskActions } from "../overview/DeskActions";
 import { useOverview } from "../overview/store";
 import { BOARD, FakeViewport, PLAN, PlanHub, ticket, webFor } from "./planTesting";
+import { Unread } from "../unread/Unread";
 import { usePlans } from "./planStore";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -54,12 +55,12 @@ class Socket implements DeskSocket {
   }
 }
 
-/** This computer's hub: Desk's routes over its transport, the Floor's over
+/** This computer's hub: Desk's routes over its transport, the floor's over
  *  `fetch`, one set of plans behind both. */
 class FakeHub implements DeskTransport {
   plans = new PlanHub();
   events: Socket | null = null;
-  /** Each Floor decide's body. */
+  /** Each floor decide's body. */
   decided: unknown[] = [];
 
   constructor() {
@@ -75,7 +76,7 @@ class FakeHub implements DeskTransport {
     return s;
   };
 
-  /** `fetch`, as paired hubs are reached (the Floor's reads and decides,
+  /** `fetch`, as paired hubs are reached (the floor's reads and decides,
    *  and the card's approve). */
   web = vi.fn(webFor(this.plans, this.decided));
 }
@@ -86,7 +87,7 @@ let disconnect: () => void;
 let stop: () => void;
 
 const card = () => screen.getByRole("article", { name: /^Plan: / });
-const floor = () => within(screen.getByRole("region", { name: "Right now" }));
+const needs = () => within(screen.getByRole("region", { name: "Needs you" }));
 
 const connect = async () => {
   disconnect = useDesk.getState().connect(hub);
@@ -97,22 +98,21 @@ const connect = async () => {
   render(
     <>
       <DeskActions extras={{ plan: { id: PLAN, revision: 1 } }} text="Sarah proposes a plan." />
-      <RightNow brief={null} />
+      <Unread />
     </>,
   );
   await waitFor(() => expect(within(card()).getByText("Draft — review")).toBeTruthy());
-  await waitFor(() => expect(floor().getByRole("button", { name: /^Approve and start/ })).toBeTruthy());
+  await waitFor(() => expect(needs().getByRole("button", { name: /^Approve and start/ })).toBeTruthy());
 };
 
 /** The run started: the plan runs, its first wave's two sessions started,
- *  the DM's card says so, and nothing about it waits on the Floor. */
+ *  the DM's card says so, and nothing about it waits on you. */
 const runs = async () => {
   await waitFor(() => expect(within(card()).getByText("Running")).toBeTruthy());
   expect(hub.plans.plan.state).toBe("running");
   expect(hub.plans.plan.tickets.filter((t) => t.state === "doing").map((t) => t.key)).toEqual(["ACM-20", "ACM-21"]);
   await waitFor(() => expect(within(card()).getByText("0 of 4 done · 2 running")).toBeTruthy());
-  await waitFor(() => expect(floor().getByText("Nothing is waiting on you.")).toBeTruthy());
-  expect(floor().queryByRole("button", { name: /^Approve/ })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull());
 };
 
 beforeEach(() => {
@@ -141,32 +141,32 @@ describe("a boss's plan, against the hub", () => {
   it("approved in the DM, runs", async () => {
     await connect();
     await act(async () => fireEvent.click(within(card()).getByRole("button", { name: "Approve and start" })));
-    // As the person's device, through the Floor's decide: the hub's own
+    // As the person's device, through the floor's decide: the hub's own
     // plan route takes no approval from Desk's token.
     expect(hub.decided).toEqual([{ at: { kind: "plan", plan: PLAN, revision: 1 }, choice: "allow" }]);
     await runs();
   });
 
-  it("approved on the Floor, runs, its cap said there first", async () => {
+  it("approved in Needs you, runs, its cap said there first", async () => {
     hub.plans.plan.budget = { amount: 25, unit: "usd", period: "total", warnAt: 0.8, onExceed: "pause" };
     await connect();
-    await waitFor(() => expect(floor().getByText("Capped at $25 for the whole plan, warns at 80%, pauses new starts when over.")).toBeTruthy());
-    expect(floor().getByRole("button", { name: "Open in chat: Sarah's plan" })).toBeTruthy();
-    await act(async () => fireEvent.click(floor().getByRole("button", { name: /^Approve and start/ })));
+    await waitFor(() => expect(needs().getByText("Capped at $25 for the whole plan, warns at 80%, pauses new starts when over.")).toBeTruthy());
+    expect(needs().getByRole("button", { name: "Open in chat: Sarah's plan" })).toBeTruthy();
+    await act(async () => fireEvent.click(needs().getByRole("button", { name: /^Approve and start/ })));
     expect(hub.decided).toEqual([{ at: { kind: "plan", plan: PLAN, revision: 1 }, choice: "allow" }]);
     await runs();
     expect(hub.plans.requests.filter((r) => r.route.endsWith("/approve"))).toEqual([]);
   });
 
-  it("changed by its boss before the Floor's approve reached the hub, is asked again at its newest revision", async () => {
+  it("changed by its boss before Needs you's approve reached the hub, is asked again at its newest revision", async () => {
     await connect();
     hub.plans.bossAdds("Fix the flaky payment test");
-    await act(async () => fireEvent.click(floor().getByRole("button", { name: /^Approve and start/ })));
-    await waitFor(() => expect(floor().getByRole("alert").textContent).toBe("The plan changed since you read it. This is its newest revision: look at it again."));
+    await act(async () => fireEvent.click(needs().getByRole("button", { name: /^Approve and start/ })));
+    await waitFor(() => expect(needs().getByRole("alert").textContent).toBe("The plan changed since you read it. This is its newest revision: look at it again."));
     expect(hub.plans.plan.state).toBe("proposed");
-    // The Floor reads it again: its need is now for revision 2.
+    // What needs you is read again: its need is now for revision 2.
     await waitFor(() => expect(hub.web.mock.calls.filter(([u]) => String(u).includes("/api/desk/floor")).length).toBeGreaterThan(1));
-    await act(async () => fireEvent.click(floor().getByRole("button", { name: /^Approve and start/ })));
+    await act(async () => fireEvent.click(needs().getByRole("button", { name: /^Approve and start/ })));
     expect(hub.decided).toEqual([
       { at: { kind: "plan", plan: PLAN, revision: 1 }, choice: "allow" },
       { at: { kind: "plan", plan: PLAN, revision: 2 }, choice: "allow" },
@@ -190,7 +190,7 @@ describe("a boss's plan, against the hub", () => {
     await waitFor(() => expect(within(card()).getByText("Running")).toBeTruthy());
   });
 
-  it("waiting on a change of scope, is approved on the Floor as a change, or looked at in the DM", async () => {
+  it("waiting on a change of scope, is approved in Needs you as a change, or looked at in the DM", async () => {
     hub.plans.approve(1);
     hub.plans.bossAdds("Fix the flaky payment test");
     disconnect = useDesk.getState().connect(hub);
@@ -198,24 +198,24 @@ describe("a boss's plan, against the hub", () => {
       await Promise.resolve();
       hub.events!.say({ type: "snapshot", sessions: [], restore: [], rooms: [] } as DeskEvent);
     });
-    render(<RightNow brief={null} />);
-    // Not seen yet: the Floor only offers to look at it.
-    await waitFor(() => expect(floor().getByRole("button", { name: "Look: Sarah's plan" })).toBeTruthy());
-    expect(floor().queryByRole("button", { name: /^Approve/ })).toBeNull();
-    expect(floor().queryByRole("button", { name: /^Turn down/ })).toBeNull();
+    render(<Unread />);
+    // Not seen yet: Needs you only offers to look at it.
+    await waitFor(() => expect(needs().getByRole("button", { name: "Look: Sarah's plan" })).toBeTruthy());
+    expect(needs().queryByRole("button", { name: /^Approve/ })).toBeNull();
+    expect(needs().queryByRole("button", { name: /^Turn down/ })).toBeNull();
     // Seen whole on its card, it is approved there or here.
     render(<DeskActions extras={{ plan: { id: PLAN, revision: 2 } }} />);
-    await waitFor(() => expect(floor().getByRole("button", { name: /^Approve “Plan change/ })).toBeTruthy());
-    expect(floor().getByRole("button", { name: "Look: Sarah's plan" })).toBeTruthy();
-    expect(floor().getByRole("button", { name: /^Turn down “Plan change/ })).toBeTruthy();
-    expect(floor().queryByRole("button", { name: /Approve and start/ })).toBeNull();
-    await act(async () => fireEvent.click(floor().getByRole("button", { name: /^Approve “Plan change/ })));
+    await waitFor(() => expect(needs().getByRole("button", { name: /^Approve “Plan change/ })).toBeTruthy());
+    expect(needs().getByRole("button", { name: "Look: Sarah's plan" })).toBeTruthy();
+    expect(needs().getByRole("button", { name: /^Turn down “Plan change/ })).toBeTruthy();
+    expect(needs().queryByRole("button", { name: /Approve and start/ })).toBeNull();
+    await act(async () => fireEvent.click(needs().getByRole("button", { name: /^Approve “Plan change/ })));
     expect(hub.decided).toEqual([{ at: { kind: "plan", plan: PLAN, revision: 2 }, choice: "allow" }]);
     expect(hub.plans.plan.approvedRevision).toBe(2);
   });
 });
 
-describe("the Floor's approve", () => {
+describe("Needs you's approve", () => {
   it("waits until the revision is looked at, and again for a newer one", async () => {
     viewport.visible = false;
     disconnect = useDesk.getState().connect(hub);
@@ -226,22 +226,22 @@ describe("the Floor's approve", () => {
     render(
       <>
         <DeskActions extras={{ plan: { id: PLAN, revision: 1 } }} />
-        <RightNow brief={null} />
+        <Unread />
       </>,
     );
     await waitFor(() => expect(within(card()).getByText("Draft — review")).toBeTruthy());
     // The card is mounted, but scrolled away: not seen.
-    await waitFor(() => expect(floor().getByText("Look at it first")).toBeTruthy());
-    expect(floor().queryByRole("button", { name: /^Approve/ })).toBeNull();
+    await waitFor(() => expect(needs().getByText("Look at it first")).toBeTruthy());
+    expect(needs().queryByRole("button", { name: /^Approve/ })).toBeNull();
     // Look brings it into view: now it is approved here too.
-    fireEvent.click(floor().getByRole("button", { name: "Open in chat: Sarah's plan" }));
-    await waitFor(() => expect(floor().getByRole("button", { name: /^Approve and start/ })).toBeTruthy());
-    expect(floor().queryByText("Look at it first")).toBeNull();
-    // Sarah changes it: the Floor asks about revision 2, which no one has seen.
+    fireEvent.click(needs().getByRole("button", { name: "Open in chat: Sarah's plan" }));
+    await waitFor(() => expect(needs().getByRole("button", { name: /^Approve and start/ })).toBeTruthy());
+    expect(needs().queryByText("Look at it first")).toBeNull();
+    // Sarah changes it: Needs you asks about revision 2, which no one has seen.
     hub.plans.bossAdds("Fix the flaky payment test");
     window.dispatchEvent(new Event("focus"));
-    await waitFor(() => expect(floor().getByText("Look at it first")).toBeTruthy());
-    expect(floor().queryByRole("button", { name: /^Approve/ })).toBeNull();
+    await waitFor(() => expect(needs().getByText("Look at it first")).toBeTruthy());
+    expect(needs().queryByRole("button", { name: /^Approve/ })).toBeNull();
     expect(hub.decided).toEqual([]);
   });
 });
@@ -590,7 +590,7 @@ describe("the Plans panel's narrow board, in board.css", () => {
 });
 
 describe("a plan whose sessions keep failing to start", () => {
-  it("goes on from the Floor's Continue", async () => {
+  it("goes on from Needs you's Continue", async () => {
     hub.plans.approve(1);
     Object.assign(hub.plans.plan, { state: "paused", paused: "start_failing", pausedWhy: "ACM-21 failed to start 3 times" });
     disconnect = useDesk.getState().connect(hub);
@@ -598,10 +598,10 @@ describe("a plan whose sessions keep failing to start", () => {
       await Promise.resolve();
       hub.events!.say({ type: "snapshot", sessions: [], restore: [], rooms: [] } as DeskEvent);
     });
-    render(<RightNow brief={null} />);
-    await waitFor(() => expect(floor().getByRole("button", { name: /^Continue “/ })).toBeTruthy());
-    expect(floor().queryByRole("button", { name: /^Turn down/ })).toBeNull();
-    await act(async () => fireEvent.click(floor().getByRole("button", { name: /^Continue “/ })));
+    render(<Unread />);
+    await waitFor(() => expect(needs().getByRole("button", { name: /^Continue “/ })).toBeTruthy());
+    expect(needs().queryByRole("button", { name: /^Turn down/ })).toBeNull();
+    await act(async () => fireEvent.click(needs().getByRole("button", { name: /^Continue “/ })));
     expect(hub.decided).toEqual([{ at: { kind: "plan", plan: PLAN, revision: 1 }, choice: "allow" }]);
     expect(hub.plans.plan.state).toBe("running");
   });

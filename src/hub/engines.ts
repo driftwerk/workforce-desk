@@ -35,7 +35,7 @@ export const machineName = (id: MachineId): string => useMachines.getState().mac
  *  native side lists them, again on each `machines-changed`. A machine gone
  *  from the list, or no longer drivable, is let go with its sessions.
  *  `changed` is called when an engine is opened, has said what it has, or is
- *  let go: the hub accounts (its boss's, for chat and the Floor) are read
+ *  let go: the hub accounts (its boss's, for chat and the floor) are read
  *  again then. */
 export function watchMachines(side: MachineSide = nativeMachines, changed: () => void = () => {}): () => void {
   const open = new Map<MachineId, () => void>();
