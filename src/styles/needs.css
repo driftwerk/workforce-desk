@@ -27,6 +27,64 @@
 .need-snoozed-fold {
   margin: 4px 12px;
 }
+/* A row answers in place: its buttons under its title, past its dot. */
+.need-item {
+  flex-direction: column;
+  align-items: stretch;
+}
+.side-item.need-item > .gi {
+  padding-right: 8px;
+}
+.need-row:disabled {
+  cursor: default;
+}
+.need-item .need-row-acts,
+.need-item .floor-need-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 8px 6px 23px;
+}
+.need-refused {
+  flex-basis: 100%;
+}
+.need-undo,
+.need-unread,
+.need-none {
+  margin: 0;
+  padding: 4px 12px;
+}
+.need-undo {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  list-style: none;
+  color: var(--muted);
+}
+.need-undo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.need-undo-text > span {
+  color: var(--done);
+}
+.needs-page {
+  gap: 8px;
+  padding: 32px 28px;
+  overflow-y: auto;
+}
+.needs-page-list {
+  max-width: 640px;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card-fill);
+  padding: 6px 0;
+}
 
 .needs-view {
   display: flex;
@@ -192,7 +250,4 @@
 .need-roundup-row:disabled {
   cursor: default;
 }
-.need-wake {
-  margin-left: auto;
-  align-self: center;
-}
+

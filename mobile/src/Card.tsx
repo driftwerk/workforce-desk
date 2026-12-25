@@ -6,7 +6,8 @@ import { ItemAnswers, ItemWords } from "./ItemAnswers";
 import { readNeeds, useLive } from "./live";
 import type { Computer } from "./native";
 import { Button } from "./ui";
-import { sameAsk, sameThing } from "./waiting";
+import { sameThing, waits } from "../../src/needs/waiting";
+import { sameAsk } from "./waiting";
 
 /** Reads what waits on the person again when `cards` ask something their
  *  list doesn't have: those it still doesn't have after. */
@@ -51,8 +52,6 @@ const SETTLED: Record<Exclude<NeedState, "open" | "snoozed">, string> = {
   done: "Done",
   resolved: "Settled",
 };
-
-const waits = ({ state }: Item): boolean => state === "open" || state === "snoozed";
 
 /** What `item` says that isn't in the words `said` with it. */
 const beyond = (said: string, { title, what }: Item): string => {
