@@ -4,7 +4,7 @@ import { boss, computer, item, need, nobody, priya, request, sam, says, session 
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
-import type { BossView, Need } from "../../src/hub/types";
+import type { BossView, Need, Work } from "../../src/hub/types";
 import type { Computer } from "./native";
 
 let native: StubNative;
@@ -617,7 +617,7 @@ describe("the chat with the boss", () => {
     await screen.findByText("Say something to Desk");
     vi.useFakeTimers({ shouldAdvanceTime: true });
     write("Hello");
-    await screen.findByText("On its way: your boss is busy");
+    await screen.findByText("On its way: it’s still busy");
     await vi.advanceTimersByTimeAsync(20_000);
     await waitFor(() => expect(said().length).toBeGreaterThanOrEqual(2));
     expect(new Set(said().map((s) => s.id)).size).toBe(1);
@@ -768,6 +768,68 @@ describe("a form in a chat", () => {
     expect(city().disabled).toBe(false);
   });
 
+  it("keeps what was filled in wherever the person goes in the app", async () => {
+    await chat({}, [{ status: 403, body: { error: "This phone can’t do that.", code: "phone_not_allowed" } }]);
+    const away = async () => {
+      tab(/Sessions/);
+      tab(/Chat/);
+      await screen.findByLabelText(/^City/);
+    };
+    const all = () => ({
+      city: city().value,
+      nights: screen.getByLabelText<HTMLInputElement>("Nights").value,
+      from: screen.getByLabelText<HTMLInputElement>("From").value,
+      class: screen.getByLabelText<HTMLSelectElement>("Class").value,
+      ticked: ["Aisle", "Window", "Bike", "Dog", "Flexible ticket"].filter((name) => screen.getByLabelText<HTMLInputElement>(name).checked),
+    });
+    fill();
+    const filled = all();
+    await away();
+    expect(all()).toEqual(filled);
+    press("Book it");
+    await screen.findByText("Not sent: This phone can’t do that.");
+    await away();
+    press("Don’t send");
+    await waitFor(() => expect(button("Book it").disabled).toBe(false));
+    expect(all()).toEqual(filled);
+    expect(filled).toEqual({ city: "Leeds", nights: "2", from: "2027-01-04", class: "First", ticked: ["Window", "Dog", "Flexible ticket"] });
+  });
+
+  it("locks each of two forms in a message as it is answered, and no other", async () => {
+    const one = (title: string, name: string) => `\`\`\`wf-form\n${JSON.stringify({ title, submit_label: `Send ${title}`, fields: [{ name, label: name, type: "text" }] })}\n\`\`\``;
+    const hub = hubOf({ messages: [{ ...asked, text: `First\n\n${one("Trip", "Town")}\n\nThen\n\n${one("Stay", "Hotel")}` }] as Person["messages"] });
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    fireEvent.change(await screen.findByLabelText("Town"), { target: { value: "Leeds" } });
+    press("Send Trip");
+    await waitFor(() => expect(saysSent(hub)).toHaveLength(1));
+    tab(/Sessions/);
+    tab(/Chat/);
+    expect((await screen.findByLabelText<HTMLInputElement>("Town")).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Hotel").disabled).toBe(false);
+    expect(button("Send Stay").disabled).toBe(false);
+  });
+
+  it("stays sent when more was said than the phone reads at once", async () => {
+    const hub = await chat();
+    hub.fails.set("GET /api/desk/conversations/desk", { status: 200, body: { messages: [{ id: "later", from: "agent", text: "Later", at: "2026-12-25T10:00:00Z" }], more: true } });
+    fill();
+    press("Book it");
+    await waitFor(() => expect(said()).toHaveLength(1));
+    await screen.findByText("Later");
+    expect(screen.queryByRole("button", { name: "Book it" })).toBeNull();
+  });
+
+  it("holds an exercise done offline as done", async () => {
+    const quiz = { ...asked, text: '```wf-learn\n{"kind":"qa","lang":"pt-BR","question":"O que você fez?"}\n```' };
+    const hub = hubOf({ messages: [quiz] as Person["messages"] });
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "desk", text: "My answers", at: "", state: "refused", tried: true }]));
+    await open([computer("mac"), hub, "sam"]);
+    tab(/Chat/);
+    await screen.findByText("My answers");
+    expect(await screen.findByText("This question was answered already.")).toBeDefined();
+  });
+
   it("shows as answered when it was on the computer", async () => {
     const answer = { id: "a-1", from: "user", text: formAnswer('Submitted "Trip"\n- City: York', { city: "York", flexible: false }), at: "2026-12-25T09:01:00Z" };
     await chat({ messages: [asked, answer] as Person["messages"] });
@@ -794,8 +856,20 @@ describe("while an agent works on an answer", () => {
       hub.change("sam", ({ messages, bosses }) => ({
         messages: [...messages, { id: "answer", from: "desk", text: "All done", at: new Date().toISOString() }],
         bosses: bosses.map((b) => ({ ...b, state: "idle" as const })),
+        working: [],
       })),
     );
+  const turn = (id: string, now: string, over: Partial<Work> = {}): Work => ({
+    who: { kind: "agent", id, name: id, engine: null },
+    what: "",
+    place: { kind: "dm" },
+    since: "2026-12-25T09:00:00Z",
+    heardAt: "2026-12-25T09:01:00Z",
+    endedAt: null,
+    outcome: null,
+    gist: { purpose: null, now, at: "2026-12-25T09:01:00Z" },
+    ...over,
+  });
   const chat = async (over: Partial<Person> = {}) => {
     const hub = hubOf(over);
     await open([computer("mac"), hub, "sam"]);
@@ -813,8 +887,9 @@ describe("while an agent works on an answer", () => {
     const log = screen.getByRole("log");
     expect(log.lastElementChild).toBe(thinking());
     expect(thinking()!.getAttribute("role")).toBe("status");
-    state(hub, { state: "working", step: "Reading files" });
-    await screen.findByText("Desk is thinking · reading files");
+    state(hub, { state: "working" });
+    act(() => hub.change("sam", () => ({ working: [turn("desk", "Reading the billing notes")] })));
+    await screen.findByText("Desk is thinking · reading the billing notes");
     answer(hub);
     await screen.findByText("All done");
     await waitFor(() => expect(thinking()).toBeNull());
@@ -852,6 +927,21 @@ describe("while an agent works on an answer", () => {
     state(hub, { state: "working" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Stop Desk" })).toBeDefined());
     state(hub, { state: "idle" });
+    await waitFor(() => expect(thinking()).toBeNull());
+  });
+
+  it("shows any agent’s own answer being worked on, and nothing else it does", async () => {
+    const agents = [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false, takesPhoneMessages: true }];
+    const hub = await chat({ agents, working: [turn("juno", "Old", { place: { kind: "room", room: "r", thread: null } }), turn("juno", "Old", { background: { kind: "work" } as unknown as Work["background"] })] });
+    press("Choose an agent");
+    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    await screen.findByText("Say something to Juno");
+    expect(thinking()).toBeNull();
+    act(() => hub.change("sam", () => ({ working: [turn("juno", "From the turn before", { since: "2026-12-25T09:02:00Z" })] })));
+    await screen.findByText("Juno is thinking");
+    act(() => hub.change("sam", () => ({ working: [turn("juno", "Checking the prices")] })));
+    await screen.findByText("Juno is thinking · checking the prices");
+    act(() => hub.change("sam", () => ({ working: [] })));
     await waitFor(() => expect(thinking()).toBeNull());
   });
 
@@ -957,7 +1047,7 @@ describe("choosing an agent", () => {
     tab(/Chat/);
   };
   const choose = async (name: string, on?: string) => {
-    fireEvent.click(await screen.findByRole("button", { name: "Choose an agent" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Choose an agent/ }));
     const place = on ? within(over().getByRole("heading", { level: 2, name: on }).closest("section")!) : over();
     fireEvent.click(await place.findByText(name));
     await screen.findByRole("heading", { level: 1, name });
@@ -971,13 +1061,13 @@ describe("choosing an agent", () => {
     const [one, two] = [computer("one", { name: "One" }), computer("two", { name: "Two" })];
     await openChat([one, crew(), "sam"], [two, crew({ bosses: [boss({ name: "Atlas" })], agents: [] }), "sam"]);
     await screen.findByText("Say something to Desk");
-    press("Choose an agent");
+    press(/^Choose an agent/);
     await waitFor(() => expect(rows()).toEqual(["Desk", "Juno", "Robin", "Atlas"]));
     expect(over().getByText("Your main boss", { selector: "section:first-of-type *" })).toBeDefined();
     fireEvent.click(over().getByText("Atlas"));
     await screen.findByText("Say something to Atlas");
     await choose("Juno");
-    press("Choose an agent");
+    press(/^Choose an agent/);
     expect(rows()).toEqual(["Juno", "Desk", "Robin", "Atlas"]);
     expect(over().getByRole("button", { current: true }).textContent).toContain("Juno");
     await waitFor(() => expect(JSON.parse(native.saved.get("one/chat")!).agents.juno.used).toBeGreaterThan(0), { timeout: 2_000 });
@@ -1023,7 +1113,7 @@ describe("choosing an agent", () => {
     write("Hello");
     await waitFor(() => expect(sentTo()).toEqual([["mac", "desk", "/reset"], ["mac", "juno", "Hello"]]));
     expect(hub.saidWith("sam", "desk")).toEqual([]);
-    press("Choose an agent");
+    press(/^Choose an agent/);
     expect(await over().findByText("1 message for you to look at")).toBeDefined();
   });
 
@@ -1033,7 +1123,7 @@ describe("choosing an agent", () => {
     await openChat([computer("mac"), hub, "sam"]);
     await screen.findByText("Say something to Desk");
     write("For Desk");
-    await screen.findByText("On its way: your boss is busy");
+    await screen.findByText("On its way: it’s still busy");
     await choose("Juno");
     await waitFor(() => expect(sentTo()).toHaveLength(2), { timeout: 4_000 });
     expect(new Set(sentTo().map(([, agent]) => agent))).toEqual(new Set(["desk"]));
@@ -1064,7 +1154,7 @@ describe("choosing an agent", () => {
     await openChat([computer("mac"), crew(), "sam"]);
     await choose("Robin");
     expect(await screen.findByText("From Robin")).toBeDefined();
-    expect(screen.getByText("Robin can’t take messages from a phone yet: only bosses can. Talk to it in Desk on Sam’s MacBook.")).toBeDefined();
+    expect(screen.getByText("Robin can’t take messages from a phone. Talk to it in Desk on Sam’s MacBook.")).toBeDefined();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
@@ -1083,7 +1173,7 @@ describe("choosing an agent", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Juno");
     expect(shownHere("From Juno")).toBe(true);
     expect(sentTo()).toEqual([["mac", "juno", "Are you there?"]]);
-    press("Choose an agent");
+    press(/^Choose an agent/);
     expect(await over().findByText("No longer there")).toBeDefined();
     press("Back");
     press("Don’t send");
@@ -1097,7 +1187,7 @@ describe("choosing an agent", () => {
     await screen.findByText("From Juno");
     await choose("Desk");
     act(() => hub.change("sam", () => ({ bosses: [boss()], agents: listed("Desk", "Robin"), dms: {} })));
-    press("Choose an agent");
+    press(/^Choose an agent/);
     expect(await over().findByText("No longer there")).toBeDefined();
     fireEvent.click(over().getByText("Juno"));
     expect(await screen.findByText("From Juno")).toBeDefined();
@@ -1124,7 +1214,7 @@ describe("choosing an agent", () => {
     let release = () => undefined as void;
     hub.holds.set("GET /api/desk/conversations/juno", new Promise((done) => (release = done)));
     await openChat([computer("mac"), hub, "sam"]);
-    press("Choose an agent");
+    press(/^Choose an agent/);
     expect(await over().findByText("Some agents couldn’t be read. Desk keeps trying.")).toBeDefined();
     fireEvent.click(over().getByText("Juno"));
     expect(await screen.findByText("Getting the conversation…")).toBeDefined();
@@ -1156,9 +1246,123 @@ describe("choosing an agent", () => {
     expect(screen.queryByText(/no longer/)).toBeNull();
   });
 
+  it("writes to any agent its computer says takes a phone’s messages", async () => {
+    const [desk, juno, robin] = listed("Desk", "Juno", "Robin");
+    const hub = crew({ agents: [desk!, { ...juno!, takesPhoneMessages: false }, { ...robin!, takesPhoneMessages: true }] });
+    await openChat([computer("mac"), hub, "sam"]);
+    await choose("Robin");
+    write("Hello");
+    await waitFor(() => expect(sentTo()).toEqual([["mac", "robin", "Hello"]]));
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+    expect(screen.queryByText(/^Working/)).toBeNull();
+    await choose("Juno");
+    expect(await screen.findByText(/^Juno can’t take messages from a phone\./)).toBeDefined();
+    await waitFor(() => expect(kept("desk").agents.map((a: { takesPhoneMessages?: boolean }) => a.takesPhoneMessages)).toEqual([undefined, false, true]), { timeout: 2_000 });
+  });
+
+  it("points to another agent’s message the person has to settle", async () => {
+    const hub = crew();
+    hub.says.push({ status: 403, body: { error: "No.", code: "phone_not_allowed" } });
+    await openChat([computer("mac"), hub, "sam"]);
+    await screen.findByText("Say something to Desk");
+    write("/reset");
+    await screen.findByText("Not sent: No.");
+    const button = () => screen.getByRole("button", { name: /^Choose an agent/ });
+    expect(button().getAttribute("aria-label")).toBe("Choose an agent");
+    await choose("Juno");
+    expect(button().getAttribute("aria-label")).toBe("Choose an agent. A message to another agent wasn’t sent, or may not have been");
+    expect(button().dataset.marked).toBe("true");
+    await choose("Desk");
+    press("Don’t send");
+    await choose("Juno");
+    await waitFor(() => expect(button().dataset.marked).toBeUndefined());
+  });
+
+  it("doesn’t take a failed Needs you list for agents it couldn’t read", async () => {
+    const hub = crew({ bosses: [boss({ state: "working" })] });
+    hub.fails.set("GET /api/desk/needs-you", { status: 500, body: { error: "unavailable" } });
+    await openChat([computer("mac"), hub, "sam"]);
+    expect(await screen.findByRole("button", { name: "Stop Desk" })).toBeDefined();
+    press(/^Choose an agent/);
+    await over().findByText("Robin");
+    await waitFor(() => expect(over().queryByText("Getting the rest…")).toBeNull());
+    expect(over().queryByText(/couldn’t be read/)).toBeNull();
+    hub.fails.set("GET /api/desk/floor", { status: 500, body: { error: "unavailable" } });
+    const { refreshAgents } = await import("./live");
+    await act(() => refreshAgents());
+    expect(over().getByText("Some agents couldn’t be read. Desk keeps trying.")).toBeDefined();
+  });
+
+  it("goes on showing a sent message whose agent was removed before it was read back", async () => {
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "juno", text: "Just sent", at: "", state: "kept", tried: true }]));
+    native.saved.set("mac/chat", JSON.stringify({ agents: { juno: { name: "Juno", used: 1, read: null } } }));
+    await openChat([computer("mac"), crew({ bosses: [boss()], agents: listed("Desk") }), "sam"]);
+    expect(await screen.findByText(/^Juno is no longer on/)).toBeDefined();
+    await waitFor(() => expect(native.asked.some((a) => a.path.includes("/conversations/juno"))).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(shownHere("Just sent")).toBe(true);
+    expect(screen.getByText("Sent")).toBeDefined();
+    expect(kept("outbox")).toHaveLength(1);
+  });
+
+  it("lets go of a removed agent when the person says so, and of nothing else", async () => {
+    const left = (id: string, agent: string) => ({ id, agent, text: `for ${agent}`, at: "", state: "refused", tried: true });
+    native.saved.set("mac/outbox", JSON.stringify([left("o1", "juno"), left("o2", "desk")]));
+    native.saved.set("mac/chat", JSON.stringify({ agents: { juno: { name: "Juno", used: 1, read: { messages: [], before: null } } } }));
+    await openChat([computer("mac"), crew({ bosses: [boss()], agents: listed("Desk") }), "sam"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove from this phone" }));
+    expect(screen.getByText(/1 message you wrote may not have been sent\./)).toBeDefined();
+    press("Remove");
+    expect(await screen.findByRole("heading", { level: 1, name: "Desk" })).toBeDefined();
+    expect(shownHere("for desk")).toBe(true);
+    await waitFor(() => expect(kept("outbox").map((m: { id: string }) => m.id)).toEqual(["o2"]));
+    await waitFor(() => expect(Object.keys(kept("chat").agents)).not.toContain("juno"), { timeout: 2_000 });
+    press(/^Choose an agent/);
+    expect(rows()).toEqual(["Desk"]);
+  });
+
+  it("keeps the conversations used last, and every one a message waits in", async () => {
+    const read = { messages: [], before: null };
+    const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`a${i}`, { name: `A${i}`, used: i + 1, read }]));
+    native.saved.set("mac/chat", JSON.stringify({ agents: many }));
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "a0", text: "Still here", at: "", state: "waiting", tried: false }]));
+    await openChat([computer("mac", { link: "offline" }), crew(), "sam"]);
+    await screen.findByRole("heading", { level: 1, name: "A24" });
+    const { choose: chooseKey } = await import("./chat");
+    act(() => chooseKey("mac/a23"));
+    await waitFor(() => expect(Object.keys(kept("chat").agents)).toHaveLength(21), { timeout: 2_000 });
+    expect(Object.keys(kept("chat").agents)).toEqual(expect.arrayContaining(["a0", "a5", "a23", "a24"]));
+    expect(kept("outbox")).toHaveLength(1);
+  });
+
+  it("writes nothing when a conversation is read again as it was", async () => {
+    await openChat([computer("mac"), crew(), "sam"]);
+    await choose("Juno");
+    await screen.findByText("From Juno");
+    await waitFor(() => expect(kept("chat").agents.juno.read).not.toBeNull(), { timeout: 2_000 });
+    const writes = vi.spyOn(native.saved, "set");
+    const { readChat } = await import("./chat");
+    await act(() => readChat("mac/juno"));
+    await new Promise((r) => setTimeout(r, 1_200));
+    expect(writes.mock.calls.filter(([name]) => name === "mac/chat")).toEqual([]);
+  });
+
+  it("takes nobody for gone while only what waits is left from before pairing again", async () => {
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "juno", text: "Later", at: "", state: "unsure", tried: true }]));
+    await openChat([computer("mac", { link: "offline" }), crew(), "sam"]);
+    expect(await screen.findByText("To an agent · May already have been sent")).toBeDefined();
+  });
+
+  it("says who each waiting message is for while nobody is chosen", async () => {
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "juno", text: "Later", at: "", state: "refused", tried: true }]));
+    await openChat([computer("mac"), crew({ bosses: [groupBoss()] }), "sam"]);
+    expect(await screen.findByText("To Juno · Not sent")).toBeDefined();
+    expect(screen.getAllByRole("button", { name: /^Choose an agent/ })).toHaveLength(1);
+  });
+
   it("says why it has nobody to show", async () => {
     await openChat([computer("one", { name: "One" }), hubOf({ bosses: [], agents: [] }), "sam"], [computer("two", { name: "Two", link: "asleep" }), crew(), "sam"]);
-    press("Choose an agent");
+    press(/^Choose an agent/);
     expect(await over().findByText("No agents yet")).toBeDefined();
     expect(over().getByText("This phone hasn’t read Two’s agents yet")).toBeDefined();
   });
@@ -1188,7 +1392,7 @@ describe("what an earlier version kept", () => {
     expect(await screen.findByText("This phone hasn’t read this conversation yet")).toBeDefined();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Desk");
     expect(screen.queryByText("From before")).toBeNull();
-    press("Choose an agent");
+    press(/^Choose an agent/);
     fireEvent.click(over().getByText("Juno"));
     expect(await screen.findByText("From before")).toBeDefined();
   });

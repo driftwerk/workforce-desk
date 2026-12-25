@@ -32,7 +32,7 @@ const byOrder = (a: Row, b: Row): number => {
 const rowsOf = (place: string, desk: Desk | undefined, chats: Record<string, Chat>, outbox: Outbox): Row[] => {
   const left = outbox.filter((m) => m.state !== "kept");
   const held = Object.keys(chats).filter((key) => partsOf(key).place === place && chats[key]!.read?.messages.length);
-  return agentsOn(desk, [...left.map((m) => m.agent), ...held.map((key) => partsOf(key).id)])
+  return agentsOn(desk, [...outbox.map((m) => m.agent), ...held.map((key) => partsOf(key).id)])
     .map((id) => {
       const key = keyOf(place, id);
       const { name = null, used = 0 } = chats[key] ?? {};
@@ -76,8 +76,8 @@ export function Agents() {
  *  it says of its bosses and its list. */
 const useRead = (computer: Computer): Reading =>
   useLive(({ fresh }) => {
-    const { needs, agents } = fresh[computer.id] ?? STALE;
-    return needs === "failed" || agents === "failed" ? "failed" : needs === "read" && agents === "read" ? "read" : "unread";
+    const { floor, agents } = fresh[computer.id] ?? STALE;
+    return floor === "failed" || agents === "failed" ? "failed" : floor === "read" && agents === "read" ? "read" : "unread";
   });
 
 /** Why there is no agent to show of `computer`. */
@@ -100,10 +100,10 @@ function NotAll({ computer }: { computer: Computer }) {
   );
 }
 
-const standing = ({ boss, reach }: Agent, { needs }: Fresh): string | null => {
+const standing = ({ boss, reach, doing }: Agent, { floor }: Fresh): string | null => {
   if (reach === "gone") return "No longer there";
-  if (reach === "readOnly") return "Can’t take messages from a phone yet";
-  if (needs === "read" && boss?.state === "working") return "Working";
+  if (reach === "readOnly") return "Can’t take messages from a phone";
+  if (floor === "read" && doing) return "Working";
   return boss && (isMain(boss) ? "Your main boss" : "A group’s boss");
 };
 

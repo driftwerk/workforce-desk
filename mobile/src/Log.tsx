@@ -7,12 +7,12 @@ const NEAR_PX = 80;
 /** The field in `log` the person is filling in, if any. */
 const fieldIn = (log: HTMLElement): Element | null => {
   const at = document.activeElement;
-  return at && log.contains(at) && at.matches("input, select, textarea") ? at : null;
+  return at && log.contains(at) && at.matches(":is(input, select, textarea):enabled") ? at : null;
 };
 
 /** A conversation that opens at its end and stays there as more is said,
- *  unless the person has scrolled back or fills in a form: then what they read stays put, also
- *  as earlier messages come in above it. */
+ *  unless the person has scrolled back or fills in a form: then what they
+ *  read stays put, also as earlier messages come in above it. */
 export function Log({
   label,
   first,

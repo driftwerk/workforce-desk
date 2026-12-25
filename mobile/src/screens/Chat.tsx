@@ -4,7 +4,7 @@ import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { answerForm, begun, draft, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, useChats, type Chat } from "../chat";
+import { answerForm, begun, draft, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Chat } from "../chat";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
@@ -12,16 +12,25 @@ import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
 import type { Computer } from "../native";
 import { push, useNav } from "../nav";
-import { canTakeBack, isTheirs, type Outbox, type Outgoing } from "../outbox";
+import { canTakeBack, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
 import { useShown } from "../shown";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
-import { Answerable, Markdown } from "../Markdown";
+import { lostWords } from "../words";
+import { Reply } from "../Reply";
 import { NoAgents } from "./Agents";
 
 const LISTEN_MS = 3_000;
 const REPLY_WITHIN_MS = 120_000;
 
-const ChooseButton = () => <IconButton icon="agents" label="Choose an agent" onPress={() => push({ page: "agents" })} />;
+const chooseAgent = (): void => push({ page: "agents" });
+
+const UNSETTLED = "A message to another agent wasn’t sent, or may not have been";
+
+/** Takes the person to the agents, and says when a message to one that
+ *  isn't shown is theirs to settle. */
+function ChooseButton({ marked }: { marked: boolean }) {
+  return <IconButton icon="agents" label={marked ? `Choose an agent. ${UNSETTLED}` : "Choose an agent"} marked={marked} onPress={chooseAgent} />;
+}
 
 export function ChatTab() {
   const computers = paired(useComputers((s) => s.list));
@@ -44,21 +53,24 @@ export function ChatTab() {
 function Nobody({ computer }: { computer: Computer }) {
   const desk = useLive((s) => s.desks[computer.id]);
   const outbox = useChats((s) => s.outboxes[computer.id] ?? NO_MESSAGES);
+  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => partsOf(key).place === computer.id));
+  const offers = !!desk?.floor && agentsOn(desk).length > 0;
   return (
     <main className="screen">
-      <Bar title="Chat" note={computer.name} onBack={null} action={<ChooseButton />} />
+      <Bar title="Chat" note={computer.name} onBack={null} action={!offers && <ChooseButton marked={elsewhere} />} />
       <TroubleCard computer={computer} strip />
-      {desk?.floor && agentsOn(desk).length > 0 ? (
+      {offers ? (
         <>
           <Empty title="Who do you want to talk to?" />
-          <Button kind="main" onPress={() => push({ page: "agents" })}>
+          <Button kind="main" onPress={chooseAgent}>
             Choose an agent
           </Button>
+          {elsewhere && <p className="problem">{UNSETTLED}.</p>}
         </>
       ) : (
         <NoAgents computer={computer} desk={desk} />
       )}
-      <Unsent computer={computer} box={outbox} />
+      <Unsent computer={computer} box={outbox} named />
     </main>
   );
 }
@@ -103,19 +115,20 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   const box = outbox.filter((m) => m.agent === agentId);
   const desk = useLive((s) => s.desks[id]);
   const agent = agentOn(desk, agentId, chat.name);
-  const { boss, reach } = agent;
+  const { boss, reach, doing } = agent;
   const name = agent.name ?? "This agent";
-  const reading = useLive((s) => s.fresh[id]?.needs);
+  const reading = useLive((s) => s.fresh[id]?.floor);
   const isRead = reading === "read";
+  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => key === at));
   const online = computer.link === "online";
   const read = chat.read ?? NOTHING_READ;
   const messages = shownIn(read.messages);
   const last = messages.at(-1);
-  const working = isRead && boss?.state === "working";
+  const working = isRead && doing !== null;
   useEffect(() => {
     if (working) begun(at);
   }, [at, working]);
-  const busy = boss?.state === "working" || chat.taken !== null;
+  const busy = doing !== null || chat.taken !== null;
   const lost = !online || reading === "failed";
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
@@ -130,7 +143,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
   const days = daysOver(messages);
-  const lastTheirs = messages.findLastIndex((m) => m.role === "user");
+  const lastTheirs = box.length > 0 ? messages.length : messages.findLastIndex((m) => m.role === "user");
   const formsDone = useMemo(() => {
     const unsent = outbox.filter((m) => m.agent === agentId).map((m) => ({ id: m.id, role: "user" as const, content: m.text }));
     return formsAnswered([...read.messages, ...unsent]);
@@ -148,7 +161,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         action={
           <>
             {working && <IconButton icon="stop" label={`Stop ${name}`} disabled={!online || chat.stopping} onPress={() => askStop(true)} />}
-            <ChooseButton />
+            <ChooseButton marked={elsewhere} />
           </>
         }
       />
@@ -159,11 +172,11 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message message={m} answered={formsDone.has(m.id) || exerciseAnswered(m, i, lastTheirs)} submit={canWrite ? submit : undefined} />
+            <Message at={at} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs)} submit={canWrite ? submit : undefined} />
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
-        {(working || (chat.taken !== null && !lost)) && <Thinking name={name} step={working ? boss.step : null} />}
+        {(working || (chat.taken !== null && !lost)) && <Thinking name={name} step={working ? doing.now : null} />}
         {busy && lost && (
           <p className="muted note" role="status">
             This phone can’t tell whether {name} is still working.
@@ -177,7 +190,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </p>
         )}
       </Log>
-      {canWrite ? <Composer to={name} at={at} /> : <Unreached name={name} place={place} reach={reach} />}
+      {canWrite ? <Composer to={name} at={at} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
           <p>It stops what it’s doing now. Its sessions carry on.</p>
@@ -215,31 +228,61 @@ const Thinking = ({ name, step }: { name: string; step?: string | null }) => (
 
 /** Why a conversation shows nothing. */
 function Quiet({ agent: { boss, reach }, name, chat, online }: { agent: Agent; name: string; chat: Chat; online: boolean }) {
-  if (chat.read) return boss ? <Empty title={`Say something to ${name}`}>It runs your sessions and answers here.</Empty> : <Empty title="Nothing said yet" />;
+  if (chat.read && reach === "takes") return <Empty title={`Say something to ${name}`}>{boss ? "It runs your sessions and answers here." : "It answers here."}</Empty>;
+  if (chat.read) return <Empty title="Nothing said yet" />;
   if (reach === "gone") return <Empty title="This phone kept nothing of this conversation" />;
   if (!online) return <Empty title="This phone hasn’t read this conversation yet" />;
   return chat.problem ? null : <Empty title="Getting the conversation…" />;
 }
 
-/** Why there is nowhere to write to an agent. */
-const Unreached = ({ name, place, reach }: { name: string; place: string; reach: Exclude<Agent["reach"], "takes" | "unknown"> }) => (
-  <p className="strip" role="status">
-    {reach === "gone"
-      ? `${name} is no longer on ${place}. Choose another agent to talk to.`
-      : `${name} can’t take messages from a phone yet: only bosses can. Talk to it in Desk on ${place}.`}
-  </p>
-);
+/** Why there is nowhere to write to an agent, and letting go of one that is
+ *  gone. */
+function Unreached({ at, name, place, reach, box }: { at: string; name: string; place: string; reach: "readOnly" | "gone"; box: Outbox }) {
+  const [asked, ask] = useState(false);
+  if (reach === "readOnly")
+    return (
+      <p className="strip" role="status">
+        {name} can’t take messages from a phone. Talk to it in Desk on {place}.
+      </p>
+    );
+  return (
+    <>
+      <p className="strip" role="status">
+        {name} is no longer on {place}. Choose another agent to talk to.
+      </p>
+      <Button onPress={() => ask(true)}>Remove from this phone</Button>
+      {asked && (
+        <Sheet title={`Remove ${name}?`} onClose={() => ask(false)}>
+          <p>What this phone kept of your conversation is deleted. {lostWords(leftIn(box))}</p>
+          <Button kind="danger" onPress={() => void forgetAgent(at)}>
+            Remove
+          </Button>
+          <Button onPress={() => ask(false)}>Keep it</Button>
+        </Sheet>
+      )}
+    </>
+  );
+}
 
 /** What the person wrote, as they read it: of a form they filled in, its
  *  summary without the values under it. */
 const asRead = (text: string): string => formAnswerParts(text)?.summary ?? text;
 
-const Message = memo(function Message({ message: m, answered, submit }: { message: ChatMessage; answered: boolean; submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean> }) {
+interface Shown {
+  at: string;
+  message: ChatMessage;
+  /** Which of its forms were answered. */
+  answered?: readonly boolean[];
+  /** Whether its exercises were. */
+  practised: boolean;
+  submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
+}
+
+const Message = memo(function Message({ at, message: m, answered, practised, submit }: Shown) {
   const mine = m.role === "user";
-  const words = <Markdown text={m.content} />;
   return (
     <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
-      {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : submit ? <Answerable answered={answered} submit={submit}>{words}</Answerable> : words)}
+      {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {m.attachments?.map((a) => (
         <p key={a.artifact_id} className="muted">
           {a.filename || "A file"} · open it on your computer
@@ -252,17 +295,18 @@ const Message = memo(function Message({ message: m, answered, submit }: { messag
 const STANDS: Record<Outgoing["state"], string> = {
   waiting: "Waiting to send",
   sending: "Sending…",
-  held: "On its way: your boss is busy",
+  held: "On its way: it’s still busy",
   kept: "Sent",
   refused: "Not sent",
   unsure: "May already have been sent",
 };
 
-/** What the person wrote that the conversation doesn't show yet. */
-const Unsent = ({ computer, box }: { computer: Computer; box: Outbox }) => (
+/** What the person wrote that the conversation doesn't show yet; `named`,
+ *  with who each is for. */
+const Unsent = ({ computer, box, named = false }: { computer: Computer; box: Outbox; named?: boolean }) => (
   <>
     {box.map((m) => (
-      <Waiting key={m.id} computer={computer} message={m} />
+      <Waiting key={m.id} computer={computer} message={m} named={named} />
     ))}
     {computer.link !== "online" && box.some((m) => m.state === "waiting") && (
       <p className="muted note">What waits here goes when {computer.name} is back.</p>
@@ -270,12 +314,16 @@ const Unsent = ({ computer, box }: { computer: Computer; box: Outbox }) => (
   </>
 );
 
-function Waiting({ computer, message: m }: { computer: Computer; message: Outgoing }) {
+function Waiting({ computer, message: m, named }: { computer: Computer; message: Outgoing; named: boolean }) {
   const key = keyOf(computer.id, m.agent);
+  const was = useChats((s) => s.chats[key]?.name ?? null);
+  const desk = useLive((s) => s.desks[computer.id]);
+  const to = agentOn(desk, m.agent, was);
   return (
     <div className="outgoing">
       <p className="bubble">{asRead(m.text)}</p>
       <p className={isTheirs(m) ? "problem" : "muted"} role="status">
+        {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
         {STANDS[m.state]}
         {m.why && `: ${m.why}`}
       </p>

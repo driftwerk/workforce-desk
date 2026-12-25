@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { exerciseAnswered, formAnswer, formAnswerParts, formsAnswered } from "./forms";
+import { exerciseAnswered, formAnswer, formAnswerParts, formsAnswered, formsIn } from "./forms";
 
 describe("formAnswerParts", () => {
   it("splits a form's answer into its summary and its values", () => {
@@ -24,27 +24,58 @@ describe("formsAnswered", () => {
     `\`\`\`wf-form\n${JSON.stringify({ title, fields: names.map((name) => ({ name, label: name, type: "text" })) })}\n\`\`\``;
   const answer = (title: string, values: Record<string, unknown>) => said("user", formAnswer(`Submitted "${title}"\n- a: b`, values));
 
+  const all = (messages: Parameters<typeof formsAnswered>[0]) => Object.fromEntries(formsAnswered(messages));
+
   it("finds a form answered later, whatever was said between", () => {
     const messages = [said("assistant", `Where to?\n\n${form("Trip", "city", "day")}`, "asked"), said("user", "One moment"), answer("Trip", { city: "Leeds" })];
-    expect([...formsAnswered(messages)]).toEqual(["asked"]);
+    expect(all(messages)).toEqual({ asked: [true] });
   });
 
   it("leaves one passed by, answered before it was asked, or answered as another", () => {
-    const messages = [answer("Trip", { city: "Leeds" }), said("assistant", form("Trip", "city")), answer("Stay", { city: "Leeds" }), answer("Trip", { hotel: "Park" }), said("user", "Leeds")];
-    expect(formsAnswered(messages).size).toBe(0);
+    const messages = [answer("Trip", { city: "Leeds" }), said("assistant", form("Trip", "city"), "asked"), answer("Stay", { city: "Leeds" }), answer("Trip", { hotel: "Park" }), said("user", "Leeds")];
+    expect(all(messages)).toEqual({ asked: [false] });
   });
 
   it("gives each answer to one form alone, when the same was asked twice", () => {
     const twice = [said("assistant", form("Trip", "city"), "first"), said("assistant", form("Trip", "city"), "second"), answer("Trip", { city: "Leeds" })];
-    expect([...formsAnswered(twice)]).toEqual(["second"]);
-    expect([...formsAnswered([...twice, answer("Trip", { city: "York" })])]).toEqual(["first", "second"]);
+    expect(all(twice)).toEqual({ first: [false], second: [true] });
+    expect(all([...twice, answer("Trip", { city: "York" })])).toEqual({ first: [true], second: [true] });
   });
 
-  it("counts a message with two forms once both are answered", () => {
+  it("tells the forms of one message apart", () => {
     const asked = said("assistant", `${form("Trip", "city")}\n\n${form("Stay", "hotel")}`, "asked");
-    const trip = answer("Trip", { city: "Leeds" });
-    expect(formsAnswered([asked, trip]).size).toBe(0);
-    expect([...formsAnswered([asked, trip, answer("Stay", { hotel: "Park" })])]).toEqual(["asked"]);
+    expect(all([asked, answer("Trip", { city: "Leeds" })])).toEqual({ asked: [true, false] });
+  });
+
+  it("knows a form by its whole name, over more than one line too", () => {
+    const asked = said("assistant", form("Trip\nnorth", "city"), "asked");
+    expect(all([asked, answer("Trip", { city: "Leeds" })])).toEqual({ asked: [false] });
+    expect(all([asked, answer("Trip\nnorth", { city: "Leeds" })])).toEqual({ asked: [true] });
+  });
+});
+
+describe("formsIn", () => {
+  const body = '{"title":"T","fields":[{"name":"a","type":"text"}]}';
+  const found = (text: string) => formsIn(text).map(({ from, to, nested }) => ({ from, to, nested }));
+
+  it("finds them however they are fenced, the last left open too", () => {
+    expect(found(`Hi\n~~~wf-form\n${body}\n~~~\nBye\n\`\`\`\` wf-form\n${body}\n\`\`\`\`\n\`\`\`wf-form\n${body}`)).toEqual([
+      { from: 1, to: 4, nested: false },
+      { from: 5, to: 8, nested: false },
+      { from: 8, to: 10, nested: false },
+    ]);
+  });
+
+  it("finds them in a list or a quote", () => {
+    expect(found(`- One\n  \`\`\`wf-form\n  ${body}\n  \`\`\`\n> \`\`\`wf-form\n> ${body}\n> \`\`\`\n1. \`\`\`wf-form\n   ${body}\nBye`).map((f) => [f.from, f.to])).toEqual([
+      [1, 4],
+      [4, 7],
+      [7, 9],
+    ]);
+  });
+
+  it("passes by a sample in a longer block of code, another block, and one that isn’t a form", () => {
+    expect(found(`\`\`\`\`md\n\`\`\`wf-form\n${body}\n\`\`\`\n\`\`\`\`\n\`\`\`json\n${body}\n\`\`\`\n\`\`\`wf-form\n{"fields":[]}\n\`\`\``)).toEqual([]);
   });
 });
 

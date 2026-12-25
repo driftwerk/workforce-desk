@@ -7,15 +7,19 @@ export interface Read<M extends { id: string }> {
   before: string | null;
 }
 
+const isSame = <M extends { id: string }>(a: Read<M>, b: Read<M>): boolean =>
+  a.before === b.before && a.messages.length === b.messages.length && a.messages.every((m, i) => m === b.messages[i]);
+
 /** The newest page with what was read before it: older messages stay while
- *  the two meet, and go when more was said between them than a page holds. */
+ *  the two meet, and go when more was said between them than a page holds.
+ *  `was` itself when the page says nothing new. */
 export const joined = <M extends { id: string }>(was: Read<M>, page: Read<M>): Read<M> => {
   if (page.messages.length === 0 && page.before) return was.messages.length > 0 ? was : page;
   const first = page.messages[0];
   const meets = first ? was.messages.findIndex((m) => m.id === first.id) : -1;
-  return meets < 0
-    ? page
-    : { messages: keepingSame(was.messages, [...was.messages.slice(0, meets), ...page.messages]), before: was.before };
+  const now =
+    meets < 0 ? page : { messages: keepingSame(was.messages, [...was.messages.slice(0, meets), ...page.messages]), before: was.before };
+  return isSame(was, now) ? was : now;
 };
 
 /** The last `most` messages of what was read. */

@@ -1,4 +1,4 @@
-import type { BossView, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
+import type { BossView, DecideRef, FloorView, Need, Session, Work } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { HubMessage } from "../../src/chat/history";
 import type { Said } from "../src/talk";
@@ -15,9 +15,11 @@ export interface Person {
   /** What was said with each other agent, by its id. */
   dms: Record<string, HubMessage[]>;
   /** Their agents, one of them theirs by default. */
-  agents: { id: string; name: string; default: boolean }[];
+  agents: { id: string; name: string; default: boolean; takesPhoneMessages?: boolean }[];
   /** What was said in each session, by its id. */
   talks: Record<string, Said[]>;
+  /** Who works on what now. */
+  working: Work[];
 }
 
 /** How Desk looks on the computer, as its hub hands it to every phone. */
@@ -85,12 +87,12 @@ export class SharedHub {
     this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && say({ type: "appearance_changed" })));
   }
 
-  private floor({ needs, bosses }: Person): FloorView {
+  private floor({ needs, bosses, working }: Person): FloorView {
     return {
       asOf: new Date().toISOString(),
       needs,
       bosses,
-      working: [],
+      working,
       done: [],
       lanes: [],
       counts: {} as FloorView["counts"],
@@ -181,11 +183,11 @@ export class SharedHub {
     const agent = decodeURIComponent(at ?? "");
     if (of === "dm") {
       const boss = mine.bosses.find((b) => b.agent === agent);
-      if (!boss) return refused(404, "There is no such boss on this Desk.");
+      if (!(mine.agents.find((a) => a.id === agent)?.takesPhoneMessages ?? boss)) return refused(404, "There is no such boss on this Desk.");
       if (route.startsWith("POST") && what === "say") return this.say(person, agent, body as { id: string; text: string });
       if (route.startsWith("POST") && what === "stop") {
         this.change(person, ({ bosses }) => ({ bosses: bosses.map((b) => (b === boss ? { ...b, state: "idle" } : b)) }));
-        return ok({ stopped: boss.state === "working" });
+        return ok({ stopped: boss?.state === "working" });
       }
     }
     if (of === "conversations") {
