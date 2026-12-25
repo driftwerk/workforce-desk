@@ -307,7 +307,7 @@ const Message = memo(function Message({ at, computer, card, missing, message: m,
   return (
     <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
-      {card && <Card computer={computer} message={m} card={card} missing={missing} />}
+      {card && <Card computer={computer} message={m} card={card} missing={missing} writable={!!submit} />}
       {m.attachments?.map((a) => (
         <p key={a.artifact_id} className="muted">
           {a.filename || "A file"} · open it on your computer

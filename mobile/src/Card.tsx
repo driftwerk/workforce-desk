@@ -28,13 +28,14 @@ export const useMissing = (computer: Computer, cards: ReadonlyMap<string, CardOf
   return new Set(read ? missing.filter((id) => looked.includes(id)) : []);
 };
 
-/** What `message` asks of the person besides its words: answered here where
+/** What `message`, in a conversation that is `writable` here, asks of the
+ *  person besides its words: answered here where
  *  it's an item of their list, else said where it can be. */
-export function Card({ computer, message, card, missing }: { computer: Computer; message: ChatMessage; card: CardOf; missing: boolean }) {
+export function Card({ computer, message, card, missing, writable }: { computer: Computer; message: ChatMessage; card: CardOf; missing: boolean; writable: boolean }) {
   const id = typeof card === "object" ? card.item : null;
   const item = useLive((s) => (id ? s.desks[computer.id]?.items?.find((i) => i.id === id) : undefined));
   const failed = useLive((s) => s.fresh[computer.id]?.needs === "failed");
-  if (item) return <Asked key={item.id} computer={computer} item={item} said={message.content} />;
+  if (item) return <Asked key={item.id} computer={computer} item={item} said={message.content} here={writable && !message.pointer} />;
   if (card === "needs") return <p className="muted">What still waits on you is in Needs you.</p>;
   if (card === "computer") return <p className="muted">The buttons for this are in Desk on {computer.name}.</p>;
   if (!wouldBeListed(message.at)) return null;
@@ -56,28 +57,36 @@ const waits = ({ state }: Item): boolean => state === "open" || state === "snooz
 /** What `item` says that isn't in the words `said` with it. */
 const beyond = (said: string, { title, what }: Item): string => {
   if (!said.includes(title)) return what.startsWith(title) ? what : [title, what].filter(Boolean).join("\n\n");
-  return what.startsWith(title) ? what.slice(title.length).trim() : said.includes(what) ? "" : what;
+  const rest = what.startsWith(title) ? what.slice(title.length) : null;
+  if (rest === null || /^[\p{L}\p{N}]/u.test(rest)) return said.includes(what) ? "" : what;
+  return rest.replace(/^[\s.,:;!?…–—-]+/, "");
 };
 
 const asking = (item: Item) => ({ from: "list" as const, key: item.id, computer: "", since: item.since, item });
 
-/** `item` as it was when the person first saw it here. One that changes
+/** `item` as it was when the person first saw it, answered in words `here`
+ *  or not. One that changes
  *  meanwhile is answered only once it's shown again as it is. */
-function Asked({ computer, item, said }: { computer: Computer; item: Item; said: string }) {
+function Asked({ computer, item, said, here }: { computer: Computer; item: Item; said: string; here: boolean }) {
   const at = `list/${item.id}`;
   const how = useLive((s) => s.answers[`${computer.id}/${at}`]);
   const unread = useLive((s) => s.fresh[computer.id]?.needs !== "read");
   const inNeeds = useLive((s) => !!s.desks[computer.id]?.floor?.needs.some((n) => sameThing(item, n)));
   const [seen, see] = useState(item);
-  const [given, give] = useState(false);
-  const box = useRef<HTMLElement>(null);
+  /** The item as it was when the person answered it, until it's read again. */
+  const [given, give] = useState<Item | null>(null);
+  const outcome = useRef<HTMLParagraphElement>(null);
   const open = waits(item);
   useEffect(() => {
-    if (given && !open) box.current?.focus();
-  }, [given, open]);
+    if (!given || given === item) return;
+    // The button they pressed is gone: go on from what came of it, unless
+    // they are elsewhere by now.
+    if (!open && document.activeElement === document.body) outcome.current?.focus({ preventScroll: true });
+    give(null);
+  }, [given, item, open]);
   const answers = () => {
     if (inNeeds) return <p className="muted">Answer this in Needs you.</p>;
-    if (given && unread) return <p className="muted">Your answer was sent.</p>;
+    if (given === item && unread) return <p className="muted">Sent to {computer.name}.</p>;
     if (!sameAsk(asking(seen), asking(item)))
       return (
         <>
@@ -91,20 +100,20 @@ function Asked({ computer, item, said }: { computer: Computer; item: Item; said:
     return (
       <>
         {item.state === "snoozed" && <p className="muted">You put this off.</p>}
-        {choices.length === 0 && !forYou && !(session || approval || plan || talk || draft) && <p>To answer, write a message here.</p>}
+        {choices.length === 0 && !forYou && !(session || approval || plan || talk || draft) && <p>{here ? "To answer, write a message here." : `Answer this in Desk on ${computer.name}.`}</p>}
         <ItemAnswers
           key={seen.revision}
           inline
           computer={computer}
           item={seen}
           at={at}
-          giving={{ busy: how?.state === "sending", away: computer.link !== "online", settle: (answer) => void answer.then((done) => done && give(true)) }}
+          giving={{ busy: how?.state === "sending", away: computer.link !== "online", settle: (answer) => void answer.then((done) => done && give(item)) }}
         />
       </>
     );
   };
   return (
-    <section className="in-chat" aria-label={seen.title} ref={box} tabIndex={-1}>
+    <section className="in-chat" aria-label={seen.title}>
       {open ? (
         <>
           <ItemWords item={{ ...seen, what: beyond(said, seen) }} />
@@ -116,7 +125,9 @@ function Asked({ computer, item, said }: { computer: Computer; item: Item; said:
           {answers()}
         </>
       ) : (
-        <p className="muted">{item.result || SETTLED[item.state as keyof typeof SETTLED] || "Settled"}</p>
+        <p className="muted" ref={outcome} tabIndex={-1}>
+          {item.result || SETTLED[item.state as keyof typeof SETTLED] || "Settled"}
+        </p>
       )}
     </section>
   );

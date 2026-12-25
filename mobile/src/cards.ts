@@ -29,15 +29,19 @@ const elsewhere = (m: ChatMessage): "needs" | "computer" | null => {
 };
 
 /** What stands under each of `messages`, by id: an item under the last that
- *  asks it, and where else to go only at the end, not under all that was
- *  ever asked. */
-export const cardsIn = (messages: readonly ChatMessage[]): ReadonlyMap<string, CardOf> => {
+ *  asks it; where else to go under what was asked since the person's last
+ *  words, the last to be settled at the computer, and what has no words. */
+export const cardsIn = (messages: readonly ChatMessage[], now = Date.now()): ReadonlyMap<string, CardOf> => {
   const theirs = messages.filter((m) => m.role !== "user");
   const items = new Map(theirs.flatMap((m) => (itemOf(m) ? [[itemOf(m)!, m.id] as const] : [])));
-  const cards = new Map<string, CardOf>([...items].map(([item, id]) => [id, { item }]));
-  const last = theirs.at(-1);
-  const where = last && !cards.has(last.id) ? elsewhere(last) : null;
-  return where ? cards.set(last!.id, where) : cards;
+  const answered = new Set(messages.slice(0, messages.findLastIndex((m) => m.role === "user") + 1));
+  const others = theirs.flatMap((m) => {
+    const where = itemOf(m) ? null : elsewhere(m);
+    return where ? [{ m, where }] : [];
+  });
+  const last = others.findLast((o) => o.where === "computer")?.m;
+  const shown = others.filter(({ m, where }) => m === last || !m.content.trim() || (!answered.has(m) && (where === "computer" || wouldBeListed(m.at, now))));
+  return new Map<string, CardOf>([...shown.map(({ m, where }) => [m.id, where] as const), ...[...items].map(([item, id]) => [id, { item }] as const)]);
 };
 
 /** Whether the computer would still list what a message of `at` asks, had it

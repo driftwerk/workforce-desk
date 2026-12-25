@@ -997,8 +997,64 @@ describe("a card in a chat", () => {
     const answer = await log().findByRole("button", { name: "Answer" });
     hub.fails.set("GET /api/desk/needs-you", { status: 500, body: { error: "unavailable" } });
     fireEvent.click(answer);
-    expect(await log().findByText("Your answer was sent.")).toBeDefined();
+    expect(await log().findByText("Sent to Sam’s MacBook.")).toBeDefined();
     expect(log().queryByRole("button", { name: "Answer" })).toBeNull();
+  });
+
+  it("doesn’t take a later failure to read for an answer", async () => {
+    const asked = (over: object) => item("i", { title: "Which plan?", choices: YES_NO, ...over });
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked({})] });
+    hub.settles = { state: "snoozed" };
+    fireEvent.click(await log().findByRole("button", { name: "Tomorrow" }));
+    expect(await log().findByText("You put this off.")).toBeDefined();
+    act(() => hub.change("sam", () => ({ items: [asked({ state: "open" })] })));
+    await waitFor(() => expect(log().queryByText("You put this off.")).toBeNull());
+    const reads = () => native.asked.filter((a) => a.path === "/api/desk/needs-you").length;
+    const before = reads();
+    hub.fails.set("GET /api/desk/needs-you", { status: 500, body: { error: "unavailable" } });
+    act(() => hub.change("sam", () => ({})));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => void (await Promise.resolve()));
+    expect(log().queryByText(/^Sent to/)).toBeNull();
+    expect(log().getByRole("button", { name: "Answer" })).toBeDefined();
+  });
+
+  it("goes on from what came of it, but never takes the person from what they write", async () => {
+    const asked = (id: string) => item(id, { title: `Question ${id}`, choices: YES_NO });
+    const ask = (id: string) => says(`**Needs you.** Question ${id}`, asks({ itemId: id }), { id: `card-${id}` });
+    const hub = await chat({ messages: [ask("i"), ask("j")], items: [asked("i"), asked("j")] });
+    const card = async (n: number) => within(await waitFor(() => log().getAllByRole("region")[n]!));
+    hub.settles = { state: "answered", result: "You answered: Monthly" };
+    const first = (await card(0)).getByRole("button", { name: "Answer" });
+    first.focus();
+    fireEvent.click(first);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("You answered: Monthly"));
+    const box = screen.getByRole("textbox");
+    fireEvent.click((await card(1)).getByRole("button", { name: "Answer" }));
+    box.focus();
+    await waitFor(() => expect(log().getAllByText("You answered: Monthly")).toHaveLength(2));
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("keeps where a plan is approved when the boss says more", async () => {
+    const plan = says("Here is the plan", { plan: { id: "p", revision: 1 } }, { mark: { request_id: "r" } });
+    await chat({ messages: [plan, says("Approve it on its card", {}, { id: "more" })] });
+    await log().findByText("Approve it on its card");
+    expect(within(log().getAllByRole("article")[0]!).getByText("The buttons for this are in Desk on Sam’s MacBook.")).toBeDefined();
+  });
+
+  it("sends a question of another channel, without answers, to the computer", async () => {
+    const line = says("**Billing** · needs you: What’s the budget?", {}, { mark: { pointer: { conversation: "billing", updates: 1, itemId: "i" } } });
+    await chat({ messages: [line], items: [item("i", { title: "What’s the budget?" })] });
+    expect(await log().findByText("Answer this in Desk on Sam’s MacBook.")).toBeDefined();
+  });
+
+  it.each([
+    ["Ship it", "Ship items today", "Ship items today"],
+    ["Rotate the key", "Rotate the key. It ran out.", "It ran out."],
+  ])("says what is beyond its question, in whole words: %s", async (title, what, shows) => {
+    await chat({ messages: [says(`**For you.** ${title}`, asks())], items: [item("i", { title, what, forYou: true })] });
+    expect(await log().findByText(shows)).toBeDefined();
   });
 
   it("leaves nothing under what was settled long ago, or said before the last", async () => {
