@@ -987,6 +987,33 @@ describe("choosing an agent", () => {
     await waitFor(() => expect(kept("desk").agents.map((a: { takesPhoneMessages?: boolean }) => a.takesPhoneMessages)).toEqual([undefined, false, true]), { timeout: 2_000 });
   });
 
+  const robin = (takesPhoneMessages: boolean) => listed("Desk", "Robin").map((a) => (a.id === "robin" ? { ...a, takesPhoneMessages } : a));
+
+  it("opens and closes the message box as soon as the computer says that changed", async () => {
+    const hub = crew({ agents: robin(true) });
+    await openChat([computer("mac"), hub, "sam"]);
+    await choose("Robin");
+    await screen.findByRole("textbox");
+    act(() => hub.change("sam", () => ({ agents: robin(false) })));
+    expect(await screen.findByText(/^Robin can’t take messages from a phone/)).toBeDefined();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    act(() => hub.change("sam", () => ({ agents: robin(true) })));
+    expect(await screen.findByRole("textbox")).toBeDefined();
+  });
+
+  it("closes the message box when a message is refused for not being to a boss", async () => {
+    const hub = crew({ agents: robin(true) });
+    await openChat([computer("mac"), hub, "sam"]);
+    await choose("Robin");
+    await screen.findByRole("textbox");
+    hub.fails.set("POST /api/desk/dm/robin/say", { status: 403, body: { error: "Only bosses.", code: "phone_bosses_only" } });
+    hub.people.sam = { ...hub.people.sam!, agents: robin(false) };
+    write("Hello");
+    expect(await screen.findByText("Not sent: Only bosses.")).toBeDefined();
+    expect(await screen.findByText(/^Robin can’t take messages from a phone/)).toBeDefined();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
   it("points to another agent’s message the person has to settle", async () => {
     const hub = crew();
     hub.says.push({ status: 403, body: { error: "No.", code: "phone_not_allowed" } });
