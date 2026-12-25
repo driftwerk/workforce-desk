@@ -115,7 +115,8 @@ const take = (key: string, wire: Wire, said: ServerMessage): void => {
   const word = ref ? wordOf(said, line.turns[ref]?.text ?? "") : null;
   if (ref && word?.type === "busy") letGoOf(key, wire, [ref]);
   if (ref && word) told(wire, ref, word);
-  awaitWords(key, wire);
+  // An answer to a ping says nothing of a turn.
+  if (line !== was) awaitWords(key, wire);
   // One that wasn't taken changes nothing: it's tried again later. Nor does
   // someone else's: two that wait would have each other try without end.
   if (word?.type !== "busy" && isToRead(was, line, said)) wire.moved(isForeignEnd(was, said));

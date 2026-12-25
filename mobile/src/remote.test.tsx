@@ -1226,6 +1226,100 @@ describe("a message a workspace kept and never answered", () => {
     expect(waiting("w")).toEqual([]);
   });
 
+  it("goes once a turn gone silent is found to be over, though the workspace answers each ping", async () => {
+    const hub = joins("w");
+    await duringAnother(hub);
+    hub.turn = null;
+    await pass(180_000);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", "Still there?"]);
+  });
+
+  it.each(["another", undefined])("waits for a turn that only says it still runs, on the same connection: %s", async (turn_ref) => {
+    const hub = joins("w");
+    const real = native.hubs.get("w")!;
+    let opened = 0;
+    native.hubs.set("w", { ...real, socket: (path, say) => (path.startsWith("/ws?") && opened++, real.socket!(path, say)) });
+    await duringAnother(hub);
+    if (!turn_ref) {
+      await has(() => hub.end());
+      hub.turn = null;
+    }
+    const before = opened;
+    for (let s = 0; s < 300; s += 15) {
+      await has(() => hub.say("scout", { type: "turn_alive", turn_ref }));
+      await pass(15_000);
+    }
+    expect(opened).toBe(before);
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("loses nothing of a turn that says nothing for long, then goes on", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("works");
+    await write("Take your time");
+    await has(() => hub.write("Half of it, "));
+    await pass(300_000);
+    expect(within(talk()).getByText("Half of it,")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Stop Scout" })).toBeDefined();
+    await has(() => {
+      hub.write("and the rest");
+      hub.end();
+    });
+    await pass(1_000);
+    expect(within(talk()).getAllByText("Half of it, and the rest")).toHaveLength(1);
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  const GONE_ON = "It wasn’t sent again, as the conversation has gone on since.";
+
+  it.each([
+    ["while that was found out", false],
+    ["before it was tried again", true],
+  ])("says that it isn’t sent when the conversation has gone on %s, until the person writes", async (_when, isGivenBack) => {
+    const hub = joins("w");
+    await duringAnother(hub);
+    if (isGivenBack) {
+      vi.setSystemTime(Date.now() + 86_400_000);
+      await pass(60_000);
+    }
+    hub.keep("scout", { from: "user", text: "Said at my desk", client_id: `${ID}8` });
+    hub.keep("scout", { text: "Heard you there" });
+    await has(() => hub.end());
+    if (isGivenBack) await act(async () => void press("Try again"));
+    await pass(60_000);
+    expect(screen.getByText(GONE_ON)).toBeDefined();
+    expect(waiting("w")).toEqual([]);
+    expect(sentTo(hub)).toHaveLength(1);
+    await write("Then this");
+    expect(screen.queryByText(GONE_ON)).toBeNull();
+    await waitFor(() => expect(sentTo(hub)).toHaveLength(2));
+  });
+
+  it("says so though something written meanwhile goes right after", async () => {
+    const hub = joins("w");
+    await duringAnother(hub);
+    await write("Behind it");
+    hub.keep("scout", { from: "user", text: "Said at my desk", client_id: `${ID}8` });
+    await has(() => hub.end());
+    await pass(60_000);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", "Said at my desk", "Behind it"]);
+    expect(screen.getByText(GONE_ON)).toBeDefined();
+  });
+
+  it("says nothing of it when it was simply answered", async () => {
+    const hub = joins("w");
+    await duringAnother(hub);
+    await has(() => {
+      hub.write("I am");
+      hub.end();
+    });
+    await pass(1_000);
+    expect(waiting("w")).toEqual([]);
+    expect(screen.queryByText(GONE_ON)).toBeNull();
+  });
+
   it("can be let go of while a turn runs", async () => {
     const hub = joins("w");
     await duringAnother(hub);

@@ -224,6 +224,14 @@ export const lastUnanswered = (messages: readonly ChatMessage[]): Unanswered | n
   return isAnswered ? null : { message, failed: after.some((m) => m.role === "system" && m.status === "error"), isWhole: !TAKEN_OUT.test(message.content) };
 };
 
+/** Whether the person said something else before the message `id` was
+ *  answered. */
+export const hasGoneOn = (messages: readonly ChatMessage[], id: string): boolean => {
+  const at = messages.findIndex((m) => m.id === id);
+  const next = messages.findIndex((m, i) => i > at && m.role === "user");
+  return at < 0 || (next >= 0 && lastUnanswered(messages.slice(0, next)) !== null);
+};
+
 /** The person's last message, as `line` knows that nobody is at work on it
  *  and `messages` show no answer; null when one is, or that can't be told. */
 export const unansweredIn = (messages: readonly ChatMessage[], line: Line): Unanswered | null => (isIdle(line) ? lastUnanswered(messages) : null);

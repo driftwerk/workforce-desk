@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage, ServerMessage } from "../../src/chat/types";
-import { confirms, heardOn, isToRead, linePath, liveIn, lostLine, mayBeCommand, overIn, settledLine, SILENT, unansweredIn, wordOf, type Line } from "./line";
+import { confirms, hasGoneOn, heardOn, isToRead, linePath, liveIn, lostLine, mayBeCommand, overIn, settledLine, SILENT, unansweredIn, wordOf, type Line } from "./line";
 
 const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
 const hears = (line: Line, ...said: Partial<ServerMessage>[]): Line => said.reduce<Line>((l, m) => heardOn(l, { session_id: "s", ...m } as ServerMessage, 0), line);
@@ -46,6 +46,19 @@ describe("a line to a workspace", () => {
     expect(liveIn(hears(at, { type: "resync" }))).toEqual([]);
   });
 
+  it.each([
+    ["another", ["typing", "turn_alive", "tool_start", "tool_end", "stream_start", "stream_delta", "stream_end", "message", "turn_snapshot", "compact_start", "rate_limited", "permission_prompt"]],
+    [undefined, ["typing", "turn_alive", "tool_start", "tool_end", "stream_start", "stream_delta", "permission_prompt"]],
+  ])("is another with each frame that shows a turn alive, so its silence begins anew: %s", (turn_ref, types) => {
+    const at = hears(CONNECTED, { type: "turn_alive", turn_ref }, { type: "tool_start", content: "exec", turn_ref });
+    for (const type of types) {
+      const said = hears(at, { type, turn_ref });
+      expect(said, type).not.toBe(at);
+      expect(liveIn(said), type).toHaveLength(1);
+    }
+    expect(heardOn(at, { type: "pong" }, 0)).toBe(at);
+  });
+
   it("takes nothing for its own that names neither a turn nor a conversation", () =>
     expect(heardOn(CONNECTED, { type: "stream_start" }, 0)).toBe(CONNECTED));
 
@@ -79,6 +92,13 @@ describe("what may be a command", () => {
 });
 
 describe("a message nobody answered", () => {
+  it("has the conversation gone on once the person said something else before its answer", () => {
+    const answer = row({ id: "a", role: "assistant" });
+    const next = row({ id: "n" });
+    expect([[row({})], [row({}), answer], [row({}), answer, next]].map((all) => hasGoneOn(all, "r"))).toEqual([false, false, false]);
+    expect([[row({}), next], [row({}), next, answer], [next]].map((all) => hasGoneOn(all, "r"))).toEqual([true, true, true]);
+  });
+
   const settled = settledLine(CONNECTED);
 
   it("is the last one, once no turn can be running", () => {

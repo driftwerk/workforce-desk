@@ -8,7 +8,7 @@ import { putConversationRead } from "../../src/hubs/surface";
 import { agentOn, firstOf } from "./agents";
 import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
-import { confirms, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
+import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer, Workspace } from "./native";
@@ -103,6 +103,7 @@ const UNCONFIRMED = "This workspace can’t confirm messages from a phone. Write
 const NOT_CONNECTED = "This phone isn’t connected to it just now. Try again in a moment.";
 const BUSY = "It’s busy with something else. Try again in a moment.";
 const TOO_OLD = "This workspace is too old to show its chats here.";
+const GONE_ON = "It wasn’t sent again, as the conversation has gone on since.";
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
 
 const chatOf = (key: string): Chat => useChats.getState().chats[key] ?? NO_CHAT;
@@ -324,6 +325,12 @@ const giveBackOld = async (key: string): Promise<void> => {
   if (isOnWorkspace(key)) await patchOutbox(key, (box) => aged(box, Date.now(), WAITED));
 };
 
+/** Takes away what went wrong, or, if it `isRead`, that the conversation has
+ *  gone on: the person has seen that once they write. */
+const clearProblem = (key: string, isRead = false): void => {
+  if ((chatOf(key).problem === GONE_ON) === isRead) patch(key, { problem: null });
+};
+
 const lastAsked = (messages: readonly ChatMessage[]): string | undefined => messages.findLast((m) => m.role === "user")?.id;
 
 /** Reads the newest of a conversation: why it couldn't be, if it was asked
@@ -339,7 +346,7 @@ export const readChat = takingTurns(async (key): Promise<unknown> => {
     const asked = lastAsked(readOf(key).messages);
     if (line.asked && asked && asked !== lastAsked(page.messages)) forgetAsked(key);
     patchTalked(key, { read: refreshed(readOf(key), page) });
-    patch(key, { problem: null });
+    clearProblem(key);
     const { taken } = chatOf(key);
     if (taken !== null && answeredIn(page.messages, taken)) begun(key);
     const why = over.map((ref) => line.turns[ref]?.error).findLast(Boolean);
@@ -515,6 +522,7 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
       if (goes === null) return liveIn(lineOf(key)).length > 0 ? BUSY_MS : RETRY_MS;
       if (!goes) {
         await patchOutbox(key, (box) => without(box, id));
+        if (hasGoneOn(readOf(key).messages, again)) patch(key, { problem: GONE_ON });
         return "next";
       }
     } catch (e) {
@@ -534,7 +542,8 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   if (nextOf(waitingFor(key))?.id !== id) return "next";
   const after = message.after === undefined ? (read.messages.at(-1)?.id ?? null) : message.after;
   await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), after, why: undefined });
-  patch(key, { why: null, problem: null });
+  patch(key, { why: null });
+  clearProblem(key);
   const sent = sendOn(key, id, text);
   const first = await sent.next();
   if (first.type === "begun" && (await isThereNow())) return "next";
@@ -603,6 +612,7 @@ export const fill = (key: string, form: string, values: Filled): void => {
 
 const send = async (key: string, id: string, text: string): Promise<void> => {
   choose(key);
+  clearProblem(key, true);
   await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, text, id, new Date().toISOString())]);
   await sendWaiting(key);
 };
@@ -642,6 +652,7 @@ export const takeBack = async (key: string, message: string): Promise<void> => {
 };
 
 export const sendAgain = async (key: string, message: string): Promise<void> => {
+  clearProblem(key, true);
   await patchOutbox(key, (box) => {
     const m = box.find((o) => o.id === message);
     if (!m || !isTheirs(m)) return box;
