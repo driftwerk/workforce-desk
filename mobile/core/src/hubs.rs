@@ -290,8 +290,13 @@ impl Hubs {
             }
         };
         let replaced: Vec<Uuid> = records.iter().filter_map(|r| r.replaces).collect();
-        replaced.iter().for_each(|id| self.erase(*id));
         records.retain(|record| !replaced.contains(&record.id));
+        for record in &mut records {
+            if record.replaces.is_some_and(|id| self.erase(id)) {
+                record.replaces = None;
+                self.records.write_soon(record.id, record);
+            }
+        }
         let ids: Vec<Uuid> = records.iter().map(|record| record.id).collect();
         if let Err(why) = self.saved.set_aside_others(&ids) {
             tracing::error!(error = %why, "what is saved of no hub couldn't be put aside");
@@ -809,6 +814,7 @@ impl Hubs {
         if let Err(why) = written.and_then(|()| self.records.write(record.id, &record)) {
             tracing::warn!(error = %why, "that a hub is someone else's couldn't be kept yet");
             entry.state = HubState::Unwell;
+            entry.is_vetted = false;
             return kept.tell();
         }
         if let Some(joining) = kept.joining.as_mut().filter(|j| j.hub == Some(id)) {
@@ -827,12 +833,15 @@ impl Hubs {
     }
 
     /// Deletes all that was kept of a hub's last person. What can't be is
-    /// tried again as the app is next opened.
-    fn erase(&self, id: Uuid) {
+    /// tried again as the app is next opened: whether all was.
+    fn erase(&self, id: Uuid) -> bool {
         let forgotten = self.saved.forget(id).map_err(unkept);
-        if let Err(why) = forgotten.and_then(|()| self.records.delete(id)) {
-            tracing::error!(error = %why, "what was kept of a hub's last person couldn't be deleted");
-        }
+        forgotten
+            .and_then(|()| self.records.delete(id))
+            .inspect_err(|why| {
+                tracing::error!(error = %why, "what was kept of a hub's last person couldn't be deleted");
+            })
+            .is_ok()
     }
 
     pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {
@@ -846,13 +855,17 @@ impl Hubs {
     }
 
     /// Saves something of a hub that is connected, under a key that is kept
-    /// before anything is.
+    /// before anything is. Nothing before the hub said whose it is: only by
+    /// that is it told from the next person's.
     pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
         let mut kept = self.kept();
         let entry = kept
             .entry(id)
             .filter(|entry| entry.access().is_some())
             .ok_or("That workspace isn't connected to this phone any more.")?;
+        if entry.record.person_id.is_none() {
+            return Err("That workspace hasn't said whose it is.".into());
+        }
         let key = match entry.record.data.clone() {
             Some(key) => key,
             None => {
