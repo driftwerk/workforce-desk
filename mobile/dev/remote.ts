@@ -62,7 +62,7 @@ export class RemoteHub {
   stops = true;
   /** Whether it keeps conversations for Desk, and has a link: an older one
    *  answers with its web page. */
-  hasConversations = true;
+  hasConversations: true | "page" | "notFound" = true;
   hasLink = true;
   /** The messages it holds as answered, by something it doesn't show. */
   readonly answeredUnseen = new Set<string>();
@@ -114,7 +114,8 @@ export class RemoteHub {
     if (this.fails) return this.fails;
     if (method === "GET" && pathname === "/api/agents") return { status: 200, body: { agents: this.agents } };
     if (pathname === "/ws/desk") return this.hasLink ? { status: 426 } : { status: 404 };
-    if (!this.hasConversations) return { status: 200, page: "<!doctype html>" };
+    if (this.hasConversations === "page") return { status: 200, page: "<!doctype html>" };
+    if (this.hasConversations === "notFound") return { status: 404, body: { error: "not found" } };
     const [, at, what] = /^\/api\/desk\/conversations\/([^/]+)(?:\/(\w+))?$/.exec(pathname) ?? [];
     const agent = decodeURIComponent(at ?? "");
     if (!this.agents.some((a) => a.id === agent)) return { status: 404, body: { error: `no agent named "${agent}"` } };

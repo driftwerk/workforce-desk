@@ -81,7 +81,7 @@ describe("a message nobody answered", () => {
   const settled = settledLine(CONNECTED);
 
   it("is the last one, once no turn can be running", () => {
-    expect(unansweredIn([row({})], settled)).toMatchObject({ asNew: false });
+    expect(unansweredIn([row({})], settled)).toMatchObject({ failed: false });
     expect(unansweredIn([row({})], CONNECTED)).toBeNull();
     expect(unansweredIn([row({})], hears(settled, { type: "typing", turn_ref: "a" }))).toBeNull();
     expect(unansweredIn([row({})], lostLine(settled))).toBeNull();
@@ -105,8 +105,8 @@ describe("a message nobody answered", () => {
     ["Pay the •invoice•", true],
   ])("can go again only as it was written: %s", (content, isWhole) => expect(unansweredIn([row({ content })], settled)).toMatchObject({ isWhole }));
 
-  it("goes as a new one once its workspace holds that something answered it", () => {
-    expect(unansweredIn([row({}), row({ id: "f", role: "system", status: "error" })], settled)).toMatchObject({ asNew: true });
-    expect(unansweredIn([row({}), row({ id: "n", role: "assistant", note: true })], settled)).toMatchObject({ asNew: true });
+  it("is known to have failed only where its workspace keeps that", () => {
+    expect(unansweredIn([row({}), row({ id: "f", role: "system", status: "error" })], settled)).toMatchObject({ failed: true });
+    expect(unansweredIn([row({}), row({ id: "n", role: "assistant", note: true })], settled)).toMatchObject({ failed: false });
   });
 });

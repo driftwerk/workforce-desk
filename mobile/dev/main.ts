@@ -8,7 +8,7 @@ import { RemoteHub } from "./remote";
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
 // `?locked=1`, `?unsure=1`, `?workspace=connected`, `?workspace=signedOut`,
-// `?unanswered=1` with a workspace, `?untold=1`,
+// `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
 // `?connect=expired`.
 
@@ -43,6 +43,7 @@ if (state) {
   works.keep("scout", { from: "user", text: "Which orders are late?", client_id: "3f0c1e2a-0000-4000-8000-000000000001" });
   works.keep("scout", { text: "Two of them. Both leave **tomorrow**." });
   if (asked.has("unanswered")) works.keep("scout", { from: "user", text: "Tell the shop, please", client_id: "3f0c1e2a-0000-4000-8000-000000000002" });
+  if (asked.has("old")) works.hasConversations = "notFound";
   native.hubs.set("works", works.as());
   native.setWorkspaces({ hubs: [workspace("works", { state })] });
   Object.assign(window, { works });

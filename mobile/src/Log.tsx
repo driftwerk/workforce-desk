@@ -52,7 +52,10 @@ export function Log({
     });
     resized.observe(el);
     // What a message holds may change without the conversation doing so.
-    const changed = new MutationObserver(follow);
+    const changed = new MutationObserver(() => {
+      follow();
+      seen.current.height = el.scrollHeight;
+    });
     changed.observe(el, { childList: true, characterData: true, subtree: true });
     return () => {
       resized.disconnect();

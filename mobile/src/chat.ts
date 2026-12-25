@@ -209,13 +209,22 @@ const readWhoIsThere = (id: string): Promise<unknown> => {
 
 const sayWhy = (key: string, e: unknown): string => said(e, isOnWorkspace(key) ? "The workspace" : undefined);
 
+/** Whether `res`, to asking for the conversation with `agent`, says that its
+ *  workspace keeps none: an older one answers what it doesn't have with its
+ *  web page, or as it does for an agent it doesn't have. */
+const lacksChats = async (place: Workspace, agent: string, res: Response): Promise<boolean> => {
+  if (res.status !== 404 && res.status !== 405) return res.ok && !(res.headers.get("content-type") ?? "").includes("json");
+  await readAgents(place.id);
+  const { desks, fresh } = useLive.getState();
+  return fresh[place.id]?.agents === "read" && agentOn(desks[place.id], agent).reach !== "gone";
+};
+
 const readPage = async (place: Place, key: string, before?: string): Promise<Read<ChatMessage>> => {
   const query = new URLSearchParams({ limit: String(PAGE), channel: DESK_DM, ...(before ? { before } : {}) });
   const path = `/api/desk/conversations/${encodeURIComponent(partsOf(key).id)}?${query}`;
   const res = await pairedHub(hubOf(place)).fetch("GET", path);
+  if (isWorkspace(place) && !before && (await lacksChats(place, partsOf(key).id, res))) throw new HubError(501, TOO_OLD, NO_CHATS);
   if (!res.ok) throw await refusal(res);
-  // An older one answers what it doesn't have with its web page.
-  if (isWorkspace(place) && !(res.headers.get("content-type") ?? "").includes("json")) throw new HubError(501, TOO_OLD, NO_CHATS);
   const page = (await res.json()) as { messages?: HubMessage[]; more?: boolean };
   const messages = (page.messages ?? []).map(fromHub);
   return { messages, before: page.more ? (messages[0]?.id ?? null) : null };
@@ -559,9 +568,9 @@ const askAnew = async (key: string, message: ChatMessage): Promise<void> => {
 
 /** Has a message answered that its workspace kept and nobody did: the same
  *  one, where the workspace would still take it up, else as a new one. */
-export const askAgain = async (key: string, { message, asNew }: Unanswered): Promise<void> => {
+export const askAgain = async (key: string, { message, failed }: Unanswered): Promise<void> => {
   patch(key, { why: null, problem: null });
-  if (asNew) return send(key, crypto.randomUUID(), message.content);
+  if (failed) return send(key, crypto.randomUUID(), message.content);
   choose(key);
   const { type } = await sendOn(key, message.clientId!, message.content).next();
   if (type === "ended") return askAnew(key, message);

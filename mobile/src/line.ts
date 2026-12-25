@@ -189,9 +189,9 @@ export const overIn = ({ turns }: Line): string[] => Object.values(turns).flatMa
 /** A message the workspace kept that nobody answers. */
 export interface Unanswered {
   message: ChatMessage;
-  /** Whether it has to go as a new one: the workspace holds that this one
-   *  was answered, if only by saying that it failed. */
-  asNew: boolean;
+  /** Whether its turn failed, as the workspace keeps: then it's over, and only
+   *  a new one is answered. */
+  failed: boolean;
   /** Whether its workspace kept it as it was written: it takes secrets and
    *  bank details out. */
   isWhole: boolean;
@@ -215,7 +215,7 @@ export const lastUnanswered = (messages: readonly ChatMessage[]): Unanswered | n
   if (!message?.clientId || !IS_ID.test(message.clientId) || message.attachments?.length || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
   const after = messages.slice(at + 1);
   const isAnswered = after.some((m) => m.role === "assistant" && !m.note && !m.notice && !m.reactsTo);
-  return isAnswered ? null : { message, asNew: after.length > 0, isWhole: !TAKEN_OUT.test(message.content) };
+  return isAnswered ? null : { message, failed: after.some((m) => m.role === "system" && m.status === "error"), isWhole: !TAKEN_OUT.test(message.content) };
 };
 
 /** The person's last message, as `line` knows that nobody is at work on it

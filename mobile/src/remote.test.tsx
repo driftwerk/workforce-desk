@@ -267,9 +267,9 @@ describe("a chat in a workspace", () => {
 });
 
 describe("an older workspace", () => {
-  it("that keeps no conversations is said to be too old", async () => {
+  it.each(["page", "notFound"] as const)("that keeps no conversations is said to be too old: %s", async (answer) => {
     const hub = joins("w");
-    hub.hasConversations = false;
+    hub.hasConversations = answer;
     await open();
     expect(await screen.findByText("This workspace is too old to show its chats here.")).toBeDefined();
     expect(screen.queryByText("Getting the conversation…")).toBeNull();
@@ -479,6 +479,7 @@ describe("a message to a workspace", () => {
     await pass(40_000);
     expect(waiting("w")).toMatchObject([{ state: "refused" }]);
     expect(screen.getByText(/^Not sent: It isn’t there any more/)).toBeDefined();
+    expect(screen.queryByText(/too old/)).toBeNull();
     const reads = () => native.asked.filter((a) => a.path.includes("/conversations/scout")).length;
     const before = reads();
     await pass(60_000);
@@ -713,13 +714,18 @@ describe("a message a workspace kept and never answered", () => {
     expect(sentTo(hub)).toHaveLength(3);
   });
 
-  it("doesn’t go as a new one while the turn that was to stop still runs", async () => {
+  it.each([
+    ["nothing", null],
+    ["a reaction", { reacts_to: "it" }],
+    ["a note", { note: true }],
+  ])("doesn’t go as a new one while the turn that was to stop still runs, with %s after it", async (_, mark) => {
     const hub = joins("w");
     await open();
     await settled();
     hub.does.push("works");
     await write("Pay the invoice");
     await within(talk()).findByText("Pay the invoice");
+    if (mark) hub.keep("scout", { text: "👍", mark: mark as never });
     hub.stops = false;
     press("Stop Scout");
     press("Stop");
