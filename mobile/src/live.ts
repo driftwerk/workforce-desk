@@ -120,7 +120,7 @@ export const readAgents = async (id: string): Promise<void> => freshen(id, { age
 
 const readItems = reading("what needs you", async (hub) => ({ items: await needsOf(hub).list() }));
 
-const readNeeds = async (id: string, floor = readFloor(id)): Promise<void> => {
+export const readNeeds = async (id: string, floor = readFloor(id)): Promise<void> => {
   const read = await Promise.all([floor, readItems(id)]);
   freshen(id, { needs: read.every(Boolean) ? "read" : "failed" });
 };

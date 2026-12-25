@@ -5,6 +5,7 @@ import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
 import { answerForm, begun, draft, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Chat } from "../chat";
+import { Card, useMissing } from "../Card";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
@@ -128,6 +129,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
   const online = computer.link === "online";
   const read = chat.read ?? NOTHING_READ;
   const messages = shownIn(read.messages);
+  const missing = useMissing(computer, messages);
   const last = messages.at(-1);
   const thinking = isRead && doing !== null;
   const working = thinking || (isRead && boss?.state === "working");
@@ -180,7 +182,7 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message at={at} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
+            <Message at={at} computer={computer} missing={!!m.desk?.item && missing.has(m.desk.item.itemId)} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
           </Fragment>
         ))}
         <Unsent computer={computer} box={box} />
@@ -284,7 +286,10 @@ const asRead = (text: string): string => formAnswerParts(text)?.summary ?? text;
 
 interface Shown {
   at: string;
+  computer: Computer;
   message: ChatMessage;
+  /** Whether what it asks isn't in the person's list. */
+  missing: boolean;
   /** Which of its forms were answered. */
   answered?: readonly boolean[];
   /** Whether its exercises were. */
@@ -292,11 +297,12 @@ interface Shown {
   submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
 }
 
-const Message = memo(function Message({ at, message: m, answered, practised, submit }: Shown) {
+const Message = memo(function Message({ at, computer, missing, message: m, answered, practised, submit }: Shown) {
   const mine = m.role === "user";
   return (
     <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
+      {!mine && <Card computer={computer} message={m} missing={missing} />}
       {m.attachments?.map((a) => (
         <p key={a.artifact_id} className="muted">
           {a.filename || "A file"} · open it on your computer

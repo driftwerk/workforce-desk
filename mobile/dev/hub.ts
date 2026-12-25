@@ -43,6 +43,8 @@ export class SharedHub {
   readonly features = new Set(["desk.conversation", "desk.appearance"]);
   /** What it answers a session's conversation with, in place of it. */
   readonly talkAnswers: Reply[] = [];
+  /** How an item acted on stays in the list; without it, it leaves. */
+  settles: Partial<Item> | null = null;
   private appearance: Handed | null = null;
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
@@ -169,7 +171,8 @@ export class SharedHub {
       if (!item) return refused(404, "That is gone.");
       const { revision } = body as { revision?: string };
       if (revision && revision !== item.revision) return refused(409, "This changed since you read it: read it again, then answer.", "item_reworded");
-      this.change(person, ({ items }) => ({ items: items.filter((i) => i !== item) }));
+      const { settles } = this;
+      this.change(person, ({ items }) => ({ items: items.flatMap((i) => (i !== item ? [i] : settles ? [{ ...i, ...settles }] : [])) }));
       return ok({ item });
     }
     const talk = /^GET \/api\/desk\/sessions\/([^/]+)\/conversation$/.exec(route);
