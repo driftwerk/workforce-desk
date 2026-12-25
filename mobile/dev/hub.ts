@@ -169,8 +169,10 @@ export class SharedHub {
       const id = decodeURIComponent(act[1]!);
       const item = mine.items.find((i) => i.id === id);
       if (!item) return refused(404, "That is gone.");
-      const { revision } = body as { revision?: string };
+      const { revision, answer } = body as { revision?: string; answer?: string };
       if (revision && revision !== item.revision) return refused(409, "This changed since you read it: read it again, then answer.", "item_reworded");
+      if (act[2] === "answer" && this.needFaceId.has(id) && !/^(no|deny|keep|don't)/i.test(answer ?? ""))
+        return refused(403, "Approving this can't be done from a phone yet. Approve it in Desk on your computer.", "phone_needs_face_id");
       const { settles } = this;
       this.change(person, ({ items }) => ({ items: items.flatMap((i) => (i !== item ? [i] : settles ? [{ ...i, ...settles }] : [])) }));
       return ok({ item });
