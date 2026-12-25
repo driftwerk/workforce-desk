@@ -133,7 +133,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .choice:has(input:checked) .muted, .choice:has(input:checked) .suggested { color: inherit; }
 .beside { display: flex; gap: 10px; }
 .beside > * { flex: 1; }
-.asked { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.in-chat { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; outline: none; white-space: pre-line; }
 .past .muted, .past .state, .past b { color: var(--muted); }
 .past .mark { opacity: .6; }
 .need.past > b, .past .command, .past .suggested { color: var(--muted); }

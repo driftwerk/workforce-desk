@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { Need as Item, NeedAct } from "../../src/needs/api";
 import { actOn } from "./live";
 import type { Computer } from "./native";
@@ -31,6 +31,7 @@ export const ItemWords = ({ item }: { item: Item }) => (
  *  rather than on a page of its own. */
 export function ItemAnswers({ computer, item, at, inline = false, giving: { busy, away, settle } }: { computer: Computer; item: Item; at: string; inline?: boolean; giving: Giving }) {
   const [picked, pick] = useState<string | null>(item.choices.find((c) => c.suggested)?.label ?? null);
+  const group = useId();
   const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
   const decidedOnly = !!(item.approval || item.plan || item.talk || item.draft);
   const elsewhere = decidedOnly || !!item.session;
@@ -44,7 +45,7 @@ export function ItemAnswers({ computer, item, at, inline = false, giving: { busy
           <legend className="heading">Your answer</legend>
           {item.choices.map((c) => (
             <label key={c.label} className="card choice">
-              <input type="radio" name={item.id} checked={chosen === c.label} onChange={() => pick(c.label)} />
+              <input type="radio" name={group} checked={chosen === c.label} onChange={() => pick(c.label)} />
               <span>
                 <b>{c.label}</b>
                 {c.suggested && <span className="suggested">Suggested</span>}

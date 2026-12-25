@@ -43,13 +43,20 @@ export function Log({
   });
   useEffect(() => {
     const el = log.current!;
-    const resized = new ResizeObserver(() => {
+    const settle = () => {
       const field = fieldIn(el);
       if (field) field.scrollIntoView({ block: "nearest" });
       else if (seen.current.atEnd) el.scrollTop = el.scrollHeight;
-    });
+    };
+    const resized = new ResizeObserver(settle);
     resized.observe(el);
-    return () => resized.disconnect();
+    // What a message holds may change without the conversation doing so.
+    const changed = new MutationObserver(settle);
+    changed.observe(el, { childList: true, subtree: true });
+    return () => {
+      resized.disconnect();
+      changed.disconnect();
+    };
   }, []);
   return (
     <div
