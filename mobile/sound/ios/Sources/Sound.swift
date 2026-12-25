@@ -138,6 +138,12 @@ final class Sound {
     player = AVAudioPlayerNode()
     cancelsEcho = speaksAloud
     try engine.inputNode.setVoiceProcessingEnabled(cancelsEcho)
+    // Echo cancelling lowers other apps' music unless it is told how little.
+    if #available(iOS 17, *), cancelsEcho {
+      engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+        AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+          enableAdvancedDucking: false, duckingLevel: .min)
+    }
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: voice)
     self.engine = engine
