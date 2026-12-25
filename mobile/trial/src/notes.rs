@@ -5,7 +5,7 @@ use std::path::PathBuf;
 /// How the last line of notes that weren't cut short starts.
 const END: &str = "End: ";
 
-/// What a run found, kept line by line as it finds it, so what iOS closes the
+/// What each run found, kept line by line as it finds it, so what iOS closes the
 /// app over is still there.
 #[derive(Debug, Clone)]
 pub(crate) struct Notes(PathBuf);
@@ -28,15 +28,6 @@ impl Notes {
             text.push_str(&self.end("the app closed before this finished"));
         }
         text
-    }
-
-    pub fn clear(&self) {
-        match std::fs::remove_file(&self.0) {
-            Err(why) if why.kind() != ErrorKind::NotFound => {
-                tracing::warn!(error = %why, "the trial's old notes can't be removed");
-            }
-            _ => {}
-        }
     }
 
     /// Keeps `line`, and gives it as it was kept.
@@ -72,10 +63,8 @@ mod tests {
         let cut = "one\ntwo\nEnd: the app closed before this finished\n";
         assert_eq!(notes.read(), cut);
         assert_eq!(notes.read(), cut);
-        notes.clear();
-        notes.clear();
         notes.add("three");
         notes.end("finished");
-        assert_eq!(notes.read(), "three\nEnd: finished\n");
+        assert_eq!(notes.read(), format!("{cut}three\nEnd: finished\n"));
     }
 }

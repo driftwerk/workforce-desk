@@ -29,7 +29,7 @@ jobs:
   simulator:
     name: iPhone — lint and simulator build
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 105
     permissions:
       contents: read
     defaults:
@@ -108,11 +108,12 @@ jobs:
           kill -0 "$pid" || { echo "::error::Desk is gone after starting"; exit 1; }
           ! grep -E "panicked at|Fatal error" "$log"
       # Fetches the models, times them, and keeps the sound going for a minute.
-      # It is followed by the notes the app keeps, since simctl passes on
-      # nothing the app writes here.
-      - name: The voice trial runs
+      # It doesn't test the microphone: a simulator's gives only silence. It is
+      # followed by the notes the app keeps, since simctl passes on nothing the
+      # app writes here.
+      - name: The voice trial runs, all but the microphone
         if: ${{ !cancelled() && steps.released.outcome == 'success' }}
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: |
           app=xyz.driftwerk.desk.mobile
           phone=$(xcrun simctl list devices booted --json | jq -r '[.devices[][]] | last | .udid')
@@ -127,12 +128,13 @@ jobs:
           pid=$(SIMCTL_CHILD_DESK_VOICE_TRIAL=60 xcrun simctl launch "$phone" "$app" | awk '{ print $NF }')
           until grep -qs '^End: ' "$kept/sound.txt"; do
             kill -0 "$pid" || failed "Desk is gone in its voice trial"
-            [ "$SECONDS" -lt 1080 ] || failed "The voice trial took too long"
+            [ "$SECONDS" -lt 1980 ] || failed "The voice trial took too long"
             sleep 5
           done
           for run in speed sound; do
             grep -qx 'End: finished' "$kept/$run.txt" || failed "The voice trial's $run run didn't finish"
           done
+          grep -q '^Microphone: NOT TESTED' "$kept/sound.txt" || failed "The notes don't say that the microphone wasn't tested"
           cat "$kept/speed.txt" "$kept/sound.txt"
           xcrun simctl terminate "$phone" "$app"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

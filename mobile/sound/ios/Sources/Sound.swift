@@ -27,6 +27,9 @@ final class Sound {
   private var cancelsEcho = false
   private var heard: Heard?
   private var tell: ((JsonObject) -> Void)?
+  /// Why it last couldn't start, said once however often it is tried again.
+  private var failure: String?
+  private var retrying = false
 
   private init() {
     on(AVAudioSession.interruptionNotification, interrupted)
@@ -87,28 +90,26 @@ final class Sound {
     }
   }
 
+  /// Plays to the end, or says at once that the sound isn't going.
   func play(
-    _ samples: UnsafePointer<Float>, _ count: Int, at rate: Double, then: @escaping () -> Void
+    _ samples: UnsafePointer<Float>, _ count: Int, at rate: Double,
+    then: @escaping (_ begun: Bool) -> Void
   ) {
     guard count > 0, let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
       let speech = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))
-    else { return then() }
+    else { return then(false) }
     speech.floatChannelData![0].update(from: samples, count: count)
     speech.frameLength = AVAudioFrameCount(count)
     queue.async {
-      guard let engine = self.engine, engine.isRunning else { return then() }
+      guard let engine = self.engine, engine.isRunning else { return then(false) }
       if format != self.voice {
         self.player.stop()
         engine.connect(self.player, to: engine.mainMixerNode, format: format)
         self.voice = format
       }
-      self.player.scheduleBuffer(speech, completionCallbackType: .dataPlayedBack) { _ in then() }
+      self.player.scheduleBuffer(speech, completionCallbackType: .dataPlayedBack) { _ in then(true) }
       self.player.play()
     }
-  }
-
-  func quiet() {
-    queue.async { self.player.stop() }
   }
 
   /// The kinds of what sound comes in and goes out by, never their names,
@@ -182,6 +183,7 @@ final class Sound {
   private func end() {
     letGo()
     tell = nil
+    failure = nil
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
   }
 
@@ -204,9 +206,26 @@ final class Sound {
   private func attempt(_ why: String, _ start: () throws -> Void) {
     do {
       try start()
+      failure = nil
       started(why)
     } catch {
-      tell?(["kind": "failed", "what": "to start \(why)", "why": said(error)])
+      let reason = said(error)
+      if failure != reason {
+        failure = reason
+        tell?(["kind": "failed", "what": "to start \(why)", "why": reason])
+      }
+      tryAgain()
+    }
+  }
+
+  /// iOS says nothing more once a start has failed, so it is tried again until
+  /// it works or the sound is closed.
+  private func tryAgain() {
+    guard !retrying, tell != nil else { return }
+    retrying = true
+    queue.asyncAfter(deadline: .now() + 5) {
+      self.retrying = false
+      self.goOn("on trying again")
     }
   }
 

@@ -54,7 +54,19 @@ export class StubNative {
   phone = "";
   /** What the iPhone's own parts were last told to be. */
   style = "system";
-  trial: VoiceTrial = { missing: VOICE_MODELS, fetched: 0, running: null, problem: null, speed: "", sound: "" };
+  trial: VoiceTrial = {
+    missing: VOICE_MODELS,
+    fetched: 0,
+    running: null,
+    mobileData: false,
+    holds: false,
+    minutesLeft: null,
+    problem: null,
+    speed: "",
+    sound: "",
+  };
+  /** Whether what the phone fetches comes over mobile data. */
+  overMobileData = false;
   private trialFollower: ((said: unknown) => void) | null = null;
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { computer: string; end: (code: number) => void }>();
@@ -190,11 +202,12 @@ export class StubNative {
         this.trialFollower = this.channel(args.events);
         return this.setTrial({});
       case "voice_trial_start":
-        return this.setTrial({ running: args.run as TrialRun, fetched: 0, problem: null });
+        if (args.run === "fetch" && this.overMobileData && !args.mobileData) return this.setTrial({ mobileData: true });
+        return this.setTrial({ running: args.run as TrialRun, fetched: 0, mobileData: false, problem: null });
       case "voice_trial_stop":
-        return this.setTrial({ running: null });
+        return this.setTrial({ running: null, minutesLeft: null });
       case "voice_trial_remove":
-        return this.setTrial({ missing: VOICE_MODELS });
+        return this.setTrial({ missing: VOICE_MODELS, holds: false });
       case "voice_trial_copy":
         return;
       case "hub_fetch": {

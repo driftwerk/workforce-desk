@@ -4731,7 +4731,6 @@ name = "tauri-plugin-desk-sound"
 version = "0.1.0"
 dependencies = [
  "desk-mobile-trial",
- "desk-voice",
  "eyre",
  "serde",
  "serde_json",

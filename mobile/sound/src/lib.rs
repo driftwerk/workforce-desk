@@ -7,8 +7,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
 
-use desk_mobile_trial::{Condition, Event, Hears, Phone, Piece, Tells};
-use desk_voice::{AudioOut, SharedAudioOut};
+use desk_mobile_trial::{Condition, Event, Hears, Phone, Piece, Played, Tells};
 use eyre::Result;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
@@ -27,20 +26,17 @@ unsafe extern "C" {
         samples: *const f32,
         count: usize,
         id: u64,
-        played: extern "C" fn(u64),
+        played: extern "C" fn(u64, bool),
     );
-    fn desk_sound_quiet();
 }
-
-type Done = Box<dyn FnOnce() + Send>;
 
 /// Who is given what the microphone hears.
 static HEARS: RwLock<Option<Hears>> = RwLock::new(None);
 /// Who is told as each piece of speech has been played.
-static PLAYING: LazyLock<Mutex<HashMap<u64, Done>>> = LazyLock::new(Mutex::default);
+static PLAYING: LazyLock<Mutex<HashMap<u64, Played>>> = LazyLock::new(Mutex::default);
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-fn playing() -> MutexGuard<'static, HashMap<u64, Done>> {
+fn playing() -> MutexGuard<'static, HashMap<u64, Played>> {
     PLAYING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -65,28 +61,10 @@ extern "C" fn heard(at: f64, rate: f64, samples: *const f32, count: usize) {
     }
 }
 
-extern "C" fn played(id: u64) {
+extern "C" fn played(id: u64, begun: bool) {
     let done = playing().remove(&id);
     if let Some(done) = done {
-        done();
-    }
-}
-
-struct Speaker;
-
-impl AudioOut for Speaker {
-    fn play(&self, samples: &[f32], rate: u32, done: Done) {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        playing().insert(id, done);
-        // SAFETY: the phone copies the samples before it returns.
-        unsafe {
-            desk_sound_play(f64::from(rate), samples.as_ptr(), samples.len(), id, played);
-        }
-    }
-
-    fn stop(&self) {
-        // SAFETY: it takes nothing.
-        unsafe { desk_sound_quiet() }
+        done(begun);
     }
 }
 
@@ -111,7 +89,7 @@ impl<R: Runtime> Phone for Sound<R> {
         self.ask("condition", ())
     }
 
-    fn open(&self, hears: Hears, tells: Tells) -> Result<SharedAudioOut> {
+    fn open(&self, hears: Hears, tells: Tells) -> Result<()> {
         #[derive(Serialize)]
         struct Open {
             events: Channel,
@@ -125,7 +103,16 @@ impl<R: Runtime> Phone for Sound<R> {
         set_hears(Some(hears));
         self.ask::<IgnoredAny>("open", Open { events })
             .inspect_err(|_| set_hears(None))?;
-        Ok(Arc::new(Speaker))
+        Ok(())
+    }
+
+    fn play(&self, samples: &[f32], rate: u32, done: Played) {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        playing().insert(id, done);
+        // SAFETY: the phone copies the samples before it returns.
+        unsafe {
+            desk_sound_play(f64::from(rate), samples.as_ptr(), samples.len(), id, played);
+        }
     }
 
     fn close(&self) {

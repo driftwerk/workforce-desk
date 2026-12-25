@@ -1,11 +1,13 @@
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::fmt::Display;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use desk_voice::Models;
 use desk_voice::resample::{Resampler, SPEECH_RATE};
 use desk_voice::speech::{Speaker, sentences};
+use desk_voice::voiceprint::store::wav;
 use eyre::{Result, bail, ensure, eyre};
 
 use crate::phone::Phone;
@@ -29,7 +31,11 @@ pub(crate) const PASSAGE: &str = "The build finished a few minutes ago, and ever
 pub(crate) const WORDS_LIMIT: Duration = Duration::from_millis(500);
 pub(crate) const SENTENCE_LIMIT: Duration = Duration::from_millis(500);
 
+/// How often what is waited for is looked at.
+pub(crate) const LOOK: Duration = Duration::from_millis(200);
+
 pub(crate) type Says = Arc<dyn Fn(String) + Send + Sync>;
+pub(crate) type Left = Arc<dyn Fn(Duration) + Send + Sync>;
 
 /// What a run of the trial works with.
 #[derive(Clone)]
@@ -39,28 +45,45 @@ pub(crate) struct Bench {
     /// Where what a run writes for the models can go.
     pub folder: PathBuf,
     pub stop: Arc<AtomicBool>,
-    says: Says,
+    pub says: Says,
+    /// Told how much of a run that takes a set time is left, once it has begun.
+    pub lefts: Left,
+    /// When a run that takes a set time began.
+    pub since: Arc<OnceLock<SystemTime>>,
 }
 
 impl Bench {
-    pub fn new(
-        models: Models,
-        phone: Arc<dyn Phone>,
-        folder: PathBuf,
-        stop: Arc<AtomicBool>,
-        says: Says,
-    ) -> Self {
-        Self {
-            models,
-            phone,
-            folder,
-            stop,
-            says,
-        }
-    }
-
     pub fn say(&self, line: impl Into<String>) {
         (self.says)(line.into());
+    }
+
+    /// Says `line` with how long the run has gone on, once it has begun.
+    pub fn note(&self, line: impl Display) {
+        self.say(if self.began() {
+            format!("{} {line}", clock(self.elapsed()))
+        } else {
+            line.to_string()
+        });
+    }
+
+    pub fn begin(&self, length: Duration) {
+        let _ = self.since.set(SystemTime::now());
+        self.left(length);
+    }
+
+    pub fn began(&self) -> bool {
+        self.since.get().is_some()
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.since
+            .get()
+            .and_then(|since| since.elapsed().ok())
+            .unwrap_or_default()
+    }
+
+    pub fn left(&self, time: Duration) {
+        (self.lefts)(time);
     }
 
     pub fn stopped(&self) -> bool {
@@ -114,9 +137,107 @@ pub(crate) fn lasting(speech: &[f32]) -> Duration {
     Duration::from_secs_f64(speech.len() as f64 / f64::from(SPEECH_RATE))
 }
 
+/// What `work` makes of `voice`, kept as a file only while it does.
+pub(crate) fn with_sample<T>(
+    folder: &Path,
+    voice: &[f32],
+    work: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    let sample = folder.join("sample.wav");
+    std::fs::write(&sample, wav(voice))?;
+    let made = work(&sample);
+    std::fs::remove_file(&sample)?;
+    made
+}
+
+pub(crate) fn squares(samples: &[f32]) -> f64 {
+    samples.iter().map(|s| f64::from(*s).powi(2)).sum()
+}
+
+/// How loud `samples` with those `squares` in all are.
+pub(crate) fn decibels(squares: f64, samples: usize) -> f64 {
+    10.0 * (squares / samples.max(1) as f64).max(1e-12).log10()
+}
+
+pub(crate) fn clock(at: Duration) -> String {
+    let tenths = at.as_millis() / 100;
+    format!(
+        "{:02}:{:02}.{}",
+        tenths / 600,
+        tenths / 10 % 60,
+        tenths % 10
+    )
+}
+
+pub(crate) fn minutes(seconds: f64) -> String {
+    let seconds = seconds.max(0.0).round() as u64;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+pub(crate) fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+    use crate::phone::Condition;
+    use crate::phone::tests::Bare;
+
+    /// All that was said on a [`Bench`].
+    #[derive(Clone, Default)]
+    pub struct Lines(Arc<Mutex<Vec<String>>>);
+
+    impl Lines {
+        pub fn text(&self) -> String {
+            self.0.lock().unwrap().join("\n")
+        }
+
+        /// How many lines have `words` in them.
+        pub fn lines(&self, words: &str) -> usize {
+            self.text().lines().filter(|l| l.contains(words)).count()
+        }
+    }
+
+    pub fn bench() -> (Bench, Lines) {
+        let lines = Lines::default();
+        let said = lines.clone();
+        let bench = Bench {
+            models: Models::new("nowhere"),
+            phone: Arc::new(Bare(Some(Condition::default()))),
+            folder: PathBuf::from("nowhere"),
+            stop: Arc::default(),
+            says: Arc::new(move |line| said.0.lock().unwrap().push(line)),
+            lefts: Arc::new(|_| {}),
+            since: Arc::default(),
+        };
+        (bench, lines)
+    }
+
+    #[test]
+    fn a_line_has_its_time_once_the_run_has_begun() {
+        let (bench, said) = bench();
+        bench.note("before");
+        bench.begin(Duration::ZERO);
+        bench.note("after");
+        assert_eq!(said.text(), "before\n00:00.0 after");
+        assert_eq!(clock(Duration::from_millis(754_360)), "12:34.3");
+        assert_eq!(minutes(899.7), "15:00");
+    }
+
+    #[test]
+    fn a_sample_is_gone_once_it_was_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let there = with_sample(dir.path(), &[0.1; 10], |p| Ok(p.exists())).unwrap();
+        assert!(there);
+        assert!(with_sample(dir.path(), &[0.1], |_| Err::<(), _>(eyre!("no"))).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn a_cut_of_speech_is_as_long_as_was_asked() {

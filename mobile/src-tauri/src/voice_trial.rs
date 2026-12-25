@@ -29,6 +29,7 @@ pub fn set_up(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let plan = alone.map_or_else(Plan::default, |length| Plan {
         length,
         every: length / 3,
+        microphone: false,
     });
     let trial = Arc::new(Trial::new(folder, sound, plan));
     app.manage(Arc::clone(&trial));
@@ -52,7 +53,7 @@ fn alone() -> Option<Duration> {
 
 async fn run_alone(trial: Arc<Trial>) {
     for run in [Run::Fetch, Run::Speed, Run::Sound] {
-        if let Err(why) = trial.start(run, "a simulator") {
+        if let Err(why) = trial.start(run, "a simulator", true) {
             tracing::error!(?run, why, "the voice trial couldn't start");
         }
         let _ = trial.shown().wait_for(|now| now.running.is_none()).await;
@@ -66,14 +67,16 @@ async fn run_alone(trial: Arc<Trial>) {
     );
 }
 
-/// Keeps the screen on while models are fetched or timed, which iOS would
-/// pause behind a locked screen. The sound test is there to be locked.
+/// Keeps the screen on while iOS would pause the app behind a locked one: for
+/// all but the sound test, once that has begun.
 async fn stay_awake(app: AppHandle, trial: Arc<Trial>) {
     let mut shown = trial.shown();
     let mut was = false;
     loop {
-        let running = shown.borrow_and_update().running;
-        let awake = matches!(running, Some(Run::Fetch | Run::Speed));
+        let awake = {
+            let now = shown.borrow_and_update();
+            now.running.is_some() && now.minutes_left.is_none()
+        };
         if awake != was {
             was = awake;
             if let Err(why) = app.state::<Device<Wry>>().keep_awake(awake) {
@@ -96,9 +99,14 @@ pub fn voice_trial_follow(
 }
 
 #[tauri::command]
-pub async fn voice_trial_start(trial: Shared<'_>, device: Phone<'_>, run: Run) -> Command {
+pub async fn voice_trial_start(
+    trial: Shared<'_>,
+    device: Phone<'_>,
+    run: Run,
+    mobile_data: bool,
+) -> Command {
     let model = device.model().await.map_err(said)?;
-    trial.start(run, model_name(&model))
+    trial.start(run, model_name(&model), mobile_data)
 }
 
 #[tauri::command]
@@ -108,7 +116,7 @@ pub fn voice_trial_stop(trial: Shared<'_>) {
 
 #[tauri::command]
 pub async fn voice_trial_remove(trial: Shared<'_>) -> Command {
-    trial.remove_models()
+    trial.remove()
 }
 
 #[tauri::command]

@@ -1,6 +1,5 @@
 use std::fmt::{Display, Formatter};
 
-use desk_voice::SharedAudioOut;
 use eyre::Result;
 use serde::Deserialize;
 
@@ -17,18 +16,27 @@ impl Piece {
     pub fn seconds(&self) -> f64 {
         self.samples.len() as f64 / f64::from(self.rate.max(1))
     }
+
+    /// Nothing at all, which no real microphone hears.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.samples.iter().all(|s| *s == 0.0)
+    }
 }
 
 pub type Hears = Box<dyn Fn(Piece) + Send + Sync>;
 pub type Tells = Box<dyn Fn(Event) + Send + Sync>;
+/// Told once speech has been played, or that it never began to be.
+pub type Played = Box<dyn FnOnce(bool) + Send>;
 
 /// What the trial needs of the phone.
 pub trait Phone: Send + Sync {
     /// Its system, the app's version, and the time there.
     fn about(&self) -> Result<String>;
     fn condition(&self) -> Result<Condition>;
-    /// Starts the microphone and the speaker, which go on until `close`.
-    fn open(&self, hears: Hears, tells: Tells) -> Result<SharedAudioOut>;
+    /// Asks the person for the microphone if need be, then starts it and the
+    /// speaker, which go on until `close`.
+    fn open(&self, hears: Hears, tells: Tells) -> Result<()>;
+    fn play(&self, samples: &[f32], rate: u32, played: Played);
     fn close(&self);
 }
 
@@ -67,6 +75,36 @@ pub struct Condition {
     pub other_sound: bool,
     pub locked: bool,
     pub in_front: bool,
+    /// How full the battery is, in percent, if the phone says.
+    pub battery: Option<u8>,
+    pub charging: bool,
+    /// What is fetched now comes over mobile data, or another phone's.
+    pub mobile_data: bool,
+}
+
+impl Condition {
+    pub(crate) fn battery(&self) -> String {
+        let charging = if self.charging { ", charging" } else { "" };
+        match self.battery {
+            Some(percent) => format!("Battery: {percent}%{charging}"),
+            None => format!("Battery: not known{charging}"),
+        }
+    }
+
+    /// What is going on around the test.
+    pub(crate) fn around(&self) -> String {
+        let either = |yes, one: &'static str, other| if yes { one } else { other };
+        format!(
+            "{}, {}, {}",
+            either(self.locked, "locked", "unlocked"),
+            either(self.in_front, "Desk in front", "Desk behind"),
+            either(
+                self.other_sound,
+                "another app is playing",
+                "nothing else is playing"
+            )
+        )
+    }
 }
 
 impl Display for Condition {
@@ -146,8 +184,52 @@ impl Display for Event {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A phone with nothing in it: `Condition` is all it gives.
+    pub struct Bare(pub Option<Condition>);
+
+    impl Phone for Bare {
+        fn about(&self) -> Result<String> {
+            Ok("iOS 1".into())
+        }
+
+        fn condition(&self) -> Result<Condition> {
+            self.0.ok_or_else(|| eyre::eyre!("no phone"))
+        }
+
+        fn open(&self, _: Hears, _: Tells) -> Result<()> {
+            Err(eyre::eyre!("no phone"))
+        }
+
+        fn play(&self, _: &[f32], _: u32, played: Played) {
+            played(false);
+        }
+
+        fn close(&self) {}
+    }
+
+    #[test]
+    fn the_battery_is_told_when_the_phone_says_how_full_it_is() {
+        let on = |battery, charging| {
+            Condition {
+                battery,
+                charging,
+                ..Condition::default()
+            }
+            .battery()
+        };
+        assert_eq!(on(Some(81), true), "Battery: 81%, charging");
+        assert_eq!(on(None, false), "Battery: not known");
+        let said: Condition = serde_json::from_str(
+            r#"{"memory":1,"mostMemory":2,"heat":"fair","lowPower":false,"otherSound":true,
+                "locked":true,"inFront":false,"charging":false,"mobileData":true}"#,
+        )
+        .unwrap();
+        assert_eq!((said.battery, said.mobile_data), (None, true));
+        assert_eq!(said.around(), "locked, Desk behind, another app is playing");
+    }
 
     const SOUND: &str = include_str!("../../sound/ios/Sources/Sound.swift");
     const PLUGIN: &str = include_str!("../../sound/ios/Sources/SoundPlugin.swift");

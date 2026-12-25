@@ -6,12 +6,12 @@ use desk_voice::resample::SPEECH_RATE;
 use desk_voice::speech::{Speaker, SpeechFinder, Transcriber};
 use desk_voice::trials::word_errors;
 use desk_voice::voiceprint::sample::SAMPLE;
-use desk_voice::voiceprint::store::wav;
 use desk_voice::voiceprint::{Embedder, Speakers};
 use eyre::{Result, eyre};
 
 use crate::bench::{
-    Bench, OPENINGS, PASSAGE, SENTENCE_LIMIT, WORDS_LIMIT, first, lasting, passage, spoken,
+    Bench, OPENINGS, PASSAGE, SENTENCE_LIMIT, WORDS_LIMIT, decibels, first, lasting, passage,
+    spoken, squares, with_sample,
 };
 use crate::phone::megabytes;
 
@@ -28,32 +28,52 @@ const LONGEST: Duration = HEARD[2];
 const JUDGED: Duration = Duration::from_millis(1_500);
 /// Half of real time, over [`LONGEST`].
 const EXTRACTION_LIMIT: Duration = Duration::from_secs(5);
+/// How many threads each model that takes the longest is tried on.
+const THREADS: [i32; 3] = [1, 2, 4];
+/// The least of the speech extraction gives back, and the most quieter, for it
+/// to have done its work: the speech is all of the voice it keeps.
+const GIVEN_BACK: f64 = 0.9;
+const QUIETER: f64 = 20.0;
 /// What extraction is given at a time.
 const CHUNK: usize = SPEECH_RATE as usize / 10;
 
 /// Loads and times each model by itself, the largest last: iOS closes an app
 /// that takes too much memory, and what came before it is kept.
 pub(crate) fn run(bench: &Bench) -> Result<()> {
-    bench.say(format!("At the start: {}", bench.phone.condition()?));
+    let start = bench.phone.condition()?;
+    bench.say(format!("At the start: {start}"));
+    bench.say(start.battery());
     let speech = speaking(bench)?;
     let long = first(&speech, LONGEST);
     finding(bench, long)?;
-    words(bench, "Words, smaller model (Parakeet 110M)", &ASR, &speech)?;
+    for threads in THREADS {
+        words(
+            bench,
+            "smaller model (Parakeet 110M)",
+            &ASR,
+            threads,
+            &speech,
+        )?;
+    }
     judging(bench, &speech)?;
     for threads in [1, 2] {
         extracting(bench, threads, &speech[..SAMPLE], long)?;
     }
-    words(
-        bench,
-        "Words, larger model (Parakeet 0.6B)",
-        &ASR_MULTI,
-        &speech,
-    )?;
+    for threads in THREADS {
+        words(
+            bench,
+            "larger model (Parakeet 0.6B)",
+            &ASR_MULTI,
+            threads,
+            &speech,
+        )?;
+    }
     let end = bench.phone.condition()?;
     bench.say(format!(
         "\nAt the end: {end}, most memory {} MB",
         megabytes(end.most_memory)
     ));
+    bench.say(end.battery());
     Ok(())
 }
 
@@ -76,25 +96,33 @@ fn part<T, M>(
     Ok(made)
 }
 
+/// Times Kokoro, and gives what it read for the models that listen.
 fn speaking(bench: &Bench) -> Result<Vec<f32>> {
-    part(
-        bench,
-        "Speaking (Kokoro)",
-        &TTS,
-        || Speaker::new(&bench.models),
-        |speaker| {
-            for opening in OPENINGS {
-                let (times, audio) = bench.timed(RUNS, || spoken(speaker, opening))?;
-                bench.say(format!(
-                    "  First sentence, {} words ({:.1} s of sound): {times}: {}",
-                    opening.split_whitespace().count(),
-                    audio.samples.len() as f64 / f64::from(audio.rate),
-                    times.against(SENTENCE_LIMIT)
-                ));
-            }
-            passage(speaker, LONGEST)
-        },
-    )
+    let mut speech = None;
+    for threads in THREADS {
+        part(
+            bench,
+            &format!("Speaking (Kokoro), threads: {threads}"),
+            &TTS,
+            || Speaker::with(&bench.models, threads),
+            |speaker| {
+                for opening in OPENINGS {
+                    let (times, audio) = bench.timed(RUNS, || spoken(speaker, opening))?;
+                    bench.say(format!(
+                        "  First sentence, {} words ({:.1} s of sound): {times}: {}",
+                        opening.split_whitespace().count(),
+                        audio.samples.len() as f64 / f64::from(audio.rate),
+                        times.against(SENTENCE_LIMIT)
+                    ));
+                }
+                if speech.is_none() {
+                    speech = Some(passage(speaker, LONGEST)?);
+                }
+                Ok(())
+            },
+        )?;
+    }
+    speech.ok_or_else(|| eyre!("the voice read nothing"))
 }
 
 fn finding(bench: &Bench, speech: &[f32]) -> Result<()> {
@@ -105,28 +133,41 @@ fn finding(bench: &Bench, speech: &[f32]) -> Result<()> {
         || SpeechFinder::new(&bench.models),
         |finder| {
             let sound = lasting(speech);
-            let (times, _) = bench.timed(RUNS, || Ok(finder.feed(speech)))?;
+            let (times, found) = bench.timed(RUNS, || {
+                let mut found = finder.feed(speech);
+                found.extend(finder.flush());
+                Ok(found.iter().map(|s| s.len()).sum::<usize>())
+            })?;
             bench.say(format!(
-                "  {} s of speech: {times}: {}",
+                "  {} s of speech: {times}: {}, speech found in {:.1} s of it",
                 sound.as_secs(),
-                times.of_real_time(sound)
+                times.of_real_time(sound),
+                found as f64 / f64::from(SPEECH_RATE)
             ));
             Ok(())
         },
     )
 }
 
-fn words(bench: &Bench, name: &str, model: &'static Model, speech: &[f32]) -> Result<()> {
+fn words(
+    bench: &Bench,
+    name: &str,
+    model: &'static Model,
+    threads: i32,
+    speech: &[f32],
+) -> Result<()> {
     part(
         bench,
-        name,
+        &format!("Words, {name}, threads: {threads}"),
         model,
-        || Transcriber::with(&bench.models, model),
+        || Transcriber::with(&bench.models, model, threads),
         |transcriber| {
             for length in HEARD {
                 let cut = first(speech, length);
-                let (times, _) = bench.timed(RUNS, || Ok(transcriber.transcribe(cut)))?;
-                let verdict = if length == HEARD[1] {
+                let (times, said) = bench.timed(RUNS, || Ok(transcriber.transcribe(cut)))?;
+                let verdict = if said.is_empty() {
+                    ": NO WORDS were found".into()
+                } else if length == HEARD[1] {
                     format!(": {}", times.against(WORDS_LIMIT))
                 } else {
                     String::new()
@@ -164,31 +205,65 @@ fn judging(bench: &Bench, speech: &[f32]) -> Result<()> {
 }
 
 fn extracting(bench: &Bench, threads: i32, voice: &[f32], speech: &[f32]) -> Result<()> {
-    let sample = bench.folder.join("sample.wav");
-    std::fs::write(&sample, wav(voice))?;
-    let done = part(
-        bench,
-        &format!("Keeping one voice (VoxLock), threads: {threads}"),
-        &VOXLOCK,
-        || Voxlock::new(&bench.models, &sample, threads),
-        |voxlock| {
-            let sound = lasting(speech);
-            let (times, _) = bench.timed(LOADS, || {
-                voxlock.reset();
-                Ok(speech
-                    .chunks(CHUNK)
-                    .map(|c| voxlock.run(c).len())
-                    .sum::<usize>())
-            })?;
-            bench.say(format!(
-                "  {} s of speech: {times}: {}: {}",
-                sound.as_secs(),
-                times.of_real_time(sound),
-                times.against(EXTRACTION_LIMIT)
-            ));
-            Ok(())
-        },
+    with_sample(&bench.folder, voice, |sample| {
+        part(
+            bench,
+            &format!("Keeping one voice (VoxLock), threads: {threads}"),
+            &VOXLOCK,
+            || Voxlock::new(&bench.models, sample, threads),
+            |voxlock| {
+                let sound = lasting(speech);
+                let (times, kept) = bench.timed(LOADS, || {
+                    voxlock.reset();
+                    Ok(speech
+                        .chunks(CHUNK)
+                        .flat_map(|c| voxlock.run(c))
+                        .collect::<Vec<f32>>())
+                })?;
+                let verdict = match came_back(speech, &kept) {
+                    Ok(how) => format!("{}, {how}", times.against(EXTRACTION_LIMIT)),
+                    Err(why) => format!("DIDN'T WORK: {why}"),
+                };
+                bench.say(format!(
+                    "  {} s of speech: {times}: {}: {verdict}",
+                    sound.as_secs(),
+                    times.of_real_time(sound)
+                ));
+                Ok(())
+            },
+        )
+    })
+}
+
+/// How much of `given`, all in the voice to keep, extraction gave back; an
+/// error when that is too little to have been any work.
+fn came_back(given: &[f32], kept: &[f32]) -> std::result::Result<String, String> {
+    let share = kept.len() as f64 / given.len().max(1) as f64;
+    let quieter = decibels(squares(given), given.len()) - decibels(squares(kept), kept.len());
+    let how = format!(
+        "gave back {:.0}% of it, {quieter:.0} dB quieter",
+        100.0 * share
     );
-    std::fs::remove_file(&sample)?;
-    done
+    if share >= GIVEN_BACK && quieter <= QUIETER {
+        Ok(how)
+    } else {
+        Err(how)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extraction_that_gives_back_nothing_or_silence_did_not_work() {
+        let given = vec![0.1; 1_000];
+        assert_eq!(
+            came_back(&given, &vec![0.05; 950]).unwrap(),
+            "gave back 95% of it, 6 dB quieter"
+        );
+        assert!(came_back(&given, &[]).is_err());
+        assert!(came_back(&given, &[0.1; 500]).is_err());
+        assert!(came_back(&given, &vec![0.0; 1_000]).is_err());
+    }
 }

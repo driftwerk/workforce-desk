@@ -25,7 +25,9 @@ impl Times {
 
     /// How they stand against what the design asks for.
     pub fn against(&self, limit: Duration) -> String {
-        let word = if self.median() > limit {
+        let word = if self.0.is_empty() {
+            return "not measured".into();
+        } else if self.median() > limit {
             "TOO SLOW"
         } else if self.worst() > limit {
             "passes, but not every time"
@@ -48,6 +50,9 @@ impl Times {
 
 impl Display for Times {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            return f.write_str("never");
+        }
         write!(
             f,
             "median {}, worst {}, first {} ({} runs)",
@@ -109,6 +114,7 @@ mod tests {
     #[test]
     fn a_limit_is_met_always_mostly_or_not() {
         let limit = Duration::from_millis(500);
+        assert_eq!(times(&[]).against(limit), "not measured");
         assert_eq!(times(&[400, 500]).against(limit), "passes (limit 500 ms)");
         assert_eq!(
             times(&[400, 400, 600]).against(limit),

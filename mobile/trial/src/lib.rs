@@ -4,13 +4,16 @@
 //! the words heard.
 
 mod bench;
+mod ears;
 mod notes;
+mod pause;
 mod phone;
 mod sound;
 mod speed;
+mod talk;
 mod times;
 mod trial;
 
-pub use phone::{Condition, Event, Hears, Heat, Phone, Piece, Tells};
+pub use phone::{Condition, Event, Hears, Heat, Phone, Piece, Played, Tells};
 pub use sound::Plan;
 pub use trial::{Run, Shown, Trial};

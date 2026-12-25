@@ -102,8 +102,15 @@ export interface VoiceTrial {
   missing: number;
   fetched: number;
   running: TrialRun | null;
+  /** The models would come over mobile data, which the person hasn't allowed. */
+  mobileData: boolean;
+  /** Something of the trial is on the phone besides its results. */
+  holds: boolean;
+  /** How long the sound test still goes on: null until its microphone is known
+   *  to work. */
+  minutesLeft: number | null;
   problem: string | null;
-  /** What each measured, as text. */
+  /** What each measured, every time it ran, as text. */
   speed: string;
   sound: string;
 }
@@ -111,11 +118,14 @@ export interface VoiceTrial {
 export const followVoiceTrial = (heard: (trial: VoiceTrial) => void): Promise<void> =>
   invoke("voice_trial_follow", { events: listening(heard) }, { headers: once() });
 
-export const startVoiceTrial = (run: TrialRun): Promise<void> => invoke("voice_trial_start", { run }, { headers: once() });
+/** `mobileData` is whether models may be fetched over it. */
+export const startVoiceTrial = (run: TrialRun, mobileData: boolean): Promise<void> =>
+  invoke("voice_trial_start", { run, mobileData }, { headers: once() });
 
 export const stopVoiceTrial = (): Promise<void> => invoke("voice_trial_stop");
 
-export const removeVoiceModels = (): Promise<void> => invoke("voice_trial_remove");
+/** Removes all but the results. */
+export const removeVoiceTrial = (): Promise<void> => invoke("voice_trial_remove");
 
 /** Puts all that was measured where the person can paste it from. */
 export const copyVoiceTrial = (): Promise<void> => invoke("voice_trial_copy");

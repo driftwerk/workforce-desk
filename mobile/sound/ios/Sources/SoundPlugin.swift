@@ -1,10 +1,19 @@
 import AVFoundation
+import Network
 import Tauri
 import UIKit
+import WebKit
 
 private struct Open: Decodable { let events: Channel }
 
 class SoundPlugin: Plugin {
+  private let network = NWPathMonitor()
+
+  override func load(webview: WKWebView) {
+    UIDevice.current.isBatteryMonitoringEnabled = true
+    network.start(queue: DispatchQueue(label: "desk.sound.network"))
+  }
+
   @objc func open(_ invoke: Invoke) throws {
     let events = try invoke.parseArgs(Open.self).events
     let answered: (Bool) -> Void = { allowed in
@@ -42,7 +51,8 @@ class SoundPlugin: Plugin {
     let memory = memory()
     DispatchQueue.main.async {
       let app = UIApplication.shared
-      invoke.resolve([
+      let device = UIDevice.current
+      var now: JsonObject = [
         "memory": memory.now,
         "mostMemory": memory.most,
         "heat": heat(),
@@ -50,7 +60,13 @@ class SoundPlugin: Plugin {
         "otherSound": AVAudioSession.sharedInstance().isOtherAudioPlaying,
         "locked": !app.isProtectedDataAvailable,
         "inFront": app.applicationState != .background,
-      ])
+        "charging": device.batteryState == .charging || device.batteryState == .full,
+        "mobileData": self.network.currentPath.isExpensive,
+      ]
+      if device.batteryLevel >= 0 {
+        now["battery"] = Int((device.batteryLevel * 100).rounded())
+      }
+      invoke.resolve(now)
     }
   }
 
@@ -80,10 +96,7 @@ func soundHears(_ heard: @escaping @convention(c) (Double, Double, UnsafePointer
 @_cdecl("desk_sound_play")
 func soundPlay(
   _ rate: Double, _ samples: UnsafePointer<Float>, _ count: Int, _ id: UInt64,
-  _ played: @escaping @convention(c) (UInt64) -> Void
+  _ played: @escaping @convention(c) (UInt64, Bool) -> Void
 ) {
-  Sound.shared.play(samples, count, at: rate) { played(id) }
+  Sound.shared.play(samples, count, at: rate) { played(id, $0) }
 }
-
-@_cdecl("desk_sound_quiet")
-func soundQuiet() { Sound.shared.quiet() }

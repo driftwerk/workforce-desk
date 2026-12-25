@@ -144,6 +144,8 @@ pub struct Wake {
     spans: VecDeque<(u64, u64)>,
 }
 
+/// How many threads take words from speech, and make speech of words.
+const THREADS: i32 = 2;
 const MIN_SPEECH_SECONDS: f32 = 0.25;
 /// How much audio the listening voice model holds.
 const LISTENING_BUFFER_SECONDS: f32 = 30.0;
@@ -209,6 +211,11 @@ impl SpeechFinder {
                 self.finished()
             })
             .collect()
+    }
+
+    /// Whether there is speech where the audio so far ends.
+    pub fn speaking(&self) -> bool {
+        self.vad.detected()
     }
 
     /// Ends the audio: whatever speech is pending is finished.
@@ -518,7 +525,7 @@ impl Ears for OnDevice {
             return;
         }
         let started = Instant::now();
-        match recognizer(&self.models, &ASR_MULTI) {
+        match recognizer(&self.models, &ASR_MULTI, THREADS) {
             Ok(r) => {
                 tracing::info!(took = ?started.elapsed(), "voice: multilingual recognition loaded");
                 self.multi = Some(r);
@@ -547,12 +554,13 @@ pub struct Transcriber(OfflineRecognizer);
 
 impl Transcriber {
     pub fn new(models: &Models) -> Result<Self> {
-        Self::with(models, &ASR)
+        Self::with(models, &ASR, THREADS)
     }
 
-    /// `model`'s, a Parakeet transducer: [`ASR`], or [`ASR_MULTI`].
-    pub fn with(models: &Models, model: &Model) -> Result<Self> {
-        recognizer(models, model).map(Self)
+    /// `model`'s, a Parakeet transducer ([`ASR`], or [`ASR_MULTI`]), run on
+    /// `threads` threads.
+    pub fn with(models: &Models, model: &Model, threads: i32) -> Result<Self> {
+        recognizer(models, model, threads).map(Self)
     }
 
     /// What `samples` (16 kHz) say.
@@ -568,7 +576,7 @@ impl Transcriber {
 }
 
 /// A Parakeet transducer: [`ASR`], or [`crate::models::ASR_MULTI`].
-fn recognizer(models: &Models, asr: &Model) -> Result<OfflineRecognizer> {
+fn recognizer(models: &Models, asr: &Model, threads: i32) -> Result<OfflineRecognizer> {
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.transducer = OfflineTransducerModelConfig {
         encoder: Some(models.file_str(asr, "encoder.int8.onnx")),
@@ -576,7 +584,7 @@ fn recognizer(models: &Models, asr: &Model) -> Result<OfflineRecognizer> {
         joiner: Some(models.file_str(asr, "joiner.int8.onnx")),
     };
     config.model_config.tokens = Some(models.file_str(asr, "tokens.txt"));
-    config.model_config.num_threads = 2;
+    config.model_config.num_threads = threads;
     OfflineRecognizer::create(&config)
         .ok_or_else(|| eyre!("couldn't load the speech recognition model"))
 }
@@ -718,7 +726,7 @@ impl Listener {
     pub fn new(models: &Models, timing: Timing, now: Instant) -> Result<Self> {
         let ears = OnDevice {
             wake: Wake::new(models)?,
-            asr: recognizer(models, &ASR)?,
+            asr: recognizer(models, &ASR, THREADS)?,
             models: models.clone(),
             multi: None,
         };
@@ -1443,6 +1451,11 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn new(models: &Models) -> Result<Self> {
+        Self::with(models, THREADS)
+    }
+
+    /// Kokoro, run on `threads` threads.
+    pub fn with(models: &Models, threads: i32) -> Result<Self> {
         let config = OfflineTtsConfig {
             model: OfflineTtsModelConfig {
                 kokoro: OfflineTtsKokoroModelConfig {
@@ -1453,7 +1466,7 @@ impl Speaker {
                     length_scale: 1.0,
                     ..Default::default()
                 },
-                num_threads: 2,
+                num_threads: threads,
                 ..Default::default()
             },
             ..Default::default()

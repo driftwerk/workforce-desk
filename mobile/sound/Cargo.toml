@@ -9,7 +9,6 @@ links = "tauri-plugin-desk-sound"
 
 [dependencies]
 desk-mobile-trial = { workspace = true }
-desk-voice = { workspace = true }
 eyre = "0.6.14"
 serde = { workspace = true }
 serde_json = { workspace = true }
