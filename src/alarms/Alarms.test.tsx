@@ -32,7 +32,7 @@ const { openAgent } = await import("../rooms/AgentPanel");
 const { focusMainWindow } = await import("../platform");
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
-const { useNeedsYou } = await import("../needs/store");
+const { resetNeeds, useNeedsYou } = await import("../needs/store");
 
 const NOW = Date.parse("2026-12-17T09:00:00Z");
 const alarm = (id: string, title: string, over: Partial<Ringing> = {}): Ringing => ({
@@ -57,7 +57,7 @@ afterEach(() => {
   vi.mocked(openAgent).mockClear();
   vi.mocked(focusMainWindow).mockClear();
   useDesk.setState({ sessions: {}, rooms: {} });
-  useNeedsYou.setState({ items: {}, picked: null });
+  resetNeeds();
   vi.useRealTimers();
   invoke.mockReset();
   vi.mocked(sendAlarmState).mockClear();

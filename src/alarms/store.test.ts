@@ -11,7 +11,7 @@ const { useChat } = await import("../chat/store");
 const { useSettings } = await import("../settings/store");
 const { alarmsFrom, AWAY_KEY, COALESCE_MS, dismiss, LATE_MS, LIVE_MS, raise, raiseLive, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, sentAway, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
 const { headsUp, notifying, ringing } = await import("./alarm");
-const { useNeedsYou } = await import("../needs/store");
+const { resetNeeds, useNeedsYou } = await import("../needs/store");
 
 const NOW = Date.parse("2026-12-16T14:00:00Z");
 
@@ -33,7 +33,7 @@ beforeEach(() => {
   useDesk.setState({ detached: false });
   useChat.setState({ roster: [{ hubId: "dw", id: "ada", name: "Ada" } as never] });
   useSettings.setState({ agentAlarms: { "dw/ada": { sound: "tone_then_voice" } } });
-  useNeedsYou.setState({ items: {}, picked: null });
+  resetNeeds();
 });
 
 afterEach(() => vi.useRealTimers());

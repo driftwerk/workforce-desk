@@ -3,6 +3,7 @@ import { agentKey, type NoticeOpen } from "../chat/types";
 import { heldKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
 import { needsMoved, openNeed, useNeedsYou } from "../needs/store";
+import { waits } from "../needs/waiting";
 import { focusMainWindow } from "../platform";
 import { openAgent } from "../rooms/AgentPanel";
 import { openLink } from "../shell/links";
@@ -40,12 +41,14 @@ const onRoster = (key: string): boolean => useChat.getState().roster.some((a) =>
 const forward = (): void => void focusMainWindow().catch(() => undefined);
 
 /** Opens your Needs you list's item `id` on hub `hubId`, once its hub is
- *  read again: not one settled since. */
+ *  read again: not one settled since, nor one a list read well no longer
+ *  has. */
 const openItem = async (hubId: string, id: string): Promise<boolean> => {
   const hub = useChat.getState().hubs.find((h) => h.id === hubId);
   if (hub) await needsMoved(hub);
-  const item = useNeedsYou.getState().items[hubId]?.find((x) => x.id === id);
-  if (item && item.state !== "open" && item.state !== "snoozed") return false;
+  const { items, reads } = useNeedsYou.getState();
+  const item = items[hubId]?.find((x) => x.id === id);
+  if (item ? !waits(item) : reads[hubId] === null) return false;
   forward();
   openNeed(hubId, id);
   return true;

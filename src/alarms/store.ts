@@ -216,15 +216,15 @@ const kept = <T,>(key: string, read: (v: unknown) => T | null): T[] => {
   return Array.isArray(list) ? list.map(read).filter((x): x is T => x !== null) : [];
 };
 
-/** Whether the item of your Needs you list `r` pops up, if any, waits on
- *  you, as its hub's list was last read: one the list doesn't have waits
- *  unless `listed` asks for it there. */
+/** Whether the item of your Needs you list `r` pops up, if any, is open,
+ *  as its hub's list was last read: one the list doesn't have is open
+ *  unless `listed` asks for it on a list read well. */
 const stillNeeds = (r: Ringing, listed = false): boolean => {
   const needs = r.notice?.needs;
-  const list = needs ? useNeedsYou.getState().items[r.notice!.hubId] : undefined;
-  if (!needs || !list) return true;
-  const item = list.find((x) => x.id === needs);
-  return item ? item.state === "open" : !listed;
+  if (!needs) return true;
+  const { items, reads } = useNeedsYou.getState();
+  const item = items[r.notice!.hubId]?.find((x) => x.id === needs);
+  return item ? item.state === "open" : !(listed && reads[r.notice!.hubId] === null);
 };
 
 /** Whether `r` is still live at `now`: what Desk keeps of a notification

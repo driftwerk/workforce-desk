@@ -18,7 +18,7 @@ const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { useHost } = await import("../shell/host");
 const { alarmsFrom, COALESCE_MS, heardLive, LIVE_MS, resetAlarms, sayAway, useAlarms } = await import("../alarms/store");
-const { useNeedsYou } = await import("../needs/store");
+const { resetNeeds, useNeedsYou } = await import("../needs/store");
 const { notifying } = await import("../alarms/alarm");
 const { raise, snooze } = await import("../alarms/store");
 const { answer, noticesMoved, resetNotices, useNotices } = await import("./sync");
@@ -49,7 +49,7 @@ const shown = () => useAlarms.getState().ringing.map((r) => ({ id: r.notice?.id,
 
 beforeEach(() => {
   state.clear();
-  useNeedsYou.setState({ items: {}, picked: null });
+  resetNeeds();
   hub = new NoticesHub(dw);
   hubs.set("dw", hub);
   resetAlarms();
@@ -171,7 +171,7 @@ describe("what came while Desk was away", () => {
 
   it("pops up once, across every hub, naming only what still waits on you", async () => {
     const hours = (n: number) => NOW - n * 3_600_000;
-    useNeedsYou.setState({ items: { dw: [{ id: "open", state: "open" } as never, { id: "answered", state: "answered" } as never] } });
+    useNeedsYou.setState({ items: { dw: [{ id: "open", state: "open" } as never, { id: "answered", state: "answered" } as never] }, reads: { dw: null } });
     await drained("blocking", hours(3), { needs: "open" });
     await drained("settled", hours(2), { needs: "answered" });
     await drained("gone", hours(2), { needs: "missing" });
