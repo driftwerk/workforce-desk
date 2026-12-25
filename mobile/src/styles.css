@@ -156,7 +156,8 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .words pre { max-width: 100%; overflow-x: auto; padding: 12px; border-radius: 12px; background: var(--sunken); color: var(--term-text); }
 .words :is(.wf-form-input, .wf-form-check, .wf-form-submit, .wf-form-option, .wf-learn-btn, .wf-learn-input, .wf-learn-tile, .wf-learn-cloze-input) { min-height: 44px; font-size: max(16px, 1rem); }
 .words .wf-learn-xw-input { font-size: 16px; }
-.words + :is(.words, div), div + .words { margin-top: .7em; }
+.part + .part { margin-top: .7em; }
+[data-unsent] .wf-learn-foot { display: none; }
 .words :is(.wf-form-title, .wf-form-label) { font-size: 1rem; }
 .words :is(.wf-form-note, .wf-form-help, .wf-form-error) { font-size: .86rem; }
 .words .wf-form-input[type="date"] { min-width: 0; appearance: none; }
