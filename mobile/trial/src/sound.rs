@@ -149,7 +149,7 @@ impl Display for Tally {
              sound restarted {}; failures {}; route changes {}; hottest {}",
             self.heard,
             self.gaps.len(),
-            self.gaps.iter().sum::<f64>(),
+            self.gaps.iter().fold(0.0, |all, gap| all + gap),
             self.gaps.iter().copied().fold(0.0, f64::max),
             self.interrupted,
             self.started.saturating_sub(1),
