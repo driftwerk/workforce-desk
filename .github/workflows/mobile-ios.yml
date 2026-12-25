@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - mobile/**
+      - crates/desk-voice/**
       - src/**
       - hub.ref
       - package-lock.json
@@ -28,7 +29,7 @@ jobs:
   simulator:
     name: iPhone — lint and simulator build
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 105
     permissions:
       contents: read
     defaults:
@@ -58,6 +59,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: desk/mobile
+      # rust-cache leaves the speech library's folder without the library
+      # (scripts/sherpa-onnx.sh), so its build fetches it afresh.
+      - name: The speech library is fetched again
+        run: |
+          rm -rf target/sherpa-onnx-prebuilt
+          find target -maxdepth 5 -type d -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
       - name: Build the rich renderers
         working-directory: workforce-public-desk/packages/rich
         run: npm ci && npm run build
@@ -100,6 +107,36 @@ jobs:
           cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
           kill -0 "$pid" || { echo "::error::Desk is gone after starting"; exit 1; }
           ! grep -E "panicked at|Fatal error" "$log"
+      # Fetches the models, times them, and keeps the sound going for a minute.
+      # It doesn't test the microphone: a simulator's gives only silence. It is
+      # followed by the notes the app keeps, since simctl passes on nothing the
+      # app writes here.
+      - name: The voice trial runs, all but the microphone
+        if: ${{ !cancelled() && steps.released.outcome == 'success' }}
+        timeout-minutes: 35
+        run: |
+          app=xyz.driftwerk.desk.mobile
+          phone=$(xcrun simctl list devices booted --json | jq -r '[.devices[][]] | last | .udid')
+          xcrun simctl terminate "$phone" "$app" || true
+          xcrun simctl privacy "$phone" grant microphone "$app"
+          kept="$(xcrun simctl get_app_container "$phone" "$app" data)/Library/Application Support/$app/voice-trial"
+          failed() {
+            cat "$kept"/*.txt || true
+            cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
+            echo "::error::$1"; exit 1
+          }
+          pid=$(SIMCTL_CHILD_DESK_VOICE_TRIAL=60 xcrun simctl launch "$phone" "$app" | awk '{ print $NF }')
+          until grep -qs '^End: ' "$kept/sound.txt"; do
+            kill -0 "$pid" || failed "Desk is gone in its voice trial"
+            [ "$SECONDS" -lt 1980 ] || failed "The voice trial took too long"
+            sleep 5
+          done
+          for run in speed sound; do
+            grep -qx 'End: finished' "$kept/$run.txt" || failed "The voice trial's $run run didn't finish"
+          done
+          grep -q '^Microphone: NOT TESTED' "$kept/sound.txt" || failed "The notes don't say that the microphone wasn't tested"
+          cat "$kept/speed.txt" "$kept/sound.txt"
+          xcrun simctl terminate "$phone" "$app"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: ${{ !cancelled() }}
         with:

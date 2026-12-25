@@ -7,6 +7,7 @@ mod hub;
 mod keychain;
 mod latest;
 mod pairing;
+mod voice_trial;
 
 use std::sync::Arc;
 
@@ -14,11 +15,13 @@ use desk_mobile_core::{Calls, Computer, Computers, Name, Saved, Sockets};
 use desk_mobile_link::over_the_relay;
 use latest::Latest;
 use pairing::Pairing;
+use serde::Serialize;
 use tauri::async_runtime::{block_on, spawn};
 use tauri::ipc::{Channel, Invoke};
 use tauri::webview::{PageLoadEvent, WebviewWindowBuilder};
 use tauri::{App, AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tauri_plugin_desk_device::{Device, Style};
+use tokio::sync::watch;
 use url::Url;
 use uuid::Uuid;
 
@@ -36,6 +39,23 @@ fn said(why: impl ToString) -> String {
     why.to_string()
 }
 
+/// Tells the page what `shown` has, now and at each change, in place of what
+/// was telling it before.
+fn follow<T>(latest: &Latest, mut shown: watch::Receiver<T>, events: Channel<T>)
+where
+    T: Clone + Serialize + Send + Sync + 'static,
+{
+    latest.replace(spawn(async move {
+        loop {
+            let now = shown.borrow_and_update().clone();
+            let _ = events.send(now);
+            if shown.changed().await.is_err() {
+                return;
+            }
+        }
+    }));
+}
+
 // What changes something, or is told in turn, isn't async: those run one at a
 // time, in the order the page asked.
 
@@ -45,16 +65,7 @@ fn computers_follow(
     following: State<'_, Following>,
     events: Channel<Option<Vec<Computer>>>,
 ) {
-    let mut shown = computers.shown();
-    following.0.replace(spawn(async move {
-        loop {
-            let all = shown.borrow_and_update().clone();
-            let _ = events.send(all);
-            if shown.changed().await.is_err() {
-                return;
-            }
-        }
-    }));
+    follow(&following.0, computers.shown(), events);
 }
 
 #[tauri::command]
@@ -135,6 +146,9 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!(error = %why, "the app can't tell when it is used again");
     }
     app.manage(computers);
+    if let Err(why) = voice_trial::set_up(app) {
+        tracing::error!(error = %why, "there is no voice trial");
+    }
     open_page(app.handle())?;
     Ok(())
 }
@@ -206,6 +220,7 @@ pub fn run() {
     tracing_subscriber::fmt().with_ansi(false).init();
     tauri::Builder::default()
         .plugin(tauri_plugin_desk_device::init())
+        .plugin(tauri_plugin_desk_sound::init())
         .manage(Calls::default())
         .manage(Sockets::default())
         .manage(Pairing::default())
@@ -236,6 +251,11 @@ pub fn run() {
             saved_read,
             saved_write,
             style_set,
+            voice_trial::voice_trial_copy,
+            voice_trial::voice_trial_follow,
+            voice_trial::voice_trial_remove,
+            voice_trial::voice_trial_start,
+            voice_trial::voice_trial_stop,
         ]))
         .run(tauri::generate_context!())
         .expect("Desk couldn't start");

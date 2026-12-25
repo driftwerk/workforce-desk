@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
@@ -16,6 +17,13 @@ use sha2::{Digest, Sha256};
 pub struct Model {
     pub id: &'static str,
     pub sources: &'static [Source],
+}
+
+impl Model {
+    /// What fetching it takes, in bytes.
+    pub fn size(&self) -> u64 {
+        self.sources.iter().map(|s| s.size).sum()
+    }
 }
 
 pub struct Source {
@@ -76,19 +84,36 @@ pub const ASR: Model = Model {
 /// Parakeet TDT 0.6B v3: 25 European languages, Portuguese among them, the
 /// language told from each utterance. Fetched only for an agent who listens
 /// in more than English ([`crate::voices::Hearing::Multilingual`]).
+/// From a fixed revision, as sherpa-onnx's release has other files under the
+/// same name since.
 pub const ASR_MULTI: Model = Model {
     id: "parakeet-tdt-0.6b-v3-int8",
-    sources: &[Source {
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-        sha256: "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-        size: 487_211_443,
-        files: Files::Archive(&[
-            "encoder.int8.onnx",
-            "decoder.int8.onnx",
-            "joiner.int8.onnx",
-            "tokens.txt",
-        ]),
-    }],
+    sources: &[
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx",
+            sha256: "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+            size: 652_282_294,
+            files: Files::Single("encoder.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/decoder.int8.onnx",
+            sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+            size: 11_845_274,
+            files: Files::Single("decoder.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/joiner.int8.onnx",
+            sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+            size: 6_355_277,
+            files: Files::Single("joiner.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/tokens.txt",
+            sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            size: 93_939,
+            files: Files::Single("tokens.txt"),
+        },
+    ],
 };
 
 pub const TTS: Model = Model {
@@ -172,6 +197,7 @@ impl Progress<'_> {
 }
 
 /// `~/Library/Application Support/Desk/voice/models` (or under `DESK_HOME`).
+#[cfg(not(target_os = "ios"))]
 pub fn default_dir(paths: &desk_core::Paths) -> PathBuf {
     paths.root.join("voice").join("models")
 }
@@ -223,7 +249,7 @@ impl Models {
         std::fs::create_dir_all(&self.root)
             .with_context(|| format!("creating {}", self.root.display()))?;
         let missing = self.missing(wanted);
-        let total = missing.iter().flat_map(|m| m.sources).map(|s| s.size).sum();
+        let total = missing.iter().map(|m| m.size()).sum();
         let mut done = 0;
         for model in missing {
             let lock = installing(model);
@@ -237,7 +263,7 @@ impl Models {
                     });
                 })?;
             }
-            done += model.sources.iter().map(|s| s.size).sum::<u64>();
+            done += model.size();
         }
         self.prune()
     }
@@ -254,7 +280,7 @@ impl Models {
         let mut before = 0;
         for source in model.sources {
             let download = staging.join(".download");
-            fetch(source.url, &download, source, cancel, &mut |n| {
+            fetch(source.url, &download, source, STALLED, cancel, &mut |n| {
                 progress(before + n)
             })
             .with_context(|| format!("downloading {}", source.url))?;
@@ -341,40 +367,82 @@ fn remove(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How long finding and reaching a server may take.
+const CONNECT: Duration = Duration::from_secs(30);
+/// How long a download may bring nothing at all before it is given up. A slow
+/// one that still brings something goes on for as long as it takes.
+const STALLED: Duration = Duration::from_secs(60);
+
 /// Downloads `source` to `to`, refusing anything but its pinned size and
 /// SHA-256.
 pub fn download(source: &Source, to: &Path, cancel: &AtomicBool) -> Result<()> {
-    fetch(source.url, to, source, cancel, &mut |_| {})
+    fetch(source.url, to, source, STALLED, cancel, &mut |_| {})
         .with_context(|| format!("downloading {}", source.url))
+}
+
+/// What comes from `url`, piece by piece. It is read on a thread of its own,
+/// so whoever takes the pieces can stop at once though nothing comes; the
+/// thread ends when they do, or once `stalled`.
+fn pieces(url: &str, stalled: Duration) -> std::io::Result<Receiver<std::io::Result<Vec<u8>>>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_resolve(Some(CONNECT))
+        .timeout_connect(Some(CONNECT))
+        .timeout_recv_response(Some(stalled))
+        .timeout_per_read(Some(stalled))
+        .timeout_per_write(Some(stalled))
+        .build()
+        .into();
+    let url = url.to_string();
+    let (tx, rx) = sync_channel(16);
+    std::thread::Builder::new()
+        .name("voice-download".into())
+        .spawn(move || {
+            let read = || -> std::io::Result<()> {
+                let response = agent.get(&url).call().map_err(ureq::Error::into_io)?;
+                let mut body = response.into_body().into_reader();
+                loop {
+                    let mut piece = vec![0u8; 1 << 16];
+                    let read = body.read(&mut piece)?;
+                    piece.truncate(read);
+                    if read == 0 || tx.send(Ok(piece)).is_err() {
+                        return Ok(());
+                    }
+                }
+            };
+            if let Err(why) = read() {
+                let _ = tx.send(Err(why));
+            }
+        })?;
+    Ok(rx)
 }
 
 fn fetch(
     url: &str,
     to: &Path,
     source: &Source,
+    stalled: Duration,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<()> {
-    let response = ureq::get(url).call()?;
-    let mut body = response.into_body().into_reader();
+    let pieces = pieces(url, stalled)?;
     let mut file = File::create(to)?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
     let mut n = 0u64;
     loop {
         if cancel.load(Ordering::Relaxed) {
             bail!("cancelled");
         }
-        let read = body.read(&mut buf)?;
-        if read == 0 {
-            break;
-        }
-        n += read as u64;
+        let piece = match pieces.recv_timeout(Duration::from_millis(100)) {
+            Ok(piece) => piece?,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        n += piece.len() as u64;
         if n > source.size {
             bail!("larger than the expected {} bytes", source.size);
         }
-        hasher.update(&buf[..read]);
-        file.write_all(&buf[..read])?;
+        hasher.update(&piece);
+        file.write_all(&piece)?;
         progress(n);
     }
     file.sync_all()?;
@@ -459,6 +527,74 @@ mod tests {
             hex(&Sha256::digest(b"abc")),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    /// A server that answers once with `body`, a byte every `every`, then
+    /// keeps the connection open without a word. Its address.
+    fn serving(body: &'static [u8], every: Duration) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}/model", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut caller, _) = server.accept().unwrap();
+            let _ = caller.read(&mut [0; 1024]);
+            let _ = caller.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n");
+            for byte in body {
+                std::thread::sleep(every);
+                let _ = caller.write_all(&[*byte]);
+            }
+            std::thread::sleep(Duration::from_secs(20));
+        });
+        at
+    }
+
+    /// Fetches what is to be "abc", given up after `stalled`, or stopped by
+    /// hand after `stop`: how it went, and how long it took.
+    fn fetched(url: &str, stalled: Duration, stop: Option<Duration>) -> (Result<()>, Duration) {
+        let source = Source {
+            url: "",
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            size: 3,
+            files: Files::Single("model"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(after) = stop {
+            let cancel = Arc::clone(&cancel);
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                cancel.store(true, Ordering::Relaxed);
+            });
+        }
+        let started = std::time::Instant::now();
+        let to = dir.path().join("model");
+        let done = fetch(url, &to, &source, stalled, &cancel, &mut |_| {});
+        (done, started.elapsed())
+    }
+
+    const SOON: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn a_download_that_has_stalled_stops_when_told_to() {
+        let url = serving(b"a", Duration::ZERO);
+        let (done, took) = fetched(&url, STALLED, Some(Duration::from_millis(300)));
+        assert_eq!(done.unwrap_err().to_string(), "cancelled");
+        assert!(took < SOON, "{took:?}");
+    }
+
+    #[test]
+    fn a_download_that_brings_nothing_is_given_up() {
+        let url = serving(b"a", Duration::ZERO);
+        let (done, took) = fetched(&url, Duration::from_millis(500), None);
+        assert!(done.is_err());
+        assert!(took < SOON, "{took:?}");
+    }
+
+    #[test]
+    fn a_slow_download_that_still_brings_something_goes_on() {
+        let url = serving(b"abc", Duration::from_millis(700));
+        let (done, took) = fetched(&url, Duration::from_millis(1_500), None);
+        done.unwrap();
+        assert!(took > Duration::from_millis(1_500), "{took:?}");
     }
 
     #[test]

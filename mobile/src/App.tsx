@@ -13,6 +13,7 @@ import { Removed } from "./screens/Removed";
 import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { Settings } from "./screens/Settings";
+import { VoiceTrial } from "./screens/VoiceTrial";
 import { usePaintedTheme } from "./theme";
 import { Button } from "./ui";
 import { LinkGuard } from "./Markdown";
@@ -35,6 +36,8 @@ const Over = ({ page }: { page: Page }) => {
       return <Agents />;
     case "settings":
       return <Settings />;
+    case "voiceTrial":
+      return <VoiceTrial />;
     case "pair":
       return <Pair />;
   }

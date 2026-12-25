@@ -9,6 +9,7 @@ private struct Awake: Decodable { let on: Bool }
 private struct Style: Decodable { let style: String }
 private struct Path: Decodable { let path: String }
 private struct Address: Decodable { let url: String }
+private struct Copied: Decodable { let text: String }
 
 class DevicePlugin: Plugin {
   private weak var webview: WKWebView?
@@ -124,6 +125,11 @@ class DevicePlugin: Plugin {
       return invoke.reject("That isn't an address.")
     }
     go(to: url, invoke)
+  }
+
+  @objc func copyText(_ invoke: Invoke) throws {
+    UIPasteboard.general.string = try invoke.parseArgs(Copied.self).text
+    invoke.resolve()
   }
 
   @objc func openSettings(_ invoke: Invoke) {

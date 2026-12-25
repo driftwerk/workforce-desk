@@ -27,6 +27,7 @@ impl Store {
     }
 
     /// `voice/voiceprint` under Desk's folder.
+    #[cfg(not(target_os = "ios"))]
     pub fn in_desk(paths: &desk_core::Paths) -> Self {
         Self::new(paths.root.join("voice").join("voiceprint"))
     }
@@ -161,7 +162,7 @@ fn written(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// `samples` as a 16 kHz mono 16-bit PCM WAV file.
-fn wav(samples: &[f32]) -> Vec<u8> {
+pub fn wav(samples: &[f32]) -> Vec<u8> {
     let data = (samples.len() * 2) as u32;
     let header = [
         b"RIFF".as_slice(),

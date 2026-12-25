@@ -1,0 +1,47 @@
+name: Voice trial
+
+# Lints the phone's voice trial and runs all of it on the real models, on Linux:
+# Macs are few. Only on the trial's own branch.
+
+on:
+  pull_request:
+    paths:
+      - mobile/trial/**
+      - mobile/sound/**
+      - crates/desk-voice/**
+      - .github/workflows/voice-trial.yml
+
+permissions: {}
+
+concurrency:
+  group: voice-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  models:
+    name: Voice trial — lint, tests and the real models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: desk/mobile
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          path: desk
+          persist-credentials: false
+      - name: Read the hub ref
+        id: hub
+        run: echo "ref=$(tr -d '[:space:]' < ../hub.ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          repository: driftwerk/workforce
+          ref: ${{ steps.hub.outputs.ref }}
+          path: workforce-public-desk
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: cargo clippy --locked -p desk-mobile-trial --all-targets -- -D warnings
+      - run: cargo test --locked --release -p desk-mobile-trial -- --include-ignored --nocapture

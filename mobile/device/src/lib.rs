@@ -114,6 +114,15 @@ impl<R: Runtime> Device<R> {
         self.does("open", Address { url }).await
     }
 
+    /// Puts `text` where the person can paste it from.
+    pub async fn copy(&self, text: &str) -> Result<()> {
+        #[derive(Serialize)]
+        struct Copied<'a> {
+            text: &'a str,
+        }
+        self.does("copyText", Copied { text }).await
+    }
+
     pub async fn open_settings(&self) -> Result<()> {
         self.does("openSettings", ()).await
     }

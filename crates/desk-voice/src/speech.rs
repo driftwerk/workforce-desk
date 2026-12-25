@@ -144,6 +144,8 @@ pub struct Wake {
     spans: VecDeque<(u64, u64)>,
 }
 
+/// How many threads take words from speech, and make speech of words.
+const THREADS: i32 = 2;
 const MIN_SPEECH_SECONDS: f32 = 0.25;
 /// How much audio the listening voice model holds.
 const LISTENING_BUFFER_SECONDS: f32 = 30.0;
@@ -171,31 +173,85 @@ fn voice_activity(model: &str, threshold: f32, seconds: f32) -> Result<VoiceActi
     .ok_or_else(|| eyre!("couldn't load the voice activity model"))
 }
 
-/// Where there is speech in `samples` (16 kHz mono), as Silero hears it at
-/// the sensitivity Settings has.
-pub fn speech_spans(models: &Models, samples: &[f32]) -> Result<Vec<std::ops::Range<usize>>> {
-    let vad = voice_activity(
-        &models.file_str(&VAD, "silero_vad.onnx"),
-        crate::audio::prefs::vad_threshold(),
-        (samples.len() / SPEECH_RATE as usize + 2) as f32,
-    )?;
-    let mut spans = Vec::new();
-    let mut take = |vad: &VoiceActivityDetector| {
-        while let Some(segment) = vad.front() {
-            let start = usize::try_from(segment.start()).unwrap_or_default();
-            spans.push(start..(start + segment.samples().len()).min(samples.len()));
-            vad.pop();
-        }
-    };
-    for window in samples.chunks(VAD_WINDOW) {
-        let mut window = window.to_vec();
-        window.resize(VAD_WINDOW, 0.0);
-        vad.accept_waveform(&window);
-        take(&vad);
+/// Silero alone, finding where there is speech in 16 kHz mono audio, at the
+/// sensitivity Settings has when it is made.
+pub struct SpeechFinder {
+    vad: VoiceActivityDetector,
+    window: Vec<f32>,
+}
+
+impl SpeechFinder {
+    pub fn new(models: &Models) -> Result<Self> {
+        Self::holding(models, LISTENING_BUFFER_SECONDS)
     }
-    vad.flush();
-    take(&vad);
-    Ok(spans)
+
+    /// One that holds up to `seconds` of audio.
+    fn holding(models: &Models, seconds: f32) -> Result<Self> {
+        Ok(Self {
+            vad: voice_activity(
+                &models.file_str(&VAD, "silero_vad.onnx"),
+                crate::audio::prefs::vad_threshold(),
+                seconds,
+            )?,
+            window: Vec::with_capacity(VAD_WINDOW),
+        })
+    }
+
+    /// The audio that follows what has been given, in any chunk size: the
+    /// stretches of speech it finished, as samples since the first.
+    pub fn feed(&mut self, samples: &[f32]) -> Vec<std::ops::Range<usize>> {
+        self.window.extend_from_slice(samples);
+        let whole = self.window.len() - self.window.len() % VAD_WINDOW;
+        let rest = self.window.split_off(whole);
+        let windows = std::mem::replace(&mut self.window, rest);
+        windows
+            .chunks(VAD_WINDOW)
+            .flat_map(|window| {
+                self.vad.accept_waveform(window);
+                self.finished()
+            })
+            .collect()
+    }
+
+    /// Whether there is speech where the audio so far ends.
+    pub fn speaking(&self) -> bool {
+        self.vad.detected()
+    }
+
+    /// Ends the audio: whatever speech is pending is finished.
+    pub fn flush(&mut self) -> Vec<std::ops::Range<usize>> {
+        if !self.window.is_empty() {
+            self.window.resize(VAD_WINDOW, 0.0);
+            self.vad.accept_waveform(&self.window);
+            self.window.clear();
+        }
+        self.vad.flush();
+        self.finished()
+    }
+
+    fn finished(&self) -> Vec<std::ops::Range<usize>> {
+        std::iter::from_fn(|| {
+            let segment = self.vad.front()?;
+            let start = usize::try_from(segment.start()).unwrap_or_default();
+            let span = start..start + segment.samples().len();
+            self.vad.pop();
+            Some(span)
+        })
+        .collect()
+    }
+}
+
+/// Where there is speech in `samples` (16 kHz mono), as [`SpeechFinder`]
+/// finds it.
+pub fn speech_spans(models: &Models, samples: &[f32]) -> Result<Vec<std::ops::Range<usize>>> {
+    let seconds = (samples.len() / SPEECH_RATE as usize + 2) as f32;
+    let mut finder = SpeechFinder::holding(models, seconds)?;
+    let mut spans = finder.feed(samples);
+    spans.extend(finder.flush());
+    Ok(spans
+        .into_iter()
+        .map(|span| span.start..span.end.min(samples.len()))
+        .collect())
 }
 
 impl Wake {
@@ -469,7 +525,7 @@ impl Ears for OnDevice {
             return;
         }
         let started = Instant::now();
-        match recognizer(&self.models, &ASR_MULTI) {
+        match recognizer(&self.models, &ASR_MULTI, THREADS) {
             Ok(r) => {
                 tracing::info!(took = ?started.elapsed(), "voice: multilingual recognition loaded");
                 self.multi = Some(r);
@@ -498,7 +554,13 @@ pub struct Transcriber(OfflineRecognizer);
 
 impl Transcriber {
     pub fn new(models: &Models) -> Result<Self> {
-        recognizer(models, &ASR).map(Self)
+        Self::with(models, &ASR, THREADS)
+    }
+
+    /// `model`'s, a Parakeet transducer ([`ASR`], or [`ASR_MULTI`]), run on
+    /// `threads` threads.
+    pub fn with(models: &Models, model: &Model, threads: i32) -> Result<Self> {
+        recognizer(models, model, threads).map(Self)
     }
 
     /// What `samples` (16 kHz) say.
@@ -514,7 +576,7 @@ impl Transcriber {
 }
 
 /// A Parakeet transducer: [`ASR`], or [`crate::models::ASR_MULTI`].
-fn recognizer(models: &Models, asr: &Model) -> Result<OfflineRecognizer> {
+fn recognizer(models: &Models, asr: &Model, threads: i32) -> Result<OfflineRecognizer> {
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.transducer = OfflineTransducerModelConfig {
         encoder: Some(models.file_str(asr, "encoder.int8.onnx")),
@@ -522,7 +584,7 @@ fn recognizer(models: &Models, asr: &Model) -> Result<OfflineRecognizer> {
         joiner: Some(models.file_str(asr, "joiner.int8.onnx")),
     };
     config.model_config.tokens = Some(models.file_str(asr, "tokens.txt"));
-    config.model_config.num_threads = 2;
+    config.model_config.num_threads = threads;
     OfflineRecognizer::create(&config)
         .ok_or_else(|| eyre!("couldn't load the speech recognition model"))
 }
@@ -664,7 +726,7 @@ impl Listener {
     pub fn new(models: &Models, timing: Timing, now: Instant) -> Result<Self> {
         let ears = OnDevice {
             wake: Wake::new(models)?,
-            asr: recognizer(models, &ASR)?,
+            asr: recognizer(models, &ASR, THREADS)?,
             models: models.clone(),
             multi: None,
         };
@@ -1389,6 +1451,11 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn new(models: &Models) -> Result<Self> {
+        Self::with(models, THREADS)
+    }
+
+    /// Kokoro, run on `threads` threads.
+    pub fn with(models: &Models, threads: i32) -> Result<Self> {
         let config = OfflineTtsConfig {
             model: OfflineTtsModelConfig {
                 kokoro: OfflineTtsKokoroModelConfig {
@@ -1399,7 +1466,7 @@ impl Speaker {
                     length_scale: 1.0,
                     ..Default::default()
                 },
-                num_threads: 2,
+                num_threads: threads,
                 ..Default::default()
             },
             ..Default::default()
