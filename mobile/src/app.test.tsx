@@ -1052,6 +1052,7 @@ describe("a card in a chat", () => {
   it.each([
     ["Ship it", "Ship items today", "Ship items today"],
     ["Rotate the key", "Rotate the key. It ran out.", "It ran out."],
+    ["Which fix?", "Which fix?\n- Revert it", "- Revert it"],
   ])("says what is beyond its question, in whole words: %s", async (title, what, shows) => {
     await chat({ messages: [says(`**For you.** ${title}`, asks())], items: [item("i", { title, what, forYou: true })] });
     expect(await log().findByText(shows)).toBeDefined();

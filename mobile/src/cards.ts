@@ -10,27 +10,23 @@ const LISTED_MS = 24 * 60 * 60_000;
 
 const itemOf = ({ desk, pointer }: ChatMessage): string | undefined => (desk?.item && desk.item.kind !== "move" ? desk.item.itemId : pointer?.itemId);
 
+/** Whether `m` carries a card of its own to be settled at the computer. */
+const isDecided = (m: ChatMessage): boolean => {
+  const { desk } = m;
+  return !!(leavesCards(m) || m.talk || m.slackDraft || desk?.item || desk?.plan || desk?.directives || desk?.suggestions?.some((s) => s.state === "open"));
+};
+
 const elsewhere = (m: ChatMessage): "needs" | "computer" | null => {
   const { desk } = m;
-  if (
-    leavesCards(m) ||
-    m.talk ||
-    m.slackDraft ||
-    desk?.item ||
-    desk?.plan ||
-    desk?.directives ||
-    desk?.away?.parked?.length ||
-    desk?.suggestions?.some((s) => s.state === "open") ||
-    desk?.decisions?.some((d) => d.undo && !d.undone)
-  )
-    return "computer";
+  if (isDecided(m) || desk?.away?.parked?.length || desk?.decisions?.some((d) => d.undo && !d.undone)) return "computer";
   const waits = [desk?.approvals, desk?.questions, desk?.needsList, desk?.update?.needsYou, desk?.update?.waiting];
   return m.requestId || m.batch || waits.some((w) => w?.length) ? "needs" : null;
 };
 
 /** What stands under each of `messages`, by id: an item under the last that
- *  asks it; where else to go under what was asked since the person's last
- *  words, the last to be settled at the computer, and what has no words. */
+ *  asks it. Where else to go stands under what has no words, each card since
+ *  the person's last words, and else only the last that says so, while it's
+ *  recent. */
 export const cardsIn = (messages: readonly ChatMessage[], now = Date.now()): ReadonlyMap<string, CardOf> => {
   const theirs = messages.filter((m) => m.role !== "user");
   const items = new Map(theirs.flatMap((m) => (itemOf(m) ? [[itemOf(m)!, m.id] as const] : [])));
@@ -39,8 +35,8 @@ export const cardsIn = (messages: readonly ChatMessage[], now = Date.now()): Rea
     const where = itemOf(m) ? null : elsewhere(m);
     return where ? [{ m, where }] : [];
   });
-  const last = others.findLast((o) => o.where === "computer")?.m;
-  const shown = others.filter(({ m, where }) => m === last || !m.content.trim() || (!answered.has(m) && (where === "computer" || wouldBeListed(m.at, now))));
+  const lasts = (["needs", "computer"] as const).map((where) => others.findLast((o) => o.where === where)?.m);
+  const shown = others.filter(({ m }) => !m.content.trim() || (isDecided(m) && !answered.has(m)) || (lasts.includes(m) && wouldBeListed(m.at, now)));
   return new Map<string, CardOf>([...shown.map(({ m, where }) => [m.id, where] as const), ...[...items].map(([item, id]) => [id, { item }] as const)]);
 };
 

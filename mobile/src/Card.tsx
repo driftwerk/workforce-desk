@@ -28,9 +28,9 @@ export const useMissing = (computer: Computer, cards: ReadonlyMap<string, CardOf
   return new Set(read ? missing.filter((id) => looked.includes(id)) : []);
 };
 
-/** What `message`, in a conversation that is `writable` here, asks of the
- *  person besides its words: answered here where
- *  it's an item of their list, else said where it can be. */
+/** What `message` asks of the person besides its words: answered here where
+ *  it's an item of their list, else said where it can be. In a `writable`
+ *  conversation, words answer too. */
 export function Card({ computer, message, card, missing, writable }: { computer: Computer; message: ChatMessage; card: CardOf; missing: boolean; writable: boolean }) {
   const id = typeof card === "object" ? card.item : null;
   const item = useLive((s) => (id ? s.desks[computer.id]?.items?.find((i) => i.id === id) : undefined));
@@ -59,14 +59,14 @@ const beyond = (said: string, { title, what }: Item): string => {
   if (!said.includes(title)) return what.startsWith(title) ? what : [title, what].filter(Boolean).join("\n\n");
   const rest = what.startsWith(title) ? what.slice(title.length) : null;
   if (rest === null || /^[\p{L}\p{N}]/u.test(rest)) return said.includes(what) ? "" : what;
-  return rest.replace(/^[\s.,:;!?…–—-]+/, "");
+  return rest.replace(/^[ .,:;!?…–—-]+/, "").trim();
 };
 
 const asking = (item: Item) => ({ from: "list" as const, key: item.id, computer: "", since: item.since, item });
 
-/** `item` as it was when the person first saw it, answered in words `here`
- *  or not. One that changes
- *  meanwhile is answered only once it's shown again as it is. */
+/** `item` as it was when the person first saw it. One that changes meanwhile
+ *  is answered only once it's shown again as it is. Words written `here`
+ *  answer it, or they don't. */
 function Asked({ computer, item, said, here }: { computer: Computer; item: Item; said: string; here: boolean }) {
   const at = `list/${item.id}`;
   const how = useLive((s) => s.answers[`${computer.id}/${at}`]);
