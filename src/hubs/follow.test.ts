@@ -2,13 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubMessage } from "../chat/history";
 import { threadChannel } from "../chat/thread";
 import { DESK_DM, type Agent } from "../chat/types";
-import { announceElsewhere, bossTold, readAloud, readUpdate } from "../voice/useVoice";
+import { announceElsewhere, bossTold, quickTold, readAloud, readUpdate } from "../voice/useVoice";
 import { useDesk } from "../hub/store";
 import { drainer } from "../rooms/engine";
 import { deliveryNotice, handled, readDelivered } from "./follow";
 import type { Delivered } from "./link";
 
-vi.mock("../voice/useVoice", () => ({ announceElsewhere: vi.fn(() => false), bossTold: vi.fn(() => false), readAloud: vi.fn(), readUpdate: vi.fn() }));
+vi.mock("../voice/useVoice", () => ({
+  announceElsewhere: vi.fn(() => false),
+  bossTold: vi.fn(() => false),
+  quickTold: vi.fn(() => false),
+  readAloud: vi.fn(),
+  readUpdate: vi.fn(),
+}));
 
 const hub = { id: "hub-1", url: "http://hub" };
 const allan: Agent = { hubId: "hub-1", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
@@ -29,6 +35,7 @@ const update: HubMessage = { id: "m1", from: "agent", text: "The export is merge
 
 beforeEach(() => {
   vi.mocked(bossTold).mockReset().mockReturnValue(false);
+  vi.mocked(quickTold).mockReset().mockReturnValue(false);
   vi.mocked(readAloud).mockReset();
   vi.mocked(readUpdate).mockReset();
   vi.mocked(announceElsewhere).mockReset().mockReturnValue(false);
@@ -48,6 +55,28 @@ describe("reading a delivery aloud", () => {
     vi.mocked(bossTold).mockClear();
     readDelivered(hub, allan, delivered({ messageId: "kept-2" }), { id: "kept-2", from: "agent", text: "Both wait on review.", mark: { turn: "c:3" } });
     expect(bossTold).not.toHaveBeenCalled();
+  });
+
+  it("gives a quick reply to what was said aloud in the DM or a thread of it, and reads it no other way once taken", () => {
+    const quick: HubMessage = { id: "q1", from: "agent", text: "Prod is checked; staging is next.", mark: { delivery: "quick_reply", notify: true } };
+    vi.mocked(quickTold).mockReturnValue(true);
+    readDelivered(hub, allan, delivered({ kind: "quick_reply", messageId: "q1", spoken: true }), quick);
+    readDelivered(hub, allan, delivered({ kind: "quick_reply", messageId: "q1", channel: threadChannel("p1") }), quick);
+    expect(vi.mocked(quickTold).mock.calls).toEqual([
+      ["hub-1/allan", "q1", "Prod is checked; staging is next."],
+      ["hub-1/allan#p1", "q1", "Prod is checked; staging is next."],
+    ]);
+    expect(announceElsewhere).not.toHaveBeenCalled();
+    expect(readAloud).not.toHaveBeenCalled();
+    expect(readUpdate).not.toHaveBeenCalled();
+  });
+
+  it("reads a quick reply nothing said aloud waits on as it did before", () => {
+    const quick: HubMessage = { id: "q1", from: "agent", text: "Prod is checked.", mark: { delivery: "quick_reply" } };
+    readDelivered(hub, allan, delivered({ kind: "quick_reply", messageId: "q1", spoken: true }), quick);
+    expect(readAloud).toHaveBeenCalledWith(allan, "Prod is checked.");
+    readDelivered(hub, allan, delivered({ kind: "update" }), update);
+    expect(quickTold).toHaveBeenCalledTimes(1);
   });
 
   it("reads what the hub says is to be heard when nothing said aloud waits on it", () => {

@@ -311,6 +311,9 @@ export const FEATURES = {
    *  together; the Floor shows each batch as one need, its ask the action
    *  in words. */
   approvalBatches: "desk.approval_batches",
+  /** A quick reply to what was said aloud while the agent works is said
+   *  at once, and its answer after it only for what it adds. */
+  quickVoice: "desk_quick_voice",
   /** It keeps the theme Desk is drawn in, for the person's phones
    *  (../theme/handOver.ts). */
   appearance: "desk.appearance",
