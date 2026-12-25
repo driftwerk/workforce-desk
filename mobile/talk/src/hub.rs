@@ -1,7 +1,7 @@
 //! A conversation at a workspace, over its own connection.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -55,6 +55,10 @@ struct Turn {
     /// When the workspace said that it is over.
     over_at: Option<Instant>,
     is_stopped: bool,
+    /// Whether it left the phone before this conversation began.
+    is_handed_over: bool,
+    /// Why the workspace failed it before it said that it kept it.
+    refused: Option<String>,
 }
 
 /// What became of a message that has had its turn, for what is kept in answer
@@ -88,6 +92,8 @@ pub struct Hub {
     settles_at: Option<Instant>,
     heard_at: Instant,
     tries_at: Option<Instant>,
+    began_at: Instant,
+    date: SystemTime,
 }
 
 impl Hub {
@@ -108,6 +114,8 @@ impl Hub {
             settles_at: None,
             heard_at: now,
             tries_at: None,
+            began_at: now,
+            date: SystemTime::UNIX_EPOCH,
         }
     }
 
@@ -213,7 +221,7 @@ impl Hub {
     /// The workspace `said` something of the turn under way, which means
     /// `word` for its message.
     fn goes_on(&mut self, said: &Frame, word: Option<Word>, now: Instant) -> Vec<Act> {
-        let Some(mut turn) = self.turn.take() else {
+        let Some(mut turn) = self.turn.take_if(|turn| turn.refused.is_none()) else {
             return Vec::new();
         };
         if let Stage::Sent { is_heard, .. } = &mut turn.stage {
@@ -240,15 +248,22 @@ impl Hub {
                     turn.stage = Stage::Doubted { since: now };
                 }
             }
+            Some(Word::Refused(why)) if is_kept => {
+                let id = turn.message.id();
+                self.past.insert(id, Past::Over);
+                acts.push(Act::Tell(Event::Failed { id, why }));
+                return acts;
+            }
+            // It may have failed after it was kept, which only the
+            // conversation says.
             Some(Word::Refused(why)) => {
-                self.past.insert(turn.message.id(), Past::Over);
-                acts.push(Act::Tell(match is_kept {
-                    true => Event::Failed {
-                        id: turn.message.id(),
-                        why,
-                    },
-                    false => self.messages.is_refused(turn.message.out, why),
-                }));
+                self.line.let_go(&turn.reference);
+                turn.message.out.tried = true;
+                turn.stage = Stage::Doubted { since: now };
+                turn.is_behind = true;
+                turn.refused = Some(why);
+                self.turn = Some(turn);
+                acts.extend(self.read(now));
                 return acts;
             }
             Some(Word::Begun | Word::Ended | Word::Command) => {
@@ -375,13 +390,31 @@ impl Hub {
         let id = turn.message.id();
         let mut acts = Vec::new();
         if let Stage::Doubted { since } = turn.stage {
-            if self.rows.has(id) {
+            if self.rows.has(id) && turn.is_handed_over {
+                self.messages.is_kept(turn.message.out);
+                let (past, event) = match turn.is_stopped {
+                    true => (Past::Over, Event::Stopped { id }),
+                    false => (Past::Awaited, Event::Kept { id }),
+                };
+                self.past.insert(id, past);
+                acts.push(Act::Tell(event));
+                return acts;
+            } else if self.rows.has(id) {
                 acts.extend(self.is_kept(&mut turn, now));
                 if turn.is_stopped {
                     self.past.insert(id, Past::Over);
                     acts.push(Act::Tell(Event::Stopped { id }));
                     return acts;
                 }
+                if let Some(why) = turn.refused {
+                    self.past.insert(id, Past::Over);
+                    acts.push(Act::Tell(Event::Failed { id, why }));
+                    return acts;
+                }
+            } else if let Some(why) = turn.refused.take_if(|_| self.is_read_since(Some(since))) {
+                self.past.insert(id, Past::Over);
+                acts.push(Act::Tell(self.messages.is_refused(turn.message.out, why)));
+                return acts;
             } else if self.is_nowhere(since) || now >= since + DOUBTED_FOR {
                 acts.push(Act::Tell(self.messages.is_unsure(turn.message.out)));
                 return acts;
@@ -449,28 +482,41 @@ impl Hub {
             let Some(message) = self.messages.take_next() else {
                 break;
             };
-            acts.extend(match message.out.tried {
-                true => vec![self.is_looked_for(message)],
+            acts.extend(match message.out.tried && !message.is_again {
+                true => self.looks_for(message, now),
                 false => self.sends_one(message, now),
             });
         }
         acts
     }
 
-    /// `message` left the phone before this conversation began: it is never
-    /// sent again.
-    fn is_looked_for(&mut self, message: Message) -> Act {
-        let id = message.id();
-        Act::Tell(match self.rows.has(id) {
-            true => {
-                self.messages.is_kept(message.out);
-                Event::Kept { id }
-            }
-            false => self.messages.is_unsure(message.out),
-        })
+    /// `message` left the phone before this conversation began: it is looked
+    /// for as long as one sent as that began, and never sent again.
+    fn looks_for(&mut self, message: Message, now: Instant) -> Vec<Act> {
+        self.turn = Some(Turn {
+            reference: Uuid::new_v4().to_string(),
+            stage: Stage::Doubted {
+                since: self.began_at,
+            },
+            reply: Reply::new(message.clock.clone()),
+            message,
+            reply_id: None,
+            doing: None,
+            is_behind: true,
+            over_at: None,
+            is_stopped: false,
+            is_handed_over: true,
+            refused: None,
+        });
+        self.catches_up(now)
     }
 
-    fn sends_one(&mut self, message: Message, now: Instant) -> Vec<Act> {
+    fn sends_one(&mut self, mut message: Message, now: Instant) -> Vec<Act> {
+        let date = humantime::format_rfc3339_millis(self.date).to_string();
+        let rest = &mut message.out.rest;
+        rest.insert("triedAt".into(), date.into());
+        rest.entry("after")
+            .or_insert_with(|| self.rows.last_id().into());
         let reference = Uuid::new_v4().to_string();
         let frame = sent_as(
             &self.line,
@@ -498,6 +544,8 @@ impl Hub {
             is_behind: false,
             over_at: None,
             is_stopped: false,
+            is_handed_over: false,
+            refused: None,
         });
         [Act::Send(frame.to_string())]
             .into_iter()
@@ -618,7 +666,8 @@ fn tool_name(line: &str) -> String {
 }
 
 impl Talk for Hub {
-    fn takes(&mut self, input: Input, now: Instant) -> Vec<Act> {
+    fn takes(&mut self, input: Input, now: Instant, date: SystemTime) -> Vec<Act> {
+        self.date = date;
         let mut acts = match input {
             Input::Say(message) => {
                 self.messages.say(message);
@@ -678,16 +727,25 @@ impl Talk for Hub {
         .min()
     }
 
+    /// The page looks for one that was typed itself, before it sends it again.
     fn outbox(&self) -> Vec<Outgoing> {
         let under_way = self
             .turn
             .as_ref()
             .filter(|turn| turn.stage != Stage::Kept)
             .map(|turn| Outgoing {
-                state: Standing::Unsure,
+                state: match turn.message.is_spoken {
+                    true => Standing::Unsure,
+                    false => Standing::Waiting,
+                },
                 tried: true,
                 ..turn.message.out.clone()
             });
         self.messages.as_outbox(under_way)
+    }
+
+    fn closes(&mut self) -> Vec<Outgoing> {
+        self.messages.close();
+        self.outbox()
     }
 }

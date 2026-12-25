@@ -61,7 +61,6 @@ struct Turn {
     has_begun: bool,
     /// When it was seen to be done.
     over_at: Option<Instant>,
-    has_answered: bool,
 }
 
 #[derive(Default)]
@@ -152,6 +151,8 @@ pub struct Computer {
     /// The messages of this conversation, by whether their answers are still
     /// wanted.
     asked: HashMap<Uuid, bool>,
+    /// What its agent said that was told already.
+    given: HashSet<String>,
     /// The latest message whose turn is over: what its agent says after may
     /// still be about it.
     latest: Option<Clock>,
@@ -161,6 +162,7 @@ pub struct Computer {
     stops: Option<(Instant, Instant)>,
     is_stopping: bool,
     hushed_at: Option<Instant>,
+    date: SystemTime,
 }
 
 impl Computer {
@@ -175,12 +177,14 @@ impl Computer {
             sending: None,
             turn: None,
             asked: HashMap::new(),
+            given: HashSet::new(),
             latest: None,
             needs: HashSet::new(),
             doing: None,
             stops: None,
             is_stopping: false,
             hushed_at: None,
+            date: SystemTime::UNIX_EPOCH,
         }
     }
 
@@ -202,7 +206,7 @@ impl Computer {
         }
         self.floor.is_reading = true;
         self.floor.asked_at = Some(now);
-        let day = humantime::format_rfc3339_seconds(SystemTime::now()).to_string();
+        let day = humantime::format_rfc3339_seconds(self.date).to_string();
         let day = day.split('T').next().unwrap_or_default();
         let target = format!("/api/desk/floor?day={day}T00%3A00%3A00Z");
         Some(Act::read(Ask::Floor, target))
@@ -257,6 +261,7 @@ impl Computer {
         })?;
         sending.is_asked = true;
         sending.again = None;
+        sending.message.fails_since.get_or_insert(now);
         let message = &sending.message.out;
         let body = serde_json::json!({ "id": message.id, "text": message.text });
         Some(Act::Ask {
@@ -317,6 +322,7 @@ impl Computer {
                 acts
             }
             429 => {
+                message.fails_since = None;
                 let busy = message.is_busy();
                 sending.again = Some(now + BUSY_FOR);
                 self.sending = Some(sending);
@@ -341,7 +347,6 @@ impl Computer {
     }
 
     fn tries_again(&mut self, mut sending: Sending, now: Instant) -> Vec<Act> {
-        sending.message.fails_since.get_or_insert(now);
         sending.again = Some(now + FAILED_FOR);
         self.sending = Some(sending);
         Vec::new()
@@ -355,6 +360,7 @@ impl Computer {
         let mut events = vec![Event::Kept { id }];
         events.extend(reply.clock.comes_to(Step::Kept, now));
         self.asked.insert(id, !sending.is_stopped);
+        let is_wanted = !sending.is_stopped;
         if sending.is_stopped {
             self.stops = Some((now + STOPS_WITHIN, now));
             events.push(Event::Stopped { id });
@@ -367,10 +373,13 @@ impl Computer {
                 kept_at: now,
                 has_begun: false,
                 over_at: None,
-                has_answered: false,
             });
         }
         let mut acts: Vec<Act> = events.into_iter().map(Act::Tell).collect();
+        if is_wanted {
+            let since = self.rows.after(id);
+            acts.extend(self.tells(since, false, now));
+        }
         acts.extend(self.read(now));
         acts.extend(self.read_floor(now));
         acts
@@ -435,48 +444,14 @@ impl Computer {
         let read_at = self.rows.read_at();
         let is_hushed = self.hushed_at.is_some();
         self.hushed_at.take_if(|at| read_at >= Some(*at));
-        let mut acts = Vec::new();
-        for row in new {
-            let answered = row.answers().map(|asked| {
-                self.asked
-                    .iter()
-                    .find(|(id, _)| names(asked, **id))
-                    .map(|(id, is_wanted)| (*id, *is_wanted))
-            });
-            let is_wanted = match answered {
-                None => !is_hushed,
-                Some(asked) => asked.is_some_and(|(_, is_wanted)| is_wanted),
-            };
-            if !is_wanted {
-                continue;
-            }
-            let turn = self.turn.as_mut().filter(|turn| match answered {
-                None => true,
-                Some(asked) => asked.is_some_and(|(id, _)| id == turn.reply.clock.id),
-            });
-            if row.has_failed() {
-                if let Some(turn) = turn {
-                    let id = turn.reply.clock.id;
-                    self.turn = None;
-                    let why = row.text().to_owned();
-                    acts.push(Act::Tell(Event::Failed { id, why }));
-                }
-                continue;
-            }
-            if !row.is_said() {
-                continue;
-            }
-            match turn {
-                Some(turn) => {
-                    turn.has_answered = true;
-                    acts.extend(own_words(Some(&mut turn.reply.clock), row.text(), now));
-                }
-                None => acts.extend(own_words(self.latest.as_mut(), row.text(), now)),
-            }
-            if let Some(turn) = self.turn.take_if(|turn| turn.has_answered) {
-                acts.push(self.ends(turn, End::Whole));
-            }
+        if let Some(sending) = &mut self.sending
+            && sending.message.out.state == Standing::Held
+            && sending.again.is_some()
+            && self.rows.has(sending.message.id())
+        {
+            sending.again = Some(now);
         }
+        let mut acts = self.tells(new, is_hushed, now);
         let is_read = |turn: &Turn| {
             turn.over_at
                 .is_some_and(|over| read_at.is_some_and(|read| read >= over))
@@ -485,6 +460,71 @@ impl Computer {
             acts.push(self.ends(turn, End::Later));
         }
         acts
+    }
+
+    /// Tells what is wanted of `rows`, which the agent is hushed for or not.
+    /// What follows a message that isn't known to be kept is left until it is.
+    fn tells(&mut self, rows: Vec<Row>, is_hushed: bool, now: Instant) -> Vec<Act> {
+        let mut acts = Vec::new();
+        for row in rows {
+            let is_early = self
+                .sending
+                .as_ref()
+                .is_some_and(|sending| self.rows.follows(&row, sending.message.id()) == Some(true));
+            if is_early || self.given.contains(&row.id) {
+                continue;
+            }
+            let is_of_turn = self.is_of_turn(&row, is_hushed);
+            if row.has_failed() {
+                if let Some(turn) = self.turn.take_if(|_| is_of_turn) {
+                    let id = turn.reply.clock.id;
+                    let why = row.text().to_owned();
+                    self.given.insert(row.id);
+                    acts.push(Act::Tell(Event::Failed { id, why }));
+                }
+                continue;
+            }
+            let is_wanted = is_of_turn
+                || match row.answers() {
+                    None => !is_hushed,
+                    Some(asked) => self.wants(asked) == Some(true),
+                };
+            if !is_wanted || !row.is_said() {
+                continue;
+            }
+            match self.turn.take_if(|_| is_of_turn) {
+                Some(mut turn) => {
+                    acts.extend(own_words(Some(&mut turn.reply.clock), row.text(), now));
+                    acts.push(self.ends(turn, End::Whole));
+                }
+                None => acts.extend(own_words(self.latest.as_mut(), row.text(), now)),
+            }
+            self.given.insert(row.id);
+        }
+        acts
+    }
+
+    /// Whether `row` answers the turn under way. The computer names no message
+    /// in what it keeps of a phone's turn, or the one whose turn the message
+    /// joined: the answer is what comes after the message.
+    fn is_of_turn(&self, row: &Row, is_hushed: bool) -> bool {
+        self.turn.as_ref().is_some_and(|turn| {
+            let id = turn.reply.clock.id;
+            match (row.answers(), self.rows.follows(row, id)) {
+                (Some(asked), _) if names(asked, id) => true,
+                (Some(asked), follows) => follows == Some(true) && self.wants(asked) != Some(false),
+                (None, follows) => follows.unwrap_or(!is_hushed),
+            }
+        })
+    }
+
+    /// Whether the answer to the message kept as `asked` is wanted, if it is
+    /// one of this conversation's.
+    fn wants(&self, asked: &str) -> Option<bool> {
+        self.asked
+            .iter()
+            .find(|(id, _)| names(asked, **id))
+            .map(|(_, is_wanted)| *is_wanted)
     }
 
     fn ends(&mut self, turn: Turn, how: End) -> Act {
@@ -591,22 +631,24 @@ impl Computer {
     }
 
     /// Gives up what isn't worth sending any more. What is being sent may
-    /// arrive yet.
+    /// have arrived.
     fn expires(&mut self, now: Instant) -> Vec<Act> {
         let late = self
             .sending
-            .take_if(|sending| self.messages.is_too_late(&sending.message, now))
-            .map(|sending| sending.left());
-        late.map(|out| self.messages.give_up(out))
-            .into_iter()
-            .chain(self.messages.expire(now))
-            .map(Act::Tell)
-            .collect()
+            .take_if(|sending| self.messages.is_too_late(&sending.message, now));
+        let given_up = late
+            .iter()
+            .map(|late| Act::GiveUp(Ask::Say(late.message.id())));
+        let mut acts: Vec<Act> = given_up.collect();
+        acts.extend(late.map(|late| Act::Tell(self.messages.give_up(late.left()))));
+        acts.extend(self.messages.expire(now).into_iter().map(Act::Tell));
+        acts
     }
 }
 
 impl Talk for Computer {
-    fn takes(&mut self, input: Input, now: Instant) -> Vec<Act> {
+    fn takes(&mut self, input: Input, now: Instant, date: SystemTime) -> Vec<Act> {
+        self.date = date;
         let mut acts = match input {
             Input::Say(message) => {
                 self.messages.say(message);
@@ -675,5 +717,17 @@ impl Talk for Computer {
     fn outbox(&self) -> Vec<Outgoing> {
         let under_way = self.sending.as_ref().map(Sending::left);
         self.messages.as_outbox(under_way)
+    }
+
+    fn closes(&mut self) -> Vec<Outgoing> {
+        let is_stuck = self.messages.stuck_since.is_some();
+        let said = self
+            .sending
+            .take_if(|sending| sending.message.is_spoken && is_stuck);
+        if let Some(said) = said {
+            self.messages.give_up(said.left());
+        }
+        self.messages.close();
+        self.outbox()
     }
 }

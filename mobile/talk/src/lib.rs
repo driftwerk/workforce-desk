@@ -30,7 +30,7 @@ use desk_mobile_core::{Unanswered, Why, Wire};
 use desk_mobile_link::Answer;
 use serde_json::Map;
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep_until};
 use uuid::Uuid;
 
@@ -52,6 +52,7 @@ enum Command {
     Say { message: Outgoing, is_spoken: bool },
     Stop,
     Outbox(oneshot::Sender<Vec<Outgoing>>),
+    Close(oneshot::Sender<Vec<Outgoing>>),
 }
 
 /// A conversation that is open. Dropped, it ends at once, and what it had is
@@ -98,6 +99,7 @@ impl Conversation {
             tells,
             wire: Line::Shut,
             asks: JoinSet::new(),
+            says: None,
         };
         let conversation = Self {
             agent: agent.to_owned(),
@@ -149,10 +151,13 @@ impl Conversation {
         said.await.unwrap_or_default()
     }
 
-    /// Ends it, and hands back what [`Conversation::outbox`] has: from here
-    /// on it is the page's to send.
+    /// Ends it, and hands back every message once nothing more is sent: from
+    /// here on they are the page's. What was said and can't be sent now is the
+    /// person's to send again.
     pub async fn close(self) -> Vec<Outgoing> {
-        self.outbox().await
+        let (says, said) = oneshot::channel();
+        let _ = self.commands.send(Command::Close(says));
+        said.await.unwrap_or_default()
     }
 }
 
@@ -208,7 +213,22 @@ struct Shell {
     talk: Box<dyn Talk>,
     tells: mpsc::UnboundedSender<Event>,
     wire: Line,
-    asks: JoinSet<(Ask, Result<Answer, Unanswered>)>,
+    asks: Asks,
+    /// The latest message on its way.
+    says: Option<(Ask, AbortHandle)>,
+}
+
+type Asks = JoinSet<(Ask, Result<Answer, Unanswered>)>;
+
+/// The next answer to what was asked, but for what was given up.
+async fn answered(asks: &mut Asks) -> (Ask, Result<Answer, Unanswered>) {
+    loop {
+        match asks.join_next().await {
+            Some(Ok(answered)) => return answered,
+            Some(Err(_)) => {}
+            None => std::future::pending().await,
+        }
+    }
 }
 
 impl Shell {
@@ -232,10 +252,17 @@ impl Shell {
                         let _ = says.send(self.talk.outbox());
                         continue;
                     }
+                    Some(Command::Close(says)) => {
+                        let left = self.talk.closes();
+                        self.wire = Line::Shut;
+                        self.asks.shutdown().await;
+                        let _ = says.send(left);
+                        return;
+                    }
                     None => return,
                 },
                 input = self.wire.next() => input,
-                Some(Ok((ask, answer))) = self.asks.join_next() => Input::Answered(ask, answer),
+                (ask, answer) = answered(&mut self.asks) => Input::Answered(ask, answer),
                 () = wakes => Input::Woken,
             };
             self.takes(input);
@@ -243,7 +270,7 @@ impl Shell {
     }
 
     fn takes(&mut self, input: Input) {
-        for act in self.talk.takes(input, Instant::now()) {
+        for act in self.talk.takes(input, Instant::now(), SystemTime::now()) {
             match act {
                 Act::Tell(event) => {
                     let _ = self.tells.send(event);
@@ -258,7 +285,15 @@ impl Shell {
                     body,
                 } => {
                     let answer = self.way.ask(method, target, body);
-                    self.asks.spawn(async move { (ask, answer.await) });
+                    let asked = self.asks.spawn(async move { (ask, answer.await) });
+                    if let Ask::Say(_) = ask {
+                        self.says = Some((ask, asked));
+                    }
+                }
+                Act::GiveUp(ask) => {
+                    if let Some((_, asked)) = self.says.take_if(|(says, _)| *says == ask) {
+                        asked.abort();
+                    }
                 }
             }
         }

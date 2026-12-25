@@ -99,6 +99,8 @@ pub enum Came {
 #[derive(Debug, Default)]
 pub struct Rows {
     seen: HashSet<String>,
+    /// What was there before the conversation began.
+    before: HashSet<String>,
     latest: Vec<Row>,
     /// Whether what was there before the conversation began is known.
     pub is_known: bool,
@@ -166,6 +168,9 @@ impl Rows {
             .filter_map(|row| serde_json::from_value(row).ok())
             .collect();
         let is_first = !std::mem::replace(&mut self.is_known, true);
+        if is_first {
+            self.before = self.latest.iter().map(|row| row.id.clone()).collect();
+        }
         let new = self
             .latest
             .iter()
@@ -186,6 +191,27 @@ impl Rows {
 
     pub fn has(&self, id: Uuid) -> bool {
         self.latest.iter().any(|row| row.is_copy(id))
+    }
+
+    /// Whether `row` comes after the message `id`; unknown when that isn't
+    /// among the latest.
+    pub fn follows(&self, row: &Row, id: Uuid) -> Option<bool> {
+        let asked = self.latest.iter().position(|kept| kept.is_copy(id))?;
+        let at = self.latest.iter().position(|kept| kept.id == row.id);
+        Some(at.is_some_and(|at| at > asked))
+    }
+
+    /// What came after the message `id` in this conversation.
+    pub fn after(&self, id: Uuid) -> Vec<Row> {
+        self.latest
+            .iter()
+            .filter(|row| !self.before.contains(&row.id) && self.follows(row, id) == Some(true))
+            .cloned()
+            .collect()
+    }
+
+    pub fn last_id(&self) -> Option<&str> {
+        self.latest.last().map(|row| row.id.as_str())
     }
 
     /// The agent's last word in answer to `id`, or the one kept as `reply`.

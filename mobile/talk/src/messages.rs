@@ -68,6 +68,8 @@ pub struct Message {
     /// Since when sending it has failed.
     pub fails_since: Option<Instant>,
     pub is_said_busy: bool,
+    /// Whether the person sends it again, whatever became of it before.
+    pub is_again: bool,
 }
 
 impl Message {
@@ -78,6 +80,7 @@ impl Message {
             is_spoken,
             fails_since: None,
             is_said_busy: false,
+            is_again: false,
         }
     }
 
@@ -172,7 +175,11 @@ impl Messages {
                     why: None,
                     ..out
                 };
-                Message { out, ..message }
+                Message {
+                    out,
+                    is_again: true,
+                    ..message
+                }
             }
             _ => return,
         };
@@ -233,6 +240,17 @@ impl Messages {
                 self.settle(out, Standing::Refused, Some(NOT_SENT.to_owned()));
                 Event::NotSent { id }
             }
+        }
+    }
+
+    /// Gives up what was said and can't be sent now, as there is no later.
+    pub fn close(&mut self) {
+        let (said, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|message| message.is_spoken && self.stuck_since.is_some());
+        self.waiting = waiting.into();
+        for message in said {
+            self.give_up(message.out);
         }
     }
 

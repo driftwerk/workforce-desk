@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use desk_mobile_core::Unanswered;
 use desk_mobile_link::Answer;
 use tokio::time::Instant;
@@ -47,6 +49,8 @@ pub enum Act {
         target: String,
         body: Option<String>,
     },
+    /// Not to be asked any more.
+    GiveUp(Ask),
 }
 
 impl Act {
@@ -63,13 +67,17 @@ impl Act {
 /// The rules of a conversation with an agent at one kind of place, which
 /// hold no connection and no clock.
 pub trait Talk: Send {
-    fn takes(&mut self, input: Input, now: Instant) -> Vec<Act>;
+    fn takes(&mut self, input: Input, now: Instant, date: SystemTime) -> Vec<Act>;
 
     /// When it is to be [`Input::Woken`], if nothing happens before.
     fn due(&self) -> Option<Instant>;
 
     /// Every message it was given or that was said, and how it stands.
     fn outbox(&self) -> Vec<Outgoing>;
+
+    /// The same as it is handed back for good: what was said and can't be sent
+    /// now isn't sent later.
+    fn closes(&mut self) -> Vec<Outgoing>;
 }
 
 /// An answer as it is given to the person.

@@ -42,6 +42,18 @@ struct Inside {
     floor: Value,
     says: VecDeque<Meets>,
     stops: VecDeque<Meets>,
+    given_up: usize,
+}
+
+/// Counts what was asked and not waited for to its end.
+struct Waits(Option<Arc<Place>>);
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        if let Some(place) = self.0.take() {
+            place.inside().given_up += 1;
+        }
+    }
 }
 
 pub struct Place {
@@ -117,6 +129,10 @@ impl Place {
 
     pub fn next_stop(&self, meets: Meets) {
         self.inside().stops.push_back(meets);
+    }
+
+    pub fn given_up(&self) -> usize {
+        self.inside().given_up
     }
 
     pub fn dialed(&self) -> Vec<String> {
@@ -201,6 +217,7 @@ impl Way for Reach {
                 None => Meets::Answer(200, json!({ "messages": inside.rows, "more": false })),
             },
         };
+        let place = Arc::clone(&self.0);
         Box::pin(async move {
             sleep(Duration::from_millis(1)).await;
             match meets {
@@ -211,7 +228,10 @@ impl Way for Reach {
                 }),
                 Meets::NeverLeaves => Err(Unanswered::new(Why::NeverLeft, "away")),
                 Meets::Lost => Err(Unanswered::new(Why::Unknown, "lost")),
-                Meets::Never => std::future::pending().await,
+                Meets::Never => {
+                    let _waits = Waits(Some(place));
+                    std::future::pending().await
+                }
             }
         })
     }
