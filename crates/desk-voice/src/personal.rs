@@ -126,6 +126,11 @@ pub trait Judge: Send {
     /// `commit` records it as heard, so it can adapt the voiceprint and be
     /// what a short word that follows is verified with.
     fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged;
+    /// Records it as heard, as `verify` does, for a caller with no use for the
+    /// audio: nothing is waited for.
+    fn admits(&mut self, from: u64, to: u64, lead: Option<u64>) -> bool {
+        matches!(self.verify(from, to, lead, true), Judged::You { .. })
+    }
     /// Something the person should hear about, once: what is no longer
     /// working.
     fn notice(&mut self) -> Option<String> {
@@ -342,6 +347,10 @@ impl Personal {
                 }
             }
         }
+        if e.running != Running::Idle && e.extractor.behind() {
+            e.extractor.end();
+            e.running = Running::Idle;
+        }
     }
 
     fn extract_speech(&mut self, on: bool) {
@@ -352,12 +361,13 @@ impl Personal {
             return;
         };
         e.running = match (on, e.running) {
-            (true, Running::Idle) => {
-                e.extractor.begin(at, before);
-                Running::Speaking
-            }
+            (true, Running::Idle) if e.extractor.begin(at, before) => Running::Speaking,
+            (true, Running::Idle) => Running::Idle,
             (true, _) => Running::Speaking,
-            (false, Running::Speaking) => Running::Tail(end + EXTRACT_TAIL),
+            (false, Running::Speaking) => {
+                e.extractor.flush();
+                Running::Tail(end + EXTRACT_TAIL)
+            }
             (false, running) => running,
         };
     }
@@ -413,6 +423,21 @@ impl Personal {
             adapted_centroid(&self.enrolled, &self.adapted),
             self.cohort.clone(),
         );
+    }
+
+    /// `[from, to)` weighed, if it is the person's; recorded as heard if
+    /// `commit`.
+    fn judge(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Option<Weighed> {
+        let w = self.weigh(from, to, lead, self.thresholds.frame())?;
+        let threshold = self.thresholds.utterance_for(w.seconds);
+        if w.score < threshold {
+            return None;
+        }
+        if commit {
+            self.last_theirs = Some(from..to);
+            self.adapt(&w, threshold);
+        }
+        Some(w)
     }
 
     /// What `[from, to)` comes to, before any threshold decides it: personal
@@ -503,17 +528,9 @@ impl Judge for Personal {
     }
 
     fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged {
-        let Some(w) = self.weigh(from, to, lead, self.thresholds.frame()) else {
+        let Some(w) = self.judge(from, to, lead, commit) else {
             return Judged::Someone;
         };
-        let threshold = self.thresholds.utterance_for(w.seconds);
-        if w.score < threshold {
-            return Judged::Someone;
-        }
-        if commit {
-            self.last_theirs = Some(from..to);
-            self.adapt(&w, threshold);
-        }
         let audio = if commit {
             self.extracted(from, to, &w.spans).unwrap_or(w.audio)
         } else {
@@ -522,10 +539,14 @@ impl Judge for Personal {
         Judged::You { audio }
     }
 
+    fn admits(&mut self, from: u64, to: u64, lead: Option<u64>) -> bool {
+        self.judge(from, to, lead, true).is_some()
+    }
+
     fn notice(&mut self) -> Option<String> {
         let e = self.extraction.as_mut()?;
-        (e.extractor.behind() && !std::mem::replace(&mut e.told, true)).then(|| {
-            "Only my voice couldn't keep up with separating voices, so it is listening without."
+        (e.extractor.has_given_up() && !std::mem::replace(&mut e.told, true)).then(|| {
+            "Only my voice couldn't keep up with separating voices, so it is listening without for now."
                 .to_string()
         })
     }
@@ -730,21 +751,109 @@ mod tests {
         struct Slow;
         impl crate::extract::Denoiser for Slow {
             fn run(&mut self, _: &[f32]) -> Vec<f32> {
-                std::thread::sleep(std::time::Duration::from_millis(500));
                 Vec::new()
             }
             fn reset(&mut self) {}
+            fn timed_run(&mut self, _: &[f32]) -> (Vec<f32>, std::time::Duration) {
+                (Vec::new(), std::time::Duration::from_secs(5))
+            }
         }
         let mut p = personal().with_extractor(Extractor::start(Box::new(Slow)));
         p.speaking(true);
         feed(&mut p, 0.0, 3.0);
-        assert!(p.notice().is_some());
+        let told = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            p.notice().is_some()
+        });
+        assert!(told);
         assert_eq!(p.notice(), None, "once");
         p.speaking(false);
         let Judged::You { audio } = p.verify(0, 3 * SECOND as u64, None, true) else {
             panic!("the person is heard");
         };
         assert!(audio.iter().all(|s| *s == 0.0), "raw");
+    }
+
+    /// Speech of `level`, two seconds long, begun in the tail of what came
+    /// before if it is still going, and what it is judged to be.
+    fn says(p: &mut Personal, level: f32) -> Judged {
+        let from = p.heard.end();
+        p.speaking(true);
+        for _ in 0..20 {
+            feed(p, level, 0.1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        p.speaking(false);
+        p.verify(from, p.heard.end(), None, true)
+    }
+
+    fn marked(judged: Judged) -> bool {
+        let Judged::You { audio } = judged else {
+            panic!("the person is heard");
+        };
+        audio.iter().all(|s| *s == 9.0)
+    }
+
+    #[test]
+    fn extraction_that_gave_up_starts_again_later_and_is_told_of_once() {
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Marks)));
+        for round in 0..2 {
+            p.speaking(true);
+            feed(&mut p, 0.0, 11.0);
+            assert_eq!(p.notice().is_some(), round == 0, "told the first time");
+            assert_eq!(p.notice(), None);
+            p.speaking(false);
+            assert!(!marked(says(&mut p, 0.0)), "raw while it waits");
+            assert_eq!(says(&mut p, 0.8), Judged::Someone);
+            feed(&mut p, 0.0, 30.0 * f32::from(1u8 << round));
+            assert!(marked(says(&mut p, 0.0)), "extracted again, round {round}");
+            assert_eq!(says(&mut p, 0.8), Judged::Someone);
+            assert_eq!(p.notice(), None);
+            feed(&mut p, 0.0, 2.0);
+        }
+    }
+
+    #[test]
+    fn the_end_of_speech_has_what_is_gathered_run() {
+        struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl crate::extract::Denoiser for Counting {
+            fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                samples.to_vec()
+            }
+            fn reset(&mut self) {}
+        }
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Counting(calls.clone()))));
+        p.speaking(true);
+        feed(&mut p, 0.0, 0.05);
+        p.speaking(false);
+        let run = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            calls.load(std::sync::atomic::Ordering::SeqCst) == 1
+        });
+        assert!(run);
+    }
+
+    #[test]
+    fn admitting_speech_waits_for_no_extraction() {
+        struct Held(std::sync::mpsc::Receiver<()>);
+        impl crate::extract::Denoiser for Held {
+            fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+                let _ = self.0.recv_timeout(std::time::Duration::from_secs(5));
+                samples.to_vec()
+            }
+            fn reset(&mut self) {}
+        }
+        let (release, held) = std::sync::mpsc::channel();
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Held(held))));
+        p.speaking(true);
+        feed(&mut p, 0.0, 3.0);
+        let asked = std::time::Instant::now();
+        assert!(p.admits(0, 3 * SECOND as u64, None));
+        assert!(asked.elapsed() < crate::extract::WAIT);
+        assert_eq!(p.adapted().len(), 1, "heard all the same");
+        drop(release);
     }
 
     #[test]
