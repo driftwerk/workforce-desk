@@ -121,7 +121,12 @@ impl App {
     }
 
     fn save_all(&self, id: Uuid) {
-        let outbox = r#"[{"state":"waiting"},{"state":"kept"},{"state":"waiting","tried":true}]"#;
+        let outbox = r#"[
+            {"state":"waiting"},
+            {"state":"kept"},
+            {"state":"waiting","tried":true},
+            {"state":"held","tried":true,"why":"Busy"}
+        ]"#;
         for (name, value) in [
             (Name::Desk, "{}"),
             (Name::Chat, "[]"),
@@ -198,7 +203,11 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
     let outbox = app.computers.read(again, Name::Outbox).unwrap().unwrap();
     let outbox: Vec<Value> = serde_json::from_str(&outbox).unwrap();
     let states = outbox.iter().map(|m| m["state"].as_str().unwrap());
-    assert_eq!(states.collect::<Vec<_>>(), ["waiting", "kept", "unsure"]);
+    assert_eq!(
+        states.collect::<Vec<_>>(),
+        ["waiting", "kept", "unsure", "unsure"]
+    );
+    assert!(outbox.iter().all(|m| m.get("why").is_none()));
     assert!(!app.has(again, Name::Chat));
     let introduced = phone.desk.introduced.lock().unwrap().clone();
     assert_eq!(introduced[0], introduced[1]);
@@ -254,7 +263,7 @@ async fn what_was_never_sent_is_counted_as_it_is_erased() {
     app.save_all(id);
     app.computers.reconnect(id).unwrap();
     let computer = app.until_link(LinkState::Removed).await;
-    assert_eq!((computer.unsent, computer.unsure), (1, 1));
+    assert_eq!((computer.unsent, computer.unsure), (1, 2));
     for name in [Name::Desk, Name::Chat, Name::Outbox] {
         assert!(!app.has(id, name), "{name:?}");
     }

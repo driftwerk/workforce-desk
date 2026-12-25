@@ -39,6 +39,8 @@ export interface Fresh {
   /** How the last reading of what waits on the person went, since it
    *  connected. */
   needs: Reading;
+  /** The same of its floor alone: its bosses, and what they are doing. */
+  floor: Reading;
   /** The same of its agents. */
   agents: Reading;
   /** Whether its Desk has a session's conversation to read; null until it
@@ -46,7 +48,7 @@ export interface Fresh {
   conversations: boolean | null;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", agents: "unread", conversations: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
 
 /** How an answer the person gave stands: on its way, one only their
  *  computer can take, or not taken. */
@@ -101,11 +103,17 @@ const reading = (what: string, read: (hub: HubRef) => Promise<Partial<Desk>>): (
     }
   });
 
-export const readFloor = reading("the floor", async (hub) => ({ floor: await floorOf(hub).floor(startOfLocalDay()) }));
+const readBosses = reading("the floor", async (hub) => ({ floor: await floorOf(hub).floor(startOfLocalDay()) }));
+
+export const readFloor = async (id: string): Promise<boolean> => {
+  const read = await readBosses(id);
+  freshen(id, { floor: read ? "read" : "failed" });
+  return read;
+};
 
 const readRoster = reading("the person’s agents", async (hub) => {
-  const { agents } = await hubCall<{ agents: { id: string; name?: string | null; default?: boolean }[] }>(hub, "GET", "/api/agents");
-  return { agents: agents.map((a) => ({ id: a.id, name: a.name || a.id, default: !!a.default })) };
+  const { agents } = await hubCall<{ agents: (Pick<Listed, "id" | "takesPhoneMessages"> & { name?: string | null; default?: boolean })[] }>(hub, "GET", "/api/agents");
+  return { agents: agents.map((a) => ({ id: a.id, name: a.name || a.id, default: !!a.default, takesPhoneMessages: a.takesPhoneMessages })) };
 });
 
 export const readAgents = async (id: string): Promise<void> => freshen(id, { agents: (await readRoster(id)) ? "read" : "failed" });

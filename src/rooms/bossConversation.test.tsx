@@ -33,7 +33,8 @@ import { parsePropose, propose } from "../theme/proposal";
 import { useProposals } from "../theme/proposals";
 import { useUi } from "../shell/ui";
 
-vi.mock("@workforce/rich", () => ({
+vi.mock("@workforce/rich", async (real) => ({
+  ...(await real<typeof import("@workforce/rich")>()),
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
   RichMarkdown: ({ text }: { text: string }) => text,
 }));

@@ -6,6 +6,9 @@ export interface Listed {
   name: string;
   /** Whether it's the person's own. */
   default: boolean;
+  /** Whether its computer passes it a phone's messages. An older one
+   *  doesn't say: then it does to its bosses alone. */
+  takesPhoneMessages?: boolean;
 }
 
 /** What a computer said of its agents. */
@@ -23,16 +26,18 @@ export interface Agent {
   name: string | null;
   /** Its standing as a boss, if it is one. */
   boss: BossView | null;
-  /** Whether it `takes` a phone's messages: a computer passes them to its
-   *  bosses alone, so any other is `readOnly`; `gone` from there; or
-   *  `unknown` until its computer has said. */
+  /** Whether it `takes` a phone's messages, or its conversation is
+   *  `readOnly` here; `gone` from its computer; or `unknown` until that has
+   *  said. */
   reach: "takes" | "readOnly" | "gone" | "unknown";
 }
 
 const reachOf = ({ floor, agents }: Roster, id: string, boss: BossView | null): Agent["reach"] => {
-  if (boss) return "takes";
+  const listed = agents?.find((a) => a.id === id);
+  const takes = listed?.takesPhoneMessages ?? (boss ? true : undefined);
+  if (takes !== undefined) return takes ? "takes" : "readOnly";
   if (!floor || !agents) return "unknown";
-  return agents.some((a) => a.id === id) ? "readOnly" : "gone";
+  return listed ? "readOnly" : "gone";
 };
 
 /** Agent `id`, last known here by the name `was`. */
@@ -50,9 +55,12 @@ export const agentsOn = (roster: Roster = {}, also: Iterable<string> = []): stri
 export const isMain = (boss: BossView | null): boolean => boss?.scope.kind === "ungrouped";
 
 /** Who the person talks to until they choose: the boss over everything in no
- *  group with a boss of its own, else their own agent where it is a boss. */
-export const firstOf = ({ floor, agents, own }: Roster = {}): string | null => {
+ *  group with a boss of its own, else their own agent where it takes a phone's
+ *  messages. */
+export const firstOf = (roster: Roster = {}): string | null => {
+  const { floor, agents, own } = roster;
+  if (!floor) return null;
+  const main = floor.bosses?.find(isMain);
   const theirs = agents ? agents.find((a) => a.default)?.id : own;
-  const bosses = floor?.bosses ?? [];
-  return (bosses.find(isMain) ?? bosses.find((b) => b.agent === theirs))?.agent ?? null;
+  return main?.agent ?? (theirs && agentOn(roster, theirs).reach === "takes" ? theirs : null);
 };

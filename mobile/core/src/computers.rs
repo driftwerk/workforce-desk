@@ -570,9 +570,10 @@ fn doubted(outbox: String) -> String {
         let is_on_its_way = message
             .get("state")
             .and_then(Value::as_str)
-            .is_some_and(|state| matches!(state, "waiting" | "sending"));
+            .is_some_and(|state| matches!(state, "waiting" | "sending" | "held"));
         if is_on_its_way && message.get("tried") == Some(&Value::Bool(true)) {
             message.insert("state".into(), "unsure".into());
+            message.remove("why");
         }
     }
     serde_json::to_string(&messages).unwrap_or(outbox)

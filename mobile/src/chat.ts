@@ -9,7 +9,7 @@ import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
 import { readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer } from "./native";
-import { changed, isCopy, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { changed, isCopy, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { restore, save, saveSoon } from "./saved";
 import { takingTurns } from "./turns";
@@ -50,6 +50,8 @@ interface Chats {
 export const useChats = create<Chats>(() => ({ chats: {}, drafts: {}, outboxes: {} }));
 
 const KEPT_MESSAGES = 50;
+/** How many conversations are kept of a computer, the last used of them. */
+const KEPT_CHATS = 20;
 const PAGE = 50;
 const HELD_MS = 3_000;
 const BUSY_MS = 15_000;
@@ -71,11 +73,14 @@ const patch = (key: string, change: Partial<Chat>): void => {
   useChats.setState(({ chats }) => ({ chats: { ...chats, [key]: { ...(chats[key] ?? NO_CHAT), ...change } } }));
 };
 
-/** Changes what is kept of a conversation, and its agent's name with it. */
+/** Changes what is kept of a conversation, and its agent's name with it;
+ *  writes nothing when that is as it was. */
 const patchTalked = (key: string, change: Partial<Talked>): void => {
   const { place, id } = partsOf(key);
-  if (!isOpen(place)) return;
-  patch(key, { ...change, name: agentOn(useLive.getState().desks[place], id, chatOf(key).name).name });
+  const was = chatOf(key);
+  const { name, used, read } = { ...was, ...change, name: agentOn(useLive.getState().desks[place], id, was.name).name };
+  if (!isOpen(place) || (name === was.name && used === was.used && read === was.read)) return;
+  patch(key, { name, used, read });
   saveSoon(place, "chat", () => keptOn(place));
 };
 
@@ -148,7 +153,6 @@ export const readChat = takingTurns(async (key) => {
     await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
   } catch (e) {
     await unread(key, e);
-    if (isMissing(e)) await patchOutbox(key, (box) => settled(box, [], kept));
   }
 });
 
@@ -305,13 +309,20 @@ interface Kept {
   agents: Record<string, Talked>;
 }
 
-const keptOn = (place: string): Kept => ({
-  agents: Object.fromEntries(
-    Object.entries(useChats.getState().chats)
-      .filter(([key]) => partsOf(key).place === place)
-      .map(([key, { name, used, read }]) => [partsOf(key).id, { name, used, read: read && endOf(read, KEPT_MESSAGES) }]),
-  ),
-});
+/** The last used, and any a message is still held for. */
+const keptOn = (place: string): Kept => {
+  const { chats, outboxes } = useChats.getState();
+  const waitedIn = new Set(outboxes[place]?.map((m) => m.agent));
+  return {
+    agents: Object.fromEntries(
+      Object.entries(chats)
+        .filter(([key]) => partsOf(key).place === place)
+        .sort(([, a], [, b]) => b.used - a.used)
+        .filter(([key], i) => i < KEPT_CHATS || waitedIn.has(partsOf(key).id))
+        .map(([key, { name, used, read }]) => [partsOf(key).id, { name, used, read: read && endOf(read, KEPT_MESSAGES) }]),
+    ),
+  };
+};
 
 /** What was `kept`. An earlier version kept one conversation, without whose:
  *  its replies say, else it was with whoever `desk` had answer first. */
@@ -338,20 +349,42 @@ export const restoreChat = async (place: string, desk: Desk | null): Promise<voi
 export const resume = (key: string): void => void readChat(key).then(() => sendWaiting(key));
 
 /** Resumes a computer's conversations that a message waits in, and the one
- *  the person had last. */
+ *  the person had last; not one whose agent is gone, unless there is
+ *  something to send it. */
 export const resumeChats = (place: string): void => {
   const { chats, outboxes } = useChats.getState();
   const last = latestOf(Object.fromEntries(Object.entries(chats).filter(([key]) => partsOf(key).place === place)));
-  const agent = last ? partsOf(last).id : firstOf(useLive.getState().desks[place]);
-  new Set([...(outboxes[place] ?? []).map((m) => m.agent), ...(agent ? [agent] : [])]).forEach((id) => resume(keyOf(place, id)));
+  const desk = useLive.getState().desks[place];
+  const agent = last ? partsOf(last).id : firstOf(desk);
+  [...new Set([...(outboxes[place] ?? []).map((m) => m.agent), ...(agent ? [agent] : [])])]
+    .map((id) => ({ key: keyOf(place, id), isGone: agentOn(desk, id).reach === "gone" }))
+    .filter(({ key, isGone }) => !isGone || nextOf(waitingFor(key)))
+    .forEach(({ key }) => resume(key));
 };
 
-export const forgetChats = (place: string): void => {
+/** Whether a message is the person's to settle in a conversation that isn't
+ *  `shown`. */
+export const isUnsettledElsewhere = (outboxes: Chats["outboxes"], shown: (key: string) => boolean): boolean =>
+  Object.entries(outboxes).some(([place, box]) => box.some((m) => isTheirs(m) && !shown(keyOf(place, m.agent))));
+
+const stopRetrying = (isOne: (key: string) => boolean): void =>
   [...retries].forEach(([key, timer]) => {
-    if (partsOf(key).place !== place) return;
+    if (!isOne(key)) return;
     clearTimeout(timer);
     retries.delete(key);
   });
+
+/** Lets go of all the phone holds of one agent. */
+export const forgetAgent = async (key: string): Promise<void> => {
+  const { place } = partsOf(key);
+  stopRetrying((k) => k === key);
+  useChats.setState(({ chats: { [key]: _chat, ...chats }, drafts: { [key]: _draft, ...drafts } }) => ({ chats, drafts }));
+  saveSoon(place, "chat", () => keptOn(place));
+  await patchOutbox(key, () => NO_MESSAGES);
+};
+
+export const forgetChats = (place: string): void => {
+  stopRetrying((key) => partsOf(key).place === place);
   useChats.setState(({ chats, drafts, outboxes: { [place]: _box, ...outboxes } }) => ({
     chats: withoutPlace(chats, place),
     drafts: withoutPlace(drafts, place),
