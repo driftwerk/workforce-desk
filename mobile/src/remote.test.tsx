@@ -629,6 +629,19 @@ describe("a message to a workspace", () => {
     expect(hub.askedOf("scout")).toEqual(["From before", "Behind it"]);
   });
 
+  it("that may have been sent frees what waits behind it, by whichever read shows it", async () => {
+    const hub = joins("w");
+    const lost = { id: `${ID}7`, agent: "scout", text: "From before", at: ago(3_600_000), triedAt: ago(3_600_000), state: "unsure", tried: true };
+    native.saved.set("w/outbox", JSON.stringify([lost, { id: `${ID}8`, agent: "scout", text: "Behind it", at: ago(60_000), state: "waiting", tried: false }]));
+    await open();
+    await pass(20_000);
+    expect(screen.getByText("Waiting for the one above")).toBeDefined();
+    hub.keep("scout", { from: "user", text: "From before", client_id: `${ID}7` });
+    await has(() => hub.deliver("scout", "News"));
+    await pass(1_000);
+    expect(hub.askedOf("scout")).toEqual(["From before", "Behind it"]);
+  });
+
   it("the person has sent again while it was looked for stays on its way", async () => {
     const hub = joins("w");
     leaves({ at: ago(3_600_000), triedAt: ago(3_600_000), state: "unsure", tried: true, why: GONE });
@@ -1174,6 +1187,128 @@ describe("a message a workspace kept and never answered", () => {
     hub.keep("scout", { text: "I am" });
     await pass(60_000);
     expect(sentTo(hub)).toHaveLength(2);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  /** Has it asked for again, while its agent works on something else. */
+  const duringAnother = async (hub: RemoteHub): Promise<void> => {
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    await has(() => hub.begin("scout", "another"));
+    await pass(40_000);
+    expect(screen.getByText(/^Seeing whether/)).toBeDefined();
+    expect(sentTo(hub)).toHaveLength(1);
+  };
+
+  it.each([
+    ["with nothing for it", null, ["Still there?", "Still there?"]],
+    ["with its answer", "I am", ["Still there?"]],
+  ])("waits, on the same connection, while a turn runs that ends %s", async (_how, says, asked) => {
+    const hub = joins("w");
+    const real = native.hubs.get("w")!;
+    let opened = 0;
+    native.hubs.set("w", { ...real, socket: (path, say) => (path.startsWith("/ws?") && opened++, real.socket!(path, say)) });
+    await duringAnother(hub);
+    const before = opened;
+    await pass(60_000);
+    expect(opened).toBe(before);
+    await has(() => {
+      if (says) hub.write(says);
+      hub.end();
+    });
+    await pass(60_000);
+    expect(hub.askedOf("scout")).toEqual(asked);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  it("can be let go of while a turn runs", async () => {
+    const hub = joins("w");
+    await duringAnother(hub);
+    await act(async () => void press("Don’t send"));
+    expect(waiting("w")).toEqual([]);
+    await has(() => hub.end());
+    await pass(60_000);
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("is given back after a day of turns", async () => {
+    const hub = joins("w");
+    await duringAnother(hub);
+    vi.setSystemTime(Date.now() + 86_400_000);
+    await pass(60_000);
+    expect(screen.getByText("Not sent: It waited for more than a day.")).toBeDefined();
+  });
+
+  it("still goes when the connection is lost as that is nearly found out", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    const real = native.hubs.get("w")!;
+    const { useLines } = await import("./lines");
+    let isCut = false;
+    native.hubs.set("w", {
+      ...real,
+      fetch: async (...asked) => {
+        if (!isCut && asked[1].includes("/conversations/") && useLines.getState()["w/scout"]?.isSettled) {
+          isCut = true;
+          native.cut("w");
+        }
+        return real.fetch(...asked);
+      },
+    });
+    await pass(120_000);
+    expect(isCut).toBe(true);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", "Still there?"]);
+  });
+
+  it.each(["lost on its way", "on its way as the app was closed"])("isn’t sent once it was answered while the new one was %s", async (how) => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    const isLost = how.startsWith("lost");
+    hub.does.push(isLost ? "lostBefore" : "silent");
+    for (let s = 0; s < 60 && sentTo(hub).length < 2; s++) await pass(1_000);
+    expect(sentTo(hub)).toHaveLength(2);
+    if (!isLost) {
+      expect(screen.getByText("Sending…")).toBeDefined();
+      close!();
+    }
+    hub.keep("scout", { text: "I am" });
+    if (!isLost) await open();
+    await pass(60_000);
+    expect(sentTo(hub)).toHaveLength(2);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  it("can be let go of once the new one was lost and a turn runs", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    hub.does.push("lostBefore");
+    for (let s = 0; s < 60 && sentTo(hub).length < 2; s++) await pass(1_000);
+    hub.begin("scout", "another");
+    await pass(30_000);
+    expect(screen.getByText(/^Seeing whether/)).toBeDefined();
+    await act(async () => void press("Don’t send"));
     expect(waiting("w")).toEqual([]);
   });
 

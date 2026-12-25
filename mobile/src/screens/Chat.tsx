@@ -475,7 +475,7 @@ function Waiting({ place, message: m, named, behind }: { place: Place; message: 
   const desk = useLive((s) => s.desks[place.id]);
   const to = agentOn(desk, m.agent, was);
   // The conversation shows what it's sent for again.
-  const isAgain = !!m.again && !isTheirs(m);
+  const isAgain = !!m.again && (m.state === "waiting" || m.state === "held");
   return (
     <div className="outgoing">
       {!isAgain && <p className="bubble">{asRead(m.text)}</p>}

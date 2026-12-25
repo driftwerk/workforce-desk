@@ -345,7 +345,10 @@ export const readChat = takingTurns(async (key): Promise<unknown> => {
     const why = over.map((ref) => line.turns[ref]?.error).findLast(Boolean);
     if (why) patch(key, { why });
     showNoMore(key, over);
+    const unsettled = (): number => waitingFor(key).filter(isTheirs).length;
+    const were = unsettled();
     await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
+    if (unsettled() < were) void sendWaiting(key);
     void lookForGivenUp(key);
     return null;
   } catch (e) {
@@ -500,11 +503,16 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
       await now({ state: "unsure" });
       return "next";
     }
+    // It isn't there, so it's only being seen to again, and can be let go of.
+    if (again) {
+      await now({ state: "waiting", tried: false });
+      return "next";
+    }
   }
   if (again) {
     try {
       const goes = await isUnanswered(key, again);
-      if (goes === null) return RETRY_MS;
+      if (goes === null) return liveIn(lineOf(key)).length > 0 ? BUSY_MS : RETRY_MS;
       if (!goes) {
         await patchOutbox(key, (box) => without(box, id));
         return "next";
@@ -525,7 +533,7 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   await giveBackOld(key);
   if (nextOf(waitingFor(key))?.id !== id) return "next";
   const after = message.after === undefined ? (read.messages.at(-1)?.id ?? null) : message.after;
-  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), after, why: undefined, again: undefined });
+  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), after, why: undefined });
   patch(key, { why: null, problem: null });
   const sent = sendOn(key, id, text);
   const first = await sent.next();
@@ -533,10 +541,10 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   const word = first.type === "begun" ? await sent.next() : first;
   switch (word.type) {
     case "unsent":
-      await now({ state: "waiting", tried, again });
+      await now({ state: "waiting", tried });
       return RETRY_MS;
     case "busy":
-      await now({ state: "held", tried, again });
+      await now({ state: "held", tried });
       return BUSY_MS;
     case "lost":
       await now({ state: "waiting" });
@@ -647,19 +655,19 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
   await sendWaiting(key);
 };
 
-/** Whether nothing answers the kept message `id`, nor is about to; null when
- *  that can't be told just now. */
+/** Whether nothing answers the kept message `id`; null while that can't be
+ *  told, as while a turn runs, which may answer it or something else. */
 const isUnanswered = async (key: string, id: string): Promise<boolean | null> => {
   const read = async (): Promise<void> => {
     const failed = await readChat(key);
     if (failed) throw failed;
   };
+  const isLast = (): boolean => lastUnanswered(readOf(key).messages)?.message.id === id;
   await read();
-  if (lastUnanswered(readOf(key).messages)?.message.id !== id) return false;
-  const stands = await standsOn(key);
-  if (stands !== "idle") return stands === null ? null : false;
+  if (!isLast()) return false;
+  if (liveIn(lineOf(key)).length > 0 || (await standsOn(key)) !== "idle") return null;
   await read();
-  return unansweredIn(readOf(key).messages, lineOf(key))?.message.id === id;
+  return isLast() && (unansweredIn(readOf(key).messages, lineOf(key)) ? true : null);
 };
 
 /** Has `message` go as a new one, once it's sure that nothing answers it: its

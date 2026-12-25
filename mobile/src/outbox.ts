@@ -19,7 +19,7 @@ export interface Outgoing {
   after?: string | null;
   why?: string;
   /** The message a workspace kept and never answered that this is sent for
-   *  again, until it's sure that nothing answers it. */
+   *  again, only while nothing answers it. */
   again?: string;
 }
 
