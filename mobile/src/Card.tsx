@@ -5,42 +5,45 @@ import { wouldBeListed, type CardOf } from "./cards";
 import { ItemAnswers, ItemWords } from "./ItemAnswers";
 import { readNeeds, useLive } from "./live";
 import type { Computer } from "./native";
+import { isReached, isWorkspace, type Place } from "./places";
 import { Button } from "./ui";
-import { sameAsk, sameThing } from "./waiting";
+import { answersFor, sameThing, waits } from "../../src/needs/waiting";
+import { sameAsk } from "./waiting";
 
 /** Reads what waits on the person again when `cards` ask something their
  *  list doesn't have: those it still doesn't have after. */
-export const useMissing = (computer: Computer, cards: ReadonlyMap<string, CardOf>): ReadonlySet<string> => {
-  const items = useLive((s) => s.desks[computer.id]?.items);
-  const read = useLive((s) => s.fresh[computer.id]?.needs === "read");
+export const useMissing = (place: Place, cards: ReadonlyMap<string, CardOf>): ReadonlySet<string> => {
+  const items = useLive((s) => s.desks[place.id]?.items);
+  const read = useLive((s) => s.fresh[place.id]?.needs === "read");
   const [looked, setLooked] = useState<readonly string[]>([]);
   const missing = [...cards.values()].flatMap((c) => (typeof c === "object" && !items?.some((i) => i.id === c.item) ? c.item : []));
   const all = missing.join();
-  const online = computer.link === "online";
+  const online = isReached(place);
   useEffect(() => {
     if (!all || !online) return;
     let current = true;
-    void readNeeds(computer.id).then(() => current && setLooked(all.split(",")));
+    void readNeeds(place.id).then(() => current && setLooked(all.split(",")));
     return () => {
       current = false;
     };
-  }, [computer.id, online, all]);
+  }, [place.id, online, all]);
   return new Set(read ? missing.filter((id) => looked.includes(id)) : []);
 };
 
 /** What `message` asks of the person besides its words: answered here where
  *  it's an item of their list, else said where it can be. In a `writable`
  *  conversation, words answer too. */
-export function Card({ computer, message, card, missing, writable }: { computer: Computer; message: ChatMessage; card: CardOf; missing: boolean; writable: boolean }) {
+export function Card({ place, message, card, missing, writable }: { place: Place; message: ChatMessage; card: CardOf; missing: boolean; writable: boolean }) {
   const id = typeof card === "object" ? card.item : null;
-  const item = useLive((s) => (id ? s.desks[computer.id]?.items?.find((i) => i.id === id) : undefined));
-  const failed = useLive((s) => s.fresh[computer.id]?.needs === "failed");
-  if (item) return <Asked key={item.id} computer={computer} item={item} said={message.content} here={writable && !message.pointer} />;
+  const item = useLive((s) => (id ? s.desks[place.id]?.items?.find((i) => i.id === id) : undefined));
+  const failed = useLive((s) => s.fresh[place.id]?.needs === "failed");
+  if (isWorkspace(place)) return <p className="muted">The buttons for this are in Desk on your computer.</p>;
+  if (item) return <Asked key={item.id} computer={place} item={item} said={message.content} here={writable && !message.pointer} />;
   if (card === "needs") return <p className="muted">What still waits on you is in Needs you.</p>;
-  if (card === "computer") return <p className="muted">The buttons for this are in Desk on {computer.name}.</p>;
+  if (card === "computer") return <p className="muted">The buttons for this are in Desk on {place.name}.</p>;
   if (!wouldBeListed(message.at)) return null;
-  if (missing) return <p className="muted">This isn’t in Needs you now. See it in Desk on {computer.name}.</p>;
-  if (computer.link !== "online") return <p className="muted">You can answer this when {computer.name} is back.</p>;
+  if (missing) return <p className="muted">This isn’t in Needs you now. See it in Desk on {place.name}.</p>;
+  if (!isReached(place)) return <p className="muted">You can answer this when {place.name} is back.</p>;
   return failed ? <p className="muted">What waits on you couldn’t be read. Desk keeps trying.</p> : null;
 }
 
@@ -51,8 +54,6 @@ const SETTLED: Record<Exclude<NeedState, "open" | "snoozed">, string> = {
   done: "Done",
   resolved: "Settled",
 };
-
-const waits = ({ state }: Item): boolean => state === "open" || state === "snoozed";
 
 /** What `item` says that isn't in the words `said` with it. */
 const beyond = (said: string, { title, what }: Item): string => {
@@ -71,7 +72,7 @@ function Asked({ computer, item, said, here }: { computer: Computer; item: Item;
   const at = `list/${item.id}`;
   const how = useLive((s) => s.answers[`${computer.id}/${at}`]);
   const unread = useLive((s) => s.fresh[computer.id]?.needs !== "read");
-  const inNeeds = useLive((s) => !!s.desks[computer.id]?.floor?.needs.some((n) => sameThing(item, n)));
+  const inNeeds = useLive((s) => !!s.desks[computer.id]?.floor?.needs.some((n) => sameThing(item, n) && !answersFor(item, n)));
   const [seen, see] = useState(item);
   /** The item as it was when the person answered it, until it's read again. */
   const [given, give] = useState<Item | null>(null);

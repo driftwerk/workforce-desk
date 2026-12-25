@@ -149,7 +149,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const card = () => screen.getByRole("region", { name: "Needs you" });
+const card = () => within(screen.getByRole("main", { name: "Unread" })).getByRole("region", { name: "Needs you" });
 const shown = () => card().querySelector("h2")?.textContent;
 const sidebarNames = () => [...document.querySelectorAll("[data-item] .gi-name")].map((n) => n.textContent);
 const needRow = (name: string) =>

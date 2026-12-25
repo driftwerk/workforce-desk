@@ -590,7 +590,8 @@ const started = (tools: ToolCall[], name: string, now: number): ToolCall[] => {
   return [...tools, { name, done: false, startedAt: now }];
 };
 
-const newTurn = (ref: string, now: number): Turn => ({
+/** Turn `ref` from the moment it is sent, before the hub says a word of it. */
+export const newTurn = (ref: string, now: number): Turn => ({
   ref,
   replyId: null,
   text: "",
@@ -621,7 +622,7 @@ export const doneOf = (t: Turn, now: number): TurnDone | null => {
 };
 
 /** One frame of turn `ref` folded into its draft. */
-const foldTurn = (turns: Record<string, Turn>, ref: string, msg: ServerMessage, now: number): Record<string, Turn> => {
+export const foldTurn = (turns: Record<string, Turn>, ref: string, msg: ServerMessage, now: number): Record<string, Turn> => {
   const t = turns[ref] ?? newTurn(ref, now);
   const step = doing(msg);
   const working = step ? moved(t.working, step, now) : t.working;

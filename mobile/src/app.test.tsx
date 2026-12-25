@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boss, computer, item, need, nobody, priya, request, sam, says, session } from "../dev/data";
+import { boss, computer, item, need, nobody, priya, request, sam, says, session, workspace } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
+import { RemoteHub } from "../dev/remote";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
-import type { Computer } from "./native";
+import type { Computer, ConnectingStep } from "./native";
 
 let native: StubNative;
 let stop: () => void;
@@ -13,16 +14,17 @@ let stop: () => void;
 /** The app as it opens on `computers`, each with its own hub's person. */
 const open = async (...computers: [Computer, SharedHub, string][]): Promise<void> => {
   computers.forEach(([c, hub, person]) => native.add(c, hub.as(person)));
-  const [{ App }, { listenToComputers, useComputers }, { followDesks }, { restoreTheme }] = await Promise.all([
+  const [{ App }, { listenToComputers, useComputers }, { followDesks }, { restoreTheme }, { listenToWorkspaces, useWorkspaces }] = await Promise.all([
     import("./App"),
     import("./computers"),
     import("./live"),
     import("./theme"),
+    import("./workspaces"),
   ]);
   restoreTheme();
   stop = followDesks();
-  await listenToComputers();
-  await vi.waitFor(() => expect(useComputers.getState().list !== null || native.locked).toBe(true));
+  await Promise.all([listenToComputers(), listenToWorkspaces()]);
+  await vi.waitFor(() => expect((useComputers.getState().list && (useWorkspaces.getState().all || native.workspacesLocked)) || native.locked).toBeTruthy());
   await act(async () => void render(<App />));
 };
 
@@ -70,6 +72,24 @@ describe("a phone with no computer", () => {
     expect(await screen.findByText("Pick up where you left off")).toBeDefined();
   });
 
+  it("has each step of connecting one read out", async () => {
+    const read = (heading: string) => waitFor(() => expect(document.activeElement?.textContent).toBe(heading));
+    await open();
+    press("Connect my computer");
+    await read("Scan the code on your computer");
+    native.pairing = [{ type: "scanned" }, { type: "words", words: ["amber", "kite", "river"] }];
+    press("Back");
+    press("Connect my computer");
+    await read("Now allow it on your computer");
+    native.pairing = [{ type: "ended", why: "expired" }];
+    press("Cancel");
+    press("Connect my computer");
+    await read("That code has run out");
+    native.pairing = [];
+    press("Scan again");
+    await read("Scan the code on your computer");
+  });
+
   it("goes by its model, or the name the person gives it first", async () => {
     await open();
     press("Connect my computer");
@@ -91,6 +111,185 @@ describe("a phone with no computer", () => {
     native.add(computer("mac"), hubOf({}).as("sam"));
     press("Scan again");
     expect(await screen.findByText("You’re connected to Sam’s MacBook")).toBeDefined();
+  });
+});
+
+describe("a workspace", () => {
+  const CODE = { type: "waiting", code: "K7Q2XM", reached: true } as const;
+  const address = (): HTMLElement => screen.getByRole("textbox", { name: "Workspace address" });
+  const type = async (typed: string): Promise<void> => {
+    fireEvent.change(await screen.findByRole("textbox", { name: "Workspace address" }), { target: { value: typed } });
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Connect" }).disabled).toBe(false));
+    press("Connect");
+  };
+  const openSettings = async (): Promise<void> => {
+    await open([computer("mac"), hubOf({}), "sam"]);
+    press("Settings");
+    await screen.findByRole("heading", { name: "Workspaces" });
+  };
+
+  it("is connected from a phone with no computer, once it’s allowed on its page", async () => {
+    await open();
+    native.connecting = [{ type: "asking" }, CODE];
+    press("Connect a workspace");
+    await type("hub.example.com/");
+    expect(await screen.findByText("K7Q2XM")).toBeDefined();
+    expect(native.joined).toEqual(["https://hub.example.com"]);
+    expect(native.phone).toBe("iPhone 16 Pro");
+    press("Open the page");
+    await waitFor(() => expect(native.opened).toEqual(["https://hub.example.com/pair"]));
+    act(() => native.setWorkspaces({ hubs: [workspace("w")], joining: { hub: "w", address: "https://hub.example.com", name: null, step: { type: "connected" } } }));
+    expect(await screen.findByText("You’re connected to Example Works")).toBeDefined();
+    expect(screen.getByText(/Connected as Sam Example\. Its agents are in Chat/)).toBeDefined();
+    press("Done");
+    expect(await screen.findByRole("heading", { name: "Chat" })).toBeDefined();
+    tab(/Needs you/);
+    press("Settings");
+    fireEvent.click(await screen.findByRole("button", { name: /Example Works/ }));
+    expect(screen.getByRole("dialog", { name: "Example Works" })).toBeDefined();
+  });
+
+  it("asks for an address that is one, and changes it when that didn’t help", async () => {
+    await open();
+    press("Connect a workspace");
+    await type("acme");
+    expect(screen.getByRole("alert").textContent).toMatch(/isn’t a workspace address/);
+    expect(native.joined).toEqual([]);
+    native.connecting = [{ type: "ended", why: "notSecure" }];
+    await type("http://hub.example.com");
+    expect(await screen.findByText("That address isn’t secure")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    press("Change the address");
+    await waitFor(() => expect((address() as HTMLInputElement).value).toBe("http://hub.example.com"));
+  });
+
+  it("says why it wasn’t connected, and asks again", async () => {
+    await open();
+    native.connecting = [{ type: "ended", why: "expired" }];
+    press("Connect a workspace");
+    await type("hub.example.com");
+    expect(await screen.findByText("The code has run out")).toBeDefined();
+    native.connecting = [CODE];
+    press("Try again");
+    expect(await screen.findByText("K7Q2XM")).toBeDefined();
+    expect(native.joined).toHaveLength(2);
+    act(() => native.setWorkspaces({ joining: { hub: null, address: "https://hub.example.com", name: null, step: { ...CODE, reached: false } } }));
+    expect(await screen.findByText(/This phone keeps trying/)).toBeDefined();
+    press("Cancel");
+    expect(await screen.findByText("Pick up where you left off")).toBeDefined();
+    await waitFor(() => expect(native.workspaces.joining).toBeNull());
+  });
+
+  it("goes on being connected when the app was closed meanwhile", async () => {
+    native.workspaces = { hubs: [], joining: { hub: null, address: "https://hub.example.com", name: "Example Works", step: CODE }, untold: [] };
+    await open([computer("mac"), hubOf({}), "sam"]);
+    expect(await screen.findByText("Let this phone in to Example Works")).toBeDefined();
+    expect(screen.getByText("K7Q2XM")).toBeDefined();
+  });
+
+  it("is listed apart from the computers, and never asked as one", async () => {
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    native.hubs.set("w", new RemoteHub("w").as());
+    await openSettings();
+    const { useComputers } = await import("./computers");
+    expect(useComputers.getState().list?.map((c) => c.id)).toEqual(["mac"]);
+    await waitFor(() => expect(native.asked.some((a) => a.computer === "w")).toBe(true));
+    expect(native.asked.filter((a) => a.computer === "w").every((a) => /^\/api\/(agents|desk\/conversations\/scout)\b/.test(a.path))).toBe(true);
+  });
+
+  it("that can’t be read yet keeps nothing else from the person", async () => {
+    native.workspacesLocked = true;
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    await openSettings();
+    expect(screen.getByRole("button", { name: /Sam’s MacBook/ })).toBeDefined();
+    expect(screen.getByText(/can’t be read yet/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Connect a workspace/ })).toBeNull();
+    press("Try again");
+    expect(await screen.findByRole("button", { name: /Example Works/ })).toBeDefined();
+  });
+
+  it("that can’t be read yet says so on a phone with no computer", async () => {
+    native.workspacesLocked = true;
+    await open();
+    expect(screen.getByRole("button", { name: "Connect my computer" })).toBeDefined();
+    expect(screen.getByText(/can’t be read yet/)).toBeDefined();
+  });
+
+  it("has each step of connecting it read out", async () => {
+    const step = (step: ConnectingStep) => act(() => native.setWorkspaces({ joining: { hub: "w", address: "https://hub.example.com", name: "Example Works", step } }));
+    const read = (heading: string) => waitFor(() => expect(document.activeElement?.textContent).toBe(heading));
+    await open();
+    native.connecting = [{ type: "asking" }];
+    press("Connect a workspace");
+    await read("Connect a workspace");
+    await type("hub.example.com");
+    await read("Reaching Example");
+    step(CODE);
+    await read("Let this phone in to Example Works");
+    screen.getByRole("button", { name: "Open the page" }).focus();
+    step({ ...CODE, reached: false });
+    await screen.findByText(/This phone keeps trying/);
+    expect(document.activeElement?.textContent).toBe("Open the page");
+    step({ type: "ended", why: "expired" });
+    await read("The code has run out");
+    step({ type: "connected" });
+    await read("You’re connected to Example Works");
+  });
+
+  it.each(["Example Works", "Sam’s MacBook"])("or a computer isn’t given a name the phone can’t show, and says that: %s", async (name) => {
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    native.unusable = "Odd";
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(name) }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Odd" } });
+    press("Save the name");
+    expect((await screen.findByRole("alert")).textContent).toBe("This phone can’t show that name. Try another.");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Plain" } });
+    press("Save the name");
+    expect(await screen.findByRole("button", { name: /Plain/ })).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("is renamed, and connected again where it stands", async () => {
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w", { state: "signedOut" })] };
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /Example Works/ }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Our works" } });
+    press("Save the name");
+    fireEvent.click(await screen.findByRole("button", { name: /Our works.*Connect it again/ }));
+    native.connecting = [CODE];
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Connect again" }).disabled).toBe(false));
+    press("Connect again");
+    expect(await screen.findByText("K7Q2XM")).toBeDefined();
+    expect(native.joined).toEqual(["https://hub.example.com"]);
+  });
+
+  it.each([
+    ["unreachable", "Can’t be reached", /isn’t answering/],
+    ["unwell", "Not working just now", /You’re still connected/],
+  ] as const)("that is %s says so, and is tried again", async (state, row, words) => {
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w", { state })] };
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(row) }));
+    const sheet = within(screen.getByRole("dialog"));
+    expect(sheet.getByText(words)).toBeDefined();
+    fireEvent.click(sheet.getByRole("button", { name: "Try again" }));
+    expect(await sheet.findByText(/Connected as Sam Example/)).toBeDefined();
+  });
+
+  it("is disconnected, and says so when it couldn’t be told", async () => {
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    native.deaf.add("w");
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /Example Works/ }));
+    press("Disconnect");
+    expect(screen.getByText(/told to forget this phone/)).toBeDefined();
+    press("Disconnect");
+    expect(await screen.findByText("Example Works may still list this phone")).toBeDefined();
+    expect(screen.getByText(/Pairing, then Devices/)).toBeDefined();
+    press("OK");
+    await waitFor(() => expect(screen.queryByText("Example Works may still list this phone")).toBeNull());
+    expect(screen.getByRole("button", { name: "Connect a workspace" })).toBeDefined();
   });
 });
 
@@ -1048,7 +1247,7 @@ describe("a card in a chat", () => {
 
   it("leaves what a session waits on to Needs you, which can allow it", async () => {
     const waits = need("n", { who: { kind: "session", id: "one", name: "one" } } as Partial<Need>);
-    await chat({ messages: [says("**Needs you.** Run it?", asks())], needs: [waits], items: [item("i", { title: "Run it?", session: "one" })] });
+    await chat({ messages: [says("**Needs you.** Run it?", asks())], needs: [waits], items: [item("i", { title: "Run it?", kind: "approval", session: "one" })] });
     expect(await log().findByText("Answer this in Needs you.")).toBeDefined();
     expect(log().queryByRole("button")).toBeNull();
   });

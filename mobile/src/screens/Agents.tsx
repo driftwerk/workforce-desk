@@ -1,22 +1,22 @@
 import { useEffect } from "react";
 import { agentOn, agentsOn, isMain, type Agent } from "../agents";
 import { choose, NO_MESSAGES, useChats, type Chat } from "../chat";
-import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { refreshAgents, STALE, useLive, type Desk, type Fresh, type Reading } from "../live";
-import type { Computer } from "../native";
 import { show } from "../nav";
 import { isTheirs, type Outbox } from "../outbox";
+import { PlaceLine, PlaceTrouble } from "../Place";
+import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
-import { Bar, ComputerLine, Empty, Mark, TroubleCard } from "../ui";
+import { Bar, Empty, Mark } from "../ui";
 import { leftWords } from "../words";
 
 interface Row {
   key: string;
   agent: Agent;
   used: number;
-  /** What the person wrote it that its computer doesn't have. */
+  /** What the person wrote it that isn't there yet. */
   left: Outbox;
 }
 
@@ -27,7 +27,7 @@ const byOrder = (a: Row, b: Row): number => {
   return usedA - usedB || rankA - rankB || nameA.localeCompare(nameB);
 };
 
-/** The agents of one computer, the last used first: those it has, and any
+/** The agents of one place, the last used first: those it has, and any
  *  other the phone still holds something of. */
 const rowsOf = (place: string, desk: Desk | undefined, chats: Record<string, Chat>, outbox: Outbox): Row[] => {
   const left = outbox.filter((m) => m.state !== "kept");
@@ -42,57 +42,60 @@ const rowsOf = (place: string, desk: Desk | undefined, chats: Record<string, Cha
 };
 
 export function Agents() {
-  const computers = paired(useComputers((s) => s.list));
+  const places = usePlaces();
   const { desks, fresh } = useLive();
   const { chats, outboxes } = useChats();
   const shown = useShown();
-  const talking = shown?.agent ? keyOf(shown.computer.id, shown.agent) : null;
+  const talking = shown?.agent ? keyOf(shown.place.id, shown.agent) : null;
   useEffect(() => void refreshAgents(), []);
-  const groups = computers
-    .map((computer) => ({ computer, rows: rowsOf(computer.id, desks[computer.id], chats, outboxes[computer.id] ?? NO_MESSAGES) }))
+  const groups = places
+    .map((place) => ({ place, rows: rowsOf(place.id, desks[place.id], chats, outboxes[place.id] ?? NO_MESSAGES) }))
     .sort((a, b) => (b.rows[0]?.used ?? 0) - (a.rows[0]?.used ?? 0));
   return (
     <main className="screen">
       <Bar title="Choose an agent" />
-      {groups.map(({ computer, rows }) => (
-        <section key={computer.id} className="group">
-          <ComputerLine computer={computer} />
-          <TroubleCard computer={computer} strip />
+      {groups.map(({ place, rows }) => (
+        <section key={place.id} className="group">
+          <PlaceLine place={place} />
+          <PlaceTrouble place={place} />
           {rows.length > 0 && (
             <ul className="card rows">
               {rows.map((row) => (
-                <AgentRow key={row.key} row={row} chosen={row.key === talking} fresh={fresh[computer.id] ?? STALE} />
+                <AgentRow key={row.key} row={row} chosen={row.key === talking} fresh={fresh[place.id] ?? STALE} />
               ))}
             </ul>
           )}
-          {rows.length === 0 ? <NoAgents computer={computer} desk={desks[computer.id]} /> : <NotAll computer={computer} />}
+          {rows.length === 0 ? <NoAgents place={place} desk={desks[place.id]} /> : <NotAll place={place} />}
         </section>
       ))}
     </main>
   );
 }
 
-/** How the reading of an online computer's agents went: it takes both what
- *  it says of its bosses and its list. */
-const useRead = (computer: Computer): Reading =>
+/** How the reading of a place's agents went, since it could be reached: a
+ *  computer's takes both what it says of its bosses and its list. */
+const useRead = (place: Place): Reading =>
   useLive(({ fresh }) => {
-    const { floor, agents } = fresh[computer.id] ?? STALE;
+    const { floor, agents } = fresh[place.id] ?? STALE;
+    if (isWorkspace(place)) return agents;
     return floor === "failed" || agents === "failed" ? "failed" : floor === "read" && agents === "read" ? "read" : "unread";
   });
 
-/** Why there is no agent to show of `computer`. */
-export function NoAgents({ computer, desk }: { computer: Computer; desk: Desk | undefined }) {
-  const read = useRead(computer);
-  if (desk?.floor && desk.agents) return <Empty title="No agents yet">Set one up in Desk on {computer.name}, and talk to it from here.</Empty>;
-  if (computer.link !== "online") return <Empty title={`This phone hasn’t read ${computer.name}’s agents yet`} />;
+/** Why there is no agent to show of `place`. */
+export function NoAgents({ place, desk }: { place: Place; desk: Desk | undefined }) {
+  const read = useRead(place);
+  const name = useNameOf(place);
+  if (isWorkspace(place) && desk?.agents) return <Empty title="No agents yet">There’s nobody in {name} for you to talk to. Its admin can change that.</Empty>;
+  if (desk?.floor && desk.agents) return <Empty title="No agents yet">Set one up in Desk on {name}, and talk to it from here.</Empty>;
+  if (!isReached(place)) return <Empty title={`This phone hasn’t read ${name}’s agents yet`} />;
   if (read === "failed") return <Empty title="Your agents couldn’t be read">Desk keeps trying.</Empty>;
   return <Empty title="Getting your agents…" />;
 }
 
-/** That there may be more agents on `computer` than are listed. */
-function NotAll({ computer }: { computer: Computer }) {
-  const read = useRead(computer);
-  if (computer.link !== "online" || read === "read") return null;
+/** That there may be more agents of `place` than are listed. */
+function NotAll({ place }: { place: Place }) {
+  const read = useRead(place);
+  if (!isReached(place) || read === "read") return null;
   return (
     <p className="muted" role="status">
       {read === "failed" ? "Some agents couldn’t be read. Desk keeps trying." : "Getting the rest…"}

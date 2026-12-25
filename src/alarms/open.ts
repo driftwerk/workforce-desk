@@ -7,6 +7,7 @@ import { openLink } from "../shell/links";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
 import { openNeed } from "../needs/store";
+import { heldKey } from "../hub/machines";
 import { webAddress } from "./alarm";
 
 /** A notification, as far as opening it goes: the agent that sent it, the
@@ -26,7 +27,8 @@ export interface Openable {
 export const openingOf = (n: Openable): NoticeOpen | { agent: string } => {
   const { open } = n;
   if (open && "url" in open && webAddress(open.url)) return open;
-  if (open && "session" in open && useDesk.getState().sessions[open.session]) return open;
+  const session = open && "session" in open ? heldKey(useDesk.getState().sessions, open.session) : null;
+  if (session) return { session };
   if (open && "room" in open && useDesk.getState().rooms[open.room]) return open;
   return { agent: n.agentKey };
 };

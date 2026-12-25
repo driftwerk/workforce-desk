@@ -1,46 +1,14 @@
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use desk_mobile_link::testing::{Computer as Desk, Next, ready};
 use desk_mobile_link::{Reason, Welcome};
 use tempfile::TempDir;
 use tokio::time::timeout;
-use zeroize::Zeroizing;
 
 use super::*;
+use crate::vault::testing::Keychain;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-#[derive(Clone, Default)]
-struct Keychain {
-    items: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    locked: Arc<AtomicBool>,
-}
-
-impl Keychain {
-    fn unlocked(&self) -> Result<MutexGuard<'_, HashMap<String, Vec<u8>>>, Unreadable> {
-        match self.locked.load(Ordering::SeqCst) {
-            true => Err(Unreadable("locked".into())),
-            false => Ok(self.items.lock().unwrap()),
-        }
-    }
-}
-
-impl Vault for Keychain {
-    fn read(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unreadable> {
-        Ok(self.unlocked()?.get(name).cloned().map(Zeroizing::new))
-    }
-
-    fn write(&self, name: &str, value: &[u8]) -> Result<(), Unreadable> {
-        self.unlocked()?.insert(name.into(), value.into());
-        Ok(())
-    }
-
-    fn delete(&self, name: &str) -> Result<(), Unreadable> {
-        self.unlocked()?.remove(name);
-        Ok(())
-    }
-}
 
 struct Phone {
     folder: TempDir,
@@ -78,7 +46,8 @@ impl Phone {
     async fn until_unreachable(&self, id: Uuid) {
         let reachable = || {
             let items = self.keychain.items.lock().unwrap();
-            let record: serde_json::Value = serde_json::from_slice(&items[&item(id)]).unwrap();
+            let record: serde_json::Value =
+                serde_json::from_slice(&items[&format!("computer-{id}")]).unwrap();
             !record["known"].is_null()
         };
         while reachable() || !self.desk.erased.load(Ordering::SeqCst) {
@@ -367,7 +336,7 @@ async fn an_erase_that_fails_is_tried_until_it_is_done() {
     app.save_all(id);
     let key = || {
         let items = phone.keychain.items.lock().unwrap();
-        let record: Value = serde_json::from_slice(&items[&item(id)]).unwrap();
+        let record: Value = serde_json::from_slice(&items[&format!("computer-{id}")]).unwrap();
         record["key"].clone()
     };
     let before = key();
@@ -388,14 +357,20 @@ async fn a_list_the_keychain_loses_once_loses_nothing() {
     let id = app.pair(&phone).await;
     app.save_all(id);
     drop(app);
-    let list = phone.keychain.items.lock().unwrap().remove(LIST).unwrap();
+    let list = phone
+        .keychain
+        .items
+        .lock()
+        .unwrap()
+        .remove("computers")
+        .unwrap();
     assert_eq!(phone.start().now(), Some(0));
     phone
         .keychain
         .items
         .lock()
         .unwrap()
-        .insert(LIST.into(), list);
+        .insert("computers".into(), list);
     let app = phone.start();
     assert_eq!(app.until_link(LinkState::Online).await.id, id);
     assert!(app.has(id, Name::Chat));

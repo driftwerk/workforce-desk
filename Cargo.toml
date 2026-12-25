@@ -13,6 +13,7 @@ base64 = "0.23.1"
 desk-chrome-host = { path = "crates/desk-chrome-host" }
 desk-core = { path = "crates/desk-core" }
 desk-machine = { path = "crates/desk-machine" }
+desk-net = { path = "crates/desk-net" }
 desk-wsl = { path = "crates/desk-wsl" }
 dirs = "7.0.0"
 eyre = "0.6.14"

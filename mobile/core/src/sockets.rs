@@ -1,24 +1,27 @@
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use desk_mobile_link::{Failed, Link, Socket};
+use desk_mobile_link::Failed;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::json;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::sleep;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
 /// The most the page is given that it hasn't taken yet.
 const WINDOW: usize = 1024 * 1024;
-const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 const WAITING: usize = 64;
 /// How long a socket the page closed has to send the last of what it was given.
 const FAREWELL: Duration = Duration::from_secs(2);
 /// How a socket that broke is said to have closed.
 const BROKE: u16 = 1006;
 const NO_CODE: u16 = 1005;
+const GONE: &str = "This phone is no longer connected there.";
 
 /// What passes between the page and a socket. To the page, text is an event
 /// in JSON and bytes are a frame.
@@ -31,7 +34,7 @@ pub enum Frame {
 /// Gives the page something, in order.
 pub type Gives = Box<dyn Fn(Frame) + Send + Sync>;
 
-/// The sockets the page has open to its computers.
+/// The sockets the page has open to its computers and hubs.
 #[derive(Default)]
 pub struct Sockets {
     last: AtomicU32,
@@ -71,9 +74,18 @@ impl Sockets {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens the socket at `path` over `link`: its id. How it goes is told to
-    /// `gives`.
-    pub fn open(&self, link: Arc<Link>, path: String, gives: Gives) -> u32 {
+    /// Takes on the socket that `opening` comes to: its id. How it goes is
+    /// told to `gives`, until what it was opened to is `gone`.
+    pub(crate) fn open<S, E>(
+        &self,
+        opening: impl Future<Output = Result<WebSocketStream<S>, E>> + Send + 'static,
+        gone: impl Future<Output = ()> + Send + 'static,
+        gives: Gives,
+    ) -> u32
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        E: Display + Send + 'static,
+    {
         let id = self.last.fetch_add(1, Ordering::Relaxed);
         let (says, said) = mpsc::channel(WAITING);
         let (closes, closed) = oneshot::channel();
@@ -86,7 +98,11 @@ impl Sockets {
         self.open_now().insert(id, open);
         let all = Arc::clone(&self.open);
         tokio::spawn(async move {
-            relay(link, &path, said, closed, &gives, &credit).await;
+            let (code, reason) = tokio::select! {
+                ended = relay(opening, said, closed, &gives, &credit) => ended,
+                () = gone => (BROKE, GONE.to_owned()),
+            };
+            gives(self::closed(code, &reason));
             all.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
@@ -129,17 +145,19 @@ fn event(event: &serde_json::Value) -> Frame {
     Frame::Text(event.to_string())
 }
 
-async fn relay(
-    link: Arc<Link>,
-    path: &str,
+/// Opens a socket and carries it to its end: the close's code and reason.
+async fn relay<S, E>(
+    opening: impl Future<Output = Result<WebSocketStream<S>, E>>,
     mut said: mpsc::Receiver<Frame>,
     is_closed: oneshot::Receiver<()>,
     gives: &Gives,
     credit: &Credit,
-) {
-    let opened = link.socket(path, MAX_MESSAGE).await;
-    drop(link);
-    match opened {
+) -> (u16, String)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    E: Display,
+{
+    match opening.await {
         Ok(socket) => {
             gives(event(&json!({ "type": "open" })));
             let left = async {
@@ -147,15 +165,14 @@ async fn relay(
                 sleep(FAREWELL).await;
                 (NO_CODE, String::new())
             };
-            let (code, reason) = tokio::select! {
+            tokio::select! {
                 ended = pump(socket, &mut said, gives, credit) => ended,
                 ended = left => ended,
-            };
-            gives(closed(code, &reason));
+            }
         }
         Err(why) => {
             gives(event(&json!({ "type": "error" })));
-            gives(closed(BROKE, &why.to_string()));
+            (BROKE, why.to_string())
         }
     }
 }
@@ -164,12 +181,15 @@ async fn relay(
 /// closing it: the close's code and reason.
 /// Neither way waits for the other, or a hub that sends more than the page
 /// takes would never hear from it.
-async fn pump(
-    socket: Socket,
+async fn pump<S>(
+    socket: WebSocketStream<S>,
     said: &mut mpsc::Receiver<Frame>,
     gives: &Gives,
     credit: &Credit,
-) -> (u16, String) {
+) -> (u16, String)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let broke = || (BROKE, Failed::Lost.to_string());
     let (mut goes, mut comes) = socket.split();
     let hears = async {
@@ -221,11 +241,15 @@ async fn pump(
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+
+    use desk_mobile_link::Link;
     use desk_mobile_link::testing::Computer;
     use tokio::sync::mpsc::UnboundedReceiver;
     use tokio::time::timeout;
 
     use super::*;
+    use crate::page::MAX_MESSAGE;
 
     struct Page {
         sockets: Sockets,
@@ -249,10 +273,9 @@ mod tests {
             let gives = Box::new(move |frame| {
                 let _ = gives.send(frame);
             });
-            let id = self
-                .sockets
-                .open(Arc::clone(&self.link), path.into(), gives);
-            (id, given)
+            let (link, path) = (Arc::clone(&self.link), path.to_owned());
+            let opening = async move { link.socket(&path, MAX_MESSAGE).await };
+            (self.sockets.open(opening, pending(), gives), given)
         }
     }
 

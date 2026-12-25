@@ -40,6 +40,9 @@ export const cardsIn = (messages: readonly ChatMessage[], now = Date.now()): Rea
   return new Map<string, CardOf>([...shown.map(({ m, where }) => [m.id, where] as const), ...[...items].map(([item, id]) => [id, { item }] as const)]);
 };
 
+/** `cards` of a workspace: none can be answered from this phone. */
+export const answeredElsewhere = (cards: ReadonlyMap<string, CardOf>): ReadonlyMap<string, CardOf> => new Map([...cards.keys()].map((id) => [id, "computer"]));
+
 /** Whether the computer would still list what a message of `at` asks, had it
  *  ever been in the person's list. */
 export const wouldBeListed = (at: string, now = Date.now()): boolean => now - Date.parse(at) < LISTED_MS;

@@ -1,5 +1,6 @@
 import type { Choice, DecideRef, Need, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
+import { snoozed, together } from "../../src/needs/waiting";
 import type { Desk } from "./live";
 
 /** Something waiting on the person: what a session or agent stopped on, or
@@ -7,18 +8,6 @@ import type { Desk } from "./live";
 export type Waiting =
   | { from: "floor"; key: string; computer: string; since: string; need: Need; command: string | null }
   | { from: "list"; key: string; computer: string; since: string; item: Item };
-
-const sessionOf = (need: Need): string | null => (need.who.kind === "session" ? need.who.id : null);
-
-/** Whether `item` is the list's copy of `need`, which is answered there. */
-export const sameThing = (item: Item, need: Need): boolean => {
-  const at = need.answer.kind === "decide" ? need.answer.at : null;
-  return (
-    (!!item.approval && at?.kind === "batch" && at.batch === item.approval.batch) ||
-    (!!item.plan && at?.kind === "plan" && at.plan === item.plan.id) ||
-    (!!item.session && sessionOf(need) === item.session)
-  );
-};
 
 /** The command a session asks to run: in full where its computer sends
  *  that, else as much as its session shows. */
@@ -31,14 +20,15 @@ const commandOf = (need: Need, sessions: Desk["sessions"]): string | null => {
 };
 
 /** Everything waiting on the person on `computer`, newest first. */
-export const waitingOn = (computer: string, desk: Pick<Desk, "floor" | "items" | "sessions"> | undefined): Waiting[] => {
-  const needs = desk?.floor?.needs ?? [];
-  const own = (desk?.items ?? []).filter((i) => i.state === "open" && !needs.some((n) => sameThing(i, n)));
-  return [
-    ...needs.map((need): Waiting => ({ from: "floor", key: `floor/${need.id}`, computer, since: need.since, need, command: commandOf(need, desk?.sessions) })),
-    ...own.map((item): Waiting => ({ from: "list", key: `list/${item.id}`, computer, since: item.since, item })),
-  ].sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
-};
+export const waitingOn = (computer: string, desk: Pick<Desk, "floor" | "items" | "sessions"> | undefined): Waiting[] =>
+  together(desk?.floor?.needs ?? [], desk?.items ?? [])
+    .filter((t) => !snoozed(t))
+    .map(({ need, item }): Waiting =>
+      need
+        ? { from: "floor", key: `floor/${need.id}`, computer, since: need.since, need, command: commandOf(need, desk?.sessions) }
+        : { from: "list", key: `list/${item.id}`, computer, since: item.since, item },
+    )
+    .sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
 
 const requestsOf = (w: Waiting): string[] => {
   if (w.from === "list" || w.need.answer.kind !== "decide") return [];

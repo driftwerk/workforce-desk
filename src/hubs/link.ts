@@ -69,6 +69,18 @@ export interface LinkEvents {
  *  the hub's in the handshake's header. */
 export const LINK_PATH = "/ws/desk";
 
+/** Whether hub `hub`, asked over HTTP, has no link: an older one answers a
+ *  route it doesn't have with a 404 or its web page. Null when it doesn't
+ *  answer. */
+export const lacksLink = async (hub: HubAccount): Promise<boolean | null> => {
+  try {
+    const res = await pairedHub(hub).fetch("GET", LINK_PATH);
+    return res.status === 404 || (res.ok && !(res.headers.get("content-type") ?? "").includes("json"));
+  } catch {
+    return null;
+  }
+};
+
 const delivered = (m: ServerMessage): Delivered | null =>
   m.agent_id && m.channel && m.session_id && m.message_id && m.kind && m.place
     ? {

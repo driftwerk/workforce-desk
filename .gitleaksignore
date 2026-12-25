@@ -21,3 +21,8 @@ aa5916ef01f40ca8a75377e3029e233fdbd2d47f:src-tauri/src/hub_io.rs:generic-api-key
 # A test fixture in a commit already pushed: the made-up field value in
 # key_copies' answer test (src-tauri/src/key_copies.rs), never a real one.
 247e3b20d51baeaf10ed828c1884c5b8e3c41e1e:src-tauri/src/key_copies.rs:generic-api-key:422
+# A test fixture: a computer as version 4.1 of the phone's app kept it, with
+# keys a test made up for relay.example (mobile/core/src/record.rs). Never real.
+cc5d1bfc9a91e6099c86d145b03a9e4eb8e13306:mobile/core/src/record.rs:generic-api-key:187
+cc5d1bfc9a91e6099c86d145b03a9e4eb8e13306:mobile/core/src/record.rs:generic-api-key:190
+cc5d1bfc9a91e6099c86d145b03a9e4eb8e13306:mobile/core/src/record.rs:generic-api-key:192

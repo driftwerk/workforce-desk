@@ -8,6 +8,7 @@ description = "What the Desk app and its hub supervisor share: where things live
 
 [dependencies]
 base64 = { workspace = true }
+desk-net = { workspace = true }
 dirs = { workspace = true }
 eyre = { workspace = true }
 keyring = { workspace = true }

@@ -44,13 +44,14 @@ import { AppsSection } from "../library/AppsSection";
 import { LibraryRow } from "../library/LibraryRow";
 import { DashboardsSection } from "../dashboards/DashboardsSection";
 
-/** The Unread page's row: everything new for you, each item once; with
- *  nothing to show it goes, but while the page is open. */
+/** The Unread page's row: everything new for you, each item once, less
+ *  what Needs you counts above it; with nothing to show it goes, but while
+ *  the page is open. */
 function UnreadRow() {
   const on = useDesk((s) => s.view === "rooms" && s.inbox);
   const setInbox = useDesk((s) => s.setInbox);
   const keys = useSettings((s) => s.keys);
-  const total = useTotal();
+  const total = useTotal(false);
   if (!total.count && !total.dot && !on) return null;
   return (
     <button

@@ -1111,6 +1111,7 @@ name = "desk-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "desk-net",
  "dirs",
  "eyre",
  "keyring",
@@ -1171,6 +1172,17 @@ dependencies = [
  "tracing",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "desk-net"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

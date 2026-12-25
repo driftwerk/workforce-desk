@@ -3,7 +3,7 @@ import { useDesk } from "../hub/store";
 import type { Choice } from "../hub/floor";
 import type { Session } from "../hub/types";
 import { allowLabel } from "../session/Approval";
-import { openTarget } from "../shell/navigate";
+import { openTarget, type Target } from "../shell/navigate";
 import { OptionChips } from "../ui/OptionChips";
 import { dismissQuestions } from "../line/LinePanel";
 import { dismissNeed } from "../unread/needsSeen";
@@ -150,18 +150,46 @@ export const goToQuestions = (sessionId: string): void => {
  *  Needs you; it's taken up in the session's terminal. */
 export const isLineNeed = (need: { id: string }): boolean => need.id.startsWith("line:");
 
-/** What still needs the person, as a row: it opens where it is (a session
- *  or a DM beside the main view), and is answered here too, each button
- *  naming whose need it answers. */
-export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
-  const rooms = useDesk((s) => s.rooms);
-  // A session on this computer whose turn ended asking: what Desk read, and
-  // what answers it here.
-  const asking = useDesk((s): Session | null => {
+/** A session on this computer whose turn ended asking: what Desk read, and
+ *  what answers it here. */
+const useAsking = (need: FloorNeed): Session | null =>
+  useDesk((s): Session | null => {
     const key = sessionKeyOfItem(need);
     const session = key ? s.sessions[key] : undefined;
     return session?.state === "asking" && session.asked ? session : null;
   });
+
+/** What a plan's need asks: by the revision it asks about against the one
+ *  approved (none approved, or the first, is the plan itself). */
+const usePlanAsk = (need: FloorNeed): PlanAsk => {
+  const plan = planOf(need);
+  const revision = planRevisionOf(need);
+  return usePlans((s): PlanAsk => {
+    const p = plan ? s.plans[plan] : undefined;
+    if (p && p.approvedRevision === revision && p.paused === "start_failing") return "failing";
+    if (revision === 1 || p?.approvedRevision === null) return "proposed";
+    return "change";
+  });
+};
+
+const planRevisionOf = (need: Pick<FloorNeed, "answer">): number => (need.answer.kind === "decide" && need.answer.at.kind === "plan" ? need.answer.at.revision : 0);
+
+const useApprovals = (need: FloorNeed): number | null => approvalsOf(need, useChat((s) => !!s.hubFeatures[need.hubId]?.has(FEATURES.approvalBatches)));
+
+/** Opens where `need` is, beside the main view (even when a grid shows it):
+ *  a plan on its card, scrolled to, to be looked at; a terminal's question
+ *  at its prompt. */
+export const openNeedAt = (need: FloorNeed, target: Target): void => {
+  const plan = planOf(need);
+  if (plan) usePlans.getState().look(plan);
+  openTarget(target, { beside: true, reply: need.answer.kind === "terminal" });
+};
+
+/** What answers `need`, each button naming whose need it answers. `compact`,
+ *  in a list whose row opens it: without the buttons that only open it. */
+export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compact?: boolean }) {
+  const rooms = useDesk((s) => s.rooms);
+  const asking = useAsking(need);
   const [acting, setActing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const ours = sessionKeyOfItem(need);
@@ -177,18 +205,149 @@ export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
   };
   const denied = asking?.asked?.denied ?? null;
   const plan = planOf(need);
-  // What a plan's need asks: by the revision it asks about against the
-  // one approved (none approved, or the first, is the plan itself).
-  const revision = need.answer.kind === "decide" && need.answer.at.kind === "plan" ? need.answer.at.revision : 0;
-  const ask = usePlans((s): PlanAsk => {
-    const p = plan ? s.plans[plan] : undefined;
-    if (p && p.approvedRevision === revision && p.paused === "start_failing") return "failing";
-    if (revision === 1 || p?.approvedRevision === null) return "proposed";
-    return "change";
-  });
+  const revision = planRevisionOf(need);
+  const ask = usePlanAsk(need);
   // A plan, or a change to it, is approved here only once the person has
   // seen that revision whole on its card (Look first); going on after its
   // starts kept failing approves nothing new.
+  const looked = usePlans((s) => (plan ? (s.seen[plan] ?? 0) >= revision : true));
+  const decides = !plan || ask === "failing" || looked;
+  const approvals = useApprovals(need);
+  const deciding = useFloor((s) => s.deciding[need.key]);
+  const problem = useFloor((s) => s.problems[need.key]) ?? refused;
+  const stale = useStaleNote(need);
+  const name = useWhoName(need);
+  const target = targetOf(need, rooms);
+  const btn = (look: string) => (compact ? `${look} btn-sm` : look);
+  return (
+    <span className="floor-need-buttons">
+      {!compact && target && approvals !== null && (
+        <button
+          type="button"
+          className={btn("btn")}
+          aria-label={`Review ${name}’s requests in chat`}
+          disabled={need.stale || !!deciding}
+          title={stale}
+          onClick={() => openTarget(target, { beside: true })}
+        >
+          Review in chat
+        </button>
+      )}
+      {(decides ? inOrder(choicesOf(need, ask), approvals) : []).map((choice) => {
+        const words = wordsOf(need, choice, ask, approvals);
+        const word = deciding === choice ? words.busy : words.word;
+        return (
+          <button
+            key={choice}
+            type="button"
+            className={btn(choice === "allow" ? (plan ? "btn btn-signal" : isBreaker(need) ? "btn btn-blocked" : "btn btn-approve") : "btn")}
+            aria-label={`${word} “${need.ask}” for ${name}`}
+            disabled={need.stale}
+            aria-disabled={!!deciding}
+            title={stale}
+            onClick={() => !deciding && void useFloor.getState().decide(need.hubId, need, choice)}
+          >
+            {word}
+          </button>
+        );
+      })}
+      {denied?.allowable && (
+        <button
+          type="button"
+          className={btn("btn btn-approve")}
+          aria-label={`${allowLabel(denied)}: ${name}`}
+          disabled={need.stale || acting}
+          title={denied.detail ? `Only ${denied.detail}, until the session ends` : undefined}
+          onClick={act("allowAsked")}
+        >
+          {allowLabel(denied)}
+        </button>
+      )}
+      {line && (
+        <>
+          <button type="button" className={btn("btn btn-approve")} aria-label={`Go to ${name}`} disabled={need.stale || acting} onClick={() => goToQuestions(ours!)}>
+            Go to session
+          </button>
+          <button
+            type="button"
+            className={btn("btn")}
+            aria-label={`Dismiss “${need.ask}” from ${name}`}
+            disabled={need.stale || acting}
+            onClick={() => {
+              setActing(true);
+              setRefused(null);
+              dismissQuestions([need.id.slice("line:".length)], need.machine)
+                .catch((e: unknown) => setRefused(plainError(e)))
+                .finally(() => setActing(false));
+            }}
+          >
+            Dismiss
+          </button>
+        </>
+      )}
+      {!line && target && need.answer.kind === "reply" && (
+        <button
+          type="button"
+          className={btn("btn btn-approve")}
+          aria-label={`Reply to ${name}…`}
+          disabled={need.stale || !!deciding}
+          title={stale}
+          onClick={() => openTarget(target, { beside: true, reply: true })}
+        >
+          Reply…
+        </button>
+      )}
+      {plan && !decides && <span className="small faint">Look at it first</span>}
+      {!compact && !line && target && approvals === null && (
+        <button
+          type="button"
+          className={btn("btn")}
+          aria-label={plan ? `${PLAN[ask].open}: ${name}'s plan` : need.answer.kind === "terminal" ? `Open ${name} to answer in the terminal` : `Open ${name}`}
+          disabled={need.stale || !!deciding}
+          title={need.answer.kind === "terminal" ? "Answer in the terminal" : stale}
+          onClick={() => openNeedAt(need, target)}
+        >
+          {plan ? PLAN[ask].open : "Open"}
+        </button>
+      )}
+      {asking && (
+        <button type="button" className={btn("btn")} aria-label={`Dismiss what ${name} asked`} disabled={need.stale || acting} onClick={act("dismissAsked")}>
+          Dismiss
+        </button>
+      )}
+      {!line && !asking && need.answer.kind !== "decide" && (
+        <button
+          type="button"
+          className={btn("btn")}
+          aria-label={`Dismiss “${need.ask}” from ${name}: not needed`}
+          title="Set this aside: nothing is sent"
+          onClick={() => dismissNeed(need.key)}
+        >
+          Not needed
+        </button>
+      )}
+      <span className="sr-only" role="status">
+        {deciding ? wordsOf(need, deciding, ask, approvals).done : ""}
+      </span>
+      {problem && (
+        <span className="small state-blocked" role="alert">
+          {problem}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** What still needs the person, as a row: it opens where it is (a session
+ *  or a DM beside the main view), and is answered here too, each button
+ *  naming whose need it answers. */
+export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
+  const rooms = useDesk((s) => s.rooms);
+  const asking = useAsking(need);
+  const line = isLineNeed(need) && !!sessionKeyOfItem(need);
+  const plan = planOf(need);
+  const revision = planRevisionOf(need);
+  const ask = usePlanAsk(need);
   // What the plan may spend, said before it is approved.
   // A change's own: the revision it asks about (dropped until that is read).
   const planBudget = usePlans((s): PlanBudget | null => {
@@ -197,19 +356,10 @@ export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
     const r = s.details[plan]?.revisions.find((x) => x.revision === revision);
     return r?.snapshot.budget ?? null;
   });
-  const looked = usePlans((s) => (plan ? (s.seen[plan] ?? 0) >= revision : true));
-  const decides = !plan || ask === "failing" || looked;
-  const batches = useChat((s) => !!s.hubFeatures[need.hubId]?.has(FEATURES.approvalBatches));
-  const approvals = approvalsOf(need, batches);
-  const deciding = useFloor((s) => s.deciding[need.key]);
-  const problem = useFloor((s) => s.problems[need.key]) ?? refused;
-  const stale = useStaleNote(need);
-  const name = useWhoName(need);
+  const approvals = useApprovals(need);
   const ref = useFocusKept();
   const target = targetOf(need, rooms);
   const where = placeLabel(need.place, rooms);
-  // Beside the main view, even when a grid shows it.
-  const open = target ? () => openTarget(target, { beside: true }) : undefined;
   return (
     <div ref={ref} className="floor-need">
       <FloorRow
@@ -218,7 +368,7 @@ export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
         time={
           line ? `waiting ${durationOf(need.since, now)} · it’s paused until you answer` : `waiting ${durationOf(need.since, now)} · since ${dayClock(need.since, now)}`
         }
-        onOpen={open}
+        onOpen={target ? () => openTarget(target, { beside: true }) : undefined}
       >
         {approvals === null ? need.ask : `wants to ${need.ask}`}
         {need.chose && <span className="faint"> It chose: {need.chose}</span>}
@@ -230,133 +380,7 @@ export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
       </FloorRow>
       {handOf(need) && <HeldWords agent={handOf(need)!} asked={`${need.since}·${need.ask}`} />}
       <OptionChips options={need.options} className="floor-need-options" />
-      <span className="floor-need-buttons">
-        {target && approvals !== null && (
-          <button
-            type="button"
-            className="btn"
-            aria-label={`Review ${name}’s requests in chat`}
-            disabled={need.stale || !!deciding}
-            title={stale}
-            onClick={() => openTarget(target, { beside: true })}
-          >
-            Review in chat
-          </button>
-        )}
-        {(decides ? inOrder(choicesOf(need, ask), approvals) : []).map((choice) => {
-            const words = wordsOf(need, choice, ask, approvals);
-            const word = deciding === choice ? words.busy : words.word;
-            return (
-              <button
-                key={choice}
-                type="button"
-                className={choice === "allow" ? (plan ? "btn btn-signal" : isBreaker(need) ? "btn btn-blocked" : "btn btn-approve") : "btn"}
-                aria-label={`${word} “${need.ask}” for ${name}`}
-                disabled={need.stale}
-                aria-disabled={!!deciding}
-                title={stale}
-                onClick={() => !deciding && void useFloor.getState().decide(need.hubId, need, choice)}
-              >
-                {word}
-              </button>
-            );
-          })}
-        {denied?.allowable && (
-          <button
-            type="button"
-            className="btn btn-approve"
-            aria-label={`${allowLabel(denied)}: ${name}`}
-            disabled={need.stale || acting}
-            title={denied.detail ? `Only ${denied.detail}, until the session ends` : undefined}
-            onClick={act("allowAsked")}
-          >
-            {allowLabel(denied)}
-          </button>
-        )}
-        {line && (
-          <>
-            <button
-              type="button"
-              className="btn btn-approve"
-              aria-label={`Go to ${name}`}
-              disabled={need.stale || acting}
-              onClick={() => goToQuestions(ours!)}
-            >
-              Go to session
-            </button>
-            <button
-              type="button"
-              className="btn"
-              aria-label={`Dismiss “${need.ask}” from ${name}`}
-              disabled={need.stale || acting}
-              onClick={() => {
-                setActing(true);
-                setRefused(null);
-                dismissQuestions([need.id.slice("line:".length)], need.machine)
-                  .catch((e: unknown) => setRefused(plainError(e)))
-                  .finally(() => setActing(false));
-              }}
-            >
-              Dismiss
-            </button>
-          </>
-        )}
-        {!line && target && need.answer.kind === "reply" && (
-          <button
-            type="button"
-            className="btn btn-approve"
-            aria-label={`Reply to ${name}…`}
-            disabled={need.stale || !!deciding}
-            title={stale}
-            onClick={() => openTarget(target, { beside: true, reply: true })}
-          >
-            Reply…
-          </button>
-        )}
-        {plan && !decides && <span className="small faint">Look at it first</span>}
-        {!line && target && approvals === null && (
-          <button
-            type="button"
-            className="btn"
-            aria-label={
-              plan ? `${PLAN[ask].open}: ${name}'s plan` : need.answer.kind === "terminal" ? `Open ${name} to answer in the terminal` : `Open ${name}`
-            }
-            disabled={need.stale || !!deciding}
-            title={need.answer.kind === "terminal" ? "Answer in the terminal" : stale}
-            onClick={() => {
-              // A plan opens on its card, scrolled to, to be looked at.
-              if (plan) usePlans.getState().look(plan);
-              openTarget(target, { beside: true, reply: need.answer.kind === "terminal" });
-            }}
-          >
-            {plan ? PLAN[ask].open : "Open"}
-          </button>
-        )}
-        {asking && (
-          <button type="button" className="btn" aria-label={`Dismiss what ${name} asked`} disabled={need.stale || acting} onClick={act("dismissAsked")}>
-            Dismiss
-          </button>
-        )}
-        {!line && !asking && need.answer.kind !== "decide" && (
-          <button
-            type="button"
-            className="btn"
-            aria-label={`Dismiss “${need.ask}” from ${name}: not needed`}
-            title="Set this aside: nothing is sent"
-            onClick={() => dismissNeed(need.key)}
-          >
-            Not needed
-          </button>
-        )}
-        <span className="sr-only" role="status">
-          {deciding ? wordsOf(need, deciding, ask, approvals).done : ""}
-        </span>
-        {problem && (
-          <span className="small state-blocked" role="alert">
-            {problem}
-          </span>
-        )}
-      </span>
+      <NeedAnswers need={need} />
     </div>
   );
 }

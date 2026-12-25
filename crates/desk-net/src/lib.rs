@@ -8,10 +8,15 @@
 //! computer never goes through a proxy: a proxy set in the environment
 //! would see its admin token.
 
+mod answer;
+pub mod pairing;
+
 use std::net::IpAddr;
 use std::time::Duration;
 
 use reqwest::Url;
+
+pub use answer::{Unanswered, read_capped};
 
 /// How long a hub has to take a connection.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

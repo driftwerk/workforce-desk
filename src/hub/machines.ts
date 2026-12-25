@@ -235,3 +235,15 @@ export const machineOf = (x: { machine?: MachineId | null } | null | undefined):
 
 /** A session's key. */
 export const sessionKey = (s: { id: string; machine?: MachineId | null }): string => keyOf(machineOf(s), s.id);
+
+/** The key Desk holds session `id` by among `sessions` (keyed by `keyOf`):
+ *  `id` as a key itself, then as `machine`'s, then the one session of that
+ *  id on any machine; null when Desk holds none, or more than one could be
+ *  meant. */
+export const heldKey = (sessions: Readonly<Record<string, { id: string }>>, id: string | null | undefined, machine?: MachineId | null): string | null => {
+  if (!id) return null;
+  const exact = [id, keyOf(machine, id)].find((k) => Object.hasOwn(sessions, k));
+  if (exact) return exact;
+  const any = Object.entries(sessions).filter(([, s]) => s.id === id);
+  return any.length === 1 ? any[0]![0] : null;
+};

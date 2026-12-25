@@ -1,0 +1,19 @@
+[package]
+name = "desk-net"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Where Desk may send its credentials, the HTTP clients that carry them, and pairing with a hub: for the app and the phone alike"
+
+[dependencies]
+# TLS is each app's to choose: a feature for it here would reach them all.
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# What the app installs before it makes a client, when a workspace build
+# gives reqwest rustls without a provider.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio = { workspace = true }

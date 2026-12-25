@@ -145,7 +145,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const card = () => screen.getByRole("region", { name: "Needs you" });
+const card = () => within(screen.getByRole("main", { name: "Unread" })).getByRole("region", { name: "Needs you" });
 const shown = () => card().querySelector("h2")?.textContent;
 /** The items' badges; a group's header sums its own. */
 const badges = () => screen.getAllByText(/^\d+ needs? you$/, { selector: ".gi .badge > *" }).map((b) => parseInt(b.textContent!, 10));

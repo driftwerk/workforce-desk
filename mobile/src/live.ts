@@ -5,21 +5,28 @@ import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
-import { HubLink } from "../../src/hubs/link";
+import { HubLink, lacksLink } from "../../src/hubs/link";
 import { needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
-import { forgetChats, restoreChat, resumeChats } from "./chat";
-import { computerOf, hubOf, isOnline, paired, useComputers } from "./computers";
+import { DESK_DM } from "../../src/chat/types";
+import { backoff } from "../../src/hub/socket";
+import { forgetChats, readChat, restoreChat, resumeChats, useChats } from "./chat";
+import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
-import type { Computer } from "./native";
+import { keyOf, without } from "./keys";
+import { restLines, wakeLines } from "./lines";
+import type { Computer, Workspace } from "./native";
 import { leaveComputer } from "./nav";
+import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { takingTurns } from "./turns";
+import { askWhereItStands, useWorkspaces } from "./workspaces";
 
-/** What a computer last said of itself. */
+/** What a place last said of itself: a workspace, only its agents. */
 export interface Desk {
+  isWorkspace?: boolean;
   sessions?: Record<string, Session>;
   floor?: FloorView;
   items?: Item[];
@@ -56,9 +63,9 @@ export type Answered = { state: "sending" } | { state: "useComputer"; why: strin
 
 interface Live {
   desks: Record<string, Desk>;
-  /** The computers whose last known things were read back, if any were kept. */
+  /** The places whose last known things were read back, if any were kept. */
   restored: Record<string, true>;
-  /** None for a computer that isn't online. */
+  /** None for a place that can't be reached. */
   fresh: Record<string, Fresh>;
   /** By `<computer>/<need>`. */
   answers: Record<string, Answered>;
@@ -66,16 +73,21 @@ interface Live {
   news: string | null;
 }
 
-const without = <T>(all: Record<string, T>, gone: (key: string) => boolean): Record<string, T> =>
-  Object.fromEntries(Object.entries(all).filter(([k]) => !gone(k)));
-
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
 
-/** The computers followed, by id, and how to stop hearing each while it's
- *  online. */
-const following = new Map<string, { stop: (() => void) | null }>();
+interface Followed {
+  isWorkspace: boolean;
+  /** Stops hearing it, while it can be reached. */
+  stop: (() => void) | null;
+  /** Until a workspace that can't be is asked again, and how often it was. */
+  again: ReturnType<typeof setTimeout> | null;
+  asked: number;
+}
+
+/** The places followed, by id. */
+const following = new Map<string, Followed>();
 
 const patch = (id: string, change: (was: Desk) => Desk): void => {
   if (!following.has(id)) return;
@@ -88,17 +100,26 @@ const freshen = (id: string, change: Partial<Fresh>): void => {
   useLive.setState(({ fresh }) => ({ fresh: { ...fresh, [id]: { ...(fresh[id] ?? STALE), ...change } } }));
 };
 
-/** Reads something of computer `id`; whether it could. */
+/** Has workspace `id` asked where it stands, once something it was asked
+ *  failed as `e` in a way that may be its own. */
+export const doubt = (id: string, e: unknown): void => {
+  const place = placeOf(id);
+  if (!place || !isWorkspace(place) || (!unanswered(e) && ![401, 403].includes((e as HubError).status))) return;
+  askWhereItStands(id, true);
+};
+
+/** Reads something of place `id`; whether it could. */
 const reading = (what: string, read: (hub: HubRef) => Promise<Partial<Desk>>): ((id: string) => Promise<boolean>) =>
   takingTurns(async (id) => {
-    const computer = computerOf(id);
-    if (!computer) return false;
+    const place = placeOf(id);
+    if (!place) return false;
     try {
-      const change = await read(hubOf(computer));
+      const change = await read(hubOf(place));
       patch(id, () => change);
       return true;
     } catch (e) {
       console.warn(`${what} couldn’t be read:`, e);
+      doubt(id, e);
       return false;
     }
   });
@@ -138,10 +159,15 @@ const onEveryOnline = (read: (id: string) => Promise<void>) => async (): Promise
 /** Reads what waits on the person again, on every computer online. */
 export const refreshNeeds = onEveryOnline((id) => readNeeds(id));
 
-/** Reads who the person can talk to again, on every computer online. */
-export const refreshAgents = onEveryOnline(async (id) => void (await Promise.all([readFloor(id), readAgents(id)])));
+const refreshBosses = onEveryOnline(async (id) => void (await Promise.all([readFloor(id), readAgents(id)])));
 
-const hear = (computer: Computer): (() => void) => {
+/** Reads who the person can talk to again, wherever that can be reached. */
+export const refreshAgents = async (): Promise<void> => {
+  const workspaces = (useWorkspaces.getState().all?.hubs ?? []).filter(isReached);
+  await Promise.all([refreshBosses(), ...workspaces.map((w) => readAgents(w.id))]);
+};
+
+const hearComputer = (computer: Computer): (() => void) => {
   const hub = hubOf(computer);
   const moved = () => {
     const floor = readFloor(computer.id);
@@ -176,21 +202,107 @@ const hear = (computer: Computer): (() => void) => {
   };
 };
 
-const begin = async (id: string): Promise<void> => {
-  const entry = { stop: null };
+/** How long the app may be out of sight before its connections are taken for
+ *  dead: the iPhone suspends it. */
+const AWAY_MS = 5_000;
+
+/** Calls `back` when the app is in front again after a while. */
+const onReturn = (back: () => void): (() => void) => {
+  let left = Infinity;
+  const turned = (): void => {
+    if (document.visibilityState !== "visible") left = Math.min(left, Date.now());
+    else {
+      if (Date.now() - left >= AWAY_MS) back();
+      left = Infinity;
+    }
+  };
+  document.addEventListener("visibilitychange", turned);
+  return () => document.removeEventListener("visibilitychange", turned);
+};
+
+/** Hears a workspace: who is there, and what is said in the conversations
+ *  that aren't open. */
+const hearWorkspace = ({ id }: Workspace): (() => void) => {
+  const link = (): HubLink =>
+    new HubLink(
+      hubOf(placeOf(id)!),
+      {
+        hello: () => {
+          void readAgents(id);
+          resumeChats(id);
+        },
+        changed: () => undefined,
+        delivered: ({ agentId, channel }) => {
+          const key = keyOf(id, agentId);
+          if (channel === DESK_DM && useChats.getState().chats[key]?.read) void readChat(key);
+        },
+        closed: () => undefined,
+        unavailable: () => resumeChats(id),
+      },
+      async (hub) => {
+        if ((await lacksLink(hub)) && (await readRoster(id))) return "legacy";
+        doubt(id, null);
+        return null;
+      },
+    );
+  let now = link();
+  wakeLines(id);
+  void readAgents(id);
+  const timer = setInterval(() => void readAgents(id), NEEDS_EVERY_MS);
+  const stopReturns = onReturn(() => {
+    now.close();
+    now = link();
+    wakeLines(id);
+  });
+  return () => {
+    clearInterval(timer);
+    stopReturns();
+    now.close();
+    restLines(id);
+  };
+};
+
+const hear = (place: Place): (() => void) => (isWorkspace(place) ? hearWorkspace(place) : hearComputer(place));
+
+const MAY_COME_BACK: ReadonlySet<Workspace["state"]> = new Set(["offline", "unreachable", "unwell"]);
+
+/** Asks a workspace that can't be reached where it stands, ever more slowly,
+ *  while the app is in front: its own side says when the network changes, but
+ *  not that the workspace is back. */
+const askAgain = (id: string, entry: Followed): void => {
+  entry.again = setTimeout(() => {
+    entry.again = null;
+    const place = placeOf(id);
+    if (following.get(id) !== entry || !place || !isWorkspace(place) || !MAY_COME_BACK.has(place.state)) return;
+    if (document.visibilityState === "visible") doubt(id, null);
+    askAgain(id, entry);
+  }, 2 * backoff(++entry.asked));
+};
+
+const begin = async (id: string, isWorkspace: boolean): Promise<void> => {
+  const entry: Followed = { isWorkspace, stop: null, again: null, asked: 0 };
   following.set(id, entry);
   const kept = await restore<Desk>(id, "desk");
   if (following.get(id) !== entry) return;
   useLive.setState(({ desks, restored }) => ({
-    desks: kept ? { ...desks, [id]: { ...kept, ...desks[id] } } : desks,
+    desks: kept || isWorkspace ? { ...desks, [id]: { ...kept, ...desks[id], ...(isWorkspace ? { isWorkspace } : {}) } } : desks,
     restored: { ...restored, [id]: true },
   }));
   await restoreChat(id, kept);
   resumeChats(id);
 };
 
+const rest = (id: string, entry: Followed): void => {
+  if (!entry.stop) return;
+  entry.stop();
+  entry.stop = null;
+  useLive.setState(({ fresh }) => ({ fresh: without(fresh, (k) => k === id) }));
+};
+
 const forget = (id: string): void => {
-  following.get(id)?.stop?.();
+  const entry = following.get(id);
+  entry?.stop?.();
+  if (entry?.again) clearTimeout(entry.again);
   following.delete(id);
   forgetSaves(id);
   forgetChats(id);
@@ -204,33 +316,40 @@ const forget = (id: string): void => {
   }));
 };
 
-/** Hears each of `computers` while it's online, and holds nothing of one
- *  that is gone. */
-const follow = (computers: Computer[]): void => {
-  [...following.keys()].filter((id) => !computers.some((c) => c.id === id)).forEach(forget);
-  computers.forEach((c) => {
-    if (!following.has(c.id)) void begin(c.id);
-    const entry = following.get(c.id)!;
-    if (c.link === "online") entry.stop ??= hear(c);
-    else if (entry.stop) {
-      entry.stop();
-      entry.stop = null;
-      useLive.setState(({ fresh }) => ({ fresh: without(fresh, (k) => k === c.id) }));
-    }
-  });
+const followOne = (place: Place): void => {
+  const { id } = place;
+  if (!following.has(id)) void begin(id, isWorkspace(place));
+  const entry = following.get(id)!;
+  if (isReached(place)) {
+    entry.asked = 0;
+    entry.stop ??= hear(place);
+    return;
+  }
+  rest(id, entry);
+  if (isWorkspace(place) && MAY_COME_BACK.has(place.state) && !entry.again) askAgain(id, entry);
 };
 
-/** Follows the computers as they come and go, until the returned function
- *  is called. */
+/** Hears each of `places` while it can be reached, and holds nothing of one
+ *  that is gone: one of a kind that can't be read just now isn't. */
+const follow = (computers: Computer[] | null, workspaces: Workspace[] | null): void => {
+  const places = [...(computers ?? []), ...(workspaces ?? [])];
+  [...following]
+    .filter(([id, { isWorkspace }]) => (isWorkspace ? workspaces : computers) && !places.some((p) => p.id === id))
+    .forEach(([id]) => forget(id));
+  places.forEach(followOne);
+};
+
+/** Follows the computers and workspaces as they come and go, until the
+ *  returned function is called. */
 export const followDesks = (): (() => void) => {
   const now = () => {
     const { list } = useComputers.getState();
-    if (list) follow(paired(list));
+    follow(list && paired(list), useWorkspaces.getState().all?.hubs ?? null);
   };
-  const stop = useComputers.subscribe(now);
+  const stops = [useComputers.subscribe(now), useWorkspaces.subscribe(now)];
   now();
   return () => {
-    stop();
+    stops.forEach((stop) => stop());
     [...following.keys()].forEach(forget);
   };
 };

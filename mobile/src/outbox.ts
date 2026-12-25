@@ -5,12 +5,17 @@ export interface Outgoing {
   text: string;
   at: string;
   /** `waiting` to be sent; `held` by the computer until its agent is free;
-   *  `kept`, until the conversation shows it; `refused`; or `unsure`, sent
-   *  before its computer was paired again, which can't tell whether it has
-   *  it: the native side marks it so. */
+   *  `kept`, until the conversation shows it; `refused`; or `unsure`, which
+   *  nobody can tell the fate of: it was sent before its computer was paired
+   *  again (the native side marks it so), or its workspace never said. */
   state: "waiting" | "sending" | "held" | "kept" | "refused" | "unsure";
   /** It has left the phone at least once, so it may have arrived. */
   tried: boolean;
+  /** When it last did. */
+  triedAt?: string;
+  /** What the conversation ended with before it first did: it can only be
+   *  after that. */
+  after?: string | null;
   why?: string;
 }
 
@@ -33,8 +38,8 @@ export const without = (box: Outbox, id: string): Outbox => box.filter((m) => m.
 /** Whether it's for the person to say what becomes of it. */
 export const isTheirs = (m: Outgoing): boolean => m.state === "refused" || m.state === "unsure";
 
-/** Whether it can be taken back: the computer can't have it, or can't say. */
-export const canTakeBack = (m: Outgoing): boolean => isTheirs(m) || (m.state === "waiting" && !m.tried);
+/** Whether it can be taken back: where it goes can't have it, or can't say. */
+export const canTakeBack = (m: Outgoing): boolean => isTheirs(m) || ((m.state === "waiting" || m.state === "held") && !m.tried);
 
 /** `box` as the app finds it when it opens: what was on its way may not
  *  have arrived, so it goes again under the same id. */

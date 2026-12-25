@@ -15,6 +15,7 @@ const files = new Map(
 
 const SHARED = [
   "src/chat/cards.ts",
+  "src/chat/conversation.ts",
   "src/chat/forms.ts",
   "src/chat/history.ts",
   "src/chat/thinking.ts",
@@ -32,9 +33,11 @@ const SHARED = [
   "src/hub/sessions.ts",
   "src/hub/socket.ts",
   "src/hub/transport.ts",
+  "src/hubs/address.ts",
   "src/hubs/link.ts",
   "src/hubs/surface.ts",
   "src/needs/api.ts",
+  "src/needs/waiting.ts",
   "src/pictures/pictures.ts",
   "src/preview.ts",
   "src/restore/store.ts",
@@ -43,6 +46,7 @@ const SHARED = [
   "src/theme/store.ts",
   "src/theme/tokens.ts",
   "src/theme/xterm.ts",
+  "src/ui/graphemes.ts",
 ];
 
 const PACKAGES = ["@tauri-apps/api/core", "@workforce/rich", "culori", "react", "react-dom/client", "zustand"];
