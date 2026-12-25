@@ -2,7 +2,7 @@ use std::future::pending;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use desk_mobile_link::{Answer, Link};
+use desk_mobile_link::{Answer, Link, State};
 use uuid::Uuid;
 
 use crate::asks::{asks_for_desk, asks_for_hub};
@@ -11,6 +11,7 @@ use crate::hubs::{Door, Hubs};
 use crate::page::MAX_MESSAGE;
 use crate::saved::Name;
 use crate::sockets::{Gives, Sockets};
+use crate::wire::{Unanswered, Why, Wire};
 
 /// Everywhere the page may ask for something, by one id: the person's
 /// computers and their hubs, each held to what may be asked of its kind.
@@ -29,15 +30,16 @@ impl Places {
         Self { computers, hubs }
     }
 
-    fn find(&self, id: Uuid, method: &str, target: &str) -> Result<Place, String> {
+    fn find(&self, id: Uuid, method: &str, target: &str) -> Result<Place, Unanswered> {
         if self.hubs.has(id) {
             return match asks_for_hub(method, target) {
-                true => self
-                    .hubs
-                    .page_door(id)
-                    .map(Place::Hub)
-                    .ok_or_else(|| "The workspace hasn't answered yet.".into()),
-                false => Err("The page may not ask a workspace for that.".into()),
+                true => self.hubs.page_door(id).map(Place::Hub).ok_or_else(|| {
+                    Unanswered::new(Why::NeverLeft, "The workspace hasn't answered yet.")
+                }),
+                false => Err(Unanswered::new(
+                    Why::Unsendable,
+                    "The page may not ask a workspace for that.",
+                )),
             };
         }
         match asks_for_desk(method, target) {
@@ -45,8 +47,11 @@ impl Places {
                 .computers
                 .link_to(id)
                 .map(Place::Computer)
-                .map_err(|why| why.to_string()),
-            false => Err("The page may not ask a computer for that.".into()),
+                .map_err(|why| Unanswered::new(Why::Refused, why)),
+            false => Err(Unanswered::new(
+                Why::Unsendable,
+                "The page may not ask a computer for that.",
+            )),
         }
     }
 
@@ -73,16 +78,37 @@ impl Places {
         method: &str,
         target: &str,
         body: Option<(&str, Bytes)>,
-    ) -> Result<Answer, String> {
-        match self.find(id, method, target)? {
-            Place::Computer(link) => link
-                .request(method, target, body)
-                .await
-                .map_err(|why| why.to_string()),
-            Place::Hub(door) => door
-                .request(method, target, body)
-                .await
-                .map_err(|why| why.to_string()),
+    ) -> Result<Answer, Unanswered> {
+        Ok(match self.find(id, method, target)? {
+            Place::Computer(link) => link.request(method, target, body).await?,
+            Place::Hub(door) => door.request(method, target, body).await?,
+        })
+    }
+
+    /// Whether the place `id` is a hub, rather than a computer.
+    pub fn is_hub(&self, id: Uuid) -> bool {
+        self.hubs.has(id)
+    }
+
+    /// Connects to the socket at `target` of the place `id`, for what is said
+    /// without a page. A hub that refuses is asked who this phone is there.
+    pub async fn connect(&self, id: Uuid, target: &str) -> Result<Wire, Unanswered> {
+        match self.find(id, "GET", target)? {
+            Place::Computer(link) if link.state() == State::Removed => Err(Unanswered::new(
+                Why::Refused,
+                "Your computer has removed this phone.",
+            )),
+            Place::Computer(link) => Ok(Wire::over(
+                link.socket(target, MAX_MESSAGE).await?,
+                pending(),
+            )),
+            Place::Hub(door) => {
+                let opened = door.socket(target).await.map_err(Unanswered::from);
+                if opened.as_ref().is_err_and(|e| e.why == Why::Refused) {
+                    self.hubs.check_quietly(id);
+                }
+                Ok(Wire::over(opened?, self.hubs.gone(id)))
+            }
         }
     }
 

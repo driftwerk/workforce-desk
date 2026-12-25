@@ -155,6 +155,7 @@ impl Door {
             .map_err(|_| Failed::Unreachable)?
             .map(|(socket, _)| socket)
             .map_err(|why| match why {
+                SocketError::Http(said) if said.status().is_server_error() => Failed::Unreachable,
                 SocketError::Http(_) => Failed::Refused,
                 _ => Failed::Unreachable,
             })
