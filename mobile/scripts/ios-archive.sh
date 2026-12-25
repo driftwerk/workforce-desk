@@ -14,8 +14,7 @@ apple=src-tauri/gen/apple
 made=$(mktemp -d)
 trap 'rm -rf "$made"' EXIT
 
-sips -g hasAlpha "$apple/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png" | grep -q 'hasAlpha: no' ||
-  die "the icon has an alpha channel, which App Store Connect refuses"
+node scripts/ios-icon.mjs check "$apple/Assets.xcassets/AppIcon.appiconset"
 
 rm -rf "$apple"/build/*.xcarchive
 npm run tauri ios build -- --target aarch64 --archive-only --no-sign --ci \
@@ -26,6 +25,8 @@ app=$made/Desk.xcarchive/Products/Applications/Desk.app
 expected="$(plutil -extract identifier raw src-tauri/tauri.conf.json) $version"
 built="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist") $(plutil -extract CFBundleVersion raw "$app/Info.plist")"
 [ "$built" = "$expected" ] || die "built $built, not $expected"
+[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Info.plist")" = false ] ||
+  die "the app doesn't carry the answer to Apple's encryption question, so TestFlight would ask it of every build"
 
 # Signing takes the entitlements from the app itself, so it carries them under a
 # signature that names nobody.

@@ -11,7 +11,7 @@ export type Waiting =
 const sessionOf = (need: Need): string | null => (need.who.kind === "session" ? need.who.id : null);
 
 /** Whether `item` is the list's copy of `need`, which is answered there. */
-const sameThing = (item: Item, need: Need): boolean => {
+export const sameThing = (item: Item, need: Need): boolean => {
   const at = need.answer.kind === "decide" ? need.answer.at : null;
   return (
     (!!item.approval && at?.kind === "batch" && at.batch === item.approval.batch) ||

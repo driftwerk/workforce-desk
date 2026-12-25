@@ -4,11 +4,12 @@ import { clock, dayClock } from "../../../src/floor/time";
 import type { Session } from "../../../src/hub/types";
 import { useComputer } from "../computers";
 import { Icon } from "../icons";
+import { keyOf } from "../keys";
 import { useLive } from "../live";
 import { Day, daysOver, Log } from "../Log";
 import type { Computer } from "../native";
 import { push } from "../nav";
-import { leaveTalk, NO_TALK, readTalk, readTalkBefore, talkKey, useTalks, whyUnread, type Said } from "../talk";
+import { leaveTalk, NO_TALK, readTalk, readTalkBefore, useTalks, whyUnread, type Said } from "../talk";
 import { Bar, Button, Empty, Mark, TroubleCard } from "../ui";
 import { titleOf, waitingOn } from "../waiting";
 import { Markdown } from "../Markdown";
@@ -82,7 +83,7 @@ const LISTEN_MS = 4_000;
 /** What was said in the session: read again as it changes, and every few
  *  seconds while it works. */
 function SessionTalk({ computer, session: s, fresh }: { computer: Computer; session: Session; fresh: boolean }) {
-  const key = talkKey(computer.id, s.id);
+  const key = keyOf(computer.id, s.id);
   const { read, failure } = useTalks((t) => t.talks[key] ?? NO_TALK);
   const has = useLive((l) => l.fresh[computer.id]?.conversations ?? null);
   const online = computer.link === "online";
