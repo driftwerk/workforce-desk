@@ -49,8 +49,10 @@ impl Base {
             .then_some(Act::Tell(Event::RefusesPhone))
     }
 
-    /// Gives up what isn't worth sending any more, if it can't be sent.
+    /// Gives up what isn't worth sending any more: first what wasn't while
+    /// nothing could be sent, though it can be now.
     pub fn expires(&mut self, can_send: bool, now: Instant) -> Vec<Act> {
+        let mut given_up = self.messages.expire(now);
         self.messages.stuck_since = match can_send {
             true => None,
             false => self
@@ -58,7 +60,7 @@ impl Base {
                 .stuck_since
                 .or(Some(self.keep.heard_at().min(now))),
         };
-        let given_up = self.messages.expire(now);
+        given_up.extend(self.messages.expire(now));
         given_up.into_iter().map(Act::Tell).collect()
     }
 }

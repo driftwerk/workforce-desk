@@ -85,7 +85,7 @@ pub trait Talk: Send {
 
     /// What is still to be asked of a turn that was stopped, before all else
     /// ends.
-    fn still_stops(&mut self) -> Option<Act> {
+    fn still_stops(&mut self, _now: Instant) -> Option<Act> {
         None
     }
 

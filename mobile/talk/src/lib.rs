@@ -341,7 +341,7 @@ impl Shell {
         if let Some((_, asked)) = self.says.take() {
             asked.abort();
         }
-        if let Some(stop) = self.talk.still_stops() {
+        if let Some(stop) = self.talk.still_stops(self.clock.now().0) {
             self.does(stop);
         }
         if let Line::Open(Wire { says, mut hears }) = std::mem::replace(&mut self.wire, Line::Shut)

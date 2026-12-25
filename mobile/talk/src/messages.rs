@@ -209,6 +209,14 @@ impl Messages {
         self.settle(message, Standing::Kept, None);
     }
 
+    /// Those that are the person's to settle.
+    pub fn theirs(&self) -> impl Iterator<Item = Uuid> {
+        self.done
+            .iter()
+            .filter(|done| done.out.state.is_theirs())
+            .map(Message::id)
+    }
+
     /// Those that are the person's to settle and that a place `has` after
     /// all, which are kept.
     pub fn found(&mut self, has: impl Fn(Uuid) -> bool) -> Vec<Message> {

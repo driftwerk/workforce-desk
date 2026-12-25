@@ -128,21 +128,9 @@ struct Need {
 }
 
 #[derive(Deserialize)]
-struct Work {
-    who: Who,
-    place: Place,
-    gist: Option<Gist>,
-}
-
-#[derive(Deserialize)]
 struct Place {
     kind: String,
     thread: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Gist {
-    now: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -265,6 +253,7 @@ impl Computer {
             && self.can_send()
             && let Some(message) = self.base.messages.take_next()
         {
+            self.asked.forget(&message.id());
             let was_there = message.out.tried && self.base.rows.has(message.id());
             let sending = Sending {
                 message,
@@ -432,10 +421,16 @@ impl Computer {
         self.asked
             .values_mut()
             .for_each(|is_wanted| *is_wanted = false);
+        for id in self.base.messages.theirs() {
+            self.asked.put(id, false);
+        }
         self.latest = None;
         self.hushed_at = Some(now);
-        if let Some(sending) = &mut self.sending {
-            sending.is_stopped = sending.asked_at.is_some() || sending.message.out.tried;
+        if let Some(sending) = &mut self.sending
+            && (sending.asked_at.is_some() || sending.message.out.tried)
+        {
+            sending.is_stopped = true;
+            self.asked.put(sending.message.id(), false);
         }
         if let Some(turn) = self.turn.take() {
             self.is_to_stop(turn.reply.clock.id, turn.has_begun, now);
@@ -559,7 +554,8 @@ impl Computer {
             if is_new {
                 self.asked.put(id, true);
             }
-            match is_new && self.turn.is_none() && self.stopping.is_none() {
+            let is_free = self.turn.is_none() && self.sending.is_none() && self.stopping.is_none();
+            match is_new && is_free {
                 true => acts.extend(self.begins(message.clock, None, now)),
                 false => {
                     let since = self.base.rows.after(id);
@@ -629,7 +625,7 @@ impl Computer {
             let id = turn.reply.clock.id;
             match (row.answers(), self.base.rows.follows(row, id)) {
                 (Some(asked), _) if names(asked, id) => true,
-                (Some(asked), follows) => follows == Some(true) && self.wants(asked) != Some(false),
+                (Some(asked), follows) => follows == Some(true) && self.wants(asked).is_none(),
                 (None, follows) => follows.unwrap_or(!is_hushed),
             }
         })
@@ -678,19 +674,25 @@ impl Computer {
         acts
     }
 
+    /// Whether `entry` of the floor has the agent at work in this
+    /// conversation; none when it may, and can't be read.
+    fn is_at_work(&self, entry: &Value) -> Option<bool> {
+        let who: Who = read_of("who works", entry["who"].clone())?;
+        if !who.is(&self.base.agent) {
+            return Some(false);
+        }
+        let place: Place = read_of("where it works", entry["place"].clone())?;
+        Some(place.kind == "dm" && place.thread.is_none())
+    }
+
     /// The floor stood as in `view` when it was asked for, at `read_at`.
     fn sees(&mut self, view: FloorView, read_at: Option<Instant>, now: Instant) -> Vec<Act> {
-        let entries = view.working.len();
-        let working: Vec<Work> = view
-            .working
-            .into_iter()
-            .filter_map(|work| read_of("who works", work))
-            .collect();
-        // One that can't be read may be of this agent.
-        let is_whole = working.len() == entries;
-        let work = working.iter().find(|work| {
-            work.who.is(&self.base.agent) && work.place.kind == "dm" && work.place.thread.is_none()
-        });
+        let at_work: Vec<_> = view.working.iter().map(|at| self.is_at_work(at)).collect();
+        let is_whole = !at_work.contains(&None);
+        let work = at_work
+            .iter()
+            .position(|is_at_work| *is_at_work == Some(true))
+            .map(|at| &view.working[at]);
         let mut acts = Vec::new();
         if let Some(turn) = &mut self.turn
             && read_at >= Some(turn.kept_at)
@@ -724,7 +726,7 @@ impl Computer {
         }
         let doing = work
             .filter(|_| self.turn.is_some())
-            .and_then(|work| work.gist.as_ref()?.now.clone())
+            .and_then(|work| work["gist"]["now"].as_str().map(str::to_owned))
             .filter(|doing| !doing.trim().is_empty());
         if let Some(doing) = doing.filter(|doing| self.doing.as_ref() != Some(doing)) {
             self.doing = Some(doing.clone());
@@ -839,6 +841,7 @@ impl Talk for Computer {
             Input::Woken => Vec::new(),
         };
         acts.extend(self.is_woken(now));
+        acts.extend(self.expires(now));
         acts.extend(self.base.expires(self.can_send(), now));
         acts.extend(self.expires(now));
         acts.extend(self.sends(now));
@@ -896,7 +899,15 @@ impl Talk for Computer {
         self.outbox()
     }
 
-    fn still_stops(&mut self) -> Option<Act> {
+    /// What was on its way as the person stopped it may be at work by now. One
+    /// the computer held isn't: what runs then is another's.
+    fn still_stops(&mut self, now: Instant) -> Option<Act> {
+        if let Some(sending) = &self.sending
+            && sending.is_stopped
+            && sending.message.out.state != Standing::Held
+        {
+            self.is_to_stop(sending.message.id(), false, now);
+        }
         self.stopping.as_mut()?.at.take()?;
         Some(self.halt())
     }

@@ -347,6 +347,9 @@ impl Hub {
             }
         }
         self.past.values_mut().for_each(|past| *past = Past::Over);
+        for id in self.base.messages.theirs() {
+            self.past.put(id, Past::Over);
+        }
         self.awaited = None;
         self.hushed_at = Some(now);
         if let Some(turn) = self.turn.take() {
@@ -607,6 +610,7 @@ impl Hub {
             message.is_spoken,
         );
         self.base.rows.sends(message.id());
+        self.past.forget(&message.id());
         self.tries_at = None;
         self.heard_at = now;
         self.line.begin(&reference);

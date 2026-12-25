@@ -765,3 +765,163 @@ async fn what_answers_another_right_after_ours_is_said_though_its_turn_is_over()
     delivered(&peer).await;
     assert_eq!(sentences(&phone.told().await), ["All of it is green."]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn what_waited_through_a_short_sleep_isnt_sent_as_the_line_is_ready() {
+    let (mut phone, peer) = connected().await;
+    drop(peer);
+    let peer = phone.line().await;
+    let id = phone.say("Now or never");
+    settle().await;
+    phone.place.sleeps(Duration::from_secs(30));
+    peer.say(json!({ "type": "hello", "features": [] })).await;
+    phone.until(&Event::NotSent { id }).await;
+    assert!(phone.place.said().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_of_too_many_isnt_sent_again_after_a_short_sleep() {
+    let (mut phone, peer) = connected().await;
+    phone.place.next_say(Meets::Answer(429, Value::Null));
+    let id = phone.say("Now or never");
+    settle().await;
+    drop(peer);
+    let peer = phone.line().await;
+    phone.place.sleeps(Duration::from_secs(30));
+    peer.say(json!({ "type": "hello", "features": [] })).await;
+    phone.until(&Event::NotSent { id }).await;
+    assert_eq!(phone.place.said(), [id]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unsure_one_found_after_an_interruption_is_kept_and_not_said() {
+    let (mut phone, peer) = connected().await;
+    phone.place.next_say(Meets::Never);
+    let first = phone.say("How is the build?");
+    phone.until(&Event::Unsure { id: first }).await;
+    let next = phone.say("Do a big thing");
+    phone.until(&Event::Kept { id: next }).await;
+    phone.talk.stop();
+    phone.until(&Event::Stopped { id: next }).await;
+    phone.place.keeps(kept(first));
+    phone.place.keeps(answer(first, "r", "It is all green."));
+    delivered(&peer).await;
+    assert_eq!(plain(phone.told().await), [Event::Kept { id: first }]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_stopped_on_its_way_and_given_up_isnt_said_once_found() {
+    let (mut phone, peer) = connected().await;
+    phone.place.next_say(Meets::Never);
+    let id = phone.say("How is the build?");
+    settle().await;
+    phone.talk.stop();
+    phone.until(&Event::Unsure { id }).await;
+    phone.place.keeps(kept(id));
+    phone.place.keeps(answer(id, "r", "It is all green."));
+    delivered(&peer).await;
+    assert_eq!(plain(phone.told().await), [Event::Kept { id }]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_found_while_another_is_on_its_way_leaves_that_its_turn() {
+    let (mut phone, peer) = connected().await;
+    phone.place.next_say(Meets::Never);
+    let first = phone.say("How is the build?");
+    phone.until(&Event::Unsure { id: first }).await;
+    phone
+        .place
+        .next_say(Meets::Answer(200, json!({ "kept": false })));
+    let next = phone.say("And the tests?");
+    phone.until(&Event::Busy { id: next }).await;
+    phone.place.keeps(kept(first));
+    delivered(&peer).await;
+    phone.until(&Event::Kept { id: next }).await;
+    phone.place.keeps(kept(next));
+    phone.place.keeps(answer(first, "a", "It is all built."));
+    delivered(&peer).await;
+    let told = plain(phone.told().await);
+    assert_eq!(sentences(&told), ["It is all built."]);
+    assert!(!told.contains(&ended(next, End::Whole)));
+    phone.place.keeps(answer(next, "b", "It is all green."));
+    delivered(&peer).await;
+    assert_eq!(
+        plain(phone.told().await),
+        [sentence(next, "It is all green."), ended(next, End::Whole)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_agents_odd_entry_keeps_no_turn_from_ending() {
+    let (mut phone, peer) = connected().await;
+    let id = phone.say("Get it done");
+    settle().await;
+    phone.place.has_floor(at_work("Works"));
+    floor_changed(&peer).await;
+    phone.told().await;
+    phone.place.has_floor(json!({ "needs": [], "working": [
+        { "who": { "kind": "agent", "id": "another" }, "place": 7, "gist": "odd" },
+    ] }));
+    floor_changed(&peer).await;
+    phone.until(&ended(id, End::Later)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_stopped_on_its_way_is_asked_to_stop_as_it_closes() {
+    let (phone, _peer) = connected().await;
+    phone.place.next_say(Meets::Never);
+    phone.say("Do a big thing");
+    settle().await;
+    phone.talk.stop();
+    let place = std::sync::Arc::clone(&phone.place);
+    assert_eq!(phone.talk.close().await[0].state, Standing::Unsure);
+    assert_eq!(place.answered_stops(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_the_computer_holds_has_nothing_stopped_as_it_closes() {
+    let (phone, _peer) = connected().await;
+    phone
+        .place
+        .next_say(Meets::Answer(200, json!({ "kept": false })));
+    phone.say("Do a big thing");
+    settle().await;
+    phone.talk.stop();
+    let place = std::sync::Arc::clone(&phone.place);
+    phone.talk.close().await;
+    assert!(place.asked("POST /api/desk/dm/scout/stop").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_found_while_another_is_on_its_way_isnt_what_an_interruption_stops() {
+    let (mut phone, peer) = connected().await;
+    phone.place.next_say(Meets::Never);
+    let first = phone.say("How is the build?");
+    phone.until(&Event::Unsure { id: first }).await;
+    phone.place.next_say(Meets::Never);
+    let next = phone.say("And the tests?");
+    settle().await;
+    phone.place.keeps(kept(first));
+    delivered(&peer).await;
+    phone.until(&Event::Kept { id: first }).await;
+    phone.talk.stop();
+    let told = phone.until(&Event::Unsure { id: next }).await;
+    assert!(!told.contains(&Event::Stopped { id: first }));
+    assert!(phone.place.asked("POST /api/desk/dm/scout/stop").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_said_again_after_an_interruption_is_answered_aloud() {
+    let (mut phone, peer) = connected().await;
+    phone.place.next_say(Meets::Never);
+    phone.place.next_say(Meets::Never);
+    let id = phone.say("How is the build?");
+    phone.until(&Event::Unsure { id }).await;
+    phone.talk.stop();
+    phone.talk.say(id, "How is the build?");
+    phone.until(&Event::Unsure { id }).await;
+    phone.place.keeps(kept(id));
+    phone.place.keeps(answer(id, "r", "It is all green."));
+    delivered(&peer).await;
+    assert_eq!(sentences(&phone.told().await), ["It is all green."]);
+}

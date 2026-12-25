@@ -1183,3 +1183,63 @@ async fn a_stop_reaches_a_workspace_though_the_conversation_closes_at_once() {
     phone.talk.close().await;
     assert_eq!(peer.hear().await["type"], "cancel");
 }
+
+#[tokio::test(start_paused = true)]
+async fn what_waited_through_a_short_sleep_isnt_sent_as_the_line_is_ready() {
+    let (mut phone, peer) = connected().await;
+    drop(peer);
+    let mut peer = phone.line().await;
+    let id = phone.say("Now or never");
+    settle().await;
+    phone.place.sleeps(Duration::from_secs(30));
+    connects(&peer).await;
+    phone.until(&Event::NotSent { id }).await;
+    peer.hears_nothing().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unsure_one_found_after_an_interruption_is_kept_and_not_said() {
+    let (mut phone, mut peer) = connected().await;
+    let first = phone.say("How is the build?");
+    peer.hear().await;
+    phone.place.connects(Err(Why::NeverLeft));
+    drop(peer);
+    phone.until(&Event::Unsure { id: first }).await;
+    phone.place.connects(Ok(()));
+    let mut peer = line(&mut phone).await;
+    let next = phone.say("Do a big thing");
+    let sent = peer.hear().await;
+    says(&peer, &sent, &[does("stream_start")]).await;
+    phone.told().await;
+    phone.place.keeps(asked(first));
+    phone.place.keeps(answer(first, "r", "It is all green."));
+    phone.talk.stop();
+    let told = plain(phone.told().await);
+    assert_eq!(
+        told,
+        [Event::Stopped { id: next }, Event::Kept { id: first }]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_said_again_after_an_interruption_is_answered_aloud() {
+    let (mut phone, mut peer) = connected().await;
+    let id = phone.say("How is the build?");
+    for is_first in [true, false] {
+        peer.hear().await;
+        phone.place.connects(Err(Why::NeverLeft));
+        drop(peer);
+        phone.until(&Event::Unsure { id }).await;
+        if !is_first {
+            phone.place.keeps(asked(id));
+            phone.place.keeps(answer(id, "r", "It is all green."));
+        }
+        phone.place.connects(Ok(()));
+        peer = line(&mut phone).await;
+        if is_first {
+            phone.talk.stop();
+            phone.talk.say(id, "How is the build?");
+        }
+    }
+    assert_eq!(sentences(&phone.told().await), ["It is all green."]);
+}
