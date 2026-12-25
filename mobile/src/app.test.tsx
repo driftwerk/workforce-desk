@@ -855,9 +855,21 @@ describe("the chat with the boss", () => {
     write("/reset");
     await screen.findByText("Not sent: This phone can’t do that.");
     write("Hello");
-    await screen.findByText("Waiting to send");
+    await screen.findByText("Waiting for the one above");
     fireEvent.click(screen.getAllByRole("button", { name: "Don’t send" })[0]!);
     await waitFor(() => expect(saysSent(hub)).toEqual(["Hello"]));
+  });
+
+  it.each([
+    [403, "Not sent"],
+    [429, "On its way: it’s still busy"],
+  ])("says so when a message is refused with a %i without a reason", async (status, stands) => {
+    const hub = hubOf({});
+    hub.says.push({ status });
+    await chat(hub);
+    await screen.findByText("Say something to Desk");
+    write("Hello");
+    await screen.findByText(`${stands}: Your computer couldn’t do that, and didn’t say why.`);
   });
 
   it("stops the boss, once the person knows what that takes", async () => {

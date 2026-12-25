@@ -563,15 +563,26 @@ describe("a message to a workspace", () => {
   const DAY = 86_400_000;
   const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
 
-  it("that may have been sent before its agent was gone is found, however much was said since", async () => {
+  it("that may have been sent before its agent was gone is found, however much was said since, and frees the one behind it", async () => {
     const hub = joins("w");
     hub.keep("scout", { from: "user", text: "From before", client_id: `${ID}7` });
     for (let i = 0; i < 120; i++) hub.keep("scout", { text: `Later ${i}` });
     leaves({ at: ago(7 * DAY), state: "unsure", tried: true, why: GONE });
+    native.saved.set("w/outbox", JSON.stringify([...waiting("w"), { id: `${ID}8`, agent: "scout", text: "Behind it", at: ago(60_000), state: "waiting", tried: false }]));
+    const real = native.hubs.get("w")!;
+    let goOn = (): void => undefined;
+    native.hubs.set("w", {
+      ...real,
+      fetch: (...asked) => (asked[1].includes("before=") ? new Promise((resolve) => (goOn = () => resolve(real.fetch(...asked)))) : real.fetch(...asked)),
+    });
     await open();
-    await pass(10_000);
-    expect(waiting("w")).toEqual([]);
+    await pass(20_000);
     expect(sentTo(hub)).toEqual([]);
+    for (let i = 0; i < 2; i++) await has(() => goOn());
+    await pass(100);
+    expect(waiting("w")).toEqual([]);
+    expect(hub.askedOf("scout")).toEqual(["From before", "Behind it"]);
+    expect(sentTo(hub)).toHaveLength(1);
   });
 
   it("that may have been sent before its agent was gone, and isn’t there, is only said not to be sent", async () => {
@@ -618,7 +629,7 @@ describe("a message to a workspace", () => {
     });
     await open();
     await screen.findByText(/^May already have been sent/);
-    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
     await pass(1_000);
     hub.does.push("busy");
     await act(async () => void press("Send again"));
@@ -665,6 +676,91 @@ describe("a message to a workspace", () => {
     expect(waiting("w")).toMatchObject([{ text: "First", state: "refused" }]);
     press("Try again");
     await waitFor(() => expect(hub.askedOf("scout")).toEqual(["Second", "First"]));
+  });
+
+  it("tried again twice at once goes before another given back all the same", async () => {
+    const hub = joins("w");
+    const old = { agent: "scout", at: ago(2 * DAY), state: "waiting", tried: false };
+    native.saved.set("w/outbox", JSON.stringify([{ ...old, id: `${ID}7`, text: "First" }, { ...old, id: `${ID}8`, text: "Second" }]));
+    await open();
+    await pass(16_000);
+    const again = screen.getAllByRole("button", { name: "Try again" })[1]!;
+    await act(async () => {
+      fireEvent.click(again);
+      fireEvent.click(again);
+    });
+    await waitFor(() => expect(hub.askedOf("scout")).toEqual(["Second"]));
+  });
+
+  it("given back as the app opened stays so, though the clock is put right", async () => {
+    const hub = joins("w");
+    leaves({ at: ago(3_600_000) });
+    const now = Date.now();
+    vi.setSystemTime(now + 3 * DAY);
+    native.unreached.add("w");
+    native.workspaces = { ...native.workspaces, hubs: native.workspaces.hubs.map((w) => ({ ...w, state: "unreachable" })) };
+    await open();
+    await waitFor(() => expect(waiting("w")).toMatchObject([{ state: "refused" }]));
+    close!();
+    vi.setSystemTime(now);
+    native.unreached.delete("w");
+    native.workspaces = { ...native.workspaces, hubs: native.workspaces.hubs.map((w) => ({ ...w, state: "connected" })) };
+    await open();
+    await pass(30_000);
+    expect(sentTo(hub)).toEqual([]);
+  });
+
+  it("that may have been sent is said to be so after a day out of reach, and looked for once the workspace is back", async () => {
+    const hub = joins("w");
+    await open();
+    await settled();
+    hub.does.push("lostAfter");
+    await write("On its way");
+    native.unreached.add("w");
+    await has(() => native.setWorkspace("w", { state: "unreachable" }));
+    expect(screen.getByText("Waiting to send")).toBeDefined();
+    vi.setSystemTime(Date.now() + DAY);
+    await pass(60_000);
+    expect(screen.getByText(/^May already have been sent/)).toBeDefined();
+    for (let i = 0; i < 60; i++) hub.keep("scout", { text: `Later ${i}` });
+    native.unreached.delete("w");
+    await has(() => native.setWorkspace("w", { state: "connected" }));
+    await pass(5_000);
+    expect(waiting("w")).toEqual([]);
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("holds up nothing new while those given up are looked for, in one pass that goes on where it failed", async () => {
+    const hub = joins("w");
+    for (let i = 0; i < 220; i++) hub.keep("scout", { text: `Before ${i}` });
+    const lost = { agent: "scout", at: ago(3_600_000), triedAt: ago(3_600_000), state: "unsure", tried: true, why: GONE };
+    native.saved.set("w/outbox", JSON.stringify([{ ...lost, id: `${ID}7`, text: "One" }, { ...lost, id: `${ID}8`, text: "Two" }]));
+    const real = native.hubs.get("w")!;
+    const earlier: string[] = [];
+    let goOn = (): void => undefined;
+    native.hubs.set("w", {
+      ...real,
+      fetch: (...asked) => {
+        const before = new URL(asked[1], "https://hub.example.com").searchParams.get("before");
+        if (!before) return real.fetch(...asked);
+        earlier.push(before);
+        if (earlier.length === 2) return { status: 500, body: { error: "It broke." } };
+        if (earlier.length > 1) return real.fetch(...asked);
+        return new Promise((resolve) => (goOn = () => resolve(real.fetch(...asked))));
+      },
+    });
+    await open();
+    await waitFor(() => expect(earlier).toHaveLength(1));
+    await has(() => {
+      hub.keep("scout", { text: "News" });
+      hub.say("scout", { type: "turn_end", turn_ref: "from-the-mac" });
+    });
+    expect(await within(talk()).findByText("News")).toBeDefined();
+    await has(() => goOn());
+    await pass(130_000);
+    expect(waiting("w").map((m) => m.state)).toEqual(["refused", "refused"]);
+    expect(earlier).toHaveLength(5);
+    expect(new Set(earlier).size).toBe(4);
   });
 
   it("that waited for nearly a day still goes by itself", async () => {
@@ -1044,6 +1140,44 @@ describe("a message a workspace kept and never answered", () => {
     hub.fails = null;
     await pass(150_000);
     expect(hub.askedOf("scout")).toEqual(["Still there?", "Still there?", "And another thing"]);
+    expect(waiting("w")).toEqual([]);
+  });
+
+  it("can be let go of while the workspace is away, and what was written meanwhile goes", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    native.unreached.add("w");
+    await has(() => native.setWorkspace("w", { state: "unreachable" }));
+    await write("And another thing");
+    await pass(40_000);
+    await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: "Don’t send" })[0]!));
+    expect(screen.queryByText(/^Seeing whether/)).toBeNull();
+    native.unreached.delete("w");
+    await pass(150_000);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", "And another thing"]);
+  });
+
+  it.each([true, false])("is still seen to after the app was closed; answered meanwhile: %s", async (isAnswered) => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => void press("Send again"));
+    await screen.findByText(/^Seeing whether/);
+    await write("And another thing");
+    close!();
+    if (isAnswered) hub.keep("scout", { text: "I am" });
+    await open();
+    await pass(60_000);
+    expect(hub.askedOf("scout")).toEqual(["Still there?", ...(isAnswered ? [] : ["Still there?"]), "And another thing"]);
     expect(waiting("w")).toEqual([]);
   });
 
