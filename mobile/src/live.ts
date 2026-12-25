@@ -102,7 +102,7 @@ const defaultAgent = async (hub: HubRef): Promise<string | null> => {
   return agents.find((a) => a.default)?.id ?? null;
 };
 
-export const readFloor = reading("the floor", async (hub) => {
+export const readFloor = reading("what runs and waits on you", async (hub) => {
   const floor = await floorOf(hub).floor(startOfLocalDay());
   if (!floor.bosses?.length || mainBoss(floor.bosses)) return { floor };
   try {
