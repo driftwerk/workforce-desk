@@ -869,6 +869,214 @@ describe("a form in a chat", () => {
   });
 });
 
+describe("a card in a chat", () => {
+  const YES_NO = [{ label: "Monthly", suggested: true }, { label: "Yearly", suggested: false }];
+  const says = (text: string, desk: object = {}, over: object = {}) => ({ id: "card-1", from: "agent", text, at: new Date().toISOString(), desk, ...over });
+  const asks = (over: object = {}) => ({ item: { itemId: "i", ...over } });
+  const chat = async (person: object, over: Partial<Computer> = {}) => {
+    const hub = hubOf(person as Partial<Person>);
+    await open([computer("mac", over), hub, "sam"]);
+    tab(/Chat/);
+    return hub;
+  };
+  const log = () => within(screen.getByRole("log"));
+  const acts = () => native.asked.filter((a) => a.method === "POST").map(({ path, body }) => ({ path, body }));
+
+  it("is answered there, once, and shows as answered", async () => {
+    const asked = item("i", { title: "Which plan?", what: "Which plan? Both renew by themselves.", choices: YES_NO, revision: "r1" });
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked] });
+    expect(await log().findByText("Both renew by themselves.")).toBeDefined();
+    fireEvent.click(log().getByRole("radio", { name: /Yearly/ }));
+    hub.settles = { state: "answered", result: "You answered: Yearly" };
+    fireEvent.click(log().getByRole("button", { name: "Answer" }));
+    fireEvent.click(log().getByRole("button", { name: "Answer" }));
+    expect(await log().findByText("You answered: Yearly")).toBeDefined();
+    expect(log().queryByRole("radio")).toBeNull();
+    expect(acts()).toEqual([{ path: "/api/desk/needs-you/i/answer", body: { answer: "Yearly", revision: "r1" } }]);
+  });
+
+  it("has Done when only the person can do it", async () => {
+    const hub = await chat({ messages: [says("**For you.** Sign the form", asks({ forYou: true }))], items: [item("i", { title: "Sign the form", what: "Sign the form", forYou: true })] });
+    hub.settles = { state: "done", result: "You did it." };
+    fireEvent.click(await log().findByRole("button", { name: "Done" }));
+    expect(await log().findByText("You did it.")).toBeDefined();
+    expect(log().getAllByText(/Sign the form/)).toHaveLength(1);
+    expect(acts().map((a) => a.path)).toEqual(["/api/desk/needs-you/i/done"]);
+  });
+
+  it("shows as answered when that was on the computer", async () => {
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [item("i", { choices: YES_NO })] });
+    await log().findByRole("button", { name: "Answer" });
+    act(() => hub.change("sam", () => ({ items: [item("i", { state: "answered", result: "You answered: Monthly" })] })));
+    expect(await log().findByText("You answered: Monthly")).toBeDefined();
+    expect(log().queryByRole("button")).toBeNull();
+  });
+
+  it("is looked for again when it comes before the list has it, and only then said to be missing", async () => {
+    const hub = await chat({ messages: [] });
+    await waitFor(() => expect(native.asked.some((a) => a.path === "/api/desk/needs-you")).toBe(true));
+    act(() => hub.change("sam", () => ({ messages: [says("**Needs you.** Which plan?", asks())] as Person["messages"] })));
+    expect(await log().findByText("This isn’t in Needs you now. See it in Desk on Sam’s MacBook.")).toBeDefined();
+    act(() => hub.change("sam", () => ({ items: [item("i", { choices: YES_NO })] })));
+    expect(await log().findByRole("button", { name: "Answer" })).toBeDefined();
+    expect(log().queryByText(/isn’t in Needs you/)).toBeNull();
+  });
+
+  it("can’t be answered while the computer is away", async () => {
+    native.saved.set("mac/desk", JSON.stringify({ items: [item("i", { choices: YES_NO })] }));
+    native.saved.set("mac/chat", JSON.stringify({ agents: { desk: { name: "Desk", used: 1, read: { messages: [{ id: "card-1", role: "assistant", content: "Which plan?", at: "2026-12-25T08:13:00Z", status: "complete", tools: [], desk: asks() }], before: null } } } }));
+    await chat({}, { link: "asleep" });
+    expect((await log().findByRole<HTMLButtonElement>("button", { name: "Answer" })).disabled).toBe(true);
+  });
+
+  it("says when an answer wasn’t taken, and offers it again", async () => {
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [item("i", { choices: YES_NO })] });
+    hub.fails.set("POST /api/desk/needs-you/i/answer", { status: 500, body: { error: "It couldn’t be saved." } });
+    fireEvent.click(await log().findByRole("button", { name: "Answer" }));
+    expect(await log().findByRole("alert")).toBeDefined();
+    expect(log().getByRole<HTMLButtonElement>("button", { name: "Answer" }).disabled).toBe(false);
+  });
+
+  it.each([
+    ["a suggestion", { suggestions: [{ id: "s", text: "Tidy up", state: "open" }] }, "The buttons for this are in Desk on Sam’s MacBook."],
+    ["an offer to move their words", asks({ kind: "move" }), "The buttons for this are in Desk on Sam’s MacBook."],
+    ["a plan", { plan: { id: "p", revision: 1 } }, "The buttons for this are in Desk on Sam’s MacBook."],
+    ["its directives", { directives: { bossScope: "all" } }, "The buttons for this are in Desk on Sam’s MacBook."],
+    ["what can be undone", { decisions: [{ id: "d", text: "Told it to wait", undo: "undo" }] }, "The buttons for this are in Desk on Sam’s MacBook."],
+    ["a roundup", { needsList: ["i"] }, "What still waits on you is in Needs you."],
+  ])("says where %s is dealt with, and keeps its words", async (_, desk, where) => {
+    await chat({ messages: [says("Here it is", desk)] });
+    expect(await log().findByText("Here it is")).toBeDefined();
+    expect(log().getByText(where)).toBeDefined();
+    expect(log().queryByRole("button")).toBeNull();
+  });
+
+  it("isn’t answered as something else than was read", async () => {
+    const asked = (title: string, revision: string) => item("i", { title, what: title, revision, choices: YES_NO });
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked("Which plan?", "r1")] });
+    fireEvent.click(await log().findByRole("radio", { name: /Yearly/ }));
+    act(() => hub.change("sam", () => ({ items: [asked("Cancel which plan?", "r2")] })));
+    fireEvent.click(await log().findByRole("button", { name: "Show it as it is now" }));
+    expect(log().getByText("Cancel which plan?")).toBeDefined();
+    expect(acts()).toEqual([]);
+    hub.people.sam!.items = [asked("Cancel both plans?", "r3")];
+    fireEvent.click(log().getByRole("radio", { name: /Yearly/ }));
+    fireEvent.click(log().getByRole("button", { name: "Answer" }));
+    fireEvent.click(await log().findByRole("button", { name: "Show it as it is now" }));
+    expect(log().getByText("Cancel both plans?")).toBeDefined();
+    expect(acts().map((a) => a.body)).toEqual([{ answer: "Yearly", revision: "r2" }]);
+  });
+
+  it("is answered only where it was asked last", async () => {
+    const again = says("**Still waiting on you.** Which plan?", asks(), { id: "card-2" });
+    await chat({ messages: [says("**Needs you.** Which plan?", asks()), again], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
+    expect(await log().findAllByRole("button", { name: "Answer" })).toHaveLength(1);
+    expect(within(log().getAllByRole("article")[1]!).getByRole<HTMLInputElement>("radio", { name: /Monthly/ }).checked).toBe(true);
+  });
+
+  it("is answered from a line about another channel too", async () => {
+    const line = says("**Billing** · needs you: Which plan?", {}, { mark: { pointer: { conversation: "billing", updates: 1, itemId: "i" } } });
+    await chat({ messages: [line], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
+    expect(await log().findByRole("button", { name: "Answer" })).toBeDefined();
+  });
+
+  it("says to write when it offers no answers", async () => {
+    await chat({ messages: [says("**Needs you.** What’s the budget?", asks())], items: [item("i", { title: "What’s the budget?" })] });
+    expect(await log().findByText("To answer, write a message here.")).toBeDefined();
+  });
+
+  it("leaves what a session waits on to Needs you, which can allow it", async () => {
+    const waits = need("n", { who: { kind: "session", id: "one", name: "one" } } as Partial<Need>);
+    await chat({ messages: [says("**Needs you.** Run it?", asks())], needs: [waits], items: [item("i", { title: "Run it?", session: "one" })] });
+    expect(await log().findByText("Answer this in Needs you.")).toBeDefined();
+    expect(log().queryByRole("button")).toBeNull();
+  });
+
+  it("says an answer was sent when the list can’t be read after", async () => {
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
+    const answer = await log().findByRole("button", { name: "Answer" });
+    hub.fails.set("GET /api/desk/needs-you", { status: 500, body: { error: "unavailable" } });
+    fireEvent.click(answer);
+    expect(await log().findByText("Sent to Sam’s MacBook.")).toBeDefined();
+    expect(log().queryByRole("button", { name: "Answer" })).toBeNull();
+  });
+
+  it("doesn’t take a later failure to read for an answer", async () => {
+    const asked = (over: object) => item("i", { title: "Which plan?", choices: YES_NO, ...over });
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked({})] });
+    hub.settles = { state: "snoozed" };
+    fireEvent.click(await log().findByRole("button", { name: "Tomorrow" }));
+    expect(await log().findByText("You put this off.")).toBeDefined();
+    act(() => hub.change("sam", () => ({ items: [asked({ state: "open" })] })));
+    await waitFor(() => expect(log().queryByText("You put this off.")).toBeNull());
+    const reads = () => native.asked.filter((a) => a.path === "/api/desk/needs-you").length;
+    const before = reads();
+    hub.fails.set("GET /api/desk/needs-you", { status: 500, body: { error: "unavailable" } });
+    act(() => hub.change("sam", () => ({})));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => void (await Promise.resolve()));
+    expect(log().queryByText(/^Sent to/)).toBeNull();
+    expect(log().getByRole("button", { name: "Answer" })).toBeDefined();
+  });
+
+  it("goes on from what came of it, but never takes the person from what they write", async () => {
+    const asked = (id: string) => item(id, { title: `Question ${id}`, choices: YES_NO });
+    const ask = (id: string) => says(`**Needs you.** Question ${id}`, asks({ itemId: id }), { id: `card-${id}` });
+    const hub = await chat({ messages: [ask("i"), ask("j")], items: [asked("i"), asked("j")] });
+    const card = async (n: number) => within(await waitFor(() => log().getAllByRole("region")[n]!));
+    hub.settles = { state: "answered", result: "You answered: Monthly" };
+    const first = (await card(0)).getByRole("button", { name: "Answer" });
+    first.focus();
+    fireEvent.click(first);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("You answered: Monthly"));
+    const box = screen.getByRole("textbox");
+    fireEvent.click((await card(1)).getByRole("button", { name: "Answer" }));
+    box.focus();
+    await waitFor(() => expect(log().getAllByText("You answered: Monthly")).toHaveLength(2));
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("keeps where a plan is approved when the boss says more", async () => {
+    const plan = says("Here is the plan", { plan: { id: "p", revision: 1 } }, { mark: { request_id: "r" } });
+    await chat({ messages: [plan, says("Approve it on its card", {}, { id: "more" })] });
+    await log().findByText("Approve it on its card");
+    expect(within(log().getAllByRole("article")[0]!).getByText("The buttons for this are in Desk on Sam’s MacBook.")).toBeDefined();
+  });
+
+  it("sends a question of another channel, without answers, to the computer", async () => {
+    const line = says("**Billing** · needs you: What’s the budget?", {}, { mark: { pointer: { conversation: "billing", updates: 1, itemId: "i" } } });
+    await chat({ messages: [line], items: [item("i", { title: "What’s the budget?" })] });
+    expect(await log().findByText("Answer this in Desk on Sam’s MacBook.")).toBeDefined();
+  });
+
+  it.each([
+    ["Ship it", "Ship items today", "Ship items today"],
+    ["Rotate the key", "Rotate the key. It ran out.", "It ran out."],
+    ["Which fix?", "Which fix?\n- Revert it", "- Revert it"],
+  ])("says what is beyond its question, in whole words: %s", async (title, what, shows) => {
+    await chat({ messages: [says(`**For you.** ${title}`, asks())], items: [item("i", { title, what, forYou: true })] });
+    expect(await log().findByText(shows)).toBeDefined();
+  });
+
+  it("leaves nothing under what was settled long ago, or said before the last", async () => {
+    const old = Array.from({ length: 9 }, (_, i) => says(`Old ${i}`, i % 2 ? asks({ itemId: `gone-${i}` }) : { needsList: ["x"] }, { id: `old-${i}`, at: "2026-12-01T09:00:00Z" }));
+    await chat({ messages: [...old, says("All done", {}, { id: "end" })] });
+    await log().findByText("All done");
+    await waitFor(() => expect(native.asked.filter((a) => a.path === "/api/desk/needs-you").length).toBeGreaterThan(1));
+    expect(log().getAllByRole("article").map((a) => a.textContent)).toEqual([...old.map((m) => m.text), "All done"]);
+  });
+
+  it("is never nothing, though its message has no words", async () => {
+    await chat({ messages: [says("", { plan: { id: "p", revision: 1 } }, { mark: { request_id: "r" } })] });
+    expect(await log().findByText("The buttons for this are in Desk on Sam’s MacBook.")).toBeDefined();
+  });
+
+  it("adds nothing to an ordinary message", async () => {
+    await chat({ messages: [says("All done", {})] });
+    expect((await log().findByRole("article")).textContent).toBe("All done");
+  });
+});
+
 describe("while an agent works on an answer", () => {
   const log = () => screen.getByRole("log");
   const inLog = (text: string) => waitFor(() => within(log()).getByText(text));

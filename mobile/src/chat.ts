@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { carriesCard } from "../../src/chat/cards";
 import { fromHub, type HubMessage } from "../../src/chat/history";
 import { DESK_DM, type ChatMessage } from "../../src/chat/types";
 import { HubError, hubCall } from "../../src/hub/client";
@@ -197,7 +198,7 @@ export const markRead = async (key: string): Promise<void> => {
 /** What the phone shows of a conversation: a boss's working notes and its
  *  notices are left to the computer. */
 export const shownIn = (messages: readonly ChatMessage[]): ChatMessage[] =>
-  messages.filter((m) => !m.note && !m.reactsTo && !m.notice && (m.content.trim() !== "" || !!m.attachments?.length));
+  messages.filter((m) => !m.note && !m.reactsTo && !m.notice && (m.content.trim() !== "" || !!m.attachments?.length || carriesCard(m)));
 
 /** The computer took `message`: its agent is about to begin. */
 const took = (key: string, message: string): void => {
