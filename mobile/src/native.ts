@@ -119,6 +119,9 @@ export type ConnectingStep =
 
 /** The workspace being connected. */
 export interface Connecting {
+  /** Its id; null for an address that can't be a workspace's, and until it
+   *  is known. */
+  hub: string | null;
   address: string;
   name: string | null;
   step: ConnectingStep;
@@ -127,8 +130,8 @@ export interface Connecting {
 export interface Workspaces {
   hubs: Workspace[];
   joining: Connecting | null;
-  /** One disconnected here that couldn't be told so. */
-  untold: Pick<Workspace, "name" | "address"> | null;
+  /** Those disconnected here that couldn't be told so. */
+  untold: Pick<Workspace, "name" | "address">[];
 }
 
 /** Every workspace, now and each time one changes; null while the iPhone
@@ -148,12 +151,13 @@ export const openApproval = (): Promise<void> => invoke("workspace_approve", {},
 
 export const checkWorkspace = (id: string): Promise<void> => invoke("workspace_check", { id });
 
-export const renameWorkspace = (id: string, name: string): Promise<void> => invoke("workspace_rename", { id, name });
+/** Whether the workspace is called `name` now: not every name can be shown. */
+export const renameWorkspace = (id: string, name: string): Promise<boolean> => invoke("workspace_rename", { id, name });
 
 /** Has a workspace forget this phone, and deletes its keys here. */
 export const disconnectWorkspace = (id: string): Promise<void> => invoke("workspace_disconnect", { id }, { headers: once() });
 
-export const untoldSeen = (): Promise<void> => invoke("workspace_untold_seen");
+export const untoldSeen = (address: string): Promise<void> => invoke("workspace_untold_seen", { address });
 
 /** Which of light and dark the iPhone's own parts take: its status bar and
  *  keyboard. */

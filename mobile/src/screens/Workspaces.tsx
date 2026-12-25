@@ -1,39 +1,51 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { normaliseHubUrl } from "../../../src/hubs/address";
 import { Icon } from "../icons";
-import { checkWorkspace, disconnectWorkspace, openApproval, renameWorkspace, untoldSeen, type Connecting, type Workspace } from "../native";
+import { checkWorkspace, disconnectWorkspace, openApproval, openKeys, renameWorkspace, untoldSeen, type Connecting, type Workspace } from "../native";
 import { push } from "../nav";
-import { readPhoneName, usePhoneName } from "../phone";
-import { Button, Connected, Ended, IconButton, NameField, Problem, Sheet } from "../ui";
+import { usePhoneName } from "../phone";
+import { Button, Connected, Ended, IconButton, NameField, Problem, Sheet, useStepRead } from "../ui";
 import { CHATS_LATER, CONNECTING_ENDS, personWords, WORKSPACE_STATES, workspaceName, workspaceTrouble } from "../words";
 import { connect, leaveConnecting, stop, useWorkspaces } from "../workspaces";
 import { NamePhone } from "./Pair";
 
 const NOT_KEPT = "This phone couldn’t do that just now. Unlock it, then try again.";
 
-const usePhone = (): string | null => {
-  useEffect(() => void readPhoneName(), []);
-  return usePhoneName((s) => s.name);
+const NOT_A_NAME = "This phone can’t show that name. Try another.";
+
+const problemWith = (e: unknown): string => {
+  console.warn("a workspace wasn’t changed:", e);
+  return NOT_KEPT;
 };
 
 /** The workspaces this phone is connected to, and connecting another. */
 export function WorkspaceList() {
-  const all = useWorkspaces((s) => s.all);
+  const { all, locked } = useWorkspaces();
   const [open, setOpen] = useState<string | null>(null);
   const hubs = all?.hubs ?? [];
   const chosen = hubs.find((w) => w.id === open);
+  if (locked)
+    return (
+      <section className="group">
+        <h2 className="heading">Workspaces</h2>
+        <section className="card trouble" role="status">
+          <p className="muted">Your workspaces can’t be read yet. Nothing is lost.</p>
+          <Button onPress={() => void openKeys().catch((e: unknown) => console.warn("the keys couldn’t be read:", e))}>Try again</Button>
+        </section>
+      </section>
+    );
   return (
     <section className="group">
       <h2 className="heading">Workspaces</h2>
-      {all?.untold && (
-        <section className="card trouble" role="status">
+      {all?.untold.map((gone) => (
+        <section key={gone.address} className="card trouble" role="status">
           <div>
-            <h3>{workspaceName(all.untold)} may still list this phone</h3>
+            <h3>{workspaceName(gone)} may still list this phone</h3>
             <p className="muted">It’s disconnected here, but the workspace couldn’t be told. An admin can remove it there: Pairing, then Devices.</p>
           </div>
-          <Button onPress={() => void untoldSeen()}>OK</Button>
+          <Button onPress={() => void untoldSeen(gone.address).catch((e: unknown) => console.warn("a notice wasn’t put away:", e))}>OK</Button>
         </section>
-      )}
+      ))}
       {hubs.length > 0 && (
         <ul className="card rows">
           {hubs.map((w) => (
@@ -64,24 +76,24 @@ export function WorkspaceList() {
 function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose: () => void }) {
   const { id, address, state } = workspace;
   const name = workspaceName(workspace);
-  const phone = usePhone();
+  const phone = usePhoneName();
   const [leaving, setLeaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const done = (call: Promise<void>) => {
+  /** Closes this once `call` comes to nothing the person has to know of. */
+  const done = async (call: Promise<string | null>) => {
     setBusy(true);
-    call.then(onClose, (e: unknown) => {
-      console.warn("a workspace wasn’t changed:", e);
-      setBusy(false);
-      setProblem(NOT_KEPT);
-    });
+    const problem = await call.catch(problemWith);
+    setBusy(false);
+    setProblem(problem);
+    if (problem === null) onClose();
   };
   if (leaving)
     return (
       <Sheet title={`Disconnect ${name}?`} onClose={onClose}>
         <p>It’s told to forget this phone, and everything from it is deleted here. You can connect it again.</p>
         <Problem>{problem}</Problem>
-        <Button kind="danger" busy={busy} onPress={() => done(disconnectWorkspace(id))}>
+        <Button kind="danger" busy={busy} onPress={() => void done(disconnectWorkspace(id).then(() => null))}>
           {busy ? "Disconnecting…" : "Disconnect"}
         </Button>
         <Button disabled={busy} onPress={onClose}>
@@ -108,7 +120,7 @@ function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose:
       )}
       {(state === "unreachable" || state === "unwell") && <Button onPress={() => void checkWorkspace(id)}>Try again</Button>}
       <Problem>{problem}</Problem>
-      <NameField name={name} onSave={(words) => done(renameWorkspace(id, words))} />
+      <NameField name={name} onSave={(words) => void done(renameWorkspace(id, words).then((fits) => (fits ? null : NOT_A_NAME)))} />
       <Button kind="danger" onPress={() => setLeaving(true)}>
         Disconnect
       </Button>
@@ -121,9 +133,10 @@ function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose:
  *  and connected. */
 export function ConnectWorkspace() {
   const joining = useWorkspaces((s) => s.all?.joining ?? null);
-  const phone = usePhone();
+  const phone = usePhoneName();
   const [address, setAddress] = useState(joining?.address ?? "");
-  if (!joining) return <Address address={address} phone={phone} onConnect={connect} onChange={setAddress} />;
+  useStepRead(joining?.step.type ?? "address");
+  if (!joining) return <Address address={address} phone={phone} onChange={setAddress} />;
   const { step } = joining;
   if (step.type === "connected") return <Joined joining={joining} />;
   if (step.type !== "ended") return <Waiting joining={joining} />;
@@ -146,24 +159,14 @@ export function ConnectWorkspace() {
   );
 }
 
-function Address({
-  address,
-  phone,
-  onChange,
-  onConnect,
-}: {
-  address: string;
-  phone: string | null;
-  onChange: (address: string) => void;
-  onConnect: (address: string, phone: string) => void;
-}) {
+function Address({ address, phone, onChange }: { address: string; phone: string | null; onChange: (address: string) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const ready = !!address.trim() && phone !== null;
   const ask = () => {
     if (!ready) return;
     try {
-      onConnect(normaliseHubUrl(address), phone);
+      connect(normaliseHubUrl(address), phone);
     } catch (e) {
       setProblem((e as Error).message);
     }
@@ -258,7 +261,7 @@ function Waiting({ joining }: { joining: Connecting }) {
 }
 
 function Joined({ joining }: { joining: Connecting }) {
-  const workspace = useWorkspaces((s) => s.all?.hubs.find((w) => w.address === joining.address));
+  const workspace = useWorkspaces((s) => s.all?.hubs.find((w) => w.id === joining.hub));
   return (
     <Connected to={workspaceName(workspace ?? joining)} action="Done" onPress={leaveConnecting}>
       {workspace && personWords(workspace)} {CHATS_LATER} This phone stays connected by itself.

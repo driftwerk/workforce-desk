@@ -7,6 +7,7 @@ import { StubNative } from "./native";
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
 // `?locked=1`, `?unsure=1`, `?workspace=signedOut`, `?untold=1`,
+// `?unread=1`,
 // `?connect=waiting`, `?connect=connected` or why it ended, `?connect=expired`.
 
 const asked = new URLSearchParams(location.search);
@@ -36,8 +37,9 @@ const CONNECTING: Record<string, ConnectingStep> = { waiting: { type: "waiting",
 native.connecting = [CONNECTING[connect ?? "waiting"] ?? { type: "ended", why: connect as ConnectingEnd }];
 const state = asked.get("workspace") as WorkspaceState | null;
 if (state) native.setWorkspaces({ hubs: [workspace("works", { state })] });
-if (asked.has("untold")) native.setWorkspaces({ untold: workspace("old", { name: "Old Works" }) });
+if (asked.has("untold")) native.setWorkspaces({ untold: [workspace("old", { name: "Old Works" })] });
 native.locked = asked.has("locked");
+native.workspacesLocked = asked.has("unread");
 if (asked.has("unsure"))
   native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "desk", text: "Tidy up the setup guide next", at: "", state: "unsure", tried: true }]));
 const link = asked.get("link") as LinkState | null;

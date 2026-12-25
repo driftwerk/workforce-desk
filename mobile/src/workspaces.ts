@@ -5,7 +5,8 @@ import { back, push, useNav } from "./nav";
 interface Known {
   /** None until the native side has said which there are. */
   all: Workspaces | null;
-  /** Whether it said that it can't read them yet. */
+  /** Whether it said that it can't read them yet. The app opens without
+   *  them: what it has of the computers doesn't wait for them. */
   locked: boolean;
 }
 
@@ -23,7 +24,7 @@ export const listenToWorkspaces = (): Promise<void> =>
   });
 
 export const connect = (address: string, phone: string): void => {
-  const goes = (step: ConnectingStep) => joining({ address, name: null, step });
+  const goes = (step: ConnectingStep) => joining({ hub: null, address, name: null, step });
   goes({ type: "asking" });
   connectWorkspace(address, phone).catch((e: unknown) => {
     console.warn("a workspace couldn’t be asked:", e);

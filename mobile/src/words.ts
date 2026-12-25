@@ -114,7 +114,7 @@ export const CONNECTING_ENDS: Record<ConnectingEnd, { title: string; text: strin
   notAnAddress: { title: "That isn’t a workspace address", text: "Type the one your team opens in the browser, like hub.example.com.", again: false },
   notSecure: { title: "That address isn’t secure", text: "This phone connects only to addresses that start with https. Ask your admin for that one.", again: false },
   closed: { title: "It doesn’t let new devices in", text: "Ask its admin to turn on device pairing. Check the address too.", again: true },
-  tooMany: { title: "Too many tries just now", text: "Wait a minute, then try again.", again: true },
+  tooMany: { title: "Too many tries just now", text: "Wait a few minutes, then try again.", again: true },
   down: { title: "The workspace isn’t working just now", text: "Something is wrong there. Try again in a moment.", again: true },
   notAWorkspace: { title: "That doesn’t look like a workspace", text: "Something answered there, but not as a workspace does. Check the address.", again: true },
   tooOld: { title: "That workspace is too old", text: "It can’t let a phone in from the browser yet. Ask its admin to update it.", again: true },

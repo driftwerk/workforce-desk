@@ -3,14 +3,14 @@ import { useComputer } from "../computers";
 import { Icon } from "../icons";
 import { cancelPairing, openSettings, scanAndPair, type Pairing } from "../native";
 import { back, push, show } from "../nav";
-import { readPhoneName, usePhoneName } from "../phone";
-import { Button, Connected, Ended, IconButton, Sheet } from "../ui";
+import { usePhoneName, usePhoneNames } from "../phone";
+import { Button, Connected, Ended, IconButton, Sheet, useStepRead } from "../ui";
 import { useWorkspaces } from "../workspaces";
 import { PAIRING_ENDS } from "../words";
 import { WorkspaceList } from "./Workspaces";
 
 export function Welcome() {
-  const connected = useWorkspaces((s) => !!s.all?.hubs.length || !!s.all?.untold);
+  const connected = useWorkspaces((s) => s.locked || !!s.all?.hubs.length || !!s.all?.untold.length);
   return (
     <main className="screen plain welcome">
       <p className="wordmark">desk</p>
@@ -34,7 +34,7 @@ export function NamePhone({ name, shownOn, onClose }: { name: string; shownOn: s
   const [draft, setDraft] = useState(name);
   const words = draft.trim();
   const save = () => {
-    usePhoneName.getState().set(words);
+    usePhoneNames.getState().set(words);
     onClose();
   };
   return (
@@ -56,9 +56,9 @@ export function Pair() {
   const [step, setStep] = useState<Pairing | null>(null);
   const [tries, setTries] = useState(0);
   const [naming, setNaming] = useState(false);
-  const name = usePhoneName((s) => s.name);
+  const name = usePhoneName();
   const scan = useCallback(() => setTries((n) => n + 1), []);
-  useEffect(() => void readPhoneName(), []);
+  useStepRead(step?.type ?? "scan");
   // The code may be in sight already: nothing is scanned under an old name.
   useEffect(() => {
     if (name === null || naming) return;

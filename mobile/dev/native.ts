@@ -48,11 +48,15 @@ export class StubNative {
   computers: Computer[] = [];
   /** What asking a workspace to let the phone in comes to, step by step. */
   connecting: ConnectingStep[] = [];
-  workspaces: Workspaces = { hubs: [], joining: null, untold: null };
+  workspaces: Workspaces = { hubs: [], joining: null, untold: [] };
+  /** Whether it is kept from those of its workspaces alone. */
+  workspacesLocked = false;
   /** The addresses of the workspaces it asked, and those let go that can't be
    *  told. */
   readonly joined: string[] = [];
   readonly deaf = new Set<string>();
+  /** A name it can't show. */
+  unusable = "";
   /** Whether the iPhone keeps the app from its keys. */
   locked = false;
   /** What the phone called itself as it last connected something. */
@@ -105,7 +109,7 @@ export class StubNative {
 
   private tell(): void {
     this.follower?.(this.locked ? null : this.computers);
-    this.workspacesFollower?.(this.locked ? null : this.workspaces);
+    this.workspacesFollower?.(this.locked || this.workspacesLocked ? null : this.workspaces);
   }
 
   setWorkspaces(change: Partial<Workspaces>): void {
@@ -119,13 +123,13 @@ export class StubNative {
 
   private connects(address: string): void {
     this.joined.push(address);
-    this.connecting.forEach((step) => this.setWorkspaces({ joining: { address, name: null, step } }));
+    this.connecting.forEach((step) => this.setWorkspaces({ joining: { hub: null, address, name: null, step } }));
   }
 
   private disconnects(id: string): void {
     const { hubs } = this.workspaces;
     const gone = hubs.find((w) => w.id === id)!;
-    this.setWorkspaces({ hubs: hubs.filter((w) => w !== gone), untold: this.deaf.has(id) ? { name: gone.name, address: gone.address } : null });
+    this.setWorkspaces({ hubs: hubs.filter((w) => w !== gone), untold: [...this.workspaces.untold, ...(this.deaf.has(id) ? [{ name: gone.name, address: gone.address }] : [])] });
   }
 
   private erase(id: string): void {
@@ -176,6 +180,7 @@ export class StubNative {
         return this.tell();
       case "keys_open":
         this.locked = false;
+        this.workspacesLocked = false;
         return this.tell();
       case "computer_rename":
         return this.set(id, { name: args.name as string });
@@ -201,11 +206,13 @@ export class StubNative {
       case "workspace_check":
         return this.setWorkspace(id, { state: "connected" });
       case "workspace_rename":
-        return this.setWorkspace(id, { name: args.name as string });
+        if (args.name === this.unusable) return false;
+        this.setWorkspace(id, { name: args.name as string });
+        return true;
       case "workspace_disconnect":
         return this.disconnects(id);
       case "workspace_untold_seen":
-        return this.setWorkspaces({ untold: null });
+        return this.setWorkspaces({ untold: this.workspaces.untold.filter((w) => w.address !== args.address) });
       case "phone_name":
         return "iPhone 16 Pro";
       case "pair_scan": {

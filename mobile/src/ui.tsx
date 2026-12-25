@@ -7,6 +7,24 @@ import { reconnect, type Computer } from "./native";
 import { back } from "./nav";
 import { linkWords, troubleWith } from "./words";
 
+/** Takes VoiceOver to the heading of the screen that is shown. */
+export const readHeading = (within = ".over h1, .screen.plain h1"): void => {
+  const heading = document.querySelector<HTMLElement>(within);
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+};
+
+/** Has each `step` of a screen after its first read out as it comes. */
+export const useStepRead = (step: string): void => {
+  const was = useRef(step);
+  useEffect(() => {
+    if (was.current === step) return;
+    was.current = step;
+    readHeading();
+  }, [step]);
+};
+
 export function Button({
   children,
   kind = "plain",

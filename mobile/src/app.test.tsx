@@ -5,7 +5,7 @@ import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
-import type { Computer } from "./native";
+import type { Computer, ConnectingStep } from "./native";
 
 let native: StubNative;
 let stop: () => void;
@@ -23,7 +23,7 @@ const open = async (...computers: [Computer, SharedHub, string][]): Promise<void
   restoreTheme();
   stop = followDesks();
   await Promise.all([listenToComputers(), listenToWorkspaces()]);
-  await vi.waitFor(() => expect((useComputers.getState().list && useWorkspaces.getState().all) || native.locked).toBeTruthy());
+  await vi.waitFor(() => expect((useComputers.getState().list && (useWorkspaces.getState().all || native.workspacesLocked)) || native.locked).toBeTruthy());
   await act(async () => void render(<App />));
 };
 
@@ -67,6 +67,24 @@ describe("a phone with no computer", () => {
     expect(await screen.findByText("kite")).toBeDefined();
     press("Cancel");
     expect(await screen.findByText("Pick up where you left off")).toBeDefined();
+  });
+
+  it("has each step of connecting one read out", async () => {
+    const read = (heading: string) => waitFor(() => expect(document.activeElement?.textContent).toBe(heading));
+    await open();
+    press("Connect my computer");
+    await read("Scan the code on your computer");
+    native.pairing = [{ type: "scanned" }, { type: "words", words: ["amber", "kite", "river"] }];
+    press("Back");
+    press("Connect my computer");
+    await read("Now allow it on your computer");
+    native.pairing = [{ type: "ended", why: "expired" }];
+    press("Cancel");
+    press("Connect my computer");
+    await read("That code has run out");
+    native.pairing = [];
+    press("Scan again");
+    await read("Scan the code on your computer");
   });
 
   it("goes by its model, or the name the person gives it first", async () => {
@@ -117,7 +135,7 @@ describe("a workspace", () => {
     expect(native.phone).toBe("iPhone 16 Pro");
     press("Open the page");
     await waitFor(() => expect(native.opened).toEqual(["https://hub.example.com/pair"]));
-    act(() => native.setWorkspaces({ hubs: [workspace("w")], joining: { address: "https://hub.example.com", name: null, step: { type: "connected" } } }));
+    act(() => native.setWorkspaces({ hubs: [workspace("w")], joining: { hub: "w", address: "https://hub.example.com", name: null, step: { type: "connected" } } }));
     expect(await screen.findByText("You’re connected to Example Works")).toBeDefined();
     expect(screen.getByText(/Connected as Sam Example\. Its chats come to this phone in the next version\./)).toBeDefined();
     press("Done");
@@ -150,7 +168,7 @@ describe("a workspace", () => {
     press("Try again");
     expect(await screen.findByText("K7Q2XM")).toBeDefined();
     expect(native.joined).toHaveLength(2);
-    act(() => native.setWorkspaces({ joining: { address: "https://hub.example.com", name: null, step: { ...CODE, reached: false } } }));
+    act(() => native.setWorkspaces({ joining: { hub: null, address: "https://hub.example.com", name: null, step: { ...CODE, reached: false } } }));
     expect(await screen.findByText(/This phone keeps trying/)).toBeDefined();
     press("Cancel");
     expect(await screen.findByText("Pick up where you left off")).toBeDefined();
@@ -158,7 +176,7 @@ describe("a workspace", () => {
   });
 
   it("goes on being connected when the app was closed meanwhile", async () => {
-    native.workspaces = { hubs: [], joining: { address: "https://hub.example.com", name: "Example Works", step: CODE }, untold: null };
+    native.workspaces = { hubs: [], joining: { hub: null, address: "https://hub.example.com", name: "Example Works", step: CODE }, untold: [] };
     await open([computer("mac"), hubOf({}), "sam"]);
     expect(await screen.findByText("Let this phone in to Example Works")).toBeDefined();
     expect(screen.getByText("K7Q2XM")).toBeDefined();
@@ -170,6 +188,56 @@ describe("a workspace", () => {
     const { useComputers } = await import("./computers");
     expect(useComputers.getState().list?.map((c) => c.id)).toEqual(["mac"]);
     expect(native.asked.every((a) => a.computer === "mac")).toBe(true);
+  });
+
+  it("that can’t be read yet keeps nothing else from the person", async () => {
+    native.workspacesLocked = true;
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    await openSettings();
+    expect(screen.getByRole("button", { name: /Sam’s MacBook/ })).toBeDefined();
+    expect(screen.getByText(/can’t be read yet/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Connect a workspace/ })).toBeNull();
+    press("Try again");
+    expect(await screen.findByRole("button", { name: /Example Works/ })).toBeDefined();
+  });
+
+  it("that can’t be read yet says so on a phone with no computer", async () => {
+    native.workspacesLocked = true;
+    await open();
+    expect(screen.getByRole("button", { name: "Connect my computer" })).toBeDefined();
+    expect(screen.getByText(/can’t be read yet/)).toBeDefined();
+  });
+
+  it("has each step of connecting it read out", async () => {
+    const step = (step: ConnectingStep) => act(() => native.setWorkspaces({ joining: { hub: "w", address: "https://hub.example.com", name: "Example Works", step } }));
+    const read = (heading: string) => waitFor(() => expect(document.activeElement?.textContent).toBe(heading));
+    await open();
+    native.connecting = [{ type: "asking" }];
+    press("Connect a workspace");
+    await read("Connect a workspace");
+    await type("hub.example.com");
+    await read("Reaching Example");
+    step(CODE);
+    await read("Let this phone in to Example Works");
+    screen.getByRole("button", { name: "Open the page" }).focus();
+    step({ ...CODE, reached: false });
+    await screen.findByText(/This phone keeps trying/);
+    expect(document.activeElement?.textContent).toBe("Open the page");
+    step({ type: "ended", why: "expired" });
+    await read("The code has run out");
+    step({ type: "connected" });
+    await read("You’re connected to Example Works");
+  });
+
+  it("isn’t given a name the phone can’t show, and says that", async () => {
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    native.unusable = "Odd";
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /Example Works/ }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Odd" } });
+    press("Save the name");
+    expect((await screen.findByRole("alert")).textContent).toBe("This phone can’t show that name. Try another.");
+    press("Close");
   });
 
   it("is renamed, and connected again where it stands", async () => {
