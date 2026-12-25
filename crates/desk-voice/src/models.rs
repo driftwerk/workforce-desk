@@ -1,6 +1,7 @@
-//! The speech models: fetched from sherpa-onnx's GitHub releases on first
-//! use, checked against a pinned size and SHA-256, and unpacked to only the
-//! files Desk reads.
+//! The speech models: fetched on first use, checked against a pinned size and
+//! SHA-256, and unpacked to only the files Desk reads. An address is pinned to
+//! a commit wherever its publisher has the file under one: a release's file
+//! can be replaced under the same name.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -16,6 +17,9 @@ use sha2::{Digest, Sha256};
 pub struct Model {
     pub id: &'static str,
     pub sources: &'static [Source],
+    /// Markers of copies installed from sources no longer used, which hold
+    /// the same files and so stay installed.
+    pub earlier: &'static [&'static str],
 }
 
 pub struct Source {
@@ -40,6 +44,7 @@ pub const VAD: Model = Model {
         size: 643_854,
         files: Files::Single("silero_vad.onnx"),
     }],
+    earlier: &[],
 };
 
 pub const KWS: Model = Model {
@@ -56,6 +61,7 @@ pub const KWS: Model = Model {
             "bpe.model",
         ]),
     }],
+    earlier: &[],
 };
 
 pub const ASR: Model = Model {
@@ -71,6 +77,7 @@ pub const ASR: Model = Model {
             "tokens.txt",
         ]),
     }],
+    earlier: &[],
 };
 
 /// Parakeet TDT 0.6B v3: 25 European languages, Portuguese among them, the
@@ -78,29 +85,59 @@ pub const ASR: Model = Model {
 /// in more than English ([`crate::voices::Hearing::Multilingual`]).
 pub const ASR_MULTI: Model = Model {
     id: "parakeet-tdt-0.6b-v3-int8",
-    sources: &[Source {
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-        sha256: "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-        size: 487_211_443,
-        files: Files::Archive(&[
-            "encoder.int8.onnx",
-            "decoder.int8.onnx",
-            "joiner.int8.onnx",
-            "tokens.txt",
-        ]),
-    }],
+    sources: &[
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx",
+            sha256: "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+            size: 652_282_294,
+            files: Files::Single("encoder.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/decoder.int8.onnx",
+            sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+            size: 11_845_274,
+            files: Files::Single("decoder.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/joiner.int8.onnx",
+            sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+            size: 6_355_277,
+            files: Files::Single("joiner.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/tokens.txt",
+            sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            size: 93_939,
+            files: Files::Single("tokens.txt"),
+        },
+    ],
+    // sherpa-onnx's archive, since replaced under the same name. Its files
+    // were these, by SHA-256.
+    earlier: &["1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9"],
 };
 
 pub const TTS: Model = Model {
     id: "kokoro-int8-multi-lang-v1_0",
     sources: &[
         Source {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
-            sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
-            size: 132_353_410,
-            files: Files::Archive(&["model.int8.onnx", "voices.bin", "tokens.txt"]),
+            url: "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/model.int8.onnx",
+            sha256: "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e",
+            size: 114_202_993,
+            files: Files::Single("model.int8.onnx"),
         },
-        // The archive's own English lexicon lacks names and contractions
+        Source {
+            url: "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/voices.bin",
+            sha256: "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29",
+            size: 28_200_960,
+            files: Files::Single("voices.bin"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/tokens.txt",
+            sha256: "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425",
+            size: 687,
+            files: Files::Single("tokens.txt"),
+        },
+        // The model's own English lexicon lacks names and contractions
         // ("what's", "Allan"), which Kokoro then skips; this one has them.
         Source {
             url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-en-us.txt",
@@ -109,6 +146,11 @@ pub const TTS: Model = Model {
             files: Files::Single("lexicon-en-us.txt"),
         },
     ],
+    // sherpa-onnx's archive of the same three files, and the lexicon.
+    earlier: &[concat!(
+        "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653\n",
+        "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a",
+    )],
 };
 
 /// WeSpeaker's CAM++-LM speaker embedding, trained on VoxCeleb (CC BY 4.0):
@@ -117,11 +159,12 @@ pub const TTS: Model = Model {
 pub const SPEAKER: Model = Model {
     id: "wespeaker-en-voxceleb-campp-lm",
     sources: &[Source {
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM++_LM.onnx",
+        url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/wespeaker_en_voxceleb_CAM++_LM.onnx",
         sha256: "0be5daa2973ccf935ff75016ac908e78a2b8bba6b0d92a4d51474a6f4e767704",
         size: 29_281_678,
         files: Files::Single("speaker.onnx"),
     }],
+    earlier: &[],
 };
 
 /// VoxLock 1.1.1's target-speaker extraction (Apache-2.0): a 27M-parameter
@@ -144,6 +187,7 @@ pub const VOXLOCK: Model = Model {
             files: Files::Single("voxlock_chunk_int8.onnx"),
         },
     ],
+    earlier: &[],
 };
 
 /// What the cascade always runs on.
@@ -200,7 +244,8 @@ impl Models {
 
     pub fn installed(&self, model: &Model) -> bool {
         let dir = self.root.join(model.id);
-        std::fs::read_to_string(dir.join(MARKER)).is_ok_and(|m| m == marker(model))
+        std::fs::read_to_string(dir.join(MARKER))
+            .is_ok_and(|m| m == marker(model) || model.earlier.contains(&m.as_str()))
             && kept_files(model).all(|f| dir.join(f).is_file())
     }
 
@@ -531,6 +576,102 @@ mod tests {
         assert!(dir.path().join(ASR_MULTI.id).exists());
         assert!(!dir.path().join("old-model").exists());
         assert!(!dir.path().join(".stale.partial").exists());
+    }
+
+    /// What the address answers each caller in turn: all of the body it
+    /// declared, or only its start before hanging up.
+    fn serving(answers: &'static [(&str, usize)]) -> &'static str {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}/model", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (body, declared) in answers {
+                let (mut caller, _) = server.accept().unwrap();
+                let _ = caller.read(&mut [0; 1024]);
+                let _ = write!(
+                    caller,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n{body}"
+                );
+            }
+        });
+        at.leak()
+    }
+
+    #[test]
+    fn an_interrupted_download_is_made_again() {
+        let url = serving(&[("abc", 3), ("a", 3), ("abc", 3), ("abc", 3)]);
+        let source = |name| Source {
+            url,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            size: 3,
+            files: Files::Single(name),
+        };
+        let model: &'static Model = Box::leak(Box::new(Model {
+            id: VAD.id,
+            sources: vec![source("one"), source("two")].leak(),
+            earlier: &[],
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::new(dir.path());
+        let ensure = || models.ensure(&[model], &AtomicBool::new(false), &mut |_| {});
+        assert!(ensure().is_err());
+        assert!(!models.installed(model));
+        ensure().unwrap();
+        assert!(models.installed(model));
+        assert_eq!(
+            std::fs::read_to_string(models.file(model, "two")).unwrap(),
+            "abc"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_copy_installed_from_an_archive_since_left_is_not_fetched_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::new(dir.path());
+        let installed: [(&'static Model, &str); 2] = [
+            (
+                &ASR_MULTI,
+                "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+            ),
+            (
+                &TTS,
+                "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653\n\
+                 8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a",
+            ),
+        ];
+        for (model, marker) in installed {
+            std::fs::create_dir_all(dir.path().join(model.id)).unwrap();
+            for file in kept_files(model) {
+                std::fs::write(models.file(model, file), "old").unwrap();
+            }
+            std::fs::write(models.file(model, MARKER), marker).unwrap();
+        }
+        let wanted = installed.map(|(model, _)| model);
+        assert!(models.missing(&wanted).is_empty());
+        models
+            .ensure(&wanted, &AtomicBool::new(false), &mut |p| {
+                panic!("{} is fetched", p.model)
+            })
+            .unwrap();
+        assert!(wanted.iter().all(|m| models.installed(m)));
+        std::fs::write(models.file(&TTS, MARKER), ASR_MULTI.earlier[0]).unwrap();
+        assert!(!models.installed(&TTS), "another model's marker");
+    }
+
+    #[test]
+    fn what_is_fetched_from_hugging_face_is_fetched_from_a_commit() {
+        let revisions: Vec<&str> = ALL
+            .iter()
+            .flat_map(|m| m.sources)
+            .filter_map(|s| s.url.strip_prefix("https://huggingface.co/"))
+            .map(|path| path.split('/').nth(3).unwrap())
+            .collect();
+        assert_eq!(revisions.len(), 8);
+        assert!(
+            revisions
+                .iter()
+                .all(|r| r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()))
+        );
     }
 
     #[test]

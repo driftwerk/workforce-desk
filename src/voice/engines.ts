@@ -13,7 +13,7 @@ export const VOICE_ENGINES: readonly VoiceEngineInfo[] = [
   {
     id: "cascade",
     label: "On this computer",
-    privacy: "Speech is recognised and spoken on this computer; the first time, Desk downloads about 240 MB of speech models.",
+    privacy: "Speech is recognised and spoken on this computer; the first time, Desk downloads about 275 MB of speech models.",
     cloud: false,
   },
   {
