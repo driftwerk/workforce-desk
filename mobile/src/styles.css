@@ -86,8 +86,6 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .chips { flex: none; display: flex; gap: 8px; overflow-x: auto; padding: 2px 4px; scrollbar-width: none; }
 .chips button { flex: none; min-height: 44px; padding: 0 15px; border: 1px solid var(--border); border-radius: 22px; color: var(--muted); font-size: .88rem; }
 .chips button[aria-pressed="true"] { border-color: var(--signal); background: var(--signal-soft); color: var(--signal-soft-text); }
-.chips.computers { flex: none; padding: calc(env(safe-area-inset-top) + 8px) 16px 0; }
-.chips.computers + .screen { padding-top: 4px; }
 
 .rows { padding: 0; overflow: hidden; }
 .rows li + li { border-top: 1px solid var(--border); }
@@ -138,7 +136,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .need.past > b, .past .command, .past .suggested { color: var(--muted); }
 .need.past .tag { background: var(--sunken); color: var(--muted); }
 .asks.past { border-color: var(--border); background: var(--raised); }
-.strip { padding: 10px 16px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
+.strip { flex: none; padding: 10px 16px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
 .suggested { color: var(--done); font-size: .85rem; font-weight: 600; }
 .chat .asks p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .asks { display: flex; flex-direction: column; gap: 12px; border-color: var(--blocked); background: var(--blocked-soft); overflow-wrap: anywhere; }

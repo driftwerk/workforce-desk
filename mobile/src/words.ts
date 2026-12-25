@@ -2,6 +2,7 @@ import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floo
 import { since } from "../../src/floor/time";
 import type { Session } from "../../src/hub/types";
 import type { Computer, LinkState, PairingEnd } from "./native";
+import { isTheirs, type Outbox } from "./outbox";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
   const ago = since(seenAt, now);
@@ -64,7 +65,7 @@ export const PAIRING_ENDS: Record<Exclude<PairingEnd, "cancelled">, { title: str
   noCamera: { title: "Desk can’t use the camera", text: "Allow it in the iPhone’s Settings, then come back." },
   notACode: { title: "That isn’t a Desk code", text: "In Desk on your computer, open Settings, then Phones, then Connect a phone." },
   expired: { title: "That code has run out", text: "A code works once, for two minutes. Make a new one on your computer." },
-  declined: { title: "Your computer said no", text: "Someone chose Decline there. Make a new code to try again." },
+  declined: { title: "Your computer said no", text: "Someone chose Don’t allow there. Make a new code to try again." },
   late: { title: "Nobody allowed it in time", text: "Your computer waits ten minutes for someone to answer. Make a new code to try again." },
   offline: { title: "You’re offline", text: "Connect to Wi-Fi or mobile data, then scan the code again." },
   unreachable: { title: "Can’t reach your computer", text: "The relay between you didn’t answer. Try again in a moment." },
@@ -74,6 +75,12 @@ export const PAIRING_ENDS: Record<Exclude<PairingEnd, "cancelled">, { title: str
 };
 
 const messages = (n: number): string => (n === 1 ? "1 message" : `${n} messages`);
+
+/** What the person wrote an agent that its computer doesn't have. */
+export const leftWords = (left: Outbox): string => {
+  const theirs = left.filter(isTheirs).length;
+  return theirs > 0 ? `${messages(theirs)} for you to look at` : `${messages(left.length)} waiting to send`;
+};
 
 /** What becomes of what the person wrote, as a computer goes. */
 export const lostWords = ({ unsent, unsure }: { unsent: number; unsure: number }): string =>

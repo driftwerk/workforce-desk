@@ -85,7 +85,7 @@ export const computer = (id: string, over: Partial<Computer> = {}): Computer => 
   ...over,
 });
 
-export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], agents: [{ id: "desk", name: "Desk", default: true }], talks: {} });
+export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], dms: {}, agents: [{ id: "desk", name: "Desk", default: true }], talks: {} });
 
 export const says = (id: string, role: Said["role"], text: string, over: Partial<Said> = {}): Said => ({ id, role, text, at: ago(9), tools: [], hidden: 0, ...over });
 
@@ -169,7 +169,16 @@ export const sam = (): Person => ({
       ],
     }),
   ],
-  bosses: [boss({ state: "working" })],
+  bosses: [boss({ state: "working" }), boss({ agent: "juno", name: "Juno", scope: { kind: "group", group: "shop" } })],
+  agents: [
+    { id: "desk", name: "Desk", default: true },
+    { id: "juno", name: "Juno", default: false },
+    { id: "robin", name: "Robin", default: false },
+  ],
+  dms: {
+    juno: [{ id: "j1", from: "assistant", text: "The shop’s new pages are ready to look at.", at: ago(240) }],
+    robin: [{ id: "r1", from: "assistant", text: "Your notes from Monday are tidied up.", at: ago(1500) }],
+  },
   talks: {
     "search-speed": [
       says("s1", "desk", "Make search feel instant. Start with what’s asked for most.", { at: ago(26) }),
