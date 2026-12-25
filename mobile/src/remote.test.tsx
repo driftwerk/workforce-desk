@@ -193,9 +193,10 @@ describe("a chat in a workspace", () => {
     });
     await waitFor(() => expect(within(talk()).queryByLabelText("Reply, as it’s written")).toBeNull());
     expect(screen.getByText(/asked for an approval/)).toBeDefined();
-    hub.keep("scout", { text: "Pick one", mark: { request_id: "r2" } as never });
+    hub.keep("scout", { text: "Pick one", desk: { item: { kind: "decision", itemId: "i1" } } as never });
     await has(() => hub.say("scout", { type: "message", content: "Pick one" }));
     expect(await screen.findByText("The buttons for this are in Desk on your computer.")).toBeDefined();
+    expect(native.asked.some((a) => /floor|needs-you/.test(a.path))).toBe(false);
   });
 
   it("shows what the workspace answers itself, though it keeps none of it", async () => {
@@ -312,6 +313,18 @@ describe("a message to a workspace", () => {
     await waitFor(() => expect(hub.askedOf("scout")).toEqual(["First", "Second"]));
   });
 
+  it("goes when its agent is free, though the person left the chat", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("busy");
+    await write("Meanwhile");
+    await screen.findByText(/it’s still busy/);
+    tab(/Sessions/);
+    await pass(16_000);
+    expect(hub.askedOf("scout")).toEqual(["Meanwhile"]);
+  });
+
   it("that is refused says why, in the workspace’s words", async () => {
     const hub = joins("w");
     await open();
@@ -329,7 +342,7 @@ describe("a message to a workspace", () => {
     const hub = joins("w");
     await open();
     await ready();
-    hub.does.push("works");
+    hub.does.push("silent");
     await write("Hi");
     await has(() => {
       hub.sayToAll({ type: "error", content: "not you" });
@@ -337,6 +350,7 @@ describe("a message to a workspace", () => {
       hub.sayToAll({ type: "pong" });
     });
     expect(screen.queryByText(/not you/)).toBeNull();
+    expect(screen.getByText("Sending…")).toBeDefined();
     expect(screen.getByRole("button", { name: "Stop Scout" })).toBeDefined();
   });
 
@@ -510,6 +524,8 @@ describe("a message a workspace kept and never answered", () => {
     await write("Never mind");
     press("Stop Scout");
     press("Stop");
+    await pass(500);
+    expect(screen.queryByText("May already have been sent")).toBeNull();
     await pass(10_000);
     expect(screen.getByText("May already have been sent")).toBeDefined();
     await pass(60_000);
@@ -557,7 +573,7 @@ describe("several places", () => {
     a.does.push("works");
     await has(() => native.setWorkspace("b", { state: "signedOut" }));
     press(/Choose an agent/);
-    expect(screen.getByText("Example Works: connect it again")).toBeDefined();
+    expect(screen.getByText("Example Works signed this phone out")).toBeDefined();
     expect(screen.getByRole("button", { name: "Connect again" })).toBeDefined();
     press("Back");
     await write("Still fine");
@@ -601,6 +617,8 @@ describe("several places", () => {
     expect(sentTo(b)).toHaveLength(1);
     const { useChats } = await import("./chat");
     expect(Object.keys(useChats.getState().outboxes)).toEqual(["a"]);
+    const { useLines } = await import("./lines");
+    expect(Object.keys(useLines.getState()).filter((key) => !key.startsWith("a/"))).toEqual([]);
   });
 
   it("a workspace whose list of agents can’t be read says so for itself alone", async () => {

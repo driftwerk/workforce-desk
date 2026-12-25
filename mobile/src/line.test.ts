@@ -42,6 +42,9 @@ describe("a line to a workspace", () => {
     expect(liveIn(hears(at, { type: "resync" }))).toEqual([]);
   });
 
+  it("takes nothing for its own that names neither a turn nor a conversation", () =>
+    expect(heardOn(CONNECTED, { type: "stream_start" }, 0)).toBe(CONNECTED));
+
   it("follows what an agent does by itself, turn after turn", () => {
     const said = hears(CONNECTED, { type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "One" });
     expect(liveIn(said).map((t) => t.text)).toEqual(["One"]);

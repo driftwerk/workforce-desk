@@ -1,5 +1,5 @@
 import { useNameOf, isWorkspace, workspaceName, type Place } from "./places";
-import { checkWorkspace, type Workspace } from "./native";
+import { checkWorkspace, type Workspace, type WorkspaceState } from "./native";
 import { push } from "./nav";
 import { usePhoneName } from "./phone";
 import { Button, ComputerLine, TroubleCard } from "./ui";
@@ -36,6 +36,12 @@ function WorkspaceLine({ workspace }: { workspace: Workspace }) {
   );
 }
 
+const TITLES: Partial<Record<WorkspaceState, (name: string) => string>> = {
+  signedOut: (name) => `${name} signed this phone out`,
+  unreachable: (name) => `Can’t reach ${name}`,
+  unwell: (name) => `${name} isn’t working just now`,
+};
+
 /** Why a place can't be reached, and what the person can do. */
 export const PlaceTrouble = ({ place }: { place: Place }) => (isWorkspace(place) ? <WorkspaceTrouble workspace={place} /> : <TroubleCard computer={place} strip />);
 
@@ -51,9 +57,7 @@ function WorkspaceTrouble({ workspace }: { workspace: Workspace }) {
   return (
     <section className="card trouble" role="status">
       <div>
-        <h3>
-          {workspaceName(workspace)}: {WORKSPACE_STATES[workspace.state].toLowerCase()}
-        </h3>
+        <h3>{TITLES[workspace.state]?.(workspaceName(workspace))}</h3>
         <p className="muted">{trouble}</p>
       </div>
       {workspace.state === "signedOut" ? <ConnectAgain workspace={workspace} /> : <Button onPress={() => askWhereItStands(workspace.id)}>Try again</Button>}
