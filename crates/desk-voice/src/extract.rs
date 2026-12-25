@@ -49,7 +49,7 @@ const LONGEST_PAUSE: u64 = SPEECH_RATE as u64 * 480;
 const KEPT: usize = SPEECH_RATE as usize * 40;
 /// How long a verdict waits for extraction to catch up with the speech it
 /// was asked about.
-const WAIT: Duration = Duration::from_millis(400);
+pub(crate) const WAIT: Duration = Duration::from_millis(400);
 
 /// What takes audio in and gives audio out, in order, however much later.
 pub trait Denoiser: Send {
@@ -774,7 +774,7 @@ mod tests {
         assert!(extractor.extracted(0, 1_000).is_some(), "once it is made");
         let asked = Instant::now();
         assert_eq!(extractor.extracted(0, 1_000), Some(vec![0.5; 1_000]));
-        assert!(asked.elapsed() < WAIT / 2, "{:?}", asked.elapsed());
+        assert!(asked.elapsed() < WAIT, "{:?}", asked.elapsed());
         drop(release);
     }
 

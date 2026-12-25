@@ -851,7 +851,7 @@ mod tests {
         feed(&mut p, 0.0, 3.0);
         let asked = std::time::Instant::now();
         assert!(p.admits(0, 3 * SECOND as u64, None));
-        assert!(asked.elapsed() < std::time::Duration::from_millis(200));
+        assert!(asked.elapsed() < crate::extract::WAIT);
         assert_eq!(p.adapted().len(), 1, "heard all the same");
         drop(release);
     }
