@@ -772,6 +772,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "desk-mobile-talk"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "desk-mobile-core",
+ "desk-mobile-link",
+ "desk-words",
+ "humantime",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "desk-net"
 version = "0.1.0"
 dependencies = [
@@ -779,6 +797,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "desk-words"
+version = "0.1.0"
 
 [[package]]
 name = "digest"
