@@ -43,7 +43,7 @@ export const capName = (v: unknown): string | null => {
 
 /** What a workspace at `url` is called when it doesn't say (an older hub):
  *  the first part of its address that says whose it is —
- *  `workforce.driftwerk.xyz` → "Driftwerk". As the hub names itself
+ *  `workforce.example.com` → "Example". As the hub names itself
  *  (`name_of_host` in its gateway): the two give the same name. */
 export const nameOfHost = (url: string): string => {
   let host: string;
