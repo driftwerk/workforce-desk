@@ -19,11 +19,9 @@ const spanOf = (spacer: HTMLElement, list: HTMLElement): number => {
  *  nothing in sight: the place it's scrolled to is still there without it. */
 const freeToGo = (pane: HTMLElement, span: number): boolean => pane.scrollTop <= Math.max(0, pane.scrollHeight - span - pane.clientHeight) + 1;
 
-/** What follows a chat's end: what grows in it (`list`), and letting go of
- *  the end with what's in sight held where it is (`leaveEnd`). */
+/** What follows a chat's end, watching what grows in it (`list`). */
 export interface EndFollower {
   list: (el: HTMLElement | null) => void;
-  leaveEnd: () => void;
 }
 
 /** The room held for a turn: the least there is under your last message
@@ -43,10 +41,10 @@ const NO_ROOM: Room = { turn: -1, from: null, anchored: false, least: 0, end: 0 
  *  last message (`from`) up to the most there has been, and at least to
  *  room for an answer: the answer writes into room already there, and
  *  nothing giving way to it shortens the chat. Once the turn outgrows that
- *  room, it grows below what you're reading: the chat leaves its end
- *  (`follower`) and keeps what's in sight. A turn is held while it runs
- *  (`running`) and after, until letting go of its room moves nothing. What
- *  you write meanwhile takes up the room still held.
+ *  room, the chat's end follows it while you're there (`follower`). A turn
+ *  is held while it runs (`running`) and after, until letting go of its
+ *  room moves nothing. What you write meanwhile takes up the room still
+ *  held.
  *
  *  `list` is what holds the messages, `spacer` the last thing in it,
  *  rendered while `held`; `fit` measures again, before anything follows
@@ -87,7 +85,6 @@ export function useTurnSlot(running: boolean, from: string | null, follower: End
     const fresh = r.turn !== turn || r.from !== from || (!r.anchored && !!start);
     const least = fresh ? Math.max(reserveFloor(pane.clientHeight), r.end - base) : r.least;
     const next = roomOf(least, tail);
-    if (running && !fresh && next.least > least) now.current.follower.leaveEnd();
     room.current = { turn, from, anchored: !!start, least: next.least, end: base + next.least };
     el.style.height = `${next.pad}px`;
     if (!running) letGo();

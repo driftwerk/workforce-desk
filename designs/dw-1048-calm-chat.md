@@ -85,13 +85,13 @@ The streaming answer renders inside the message list, so the slot is a spacer, n
 
 - The room is the least there is under your last message (the tail, from its row's bottom to the spacer's top). The spacer makes the tail up to it: `pad = least − tail`, written straight to the spacer's style. `least` only ratchets up while the room is held, so what's under your message never gets shorter, and a row above it changing height (an image, a note opening, an earlier page) moves nothing under it.
 - It is set again when a turn starts (the rising edge of `running`) and when your last message changes: at least `floor` (160px, at most 40% of the pane), and at least as far down as the room already reached. A message you write while a room is still held takes up its space instead of adding to it, and a kept copy of your message under another id changes nothing.
-- While the turn runs and it outgrows the room, it grows below what you are reading: the hook calls its follower's `leaveEnd` (`useStayPut.leaveEnd` in DMs and threads, which holds what is in sight and shows "↓ Jump to latest"; `useFollowEnd.setAtEnd(false)` in rooms). Nothing follows the end, as mockup C says. Your own message, sent with the end in view, still shows: sending goes to the latest (the thread's composer now does too, and threads get the same pill).
+- While the turn runs and it outgrows the room, the chat follows it while you are at the end; scrolled up, it grows below what you are reading (DW-1251, superseding mockup C's "nothing follows the end": `useFollowLatest` follows until you scroll away yourself). Sending goes to the latest (the thread's composer now does too, and threads get the same pill).
 - The room is held while the turn runs, and after it until letting it go moves nothing: the place the pane is scrolled to is still there without it (it is out of sight below, the chat is shorter than its pane, or nothing is left of it). It is checked as the turn ends, as the chat changes and as the pane scrolls. A short answer at the end of a long chat keeps its room until you scroll up or write again.
 - A boss turn answering you in a thread holds no room in the DM.
 - `fit` runs before `stay.keep()` (or `followed.follow()`) in the same layout effect, and on a ResizeObserver created before the follower's, for heights no render changed (images, highlighting).
-- Rooms: `Timeline` holds a room while any of its drafts is live, measured from your last message there. Once a draft outgrows it, the pill shows "↓ Jump to latest" until you are back at the end.
+- Rooms: `Timeline` holds a room while any of its drafts is live, measured from your last message there. Scrolled up while a draft is live, the pill shows "↓ Jump to latest" until you are back at the end.
 - The cost: a short answer at the end of a long chat leaves its room blank under it, up to `floor` less the answer's height (at most about 160px), until you scroll up or write again. That is mockup C's "tightens without anyone seeing"; letting it go while in sight would pull everything down.
-- Scrolled up, `useStayPut` already holds your place. The pill now reads "↓ N new" when something arrived and "↓ Jump to latest" otherwise.
+- Scrolled up, `useFollowLatest` (through `useStayPut`) already holds your place. The pill now reads "↓ N new" when something arrived and "↓ Jump to latest" otherwise.
 
 ### D. A still message box
 
@@ -123,7 +123,7 @@ No todos or partial implementations. No comments that aren't absolutely needed. 
   - Normal shows no turn card while working and shows the chip on the answer, which opens the drawer.
   - Quiet shows its chip laid over the answer; Everything shows the card.
   - The pill reads "↓ 2 new".
-- `slot.test.tsx`: the hook laid out by hand. The room is there as a turn starts, never shrinks while the turn runs, leaves the end once outgrown (not for your own message), stays after the turn while letting go would move what's in sight and lets go once it wouldn't, is taken up by what you write next without a new turn shortening the chat, and holds through a kept copy.
+- `slot.test.tsx`: the hook laid out by hand. The room is there as a turn starts, never shrinks while the turn runs, gives way to a turn that outgrows it, stays after the turn while letting go would move what's in sight and lets go once it wouldn't, is taken up by what you write next without a new turn shortening the chat, and holds through a kept copy.
 - `timeline.test.tsx`: a room holds the slot while a draft is live and lets it go after.
 - `calm.test.tsx` also: the drawer turning to the answer leaves the focus in the box; Esc in the box stops the turn with the drawer and the queue open; Quiet's chip takes no room.
 - `Chat.test.tsx`: the three modes save, Normal is the default, and the boss link shows when there is an overseer.

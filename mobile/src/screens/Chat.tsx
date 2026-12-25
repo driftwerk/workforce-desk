@@ -249,7 +249,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         }
       />
       <PlaceTrouble place={place} />
-      <Log label={`Conversation with ${name}`} first={messages[0]?.id} own={box.at(-1)?.id} onEnd={setAtEnd}>
+      <Log label={`Conversation with ${name}`} own={box.at(-1)?.id} onEnd={setAtEnd}>
         {read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
         {messages.length === 0 && box.length === 0 && chat.asides.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} remote={remote} />}
         <Asides at={at} asides={chat.asides.filter((a) => a.after === null || !ids.has(a.after))} />
@@ -432,7 +432,7 @@ interface Shown {
 const Message = memo(function Message({ at, place, card, missing, message: m, answered, practised, submit }: Shown) {
   const mine = m.role === "user";
   return (
-    <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
+    <article data-message-id={m.id} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {card && <Card place={place} message={m} card={card} missing={missing} writable={!!submit} />}
       {m.attachments?.map((a) => (

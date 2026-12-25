@@ -40,6 +40,7 @@ const SHARED = [
   "src/needs/waiting.ts",
   "src/pictures/pictures.ts",
   "src/preview.ts",
+  "src/restore/follow.ts",
   "src/restore/store.ts",
   "src/session/pending.ts",
   "src/theme/builtin.ts",

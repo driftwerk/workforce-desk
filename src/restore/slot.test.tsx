@@ -25,7 +25,6 @@ function layout(this: Element): DOMRect {
 
 beforeEach(() => {
   scrolled = 0;
-  left.mockClear();
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(layout);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
     return this.classList.contains("room-scroll") ? PANE_PX : 0;
@@ -52,8 +51,7 @@ afterEach(() => {
 
 type Row = { id: string; h: number };
 
-const left = vi.fn();
-const follower = { list: () => {}, leaveEnd: left };
+const follower = { list: () => {} };
 
 function Chat({ running, rows }: { running: boolean; rows: Row[] }) {
   const from = rows.findLast((r) => r.id.startsWith("u") || r.id.startsWith("k"))?.id ?? null;
@@ -98,13 +96,11 @@ describe("the room a turn holds", () => {
     expect(listHeight()).toBe(tall);
   });
 
-  it("grows below what you're reading once the turn outgrows it: the chat leaves its end", () => {
+  it("gives way to a turn that outgrows it", () => {
     const { rerender } = render(<Chat running rows={[earlier, { id: "u1", h: 60 }]} />);
-    expect(left).not.toHaveBeenCalled();
     rerender(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 100 }]} />);
-    expect(left).not.toHaveBeenCalled();
+    expect(spacer()!.style.height).toBe(`${RESERVE_PX - 100}px`);
     rerender(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 500 }]} />);
-    expect(left).toHaveBeenCalledTimes(1);
     expect(spacer()!.style.height).toBe("0px");
   });
 
@@ -115,13 +111,11 @@ describe("the room a turn holds", () => {
     expect(spacer()!.style.height).toBe("60px");
     rerender(<Chat running rows={[{ ...earlier, h: 1_900 }, { id: "u1", h: 60 }, { id: "a1", h: 100 }]} />);
     expect(spacer()!.style.height).toBe("60px");
-    expect(left).not.toHaveBeenCalled();
   });
 
-  it("doesn't leave the end for a message you send into the turn, and stays as tall through it", () => {
+  it("stays as tall through a message you send into the turn", () => {
     const { rerender } = render(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }]} />);
     rerender(<Chat running rows={[{ id: "u1", h: 60 }, { id: "card", h: 420 }, { id: "u2", h: 40 }]} />);
-    expect(left).not.toHaveBeenCalled();
     expect(listHeight()).toBe(60 + 420 + 40 + RESERVE_PX);
   });
 
@@ -155,7 +149,6 @@ describe("the room a turn holds", () => {
     expect(listHeight()).toBe(tall);
     rerender(<Chat running rows={[earlier, { id: "u1", h: 60 }, { id: "a1", h: 40 }, { id: "u2", h: 60 }]} />);
     expect(listHeight()).toBe(tall);
-    expect(left).not.toHaveBeenCalled();
   });
 
   it("holds through your message becoming the hub's copy under another id", () => {
