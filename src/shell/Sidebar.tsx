@@ -231,9 +231,11 @@ export function Sidebar({
         <button type="button" className="ask" onClick={onAsk}>
           Ask anyone <kbd>{shortcutLabel(keys.ask)}</kbd>
         </button>
-        <UnreadRow />
-        <NoticesRow />
-        <NeedsRow />
+        <div className="side-views">
+          <UnreadRow />
+          <NoticesRow />
+          <NeedsRow />
+        </div>
       </div>
       <div className="side-mid">
         <div ref={middle} className="side-scroll">

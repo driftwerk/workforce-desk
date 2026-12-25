@@ -7,6 +7,7 @@ import { isCliDialog } from "../session/pending";
 import { useUi } from "../shell/ui";
 import { plainError } from "../ui/plainError";
 import { NEEDS_FEATURE, needsOf, type Need, type NeedAct } from "./api";
+import type { GroupId } from "./page";
 
 // Your Needs you list across your hubs, as this computer follows it: read
 // again each time a hub says your notifications moved (it does whenever an
@@ -225,9 +226,15 @@ export async function undoNeed(held: Held): Promise<void> {
 }
 
 /** For a test: forget what was read. */
+/** Which of Needs you's groups were opened or folded, and how far down its
+ *  page was, kept while an item is looked at so going back finds it as it
+ *  was left. */
+export const usePageLeft = create<{ open: Partial<Record<GroupId, boolean>>; top: number }>(() => ({ open: {}, top: 0 }));
+
 export const resetNeeds = (): void => {
   dialogsRead.clear();
   acted.clear();
   landed.clear();
+  usePageLeft.setState({ open: {}, top: 0 });
   useNeedsYou.setState(NONE);
 };

@@ -4850,8 +4850,16 @@ button.activity-open:hover .activity-more {
 }
 /* Unread, Notifications and Needs you: one group of rows, each its icon,
    its name and its count. */
-.side-unread + .side-unread {
-  margin-top: 2px;
+.side-views {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.side-views:empty {
+  display: none;
+}
+.side-views > .side-unread {
+  margin-top: 0;
 }
 .side-unread > .gi-name {
   flex: 1;

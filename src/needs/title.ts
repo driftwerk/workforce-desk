@@ -1,5 +1,6 @@
 // What waits on you, titled in one plain line: never markdown, and never a
-// raw shell command where a few words say what allowing it does.
+// raw shell command where a few words say what allowing it does, nor words
+// that hide anything a command does.
 
 /** What allowing a known command does, by what it starts with. */
 const COMMANDS: readonly [RegExp, (m: RegExpExecArray) => string][] = [
@@ -12,18 +13,36 @@ const COMMANDS: readonly [RegExp, (m: RegExpExecArray) => string][] = [
   [/^rm\s+-\w*r/, () => "Approve deleting files"],
 ];
 
-/** The command an approval asks to run, when its words are one. */
-const commandOf = (text: string): string | null => /^(?:wants to )?run:?\s+(.+?)\??$/i.exec(text)?.[1]?.trim() ?? null;
+/** What makes a command more than one: chained, piped, redirected or
+ *  substituted. */
+const COMPOUND = /&&|\|\||[;|<>`\n]|\$\(/;
 
-/** What allowing `command` does, in words: what a known command does, else
- *  the program it runs and what it asks of it, without its flags. */
+/** The flags that make a command go further than it says. */
+const FORCING = /(?:^|\s)(--force(?:-with-lease)?|--admin|--no-verify)(?=\s|$)/g;
+
+/** The command an approval asks to run, as it came, when its words are
+ *  one: a single pair of code marks around it dropped. */
+const commandOf = (text: string): string | null => {
+  const asked = /^(?:wants to )?run:?\s+([\s\S]+?)\??$/i.exec(text.trim())?.[1]?.trim();
+  return asked ? asked.replace(/^`([^`]+)`$/, "$1") : null;
+};
+
+/** What allowing `command` does, in words: what a known command does,
+ *  else the program it runs and what it asks of it, said with any flag
+ *  that forces it. A command that is more than one (a `cd` before it
+ *  aside) is shown as it is, each of its lines marked, so nothing it does
+ *  is hidden. */
 export const commandWords = (command: string): string => {
-  for (const [shape, words] of COMMANDS) {
-    const m = shape.exec(command);
-    if (m) return words(m);
-  }
-  const [program, next] = command.split(/\s+/);
-  return `Approve running ${program}${next && /^[a-z][\w-]*$/.test(next) ? ` ${next}` : ""}`;
+  const one = command.replace(/^cd\s+\S+\s*&&\s*/, "");
+  if (COMPOUND.test(one)) return `Run ${command.replace(/\s*\n\s*/g, " ⏎ ").replace(/\s+/g, " ")}`;
+  const forcing = [...one.matchAll(FORCING)].map((m) => m[1]);
+  const flags = forcing.length ? ` (${forcing.join(" ")})` : "";
+  const known = COMMANDS.map(([shape, words]) => {
+    const m = shape.exec(one);
+    return m && words(m);
+  }).find(Boolean);
+  const [program, next] = one.split(/\s+/);
+  return `${known ?? `Approve running ${program}${next && /^[a-z][\w-]*$/.test(next) ? ` ${next}` : ""}`}${flags}`;
 };
 
 /** Markdown as one plain line: links and pictures as their words, code and
@@ -44,7 +63,6 @@ export const plainLine = (text: string): string =>
 /** A need's title as a row shows it: one plain line, and an approval to run
  *  a command said as what allowing it does. */
 export const needTitle = (text: string, approval = false): string => {
-  const line = plainLine(text);
-  const command = approval ? commandOf(line) : null;
-  return command ? commandWords(command) : line;
+  const command = approval ? commandOf(text) : null;
+  return command ? commandWords(command) : plainLine(text);
 };

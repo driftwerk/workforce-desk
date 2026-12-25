@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import type { Need, NeedAct } from "./api";
-import { approval, need as floorNeed, ready, session, view } from "../floor/testing";
+import { agent as agentWho, approval, need as floorNeed, ready, session, view } from "../floor/testing";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
 vi.mock("../chat/BatchCard", () => ({
@@ -355,6 +355,51 @@ describe("the page", () => {
     fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });
     expect(titles()).toEqual([]);
+  });
+
+  it("keeps the line it moved to drawn and focused, however far through hundreds", async () => {
+    hub.items = Array.from({ length: 300 }, (_, i) => need(`n${i}`, { since: new Date(NOW - i * 60_000).toISOString() }));
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    const head = screen.getByRole("button", { name: "Questions and decisions (300)" });
+    head.focus();
+    fireEvent.keyDown(head, { key: "End" });
+    expect(document.activeElement?.textContent).toContain("Erase the staging records n299?");
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Questions and decisions (300)" }));
+  });
+
+  it("leaves the keys of a row's answers to them: Space presses Keep them, never picks the row", async () => {
+    hub.items = [need("a")];
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    const keep = screen.getByRole("button", { name: "Keep them: Erase the staging records a?" });
+    keep.focus();
+    fireEvent.keyDown(keep, { key: " " });
+    fireEvent.keyDown(keep, { key: "ArrowDown" });
+    expect(screen.queryByRole("toolbar", { name: "What is picked" })).toBeNull();
+    expect(document.activeElement).toBe(keep);
+  });
+
+  it("tells a session's line and a session asking when their questions are set aside, and keeps only the rest to take back", async () => {
+    const line = floorNeed("line:l-1", session("s-1"), lately);
+    const asking = floorNeed("q-2", session("s-2"), lately);
+    const plain = floorNeed("q-3", agentWho("bea"), { ...lately });
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [line, asking, plain] })) } });
+    const dismissLine = vi.fn(() => Promise.resolve({ id: "l-1", state: "dismissed" }));
+    const dismissAsked = vi.fn(() => Promise.resolve({}));
+    useDesk.setState({
+      sessions: { "s-2": { id: "s-2", state: "asking", asked: { why: "Which branch?" } } } as never,
+      hub: { dismissLine, dismissAsked } as never,
+    });
+    render(<NeedsPage />);
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 3/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+    await settled();
+    expect(dismissLine).toHaveBeenCalledWith("l-1");
+    expect(dismissAsked).toHaveBeenCalledWith("s-2");
+    expect([...useNeedsDismissed.getState().gone]).toEqual(["dw/q-3"]);
+    expect(useBulk.getState().last?.needs).toEqual(["dw/q-3"]);
   });
 
   it("answers from the row in one click, as read: it leaves at once, and comes back with the hub's words when refused", async () => {

@@ -170,6 +170,8 @@
   right: 6px;
   top: 0;
   bottom: 0;
+  max-width: 60%;
+  overflow: hidden;
   display: flex;
   align-items: center;
   padding-left: 24px;
@@ -192,6 +194,14 @@
   align-items: center;
   flex-wrap: nowrap;
   gap: 6px;
+  min-width: 0;
+}
+.need-line-acts .btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .need-line-acts .need-refused,
 .need-line-acts .state-blocked {
@@ -318,6 +328,9 @@
 .need-other {
   width: 100%;
   box-sizing: border-box;
+  color: var(--text);
+  font: inherit;
+  resize: none;
 }
 .need-actions {
   display: flex;

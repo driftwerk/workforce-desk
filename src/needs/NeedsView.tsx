@@ -150,7 +150,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
               )}
               {!need.forYou && !decidedOnly && (
                 <input
-                  className="need-other"
+                  className="need-other field-text"
                   placeholder={need.choices.length ? "Or say something else…" : "Your answer…"}
                   aria-label="Your own answer"
                   value={typed}

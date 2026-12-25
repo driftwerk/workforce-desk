@@ -14,7 +14,7 @@ import type { Need, NeedAct } from "./api";
 import { setAsideAll, snoozeAll, undoBulk, useBulk } from "./bulk";
 import { canSetAside, canSnooze, entriesOf, groupsOf, rawTitleOf, titleOf, type Entry, type GroupId } from "./page";
 import { useNeedsRead, useShown, type Shown } from "./shown";
-import { heldKeyOf, needsMoved, openNeed, READ_EVERY_MS, settleNeed, undoNeed, useNeedsYou } from "./store";
+import { heldKeyOf, needsMoved, openNeed, READ_EVERY_MS, settleNeed, undoNeed, useNeedsYou, usePageLeft } from "./store";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import "../styles/needs.css";
 
@@ -131,7 +131,7 @@ interface LineProps {
 function Line({ shown, said, at, active, picked, now, onPick, onFocus }: LineProps & { said: Said }) {
   const title = titleOf(shown);
   return (
-    <li className={`need-line${picked ? " picked" : ""}`} data-at={at} style={placed(at)}>
+    <li className={`need-line${picked ? " picked" : ""}`} data-at={at} style={placed(at)} onFocus={onFocus}>
       <input type="checkbox" className="need-check" tabIndex={-1} checked={picked} aria-label={`Pick ${title}`} onChange={onPick} />
       <button
         type="button"
@@ -140,7 +140,6 @@ function Line({ shown, said, at, active, picked, now, onPick, onFocus }: LinePro
         title={rawTitleOf(shown)}
         aria-disabled={!said.open || undefined}
         onClick={() => said.open?.()}
-        onFocus={onFocus}
       >
         <span className={`dot ${shown.blocking && !shown.snoozed ? "dot-blocked" : "dot-none"}`} aria-hidden="true" />
         <span className="need-line-title">{title}</span>
@@ -183,7 +182,7 @@ function Head({
     if (box.current) box.current.indeterminate = picked > 0 && picked < all;
   }, [picked, all]);
   return (
-    <li className="need-group-line" data-at={at} style={placed(at)}>
+    <li className="need-group-line" data-at={at} style={placed(at)} onFocus={onFocus}>
       <input
         ref={box}
         type="checkbox"
@@ -200,7 +199,6 @@ function Head({
         aria-label={`${group.label} (${all})`}
         aria-expanded={open}
         onClick={onFold}
-        onFocus={onFocus}
       >
         <span className={`grp-chevron ${open ? "open" : ""}`} aria-hidden="true">
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -222,7 +220,11 @@ function useInSight(count: number) {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const update = () => setSight({ top: el.scrollTop, height: el.clientHeight });
+    el.scrollTop = usePageLeft.getState().top;
+    const update = () => {
+      usePageLeft.setState({ top: el.scrollTop });
+      setSight({ top: el.scrollTop, height: el.clientHeight });
+    };
     update();
     el.addEventListener("scroll", update, { passive: true });
     const resized = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
@@ -246,7 +248,8 @@ function useInSight(count: number) {
   return { scroller, first, last, reveal };
 }
 
-/** The list: every group's head and its rows, drawn only where in sight.
+/** The list: every group's head and its rows, drawn only where in sight,
+ *  and the line keys move to, wherever it is.
  *  ↑ ↓ Home End move between lines, Space picks one (a head, its group),
  *  Enter opens a row or folds a head, and Escape lets go of what is picked. */
 function List({
@@ -282,7 +285,7 @@ function List({
   const rowsOf = (e: Entry): readonly Shown[] => (e.kind === "row" ? [e.shown] : e.group.rows);
   const onKey = (e: KeyboardEvent) => {
     const entry = entries[at];
-    if (!entry) return;
+    if (!entry || !(e.target instanceof HTMLElement) || !e.target.matches(".need-line-open, .need-group-toggle")) return;
     const page = Math.max(1, Math.floor((scroller.current?.clientHeight || FIRST_H) / LINE_H) - 1);
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: entries.length - 1, PageDown: at + page, PageUp: at - page }[e.key];
     if (to !== undefined) {
@@ -303,8 +306,8 @@ function List({
   return (
     <div ref={scroller} className="needs-scroll">
       <ul className="needs-lines" aria-label="What needs you" data-picking={picked.size > 0 || undefined} style={{ height: entries.length * LINE_H }} onKeyDown={onKey}>
-        {entries.slice(first, last).map((entry, i) => {
-          const n = first + i;
+        {[...(at < first || at >= last ? [at] : []), ...Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i)].map((n) => {
+          const entry = entries[n]!;
           const focus = () => setActive(n);
           return entry.kind === "head" ? (
             <Head
@@ -456,7 +459,7 @@ export function NeedsPage() {
     const t = setInterval(() => setNow(Date.now()), READ_EVERY_MS);
     return () => clearInterval(t);
   }, []);
-  const [open, setOpen] = useState<Partial<Record<GroupId, boolean>>>({});
+  const open = usePageLeft((s) => s.open);
   const [picks, setPicks] = useState<ReadonlySet<string>>(new Set());
   const groups = useMemo(() => groupsOf(shown, now), [shown, now]);
   const entries = useMemo(() => entriesOf(groups, open), [groups, open]);
@@ -464,7 +467,7 @@ export function NeedsPage() {
   const waiting = shown.filter((s) => !s.snoozed);
   const fold = (id: GroupId) => {
     const group = groups.find((g) => g.id === id);
-    if (group) setOpen((o) => ({ ...o, [id]: !(o[id] ?? !group.folded) }));
+    if (group) usePageLeft.setState((s) => ({ open: { ...s.open, [id]: !(s.open[id] ?? !group.folded) } }));
   };
   const pick = (rows: readonly Shown[]) =>
     setPicks((was) => {
