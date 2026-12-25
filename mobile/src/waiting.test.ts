@@ -21,10 +21,16 @@ describe("what waits on the person", () => {
     expect(waitingOn("mac", { floor: needs, items }).map((w) => w.key).sort()).toEqual(["floor/batch", "floor/plan", "floor/session", "list/i4"]);
   });
 
-  it("puts off a session's ask with its copy on the list, and lists it again once that is settled", () => {
+  it("puts off a card's requests with the item that decides them, and lists them again once that is settled", () => {
+    const needs = floor(need("batch", { answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["r"] } } }));
+    const card = { approval: { batch: "b1", card: "c", since: "" } };
+    expect(waitingOn("mac", { floor: needs, items: [item("i", { ...card, state: "snoozed" })] })).toEqual([]);
+    expect(waitingOn("mac", { floor: needs, items: [item("i", { ...card, state: "dismissed" })] }).map((w) => w.key)).toEqual(["floor/batch"]);
+  });
+
+  it("never puts off what a session asks for an item only about that session", () => {
     const needs = floor(need("session", { who: { kind: "session", id: "s1", name: "s1", engine: "claude" } }));
-    expect(waitingOn("mac", { floor: needs, items: [item("i", { session: "s1", state: "snoozed" })] })).toEqual([]);
-    expect(waitingOn("mac", { floor: needs, items: [item("i", { session: "s1", state: "dismissed" })] }).map((w) => w.key)).toEqual(["floor/session"]);
+    expect(waitingOn("mac", { floor: needs, items: [item("i", { session: "s1", state: "snoozed" })] }).map((w) => w.key)).toEqual(["floor/session"]);
   });
 
   it("leaves out what was put off or settled", () =>

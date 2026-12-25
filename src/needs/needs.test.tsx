@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
@@ -55,7 +55,7 @@ vi.mock("../hub/client", async (original) => ({
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { NEEDS_FEATURE } = await import("./api");
-const { actOnNeed, dialogHeard, needsMoved, openNeed, resetNeeds, useNeedsYou } = await import("./store");
+const { actOnNeed, dialogHeard, needsMoved, openNeed, resetNeeds, settleNeed, useNeedsYou } = await import("./store");
 const { useFloor } = await import("../floor/store");
 const { NeedsView } = await import("./NeedsView");
 const { DecisionCard, answerOf } = await import("./NeedsView");
@@ -252,22 +252,83 @@ describe("the sidebar", () => {
     expect(decide).toHaveBeenCalledWith("dw", expect.objectContaining({ id: "p-1", key: "dw/p-1" }), "allow");
   });
 
-  it("keeps a session's ask snoozed with its copy, and gone with it once answered", async () => {
-    const ask = approval("p-1", "s-1", { ask: "Run npm test?" });
+  it("keeps a card's requests snoozed with the item that decides them, and gone with it once answered", async () => {
+    const ask = approval("p-1", "s-1", { ask: "Run npm test?", answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["p-1"] } } });
+    const card = { approval: { batch: "b1", card: "c1", since: "" } } as Partial<Need>;
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask] })) } });
-    hub.items = [need("i", { session: "s-1", state: "snoozed", snoozedUntil: "2026-12-22T10:00:00Z" })];
+    hub.items = [need("i", { ...card, state: "snoozed", snoozedUntil: "2026-12-22T10:00:00Z" })];
     await needsMoved(dw);
     render(<NeedsSection />);
-    expect(screen.queryByText("Run npm test?")).toBeNull();
+    expect(screen.queryByText("Wants to Run npm test?")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show 1 snoozed" }));
-    expect(screen.getByText("Run npm test?")).toBeTruthy();
+    expect(screen.getByText("Wants to Run npm test?")).toBeTruthy();
     cleanup();
-    hub.items = [need("i", { session: "s-1", state: "answered", settledAt: new Date(NOW + 60_000).toISOString() })];
+    hub.items = [need("i", { ...card, state: "answered", settledAt: new Date(NOW + 60_000).toISOString() })];
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask], asOf: new Date(NOW).toISOString() })) } });
     await needsMoved(dw);
     render(<NeedsSection />);
-    expect(screen.queryByText("Run npm test?")).toBeNull();
+    expect(screen.queryByText("Wants to Run npm test?")).toBeNull();
     expect(screen.getByText("Nothing needs you")).toBeTruthy();
+  });
+
+  it("never lets an item only about the same session put off, settle or answer what the session asks", async () => {
+    const ask = approval("p-1", "s-1", { ask: "Run npm test?" });
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [ask], asOf: new Date(NOW).toISOString() })) } });
+    hub.items = [need("i", { session: "s-1", state: "snoozed", snoozedUntil: "2026-12-22T10:00:00Z" })];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    expect(within(screen.getByRole("list", { name: "Blocking work" })).getByText("Run npm test?")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show 1 snoozed" })).toBeNull();
+    cleanup();
+    hub.items = [need("i", { session: "s-1", state: "answered", settledAt: new Date(NOW + 60_000).toISOString() })];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    expect(screen.getByText("Run npm test?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Allow “Run npm test\?”/ })).toBeTruthy();
+  });
+
+  it("answers once, however fast it is clicked", async () => {
+    hub.items = [need("a")];
+    await needsMoved(dw);
+    void settleNeed("dw", hub.items[0]!, { act: "answer", answer: "Keep them" });
+    void settleNeed("dw", hub.items[0]!, { act: "answer", answer: "Keep them" });
+    await settled();
+    expect(hub.calls.filter((c) => c.path === "/api/desk/needs-you/a/answer")).toHaveLength(1);
+  });
+
+  it("never brings back as open what was answered while an older read was on its way", async () => {
+    hub.items = [need("a")];
+    await needsMoved(dw);
+    let release: () => void = () => undefined;
+    const list = hub.answer.bind(hub);
+    hub.answer = (method, path, body) => {
+      if (method !== "GET") return list(method, path, body);
+      const was = structuredClone(list(method, path, body));
+      return new Promise((done) => (release = () => done(was)));
+    };
+    const reading = needsMoved(dw);
+    hub.answer = list;
+    await settleNeed("dw", useNeedsYou.getState().items.dw![0]!, { act: "answer", answer: "Keep them" });
+    release();
+    await reading;
+    expect(useNeedsYou.getState().items.dw![0]!.state).toBe("answered");
+  });
+
+  it("offers Undo again, with the hub's words, when it can't take it back", async () => {
+    hub.items = [need("a")];
+    await needsMoved(dw);
+    render(<NeedsSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Keep them: Erase the staging records a?" }));
+    await settled();
+    const answer = hub.answer.bind(hub);
+    hub.answer = (method, path, body) => {
+      if (path.endsWith("/a/undo")) throw new HubError(409, "It already went to acme-web.");
+      return answer(method, path, body);
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Undo: Erase the staging records a?" }));
+    await settled();
+    expect(screen.getByRole("alert").textContent).toContain("It already went to acme-web.");
+    expect(screen.getByRole("button", { name: "Undo: Erase the staging records a?" })).toBeTruthy();
   });
 });
 

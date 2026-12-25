@@ -68,12 +68,27 @@ const hubOf = (hubId: string): HubAccount | undefined => useChat.getState().hubs
 
 const kept = (hubId: string, items: Need[]): void => useNeedsYou.setState((s) => ({ items: { ...s.items, [hubId]: items } }));
 
+/** How many reads of the lists have begun. */
+let readsBegun = 0;
+
+/** Each item as an act here left it, by `hub/id`, and how many reads had
+ *  begun by then: a read begun before is older than it. */
+const acted = new Map<string, { hubId: string; after: number; need: Need }>();
+
+/** `read`, the list of hub `hubId` its `begun`th read had, less what an
+ *  act here left newer since that read began. */
+const fresher = (hubId: string, read: Need[], begun: number): Need[] => {
+  for (const [key, a] of acted) if (a.hubId === hubId && a.after < begun) acted.delete(key);
+  return read.map((x) => acted.get(heldKeyOf(hubId, x.id))?.need ?? x);
+};
+
 /** Reads `hub`'s list again, when it keeps one. */
 export async function needsMoved(hub: HubAccount): Promise<void> {
   if (!useChat.getState().hubFeatures[hub.id]?.has(NEEDS_FEATURE)) return;
+  const begun = ++readsBegun;
   useNeedsYou.setState((s) => ({ reading: { ...s.reading, [hub.id]: true } }));
   try {
-    kept(hub.id, await needsOf(hub).list());
+    kept(hub.id, fresher(hub.id, await needsOf(hub).list(), begun));
     useNeedsYou.setState((s) => ({ reads: { ...s.reads, [hub.id]: null } }));
   } catch (e) {
     console.warn(`couldn’t read what needs you on ${hub.label}:`, e);
@@ -137,6 +152,7 @@ export async function actOnNeed(hubId: string, id: string, act: NeedAct & { revi
   if (!hub) throw new Error("That workspace isn’t paired any more.");
   try {
     const now = await needsOf(hub).act(id, act);
+    acted.set(heldKeyOf(hubId, id), { hubId, after: readsBegun, need: now });
     useNeedsYou.setState((s) => ({ items: { ...s.items, [hubId]: (s.items[hubId] ?? []).map((x) => (x.id === id ? now : x)) } }));
   } catch (e) {
     if (e instanceof HubError && (e.status === 404 || e.status === 409)) await needsMoved(hub);
@@ -144,19 +160,28 @@ export async function actOnNeed(hubId: string, id: string, act: NeedAct & { revi
   }
 }
 
-/** Answers `need`, kept on `hubId`, from its row, as it was read: the row
- *  leaves at once, and comes back with the hub's refusal in its words when
- *  it isn't taken. What can be taken back can be, from its row, a while. */
+/** Offers, from its row, to take back how `held` was settled here, for
+ *  `UNDO_MS`. */
+const offerUndo = (key: string, held: Held): void => {
+  useNeedsYou.setState((s) => ({ undoable: { ...s.undoable, [key]: held } }));
+  setTimeout(
+    () => useNeedsYou.setState((s) => (s.undoable[key] === held ? { undoable: without(s.undoable, key), refused: without(s.refused, key) } : s)),
+    UNDO_MS,
+  );
+};
+
+/** Answers `need`, kept on `hubId`, from its row, as it was read, once:
+ *  the row leaves at once, and comes back with the hub's refusal in its
+ *  words when it isn't taken. What can be taken back can be, from its row,
+ *  a while. */
 export async function settleNeed(hubId: string, need: Need, act: NeedAct): Promise<void> {
   const key = heldKeyOf(hubId, need.id);
+  if (useNeedsYou.getState().settling[key]) return;
   useNeedsYou.setState((s) => ({ settling: { ...s.settling, [key]: true }, refused: without(s.refused, key) }));
   try {
     await actOnNeed(hubId, need.id, need.revision ? { ...act, revision: need.revision } : act);
     const now = useNeedsYou.getState().items[hubId]?.find((x) => x.id === need.id);
-    if (now?.undo) {
-      useNeedsYou.setState((s) => ({ undoable: { ...s.undoable, [key]: { hubId, need: now } } }));
-      setTimeout(() => useNeedsYou.setState((s) => (s.undoable[key]?.need === now ? { undoable: without(s.undoable, key) } : s)), UNDO_MS);
-    }
+    if (now?.undo) offerUndo(key, { hubId, need: now });
   } catch (e) {
     useNeedsYou.setState((s) => ({ refused: { ...s.refused, [key]: plainError(e) } }));
   } finally {
@@ -164,15 +189,22 @@ export async function settleNeed(hubId: string, need: Need, act: NeedAct): Promi
   }
 }
 
-/** Takes back how `held` was settled here. */
-export async function undoNeed({ hubId, need }: Held): Promise<void> {
-  const key = heldKeyOf(hubId, need.id);
-  useNeedsYou.setState((s) => ({ undoable: without(s.undoable, key) }));
-  await actOnNeed(hubId, need.id, { act: "undo" }).catch((e: unknown) => useNeedsYou.setState((s) => ({ refused: { ...s.refused, [key]: plainError(e) } })));
+/** Takes back how `held` was settled here: offered again, with the hub's
+ *  refusal, when it can't be. */
+export async function undoNeed(held: Held): Promise<void> {
+  const key = heldKeyOf(held.hubId, held.need.id);
+  useNeedsYou.setState((s) => ({ undoable: without(s.undoable, key), refused: without(s.refused, key) }));
+  try {
+    await actOnNeed(held.hubId, held.need.id, { act: "undo" });
+  } catch (e) {
+    offerUndo(key, held);
+    useNeedsYou.setState((s) => ({ refused: { ...s.refused, [key]: plainError(e) } }));
+  }
 }
 
 /** For a test: forget what was read. */
 export const resetNeeds = (): void => {
   dialogsRead.clear();
+  acted.clear();
   useNeedsYou.setState(NONE);
 };

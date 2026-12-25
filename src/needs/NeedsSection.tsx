@@ -101,18 +101,16 @@ function Line({ title, meta, blocked, on, onOpen, children }: { title: string; m
 }
 
 /** A need a session or agent stopped on: it opens where it is, and is
- *  answered from its row, by the list's copy's choices when only those
- *  answer it here. */
+ *  answered from its row, woken by the list's copy that put it off. */
 function NeedLine({ need, item, snoozed, now }: { need: FloorNeed; item: Need | null; snoozed: boolean; now: number }) {
   const rooms = useDesk((s) => s.rooms);
   const name = useWhoName(need);
   const target = targetOf(need, rooms);
-  const byItem = !!item && (snoozed || (need.answer.kind !== "decide" && item.choices.length > 0));
   const open = target ? () => openNeedAt(need, target) : item ? () => openNeed(need.hubId, item.id) : undefined;
   const what = snoozed && item?.snoozedUntil ? `until ${backAt(item.snoozedUntil)}` : need.kind === "approval" ? "Approval" : "Question";
   return (
     <Line title={askOf(need)} meta={[name, what, agoText(need.since, now).replace(/ ago$/, "")].join(" · ")} blocked={!snoozed} onOpen={open}>
-      {byItem ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} compact />}
+      {snoozed && item ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} compact />}
     </Line>
   );
 }
@@ -146,19 +144,25 @@ function Group({ label, rows, now }: { label: string; rows: Shown[]; now: number
 
 /** What was just settled here, a while, with Undo. */
 function Undoable() {
-  const undoable = useNeedsYou(useShallow((s) => Object.values(s.undoable)));
+  const undoable = Object.entries(useNeedsYou((s) => s.undoable));
+  const refused = useNeedsYou((s) => s.refused);
   if (!undoable.length) return null;
   return (
     <ul className="grp-items" aria-label="Just settled">
-      {undoable.map((h) => (
-        <li key={heldKeyOf(h.hubId, h.need.id)} className="need-undo tiny" role="status">
-          <span className="need-undo-text">
+      {undoable.map(([key, h]) => (
+        <li key={key} className="need-undo tiny">
+          <span className="need-undo-text" role="status">
             <span aria-hidden="true">✓ </span>
             {h.need.result ?? h.need.title}
           </span>
           <button type="button" className="link" aria-label={`Undo: ${h.need.title}`} onClick={() => void undoNeed(h)}>
             Undo
           </button>
+          {refused[key] && (
+            <span className="state-blocked need-refused" role="alert">
+              {refused[key]}
+            </span>
+          )}
         </li>
       ))}
     </ul>
