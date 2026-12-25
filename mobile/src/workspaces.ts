@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { connectWorkspace, followWorkspaces, stopConnecting, type Connecting, type ConnectingStep, type Workspace, type Workspaces } from "./native";
+import { checkWorkspace, connectWorkspace, followWorkspaces, stopConnecting, type Connecting, type ConnectingStep, type Workspace, type Workspaces } from "./native";
 import { back, push, useNav } from "./nav";
 
 interface Known {
@@ -41,5 +41,10 @@ export const leaveConnecting = (): void => {
   stop();
   back();
 };
+
+/** Has workspace `id` say where it stands: `quietly`, without showing that
+ *  it's asked. */
+export const askWhereItStands = (id: string, quietly = false): void =>
+  void checkWorkspace(id, quietly).catch((e: unknown) => console.warn("a workspace couldn’t be asked where it stands:", e));
 
 export const workspaceOf = (id: string): Workspace | undefined => useWorkspaces.getState().all?.hubs.find((w) => w.id === id);

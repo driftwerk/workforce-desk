@@ -9,7 +9,7 @@ import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
-import { confirms, liveIn, SILENT, unansweredIn, type Asked, type Heard } from "../line";
+import { confirms, isIdle, lastUnanswered, liveIn, SILENT, type Asked, type Line } from "../line";
 import { useLines } from "../lines";
 import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
@@ -124,11 +124,7 @@ interface Work {
   shows: "thinking" | "unsure" | null;
   /** What it does, when that's known. */
   step: string | null;
-  /** What it has written so far. */
-  written: Heard[];
 }
-
-const NOTHING_WRITTEN: Heard[] = [];
 
 /** An agent's work, as its computer says when it's asked. */
 const useComputerWork = (place: Place, at: string, { boss, doing }: Agent, { taken }: Chat): Work => {
@@ -144,25 +140,42 @@ const useComputerWork = (place: Place, at: string, { boss, doing }: Agent, { tak
     working: thinking || (isRead && boss?.state === "working"),
     shows: thinking || (taken !== null && !lost) ? "thinking" : busy && lost ? "unsure" : null,
     step: thinking ? doing.now : null,
-    written: NOTHING_WRITTEN,
   };
 };
 
-/** An agent's work, as its workspace says while it goes on. */
-const useWorkspaceWork = (place: Place, at: string): Work => {
-  const line = useLines((s) => s[at] ?? SILENT);
-  const isOn = isWorkspace(place);
-  useEffect(() => (isOn ? follow(at) : undefined), [at, isOn]);
-  const live = liveIn(line);
-  const turns = Object.values(line.turns);
-  const { phase, step } = live.at(-1)?.working ?? {};
-  return {
-    working: live.length > 0,
-    shows: live.length > 0 ? "thinking" : turns.some((t) => t.state === "stalled") ? "unsure" : null,
-    step: phase === "sending" ? null : (step ?? null),
-    written: turns.filter((t) => t.text.trim() !== ""),
-  };
+/** What `pick` takes of a conversation's line: something plain, so that each
+ *  word its agent writes doesn't draw the conversation anew. */
+const useOfLine = <T extends string | boolean | null>(at: string, pick: (line: Line) => T): T => useLines((s) => pick(s[at] ?? SILENT));
+
+const isAtWork = (line: Line): boolean => liveIn(line).length > 0;
+const isStalled = ({ turns }: Line): boolean => Object.values(turns).some((t) => t.state === "stalled");
+const stepOf = (line: Line): string | null => {
+  const { phase, step } = liveIn(line).at(-1)?.working ?? {};
+  return phase === "sending" ? null : (step ?? null);
 };
+
+/** An agent's work, as its workspace says while it goes on. */
+const useWorkspaceWork = (place: Place, at: string, { reach }: Agent): Work => {
+  const isOn = isWorkspace(place) && reach !== "gone";
+  useEffect(() => (isOn ? follow(at) : undefined), [at, isOn]);
+  const working = useOfLine(at, isAtWork);
+  const stalled = useOfLine(at, isStalled);
+  const step = useOfLine(at, stepOf);
+  return { working, shows: working ? "thinking" : stalled ? "unsure" : null, step };
+};
+
+/** What an agent of a workspace writes, as it does, but for what is `shown` as
+ *  kept already. */
+const Written = memo(function Written({ at, shown }: { at: string; shown: ReadonlySet<string> }) {
+  const turns = useLines((s) => (s[at] ?? SILENT).turns);
+  return Object.values(turns)
+    .filter((t) => t.text.trim() !== "" && !(t.replyId && shown.has(t.replyId)))
+    .map((t) => (
+      <article key={t.ref} className="reply" aria-live="off" aria-label="Reply, as it’s written">
+        <Reply at={at} id={t.ref} text={t.text} practised={false} />
+      </article>
+    ));
+});
 
 function Conversation({ at, place }: { at: string; place: Place }) {
   const { id } = place;
@@ -177,18 +190,21 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   const { boss, reach } = agent;
   const name = agent.name ?? "This agent";
   const onComputer = useComputerWork(place, at, agent, chat);
-  const onWorkspace = useWorkspaceWork(place, at);
-  const { working, shows, step, written } = remote ? onWorkspace : onComputer;
-  const line = useLines((s) => s[at] ?? SILENT);
+  const onWorkspace = useWorkspaceWork(place, at, agent);
+  const { working, shows, step } = remote ? onWorkspace : onComputer;
+  const asked = useOfLine(at, (line) => line.asked);
+  const idle = useOfLine(at, isIdle);
+  const confirming = useOfLine(at, (line) => !line.features || confirms(line));
   const isRead = useLive((s) => s.fresh[id]?.floor === "read");
   const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => key === at));
   const online = isReached(place);
   const read = chat.read ?? NOTHING_READ;
-  const messages = shownIn(read.messages);
+  const messages = useMemo(() => shownIn(read.messages), [read.messages]);
+  const ids = useMemo(() => new Set(messages.map((m) => m.id)), [messages]);
   const cards = useMemo(() => {
-    const cards = cardsIn(shownIn(read.messages));
+    const cards = cardsIn(messages);
     return remote ? answeredElsewhere(cards) : cards;
-  }, [read.messages, remote]);
+  }, [messages, remote]);
   const missing = useMissing(place, cards);
   const last = messages.at(-1);
   const [stopAsked, askStop] = useState(false);
@@ -206,17 +222,16 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   useEffect(() => {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
-  const days = daysOver(messages);
+  const days = useMemo(() => daysOver(messages), [messages]);
   const lastTheirs = messages.findLastIndex((m) => m.role === "user");
   const unsent = box.length > 0;
   const formsDone = useMemo(() => {
     const unsent = outbox.filter((m) => m.agent === agentId).map((m) => ({ id: m.id, role: "user" as const, content: m.text }));
     return formsAnswered([...read.messages, ...unsent]);
   }, [read.messages, outbox, agentId]);
-  const onlyReads = remote && !!line.features && !confirms(line);
+  const onlyReads = remote && !confirming;
   const canWrite = reach !== "readOnly" && reach !== "gone" && !onlyReads;
-  const unanswered = remote && canWrite && !chat.stopping && box.length === 0 ? unansweredIn(read.messages, line) : null;
-  const ids = new Set(messages.map((m) => m.id));
+  const unanswered = remote && canWrite && idle && !chat.stopping && !chat.checking && box.length === 0 ? lastUnanswered(read.messages) : null;
   const submit = useCallback((summary: string, values: Record<string, unknown>) => answerForm(at, formAnswer(summary, values)), [at]);
 
   return (
@@ -250,28 +265,31 @@ function Conversation({ at, place }: { at: string; place: Place }) {
             <p className="problem" role="status">
               Sent, but not answered{chat.why && `: ${chat.why}`}
             </p>
-            <button type="button" className="link" onClick={() => void askAgain(at, unanswered)}>
-              Send again
-            </button>
+            {unanswered.isWhole ? (
+              <button type="button" className="link" onClick={() => void askAgain(at, unanswered)}>
+                Send again
+              </button>
+            ) : (
+              <p className="muted">Part of it was private and wasn’t kept. Write it again to send it.</p>
+            )}
           </div>
         )}
         <Unsent place={place} box={box} />
-        {written
-          .filter((t) => !t.replyId || !ids.has(t.replyId))
-          .map((t) => (
-            <article key={t.ref} className="reply" aria-live="off" aria-label="Reply, as it’s written">
-              <Reply at={at} id={t.ref} text={t.text} practised={false} />
-            </article>
-          ))}
+        {chat.checking && (
+          <p className="muted note" role="status">
+            Seeing whether {name} is still working on it…
+          </p>
+        )}
+        <Written at={at} shown={ids} />
         {shows === "thinking" && <Thinking name={name} step={step} />}
         {shows === "unsure" && (
           <p className="muted note" aria-live="off">
             {unsure(name)}
           </p>
         )}
-        {line.asked && (
+        {asked && (
           <p className="muted note" role="status">
-            {askedWords(name, line.asked)}
+            {askedWords(name, asked)}
           </p>
         )}
         {isRead && boss?.paused && <p className="muted note">{boss.paused}</p>}

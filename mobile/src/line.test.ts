@@ -26,6 +26,10 @@ describe("a line to a workspace", () => {
     [{ type: "error", content: "busy" }, "busy"],
     [{ type: "error", content: "a turn for this conversation is still running — cancel it or wait for it to finish" }, "busy"],
     [{ type: "error", content: "Server is shutting down — please reconnect" }, "lost"],
+    [{ type: "error", content: "Failed to process message: a turn for this conversation is still running — cancel it or wait for it to finish (frees within ~840s)" }, "busy"],
+    [{ type: "error", content: "Failed to process message: hub is shutting down — turn not started" }, "lost"],
+    [{ type: "error", content: "hub is shutting down — turn not started" }, "lost"],
+    [{ type: "error", content: "Failed to process message: the model said no" }, "refused"],
     [{ type: "error", content: "no" }, "refused"],
     [{ type: "turn_end" }, "ended"],
     [{ type: "turn_end", command: true }, "command"],
@@ -62,6 +66,8 @@ describe("a line to a workspace", () => {
     expect(reads(at, { type: "stream_delta", content: "x", turn_ref: "a" })).toBe(false);
     expect(reads(at, { type: "turn_end", turn_ref: "a" })).toBe(true);
     expect(reads(at, { type: "message", content: "x" })).toBe(true);
+    expect(reads(at, { type: "turn_end", turn_ref: "b" })).toBe(false);
+    expect(reads(at, { type: "error", content: "busy", turn_ref: "b" })).toBe(false);
     expect(isToRead(at, at, { type: "error", content: "of nobody" })).toBe(false);
   });
 });
@@ -87,6 +93,17 @@ describe("a message nobody answered", () => {
     expect(unansweredIn([row({ clientId: `dm:${ID}` })], settled)).toBeNull();
     expect(unansweredIn([row({ author: { kind: "overseer", id: "o", name: "O" } })], settled)).toBeNull();
   });
+
+  it("isn’t one that is answered elsewhere", () => {
+    expect(unansweredIn([row({ startsThread: true })], settled)).toBeNull();
+    expect(unansweredIn([row({ moved: "work:x" })], settled)).toBeNull();
+  });
+
+  it.each([
+    ["Use [REDACTED GITHUB_PAT] here", false],
+    ["Pay •••• 5432", false],
+    ["Pay the •invoice•", true],
+  ])("can go again only as it was written: %s", (content, isWhole) => expect(unansweredIn([row({ content })], settled)).toMatchObject({ isWhole }));
 
   it("goes as a new one once its workspace holds that something answered it", () => {
     expect(unansweredIn([row({}), row({ id: "f", role: "system", status: "error" })], settled)).toMatchObject({ asNew: true });

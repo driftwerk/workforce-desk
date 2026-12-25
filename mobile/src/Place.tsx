@@ -1,10 +1,10 @@
 import { useNameOf, isWorkspace, workspaceName, type Place } from "./places";
-import { checkWorkspace, type Workspace, type WorkspaceState } from "./native";
+import type { Workspace, WorkspaceState } from "./native";
 import { push } from "./nav";
 import { usePhoneName } from "./phone";
 import { Button, ComputerLine, TroubleCard } from "./ui";
 import { WORKSPACE_STATES, workspaceTrouble } from "./words";
-import { connect } from "./workspaces";
+import { askWhereItStands, connect } from "./workspaces";
 
 /** Connects a workspace that no longer lets this phone in once more. */
 export function ConnectAgain({ workspace, main = false }: { workspace: Workspace; main?: boolean }) {
@@ -19,9 +19,6 @@ export function ConnectAgain({ workspace, main = false }: { workspace: Workspace
     </Button>
   );
 }
-
-export const askWhereItStands = (id: string): void =>
-  void checkWorkspace(id).catch((e: unknown) => console.warn("a workspace couldn’t be asked where it stands:", e));
 
 /** Where a place stands, above what is its. */
 export const PlaceLine = ({ place }: { place: Place }) => (isWorkspace(place) ? <WorkspaceLine workspace={place} /> : <ComputerLine computer={place} />);

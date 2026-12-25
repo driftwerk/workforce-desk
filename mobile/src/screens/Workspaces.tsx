@@ -6,12 +6,12 @@ import { disconnectWorkspace, openApproval, openKeys, renameWorkspace, untoldSee
 import { push } from "../nav";
 import { leftIn } from "../outbox";
 import { usePhoneName } from "../phone";
-import { askWhereItStands, ConnectAgain } from "../Place";
+import { ConnectAgain } from "../Place";
 import { nameAmong, usePlaces, workspaceName } from "../places";
 import { NO_MESSAGES, useChats } from "../chat";
 import { Button, Connected, Ended, IconButton, NameField, Problem, Sheet, useStepRead } from "../ui";
 import { CONNECTING_ENDS, lostWords, personWords, WORKSPACE_STATES, workspaceTrouble } from "../words";
-import { connect, leaveConnecting, stop, useWorkspaces } from "../workspaces";
+import { askWhereItStands, connect, leaveConnecting, stop, useWorkspaces } from "../workspaces";
 import { NamePhone } from "./Pair";
 
 /** The workspaces this phone is connected to, and connecting another. */

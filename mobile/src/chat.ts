@@ -2,13 +2,14 @@ import { create } from "zustand";
 import { carriesCard } from "../../src/chat/cards";
 import { fromHub, type HubMessage } from "../../src/chat/history";
 import { DESK_DM, type ChatMessage } from "../../src/chat/types";
-import { HubError, hubCall } from "../../src/hub/client";
+import { HubError, hubCall, refusal } from "../../src/hub/client";
+import { pairedHub } from "../../src/hub/net";
 import { putConversationRead } from "../../src/hubs/surface";
 import { agentOn, firstOf } from "./agents";
 import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
-import { confirms, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
-import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, stopOn } from "./lines";
+import { confirms, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
+import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer, Workspace } from "./native";
 import { changed, isCopy, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
@@ -42,13 +43,15 @@ export interface Chat extends Talked {
    *  with it, or for a while in which it could have. */
   taken: string | null;
   stopping: boolean;
+  /** Whether it's being found out if a turn still runs in it. */
+  checking: boolean;
   problem: string | null;
   /** Why the person's last message has no answer, when that was said. */
   why: string | null;
   asides: readonly Aside[];
 }
 
-export const NO_CHAT: Chat = { name: null, used: 0, read: null, taken: null, stopping: false, problem: null, why: null, asides: [] };
+export const NO_CHAT: Chat = { name: null, used: 0, read: null, taken: null, stopping: false, checking: false, problem: null, why: null, asides: [] };
 
 export const NOTHING_READ: Read<ChatMessage> = { messages: [], before: null };
 
@@ -95,6 +98,7 @@ const NOT_TAKEN = "It isn’t there any more, or can’t take messages from a ph
 const UNCONFIRMED = "This workspace can’t confirm messages from a phone. Write in Desk on your computer.";
 const NOT_CONNECTED = "This phone isn’t connected to it just now. Try again in a moment.";
 const BUSY = "It’s busy with something else. Try again in a moment.";
+const TOO_OLD = "This workspace is too old to show its chats here.";
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
 
 const chatOf = (key: string): Chat => useChats.getState().chats[key] ?? NO_CHAT;
@@ -185,6 +189,17 @@ const mind = (key: string): void => {
 
 const dm = (key: string, act: "say" | "stop"): string => `/api/desk/dm/${encodeURIComponent(partsOf(key).id)}/${act}`;
 
+/** The code, of the phone's own, for a workspace that keeps no conversation
+ *  for Desk. */
+const NO_CHATS = "no_chats";
+
+/** What a place refuses that asking again may get. */
+const MAY_PASS: ReadonlySet<number> = new Set([401, 408, 429]);
+
+/** Whether `e` stays so however often its place is asked. */
+const isLasting = (e: unknown): e is HubError =>
+  e instanceof HubError && (e.code === NO_CHATS || (e.status >= 400 && e.status < 500 && !MAY_PASS.has(e.status)));
+
 const isMissing = (e: unknown): boolean => e instanceof HubError && e.status === 404;
 
 const readWhoIsThere = (id: string): Promise<unknown> => {
@@ -197,7 +212,11 @@ const sayWhy = (key: string, e: unknown): string => said(e, isOnWorkspace(key) ?
 const readPage = async (place: Place, key: string, before?: string): Promise<Read<ChatMessage>> => {
   const query = new URLSearchParams({ limit: String(PAGE), channel: DESK_DM, ...(before ? { before } : {}) });
   const path = `/api/desk/conversations/${encodeURIComponent(partsOf(key).id)}?${query}`;
-  const page = await hubCall<{ messages?: HubMessage[]; more?: boolean }>(hubOf(place), "GET", path);
+  const res = await pairedHub(hubOf(place)).fetch("GET", path);
+  if (!res.ok) throw await refusal(res);
+  // An older one answers what it doesn't have with its web page.
+  if (isWorkspace(place) && !(res.headers.get("content-type") ?? "").includes("json")) throw new HubError(501, TOO_OLD, NO_CHATS);
+  const page = (await res.json()) as { messages?: HubMessage[]; more?: boolean };
   const messages = (page.messages ?? []).map(fromHub);
   return { messages, before: page.more ? (messages[0]?.id ?? null) : null };
 };
@@ -212,9 +231,11 @@ const unread = async (key: string, e: unknown): Promise<void> => {
 
 const lastAsked = (messages: readonly ChatMessage[]): string | undefined => messages.findLast((m) => m.role === "user")?.id;
 
-export const readChat = takingTurns(async (key) => {
+/** Reads the newest of a conversation: why it couldn't be, if it was asked
+ *  for in vain. */
+export const readChat = takingTurns(async (key): Promise<unknown> => {
   const place = reached(key);
-  if (!place) return;
+  if (!place) return null;
   const kept = keptOf(waitingFor(key));
   const line = lineOf(key);
   const over = overIn(line);
@@ -230,8 +251,10 @@ export const readChat = takingTurns(async (key) => {
     if (why) patch(key, { why });
     showNoMore(key, over);
     await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
+    return null;
   } catch (e) {
     await unread(key, e);
+    return e;
   }
 });
 
@@ -325,21 +348,21 @@ const sendToComputer = async (key: string, computer: Computer, message: Outgoing
   }
 };
 
-/** Whether the workspace has `message`, as its conversation says now; null
- *  when that couldn't be read. */
-const isKept = async (key: string, place: Workspace, { id, after }: Outgoing): Promise<boolean | null> => {
-  try {
-    let before: string | undefined;
-    for (;;) {
-      const page = await readPage(place, key, before);
-      if (page.messages.some((m) => isCopy(m.clientId, id))) return true;
-      if (!page.before || page.messages.some((m) => m.id === after)) return false;
-      before = page.before;
-    }
-  } catch (e) {
-    doubt(place.id, e);
-    return null;
+/** Whether the workspace has `message`, as its conversation says now. */
+const isKept = async (key: string, place: Workspace, { id, after }: Outgoing): Promise<boolean> => {
+  let before: string | undefined;
+  for (;;) {
+    const page = await readPage(place, key, before);
+    if (page.messages.some((m) => isCopy(m.clientId, id))) return true;
+    if (!page.before || page.messages.some((m) => m.id === after)) return false;
+    before = page.before;
   }
+};
+
+/** Whether `agent` isn't in its workspace any more, by what that says now. */
+const isGone = (place: Workspace, agent: string): boolean => {
+  const { desks, fresh } = useLive.getState();
+  return fresh[place.id]?.agents === "read" && agentOn(desks[place.id], agent).reach === "gone";
 };
 
 /** Sends `message` to a workspace. It's known to be there only once its
@@ -349,13 +372,27 @@ const isKept = async (key: string, place: Workspace, { id, after }: Outgoing): P
 const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing): Promise<Then> => {
   const { id, text, tried } = message;
   const now = (change: Partial<Outgoing>) => patchOutbox(key, (box) => changed(box, id, change));
-  const isThere = async (): Promise<boolean | null> => {
-    const kept = await isKept(key, place, message);
-    if (!kept) return kept;
+  const isThere = async (): Promise<boolean> => {
+    if (!(await isKept(key, place, message))) return false;
     await now({ state: "kept", why: undefined });
     await readChat(key);
     return true;
   };
+  /** The same once it was sent; null when that can't be told. */
+  const isThereNow = (): Promise<boolean | null> =>
+    isThere().catch((e: unknown) => {
+      doubt(place.id, e);
+      return null;
+    });
+  /** What follows when what comes before sending failed as `e`. */
+  const unready = async (e: unknown): Promise<Then> => {
+    doubt(place.id, e);
+    if (!isLasting(e)) return e instanceof HubError && e.status === 429 ? BUSY_MS : RETRY_MS;
+    await now({ state: tried ? "unsure" : "refused", why: isMissing(e) ? NOT_TAKEN : sayWhy(key, e) });
+    if (isMissing(e)) await readWhoIsThere(place.id);
+    return "next";
+  };
+  if (isGone(place, message.agent)) return unready(new HubError(404, NOT_TAKEN));
   const line = lineOf(key);
   if (!line.features) return "waits";
   if (!confirms(line)) {
@@ -365,9 +402,11 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   if (tried) {
     const since = Date.now() - Date.parse(message.triedAt ?? message.at);
     if (since >= 0 && since < KEEPS_MS) return KEEPS_MS - since;
-    const there = await isThere();
-    if (there === null) return RETRY_MS;
-    if (there) return "next";
+    try {
+      if (await isThere()) return "next";
+    } catch (e) {
+      return unready(e);
+    }
     if (mayBeCommand(text)) {
       await now({ state: "unsure" });
       return "next";
@@ -377,7 +416,8 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
     await now({ state: "held" });
     return BUSY_MS;
   }
-  if (chatOf(key).read === null) await readChat(key);
+  const failed = chatOf(key).read === null ? await readChat(key) : null;
+  if (failed) return unready(failed);
   const { read } = chatOf(key);
   if (read === null) return RETRY_MS;
   if (!waitingFor(key).some((m) => m.id === id)) return "next";
@@ -386,7 +426,7 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
   patch(key, { why: null, problem: null });
   const sent = sendOn(key, id, text);
   const first = await sent.next();
-  if (first.type === "begun" && (await isThere())) return "next";
+  if (first.type === "begun" && (await isThereNow())) return "next";
   const word = first.type === "begun" ? await sent.next() : first;
   switch (word.type) {
     case "unsent":
@@ -404,13 +444,13 @@ const sendToWorkspace = async (key: string, place: Workspace, message: Outgoing)
       renewLine(key);
       return "next";
     case "refused": {
-      const there = await isThere();
+      const there = await isThereNow();
       if (!there) await now({ state: there === null ? "unsure" : "refused", why: word.why });
       return "next";
     }
     default:
       if (word.type === "stopped") for (const ms of AFTER_STOP_MS) await sleep(ms);
-      if (!(await isThere())) await now({ state: "unsure" });
+      if (!(await isThereNow())) await now({ state: "unsure" });
       return "next";
   }
 };
@@ -495,6 +535,28 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
   await sendWaiting(key);
 };
 
+/** Sends `message` as a new one, once it's sure that nothing answers it: its
+ *  workspace says the same of one that something answered and of one that
+ *  waits for a turn that still runs. */
+const askAnew = async (key: string, message: ChatMessage): Promise<void> => {
+  const letGo = follow(key);
+  patch(key, { checking: true });
+  const isUnanswered = async (): Promise<boolean> => {
+    if ((await readChat(key)) || lastUnanswered(readOf(key).messages)?.message.id !== message.id) return false;
+    const stands = await standsOn(key);
+    if (stands === null) patch(key, { problem: NOT_CONNECTED });
+    if (stands !== "idle" || (await readChat(key))) return false;
+    return unansweredIn(readOf(key).messages, lineOf(key))?.message.id === message.id;
+  };
+  try {
+    const goes = await isUnanswered();
+    patch(key, { checking: false });
+    if (goes) await send(key, crypto.randomUUID(), message.content);
+  } finally {
+    letGo();
+  }
+};
+
 /** Has a message answered that its workspace kept and nobody did: the same
  *  one, where the workspace would still take it up, else as a new one. */
 export const askAgain = async (key: string, { message, asNew }: Unanswered): Promise<void> => {
@@ -502,12 +564,7 @@ export const askAgain = async (key: string, { message, asNew }: Unanswered): Pro
   if (asNew) return send(key, crypto.randomUUID(), message.content);
   choose(key);
   const { type } = await sendOn(key, message.clientId!, message.content).next();
-  if (type === "ended") {
-    // It holds that this one was answered, by something it doesn't show.
-    await readChat(key);
-    const still = unansweredIn(readOf(key).messages, lineOf(key));
-    if (still?.message.id === message.id) return send(key, crypto.randomUUID(), message.content);
-  }
+  if (type === "ended") return askAnew(key, message);
   if (type === "unsent" || type === "lost") patch(key, { problem: NOT_CONNECTED });
   if (type === "busy") patch(key, { problem: BUSY });
 };

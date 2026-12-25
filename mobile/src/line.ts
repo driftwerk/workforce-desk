@@ -1,5 +1,6 @@
 import { BUSY, foldTurn, newTurn, RICH_KINDS, type Turn } from "../../src/chat/conversation";
 import { DESK_DM, FEATURES, type ChatMessage, type DeskTurn, type ServerMessage } from "../../src/chat/types";
+import { without } from "./keys";
 
 // What is said over a conversation's own connection to a workspace: the
 // rules alone, which hold no connection and no screen.
@@ -43,10 +44,11 @@ export const SILENT: Line = { session: null, features: null, isSettled: false, t
 export type Word = { type: "unsent" | "lost" | "busy" | "begun" | "ended" | "stopped" } | { type: "command"; answer: string } | { type: "refused"; why: string };
 
 /** What a workspace says of a turn begun while another of the same
- *  conversation runs. */
-const STILL_RUNNING = /^a turn for this conversation is still running\b/i;
+ *  conversation runs: of one that another of its copies ran, after a few
+ *  words of its own. */
+const STILL_RUNNING = /^(?:failed to process message: )?a turn for this conversation is still running\b/i;
 /** What it says as it restarts: it took nothing. */
-const LEAVING = /^server is shutting down\b/i;
+const LEAVING = /^(?:failed to process message: )?(?:server|hub) is shutting down\b/i;
 
 export const linePath = (agent: string): string =>
   `/ws?${new URLSearchParams({ agent_id: agent, channel: DESK_DM, rich: RICH_KINDS.join(","), desk: "1", resync: "1", accept: "*/*" })}`;
@@ -101,12 +103,10 @@ const SHOWS = new Set([
 /** Those of them that may come before what was asked is kept. */
 const SAYS_LITTLE = new Set(["typing", "turn_alive"]);
 const ENDS = new Set(["turn_end", "error"]);
+export const isEnd = ({ type }: ServerMessage): boolean => ENDS.has(type);
 /** The frames that end what an agent said by itself: one that goes on after
  *  begins again. */
 const ENDS_OWN = new Set([...ENDS, "stream_end", "message"]);
-
-const without = <T>(all: Record<string, T>, gone: (key: string) => boolean): Record<string, T> =>
-  Object.fromEntries(Object.entries(all).filter(([key]) => !gone(key)));
 
 const isLive = ({ state }: Turn): boolean => state === "live";
 
@@ -135,6 +135,12 @@ const turned = (line: Line, said: ServerMessage, now: number): Line => {
   return { ...line, turns: { ...(others as Line["turns"]), [ref]: { ...turn!, state, isBegun } }, asked: begins ? null : line.asked };
 };
 
+/** Whether `said` only adds words to those a turn already shows. */
+export const isPiece = ({ session, turns }: Line, { type, session_id, turn_ref }: ServerMessage): boolean => {
+  const turn = turns[turn_ref ?? OWN];
+  return type === "stream_delta" && session_id === session && !!turn && isLive(turn) && turn.text !== "";
+};
+
 /** `line` once the workspace `said` something over it. */
 export const heardOn = (line: Line, said: ServerMessage, now: number): Line => {
   if (said.type === "connected") return { ...line, session: said.session_id ?? null, features: new Set(said.features ?? []) };
@@ -153,8 +159,9 @@ const READS = new Set(["connected", "resync", "session_rollover", "user_message"
  *  `said` made `was` into `line`. */
 export const isToRead = (was: Line, line: Line, said: ServerMessage): boolean => {
   if (!said.session_id && !said.turn_ref && said.type !== "connected") return false;
-  if (READS.has(said.type) || (said.turn_ref ? ENDS : ENDS_OWN).has(said.type)) return true;
+  if (READS.has(said.type)) return true;
   const ref = said.turn_ref ?? OWN;
+  if (said.turn_ref ? isEnd(said) && ref in was.turns : ENDS_OWN.has(said.type)) return true;
   return !!line.turns[ref]?.isBegun && !was.turns[ref]?.isBegun;
 };
 
@@ -185,21 +192,32 @@ export interface Unanswered {
   /** Whether it has to go as a new one: the workspace holds that this one
    *  was answered, if only by saying that it failed. */
   asNew: boolean;
+  /** Whether its workspace kept it as it was written: it takes secrets and
+   *  bank details out. */
+  isWhole: boolean;
 }
+
+/** What a workspace puts in place of what it takes out. */
+const TAKEN_OUT = /\[REDACTED[^\]]*\]|<redacted>|••/;
 
 /** What the person's own turns go by. Words that a boss took into work of its
  *  own have a mark before that: it comes to them, and says when it has. */
 const IS_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** The person's last message in `messages`, as `line` knows that nobody is at
- *  work on it and the conversation shows no answer; null when one is, or
- *  that can't be told. */
-export const unansweredIn = (messages: readonly ChatMessage[], line: Line): Unanswered | null => {
-  if (!confirms(line) || !line.isSettled || Object.keys(line.turns).length > 0) return null;
+/** Whether it's known that no turn runs. */
+export const isIdle = (line: Line): boolean => confirms(line) && line.isSettled && Object.keys(line.turns).length === 0;
+
+/** The person's last message in `messages`, when it's shown without an answer
+ *  and would show one: not one answered in a thread or a channel of its own. */
+export const lastUnanswered = (messages: readonly ChatMessage[]): Unanswered | null => {
   const at = messages.findLastIndex((m) => m.role === "user");
   const message = messages[at];
-  if (!message?.clientId || !IS_ID.test(message.clientId) || message.attachments?.length || (message.author && message.author.kind !== "you")) return null;
+  if (!message?.clientId || !IS_ID.test(message.clientId) || message.attachments?.length || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
   const after = messages.slice(at + 1);
   const isAnswered = after.some((m) => m.role === "assistant" && !m.note && !m.notice && !m.reactsTo);
-  return isAnswered ? null : { message, asNew: after.length > 0 };
+  return isAnswered ? null : { message, asNew: after.length > 0, isWhole: !TAKEN_OUT.test(message.content) };
 };
+
+/** The person's last message, as `line` knows that nobody is at work on it
+ *  and `messages` show no answer; null when one is, or that can't be told. */
+export const unansweredIn = (messages: readonly ChatMessage[], line: Line): Unanswered | null => (isIdle(line) ? lastUnanswered(messages) : null);

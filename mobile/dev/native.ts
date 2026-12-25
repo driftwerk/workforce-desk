@@ -7,6 +7,8 @@ import type { Computer, ConnectingStep, Pairing, Workspace, Workspaces } from ".
 export interface Reply {
   status: number;
   body?: unknown;
+  /** The web page it answers with in place of a `body`. */
+  page?: string;
 }
 
 /** What a place says down a socket the page opened. */
@@ -15,6 +17,8 @@ export type Say = (frame: unknown) => void;
 /** A computer's hub, as one phone paired with it is answered. */
 export interface StubHub {
   fetch: (method: string, path: string, body: unknown) => Reply | Promise<Reply>;
+  /** Whether it has no socket at `path`. */
+  lacks?: (path: string) => boolean;
   /** A socket opened; what to do when it closes, and with what the page
    *  says down it. */
   socket: (path: string, say: Say) => (() => void) | { closes: () => void; hears: (frame: unknown) => void };
@@ -23,10 +27,10 @@ export interface StubHub {
 type Args = Record<string, unknown>;
 type Raw = { id: number };
 
-const frame = ({ status, body }: Reply): ArrayBuffer => {
+const frame = ({ status, body, page }: Reply): ArrayBuffer => {
   const text = new TextEncoder();
-  const head = text.encode(JSON.stringify({ status, contentType: body === undefined ? null : "application/json" }));
-  const rest = text.encode(body === undefined ? "" : JSON.stringify(body));
+  const head = text.encode(JSON.stringify({ status, contentType: page ? "text/html" : body === undefined ? null : "application/json" }));
+  const rest = text.encode(page ?? (body === undefined ? "" : JSON.stringify(body)));
   const out = new Uint8Array(4 + head.length + rest.length);
   new DataView(out.buffer).setUint32(0, head.length);
   out.set(head, 4);
@@ -92,8 +96,9 @@ export class StubNative {
   /** Changes a computer, as its link or the person would. */
   set(id: string, change: Partial<Computer>): void {
     this.computers = this.computers.map((c) => (c.id === id ? { ...c, ...change } : c));
-    if (change.link && change.link !== "online")
+    if (change.link && change.link !== "online") {
       this.cut(id);
+    }
     this.tell();
   }
 
@@ -167,6 +172,7 @@ export class StubNative {
 
   private open({ hub: place, path, events }: Args): number {
     const hub = this.online(place as string);
+    if (hub.lacks?.(path as string)) throw "It has none.";
     const id = this.next++;
     const send = this.channel(events);
     send({ type: "open" });

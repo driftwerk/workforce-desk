@@ -266,6 +266,96 @@ describe("a chat in a workspace", () => {
   });
 });
 
+describe("an older workspace", () => {
+  it("that keeps no conversations is said to be too old", async () => {
+    const hub = joins("w");
+    hub.hasConversations = false;
+    await open();
+    expect(await screen.findByText("This workspace is too old to show its chats here.")).toBeDefined();
+    expect(screen.queryByText("Getting the conversation…")).toBeNull();
+    await write("Hello");
+    await pass(30_000);
+    expect(waiting("w")).toMatchObject([{ state: "refused", why: "This workspace is too old to show its chats here." }]);
+    expect(sentTo(hub)).toEqual([]);
+  });
+
+  it("that has no link is asked for one no more, and talked to all the same", async () => {
+    const hub = joins("w");
+    hub.hasLink = false;
+    const links = vi.spyOn(native.hubs.get("w")!, "lacks");
+    await open();
+    await ready();
+    await pass(120_000);
+    expect(links.mock.calls.filter(([path]) => path === "/ws/desk")).toHaveLength(1);
+    await write("Hello");
+    expect(await within(talk()).findByText("w heard: Hello")).toBeDefined();
+  });
+});
+
+describe("an older workspace that is back", () => {
+  it("has what was said meanwhile read, though its chat isn’t open", async () => {
+    const hub = joins("w");
+    hub.hasLink = false;
+    await open();
+    await ready();
+    tab(/Sessions/);
+    await has(() => native.setWorkspace("w", { state: "unreachable" }));
+    hub.keep("scout", { text: "While you were away" });
+    await has(() => native.setWorkspace("w", { state: "connected" }));
+    await pass(1_000);
+    const { useChats } = await import("./chat");
+    expect(useChats.getState().chats["w/scout"]?.read?.messages.map((m) => m.content)).toEqual(["While you were away"]);
+  });
+});
+
+describe("what is being written", () => {
+  it("is shown a few times a second, and draws the rest of the conversation once", async () => {
+    let drawn = 0;
+    vi.doMock("./Log", async (real) => {
+      const log = await real<typeof import("./Log")>();
+      const Log: typeof log.Log = (props) => (drawn++, log.Log(props));
+      return { ...log, Log };
+    });
+    const hub = joins("w");
+    await open();
+    vi.doUnmock("./Log");
+    await ready();
+    hub.does.push("works");
+    await write("A story");
+    await has(() => hub.write("Once"));
+    await pass(1_000);
+    const { useLines } = await import("./lines");
+    let changes = 0;
+    const stop = useLines.subscribe(() => void changes++);
+    const before = drawn;
+    for (let i = 0; i < 100; i++) {
+      hub.write(` ${i}`);
+      await pass(5);
+    }
+    await pass(100);
+    stop();
+    expect(within(talk()).getByLabelText("Reply, as it’s written").textContent).toMatch(/^Once 0 1 .* 99$/);
+    expect(changes).toBeLessThan(20);
+    expect(drawn - before).toBeLessThan(3);
+  });
+
+  it("isn’t lost when its connection is", async () => {
+    const hub = joins("w");
+    await open();
+    await ready();
+    hub.does.push("works");
+    await write("A story");
+    await has(() => {
+      hub.write("Once upon");
+      hub.write(" a time");
+      native.cut("w");
+    });
+    await pass(100);
+    expect(within(talk()).getByText("Once upon a time")).toBeDefined();
+    expect(within(talk()).getByText(/can’t tell whether Scout is still working/)).toBeDefined();
+  });
+});
+
 describe("a message to a workspace", () => {
   it("goes again, once, when the connection went before it was kept", async () => {
     const hub = joins("w");
@@ -375,6 +465,41 @@ describe("a message to a workspace", () => {
     tab(/Sessions/);
     await pass(16_000);
     expect(hub.askedOf("scout")).toEqual(["Meanwhile"]);
+  });
+
+  it("is given back when its agent is gone, and holds no connection", async () => {
+    const hub = joins("w", {}, [{ id: "scout", name: "Scout", default: true }, { id: "ledger", name: "Ledger" }]);
+    await open();
+    await ready();
+    hub.does.push("busy");
+    await write("Are you there");
+    await screen.findByText(/it’s still busy/);
+    hub.agents = [{ id: "ledger", name: "Ledger", default: true }];
+    hub.dms.scout = [];
+    await pass(40_000);
+    expect(waiting("w")).toMatchObject([{ state: "refused" }]);
+    expect(screen.getByText(/^Not sent: It isn’t there any more/)).toBeDefined();
+    const reads = () => native.asked.filter((a) => a.path.includes("/conversations/scout")).length;
+    const before = reads();
+    await pass(60_000);
+    expect(reads()).toBe(before);
+    expect(hub.connectedTo("scout")).toBe(0);
+  });
+
+  it.each([
+    [403, "refused"],
+    [429, "waiting"],
+    [408, "waiting"],
+    [500, "waiting"],
+  ])("whose conversation is refused with a %i before it goes is %s", async (status, state) => {
+    const hub = joins("w");
+    const real = native.hubs.get("w")!;
+    native.hubs.set("w", { ...real, fetch: (...asked) => (asked[1].includes("/conversations/") ? { status, body: { error: "Not now." } } : real.fetch(...asked)) });
+    await open();
+    await write("Hello");
+    await pass(20_000);
+    expect(waiting("w")).toMatchObject([{ state }]);
+    expect(sentTo(hub)).toEqual([]);
   });
 
   it("that is refused says why, in the workspace’s words", async () => {
@@ -579,9 +704,111 @@ describe("a message a workspace kept and never answered", () => {
     await pass(5_000);
     hub.answeredUnseen.add(hub.saidWith("scout")[0]!.client_id!);
     await act(async () => void press("Send again"));
+    expect(await screen.findByText(/^Seeing whether Scout is still working/)).toBeDefined();
+    await pass(10_000);
+    expect(sentTo(hub)).toHaveLength(2);
+    await pass(10_000);
     expect(await within(talk()).findByText("w heard: Look into it")).toBeDefined();
     expect(hub.askedOf("scout")).toEqual(["Look into it", "Look into it"]);
     expect(sentTo(hub)).toHaveLength(3);
+  });
+
+  it("doesn’t go as a new one while the turn that was to stop still runs", async () => {
+    const hub = joins("w");
+    await open();
+    await settled();
+    hub.does.push("works");
+    await write("Pay the invoice");
+    await within(talk()).findByText("Pay the invoice");
+    hub.stops = false;
+    press("Stop Scout");
+    press("Stop");
+    await pass(5_000);
+    expect(await unanswered()).toBeDefined();
+    await act(async () => void press("Send again"));
+    await pass(1_000);
+    expect(await screen.findByRole("button", { name: "Stop Scout" })).toBeDefined();
+    await has(() => {
+      hub.write("Paid");
+      hub.end();
+    });
+    await pass(60_000);
+    expect(within(talk()).getByText("Paid")).toBeDefined();
+    expect(hub.askedOf("scout")).toEqual(["Pay the invoice"]);
+    expect(new Set(sentTo(hub).map((f) => (f.desk as { message: string }).message)).size).toBe(1);
+  });
+
+  it("that was answered meanwhile only has its answer shown", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.keep("scout", { text: "I am" });
+    await act(async () => void press("Send again"));
+    expect(await within(talk()).findByText("I am")).toBeDefined();
+    expect(screen.queryByText(/^Seeing whether/)).toBeNull();
+    await pass(60_000);
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("isn’t sent as a new one when it can’t be told whether a turn runs", async () => {
+    const hub = joins("w");
+    kept(hub);
+    await open();
+    await screen.findByText("Still there?");
+    await pass(16_000);
+    hub.answeredUnseen.add(`${ID}2`);
+    await act(async () => {
+      press("Send again");
+      hub.fails = { status: 500, body: { error: "It broke." } };
+    });
+    await pass(90_000);
+    hub.fails = null;
+    expect(sentTo(hub)).toHaveLength(1);
+  });
+
+  it("shows an answer that came though it was asked to stop", async () => {
+    const hub = joins("w");
+    await open();
+    await settled();
+    hub.does.push("works");
+    await write("Count");
+    await within(talk()).findByText("Count");
+    hub.stops = false;
+    press("Stop Scout");
+    press("Stop");
+    await pass(5_000);
+    expect(await unanswered()).toBeDefined();
+    await has(() => {
+      hub.write("One, two");
+      hub.end();
+    });
+    expect(await within(talk()).findByText("One, two")).toBeDefined();
+    expect(screen.queryByText(/not answered/)).toBeNull();
+  });
+
+  it("isn’t one answered in its thread, or moved to a channel", async () => {
+    for (const mark of [{ starts_thread: true }, { moved: "work:x" }]) {
+      const hub = joins(`w-${Object.keys(mark)[0]}`);
+      hub.keep("scout", { from: "user", text: "Elsewhere", client_id: `${ID}3`, mark: mark as never });
+      await open();
+      await screen.findByText("Elsewhere");
+      await pass(16_000);
+      expect(screen.queryByText(/not answered/)).toBeNull();
+      close!();
+      native.workspaces = { ...native.workspaces, hubs: [] };
+    }
+  });
+
+  it("isn’t sent again without what its workspace took out of it", async () => {
+    const hub = joins("w");
+    hub.keep("scout", { from: "user", text: "Use [REDACTED GITHUB_PAT] for it", client_id: `${ID}4` });
+    await open();
+    await pass(16_000);
+    expect(await unanswered()).toBeDefined();
+    expect(screen.getByText(/Write it again to send it/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
   });
 
   it("isn’t what a boss took into work of its own, between two things it says", async () => {

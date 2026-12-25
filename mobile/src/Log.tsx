@@ -53,7 +53,7 @@ export function Log({
     resized.observe(el);
     // What a message holds may change without the conversation doing so.
     const changed = new MutationObserver(follow);
-    changed.observe(el, { childList: true, subtree: true });
+    changed.observe(el, { childList: true, characterData: true, subtree: true });
     return () => {
       resized.disconnect();
       changed.disconnect();
@@ -80,8 +80,13 @@ export function Log({
 /** The day to show over each message: over the first one of it, going by
  *  those whose time is known. */
 export const daysOver = (messages: readonly { at: string | null }[]): (string | null)[] => {
-  const days = messages.map((m) => (m.at ? dayName(m.at) : "") || null);
-  return days.map((day, i) => (day !== days.slice(0, i).findLast((d) => d !== null) ? day : null));
+  let last: string | null = null;
+  return messages.map(({ at }) => {
+    const day = (at && dayName(at)) || null;
+    if (day === null || day === last) return null;
+    last = day;
+    return day;
+  });
 };
 
 export const Day = ({ day }: { day: string | null }) => (day ? <p className="day">{day}</p> : null);

@@ -58,6 +58,12 @@ export class RemoteHub {
   fails: Reply | "lost" | null = null;
   /** Whether a turn that is stopped had its message kept. */
   keepsStopped = true;
+  /** Whether a turn it's asked to stop does. */
+  stops = true;
+  /** Whether it keeps conversations for Desk, and has a link: an older one
+   *  answers with its web page. */
+  hasConversations = true;
+  hasLink = true;
   /** The messages it holds as answered, by something it doesn't show. */
   readonly answeredUnseen = new Set<string>();
   /** Whether its agents are bosses, that take words into work of their own. */
@@ -85,6 +91,7 @@ export class RemoteHub {
   as(): StubHub {
     return {
       fetch: (method, path) => this.answer(method, new URL(path, "https://hub.example.com")),
+      lacks: (path) => path === "/ws/desk" && !this.hasLink,
       socket: (path, say) => {
         const url = new URL(path, "https://hub.example.com");
         const agent = url.searchParams.get("agent_id") ?? "";
@@ -106,6 +113,8 @@ export class RemoteHub {
     if (this.fails === "lost") throw "The connection was lost.";
     if (this.fails) return this.fails;
     if (method === "GET" && pathname === "/api/agents") return { status: 200, body: { agents: this.agents } };
+    if (pathname === "/ws/desk") return this.hasLink ? { status: 426 } : { status: 404 };
+    if (!this.hasConversations) return { status: 200, page: "<!doctype html>" };
     const [, at, what] = /^\/api\/desk\/conversations\/([^/]+)(?:\/(\w+))?$/.exec(pathname) ?? [];
     const agent = decodeURIComponent(at ?? "");
     if (!this.agents.some((a) => a.id === agent)) return { status: 404, body: { error: `no agent named "${agent}"` } };
@@ -115,6 +124,11 @@ export class RemoteHub {
     const until = before ? all.findIndex((m) => m.id === before) : all.length;
     const from = Math.max(0, until - Number(searchParams.get("limit") ?? 50));
     return { status: 200, body: { messages: all.slice(from, until), more: from > 0 } };
+  }
+
+  /** How many connections there are to `agent`'s conversation. */
+  connectedTo(agent: string): number {
+    return [...this.sockets].filter((s) => s.path === "/ws" && s.agent === agent).length;
   }
 
   saidWith(agent: string): HubMessage[] {
@@ -176,10 +190,18 @@ export class RemoteHub {
     this.say(agent, end);
   }
 
+  /** Whether it was asked the message `id` before, and answers it or something else, or has. */
+  private isAsked(agent: string, id: string): boolean {
+    const at = this.saidWith(agent).findIndex((m) => m.client_id === id);
+    const isAnswered = at >= 0 && this.saidWith(agent).slice(at + 1).some((m) => m.from !== "user");
+    return this.answeredUnseen.has(id) || isAnswered || (at >= 0 && this.turn?.agent === agent);
+  }
+
   private hear(agent: string, frame: Chat): void {
     if (frame.type === "ping") return this.sayToAll({ type: "pong" });
     this.heard.push(frame as unknown as Record<string, unknown>);
     if (frame.type === "cancel") {
+      if (!this.stops) return;
       if (!this.keepsStopped) this.dms[agent] = [];
       this.turn = null;
       return;
@@ -189,13 +211,12 @@ export class RemoteHub {
     const tell = (said: object): void => this.say(agent, { turn_ref, ...said });
     const does = this.does.shift();
     if (does === "lostBefore") return this.cut();
-    if (this.turn || does === "busy") return tell({ type: "error", content: "busy" });
+    if (this.isAsked(agent, desk.message)) return tell({ type: "turn_end" });
     if (this.isBoss) {
       this.keep(agent, { from: "user", text: content, client_id: `dm:${desk.message}` });
       return tell({ type: "turn_end" });
     }
-    const at = this.saidWith(agent).findIndex((m) => m.client_id === desk.message);
-    if (this.answeredUnseen.has(desk.message) || (at >= 0 && this.saidWith(agent).slice(at + 1).some((m) => m.from !== "user"))) return tell({ type: "turn_end" });
+    if (this.turn || does === "busy") return tell({ type: "error", content: "busy" });
     tell({ type: "typing" });
     if (does === "silent") return;
     if (does === "vanishes") return tell({ type: "turn_end" });

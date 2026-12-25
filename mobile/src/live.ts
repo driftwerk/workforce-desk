@@ -5,7 +5,7 @@ import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
-import { HubLink } from "../../src/hubs/link";
+import { HubLink, lacksLink } from "../../src/hubs/link";
 import { needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
@@ -14,15 +14,15 @@ import { backoff } from "../../src/hub/socket";
 import { forgetChats, readChat, restoreChat, resumeChats, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
-import { keyOf } from "./keys";
+import { keyOf, without } from "./keys";
 import { restLines, wakeLines } from "./lines";
-import { checkWorkspace, type Computer, type Workspace } from "./native";
+import type { Computer, Workspace } from "./native";
 import { leaveComputer } from "./nav";
 import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { takingTurns } from "./turns";
-import { useWorkspaces } from "./workspaces";
+import { askWhereItStands, useWorkspaces } from "./workspaces";
 
 /** What a place last said of itself: a workspace, only its agents. */
 export interface Desk {
@@ -73,9 +73,6 @@ interface Live {
   news: string | null;
 }
 
-const without = <T>(all: Record<string, T>, gone: (key: string) => boolean): Record<string, T> =>
-  Object.fromEntries(Object.entries(all).filter(([k]) => !gone(k)));
-
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
@@ -108,7 +105,7 @@ const freshen = (id: string, change: Partial<Fresh>): void => {
 export const doubt = (id: string, e: unknown): void => {
   const place = placeOf(id);
   if (!place || !isWorkspace(place) || (!unanswered(e) && ![401, 403].includes((e as HubError).status))) return;
-  checkWorkspace(id, true).catch((e: unknown) => console.warn("a workspace couldn’t be asked where it stands:", e));
+  askWhereItStands(id, true);
 };
 
 /** Reads something of place `id`; whether it could. */
@@ -240,9 +237,10 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
           if (channel === DESK_DM && useChats.getState().chats[key]?.read) void readChat(key);
         },
         closed: () => undefined,
-        unavailable: () => undefined,
+        unavailable: () => resumeChats(id),
       },
-      async () => {
+      async (hub) => {
+        if ((await lacksLink(hub)) && (await readRoster(id))) return "legacy";
         doubt(id, null);
         return null;
       },
