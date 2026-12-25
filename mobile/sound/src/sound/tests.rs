@@ -35,6 +35,7 @@ impl Phone for Fake {
 
 const GOING: Facts = Facts {
     running: true,
+    cancels_echo: true,
     on_call: false,
     behind: false,
     music_stays_low: false,
@@ -72,7 +73,9 @@ fn say(conversation: &Conversation<Fake>, counts: &[usize]) -> Receiver<usize> {
         let done = Box::new(move || {
             let _ = tx.send(count);
         });
-        conversation.play(vec![0.1; count], done);
+        if let Some(done) = conversation.play(vec![0.1; count], done) {
+            done();
+        }
     }
     rx
 }

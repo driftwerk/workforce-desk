@@ -157,13 +157,14 @@ impl<P: Phone> Sound<P> {
         let heard = self.ear.get().map(|e| e.heard()).unwrap_or_default();
         let mut inner = locked(&self.inner);
         let speaking = !inner.speech.is_empty();
+        let spoke = if speaking { Some(now) } else { inner.spoke };
         inner.latency = facts.latency;
         let act = inner.keeper.step(
             event,
             &Seen {
                 facts,
                 heard,
-                speaking,
+                spoke,
                 now,
             },
         );
@@ -241,16 +242,18 @@ impl<P: Phone> Conversation<P> {
     }
 
     /// Plays `samples`, at [`SPEAKER_RATE`], after what is already to be said.
-    /// While the sound is paused they are dropped, and `done` runs at once.
-    pub fn play(&self, samples: Vec<f32>, done: Done) {
+    /// While the sound is paused they are dropped, and `done` is given back for
+    /// the caller to run.
+    #[must_use]
+    pub fn play(&self, samples: Vec<f32>, done: Done) -> Option<Done> {
         let mut inner = locked(&self.sound.inner);
         if samples.is_empty() || !inner.keeper.speaks() {
-            drop(inner);
-            return done();
+            return Some(done);
         }
         let id = inner.next_id();
         self.sound.phone.play(id, &samples);
         inner.speech.push_back(Speech { id, samples, done });
+        None
     }
 
     pub fn stop(&self) {

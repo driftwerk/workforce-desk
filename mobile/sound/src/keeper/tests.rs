@@ -7,7 +7,8 @@ struct Phone {
     keeper: Keeper,
     facts: Facts,
     heard: Heard,
-    speaking: bool,
+    /// When Desk last spoke.
+    spoke: Option<Instant>,
     now: Instant,
     /// What comes of the next starts, each of which works once these are used.
     fails: Vec<Event>,
@@ -33,7 +34,7 @@ impl Phone {
                 ..Facts::default()
             },
             heard: Heard::default(),
-            speaking: false,
+            spoke: None,
             now: Instant::now(),
             fails: Vec::new(),
             gives: Some(true),
@@ -53,7 +54,7 @@ impl Phone {
         let seen = Seen {
             facts: self.facts,
             heard: self.heard,
-            speaking: self.speaking,
+            spoke: self.spoke,
             now: self.now,
         };
         self.keeper.step(event, &seen)
@@ -71,6 +72,9 @@ impl Phone {
             _ => self.fails.remove(0),
         };
         self.facts.running = came == Event::Started;
+        if act == Act::Start && self.facts.running {
+            self.facts.cancels_echo = self.facts.route.cancels_echo();
+        }
         assert_eq!(
             self.step(came),
             Act::Nothing,
@@ -278,6 +282,31 @@ fn echo_cancelling_is_decided_again_as_the_route_changes() {
 }
 
 #[test]
+fn a_route_that_changed_in_a_call_is_not_gone_on_with_as_it_was() {
+    let mut phone = Phone::going();
+    phone.facts.route = Route::Bluetooth;
+    phone.says(Event::Rerouted);
+    phone.called();
+    phone.acted();
+    phone.facts.route = Route::Phone;
+    phone.says(Event::Rerouted);
+    phone.facts.on_call = false;
+    phone.says(MAY_RESUME);
+    assert_eq!(phone.acted(), [Act::Start]);
+    assert!(phone.runs() && phone.facts.cancels_echo);
+}
+
+#[test]
+fn a_route_that_changed_during_the_start_is_noticed() {
+    let mut phone = Phone::new();
+    phone.says(Event::Allowed);
+    phone.facts.cancels_echo = false;
+    phone.acted();
+    phone.passes(5);
+    assert_eq!(phone.acted(), [Act::Start]);
+}
+
+#[test]
 fn a_route_gone_for_a_moment_changes_nothing() {
     let mut phone = Phone::going();
     phone.facts.route = Route::Nowhere;
@@ -396,9 +425,14 @@ fn silence_is_said_after_one_new_start_and_until_there_is_sound() {
 fn silence_while_desk_speaks_is_no_trouble() {
     let mut phone = Phone::going();
     phone.gives = Some(false);
-    phone.speaking = true;
-    phone.passes(100);
-    assert!(phone.runs() && phone.acted().is_empty());
+    for _ in 0..100 {
+        phone.spoke = Some(phone.now + SECOND);
+        phone.passes(1);
+    }
+    phone.passes(29);
+    assert!(phone.runs() && phone.acted().is_empty(), "nor just after");
+    phone.passes(2);
+    assert_eq!(phone.acted(), [Act::Start]);
 }
 
 #[test]
@@ -469,6 +503,7 @@ fn it_always_comes_back() {
         phone.facts = Facts {
             route: Route::Phone,
             running: phone.facts.running,
+            cancels_echo: phone.facts.cancels_echo,
             ..Facts::default()
         };
         (phone.gives, phone.fails) = (Some(true), Vec::new());

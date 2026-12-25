@@ -7,7 +7,7 @@
 #[cfg(target_abi = "sim")]
 mod check;
 
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use desk_mobile_sound::{Act, Conversation, Event, Facts, Phone, Route, SPEAKER_RATE, Sound};
@@ -73,6 +73,7 @@ extern "C" fn said(event: u32, detail: bool, flags: u32, route: u32, latency: f6
         on_call: flags & 2 != 0,
         behind: flags & 4 != 0,
         music_stays_low: flags & 8 != 0,
+        cancels_echo: flags & 16 != 0,
         route: Route::read(route),
         latency: Duration::try_from_secs_f64(latency).unwrap_or_default(),
     };
@@ -134,6 +135,11 @@ impl Voice {
         self.conversation.hear(input);
     }
 
+    fn resampler(&self) -> MutexGuard<'_, Option<Resampler>> {
+        let slot = self.resampler.lock();
+        slot.unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// How long a stretch of sound iOS really gives at once.
     pub fn block(&self) -> Duration {
         self.conversation.block()
@@ -147,27 +153,26 @@ impl Voice {
 
 impl AudioOut for Voice {
     fn play(&self, samples: &[f32], rate: u32, done: Box<dyn FnOnce() + Send>) {
-        let mut slot = self
-            .resampler
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let resampler = match &mut *slot {
-            Some(resampler) if resampler.from_rate() == rate => resampler,
-            slot => slot.insert(Resampler::new(rate, SPEAKER_RATE)),
+        let unplayed = {
+            let mut slot = self.resampler();
+            let resampler = match &mut *slot {
+                Some(resampler) if resampler.from_rate() == rate => resampler,
+                slot => slot.insert(Resampler::new(rate, SPEAKER_RATE)),
+            };
+            let mut samples = resampler.process(samples);
+            // `done` has its turn after what came before, even with nothing to say.
+            if samples.is_empty() {
+                samples.push(0.0);
+            }
+            self.conversation.play(samples, done)
         };
-        let mut samples = resampler.process(samples);
-        // `done` has its turn after what came before, even with nothing to say.
-        if samples.is_empty() {
-            samples.push(0.0);
+        if let Some(done) = unplayed {
+            done();
         }
-        self.conversation.play(samples, done);
     }
 
     fn stop(&self) {
-        *self
-            .resampler
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+        *self.resampler() = None;
         self.conversation.stop();
     }
 

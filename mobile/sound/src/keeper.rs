@@ -90,6 +90,8 @@ impl Event {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Facts {
     pub running: bool,
+    /// What runs was made to cancel echo.
+    pub cancels_echo: bool,
     pub on_call: bool,
     /// Another app is in front, or the phone is locked.
     pub behind: bool,
@@ -97,6 +99,13 @@ pub struct Facts {
     pub route: Route,
     /// How long sound takes from the microphone to the app.
     pub latency: Duration,
+}
+
+impl Facts {
+    /// Whether what was made suits what the sound goes out by now.
+    fn suits(&self) -> bool {
+        self.route == Route::Nowhere || self.route.cancels_echo() == self.cancels_echo
+    }
 }
 
 /// What the phone is to do next.
@@ -116,7 +125,8 @@ pub enum Act {
 pub struct Seen {
     pub facts: Facts,
     pub heard: Heard,
-    pub speaking: bool,
+    /// When Desk last had something to say: now, if it does.
+    pub spoke: Option<Instant>,
     pub now: Instant,
 }
 
@@ -157,8 +167,6 @@ pub struct Keeper {
     tries: u32,
     /// Whether the phone has sound that was made and can be started again.
     made: bool,
-    /// What it was made for.
-    route: Route,
     /// It has been made anew because all it gave was silence.
     renewed: bool,
 }
@@ -170,7 +178,6 @@ impl Keeper {
             state: State::Off,
             tries: 0,
             made: false,
-            route: Route::Nowhere,
             renewed: false,
         }
     }
@@ -283,7 +290,6 @@ impl Keeper {
     fn started(&mut self, seen: &Seen) -> Act {
         self.phase = Phase::Going { since: seen.now };
         self.made = true;
-        self.route = seen.facts.route;
         // After one that came to nothing it isn't said to run until it is heard.
         if self.tries == 0 {
             self.runs(seen);
@@ -330,7 +336,7 @@ impl Keeper {
             return self.interrupted(Why::PhoneCall, true, seen.now);
         }
         self.phase = Phase::Trying;
-        if self.made && self.tries < ANEW_AFTER {
+        if self.made && self.tries < ANEW_AFTER && seen.facts.suits() {
             return Act::Again;
         }
         self.made = false;
@@ -350,9 +356,7 @@ impl Keeper {
         if any.is_some() {
             self.tries = 0;
         }
-        let elsewhere = facts.route != Route::Nowhere
-            && facts.route.cancels_echo() != self.route.cancels_echo();
-        if elsewhere {
+        if !facts.suits() {
             return self.anew(seen);
         }
         if !facts.running {
@@ -371,12 +375,14 @@ impl Keeper {
         if sound.is_some() {
             self.renewed = false;
         }
-        let silent = if self.route.cancels_echo() {
+        let silent = if facts.cancels_echo {
             SILENT_CANCELLING
         } else {
             SILENT
         };
-        if now - sound.unwrap_or(since) > silent && !seen.speaking {
+        // Cancelling can leave nothing of the room while Desk speaks.
+        let quiet = now - sound.max(seen.spoke).max(Some(since)).unwrap_or(now);
+        if quiet > silent {
             if !self.renewed && event == Event::Look {
                 self.renewed = true;
                 return self.anew(seen);

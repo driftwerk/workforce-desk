@@ -126,7 +126,7 @@ final class Microphone {
   private func say(_ event: Event, _ detail: Bool = false) {
     let facts: [(Bool, UInt32)] = [
       (engine?.isRunning == true, 1), (calls.calls.contains { !$0.hasEnded }, 2), (behind, 4),
-      (musicStaysLow, 8),
+      (musicStaysLow, 8), (cancelsEcho, 16),
     ]
     let flags = facts.reduce(0) { $1.0 ? $0 | $1.1 : $0 }
     let latency = session.inputLatency + session.ioBufferDuration
