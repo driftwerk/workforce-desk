@@ -39,6 +39,12 @@ const firstInSight = (pane: HTMLElement): Anchor | null => {
 const messageRow = (pane: HTMLElement, id: string): HTMLElement | null =>
   pane.querySelector<HTMLElement>(`[data-message-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&")}"]`);
 
+/** The newest message shown in `pane`. */
+const lastMessage = (pane: HTMLElement): string | null => {
+  const rows = pane.querySelectorAll<HTMLElement>("[data-message-id]");
+  return rows[rows.length - 1]?.dataset.messageId ?? null;
+};
+
 /** How far `pane` is from the end of its scrolling. */
 const fromEnd = (pane: HTMLElement): number => pane.scrollHeight - pane.scrollTop - pane.clientHeight;
 
@@ -91,6 +97,8 @@ export function useFollowLatest({
   const node = useRef<HTMLElement | null>(null);
   const atEnd = useRef(true);
   const held = useRef<Anchor | null>(null);
+  // The newest message when what's held was taken: one after it is new.
+  const tail = useRef<string | null>(null);
   const waiting = useRef<Anchor | null>(place?.anchor ?? null);
   // What Desk set scrollTop to last: a scroll event at it is Desk's own.
   const ours = useRef<number | null>(null);
@@ -138,13 +146,22 @@ export function useFollowLatest({
       if (waiting.current) {
         if (messageRow(el, waiting.current.id)) {
           held.current = waiting.current;
+          tail.current = lastMessage(el);
           atEnd.current = false;
           waiting.current = null;
         } else if (now.current.settled) waiting.current = null;
       }
-      // How far you've scrolled since last heard: kept, and left for the
-      // scroll still to come to judge.
-      const moved = !force && yours() ? el.scrollTop - last.current.top : 0;
+      const was = last.current;
+      // How far you've scrolled since last heard, from where the webview
+      // would have kept you: kept, and left for the scroll still to come
+      // to judge.
+      const moved = !force && yours() ? el.scrollTop - Math.min(was.top, el.scrollHeight - el.clientHeight) : 0;
+      // Held at the very end, what's said next is followed.
+      if (!atEnd.current && held.current && now.current.live && was.top >= was.height - was.client - AT_MAX_PX && lastMessage(el) !== tail.current) {
+        atEnd.current = true;
+        held.current = null;
+        place?.save(null);
+      }
       if (!atEnd.current && held.current) {
         const row = messageRow(el, held.current.id);
         // Its message gone (a kept copy took its place, under another id):
@@ -152,14 +169,9 @@ export function useFollowLatest({
         if (!row) held.current = firstInSight(el);
         else {
           const h = { ...held.current, offset: held.current.offset - moved };
-          held.current = h;
           const off = row.getBoundingClientRect().top - el.getBoundingClientRect().top - h.offset;
           if (Math.abs(off) >= 1) write(el, el.scrollTop + off);
-        }
-        if (now.current.live && fromEnd(el) <= AT_MAX_PX) {
-          atEnd.current = true;
-          held.current = null;
-          place?.save(null);
+          if (!moved || ours.current === el.scrollTop) held.current = h;
         }
       } else if (atEnd.current && now.current.live && !moved && (force || !field(el))) {
         const h = hand.current;
@@ -190,6 +202,7 @@ export function useFollowLatest({
     (id: string, offset = 24) => {
       atEnd.current = false;
       held.current = { id, offset };
+      tail.current = node.current && lastMessage(node.current);
       waiting.current = null;
       keep();
     },
@@ -232,6 +245,7 @@ export function useFollowLatest({
         atEnd.current = fromEnd(el) <= AT_MAX_PX || (!up && nearEnd(el));
         if (atEnd.current) h.upUntil = 0;
         held.current = atEnd.current ? null : firstInSight(el);
+        tail.current = lastMessage(el);
         see(el);
         measure();
         clearTimeout(timer);

@@ -234,8 +234,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const settled = !history || history.state === "ready" || history.state === "absent";
   const read = history?.state === "ready" || history?.state === "absent" || history?.state === "failed";
-  // Where you're reading stays put; at the newest message, it follows.
-  const stay = useStayPut(activeAgent ? `dm:${activeAgent}` : null, read);
+  const around = useChat((s) => (activeAgent ? s.around[activeAgent] : undefined));
+  // Where you're reading stays put; at the newest message, it follows,
+  // unless what's shown is the stretch around a search match.
+  const stay = useStayPut(activeAgent ? `dm:${activeAgent}` : null, read, !around);
   // How far the DM was read when it opened, once that's known (null: not
   // at all), and the message its New line goes before once the
   // conversation is read (null: none).
@@ -277,7 +279,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const detached = useDesk((s) => s.detached);
   const starting = useChat((s) => (activeAgent ? s.starting[activeAgent] : undefined));
   const search = useDmSearch(hub, agent?.id ?? "");
-  const around = useChat((s) => (activeAgent ? s.around[activeAgent] : undefined));
   const showAround = useChat((s) => s.showAround);
   const leaveAround = useChat((s) => s.leaveAround);
   const toShowAt = useRef<string | null>(null);

@@ -49,7 +49,9 @@ beforeEach(() => {
     return this.classList.contains("pane") ? Math.max(listHeight(), paneHeight) : 0;
   });
   vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function (this: HTMLElement) {
-    return this.classList.contains("pane") ? scrolled : 0;
+    if (!this.classList.contains("pane")) return 0;
+    scrolled = Math.min(scrolled, maxTop());
+    return scrolled;
   });
   vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation(function (this: HTMLElement, v: number) {
     if (this.classList.contains("pane")) scrolled = Math.min(maxTop(), Math.max(0, v));
@@ -215,6 +217,33 @@ describe("scrolling away", () => {
     expect(reading()).toBe(was + 50);
     rerender(<Chat rows={[...older, ...rows(10)]} />);
     expect(reading()).toBe(was + 50);
+  });
+
+  it("counts a scroll not heard yet once, however often it's met", () => {
+    const { rerender } = render(<Chat rows={rows(10)} />);
+    scrollBy(-300);
+    const reading = () => document.querySelector<HTMLElement>('[data-message-id="m4"]')!.getBoundingClientRect().top;
+    const was = reading();
+    fireEvent.wheel(pane(), { deltaY: -50 });
+    scrolled -= 50;
+    rerender(<Chat rows={rows(10)} />);
+    resized();
+    rerender(<Chat rows={rows(10)} />);
+    fireEvent.scroll(pane());
+    expect(reading()).toBe(was + 50);
+  });
+
+  it.each(["wheel", "press"] as const)("isn't let go by the end drawing shorter, then growing, with the person's hand just on it (%s)", (how) => {
+    const { rerender } = render(<Chat rows={[...rows(6), { id: "a", h: 400 }]} />);
+    if (how === "wheel") fireEvent.wheel(pane(), { deltaY: 40 });
+    else fireEvent.pointerDown(document.querySelector('[data-message-id="m5"]')!);
+    rerender(<Chat rows={[...rows(6), { id: "a", h: 300 }]} />);
+    rerender(<Chat rows={[...rows(6), { id: "a", h: 900 }]} />);
+    fireEvent.scroll(pane());
+    fireEvent.pointerUp(globalThis as unknown as Window);
+    act(() => void vi.advanceTimersByTime(2_000));
+    rerender(<Chat rows={[...rows(6), { id: "a", h: 1_200 }]} />);
+    expect(fromEnd()).toBe(0);
   });
 
   it("forgets the kept place once it follows the latest again", () => {
@@ -387,6 +416,18 @@ describe("opening and sending", () => {
     expect(scrolled).toBe(400);
     rerender(<Chat rows={rows(12)} place={place} settled />);
     expect(scrolled).toBe(400);
+  });
+
+  it("keeps a place restored at the end as what's below it draws late", () => {
+    const save = vi.fn();
+    const place = { anchor: { id: "m8", offset: 0 }, save };
+    const { rerender } = render(<Chat rows={rows(10)} place={place} settled />);
+    const reading = () => document.querySelector<HTMLElement>('[data-message-id="m8"]')!.getBoundingClientRect().top;
+    grow("m9", 500);
+    expect(reading()).toBe(0);
+    expect(save).not.toHaveBeenCalledWith(null);
+    rerender(<Chat rows={[...rows(10).slice(0, 9), { id: "m9", h: 500 }]} place={place} settled />);
+    expect(reading()).toBe(0);
   });
 
   it("opens at the latest when the kept place is gone", () => {

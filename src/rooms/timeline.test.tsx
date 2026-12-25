@@ -276,6 +276,23 @@ describe("a room's timeline", () => {
     });
   });
 
+  it("goes to the end with what you send from an older stretch, once the newest is read for it", () => {
+    const now = Date.now();
+    useDesk.setState({
+      timelines: { r1: [msg("a", now - 5000), msg("b", now - 4000, { author: "you" }), msg("c", now - 3000)] },
+      windows: { r1: { older: { kind: "start" }, newer: { kind: "at", id: "b", at: new Date(now - 4000).toISOString() } } },
+    });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    const pane = container.querySelector<HTMLElement>(".room-scroll")!;
+    sized(pane, 1000);
+    scrollTo(pane, 100);
+    act(() => useDesk.setState({ windows: { r1: { older: { kind: "start" }, newer: { kind: "end" } } } }));
+    expect(pane.scrollTop).toBe(100);
+    sized(pane, 1200);
+    act(() => useDesk.setState((s) => ({ timelines: { r1: [...s.timelines.r1!, msg("mine", now, { author: "you" })] } })));
+    expect(pane.scrollTop).toBe(1200);
+  });
+
   it("flashes a message jumped to once, not again when the room is shown later", () => {
     const now = Date.now();
     useDesk.setState({ timelines: { r1: [msg("a", now - 2000), msg("b", now - 1000)] } });
