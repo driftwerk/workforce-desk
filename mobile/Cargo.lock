@@ -713,6 +713,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-desk-device",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "url",

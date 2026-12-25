@@ -7,8 +7,9 @@ import { push } from "../nav";
 import { leftIn } from "../outbox";
 import { chooseTheme, useLooks, type Choice } from "../theme";
 import { NO_MESSAGES, useChats } from "../chat";
-import { Bar, Button, Sheet } from "../ui";
+import { Bar, Button, NameField, Problem, Sheet } from "../ui";
 import { linkWords, lostWords } from "../words";
+import { WorkspaceList } from "./Workspaces";
 
 const LOOKS: Record<Choice, string> = { desk: "As Desk", system: "As the iPhone", night: "Night", day: "Day" };
 
@@ -43,6 +44,7 @@ export function Settings() {
         </ul>
         <Button onPress={() => push({ page: "pair" })}>Connect another</Button>
       </section>
+      <WorkspaceList />
       <section className="group">
         <h2 className="heading">Appearance</h2>
         <div className="chips" role="group" aria-label="Appearance">
@@ -59,22 +61,16 @@ export function Settings() {
 }
 
 function ComputerSheet({ computer, onClose }: { computer: Computer; onClose: () => void }) {
-  const [name, setName] = useState(computer.name);
   const [removing, setRemoving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const lost = useChats((s) => lostWords(leftIn(s.outboxes[computer.id] ?? NO_MESSAGES)));
   const done = (call: Promise<void>) => call.then(onClose, (e: unknown) => setProblem(said(e)));
-  const words = name.trim();
   if (removing)
     return (
       <Sheet title={`Remove ${computer.name}?`} onClose={onClose}>
         <p>Everything from it is deleted from this phone. {lost}</p>
         <p>Remove this phone in Desk there too: Settings, then Phones. Until then it stays on that list.</p>
-        {problem && (
-          <p className="problem" role="alert">
-            {problem}
-          </p>
-        )}
+        <Problem>{problem}</Problem>
         <Button kind="danger" onPress={() => void done(removeComputer(computer.id))}>
           Remove
         </Button>
@@ -83,18 +79,8 @@ function ComputerSheet({ computer, onClose }: { computer: Computer; onClose: () 
     );
   return (
     <Sheet title={computer.name} onClose={onClose}>
-      <label className="field">
-        Name on this phone
-        <input value={name} maxLength={64} autoCapitalize="words" onChange={(e) => setName(e.target.value)} />
-      </label>
-      {problem && (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
-      )}
-      <Button kind="main" disabled={!words || words === computer.name} onPress={() => void done(renameComputer(computer.id, words))}>
-        Save the name
-      </Button>
+      <Problem>{problem}</Problem>
+      <NameField name={computer.name} onSave={(name) => void done(renameComputer(computer.id, name))} />
       <Button kind="danger" onPress={() => setRemoving(true)}>
         Remove this computer
       </Button>

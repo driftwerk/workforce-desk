@@ -1,11 +1,8 @@
-//! The page's requests and sockets to its computers' hubs, asked as Desk's
-//! page asks them.
-
-use std::sync::Arc;
+//! The page's requests and sockets to its computers' hubs and the person's
+//! own, asked as Desk's page asks them.
 
 use bytes::Bytes;
-use desk_mobile_core::{Computers, Frame, Sockets, asks_for_desk, framed, listed_bytes};
-use desk_mobile_link::Link;
+use desk_mobile_core::{Frame, Places, Sockets, framed, listed_bytes};
 use percent_encoding::percent_decode_str;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
@@ -23,14 +20,6 @@ fn asked(request: &Request<'_>, name: &str) -> Command<String> {
     header(request, name).ok_or_else(|| format!("The request has no {name}."))
 }
 
-/// The link to `hub`, for a page that asks for one of Desk's own paths there.
-fn link(computers: &Computers, hub: Uuid, method: &str, path: &str) -> Command<Arc<Link>> {
-    match asks_for_desk(method, path) {
-        true => computers.link_to(hub).map_err(said),
-        false => Err("The page may not ask a computer for that.".into()),
-    }
-}
-
 fn body(request: &Request<'_>) -> Command<Vec<u8>> {
     match request.body() {
         InvokeBody::Raw(bytes) => Some(bytes.clone()),
@@ -40,38 +29,33 @@ fn body(request: &Request<'_>) -> Command<Vec<u8>> {
 }
 
 #[tauri::command]
-pub async fn hub_fetch(
-    computers: State<'_, Arc<Computers>>,
-    request: Request<'_>,
-) -> Command<Response> {
+pub async fn hub_fetch(places: State<'_, Places>, request: Request<'_>) -> Command<Response> {
     let hub: Uuid = asked(&request, "x-desk-hub")?.parse().map_err(said)?;
     let method = asked(&request, "x-desk-method")?;
     let path = asked(&request, "x-desk-path")?;
     let kind = header(&request, "x-desk-type");
     let bytes = Bytes::from(body(&request)?);
     let body = kind.as_deref().map(|kind| (kind, bytes));
-    let link = link(&computers, hub, &method, &path)?;
-    let answer = link.request(&method, &path, body).await.map_err(said)?;
+    let answer = places.request(hub, &method, &path, body).await?;
     let kind = answer.content_type.as_deref();
     Ok(Response::new(framed(answer.status, kind, &answer.body)))
 }
 
 #[tauri::command]
 pub async fn hub_socket_open(
-    computers: State<'_, Arc<Computers>>,
+    places: State<'_, Places>,
     sockets: State<'_, Sockets>,
     hub: Uuid,
     path: String,
     events: Channel<InvokeResponseBody>,
 ) -> Command<u32> {
-    let link = link(&computers, hub, "GET", &path)?;
     let gives = Box::new(move |frame| {
         let _ = events.send(match frame {
             Frame::Text(event) => InvokeResponseBody::Json(event),
             Frame::Binary(bytes) => InvokeResponseBody::Raw(bytes),
         });
     });
-    Ok(sockets.open(link, path, gives))
+    places.open(&sockets, hub, path, gives)
 }
 
 #[tauri::command]

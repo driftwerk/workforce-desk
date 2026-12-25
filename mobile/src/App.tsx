@@ -1,9 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { paired, useComputers } from "./computers";
-import { openComputers } from "./native";
+import { openKeys } from "./native";
 import { Icon, type IconName } from "./icons";
 import { heardNews, useLive } from "./live";
-import { push, show, useNav, type Page, type Tab } from "./nav";
+import { show, useNav, type Page, type Tab } from "./nav";
 import { Agents } from "./screens/Agents";
 import { ChatTab } from "./screens/Chat";
 import { NeedPage } from "./screens/Need";
@@ -13,9 +13,11 @@ import { Removed } from "./screens/Removed";
 import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { Settings } from "./screens/Settings";
+import { ConnectWorkspace } from "./screens/Workspaces";
 import { usePaintedTheme } from "./theme";
 import { Button } from "./ui";
 import { LinkGuard } from "./Markdown";
+import { useWorkspaces } from "./workspaces";
 
 const TABS: Record<Tab, { label: string; icon: IconName; screen: () => ReactNode }> = {
   needs: { label: "Needs you", icon: "needs", screen: () => <Needs /> },
@@ -37,6 +39,8 @@ const Over = ({ page }: { page: Page }) => {
       return <Settings />;
     case "pair":
       return <Pair />;
+    case "workspace":
+      return <ConnectWorkspace />;
   }
 };
 
@@ -57,15 +61,18 @@ const useHeadingRead = (over: Page | undefined): void => {
 export function App() {
   const painted = usePaintedTheme();
   const list = useComputers((s) => s.list);
-  const locked = useComputers((s) => s.locked);
+  const heard = useWorkspaces((s) => s.all !== null);
+  const computersLocked = useComputers((s) => s.locked);
+  const workspacesLocked = useWorkspaces((s) => s.locked);
   const over = useNav((s) => s.over.at(-1));
   useHeadingRead(over);
-  if (locked) return <Locked />;
-  if (!list || !painted) return null;
+  if (computersLocked || workspacesLocked) return <Locked />;
+  if (!list || !heard || !painted) return null;
   const removed = list.find((c) => c.link === "removed");
   if (over?.page === "pair") return <Pair />;
+  if (over?.page === "workspace") return <ConnectWorkspace />;
   if (removed) return <Removed computer={removed} />;
-  if (paired(list).length === 0) return <Welcome onConnect={() => push({ page: "pair" })} />;
+  if (paired(list).length === 0) return <Welcome />;
   return (
     <LinkGuard>
       <Tabs covered={!!over} />
@@ -79,16 +86,16 @@ export function App() {
   );
 }
 
-/** The iPhone keeps the app from the keys to its computers: it does while it
- *  is locked, and as it unlocks. */
+/** The iPhone keeps the app from the keys to its computers and workspaces: it
+ *  does while it is locked, and as it unlocks. */
 function Locked() {
   return (
     <main className="screen plain">
       <div className="bottom" />
       <h1>Desk can’t open yet</h1>
-      <p className="muted lead">The iPhone hasn’t given Desk its keys to your computers. Nothing is lost. If it’s unlocked, try again.</p>
+      <p className="muted lead">The iPhone hasn’t given Desk its keys to your computers and workspaces. Nothing is lost. If it’s unlocked, try again.</p>
       <div className="bottom" />
-      <Button kind="main" onPress={() => void openComputers().catch((e: unknown) => console.warn("the computers couldn’t be read:", e))}>
+      <Button kind="main" onPress={() => void openKeys().catch((e: unknown) => console.warn("the keys couldn’t be read:", e))}>
         Try again
       </Button>
     </main>

@@ -271,13 +271,14 @@ impl Hubs {
         self.check_all(|_| true);
     }
 
-    pub fn network(self: &Arc<Self>, is_offline: bool) {
+    /// The phone is online another way than before, or not at all.
+    pub fn network(self: &Arc<Self>, is_online: bool) {
         let mut kept = self.kept();
-        let was_offline = std::mem::replace(&mut kept.is_offline, is_offline);
+        kept.is_offline = !is_online;
         kept.tell();
         drop(kept);
-        if was_offline && !is_offline {
-            self.check_all(|state| state != HubState::Connected);
+        if is_online {
+            self.check_all(|state| !matches!(state, HubState::Connected | HubState::Checking));
         }
     }
 

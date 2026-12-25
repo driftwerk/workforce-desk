@@ -32,6 +32,7 @@ const SHARED = [
   "src/hub/sessions.ts",
   "src/hub/socket.ts",
   "src/hub/transport.ts",
+  "src/hubs/address.ts",
   "src/hubs/link.ts",
   "src/hubs/surface.ts",
   "src/needs/api.ts",

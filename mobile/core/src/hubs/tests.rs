@@ -266,7 +266,7 @@ async fn one_that_gives_no_code_says_why() {
     let app = phone.start();
     app.asks(&hub);
     assert_eq!(app.until_ended().await, End::Unreachable);
-    app.hubs.network(true);
+    app.hubs.network(false);
     app.asks(&hub);
     app.until_step(|step| *step == Step::Ended { why: End::Offline })
         .await;
@@ -535,10 +535,10 @@ async fn how_a_hub_answers_says_where_it_stands_and_signs_nobody_out() {
     hub.inside().loses.insert("/api/me");
     app.hubs.came_forward();
     app.until_state(HubState::Unreachable).await;
-    app.hubs.network(true);
+    app.hubs.network(false);
     app.until_state(HubState::Offline).await;
     hub.inside().loses.clear();
-    app.hubs.network(false);
+    app.hubs.network(true);
     app.until_state(HubState::Connected).await;
 }
 

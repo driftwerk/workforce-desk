@@ -1,7 +1,8 @@
 import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
+import { nameOfHost } from "../../src/hubs/address";
 import type { Session } from "../../src/hub/types";
-import type { Computer, LinkState, PairingEnd } from "./native";
+import type { Computer, ConnectingEnd, LinkState, PairingEnd, Workspace, WorkspaceState } from "./native";
 import { isTheirs, type Outbox } from "./outbox";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
@@ -72,6 +73,57 @@ export const PAIRING_ENDS: Record<Exclude<PairingEnd, "cancelled">, { title: str
   updatePhone: { title: "This app is too old", text: "Update it, then scan the code again." },
   updateDesk: { title: "Desk on your computer is too old", text: "Update it, then make a new code." },
   failed: { title: "Something went wrong", text: "Nothing was connected. Make a new code and try again." },
+};
+
+/** A workspace as the person knows it: its name, else what its address says. */
+export const workspaceName = ({ name, address }: Pick<Workspace, "name" | "address">): string => name ?? nameOfHost(address);
+
+/** Where a workspace stands, beside its name. */
+export const WORKSPACE_STATES: Record<WorkspaceState, string> = {
+  checking: "Connecting…",
+  connected: "Connected",
+  signedOut: "Connect it again",
+  offline: "You’re offline",
+  unreachable: "Can’t be reached",
+  unwell: "Not working just now",
+};
+
+export const personWords = ({ person }: Pick<Workspace, "person">): string => (person ? `Connected as ${person}.` : "Connected.");
+
+export const CHATS_LATER = "Its chats come to this phone in the next version.";
+
+/** What the person is told of a workspace that can't be used. */
+export const workspaceTrouble = (state: WorkspaceState): string | null => {
+  switch (state) {
+    case "signedOut":
+      return "It no longer lets this phone in. Connect it again: its name and place here stay.";
+    case "offline":
+      return "You’re offline. This phone reconnects by itself.";
+    case "unreachable":
+      return "It isn’t answering. Check that you’re on the network it needs, such as your company’s VPN.";
+    case "unwell":
+      return "It answered, but something is wrong there. You’re still connected. Try again in a moment.";
+    default:
+      return null;
+  }
+};
+
+/** Why a workspace wasn't connected; `again` when asking it once more may
+ *  help. */
+export const CONNECTING_ENDS: Record<ConnectingEnd, { title: string; text: string; again: boolean }> = {
+  notAnAddress: { title: "That isn’t a workspace address", text: "Type the one your team opens in the browser, like hub.example.com.", again: false },
+  notSecure: { title: "That address isn’t secure", text: "This phone connects only to addresses that start with https. Ask your admin for that one.", again: false },
+  closed: { title: "It doesn’t let new devices in", text: "Ask its admin to turn on device pairing. Check the address too.", again: true },
+  tooMany: { title: "Too many tries just now", text: "Wait a minute, then try again.", again: true },
+  down: { title: "The workspace isn’t working just now", text: "Something is wrong there. Try again in a moment.", again: true },
+  notAWorkspace: { title: "That doesn’t look like a workspace", text: "Something answered there, but not as a workspace does. Check the address.", again: true },
+  tooOld: { title: "That workspace is too old", text: "It can’t let a phone in from the browser yet. Ask its admin to update it.", again: true },
+  offline: { title: "You’re offline", text: "Connect to Wi-Fi or mobile data, then try again.", again: true },
+  unreachable: { title: "Can’t reach that workspace", text: "Check the address, and that you’re on the network it needs, such as your company’s VPN.", again: true },
+  refused: { title: "This phone was turned down", text: "Someone chose not to let it in. If that wasn’t meant, try again.", again: true },
+  expired: { title: "The code has run out", text: "It wasn’t allowed in time. Try again to get a new code.", again: true },
+  used: { title: "That code was already used", text: "If that wasn’t you, tell the workspace’s admin. Try again to get a new code.", again: true },
+  failed: { title: "Something went wrong", text: "This phone couldn’t keep what it needs to connect. Try again.", again: true },
 };
 
 const messages = (n: number): string => (n === 1 ? "1 message" : `${n} messages`);

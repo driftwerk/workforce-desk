@@ -8,7 +8,8 @@ export type Page =
   | { page: "need"; computer: string; key: string }
   | { page: "agents" }
   | { page: "settings" }
-  | { page: "pair" };
+  | { page: "pair" }
+  | { page: "workspace" };
 
 interface Nav {
   tab: Tab;
