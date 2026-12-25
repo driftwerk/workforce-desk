@@ -83,19 +83,36 @@ pub const ASR: Model = Model {
 /// Parakeet TDT 0.6B v3: 25 European languages, Portuguese among them, the
 /// language told from each utterance. Fetched only for an agent who listens
 /// in more than English ([`crate::voices::Hearing::Multilingual`]).
+/// From a fixed revision, as sherpa-onnx's release has other files under the
+/// same name since.
 pub const ASR_MULTI: Model = Model {
     id: "parakeet-tdt-0.6b-v3-int8",
-    sources: &[Source {
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-        sha256: "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-        size: 487_211_443,
-        files: Files::Archive(&[
-            "encoder.int8.onnx",
-            "decoder.int8.onnx",
-            "joiner.int8.onnx",
-            "tokens.txt",
-        ]),
-    }],
+    sources: &[
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx",
+            sha256: "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+            size: 652_282_294,
+            files: Files::Single("encoder.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/decoder.int8.onnx",
+            sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+            size: 11_845_274,
+            files: Files::Single("decoder.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/joiner.int8.onnx",
+            sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+            size: 6_355_277,
+            files: Files::Single("joiner.int8.onnx"),
+        },
+        Source {
+            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/tokens.txt",
+            sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            size: 93_939,
+            files: Files::Single("tokens.txt"),
+        },
+    ],
 };
 
 pub const TTS: Model = Model {

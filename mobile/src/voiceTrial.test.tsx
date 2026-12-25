@@ -13,12 +13,12 @@ afterEach(cleanup);
 
 it("says how much it fetches before it fetches it", async () => {
   render(<VoiceTrial />);
-  expect(await screen.findByText("The voice models are 843 MB to fetch")).toBeDefined();
+  expect(await screen.findByText("The voice models are 1026 MB to fetch")).toBeDefined();
   expect(screen.queryByRole("button", { name: "Time the models" })).toBeNull();
-  press("Fetch 843 MB");
+  press("Fetch 1026 MB");
   await screen.findByText(/Leave Desk open/);
   act(() => native.setTrial({ fetched: 400_000_000 }));
-  expect(await screen.findByText(/400 MB of 843 MB/)).toBeDefined();
+  expect(await screen.findByText(/400 MB of 1026 MB/)).toBeDefined();
   act(() => native.setTrial({ running: null, problem: "the network went away" }));
   expect((await screen.findByRole("alert")).textContent).toBe("the network went away");
 });
@@ -37,5 +37,5 @@ it("measures one thing at a time, and shows what was found with a way to copy it
   press("Copy");
   expect(await screen.findByRole("button", { name: "Copied" })).toBeDefined();
   press("Remove the voice models");
-  expect(await screen.findByText("The voice models are 843 MB to fetch")).toBeDefined();
+  expect(await screen.findByText("The voice models are 1026 MB to fetch")).toBeDefined();
 });

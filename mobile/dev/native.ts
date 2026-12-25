@@ -38,7 +38,7 @@ const parsed = (bytes: unknown): unknown => {
   return text ? (JSON.parse(text) as unknown) : undefined;
 };
 
-const VOICE_MODELS = 842_916_177;
+const VOICE_MODELS = 1_026_281_518;
 
 export class StubNative {
   readonly hubs = new Map<string, StubHub>();

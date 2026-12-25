@@ -251,7 +251,7 @@ mod tests {
     fn it_says_what_there_is_to_fetch_and_measures_nothing_before_it_is_here() {
         let dir = tempfile::tempdir().unwrap();
         let trial = trial(dir.path());
-        assert_eq!(trial.shown().borrow().missing, 842_916_177);
+        assert_eq!(trial.shown().borrow().missing, 1_026_281_518);
         assert!(trial.start(Run::Speed, "iPhone").is_err());
         assert_eq!(trial.shown().borrow().running, None);
     }
