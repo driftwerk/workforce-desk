@@ -432,18 +432,25 @@ describe("what needs the person", () => {
     expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Monthly" } });
   });
 
-  it("says on its card that only the computer says yes to a plan, and why when asked to", async () => {
+  it("offers on its card only the no to a plan, saying the yes takes the computer", async () => {
     const hub = hubOf({
       items: [item("i", { title: "Run the nightly plan?", plan: { id: "p1", revision: 1 }, choices: [{ label: "Approve and run", suggested: true }, { label: "Keep the plan as it is", suggested: false }] })],
     });
-    hub.needFaceId.add("i");
     await open1(hub);
     const card = within(await screen.findByRole("region", { name: "Run the nightly plan?" }));
-    expect(card.getByText(/Saying yes to this takes Desk on/)).toBeDefined();
-    fireEvent.click(card.getByRole("button", { name: /Approve and run/ }));
-    expect(await card.findByText(/Approve it in Desk on your computer/)).toBeDefined();
+    expect(card.getByText(/Saying yes to this takes Desk on .*; saying no works here\./)).toBeDefined();
+    expect(card.queryByRole("button", { name: /Approve and run/ })).toBeNull();
     fireEvent.click(card.getByRole("button", { name: /Keep the plan as it is/ }));
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
+  });
+
+  it("says on its card why an answer takes the computer, when its computer says so", async () => {
+    const hub = hubOf({ items: [item("i", { title: "Erase the backups?", choices: [{ label: "Erase them", suggested: false }, { label: "No", suggested: true }] })] });
+    hub.needFaceId.add("i");
+    await open1(hub);
+    const card = within(await screen.findByRole("region", { name: "Erase the backups?" }));
+    fireEvent.click(card.getByRole("button", { name: /Erase them/ }));
+    expect(await card.findByText(/Approve it in Desk on your computer/)).toBeDefined();
   });
 
   it("is done from its card when it is the person’s own to do", async () => {
@@ -456,7 +463,7 @@ describe("what needs the person", () => {
 
   it.each([
     ["a request to talk", { title: "Robin wants to talk to Alex’s helper", talk: { id: "t" }, choices: [{ label: "Allow once", suggested: false }, { label: "No", suggested: false }] }, "No"],
-    ["a Slack message to send", { title: "Alex’s helper wants to post to #general, as you", draft: { id: "d" }, choices: [{ label: "Send", suggested: false }, { label: "Don't send", suggested: false }] }, "Send"],
+    ["a Slack message to send", { title: "Alex’s helper wants to post to #general, as you", draft: { id: "d" }, choices: [{ label: "Send", suggested: false }, { label: "Don't send", suggested: false }] }, "Don't send"],
     ["a session’s decision", { title: "Merge the billing fix?", session: "s-1", choices: [{ label: "Merge", suggested: true }] }, "Merge"],
   ])("answers %s by its own choices, never sending it to Desk", async (_, asked, pick) => {
     await open1(hubOf({ items: [item("i", asked)] }));
@@ -1044,6 +1051,13 @@ describe("a card in a chat", () => {
     await chat({ messages: [says("**Needs you.** Run it?", asks())], needs: [waits], items: [item("i", { title: "Run it?", session: "one" })] });
     expect(await log().findByText("Answer this in Needs you.")).toBeDefined();
     expect(log().queryByRole("button")).toBeNull();
+  });
+
+  it("says why an answer takes the computer, when its computer says so", async () => {
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
+    hub.needFaceId.add("i");
+    fireEvent.click(await log().findByRole("button", { name: new RegExp(YES_NO[0]!.label) }));
+    expect(await log().findByText(/Approve it in Desk on your computer/)).toBeDefined();
   });
 
   it("says an answer was sent when the list can’t be read after", async () => {

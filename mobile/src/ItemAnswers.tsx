@@ -39,6 +39,16 @@ const decidedOnly = (item: Item): boolean => !!(item.approval || item.plan || it
  *  request to talk or a draft, which a phone may only turn down. */
 const yesThere = (item: Item): boolean => !!(item.plan || item.talk || item.draft);
 
+/** The words, as its hub gives them, that turn down a plan, a request to
+ *  talk or a draft. */
+const TURNS_DOWN: ReadonlySet<string> = new Set(["no", "deny", "keep the plan as it is", "don't send"]);
+
+const turnsDown = (label: string): boolean => TURNS_DOWN.has(label.trim().replace(/\.$/, "").replaceAll("’", "'").toLowerCase());
+
+/** The choices of `item` a phone may give: all of them, but only those
+ *  that turn it down where a yes is the computer's. */
+const phoneChoices = (item: Item): Item["choices"] => (yesThere(item) ? item.choices.filter((c) => turnsDown(c.label)) : item.choices);
+
 /** The answers `item` takes, each given in one tap: its choices, the one
  *  Desk suggests first among equals, and Done for what only the person
  *  does. `inline`, where it stands among other things rather than on a
@@ -56,20 +66,27 @@ export function ItemAnswers({
   computer: Computer;
   item: Item;
   at: string;
-  how?: Answered | undefined;
+  how: Answered | undefined;
   inline?: boolean;
   brief?: boolean;
   giving: Giving;
 }) {
   const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
   const Last = inline || brief ? Beside : Foot;
-  const why = how?.state === "useComputer" ? how.why : yesThere(item) && item.choices.length > 0 ? `Saying yes to this takes Desk on ${computer.name}; saying no works here.` : null;
+  const choices = phoneChoices(item);
+  const yesElsewhere = choices.length < item.choices.length;
+  const why =
+    how?.state === "useComputer"
+      ? how.why
+      : yesElsewhere
+        ? `Saying yes to this takes Desk on ${computer.name}${choices.length ? "; saying no works here" : ""}.`
+        : null;
   return (
     <>
       {why && <TakesComputer inline={inline || brief}>{why}</TakesComputer>}
-      {item.choices.length > 0 && (
+      {choices.length > 0 && (
         <div className="choices" role="group" aria-label="Your answer">
-          {item.choices.map((c) => (
+          {choices.map((c) => (
             <button
               key={c.label}
               type="button"
@@ -100,7 +117,7 @@ export function ItemAnswers({
       )}
       {item.forYou && (
         <Last>
-          <Button kind={item.choices.length > 0 ? "plain" : "main"} busy={busy} disabled={away} onPress={() => act({ act: "done" })}>
+          <Button kind={choices.length > 0 ? "plain" : "main"} busy={busy} disabled={away} onPress={() => act({ act: "done" })}>
             Done
           </Button>
         </Last>

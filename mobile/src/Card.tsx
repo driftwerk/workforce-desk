@@ -107,6 +107,7 @@ function Asked({ computer, item, said, here }: { computer: Computer; item: Item;
           computer={computer}
           item={seen}
           at={at}
+          how={how}
           giving={{ busy: how?.state === "sending", away: computer.link !== "online", settle: (answer) => void answer.then((done) => done && give(item)) }}
         />
       </>
