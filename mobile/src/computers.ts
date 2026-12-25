@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import type { HubAccount } from "../../src/chat/types";
 import { followComputers, type Computer } from "./native";
 
 interface Computers {
@@ -26,13 +25,3 @@ export const computerOf = (id: string): Computer | undefined => useComputers.get
 export const useComputer = (id: string): Computer | undefined => useComputers((s) => s.list?.find((c) => c.id === id));
 
 export const isOnline = (id: string): boolean => computerOf(id)?.link === "online";
-
-/** Computer `c` as Desk's own modules name a hub. Its address is never
- *  dialled: the native side goes by the id. */
-export const hubOf = ({ id, name }: Pick<Computer, "id" | "name">): HubAccount => ({
-  id,
-  label: name,
-  url: "https://computer.invalid",
-  local: false,
-  revision: "",
-});

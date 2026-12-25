@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - mobile/**
+      - crates/desk-net/**
       - src/**
       - hub.ref
       - package-lock.json

@@ -10,6 +10,7 @@ import { followKeyboard } from "./keyboard";
 import { followDesks } from "./live";
 import { Failed } from "./Failed";
 import { restoreTheme } from "./theme";
+import { listenToWorkspaces } from "./workspaces";
 import "./styles.css";
 
 const loud = (what: string) => (e: unknown) => console.error(`${what} failed:`, e);
@@ -18,6 +19,7 @@ restoreTheme();
 followDesks();
 followKeyboard();
 listenToComputers().catch(loud("following the computers"));
+listenToWorkspaces().catch(loud("following the workspaces"));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

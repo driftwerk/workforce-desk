@@ -1,9 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { paired, useComputers } from "./computers";
-import { openComputers } from "./native";
+import { openKeys } from "./native";
 import { Icon, type IconName } from "./icons";
 import { heardNews, useLive } from "./live";
-import { push, show, useNav, type Page, type Tab } from "./nav";
+import { show, useNav, type Page, type Tab } from "./nav";
 import { Agents } from "./screens/Agents";
 import { ChatTab } from "./screens/Chat";
 import { NeedPage } from "./screens/Need";
@@ -13,8 +13,10 @@ import { Removed } from "./screens/Removed";
 import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { Settings } from "./screens/Settings";
+import { ConnectWorkspace } from "./screens/Workspaces";
 import { usePaintedTheme } from "./theme";
-import { Button } from "./ui";
+import { Button, readHeading } from "./ui";
+import { useWorkspaces } from "./workspaces";
 import { LinkGuard } from "./Markdown";
 
 const TABS: Record<Tab, { label: string; icon: IconName; screen: () => ReactNode }> = {
@@ -37,6 +39,8 @@ const Over = ({ page }: { page: Page }) => {
       return <Settings />;
     case "pair":
       return <Pair />;
+    case "workspace":
+      return <ConnectWorkspace />;
   }
 };
 
@@ -47,10 +51,8 @@ const useHeadingRead = (over: Page | undefined): void => {
   useEffect(() => {
     if (was.current === over) return;
     was.current = over;
-    const heading = document.querySelector<HTMLElement>(over ? ".over h1, .screen.plain h1" : ".tabbed h1");
-    if (!heading) return;
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
+    if (over) readHeading();
+    else readHeading(".tabbed h1");
   }, [over]);
 };
 
@@ -58,14 +60,16 @@ export function App() {
   const painted = usePaintedTheme();
   const list = useComputers((s) => s.list);
   const locked = useComputers((s) => s.locked);
+  const workspaces = useWorkspaces();
   const over = useNav((s) => s.over.at(-1));
   useHeadingRead(over);
   if (locked) return <Locked />;
   if (!list || !painted) return null;
   const removed = list.find((c) => c.link === "removed");
   if (over?.page === "pair") return <Pair />;
+  if (over?.page === "workspace") return <ConnectWorkspace />;
   if (removed) return <Removed computer={removed} />;
-  if (paired(list).length === 0) return <Welcome onConnect={() => push({ page: "pair" })} />;
+  if (paired(list).length === 0 && !workspaces.all?.hubs.length) return workspaces.all || workspaces.locked ? <Welcome /> : null;
   return (
     <LinkGuard>
       <Tabs covered={!!over} />
@@ -79,8 +83,8 @@ export function App() {
   );
 }
 
-/** The iPhone keeps the app from the keys to its computers: it does while it
- *  is locked, and as it unlocks. */
+/** The iPhone keeps the app from the keys to its computers: it
+ *  does while it is locked, and as it unlocks. */
 function Locked() {
   return (
     <main className="screen plain">
@@ -88,7 +92,7 @@ function Locked() {
       <h1>Desk can’t open yet</h1>
       <p className="muted lead">The iPhone hasn’t given Desk its keys to your computers. Nothing is lost. If it’s unlocked, try again.</p>
       <div className="bottom" />
-      <Button kind="main" onPress={() => void openComputers().catch((e: unknown) => console.warn("the computers couldn’t be read:", e))}>
+      <Button kind="main" onPress={() => void openKeys().catch((e: unknown) => console.warn("the keys couldn’t be read:", e))}>
         Try again
       </Button>
     </main>
@@ -96,7 +100,8 @@ function Locked() {
 }
 
 function Tabs({ covered }: { covered: boolean }) {
-  const tab = useNav((s) => s.tab);
+  const hasComputers = paired(useComputers((s) => s.list)).length > 0;
+  const tab = useNav((s) => s.tab) ?? (hasComputers ? "sessions" : "chat");
   const waiting = useCount();
   return (
     <div className="tabbed" inert={covered}>

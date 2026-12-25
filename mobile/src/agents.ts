@@ -1,6 +1,6 @@
 import type { BossView, Work } from "../../src/hub/types";
 
-/** An agent as its computer lists it to the person. */
+/** An agent as it's listed to the person. */
 export interface Listed {
   id: string;
   name: string;
@@ -11,8 +11,11 @@ export interface Listed {
   takesPhoneMessages?: boolean;
 }
 
-/** What a computer said of its agents. */
+/** What a computer or a workspace said of its agents. */
 export interface Roster {
+  /** Set for a workspace: its list has everyone there, and each takes a
+   *  phone's messages unless it says otherwise. */
+  isWorkspace?: boolean;
   floor?: { bosses?: readonly BossView[]; working?: readonly Work[] };
   agents?: readonly Listed[];
   /** The person's own agent, as an earlier version of the app kept it. */
@@ -52,8 +55,9 @@ const doingOf = ({ floor }: Roster, id: string): Agent["doing"] => {
   return { now: gist && Date.parse(gist.at) >= Date.parse(since) ? briefly(gist.now) : null };
 };
 
-const reachOf = ({ floor, agents }: Roster, id: string, boss: BossView | null): Agent["reach"] => {
+const reachOf = ({ isWorkspace, floor, agents }: Roster, id: string, boss: BossView | null): Agent["reach"] => {
   const listed = agents?.find((a) => a.id === id);
+  if (isWorkspace) return !agents ? "unknown" : !listed ? "gone" : listed.takesPhoneMessages === false ? "readOnly" : "takes";
   const takes = listed?.takesPhoneMessages ?? (boss ? true : undefined);
   if (takes !== undefined) return takes ? "takes" : "readOnly";
   if (!floor || !agents) return "unknown";
@@ -78,7 +82,8 @@ export const isMain = (boss: BossView | null): boolean => boss?.scope.kind === "
  *  group with a boss of its own, else their own agent where it takes a phone's
  *  messages. */
 export const firstOf = (roster: Roster = {}): string | null => {
-  const { floor, agents, own } = roster;
+  const { isWorkspace, floor, agents, own } = roster;
+  if (isWorkspace) return agents?.find((a) => a.default)?.id ?? null;
   if (!floor) return null;
   const main = floor.bosses?.find(isMain);
   const theirs = agents ? agents.find((a) => a.default)?.id : own;

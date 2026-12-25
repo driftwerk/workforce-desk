@@ -1,4 +1,4 @@
-import type { Computer, Pairing } from "../src/native";
+import type { Computer, ConnectingStep, Pairing, Workspace, Workspaces } from "../src/native";
 
 // The app's native side, stood in for: the same commands, answered by
 // computers held in the page. The dev page and the tests run the app on it.
@@ -7,25 +7,30 @@ import type { Computer, Pairing } from "../src/native";
 export interface Reply {
   status: number;
   body?: unknown;
+  /** The web page it answers with in place of a `body`. */
+  page?: string;
 }
 
-/** What a computer says down a socket the page opened. */
+/** What a place says down a socket the page opened. */
 export type Say = (frame: unknown) => void;
 
 /** A computer's hub, as one phone paired with it is answered. */
 export interface StubHub {
   fetch: (method: string, path: string, body: unknown) => Reply | Promise<Reply>;
-  /** A socket opened; what to do when it closes. */
-  socket: (path: string, say: Say) => () => void;
+  /** Whether it has no socket at `path`. */
+  lacks?: (path: string) => boolean;
+  /** A socket opened; what to do when it closes, and with what the page
+   *  says down it. */
+  socket: (path: string, say: Say) => (() => void) | { closes: () => void; hears: (frame: unknown) => void };
 }
 
 type Args = Record<string, unknown>;
 type Raw = { id: number };
 
-const frame = ({ status, body }: Reply): ArrayBuffer => {
+const frame = ({ status, body, page }: Reply): ArrayBuffer => {
   const text = new TextEncoder();
-  const head = text.encode(JSON.stringify({ status, contentType: body === undefined ? null : "application/json" }));
-  const rest = text.encode(body === undefined ? "" : JSON.stringify(body));
+  const head = text.encode(JSON.stringify({ status, contentType: page ? "text/html" : body === undefined ? null : "application/json" }));
+  const rest = text.encode(page ?? (body === undefined ? "" : JSON.stringify(body)));
   const out = new Uint8Array(4 + head.length + rest.length);
   new DataView(out.buffer).setUint32(0, head.length);
   out.set(head, 4);
@@ -42,19 +47,35 @@ export class StubNative {
   readonly hubs = new Map<string, StubHub>();
   readonly saved = new Map<string, string>();
   readonly opened: string[] = [];
+  /** The workspaces it was made to ask where they stand. */
+  readonly checked: string[] = [];
   readonly asked: { computer: string; method: string; path: string; body: unknown }[] = [];
   /** What scanning a code comes to, step by step. */
   pairing: Pairing[] = [];
   computers: Computer[] = [];
+  /** What asking a workspace to let the phone in comes to, step by step. */
+  connecting: ConnectingStep[] = [];
+  workspaces: Workspaces = { hubs: [], joining: null, untold: [] };
+  /** Whether it is kept from those of its workspaces alone. */
+  workspacesLocked = false;
+  /** The addresses of the workspaces it asked, and those let go that can't be
+   *  told. */
+  readonly joined: string[] = [];
+  readonly deaf = new Set<string>();
+  /** The places nothing reaches, though nobody has noticed yet. */
+  readonly unreached = new Set<string>();
+  /** A name it can't show. */
+  unusable = "";
   /** Whether the iPhone keeps the app from its keys. */
   locked = false;
-  /** What the phone called itself as it last scanned. */
+  /** What the phone called itself as it last connected something. */
   phone = "";
   /** What the iPhone's own parts were last told to be. */
   style = "system";
   private readonly callbacks = new Map<number, (said: unknown) => void>();
-  private readonly sockets = new Map<number, { computer: string; end: (code: number) => void }>();
+  private readonly sockets = new Map<number, { place: string; hears?: (frame: unknown) => void; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
+  private workspacesFollower: ((said: unknown) => void) | null = null;
   private next = 1;
 
   install(): this {
@@ -75,9 +96,15 @@ export class StubNative {
   /** Changes a computer, as its link or the person would. */
   set(id: string, change: Partial<Computer>): void {
     this.computers = this.computers.map((c) => (c.id === id ? { ...c, ...change } : c));
-    if (change.link && change.link !== "online")
-      [...this.sockets.values()].filter((s) => s.computer === id).forEach((s) => s.end(1006));
+    if (change.link && change.link !== "online") {
+      this.cut(id);
+    }
     this.tell();
+  }
+
+  /** Breaks the connections open to `id`, as the network would. */
+  cut(id: string): void {
+    [...this.sockets.values()].filter((s) => s.place === id).forEach((s) => s.end(1006));
   }
 
   /** `id` removed this phone: what the native side does before the page is
@@ -97,6 +124,29 @@ export class StubNative {
 
   private tell(): void {
     this.follower?.(this.locked ? null : this.computers);
+    this.workspacesFollower?.(this.locked || this.workspacesLocked ? null : this.workspaces);
+  }
+
+  setWorkspaces(change: Partial<Workspaces>): void {
+    this.workspaces = { ...this.workspaces, ...change };
+    this.tell();
+  }
+
+  setWorkspace(id: string, change: Partial<Workspace>): void {
+    this.setWorkspaces({ hubs: this.workspaces.hubs.map((w) => (w.id === id ? { ...w, ...change } : w)) });
+  }
+
+  private connects(address: string): void {
+    this.joined.push(address);
+    this.connecting.forEach((step) => this.setWorkspaces({ joining: { hub: null, address, name: null, step } }));
+  }
+
+  private disconnects(id: string): void {
+    const { hubs } = this.workspaces;
+    const gone = hubs.find((w) => w.id === id)!;
+    this.erase(id);
+    this.cut(id);
+    this.setWorkspaces({ hubs: hubs.filter((w) => w !== gone), untold: [...this.workspaces.untold, ...(this.deaf.has(id) ? [{ name: gone.name, address: gone.address }] : [])] });
   }
 
   private erase(id: string): void {
@@ -115,41 +165,47 @@ export class StubNative {
 
   private online(id: string): StubHub {
     const hub = this.hubs.get(id);
-    if (!hub || this.computers.find((c) => c.id === id)?.link !== "online") throw "That computer isn’t connected.";
+    const isOnline = this.computers.some((c) => c.id === id && c.link === "online") || this.workspaces.hubs.some((w) => w.id === id && w.state === "connected");
+    if (!hub || !isOnline || this.unreached.has(id)) throw "That isn’t connected.";
     return hub;
   }
 
-  private open({ hub: computer, path, events }: Args): number {
-    const hub = this.online(computer as string);
+  private open({ hub: place, path, events }: Args): number {
+    const hub = this.online(place as string);
+    if (hub.lacks?.(path as string)) throw "It has none.";
     const id = this.next++;
     const send = this.channel(events);
     send({ type: "open" });
-    const stop = hub.socket(path as string, (said) => {
+    const opened = hub.socket(path as string, (said) => {
       const data = JSON.stringify(said);
       send({ type: "text", data, n: data.length });
     });
     const end = (code: number) => {
       if (!this.sockets.delete(id)) return;
-      stop();
+      if (typeof opened === "function") opened();
+      else opened.closes();
       send({ type: "close", code, reason: "", clean: code !== 1006 });
     };
-    this.sockets.set(id, { computer: computer as string, end });
+    this.sockets.set(id, { place: place as string, ...(typeof opened === "function" ? {} : { hears: opened.hears }), end });
     return id;
   }
 
   private async invoke(cmd: string, raw: unknown, headers: Record<string, string>): Promise<unknown> {
     const args = (raw ?? {}) as Args;
     const id = args.id as string;
-    const key = `${args.computer as string}/${args.name as string}`;
+    const key = `${args.place as string}/${args.name as string}`;
     switch (cmd) {
       case "computers_follow":
         this.follower = this.channel(args.events);
         return this.tell();
-      case "computers_open":
+      case "keys_open":
         this.locked = false;
+        this.workspacesLocked = false;
         return this.tell();
       case "computer_rename":
-        return this.set(id, { name: args.name as string });
+        if (args.name === this.unusable) return false;
+        this.set(id, { name: args.name as string });
+        return true;
       case "computer_remove":
         this.erase(id);
         this.computers = this.computers.filter((c) => c.id !== id);
@@ -158,6 +214,28 @@ export class StubNative {
       case "open_settings":
       case "pair_cancel":
         return;
+      case "workspaces_follow":
+        this.workspacesFollower = this.channel(args.events);
+        return this.tell();
+      case "workspace_connect":
+        this.phone = args.name as string;
+        return this.connects(args.address as string);
+      case "workspace_connect_stop":
+        return this.setWorkspaces({ joining: null });
+      case "workspace_approve":
+        this.opened.push(`${this.workspaces.joining!.address}/pair`);
+        return;
+      case "workspace_check":
+        this.checked.push(id);
+        return this.unreached.has(id) ? this.setWorkspace(id, { state: "unreachable" }) : this.setWorkspace(id, { state: "connected" });
+      case "workspace_rename":
+        if (args.name === this.unusable) return false;
+        this.setWorkspace(id, { name: args.name as string });
+        return true;
+      case "workspace_disconnect":
+        return this.disconnects(id);
+      case "workspace_untold_seen":
+        return this.setWorkspaces({ untold: this.workspaces.untold.filter((w) => w.address !== args.address) });
       case "phone_name":
         return "iPhone 16 Pro";
       case "pair_scan": {
@@ -175,7 +253,7 @@ export class StubNative {
       case "saved_read":
         return this.saved.get(key) ?? null;
       case "saved_write":
-        if (this.computers.some((c) => c.id === args.computer && c.link !== "removed")) this.saved.set(key, args.value as string);
+        if (this.computers.some((c) => c.id === args.place && c.link !== "removed") || this.workspaces.hubs.some((w) => w.id === args.place)) this.saved.set(key, args.value as string);
         return;
       case "hub_fetch": {
         const [computer, method, path] = ["hub", "method", "path"].map((h) => decodeURIComponent(headers[`x-desk-${h}`]!)) as [string, string, string];
@@ -189,6 +267,7 @@ export class StubNative {
       case "socket_close":
         return this.sockets.get(args.id as number)?.end(1000);
       case "socket_send":
+        return this.sockets.get(Number(headers["x-desk-socket"]))?.hears?.(parsed(raw));
       case "socket_ack":
         return;
       default:

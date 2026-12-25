@@ -1,9 +1,10 @@
 use std::time::{Duration, SystemTime};
 
-use desk_mobile_link::{Greeting, Known, Reason, State, shown_name};
+use desk_mobile_link::{Greeting, Known, Reason, State};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::names::Names;
 use crate::saved::DataKey;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -80,9 +81,8 @@ pub(crate) struct Record {
     /// None once it removed this phone.
     pub(crate) known: Option<Known>,
     pub(crate) key: DataKey,
-    /// What the person calls it here, and what it calls itself.
-    named: Option<String>,
-    called: Option<String>,
+    #[serde(flatten)]
+    names: Names,
     may_run: Option<bool>,
     seen_at: Option<SystemTime>,
     silence: Silence,
@@ -93,12 +93,13 @@ pub(crate) struct Record {
 
 impl Record {
     pub(crate) fn new(known: Known, called: Option<String>, now: SystemTime) -> Self {
+        let mut names = Names::default();
+        names.hear(called.as_deref());
         Self {
             id: Uuid::new_v4(),
             known: Some(known),
             key: DataKey::generate(),
-            named: None,
-            called: called.and_then(|name| shown_name(&name).ok()),
+            names,
             may_run: None,
             seen_at: None,
             silence: Silence {
@@ -117,18 +118,12 @@ impl Record {
     /// Keeps the name the person gave `old`, the same computer before it was
     /// paired again.
     pub(crate) fn take_over(&mut self, old: &Self) {
-        self.named.clone_from(&old.named);
+        self.names.keep_the_persons(&old.names);
     }
 
     pub(crate) fn greeted(&mut self, greeting: &Greeting, now: SystemTime) {
         self.may_run = Some(greeting.may_run);
-        if let Some(name) = greeting
-            .computer
-            .as_deref()
-            .and_then(|n| shown_name(n).ok())
-        {
-            self.called = Some(name);
-        }
+        self.names.hear(greeting.computer.as_deref());
         self.seen(now);
     }
 
@@ -155,10 +150,7 @@ impl Record {
     }
 
     pub(crate) fn rename(&mut self, name: &str) -> bool {
-        let named = shown_name(name).ok();
-        let fits = named.is_some();
-        self.named = named.or(self.named.take());
-        fits
+        self.names.rename(name)
     }
 
     pub(crate) fn shown(&self, link: LinkState) -> Computer {
@@ -166,9 +158,8 @@ impl Record {
         Computer {
             id: self.id,
             name: self
-                .named
-                .as_ref()
-                .or(self.called.as_ref())
+                .names
+                .shown()
                 .map_or_else(|| UNNAMED.to_owned(), Clone::clone),
             link,
             may_run: self.may_run,
@@ -177,6 +168,61 @@ impl Record {
             }),
             unsent: never,
             unsure,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// A computer as version 4.1 of the app kept it.
+    const KEPT_BY_4_1: &str = r#"{
+            "id": "853f49cf-2a0f-4bb5-9dfc-8e6d46cebadd",
+            "known": {
+                "relay": "https://relay.example",
+                "room": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+                "key": "ktWkPyto2tZDDRddqYsDjqGTT20_VeI1pS9-lLjmrlQ",
+                "phone": "c6ea378e-5e67-40db-91e8-a2b2949352f3",
+                "pass": "J8swsPOVSYcHM0wVLWjJQDhy01kELVxekRTIjy9j7JI",
+                "keys": "hUHsz6VwWwbvoP98jt9d1DHUkCDvd5EcScQd5Mcyijc"
+            },
+            "key": "01AYA9SGkr7r-n_MfE0O_m9WJ5QR_U-zndsBwzGa2us",
+            "named": "At home",
+            "called": "Sam's MacBook",
+            "mayRun": true,
+            "seenAt": {
+                "secs_since_epoch": 1790000000,
+                "nanos_since_epoch": 0
+            },
+            "silence": {
+                "lasted": {
+                    "secs": 0,
+                    "nanos": 0
+                },
+                "counted_at": {
+                    "secs_since_epoch": 1790000000,
+                    "nanos_since_epoch": 0
+                }
+            },
+            "unsent": null
+        }"#;
+
+    #[test]
+    fn a_computer_kept_by_an_older_app_is_read_and_kept_the_same() {
+        let named: Value = serde_json::from_str(KEPT_BY_4_1).unwrap();
+        let mut unnamed = named.clone();
+        for name in ["named", "called"] {
+            unnamed[name] = json!(null);
+        }
+        for (kept, name) in [(named, "At home"), (unnamed, UNNAMED)] {
+            let record: Record = serde_json::from_value(kept.clone()).unwrap();
+            assert!(record.paired().is_some());
+            let shown = record.shown(LinkState::Online);
+            assert_eq!((shown.name.as_str(), shown.may_run), (name, Some(true)));
+            assert_eq!(serde_json::to_value(&record).unwrap(), kept);
         }
     }
 }

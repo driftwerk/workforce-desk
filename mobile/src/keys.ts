@@ -7,6 +7,8 @@ export const partsOf = (key: string): { place: string; id: string } => {
   return { place: key.slice(0, at), id: key.slice(at + 1) };
 };
 
+export const without = <T>(all: Record<string, T>, gone: (key: string) => boolean): Record<string, T> =>
+  Object.fromEntries(Object.entries(all).filter(([key]) => !gone(key)));
+
 /** `all` without what is of `place`. */
-export const withoutPlace = <T>(all: Record<string, T>, place: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(all).filter(([key]) => partsOf(key).place !== place));
+export const withoutPlace = <T>(all: Record<string, T>, place: string): Record<string, T> => without(all, (key) => partsOf(key).place === place);

@@ -12,7 +12,6 @@ pub mod install;
 pub mod logs;
 pub mod machine;
 pub mod machine_backend;
-pub mod net;
 #[cfg(unix)]
 pub mod process;
 pub mod redact;
@@ -22,6 +21,8 @@ pub mod vault;
 // A Unix login shell's environment: on Windows the CLIs run inside WSL.
 #[cfg(unix)]
 pub mod shell;
+
+pub use desk_net as net;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

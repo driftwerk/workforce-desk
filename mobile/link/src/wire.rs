@@ -1,11 +1,10 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt as _, StreamExt as _};
-use rustls_platform_verifier::BuilderVerifierExt as _;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -14,6 +13,8 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::{Connector, WebSocketStream, connect_async_tls_with_config};
 use workforce_phone_link::MAX_MESSAGE;
 use workforce_phone_link::envelope::{Opening, Reason, RelayAddress, text};
+
+use crate::tls::connector;
 
 const CONNECT_WITHIN: Duration = Duration::from_secs(15);
 const WRITE_WITHIN: Duration = Duration::from_secs(10);
@@ -37,33 +38,11 @@ pub type Dial =
 /// Dials the relay itself.
 pub fn over_the_relay() -> Dial {
     Arc::new(|relay, opening| {
-        Box::pin(async move { dial(&relay.phone_url(), &opening, tls()?).await })
+        Box::pin(async move {
+            let connector = connector().map_err(|_| Reason::Lost)?;
+            dial(&relay.phone_url(), &opening, connector).await
+        })
     })
-}
-
-/// The system's own trust, as Safari has it.
-#[expect(
-    deprecated,
-    reason = "ring, as in Desk: the provider with post-quantum keys needs a C library built for \
-              iOS, and what TLS carries here is encrypted end to end already"
-)]
-fn tls() -> Result<Connector, Reason> {
-    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-    if let Some(config) = CONFIG.get() {
-        return Ok(Connector::Rustls(Arc::clone(config)));
-    }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .and_then(|builder| builder.with_platform_verifier())
-        .map(|builder| builder.with_no_client_auth())
-        .map_err(|why| {
-            tracing::error!(error = %why, "no TLS for the relay");
-            Reason::Lost
-        })?;
-    Ok(Connector::Rustls(Arc::clone(
-        CONFIG.get_or_init(|| Arc::new(config)),
-    )))
 }
 
 async fn dial(url: &str, opening: &Opening, connector: Connector) -> Result<Way, Reason> {

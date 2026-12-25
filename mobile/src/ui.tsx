@@ -1,11 +1,29 @@
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { Look } from "../../src/floor/background";
 import type { Engine } from "../../src/hub/types";
 import { ENGINE_MARK, markFor, tokenVar } from "../../src/theme/tokens";
 import { Icon, type IconName } from "./icons";
 import { reconnect, type Computer } from "./native";
-import { back } from "./nav";
+import { back, push } from "./nav";
 import { linkWords, troubleWith } from "./words";
+
+/** Takes VoiceOver to the heading of the screen that is shown. */
+export const readHeading = (within = ".over h1, .screen.plain h1"): void => {
+  const heading = document.querySelector<HTMLElement>(within);
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+};
+
+/** Has each `step` of a screen after its first read out as it comes. */
+export const useStepRead = (step: string): void => {
+  const was = useRef(step);
+  useEffect(() => {
+    if (was.current === step) return;
+    was.current = step;
+    readHeading();
+  }, [step]);
+};
 
 export function Button({
   children,
@@ -120,11 +138,75 @@ export function TroubleCard({ computer, strip = false }: { computer: Computer; s
   );
 }
 
+/** The end of connecting something, over the whole screen. */
+export function Connected({ to, children, action, onPress }: { to: string; children: ReactNode; action: string; onPress: () => void }) {
+  return (
+    <main className="screen plain">
+      <span className="badge">
+        <Icon name="check" size={36} />
+      </span>
+      <h1>You’re connected to {to}</h1>
+      <p className="muted lead">{children}</p>
+      <div className="bottom" />
+      <Button kind="main" onPress={onPress}>
+        {action}
+      </Button>
+    </main>
+  );
+}
+
+/** Why connecting something ended without it, and what the person can do. */
+export function Ended({ title, text, children, onBack = back }: { title: string; text: string; children: ReactNode; onBack?: () => void }) {
+  return (
+    <main className="screen plain">
+      <IconButton icon="back" label="Back" onPress={onBack} />
+      <h1>{title}</h1>
+      <p className="muted lead">{text}</p>
+      <div className="bottom" />
+      {children}
+    </main>
+  );
+}
+
+export const Problem = ({ children }: { children: string | null }) =>
+  children && (
+    <p className="problem" role="alert">
+      {children}
+    </p>
+  );
+
+/** What the person calls something on this phone, to change. */
+export function NameField({ name, onSave }: { name: string; onSave: (name: string) => void }) {
+  const [draft, setDraft] = useState(name);
+  const words = draft.trim();
+  return (
+    <>
+      <label className="field">
+        Name on this phone
+        <input value={draft} maxLength={64} autoCapitalize="words" onChange={(e) => setDraft(e.target.value)} />
+      </label>
+      <Button kind="main" disabled={!words || words === name} onPress={() => onSave(words)}>
+        Save the name
+      </Button>
+    </>
+  );
+}
+
 /** What the person can do on a screen, at its foot. */
 export const Foot = ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLElement> }) => (
   <footer className="foot" ref={ref}>
     {children}
   </footer>
+);
+
+/** What a screen of the computers' says while there is none. */
+export const NoComputer = ({ title }: { title: string }) => (
+  <>
+    <Empty title={title}>This comes from Desk on your computer. Connect it to see it here.</Empty>
+    <Button kind="main" onPress={() => push({ page: "pair" })}>
+      Connect my computer
+    </Button>
+  </>
 );
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {

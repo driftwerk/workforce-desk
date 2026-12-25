@@ -16,6 +16,7 @@ mod pair;
 pub mod testing;
 #[cfg(test)]
 mod tests;
+pub mod tls;
 mod wire;
 
 pub use http::{Answer, Failed, Socket};

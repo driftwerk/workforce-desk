@@ -1,6 +1,6 @@
 import type { BossView, Need, Session, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
-import type { Computer } from "../src/native";
+import type { Computer, Workspace } from "../src/native";
 import type { Said } from "../src/talk";
 import type { Person } from "./hub";
 
@@ -203,4 +203,13 @@ export const priya = (): Person => ({
   sessions: [session("price-list", { goal: "Priya’s price list", state: "working" })],
   needs: [need("priya-asks", { ask: "send an email: Priya’s price list" })],
   messages: [{ id: "p1", from: "assistant", text: "Your price list is nearly done, Priya.", at: ago(3) }],
+});
+
+export const workspace = (id: string, over: Partial<Workspace> = {}): Workspace => ({
+  id,
+  name: "Example Works",
+  address: "https://hub.example.com",
+  person: "Sam Example",
+  state: "connected",
+  ...over,
 });

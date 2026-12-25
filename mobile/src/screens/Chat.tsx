@@ -4,19 +4,21 @@ import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { answerForm, begun, draft, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Chat } from "../chat";
+import { answerForm, askAgain, begun, draft, follow, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Aside, type Chat } from "../chat";
 import { Card, useMissing } from "../Card";
-import { cardsIn, type CardOf } from "../cards";
-import { paired, useComputers } from "../computers";
+import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
+import { confirms, isIdle, lastUnanswered, liveIn, SILENT, type Asked, type Line } from "../line";
+import { useLines } from "../lines";
 import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
-import type { Computer } from "../native";
 import { push, useNav } from "../nav";
 import { canTakeBack, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
+import { PlaceTrouble } from "../Place";
+import { isReached, isWorkspace, nameOf, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
-import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
+import { Bar, Button, Empty, IconButton, Mark, Sheet } from "../ui";
 import { lostWords } from "../words";
 import { Reply } from "../Reply";
 import { NoAgents } from "./Agents";
@@ -37,8 +39,8 @@ function ChooseButton({ marked }: { marked: boolean }) {
 }
 
 export function ChatTab() {
-  const computers = paired(useComputers((s) => s.list));
-  const restored = useChats((s) => computers.every((c) => c.id in s.outboxes));
+  const places = usePlaces();
+  const restored = useChats((s) => places.every((p) => p.id in s.outboxes));
   const shown = useShown();
   if (!shown) return null;
   if (!restored)
@@ -47,22 +49,23 @@ export function ChatTab() {
         <Bar title="Chat" onBack={null} />
       </main>
     );
-  const { computer, agent } = shown;
-  if (agent === null) return <Nobody computer={computer} />;
-  const key = keyOf(computer.id, agent);
-  return <Conversation key={key} at={key} computer={computer} />;
+  const { place, agent } = shown;
+  if (agent === null) return <Nobody place={place} />;
+  const key = keyOf(place.id, agent);
+  return <Conversation key={key} at={key} place={place} />;
 }
 
-/** Chat on a computer where nobody answers until the person chooses. */
-function Nobody({ computer }: { computer: Computer }) {
-  const desk = useLive((s) => s.desks[computer.id]);
-  const outbox = useChats((s) => s.outboxes[computer.id] ?? NO_MESSAGES);
-  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => partsOf(key).place === computer.id));
-  const offers = !!desk?.floor && agentsOn(desk).length > 0;
+/** Chat in a place where nobody answers until the person chooses. */
+function Nobody({ place }: { place: Place }) {
+  const desk = useLive((s) => s.desks[place.id]);
+  const name = useNameOf(place);
+  const outbox = useChats((s) => s.outboxes[place.id] ?? NO_MESSAGES);
+  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => partsOf(key).place === place.id));
+  const offers = !!(isWorkspace(place) ? desk?.agents : desk?.floor) && agentsOn(desk).length > 0;
   return (
     <main className="screen">
-      <Bar title="Chat" note={computer.name} onBack={null} action={!offers && <ChooseButton marked={elsewhere} />} />
-      <TroubleCard computer={computer} strip />
+      <Bar title="Chat" note={name} onBack={null} action={!offers && <ChooseButton marked={elsewhere} />} />
+      <PlaceTrouble place={place} />
       {offers ? (
         <>
           <Empty title="Who do you want to talk to?" />
@@ -72,26 +75,26 @@ function Nobody({ computer }: { computer: Computer }) {
           {elsewhere && <p className="problem">{UNSETTLED}.</p>}
         </>
       ) : (
-        <NoAgents computer={computer} desk={desk} />
+        <NoAgents place={place} desk={desk} />
       )}
-      <Unsent computer={computer} box={outbox} named />
+      <Unsent place={place} box={outbox} named />
     </main>
   );
 }
 
-/** Reads again while an answer is on its way: a phone hears that one came,
- *  not each word as it's written. */
-const useListening = (computer: Computer, key: string, on: boolean): void =>
+/** Reads again while an answer is on its way from a computer: its phone
+ *  hears that one came, not each word as it's written. */
+const useListening = (place: Place, key: string, on: boolean): void =>
   useEffect(() => {
-    if (!on || computer.link !== "online") return;
+    if (!on || isWorkspace(place) || !isReached(place)) return;
     let times = 0;
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void readChat(key);
-      if (++times % FLOOR_EVERY === 0) void readFloor(computer.id);
+      if (++times % FLOOR_EVERY === 0) void readFloor(place.id);
     }, LISTEN_MS);
     return () => clearInterval(timer);
-  }, [computer, key, on]);
+  }, [place, key, on]);
 
 const hearFront = (heard: () => void): (() => void) => {
   document.addEventListener("visibilitychange", heard);
@@ -114,60 +117,128 @@ const useAwaited = (last: ChatMessage | undefined): boolean => {
   return awaited !== null;
 };
 
-function Conversation({ at, computer }: { at: string; computer: Computer }) {
-  const { id, name: place } = computer;
+/** What the phone knows of an agent at work on an answer. */
+interface Work {
+  working: boolean;
+  /** Whether it's `thinking` about one; `unsure` when that can't be told. */
+  shows: "thinking" | "unsure" | null;
+  /** What it does, when that's known. */
+  step: string | null;
+}
+
+/** An agent's work, as its computer says when it's asked. */
+const useComputerWork = (place: Place, at: string, { boss, doing }: Agent, { taken }: Chat): Work => {
+  const reading = useLive((s) => s.fresh[place.id]?.floor);
+  const isRead = reading === "read";
+  const thinking = isRead && doing !== null;
+  useEffect(() => {
+    if (thinking) begun(at);
+  }, [at, thinking]);
+  const lost = !isReached(place) || reading === "failed";
+  const busy = doing !== null || taken !== null;
+  return {
+    working: thinking || (isRead && boss?.state === "working"),
+    shows: thinking || (taken !== null && !lost) ? "thinking" : busy && lost ? "unsure" : null,
+    step: thinking ? doing.now : null,
+  };
+};
+
+/** What `pick` takes of a conversation's line: something plain, so that each
+ *  word its agent writes doesn't draw the conversation anew. */
+const useOfLine = <T extends string | boolean | null>(at: string, pick: (line: Line) => T): T => useLines((s) => pick(s[at] ?? SILENT));
+
+const isAtWork = (line: Line): boolean => liveIn(line).length > 0;
+const isStalled = ({ turns }: Line): boolean => Object.values(turns).some((t) => t.state === "stalled");
+const stepOf = (line: Line): string | null => {
+  const { phase, step } = liveIn(line).at(-1)?.working ?? {};
+  return phase === "sending" ? null : (step ?? null);
+};
+
+/** An agent's work, as its workspace says while it goes on. */
+const useWorkspaceWork = (place: Place, at: string, { reach }: Agent): Work => {
+  const isOn = isWorkspace(place) && reach !== "gone";
+  useEffect(() => (isOn ? follow(at) : undefined), [at, isOn]);
+  const working = useOfLine(at, isAtWork);
+  const stalled = useOfLine(at, isStalled);
+  const step = useOfLine(at, stepOf);
+  return { working, shows: working ? "thinking" : stalled ? "unsure" : null, step };
+};
+
+/** What an agent of a workspace writes, as it does, but for what is `shown` as
+ *  kept already. */
+const Written = memo(function Written({ at, shown }: { at: string; shown: ReadonlySet<string> }) {
+  const turns = useLines((s) => (s[at] ?? SILENT).turns);
+  return Object.values(turns)
+    .filter((t) => t.text.trim() !== "" && !(t.replyId && shown.has(t.replyId)))
+    .map((t) => (
+      <article key={t.ref} className="reply" aria-live="off" aria-label="Reply, as it’s written">
+        <Reply at={at} id={t.ref} text={t.text} practised={false} />
+      </article>
+    ));
+});
+
+function Conversation({ at, place }: { at: string; place: Place }) {
+  const { id } = place;
+  const remote = isWorkspace(place);
+  const placeName = useNameOf(place);
   const chat = useChats((s) => s.chats[at] ?? NO_CHAT);
   const outbox = useChats((s) => s.outboxes[id] ?? NO_MESSAGES);
   const agentId = partsOf(at).id;
   const box = outbox.filter((m) => m.agent === agentId);
   const desk = useLive((s) => s.desks[id]);
   const agent = agentOn(desk, agentId, chat.name);
-  const { boss, reach, doing } = agent;
+  const { boss, reach } = agent;
   const name = agent.name ?? "This agent";
-  const reading = useLive((s) => s.fresh[id]?.floor);
-  const isRead = reading === "read";
+  const onComputer = useComputerWork(place, at, agent, chat);
+  const onWorkspace = useWorkspaceWork(place, at, agent);
+  const { working, shows, step } = remote ? onWorkspace : onComputer;
+  const asked = useOfLine(at, (line) => line.asked);
+  const idle = useOfLine(at, isIdle);
+  const confirming = useOfLine(at, (line) => !line.features || confirms(line));
+  const isRead = useLive((s) => s.fresh[id]?.floor === "read");
   const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => key === at));
-  const online = computer.link === "online";
+  const online = isReached(place);
   const read = chat.read ?? NOTHING_READ;
-  const messages = shownIn(read.messages);
-  const cards = useMemo(() => cardsIn(shownIn(read.messages)), [read.messages]);
-  const missing = useMissing(computer, cards);
+  const messages = useMemo(() => shownIn(read.messages), [read.messages]);
+  const ids = useMemo(() => new Set(messages.map((m) => m.id)), [messages]);
+  const cards = useMemo(() => {
+    const cards = cardsIn(messages);
+    return remote ? answeredElsewhere(cards) : cards;
+  }, [messages, remote]);
+  const missing = useMissing(place, cards);
   const last = messages.at(-1);
-  const thinking = isRead && doing !== null;
-  const working = thinking || (isRead && boss?.state === "working");
-  useEffect(() => {
-    if (thinking) begun(at);
-  }, [at, thinking]);
-  const busy = doing !== null || chat.taken !== null;
-  const lost = !online || reading === "failed";
-  const shows = thinking || (chat.taken !== null && !lost) ? "thinking" : busy && lost ? "unsure" : null;
   const [stopAsked, askStop] = useState(false);
   const [stopNews, setStopNews] = useState<string | null>(null);
   useEffect(() => {
+    if (working) setStopNews(null);
+  }, [working]);
+  useEffect(() => {
     if (online) resume(at);
   }, [at, online]);
-  useListening(computer, at, useAwaited(last) || working || chat.taken !== null);
+  useListening(place, at, useAwaited(last) || working || chat.taken !== null);
   const [atEnd, setAtEnd] = useState(true);
   const covered = useNav((s) => s.over.length > 0);
   const inView = useInFront() && atEnd && !covered;
   useEffect(() => {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
-  const days = daysOver(messages);
+  const days = useMemo(() => daysOver(messages), [messages]);
   const lastTheirs = messages.findLastIndex((m) => m.role === "user");
   const unsent = box.length > 0;
   const formsDone = useMemo(() => {
     const unsent = outbox.filter((m) => m.agent === agentId).map((m) => ({ id: m.id, role: "user" as const, content: m.text }));
     return formsAnswered([...read.messages, ...unsent]);
   }, [read.messages, outbox, agentId]);
-  const canWrite = reach !== "readOnly" && reach !== "gone";
+  const onlyReads = remote && !confirming;
+  const canWrite = reach !== "readOnly" && reach !== "gone" && !onlyReads;
+  const unanswered = remote && canWrite && idle && !chat.stopping && !chat.checking && box.length === 0 ? lastUnanswered(read.messages) : null;
   const submit = useCallback((summary: string, values: Record<string, unknown>) => answerForm(at, formAnswer(summary, values)), [at]);
 
   return (
     <main className="screen chat">
       <Bar
         title={name}
-        note={working ? `Working · ${place}` : place}
+        note={working ? `Working · ${placeName}` : placeName}
         mark={<Mark name={name} small />}
         onBack={null}
         action={
@@ -177,21 +248,48 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
           </>
         }
       />
-      <TroubleCard computer={computer} strip />
+      <PlaceTrouble place={place} />
       <Log label={`Conversation with ${name}`} first={messages[0]?.id} own={box.at(-1)?.id} onEnd={setAtEnd}>
         {read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
-        {messages.length === 0 && box.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} />}
+        {messages.length === 0 && box.length === 0 && chat.asides.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} remote={remote} />}
+        <Asides at={at} asides={chat.asides.filter((a) => a.after === null || !ids.has(a.after))} />
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message at={at} computer={computer} card={cards.get(m.id)} missing={isIn(missing, cards.get(m.id))} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
+            <Message at={at} place={place} card={cards.get(m.id)} missing={isIn(missing, cards.get(m.id))} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
+            <Asides at={at} asides={chat.asides.filter((a) => a.after === m.id)} />
           </Fragment>
         ))}
-        <Unsent computer={computer} box={box} />
-        {shows === "thinking" && <Thinking name={name} step={thinking ? doing.now : null} />}
+        {unanswered && (
+          <div className="outgoing">
+            <p className="problem" role="status">
+              Sent, but not answered{chat.why && `: ${chat.why}`}
+            </p>
+            {unanswered.isWhole ? (
+              <button type="button" className="link" onClick={() => void askAgain(at, unanswered)}>
+                Send again
+              </button>
+            ) : (
+              <p className="muted">Part of it was private and wasn’t kept. Write it again to send it.</p>
+            )}
+          </div>
+        )}
+        <Unsent place={place} box={box} />
+        {chat.checking && (
+          <p className="muted note" role="status">
+            Seeing whether {name} is still working on it…
+          </p>
+        )}
+        <Written at={at} shown={ids} />
+        {shows === "thinking" && <Thinking name={name} step={step} />}
         {shows === "unsure" && (
           <p className="muted note" aria-live="off">
             {unsure(name)}
+          </p>
+        )}
+        {asked && (
+          <p className="muted note" role="status">
+            {askedWords(name, asked)}
           </p>
         )}
         {isRead && boss?.paused && <p className="muted note">{boss.paused}</p>}
@@ -208,15 +306,15 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
       {canWrite ? <Composer to={name} at={at} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
-          <p>It stops what it’s doing now. Its sessions carry on.</p>
-          {computer.mayRun !== true && <p>You may need your computer to start it again.</p>}
+          <p>It stops what it’s doing now.{!remote && " Its sessions carry on."}</p>
+          {!remote && place.mayRun !== true && <p>You may need your computer to start it again.</p>}
           <Button
             kind="danger"
             onPress={() => {
               askStop(false);
               void stopAgent(at).then((stopped) => {
-                setStopNews(stopped === null ? null : stopped ? `You stopped ${name}.` : `${name} had already finished.`);
-                return Promise.all([readFloor(id), readChat(at)]);
+                setStopNews(stopNewsOf(name, stopped));
+                return remote ? undefined : Promise.all([readFloor(id), readChat(at)]);
               });
             }}
           >
@@ -228,6 +326,31 @@ function Conversation({ at, computer }: { at: string; computer: Computer }) {
     </main>
   );
 }
+
+const stopNewsOf = (name: string, stopped: Awaited<ReturnType<typeof stopAgent>>): string | null => {
+  if (stopped === "asked") return `You asked ${name} to stop.`;
+  if (stopped === null) return null;
+  return stopped ? `You stopped ${name}.` : `${name} had already finished.`;
+};
+
+/** What an agent asked that can't be answered here, and where it can. */
+const askedWords = (name: string, asked: Asked): string =>
+  asked === "approval" ? `${name} asked for an approval. Answer it in Desk on your computer.` : `${name} needs you to sign in to something. Do that in Desk on your computer.`;
+
+/** What a workspace answered by itself, which only this phone still shows. */
+const Asides = ({ at, asides }: { at: string; asides: readonly Aside[] }) =>
+  asides.map((a) => (
+    <Fragment key={a.at}>
+      <article className="bubble" aria-label={`You, ${clock(a.at)}`}>
+        <p>{a.asked}</p>
+      </article>
+      {a.answer.trim() !== "" && (
+        <article className="reply" aria-label={`Reply, ${clock(a.at)}`}>
+          <Reply at={at} id={a.at} text={a.answer} practised={false} />
+        </article>
+      )}
+    </Fragment>
+  ));
 
 const unsure = (name: string): string => `This phone can’t tell whether ${name} is still working.`;
 
@@ -245,7 +368,8 @@ const Thinking = ({ name, step }: { name: string; step?: string | null }) => (
 );
 
 /** Why a conversation shows nothing. */
-function Quiet({ agent: { boss, reach }, name, chat, online }: { agent: Agent; name: string; chat: Chat; online: boolean }) {
+function Quiet({ agent: { boss, reach }, name, chat, online, remote }: { agent: Agent; name: string; chat: Chat; online: boolean; remote: boolean }) {
+  if (chat.read && reach === "takes" && remote) return <Empty title={`Say something to ${name}`}>It answers here. When it needs your approval, give it in Desk on your computer.</Empty>;
   if (chat.read && reach === "takes") return <Empty title={`Say something to ${name}`}>{boss ? "It runs your sessions and answers here." : "It answers here."}</Empty>;
   if (chat.read) return <Empty title="Nothing said yet" />;
   if (reach === "gone") return <Empty title="This phone kept nothing of this conversation" />;
@@ -255,18 +379,26 @@ function Quiet({ agent: { boss, reach }, name, chat, online }: { agent: Agent; n
 
 /** Why there is nowhere to write to an agent, and letting go of one that is
  *  gone. */
-function Unreached({ at, name, place, reach, box }: { at: string; name: string; place: string; reach: "readOnly" | "gone"; box: Outbox }) {
+function Unreached({ at, name, place, reach, box }: { at: string; name: string; place: Place; reach: Agent["reach"]; box: Outbox }) {
   const [asked, ask] = useState(false);
+  const placeName = useNameOf(place);
+  const remote = isWorkspace(place);
+  if (reach !== "readOnly" && reach !== "gone")
+    return (
+      <p className="strip" role="status">
+        You can only read here: {placeName} can’t confirm messages from a phone. Write to {name} in Desk on your computer.
+      </p>
+    );
   if (reach === "readOnly")
     return (
       <p className="strip" role="status">
-        {name} can’t take messages from a phone. Talk to it in Desk on {place}.
+        {name} can’t take messages from a phone. Talk to it in Desk on {remote ? "your computer" : placeName}.
       </p>
     );
   return (
     <>
       <p className="strip" role="status">
-        {name} is no longer on {place}. Choose another agent to talk to.
+        {name} is no longer {remote ? "in" : "on"} {placeName}. Choose another agent to talk to.
       </p>
       <Button onPress={() => ask(true)}>Remove from this phone</Button>
       {asked && (
@@ -290,7 +422,7 @@ const isIn = (missing: ReadonlySet<string>, card: CardOf | undefined): boolean =
 
 interface Shown {
   at: string;
-  computer: Computer;
+  place: Place;
   message: ChatMessage;
   card?: CardOf;
   /** Whether what it asks isn't in the person's list. */
@@ -302,12 +434,12 @@ interface Shown {
   submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
 }
 
-const Message = memo(function Message({ at, computer, card, missing, message: m, answered, practised, submit }: Shown) {
+const Message = memo(function Message({ at, place, card, missing, message: m, answered, practised, submit }: Shown) {
   const mine = m.role === "user";
   return (
     <article className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
-      {card && <Card computer={computer} message={m} card={card} missing={missing} writable={!!submit} />}
+      {card && <Card place={place} message={m} card={card} missing={missing} writable={!!submit} />}
       {m.attachments?.map((a) => (
         <p key={a.artifact_id} className="muted">
           {a.filename || "A file"} · open it on your computer
@@ -326,30 +458,33 @@ const STANDS: Record<Outgoing["state"], string> = {
   unsure: "May already have been sent",
 };
 
+/** One that a workspace wouldn't take yet, so this phone has it still. */
+const NOT_YET = "Waiting to send: it’s still busy";
+
 /** What the person wrote that the conversation doesn't show yet; `named`,
  *  with who each is for. */
-const Unsent = ({ computer, box, named = false }: { computer: Computer; box: Outbox; named?: boolean }) => (
+const Unsent = ({ place, box, named = false }: { place: Place; box: Outbox; named?: boolean }) => (
   <>
     {box.map((m) => (
-      <Waiting key={m.id} computer={computer} message={m} named={named} />
+      <Waiting key={m.id} place={place} message={m} named={named} />
     ))}
-    {computer.link !== "online" && box.some((m) => m.state === "waiting") && (
-      <p className="muted note">What waits here goes when {computer.name} is back.</p>
+    {!isReached(place) && box.some((m) => m.state === "waiting") && (
+      <p className="muted note">What waits here goes when {nameOf(place)} is back.</p>
     )}
   </>
 );
 
-function Waiting({ computer, message: m, named }: { computer: Computer; message: Outgoing; named: boolean }) {
-  const key = keyOf(computer.id, m.agent);
+function Waiting({ place, message: m, named }: { place: Place; message: Outgoing; named: boolean }) {
+  const key = keyOf(place.id, m.agent);
   const was = useChats((s) => s.chats[key]?.name ?? null);
-  const desk = useLive((s) => s.desks[computer.id]);
+  const desk = useLive((s) => s.desks[place.id]);
   const to = agentOn(desk, m.agent, was);
   return (
     <div className="outgoing">
       <p className="bubble">{asRead(m.text)}</p>
       <p className={isTheirs(m) ? "problem" : "muted"} role="status">
         {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
-        {STANDS[m.state]}
+        {m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}
         {m.why && `: ${m.why}`}
       </p>
       {isTheirs(m) && (
