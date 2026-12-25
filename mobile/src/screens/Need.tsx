@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useState } from "react";
 import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
 import { useComputer } from "../computers";
@@ -6,7 +6,7 @@ import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Bar, Button, Empty, Foot, TroubleCard } from "../ui";
-import { ItemAnswers, ItemWords, UseComputer, type Giving } from "../ItemAnswers";
+import { Beside, ItemAnswers, ItemWords, UseComputer, type Giving } from "../ItemAnswers";
 import { answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, sameAsk, titleOf, tooLongHere, toneOf, waitingOn, type Waiting } from "../waiting";
 
 /** One thing waiting on the person, as it was when they opened it, and its
@@ -109,62 +109,69 @@ function Request({ request }: { request: ShownRequest }) {
   );
 }
 
-/** Whether everything above `foot`, which stays in view, has been on the
- *  screen since `shown` was. */
-const useReadToEnd = (foot: RefObject<HTMLElement | null>, shown: string): boolean => {
-  const [read, setRead] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    const look = () => {
-      const last = foot.current?.previousElementSibling;
-      if (last && last.getBoundingClientRect().bottom <= foot.current!.getBoundingClientRect().top + 1) setRead(shown);
-    };
-    look();
-    document.addEventListener("scroll", look, true);
-    window.addEventListener("resize", look);
-    return () => {
-      document.removeEventListener("scroll", look, true);
-      window.removeEventListener("resize", look);
-    };
-  }, [foot, shown]);
-  return read === shown;
+/** The longest command a card of the list shows whole, on its one line. */
+const CARD_LINE = 60;
+
+/** Whether a card of the list shows all `need` asks: no request beyond one
+ *  short command line, and nothing of it hidden. Else it is read first,
+ *  on its own page. */
+export const shownWhole = (need: Need, command: string | null): boolean => {
+  const fields = need.request?.fields ?? [];
+  const short = (v: string) => !v.includes("\n") && v.length <= CARD_LINE;
+  return !need.request?.hidden && fields.every((f) => f.name === "command" && short(f.value)) && (command === null || short(command));
 };
 
-/** Why it takes the computer, when allowing or answering it does. */
-const onlyThere = (need: Need, name: string, how: Answered | undefined): string | null => {
+/** Why it takes the computer, or its terminal, when allowing or answering
+ *  it does. */
+export const onlyThere = (need: Need, name: string, how: Answered | undefined): string | null => {
   if (how?.state === "useComputer") return how.why;
   const there = `Answer it in Desk on ${name}.`;
-  if (need.answer.kind === "terminal") return `This is asked in the session’s own terminal. ${there}`;
+  if (need.answer.kind === "terminal" || (need.who.kind === "session" && (need.kind === "question" || !!need.options?.length)))
+    return `Answer it in its terminal on ${name}.`;
   if (need.answer.kind === "reply" || need.options?.length) return there;
   if (tooLongHere(need)) return `This is too long to show here. ${there}`;
   if (mayAskMore(need, need.answer.at)) return `There may be more to this than shows here. Read it all, and allow it, in Desk on ${name}.`;
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };
 
-function FloorAnswers({ computer, need, at, how, giving }: { computer: Computer; need: Need; at: string; how: Answered | undefined; giving: Giving }) {
+/** The answers `need` takes from the phone, each in one tap; `inline`, on
+ *  a card of the list rather than its own page. */
+export function FloorAnswers({
+  computer,
+  need,
+  at,
+  how,
+  giving,
+  inline = false,
+}: {
+  computer: Computer;
+  need: Need;
+  at: string;
+  how: Answered | undefined;
+  giving: Giving;
+  inline?: boolean;
+}) {
   const why = onlyThere(need, computer.name, how);
   const offers = offersOf(need).filter((o) => !why || o.choice !== "allow");
   const { answer } = need;
-  const foot = useRef<HTMLElement>(null);
-  const read = useReadToEnd(foot, need.request?.revision ?? "");
-  const unread = !read && offers.some((o) => o.choice === "allow");
+  const Last = inline ? Beside : Foot;
   return (
     <>
-      {why && <UseComputer>{why}</UseComputer>}
+      {why && (inline ? <p className="muted">{why}</p> : <UseComputer>{why}</UseComputer>)}
       {answer.kind === "decide" && offers.length > 0 && (
-        <Foot ref={foot}>
-          {unread && <p className="muted">Read to the end to allow it.</p>}
+        <Last>
           {offers.map(({ choice, label }) => (
             <Button
               key={choice}
               kind={choice === "allow" ? "main" : "plain"}
               busy={giving.busy}
-              disabled={giving.away || (choice === "allow" && unread)}
+              disabled={giving.away}
               onPress={() => giving.settle(decide(computer.id, at, answerTo(need, answer.at, choice), choice))}
             >
               {label}
             </Button>
           ))}
-        </Foot>
+        </Last>
       )}
     </>
   );

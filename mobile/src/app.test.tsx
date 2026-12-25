@@ -27,14 +27,16 @@ const open = async (...computers: [Computer, SharedHub, string][]): Promise<void
 };
 
 const hubOf = (person: Partial<Person>): SharedHub => new SharedHub({ sam: { ...nobody(), ...person } });
-const press = (name: string | RegExp): boolean => fireEvent.click(screen.getByRole("button", { name }));
+/** The screen over the tabs. */
+const over = () => within(document.querySelector<HTMLElement>(".over")!);
+/** What can be pressed now: the screen over the tabs, while one covers them. */
+const front = () => (document.querySelector(".over") ? over() : screen);
+const press = (name: string | RegExp): boolean => fireEvent.click(front().getByRole("button", { name }));
 const tab = (name: RegExp): boolean => fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name }));
 const write = (text: string): void => {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
   press("Send");
 };
-/** The screen over the tabs. */
-const over = () => within(document.querySelector<HTMLElement>(".over")!);
 const saysSent = (hub: SharedHub): (string | undefined)[] => hub.people.sam!.messages.filter((m) => m.from === "user").map((m) => m.text);
 const said = () => native.asked.filter((a) => a.path.endsWith("/say")).map((a) => a.body as { id: string; text: string });
 
@@ -297,8 +299,8 @@ describe("what needs the person", () => {
     await open1(hub);
     fireEvent.click(await screen.findByText("Wants to push to main"));
     press("Allow once");
-    expect(await screen.findByText(/Allow it in Desk on your computer/)).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(await over().findByText(/Allow it in Desk on your computer/)).toBeDefined();
+    expect(over().queryByRole("button", { name: "Allow once" })).toBeNull();
     press("Don’t allow");
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
   });
@@ -355,26 +357,34 @@ describe("what needs the person", () => {
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
   });
 
-  it("allows a long request only once its end was on the screen", async () => {
-    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return this.className === "foot" ? new DOMRect(0, 500, 0, 100) : new DOMRect(0, 0, 0, 2_000);
-    });
-    await open1(hubOf({ needs: [run({ request: request("long") })] }));
-    fireEvent.click(await screen.findByText("Run this command?"));
-    const allow = () => screen.getByRole<HTMLButtonElement>("button", { name: "Allow once" });
-    expect(allow().disabled).toBe(true);
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Don’t allow" }).disabled).toBe(false);
-    rects.mockRestore();
-    fireEvent.scroll(document.querySelector(".footed")!);
-    expect(allow().disabled).toBe(false);
-    expect(screen.queryByText("Read to the end to allow it.")).toBeNull();
+  it("is allowed from its card in one tap when the card shows all it asks", async () => {
+    const hub = hubOf({ needs: [run({ request: request("npm test", { revision: "r1" }) })] });
+    await open1(hub);
+    const card = within(await screen.findByRole("region", { name: "Run this command?" }));
+    expect(card.getByText("In ~/code/shop")).toBeDefined();
+    fireEvent.click(card.getByRole("button", { name: "Allow once" }));
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+    expect(hub.people.sam!.needs).toEqual([]);
+    expect(native.asked.find((a) => a.path === "/api/desk/needs/decide")?.body).toMatchObject({ choice: "allow", at: { revision: "r1" } });
+  });
+
+  it("is read first on its own page when its card can’t show it whole, and allowed there without reading to the end", async () => {
+    const hub = hubOf({ needs: [run({ request: request("npm test\nrm -rf build") })] });
+    await open1(hub);
+    const card = within(await screen.findByRole("region", { name: "Run this command?" }));
+    expect(card.queryByRole("button", { name: "Allow once" })).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: "Read it first" }));
+    expect(over().getByText(/rm -rf build/).tagName).toBe("PRE");
+    expect(over().getByRole<HTMLButtonElement>("button", { name: "Allow once" }).disabled).toBe(false);
+    press("Allow once");
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
   });
 
   it("never offers to allow what a phone never can", async () => {
     await open1(hubOf({ needs: [need("a", { ask: "Paused", answer: { kind: "decide", at: { kind: "breaker", subject: "x" } } })] }));
     fireEvent.click(await screen.findByText("Paused"));
-    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Keep paused" })).toBeDefined();
+    expect(over().queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(over().getByRole("button", { name: "Keep paused" })).toBeDefined();
   });
 
   it("says so when it was answered elsewhere first", async () => {
@@ -390,31 +400,50 @@ describe("what needs the person", () => {
     await open1(hubOf({ needs: [need("a", { ask: "read the inbox" })] }));
     fireEvent.click(await screen.findByText("Wants to read the inbox"));
     act(() => native.set("mac", { link: "offline" }));
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Allow once" }).disabled).toBe(true));
+    await waitFor(() => expect(over().getByRole<HTMLButtonElement>("button", { name: "Allow once" }).disabled).toBe(true));
   });
 
-  it("takes a decision from the boss’s list", async () => {
-    const hub = hubOf({ items: [item("i", { title: "Which plan?", choices: [{ label: "Monthly", suggested: true }, { label: "Yearly", suggested: false }] })] });
+  it("takes a decision from the boss’s list in one tap", async () => {
+    const hub = hubOf({ items: [item("i", { title: "Which plan?", revision: "r1", choices: [{ label: "Monthly", suggested: true }, { label: "Yearly", suggested: false }] })] });
     await open1(hub);
     fireEvent.click(await screen.findByText("Which plan?"));
-    expect(over().getByRole<HTMLInputElement>("radio", { name: /Monthly/ }).checked).toBe(true);
-    fireEvent.click(over().getByRole("radio", { name: /Yearly/ }));
+    expect(over().getByRole("button", { name: /Monthly/ }).className).toContain("suggests");
     expect(native.asked.some((a) => a.method === "POST")).toBe(false);
-    press("Answer");
+    press(/Yearly/);
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
-    expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Yearly" } });
+    expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Yearly", revision: "r1" } });
+  });
+
+  it("is answered from its card in the list, in one tap", async () => {
+    const hub = hubOf({ items: [item("i", { title: "Which plan?", choices: [{ label: "Monthly", suggested: true }, { label: "Yearly", suggested: false }] })] });
+    await open1(hub);
+    const card = within(await screen.findByRole("region", { name: "Which plan?" }));
+    expect(card.queryByRole("button", { name: "Tomorrow" })).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: /Monthly/ }));
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+    expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: "Monthly" } });
+  });
+
+  it("is done from its card when it is the person’s own to do", async () => {
+    const hub = hubOf({ items: [item("i", { title: "Renew the domain", forYou: true })] });
+    await open1(hub);
+    const card = within(await screen.findByRole("region", { name: "Renew the domain" }));
+    fireEvent.click(card.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(native.asked.find((a) => a.path.includes("/needs-you/i"))?.path).toBe("/api/desk/needs-you/i/done"));
   });
 
   it.each([
-    ["a request to talk", { title: "Robin wants to talk to Alex’s helper", talk: { id: "t" }, choices: [{ label: "Allow once", suggested: false }] }],
-    ["a Slack message to send", { title: "Alex’s helper wants to post to #general, as you", draft: { id: "d" }, choices: [{ label: "Send", suggested: false }, { label: "Don't send", suggested: false }] }],
-  ])("leaves to Desk %s, which only its own card there settles", async (_, asked) => {
+    ["a request to talk", { title: "Robin wants to talk to Alex’s helper", talk: { id: "t" }, choices: [{ label: "Allow once", suggested: false }, { label: "No", suggested: false }] }, "No"],
+    ["a Slack message to send", { title: "Alex’s helper wants to post to #general, as you", draft: { id: "d" }, choices: [{ label: "Send", suggested: false }, { label: "Don't send", suggested: false }] }, "Send"],
+    ["a session’s decision", { title: "Merge the billing fix?", session: "s-1", choices: [{ label: "Merge", suggested: true }] }, "Merge"],
+  ])("answers %s by its own choices, never sending it to Desk", async (_, asked, pick) => {
     await open1(hubOf({ items: [item("i", asked)] }));
     fireEvent.click(await screen.findByText(asked.title));
-    expect(over().getByText("Answer this in Desk on Sam’s MacBook.")).toBeDefined();
-    expect(over().queryByRole("button", { name: /Answer|Dismiss|Send/i })).toBeNull();
-    expect(over().queryByRole("radio")).toBeNull();
+    expect(over().queryByText("Answer this in Desk on Sam’s MacBook.")).toBeNull();
     expect(over().getByRole("button", { name: "Tomorrow" })).toBeDefined();
+    press(new RegExp(`^${pick}`));
+    expect(await screen.findByText("Nothing needs you")).toBeDefined();
+    expect(native.asked.find((a) => a.path.includes("/needs-you/i"))).toMatchObject({ path: "/api/desk/needs-you/i/answer", body: { answer: pick } });
   });
 
   it("answers an item only as it was read", async () => {
@@ -423,11 +452,11 @@ describe("what needs the person", () => {
     await open1(hub);
     fireEvent.click(await screen.findByText("Hide it for a day?"));
     hub.people.sam!.items = [asked("Hide it for good?", "r2")];
-    press("Answer");
+    press(/^Yes/);
     press(await over().findByRole("button", { name: "Show it as it is now" }).then((b) => b.textContent!));
     expect(over().getByText("Hide it for good?")).toBeDefined();
     expect(hub.people.sam!.items).toHaveLength(1);
-    press("Answer");
+    press(/^Yes/);
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
     expect(native.asked.filter((a) => a.path.endsWith("/i/answer")).map((a) => a.body)).toEqual([
       { answer: "Yes", revision: "r1" },
@@ -554,7 +583,7 @@ describe("an answer", () => {
     act(() => hub.change("sam", () => ({ needs: [batch("1", "2", "3")] })));
     expect(await screen.findByText("This changed while you had it open.")).toBeDefined();
     expect(over().getByText("Wants to archive 2 emails")).toBeDefined();
-    expect(screen.queryByRole("button", { name: /Approve all/ })).toBeNull();
+    expect(over().queryByRole("button", { name: /Approve all/ })).toBeNull();
     press("Show it as it is now");
     press("Approve all 3");
     await waitFor(() => expect(hub.people.sam!.needs).toEqual([]));
@@ -579,8 +608,13 @@ describe("an answer", () => {
     fireEvent.click(await screen.findByText("Which shops should search cover first?"));
     expect(over().getByText("Every shop")).toBeDefined();
     expect(over().getByText("It chose: The UK shop, if nobody answers")).toBeDefined();
-    expect(over().getByText("Answer it in Desk on Sam’s MacBook.")).toBeDefined();
+    expect(over().getByText("Answer it in its terminal on Sam’s MacBook.")).toBeDefined();
     expect(over().queryByRole("button", { name: /Allow/ })).toBeNull();
+    press("Back");
+    const card = within(screen.getByRole("region", { name: "Which shops should search cover first?" }));
+    expect(card.getByText("Its options: The UK shop · Every shop")).toBeDefined();
+    expect(card.getByText("Answer it in its terminal on Sam’s MacBook.")).toBeDefined();
+    expect(card.queryByRole("button", { name: /^(Allow|The UK shop|Every shop)/ })).toBeNull();
   });
 
   it("is given knowing the whole command, or the work it came from", async () => {
@@ -886,12 +920,11 @@ describe("a card in a chat", () => {
     const asked = item("i", { title: "Which plan?", what: "Which plan? Both renew by themselves.", choices: YES_NO, revision: "r1" });
     const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked] });
     expect(await log().findByText("Both renew by themselves.")).toBeDefined();
-    fireEvent.click(log().getByRole("radio", { name: /Yearly/ }));
     hub.settles = { state: "answered", result: "You answered: Yearly" };
-    fireEvent.click(log().getByRole("button", { name: "Answer" }));
-    fireEvent.click(log().getByRole("button", { name: "Answer" }));
+    fireEvent.click(log().getByRole("button", { name: /Yearly/ }));
+    fireEvent.click(log().getByRole("button", { name: /Yearly/ }));
     expect(await log().findByText("You answered: Yearly")).toBeDefined();
-    expect(log().queryByRole("radio")).toBeNull();
+    expect(log().queryByRole("button", { name: /Yearly/ })).toBeNull();
     expect(acts()).toEqual([{ path: "/api/desk/needs-you/i/answer", body: { answer: "Yearly", revision: "r1" } }]);
   });
 
@@ -906,7 +939,7 @@ describe("a card in a chat", () => {
 
   it("shows as answered when that was on the computer", async () => {
     const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [item("i", { choices: YES_NO })] });
-    await log().findByRole("button", { name: "Answer" });
+    await log().findByRole("button", { name: /Monthly/ });
     act(() => hub.change("sam", () => ({ items: [item("i", { state: "answered", result: "You answered: Monthly" })] })));
     expect(await log().findByText("You answered: Monthly")).toBeDefined();
     expect(log().queryByRole("button")).toBeNull();
@@ -918,7 +951,7 @@ describe("a card in a chat", () => {
     act(() => hub.change("sam", () => ({ messages: [says("**Needs you.** Which plan?", asks())] as Person["messages"] })));
     expect(await log().findByText("This isn’t in Needs you now. See it in Desk on Sam’s MacBook.")).toBeDefined();
     act(() => hub.change("sam", () => ({ items: [item("i", { choices: YES_NO })] })));
-    expect(await log().findByRole("button", { name: "Answer" })).toBeDefined();
+    expect(await log().findByRole("button", { name: /Monthly/ })).toBeDefined();
     expect(log().queryByText(/isn’t in Needs you/)).toBeNull();
   });
 
@@ -926,15 +959,15 @@ describe("a card in a chat", () => {
     native.saved.set("mac/desk", JSON.stringify({ items: [item("i", { choices: YES_NO })] }));
     native.saved.set("mac/chat", JSON.stringify({ agents: { desk: { name: "Desk", used: 1, read: { messages: [{ id: "card-1", role: "assistant", content: "Which plan?", at: "2026-12-25T08:13:00Z", status: "complete", tools: [], desk: asks() }], before: null } } } }));
     await chat({}, { link: "asleep" });
-    expect((await log().findByRole<HTMLButtonElement>("button", { name: "Answer" })).disabled).toBe(true);
+    expect((await log().findByRole<HTMLButtonElement>("button", { name: /Monthly/ })).disabled).toBe(true);
   });
 
   it("says when an answer wasn’t taken, and offers it again", async () => {
     const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [item("i", { choices: YES_NO })] });
     hub.fails.set("POST /api/desk/needs-you/i/answer", { status: 500, body: { error: "It couldn’t be saved." } });
-    fireEvent.click(await log().findByRole("button", { name: "Answer" }));
+    fireEvent.click(await log().findByRole("button", { name: /Monthly/ }));
     expect(await log().findByRole("alert")).toBeDefined();
-    expect(log().getByRole<HTMLButtonElement>("button", { name: "Answer" }).disabled).toBe(false);
+    expect(log().getByRole<HTMLButtonElement>("button", { name: /Monthly/ }).disabled).toBe(false);
   });
 
   it.each([
@@ -954,14 +987,13 @@ describe("a card in a chat", () => {
   it("isn’t answered as something else than was read", async () => {
     const asked = (title: string, revision: string) => item("i", { title, what: title, revision, choices: YES_NO });
     const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked("Which plan?", "r1")] });
-    fireEvent.click(await log().findByRole("radio", { name: /Yearly/ }));
+    await log().findByRole("button", { name: /Yearly/ });
     act(() => hub.change("sam", () => ({ items: [asked("Cancel which plan?", "r2")] })));
     fireEvent.click(await log().findByRole("button", { name: "Show it as it is now" }));
     expect(log().getByText("Cancel which plan?")).toBeDefined();
     expect(acts()).toEqual([]);
     hub.people.sam!.items = [asked("Cancel both plans?", "r3")];
-    fireEvent.click(log().getByRole("radio", { name: /Yearly/ }));
-    fireEvent.click(log().getByRole("button", { name: "Answer" }));
+    fireEvent.click(log().getByRole("button", { name: /Yearly/ }));
     fireEvent.click(await log().findByRole("button", { name: "Show it as it is now" }));
     expect(log().getByText("Cancel both plans?")).toBeDefined();
     expect(acts().map((a) => a.body)).toEqual([{ answer: "Yearly", revision: "r2" }]);
@@ -970,14 +1002,14 @@ describe("a card in a chat", () => {
   it("is answered only where it was asked last", async () => {
     const again = says("**Still waiting on you.** Which plan?", asks(), { id: "card-2" });
     await chat({ messages: [says("**Needs you.** Which plan?", asks()), again], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
-    expect(await log().findAllByRole("button", { name: "Answer" })).toHaveLength(1);
-    expect(within(log().getAllByRole("article")[1]!).getByRole<HTMLInputElement>("radio", { name: /Monthly/ }).checked).toBe(true);
+    expect(await log().findAllByRole("button", { name: /Monthly/ })).toHaveLength(1);
+    expect(within(log().getAllByRole("article")[1]!).getByRole("button", { name: /Monthly/ }).className).toContain("suggests");
   });
 
   it("is answered from a line about another channel too", async () => {
     const line = says("**Billing** · needs you: Which plan?", {}, { mark: { pointer: { conversation: "billing", updates: 1, itemId: "i" } } });
     await chat({ messages: [line], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
-    expect(await log().findByRole("button", { name: "Answer" })).toBeDefined();
+    expect(await log().findByRole("button", { name: /Monthly/ })).toBeDefined();
   });
 
   it("says to write when it offers no answers", async () => {
@@ -994,11 +1026,11 @@ describe("a card in a chat", () => {
 
   it("says an answer was sent when the list can’t be read after", async () => {
     const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
-    const answer = await log().findByRole("button", { name: "Answer" });
+    const answer = await log().findByRole("button", { name: /Monthly/ });
     hub.fails.set("GET /api/desk/needs-you", { status: 500, body: { error: "unavailable" } });
     fireEvent.click(answer);
     expect(await log().findByText("Sent to Sam’s MacBook.")).toBeDefined();
-    expect(log().queryByRole("button", { name: "Answer" })).toBeNull();
+    expect(log().queryByRole("button", { name: /Monthly/ })).toBeNull();
   });
 
   it("doesn’t take a later failure to read for an answer", async () => {
@@ -1016,7 +1048,7 @@ describe("a card in a chat", () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     await act(async () => void (await Promise.resolve()));
     expect(log().queryByText(/^Sent to/)).toBeNull();
-    expect(log().getByRole("button", { name: "Answer" })).toBeDefined();
+    expect(log().getByRole("button", { name: /Monthly/ })).toBeDefined();
   });
 
   it("goes on from what came of it, but never takes the person from what they write", async () => {
@@ -1025,12 +1057,12 @@ describe("a card in a chat", () => {
     const hub = await chat({ messages: [ask("i"), ask("j")], items: [asked("i"), asked("j")] });
     const card = async (n: number) => within(await waitFor(() => log().getAllByRole("region")[n]!));
     hub.settles = { state: "answered", result: "You answered: Monthly" };
-    const first = (await card(0)).getByRole("button", { name: "Answer" });
+    const first = (await card(0)).getByRole("button", { name: /Monthly/ });
     first.focus();
     fireEvent.click(first);
     await waitFor(() => expect(document.activeElement?.textContent).toBe("You answered: Monthly"));
     const box = screen.getByRole("textbox");
-    fireEvent.click((await card(1)).getByRole("button", { name: "Answer" }));
+    fireEvent.click((await card(1)).getByRole("button", { name: /Monthly/ }));
     box.focus();
     await waitFor(() => expect(log().getAllByText("You answered: Monthly")).toHaveLength(2));
     expect(document.activeElement).toBe(box);

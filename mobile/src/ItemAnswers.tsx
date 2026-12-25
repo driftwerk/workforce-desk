@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Need as Item, NeedAct } from "../../src/needs/api";
 import { actOn } from "./live";
 import type { Computer } from "./native";
@@ -17,7 +17,7 @@ export const UseComputer = ({ children }: { children: ReactNode }) => (
   </section>
 );
 
-const Beside = ({ children }: { children: ReactNode }) => <div className="beside">{children}</div>;
+export const Beside = ({ children }: { children: ReactNode }) => <div className="beside">{children}</div>;
 
 export const ItemWords = ({ item }: { item: Item }) => (
   <>
@@ -27,56 +27,69 @@ export const ItemWords = ({ item }: { item: Item }) => (
   </>
 );
 
-/** The answers `item` takes; `inline`, where it stands among other things
- *  rather than on a page of its own. */
-export function ItemAnswers({ computer, item, at, inline = false, giving: { busy, away, settle } }: { computer: Computer; item: Item; at: string; inline?: boolean; giving: Giving }) {
-  const [picked, pick] = useState<string | null>(item.choices.find((c) => c.suggested)?.label ?? null);
-  const group = useId();
+/** Whether `item` is settled only by its own decision (its choices), never
+ *  put aside as not needed. */
+const decidedOnly = (item: Item): boolean => !!(item.approval || item.plan || item.talk || item.draft);
+
+/** The answers `item` takes, each given in one tap: its choices, the one
+ *  Desk suggests first among equals, and Done for what only the person
+ *  does. `inline`, where it stands among other things rather than on a
+ *  page of its own; `brief`, on a card of the list, without putting it off. */
+export function ItemAnswers({
+  computer,
+  item,
+  at,
+  inline = false,
+  brief = false,
+  giving: { busy, away, settle },
+}: {
+  computer: Computer;
+  item: Item;
+  at: string;
+  inline?: boolean;
+  brief?: boolean;
+  giving: Giving;
+}) {
   const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
-  const decidedOnly = !!(item.approval || item.plan || item.talk || item.draft);
-  const elsewhere = decidedOnly || !!item.session;
-  const chosen = item.choices.some((c) => c.label === picked) ? picked : null;
-  const Last = inline ? Beside : Foot;
+  const Last = inline || brief ? Beside : Foot;
   return (
     <>
-      {elsewhere && <UseComputer>Answer this in Desk on {computer.name}.</UseComputer>}
-      {!elsewhere && item.choices.length > 0 && (
-        <fieldset className="choices" disabled={busy || away}>
-          <legend className="heading">Your answer</legend>
+      {item.choices.length > 0 && (
+        <div className="choices" role="group" aria-label="Your answer">
           {item.choices.map((c) => (
-            <label key={c.label} className="card choice">
-              <input type="radio" name={group} checked={chosen === c.label} onChange={() => pick(c.label)} />
-              <span>
-                <b>{c.label}</b>
-                {c.suggested && <span className="suggested">Suggested</span>}
-                {c.then && <span className="muted">{c.then}</span>}
-              </span>
-            </label>
+            <button
+              key={c.label}
+              type="button"
+              className={c.suggested ? "card choice suggests" : "card choice"}
+              disabled={busy || away}
+              aria-busy={busy}
+              onClick={() => act({ act: "answer", answer: c.label })}
+            >
+              <b>{c.label}</b>
+              {c.suggested && <span className="suggested">Suggested</span>}
+              {c.then && <span className="muted">{c.then}</span>}
+            </button>
           ))}
-        </fieldset>
+        </div>
       )}
-      <div className="beside">
-        <Button busy={busy} disabled={away} onPress={() => act({ act: "snooze", until: "tomorrow" })}>
-          Tomorrow
-        </Button>
-        {!decidedOnly && (
-          <Button busy={busy} disabled={away} onPress={() => act({ act: "dismiss" })}>
-            Dismiss
+      {!inline && !brief && item.choices.length === 0 && !item.forYou && <UseComputer>Answer this in Desk on {computer.name}.</UseComputer>}
+      {!brief && (
+        <div className="beside">
+          <Button busy={busy} disabled={away} onPress={() => act({ act: "snooze", until: "tomorrow" })}>
+            Tomorrow
           </Button>
-        )}
-      </div>
-      {!elsewhere && (item.choices.length > 0 || item.forYou) && (
+          {!decidedOnly(item) && (
+            <Button busy={busy} disabled={away} onPress={() => act({ act: "dismiss" })}>
+              Dismiss
+            </Button>
+          )}
+        </div>
+      )}
+      {item.forYou && (
         <Last>
-          {item.choices.length > 0 && (
-            <Button kind="main" busy={busy} disabled={away || !chosen} onPress={() => chosen && act({ act: "answer", answer: chosen })}>
-              Answer
-            </Button>
-          )}
-          {item.forYou && (
-            <Button kind={item.choices.length > 0 ? "plain" : "main"} busy={busy} disabled={away} onPress={() => act({ act: "done" })}>
-              Done
-            </Button>
-          )}
+          <Button kind={item.choices.length > 0 ? "plain" : "main"} busy={busy} disabled={away} onPress={() => act({ act: "done" })}>
+            Done
+          </Button>
         </Last>
       )}
     </>
