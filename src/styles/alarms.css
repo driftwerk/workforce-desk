@@ -140,6 +140,8 @@ body:has(.alarm-window) {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 320px;
+  overflow-y: auto;
 }
 .pop-part {
   width: 100%;

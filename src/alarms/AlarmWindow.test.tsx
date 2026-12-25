@@ -243,7 +243,7 @@ describe("a notification", () => {
 
 describe("Desk's own heads-up", () => {
   it("says who it is about and what waits, with Open and Dismiss", async () => {
-    await shown([headsUp({ id: "session:s1:blocked", place: { kind: "session", session: "box/s1" }, from: "auth-fix", title: "auth-fix needs you", body: "Bash rm -rf dist" }, NOW)]);
+    await shown([headsUp({ id: "session:s1:blocked", place: { kind: "session", session: "box/s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "Bash rm -rf dist" }, NOW)]);
     const card = screen.getByRole("article", { name: "auth-fix: auth-fix needs you" });
     expect(card.textContent).toContain("Bash rm -rf dist");
     fireEvent.click(within(card).getByRole("button", { name: "Open" }));

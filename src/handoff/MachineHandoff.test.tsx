@@ -16,7 +16,6 @@ import { MachineHandoffDialog } from "./MachineHandoff";
 import { handOnTo, useMachineHandoff } from "./machineStore";
 import { previewOf } from "./testing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

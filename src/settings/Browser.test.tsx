@@ -5,7 +5,6 @@ import type { BrowserSettings, BrowserSettingsView, ChromeProfile, ComputerActiv
 import { useDesk } from "../hub/store";
 import { Browser, chromeLine, sitesOf, type BrowserApi } from "./Browser";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 const opened = vi.hoisted(() => [] as string[]);
 const inChrome = vi.hoisted(() => [] as string[]);
 vi.mock("../platform", async (importOriginal) => ({

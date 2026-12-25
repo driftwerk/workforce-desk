@@ -6,7 +6,6 @@ import { CheckNow, SHOWN_MS } from "./CheckNow";
 import { SETTLE_MS, useFloor } from "./store";
 import { fakeFetch, fakeHub, hub, type FakeHub } from "./testing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const check = (name: string, over: Partial<UsageCheck> = {}): UsageCheck => ({
   kind: "claude",

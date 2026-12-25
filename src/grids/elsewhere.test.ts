@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const emitTo = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@tauri-apps/api/event", () => ({ emitTo }));
 vi.mock("../platform", async (real) => ({ ...(await real<object>()), inApp: true }));
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const { useDashboards } = await import("../dashboards/store");
 const { useDesk } = await import("../hub/store");

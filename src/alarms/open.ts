@@ -6,6 +6,7 @@ import { needsMoved, openNeed, useNeedsYou } from "../needs/store";
 import { waits } from "../needs/waiting";
 import { focusMainWindow } from "../platform";
 import { openAgent } from "../rooms/AgentPanel";
+import { openDmThread } from "../rooms/DmThread";
 import { openLink } from "../shell/links";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
@@ -40,18 +41,32 @@ const onRoster = (key: string): boolean => useChat.getState().roster.some((a) =>
 
 const forward = (): void => void focusMainWindow().catch(() => undefined);
 
-/** Opens your Needs you list's item `id` on hub `hubId`, once its hub is
- *  read again: not one settled since, nor one a list read well no longer
+/** How long Open waits for a hub to say whether an item it hasn't read
+ *  yet still waits, before it opens it to be looked for there. */
+export const LOOK_MS = 2_000;
+
+/** Opens your Needs you list's item `id` on hub `hubId`: at once when its
+ *  list has it waiting, read again meanwhile; once read, when it doesn't
+ *  have it yet. Not one settled since, nor one a list read well no longer
  *  has. */
 const openItem = async (hubId: string, id: string): Promise<boolean> => {
   const hub = useChat.getState().hubs.find((h) => h.id === hubId);
-  if (hub) await needsMoved(hub);
-  const { items, reads } = useNeedsYou.getState();
-  const item = items[hubId]?.find((x) => x.id === id);
-  if (item ? !waits(item) : reads[hubId] === null) return false;
+  const known = () => useNeedsYou.getState().items[hubId]?.find((x) => x.id === id);
+  const read = hub ? needsMoved(hub) : Promise.resolve();
+  if (!known()) await Promise.race([read, new Promise((r) => setTimeout(r, LOOK_MS))]);
+  const item = known();
+  if (item ? !waits(item) : useNeedsYou.getState().reads[hubId] === null) return false;
   forward();
   openNeed(hubId, id);
   return true;
+};
+
+/** Opens agent `key`'s DM at message `message`, flashed, read in when it
+ *  isn't yet. */
+const openAtMessage = (key: string, message: string): void => {
+  useUi.getState().setFlash(message);
+  const chat = useChat.getState();
+  if (!chat.histories[key]?.messages.some((m) => m.id === message)) void chat.showAround(key, message).catch(() => undefined);
 };
 
 /** Opens `n`: the item of your Needs you list it pops up, its web address
@@ -71,17 +86,14 @@ export async function openNotice(n: Openable): Promise<boolean> {
   if ("session" in to) openTarget({ kind: "session", sessionId: to.session });
   else if ("room" in to) openTarget({ kind: "room", roomId: to.room, threadId: null });
   else openAgent(to.agent);
-  const { messageId } = n;
-  if (!("agent" in to) || !messageId) return true;
-  useUi.getState().setFlash(messageId);
-  const chat = useChat.getState();
-  if (!chat.histories[to.agent]?.messages.some((m) => m.id === messageId)) void chat.showAround(to.agent, messageId).catch(() => undefined);
+  if ("agent" in to && n.messageId) openAtMessage(to.agent, n.messageId);
   return true;
 }
 
-/** Opens `place` in Desk's main window, while Desk still has it: its
- *  session, room or thread, or DM. Whether it did. */
-export function openPlace(place: Place): boolean {
+/** Opens `place` in Desk's main window, at `message` when it names one,
+ *  while Desk still has it: its session, room or thread, or DM or a
+ *  thread of it. Whether it did. */
+export function openPlace(place: Place, message?: { id: string; thread?: string }): boolean {
   const { sessions, rooms } = useDesk.getState();
   switch (place.kind) {
     case "session": {
@@ -95,7 +107,7 @@ export function openPlace(place: Place): boolean {
     case "thread":
       if (!rooms[place.room]) return false;
       forward();
-      openTarget({ kind: "room", roomId: place.room, threadId: place.kind === "thread" ? place.thread : null });
+      openTarget({ kind: "room", roomId: place.room, threadId: place.kind === "thread" ? place.thread : null, ...(message ? { messageId: message.id } : {}) });
       return true;
     case "dm":
     case "dm-thread": {
@@ -103,11 +115,13 @@ export function openPlace(place: Place): boolean {
       if (!onRoster(key)) return false;
       forward();
       openAgent(key);
+      const thread = place.kind === "dm-thread" ? place.anchor : message?.thread;
+      if (thread) openDmThread(key, thread);
+      else if (message) openAtMessage(key, message.id);
       return true;
     }
     default:
-      forward();
-      return true;
+      return false;
   }
 }
 
@@ -119,7 +133,7 @@ export const openRinging = (r: Ringing): Promise<boolean> => {
     const { hubId, needs, messageId, open } = r.notice;
     return openNotice({ agentKey: r.agentKey, messageId, ...(open ? { open } : {}), ...(needs ? { needs: { hubId, id: needs } } : {}) });
   }
-  if (r.place) return Promise.resolve(openPlace(r.place));
+  if (r.place) return Promise.resolve(openPlace(r.place, r.message));
   if (!onRoster(r.agentKey)) return Promise.resolve(false);
   forward();
   openAgent(r.agentKey);

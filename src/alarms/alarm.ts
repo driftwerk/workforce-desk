@@ -166,8 +166,11 @@ export interface Ringing extends Shown {
   kind: "reminder" | "job" | "notification" | "heads_up" | "together";
   /** A notification's own, which only it has. */
   notice?: RingingNotice;
-  /** Where a heads-up's Open goes. */
+  /** Where a heads-up's Open goes: its place, at its message. */
   place?: Place;
+  message?: { id: string; thread?: string };
+  /** A heads-up of something that waits on you, not only news. */
+  asks?: boolean;
   /** What pops up as one: those that came close together, or what came
    *  while Desk was away (`away`), each opening its own. */
   together?: { away: boolean; parts: Ringing[] };
@@ -388,22 +391,45 @@ export const notifying = (
 };
 
 /** Desk's own word, said as `title` and `body` of `from`, of what waits on
- *  you at `place`, or answered you there (`id`: what it is about): it pops
- *  up as a notification does, Desk's own way. */
-export const headsUp = (n: { id: string; place: Place; from: string; title: string; body: string }, now: number): Ringing => {
+ *  you at `place` (`asks`), or answered you there (`id`: what it is about,
+ *  at `message`): it pops up as a notification does, Desk's own way. */
+export const headsUp = (
+  n: { id: string; place: Place; message?: { id: string; thread?: string }; asks: boolean; from: string; title: string; body: string },
+  now: number,
+): Ringing => {
   const { ring: _ring, says: _says, ...shown } = settle(ONCE);
-  return { ...shown, id: `heads-up:${n.id}`, kind: "heads_up", place: n.place, agent: n.from, agentKey: "", name: n.title, text: n.body, say: spoken("title", n.title, n.body), snoozed: 0, at: now };
+  return {
+    ...shown,
+    id: `heads-up:${n.id}`,
+    kind: "heads_up",
+    place: n.place,
+    ...(n.message ? { message: n.message } : {}),
+    asks: n.asks,
+    agent: n.from,
+    agentKey: "",
+    name: n.title,
+    text: n.body,
+    say: spoken("title", n.title, n.body),
+    snoozed: 0,
+    at: now,
+  };
 };
+
+/** Whether `r` waits on you: an item of your Needs you list, what its agent
+ *  called important, or a heads-up of what asks you. */
+const asksYou = (r: Ringing): boolean => (r.notice ? !!r.notice.needs || r.notice.important : !!r.asks);
 
 /** What `r` pops up as one: its parts, else itself. */
 export const partsOf = (r: Ringing): Ringing[] => r.together?.parts ?? [r];
 
 /** What `parts` pop up as, together: as their first shows and sounds,
- *  under `id`, from `at`; `away`, what came while Desk was away. */
+ *  under `id`, from `at`, said as what needs you when all of them do;
+ *  `away`, what came while Desk was away. */
 export const together = (parts: readonly Ringing[], away: boolean, at: number, id: string = parts[0]!.id): Ringing => {
   const first = parts[0]!;
   const n = parts.length;
-  const name = `${away ? "While you were away: " : ""}${n} ${n === 1 ? "thing needs" : "things need"} you`;
+  const what = parts.every(asksYou) ? `${n} ${n === 1 ? "thing needs" : "things need"} you` : `${n} new for you`;
+  const name = `${away ? "While you were away: " : ""}${what}`;
   return {
     position: first.position,
     size: first.size,

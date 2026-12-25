@@ -102,7 +102,7 @@ const take = (fired: readonly [string, number][], now: number): void => {
 const delivered = new Map<string, number>();
 
 /** Message `key` (`hub/agent/message`) is being delivered now: what it pops
- *  up is live, whatever its hub's clock says. */
+ *  up is live, though its hub's clock says it is older, up to `LATE_MS`. */
 export const heardLive = (key: string, now = Date.now()): void => {
   for (const [k, at] of delivered) if (now - at > LIVE_MS) delivered.delete(k);
   delivered.set(key, now);
@@ -111,8 +111,14 @@ export const heardLive = (key: string, now = Date.now()): void => {
 /** The popup the next to come within `COALESCE_MS` joins, and when the last came. */
 let joining: { id: string; at: number } | null = null;
 
-/** What came while Desk was away, waiting for every link to catch up. */
-const awaiting = new Map<string, Ringing>();
+/** How often, and how long apart, what came while Desk was away is
+ *  looked at again when its hub couldn't say how it stands. */
+export const AWAY_TRIES = 3;
+export const AWAY_RETRY_MS = 30_000;
+
+/** What came while Desk was away, waiting for every link to catch up, and
+ *  how often its hub couldn't say how it stands. */
+const awaiting = new Map<string, { r: Ringing; tries: number }>();
 let awayTimer: ReturnType<typeof setTimeout> | undefined;
 
 const store = (key: string, list: readonly unknown[]) => (list.length ? deskState.set(key, list) : deskState.remove(key));
@@ -285,7 +291,7 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
     fired.push([id, at]);
     if (notification) {
       const r = notifying(agentNotices[key] ?? {}, { id, hubId, agentId, agent: name, hub, agentKey: key, messageId: m.id, notification, sentAt: at }, now);
-      if (r) (delivered.has(id) || age <= LIVE_MS ? heard : missed).push(r);
+      if (r) ((delivered.has(id) && age <= LATE_MS) || age <= LIVE_MS ? heard : missed).push(r);
     } else {
       const historyRow = alarm?.notice ? { hubId, id: alarm.notice } : undefined;
       const r = alarm && ringing(agentAlarms, { id, kind: m.mark?.delivery, agent: name, hub, agentKey: key, text: textOf(m), alarm, historyRow }, now);
@@ -298,33 +304,50 @@ export function alarmsFrom(hubId: string, agentId: string, messages: readonly Hu
   void settleNotices(hubId, heard);
 }
 
+/** Tells what came while you were away after `ms`, unless something
+ *  else is told first. */
+const awayAfter = (ms: number): void => {
+  clearTimeout(awayTimer);
+  awayTimer = setTimeout(() => void sayAway(), ms);
+};
+
 /** `missed` waits for every link to catch up, to be told together. */
 const awayHeard = (missed: readonly Ringing[]): void => {
-  missed.forEach((r) => awaiting.set(r.id, r));
-  clearTimeout(awayTimer);
-  awayTimer = setTimeout(() => void sayAway(), AWAY_SETTLE_MS);
+  missed.forEach((r) => awaiting.set(r.id, { r, tries: awaiting.get(r.id)?.tries ?? 0 }));
+  awayAfter(AWAY_SETTLE_MS);
 };
 
 /** Of `missed`, all from hub `hubId`, what still waits on you: unseen on
  *  its hub and, when it pops up an item of your Needs you list, still open
  *  there as the list is read now; only what is about something, an item or
- *  what its agent called important. None when its hub can't say. */
-const stillMissed = async (hubId: string, missed: readonly Ringing[]): Promise<Ringing[]> => {
+ *  what its agent called important. Null when its hub can't say. */
+const stillMissed = async (hubId: string, missed: readonly Ringing[]): Promise<Ringing[] | null> => {
   const hub = useChat.getState().hubs.find((h) => h.id === hubId);
   if (!hub) return [];
   const [stands] = await Promise.all([standsOn(hub, missed.map((r) => r.notice!.id)), needsMoved(hub)]);
-  return stands ? missed.filter((r) => stands.get(r.notice!.id) === "unseen" && (!!r.notice!.needs || r.notice!.important) && stillNeeds(r, true)) : [];
+  return stands && missed.filter((r) => stands.get(r.notice!.id) === "unseen" && (!!r.notice!.needs || r.notice!.important) && stillNeeds(r, true));
 };
 
 /** Pops up, once, what came while you were away and still waits on you,
- *  across every hub: joined to what pops up so already, if anything does. */
+ *  across every hub: joined to what pops up so already, if anything does.
+ *  What a hub couldn't say of is looked at again a while later, a few
+ *  times. */
 export async function sayAway(now = Date.now()): Promise<void> {
   clearTimeout(awayTimer);
   awayTimer = undefined;
   const all = [...awaiting.values()];
   awaiting.clear();
-  const hubIds = [...new Set(all.map((r) => r.notice!.hubId))];
-  const still = (await Promise.all(hubIds.map((hubId) => stillMissed(hubId, all.filter((r) => r.notice!.hubId === hubId))))).flat().sort((a, b) => b.notice!.sentAt - a.notice!.sentAt);
+  const hubIds = [...new Set(all.map(({ r }) => r.notice!.hubId))];
+  const told = await Promise.all(
+    hubIds.map(async (hubId) => {
+      const theirs = all.filter(({ r }) => r.notice!.hubId === hubId);
+      const still = await stillMissed(hubId, theirs.map(({ r }) => r));
+      if (!still) theirs.filter(({ tries }) => tries + 1 < AWAY_TRIES).forEach(({ r, tries }) => awaiting.set(r.id, { r, tries: tries + 1 }));
+      return still ?? [];
+    }),
+  );
+  if (awaiting.size && !awayTimer) awayAfter(AWAY_RETRY_MS);
+  const still = told.flat().sort((a, b) => b.notice!.sentAt - a.notice!.sentAt);
   if (!still.length) return;
   const was = useAlarms.getState().ringing.find((r) => r.together?.away);
   if (!was) return raise(together(still, true, now, `away:${now}`));

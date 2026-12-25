@@ -12,7 +12,6 @@ import type { EngineInfo } from "../hub/types";
 import { NewSession, startProblem, whyNotStart } from "./NewSession";
 import { branchFor, choicesFor, nameFromGoal, remember } from "./remembered";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

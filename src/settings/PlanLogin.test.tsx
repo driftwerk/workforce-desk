@@ -6,7 +6,6 @@ import { PlanSignIn } from "../floor/PlanCards";
 let push: (plan: "claude" | "chatgpt", p: InstallProgress) => void = () => {};
 let progress: (plan: "claude" | "chatgpt", p: LoginProgress) => void = () => {};
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   cancelLogin: vi.fn(async () => undefined),
   cliInstalled: vi.fn(async () => false),

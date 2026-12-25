@@ -833,6 +833,7 @@ describe("telling you of what it posts", () => {
       from: "Allan",
       title: "Allan · Message",
       body: "The export is merged.",
+      message: { id: "p1" },
     });
   });
 
@@ -872,7 +873,7 @@ describe("telling you of what it posts", () => {
   it("tells you of a boss's own words to you in a thread of its DM, as in the DM, and of nothing else there", () => {
     const inThread = (kind: Delivered["kind"]): Delivered => ({ ...delivered(kind), channel: "desk:thread:k4" });
     const told = { id: "p1", from: "agent" as const, text: "Two tickets left.", mark: { delivery: "update" as const, told: true } };
-    expect(deliveryNotice(HUB, inThread("update"), told, "Allan")).toEqual(dmNotice(HUB, delivered("update"), told, "Allan"));
+    expect(deliveryNotice(HUB, inThread("update"), told, "Allan")).toEqual({ ...dmNotice(HUB, delivered("update"), told, "Allan"), message: { id: "p1", thread: "k4" } });
     const reaction = { id: "r1", from: "agent" as const, text: "👍", mark: { reacts_to: "u1" } };
     expect(deliveryNotice(HUB, inThread("update"), reaction, "Allan")).toBeNull();
     expect(deliveryNotice(HUB, { ...delivered("update"), channel: "desk:thread:" }, told, "Allan")).toBeNull();

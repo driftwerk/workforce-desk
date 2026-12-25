@@ -11,7 +11,6 @@ import { useSettings } from "./store";
 
 const version = vi.hoisted(() => ({ now: "0.2.10" }));
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-process", () => ({ exit: vi.fn() }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => version.now) }));

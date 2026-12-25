@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useUi } from "../shell/ui";
 import { Settings } from "./Settings";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.0") }));
 vi.mock("../platform", async (original) => ({
   ...(await original<typeof import("../platform")>()),

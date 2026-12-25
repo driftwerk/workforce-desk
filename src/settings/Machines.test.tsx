@@ -17,7 +17,6 @@ import { useUi } from "../shell/ui";
 import { openUrl } from "../platform";
 import { Machines } from "./Machines";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.1") }));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),

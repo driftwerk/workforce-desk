@@ -231,7 +231,7 @@ describe("a notification kept or shown", () => {
     state.set(RINGING_KEY, [notice("stale", NOW - LIVE_MS - 1), notice("fresh", NOW - 1_000), alarm("reminder")]);
     const stop = restoreAlarms(NOW);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["fresh", "reminder"]);
-    raise(headsUp({ id: "x", place: { kind: "session", session: "s1" }, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW));
+    raise(headsUp({ id: "x", place: { kind: "session", session: "s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW));
     expect((state.get(RINGING_KEY) as { id: string }[]).map((r) => r.id)).toEqual(["fresh", "reminder"]);
     stop();
   });

@@ -90,12 +90,14 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
 export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice {
   const told = !!said?.mark?.told;
   const notify = said?.mark?.notify;
+  const thread = threadParent(d.channel);
   return {
     place: { kind: "dm", hub: hub.id, agent: d.agentId },
     urgency: d.kind === "notice" && !notify ? "new" : "forYou",
     quiet: !(notify ?? told) && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
     from: name,
+    message: { id: d.messageId, ...(thread ? { thread } : {}) },
     title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
   };

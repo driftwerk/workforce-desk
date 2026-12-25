@@ -24,7 +24,6 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
   emitTo: vi.fn(() => Promise.resolve()),
 }));
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,
   RichHostProvider: ({ children }: { children: ReactNode }) => children,

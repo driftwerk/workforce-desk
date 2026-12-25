@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { useChat } from "../chat/store";
 import type { WorkUsageView } from "../hub/types";
 import { useFloor } from "./store";
@@ -7,7 +7,6 @@ import { hub, ready, view } from "./testing";
 import { Plans } from "../settings/Plans";
 import { WorkUsageCard } from "./WorkUsageCard";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const span = (turns: number, share?: number) => ({
   turns,

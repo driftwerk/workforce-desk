@@ -1,5 +1,5 @@
 import { headsUp } from "../alarms/alarm";
-import { raiseLive } from "../alarms/store";
+import { raiseLive, takeDown } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { hubShown, sender, type DeliveryKind } from "../chat/types";
 import { shownState, waitsOnYou } from "../floor/background";
@@ -36,6 +36,9 @@ export interface Notice {
   quiet?: boolean;
   /** When what it's about happened, on its hub's clock. */
   at?: string;
+  /** The message it is about, and the thread of a DM it is in, which its
+   *  Open goes to. */
+  message?: { id: string; thread?: string };
 }
 
 /** An answer to your ask quicker than this doesn't interrupt you. */
@@ -59,8 +62,11 @@ export function notifyPlace(n: Notice): void {
   const read = pointOf(n.place);
   if (n.at && read && !laterPoint({ at: n.at, message: null }, read)) return;
   sent.add(n.id);
-  if (!document.hasFocus()) raiseLive(headsUp(n, Date.now()));
+  if (!document.hasFocus()) raiseLive(headsUp({ ...n, asks: n.urgency === "needs" || n.place.kind === "session" }, Date.now()));
 }
+
+/** The states in which a session waits on you. */
+const WAITING: ReadonlySet<SessionState> = new Set<SessionState>(["blocked", "asking"]);
 
 /** What tells you a session waits on its CLI's own dialog before it starts:
  *  "infra-fix is waiting for you to trust ~/dev/infra". */
@@ -76,7 +82,7 @@ export const notificationFor = (before: SessionState | undefined, s: Session, ke
   const state = shownState(s);
   if (before === undefined || before === state) return null;
   // What its boss has is the boss's to deal with: nothing tells the person.
-  if (!waitsOnYou(s) || (state !== "blocked" && state !== "asking")) return null;
+  if (!waitsOnYou(s) || !WAITING.has(state)) return null;
   const from = sessionName(key, s.name, s);
   if (state === "blocked" && s.pending && isCliDialog(s.pending)) return { from, ...dialogNotification(from, s.pending) };
   if (state === "blocked")
@@ -117,10 +123,15 @@ const delivered = (room: Room | undefined, m: RoomMessage) => {
     id: `room:${m.id}`,
     from: who,
     at: m.createdAt,
+    message: { id: m.id },
     title: `${who} · ${DELIVERY_LABEL[m.delivery] ?? "Message"} · ${room.name}`,
     body: firstLine(m.content),
   });
 };
+
+/** Takes down what popped up of session `key` waiting on you: it shows
+ *  otherwise now, or is gone. */
+const waitsNoLonger = (key: string): void => takeDown((r) => r.place?.kind === "session" && r.place.session === key);
 
 /** What each session showed last, to tell a change from a repeat. */
 const shownBefore = new Map<string, SessionState>();
@@ -131,12 +142,19 @@ const shownBefore = new Map<string, SessionState>();
  *  rooms (this computer's). */
 export function noticesFrom(e: EngineEvent): void {
   const machine = machineOf(e);
-  if (e.type === "snapshot") for (const s of e.sessions) shownBefore.set(keyOf(machine, s.id), shownState(s));
+  if (e.type === "snapshot")
+    for (const s of e.sessions) {
+      const key = keyOf(machine, s.id);
+      shownBefore.set(key, shownState(s));
+      if (!waitsOnYou(s) || !WAITING.has(shownState(s))) waitsNoLonger(key);
+    }
   if (e.type === "session") {
     const key = keyOf(machine, e.session.id);
     const state = shownState(e.session);
-    const n = notificationFor(shownBefore.get(key), e.session, key);
+    const before = shownBefore.get(key);
+    const n = notificationFor(before, e.session, key);
     shownBefore.set(key, state);
+    if (before !== undefined && before !== state) waitsNoLonger(key);
     if (n) {
       const notice: Notice = {
         ...n,
@@ -150,6 +168,10 @@ export function noticesFrom(e: EngineEvent): void {
       if (holding) void holding.then((held) => held || notifyPlace(notice));
       else notifyPlace(notice);
     }
+  }
+  if (e.type === "removed") {
+    shownBefore.delete(keyOf(machine, e.id));
+    waitsNoLonger(keyOf(machine, e.id));
   }
   if (machine === LOCAL && e.type === "roomMessage" && e.message.delivery) delivered(useDesk.getState().rooms[e.message.roomId], e.message);
 }

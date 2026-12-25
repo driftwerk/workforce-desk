@@ -21,7 +21,6 @@ import { DEFAULT_HOST, useHost } from "../shell/host";
 import { EngineBlocks } from "./EngineBlocks";
 import { Engines } from "./Engines";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 const installHeard = vi.hoisted(() => [] as ((plan: string, p: unknown) => void)[]);
 
 vi.mock("../platform", () => ({

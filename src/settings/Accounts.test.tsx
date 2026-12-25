@@ -13,7 +13,6 @@ import { useProviders } from "../providers/store";
 import type { Provider } from "../hub/providers";
 import type { MachineNative } from "../machines/native";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 const opened = vi.fn();
 // Desk's own sign-in on this computer: started, and its progress told.
 const startLogin = vi.fn(async (_plan: string, _to?: unknown) => {});

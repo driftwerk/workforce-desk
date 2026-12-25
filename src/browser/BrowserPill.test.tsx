@@ -6,7 +6,6 @@ import { useUi } from "../shell/ui";
 import { BrowserPill } from "./BrowserPill";
 import { useBrowser } from "./store";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 // This computer's hub, asked as the person over the paired path: every
 // request recorded with the hub it went to.

@@ -93,11 +93,6 @@ const PLUGIN_PERMISSIONS: Record<string, Record<string, string>> = {
     writeFile: "fs:allow-write-file",
   },
   "@tauri-apps/plugin-opener": { openUrl: "opener:allow-open-url" },
-  "@tauri-apps/plugin-notification": {
-    isPermissionGranted: "notification:default",
-    requestPermission: "notification:default",
-    sendNotification: "notification:default",
-  },
   "@tauri-apps/plugin-global-shortcut": { register: "global-shortcut:allow-register", unregister: "global-shortcut:allow-unregister" },
   "@tauri-apps/plugin-process": { relaunch: "process:allow-restart", exit: "process:allow-exit" },
 };

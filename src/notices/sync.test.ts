@@ -17,7 +17,7 @@ vi.mock("../hub/client", async (original) => ({
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { useHost } = await import("../shell/host");
-const { alarmsFrom, COALESCE_MS, heardLive, LIVE_MS, resetAlarms, sayAway, useAlarms } = await import("../alarms/store");
+const { alarmsFrom, AWAY_TRIES, COALESCE_MS, heardLive, LATE_MS, LIVE_MS, resetAlarms, sayAway, useAlarms } = await import("../alarms/store");
 const { resetNeeds, useNeedsYou } = await import("../needs/store");
 const { notifying } = await import("../alarms/alarm");
 const { raise, snooze } = await import("../alarms/store");
@@ -147,17 +147,25 @@ describe("a notification Desk hears of", () => {
 
   it("pops up with those that came within moments of it, as one whose titles each open their own", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
-    await drained("a", NOW - 1_000);
+    await drained("a", NOW - 1_000, { importance: "important" });
     vi.setSystemTime(NOW + 1_000);
-    await drained("b", NOW - 1_000);
+    await drained("b", NOW - 1_000, { importance: "important" });
     vi.setSystemTime(NOW + 2_500);
-    await drained("c", NOW - 1_000);
+    await drained("c", NOW - 1_000, { importance: "important" });
     expect(useAlarms.getState().ringing).toEqual([
       expect.objectContaining({ kind: "together", name: "3 things need you", together: { away: false, parts: [expect.objectContaining({ id: "dw/ada/m-a" }), expect.objectContaining({ id: "dw/ada/m-b" }), expect.objectContaining({ id: "dw/ada/m-c" })] } }),
     ]);
     vi.setSystemTime(NOW + 2_500 + COALESCE_MS + 1);
     await drained("d", NOW - 1_000);
     expect(useAlarms.getState().ringing.map((r) => r.kind)).toEqual(["notification", "together"]);
+  });
+
+  it("says what came together is new for you, not that it needs you, when some of it is only news", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    await drained("a", NOW - 1_000, { importance: "important" });
+    vi.setSystemTime(NOW + 1_000);
+    await drained("b", NOW - 1_000);
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ kind: "together", name: "2 new for you" })]);
   });
 });
 
@@ -167,6 +175,14 @@ describe("what came while Desk was away", () => {
     other = new NoticesHub(pw);
     hubs.set("pw", other);
     useChat.setState({ hubs: [dw, pw], hubFeatures: { dw: new Set(["desk.notices"]), pw: new Set(["desk.notices"]) } });
+  });
+
+  it("waits, as missed, what is delivered long after its hub says it was sent", async () => {
+    heardLive("dw/ada/m-late", NOW);
+    await drained("late", NOW - LATE_MS - 60_000, { importance: "important" });
+    expect(shown()).toEqual([]);
+    await sayAway(NOW);
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ name: "While you were away: 1 thing needs you" })]);
   });
 
   it("pops up once, across every hub, naming only what still waits on you", async () => {
@@ -194,13 +210,23 @@ describe("what came while Desk was away", () => {
     expect(useAlarms.getState().ringing[0]!.together!.parts).toHaveLength(3);
   });
 
-  it("pops up nothing of a hub that can't say how it stands, nor again after a restart", async () => {
+  it("looks again, a few times, at what a hub couldn't say how it stands of, and never pops it again after a restart", async () => {
     other.down = true;
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await drained("loud", NOW - 3_600_000, { importance: "important" }, other);
     await drained("mine", NOW - 3_600_000, { importance: "important" });
     await sayAway(NOW);
     expect(useAlarms.getState().ringing[0]!.together!.parts.map((p) => p.id)).toEqual(["dw/ada/m-mine"]);
+    other.down = false;
+    await sayAway(NOW);
+    expect(useAlarms.getState().ringing[0]!.together!.parts.map((p) => p.id)).toEqual(["dw/ada/m-mine", "pw/ada/m-loud"]);
+    resetAlarms();
+    other.down = true;
+    await drained("louder", NOW - 3_600_000, { importance: "important" }, other);
+    for (let i = 0; i < AWAY_TRIES + 1; i++) await sayAway(NOW);
+    other.down = false;
+    await sayAway(NOW);
+    expect(useAlarms.getState().ringing).toEqual([]);
     resetAlarms();
     other.down = false;
     await drained("loud", NOW - 3_600_000, { importance: "important" }, other);

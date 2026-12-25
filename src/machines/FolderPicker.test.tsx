@@ -15,7 +15,6 @@ import { HOME_WITHIN_MS, LIST_WITHIN_MS, shownPath } from "./folders";
 import { OpenTerminal } from "./OpenTerminal";
 import { fakeNative } from "./testing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

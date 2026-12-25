@@ -7,7 +7,6 @@ import { useHost, DEFAULT_HOST } from "../shell/host";
 import { AddMachine } from "./AddMachine";
 import { fakeNative, noEngines, probeOf, withEngine } from "./testing";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),

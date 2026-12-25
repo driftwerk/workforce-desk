@@ -6,7 +6,6 @@ import { useUi } from "../shell/ui";
 import { SETUP_LIFE_MS, SIGN_IN_ESCAPE_MS, SetupCards, setupsSince } from "./SetupCard";
 import { useChat } from "./store";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 const opened: string[] = [];
 const inChrome: string[] = [];
 vi.mock("../platform", async (real) => ({ ...(await real<object>()), openUrl: (u: string) => opened.push(u), openChromeExtensions: (p: string) => inChrome.push(p) }));

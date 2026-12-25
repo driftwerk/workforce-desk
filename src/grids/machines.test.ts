@@ -9,7 +9,6 @@ import { startGrids, useGrids } from "./store";
 import type { GridStorage } from "./storage";
 import { itemOf } from "./where";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 const platform = vi.hoisted(() => ({ dirs: [] as (string | undefined)[] }));
 vi.mock("../platform", () => ({
   inApp: false,

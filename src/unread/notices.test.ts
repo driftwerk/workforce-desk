@@ -90,6 +90,24 @@ describe("sessions", () => {
     noticesFrom({ type: "session", session: s("blocked", "3") });
     expect(sent).toEqual([{ title: "acme-web needs you", body: "Waiting for an answer" }]);
   });
+
+  it("take down what popped up of one once it no longer waits on you, or is gone", async () => {
+    const { noticesFrom } = await import("./notices");
+    const { raise, resetAlarms, useAlarms } = await import("../alarms/store");
+    const { headsUp } = await import("../alarms/alarm");
+    resetAlarms();
+    const s = (id: string, state: string, updatedAt: string) => ({ id, name: id, state, live: true, updatedAt, pending: null }) as never;
+    const up = (session: string) => headsUp({ id: session, place: { kind: "session", session }, asks: true, from: session, title: `${session} needs you`, body: "" }, 0);
+    const shown = () => useAlarms.getState().ringing.map((r) => r.id);
+    noticesFrom({ type: "snapshot", sessions: [s("s1", "blocked", "1"), s("s2", "blocked", "1"), s("s3", "blocked", "1")], restore: [], rooms: [] });
+    ["s1", "s2", "s3"].forEach((id) => raise(up(id)));
+    noticesFrom({ type: "session", session: s("s1", "working", "2") });
+    expect(shown()).toEqual(["heads-up:s3", "heads-up:s2"]);
+    noticesFrom({ type: "removed", id: "s2" });
+    expect(shown()).toEqual(["heads-up:s3"]);
+    noticesFrom({ type: "snapshot", sessions: [s("s3", "idle", "3")], restore: [], rooms: [] });
+    expect(shown()).toEqual([]);
+  });
 });
 
 describe("a session a boss runs", () => {

@@ -8,7 +8,6 @@ import { keptOf, shownWith } from "./reconcile";
 import { workingRowOf } from "./store";
 import { FEATURES, type ChatMessage, type ServerMessage } from "./types";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 afterEach(() => vi.useRealTimers());
 
