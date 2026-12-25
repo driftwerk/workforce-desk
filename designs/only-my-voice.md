@@ -176,7 +176,7 @@ The switch isn't reachable in this phase (see Phase 4). The code is wired in, an
 
 - Verification and kept-speech results with and without extraction on overlapped mixes, at 10, 5 and 0 dB signal-to-interference ratio.
 - Parakeet word error rate on the person's words in the same mixes, with and without extraction.
-- The real-time factor on the devbox, with one and two threads.
+- The real-time factor on the devbox, with one and two threads. It was 0.40 with one thread for 100 ms pieces. VoxLock costs about 20 ms a call however little it is given (2.17 of real time at 10 ms pieces, 1.3 at 20 ms, 0.93 at 32 ms), so what is fed is gathered into 100 ms before it is run, unless the speech has ended or the audio is asked for.
 
 ## Phase 4: Test my room, calibration and the switch
 

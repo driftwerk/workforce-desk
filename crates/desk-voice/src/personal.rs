@@ -364,7 +364,10 @@ impl Personal {
             (true, Running::Idle) if e.extractor.begin(at, before) => Running::Speaking,
             (true, Running::Idle) => Running::Idle,
             (true, _) => Running::Speaking,
-            (false, Running::Speaking) => Running::Tail(end + EXTRACT_TAIL),
+            (false, Running::Speaking) => {
+                e.extractor.flush();
+                Running::Tail(end + EXTRACT_TAIL)
+            }
             (false, running) => running,
         };
     }
@@ -748,10 +751,12 @@ mod tests {
         struct Slow;
         impl crate::extract::Denoiser for Slow {
             fn run(&mut self, _: &[f32]) -> Vec<f32> {
-                std::thread::sleep(std::time::Duration::from_millis(1_100));
                 Vec::new()
             }
             fn reset(&mut self) {}
+            fn timed_run(&mut self, _: &[f32]) -> (Vec<f32>, std::time::Duration) {
+                (Vec::new(), std::time::Duration::from_secs(5))
+            }
         }
         let mut p = personal().with_extractor(Extractor::start(Box::new(Slow)));
         p.speaking(true);
@@ -806,6 +811,28 @@ mod tests {
             assert_eq!(p.notice(), None);
             feed(&mut p, 0.0, 2.0);
         }
+    }
+
+    #[test]
+    fn the_end_of_speech_has_what_is_gathered_run() {
+        struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl crate::extract::Denoiser for Counting {
+            fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                samples.to_vec()
+            }
+            fn reset(&mut self) {}
+        }
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut p = personal().with_extractor(Extractor::start(Box::new(Counting(calls.clone()))));
+        p.speaking(true);
+        feed(&mut p, 0.0, 0.05);
+        p.speaking(false);
+        let run = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            calls.load(std::sync::atomic::Ordering::SeqCst) == 1
+        });
+        assert!(run);
     }
 
     #[test]
