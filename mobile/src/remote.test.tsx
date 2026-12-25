@@ -652,6 +652,21 @@ describe("a message to a workspace", () => {
     await waitFor(() => expect(hub.askedOf("scout")).toEqual(["From before"]));
   });
 
+  it("given back with others goes alone when it’s the one to try again", async () => {
+    const hub = joins("w");
+    const old = { agent: "scout", at: ago(2 * DAY), state: "waiting", tried: false };
+    native.saved.set("w/outbox", JSON.stringify([{ ...old, id: `${ID}7`, text: "First" }, { ...old, id: `${ID}8`, text: "Second" }]));
+    await open();
+    await waitFor(() => expect(screen.getAllByText("Not sent: It waited for more than a day.")).toHaveLength(2));
+    await pass(16_000);
+    await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[1]!));
+    await waitFor(() => expect(hub.askedOf("scout")).toEqual(["Second"]));
+    await pass(30_000);
+    expect(waiting("w")).toMatchObject([{ text: "First", state: "refused" }]);
+    press("Try again");
+    await waitFor(() => expect(hub.askedOf("scout")).toEqual(["Second", "First"]));
+  });
+
   it("that waited for nearly a day still goes by itself", async () => {
     const hub = joins("w");
     leaves({ at: ago(DAY - 60_000) });

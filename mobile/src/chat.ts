@@ -595,10 +595,16 @@ export const takeBack = async (key: string, message: string): Promise<void> => {
 };
 
 export const sendAgain = async (key: string, message: string): Promise<void> => {
-  const { tried, text } = waitingFor(key).find((m) => m.id === message) ?? {};
-  // How long it waits counts from now, and a command is sent blindly.
-  const anew = isOnWorkspace(key) ? { at: new Date().toISOString(), tried: !!tried && !mayBeCommand(text!) } : {};
-  await patchOutbox(key, (box) => changed(box, message, { state: "waiting", why: undefined, ...anew }));
+  await patchOutbox(key, (box) => {
+    const m = box.find((o) => o.id === message);
+    if (!m) return box;
+    if (!isOnWorkspace(key)) return changed(box, message, { state: "waiting", why: undefined });
+    // How long it waits counts from now, and a command is sent blindly.
+    const anew: Outgoing = { ...m, state: "waiting", why: undefined, at: new Date().toISOString(), tried: m.tried && !mayBeCommand(m.text) };
+    // Before any other given back, which would hold it up.
+    const first = box.findIndex(isTheirs);
+    return without(box, message).toSpliced(first < 0 ? box.indexOf(m) : first, 0, anew);
+  });
   await sendWaiting(key);
 };
 
