@@ -260,14 +260,14 @@ impl Hubs {
     }
 
     /// The app is what the person uses again, if only after being covered.
-    pub fn uncovered(self: &Arc<Self>) {
+    /// Never waits, so that it is told in turn with [`Self::put_away`].
+    pub fn returns(&self) {
         self.in_front.send_replace(true);
-        self.open();
     }
 
     /// The app came to the front.
     pub fn came_forward(self: &Arc<Self>) {
-        self.uncovered();
+        self.open();
         self.check_all(|_| true);
     }
 

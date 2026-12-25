@@ -156,10 +156,11 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let hears = (Arc::clone(&computers), Arc::clone(&hubs));
     let uncovered = move || {
         hears.0.uncovered();
+        hears.1.returns();
         let (computers, hubs) = hears.clone();
         spawn(async move {
             computers.open();
-            hubs.uncovered();
+            hubs.open();
         });
     };
     if let Err(why) = device.follow_active(uncovered) {
@@ -208,6 +209,7 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
         }
         WindowEvent::Resumed => {
             computers.returns();
+            hubs.returns();
             spawn(async move {
                 computers.came_forward();
                 hubs.came_forward();

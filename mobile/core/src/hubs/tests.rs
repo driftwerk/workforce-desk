@@ -320,7 +320,10 @@ async fn a_code_is_asked_about_only_in_front_and_at_once_on_return() {
     let asked = hub.times(STATUS);
     sleep(ASKED_EVERY * 5).await;
     assert_eq!(hub.times(STATUS), asked);
-    app.hubs.uncovered();
+    app.hubs.came_forward();
+    sleep(ASKED_EVERY * 5).await;
+    assert_eq!(hub.times(STATUS), asked, "what follows a return comes late");
+    app.hubs.returns();
     app.until_step(|step| *step == Step::Connected).await;
 }
 
@@ -604,7 +607,7 @@ async fn hubs_are_read_once_the_phone_is_unlocked() {
     let app = phone.start();
     assert_eq!(*app.shown.borrow(), None);
     phone.lock(false);
-    app.hubs.uncovered();
+    app.hubs.open();
     app.until_state(HubState::Connected).await;
 }
 

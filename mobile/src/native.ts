@@ -141,7 +141,7 @@ export const followWorkspaces = (heard: (all: Workspaces | null) => void): Promi
 export const connectWorkspace = (address: string, name: string): Promise<void> =>
   invoke("workspace_connect", { address, name }, { headers: once() });
 
-export const stopConnecting = (): Promise<void> => invoke("workspace_connect_stop");
+export const stopConnecting = (): Promise<void> => invoke("workspace_connect_stop", {}, { headers: once() });
 
 /** Opens the page the person lets this phone in on, in the browser. */
 export const openApproval = (): Promise<void> => invoke("workspace_approve", {}, { headers: once() });
