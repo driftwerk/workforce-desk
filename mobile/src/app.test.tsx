@@ -944,6 +944,15 @@ describe("how Desk looks on the computer", () => {
 });
 
 describe("settings", () => {
+  it("leads to the voice trial, and back", async () => {
+    await open([computer("mac"), hubOf({}), "sam"]);
+    press("Settings");
+    press("Voice trial");
+    expect(await screen.findByRole("heading", { name: "Voice trial" })).toBeDefined();
+    press("Back");
+    expect(await screen.findByRole("heading", { name: "Appearance" })).toBeDefined();
+  });
+
   it("removes a computer after saying what goes and what to do there", async () => {
     await open([computer("mac"), hubOf({}), "sam"]);
     press("Settings");

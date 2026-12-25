@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "device", "link", "src-tauri"]
+members = ["core", "device", "link", "sound", "src-tauri", "trial"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,8 @@ base64 = "0.23.1"
 bytes = "1.10.0"
 desk-mobile-core = { path = "core" }
 desk-mobile-link = { path = "link" }
+desk-mobile-trial = { path = "trial" }
+desk-voice = { path = "../crates/desk-voice" }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 percent-encoding = "2.3.2"
 serde = { version = "1.0.229", features = ["derive"] }

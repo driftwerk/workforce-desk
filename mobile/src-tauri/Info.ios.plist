@@ -6,5 +6,11 @@
   <string>Desk uses the camera to scan the code your computer shows, to connect to it.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Desk looks on your network only for a relay you run yourself, to reach your computer through it.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Desk uses the microphone to try out talking with it. What it hears stays on this iPhone and isn’t kept.</string>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>audio</string>
+  </array>
 </dict>
 </plist>

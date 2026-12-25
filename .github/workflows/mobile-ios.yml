@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - mobile/**
+      - crates/desk-voice/**
       - src/**
       - hub.ref
       - package-lock.json
@@ -58,6 +59,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: desk/mobile
+      # rust-cache leaves the speech library's folder without the library
+      # (scripts/sherpa-onnx.sh), so its build fetches it afresh.
+      - name: The speech library is fetched again
+        run: |
+          rm -rf target/sherpa-onnx-prebuilt
+          find target -maxdepth 5 -type d -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} + 2>/dev/null || true
       - name: Build the rich renderers
         working-directory: workforce-public-desk/packages/rich
         run: npm ci && npm run build
@@ -100,6 +107,26 @@ jobs:
           cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
           kill -0 "$pid" || { echo "::error::Desk is gone after starting"; exit 1; }
           ! grep -E "panicked at|Fatal error" "$log"
+      # Fetches the models, times them, and keeps the sound going for a minute.
+      # The simulator's Mac may have no microphone: that ends the sound test
+      # with a word about it, and the app goes on.
+      - name: The voice trial runs
+        if: ${{ !cancelled() && steps.released.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          app=xyz.driftwerk.desk.mobile
+          phone=$(xcrun simctl list devices booted --json | jq -r '[.devices[][]] | last | .udid')
+          log="$RUNNER_TEMP/logs/trial.log"
+          xcrun simctl terminate "$phone" "$app" || true
+          xcrun simctl privacy "$phone" grant microphone "$app"
+          pid=$(SIMCTL_CHILD_DESK_VOICE_TRIAL=60 xcrun simctl launch --stdout="$log" --stderr="$log" "$phone" "$app" | awk '{ print $NF }')
+          until grep -q 'the voice trial is over' "$log"; do
+            kill -0 "$pid" || { cat "$log"; echo "::error::Desk is gone in its voice trial"; exit 1; }
+            sleep 5
+          done
+          sleep 2
+          cat "$log"
+          grep -A 100 'Speed of the voice models' "$log" | grep -m1 '^End: ' | grep -qx 'End: finished'
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: ${{ !cancelled() }}
         with:

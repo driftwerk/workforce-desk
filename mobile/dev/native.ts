@@ -1,4 +1,4 @@
-import type { Computer, Pairing } from "../src/native";
+import type { Computer, Pairing, TrialRun, VoiceTrial } from "../src/native";
 
 // The app's native side, stood in for: the same commands, answered by
 // computers held in the page. The dev page and the tests run the app on it.
@@ -38,6 +38,8 @@ const parsed = (bytes: unknown): unknown => {
   return text ? (JSON.parse(text) as unknown) : undefined;
 };
 
+const VOICE_MODELS = 842_916_177;
+
 export class StubNative {
   readonly hubs = new Map<string, StubHub>();
   readonly saved = new Map<string, string>();
@@ -52,6 +54,8 @@ export class StubNative {
   phone = "";
   /** What the iPhone's own parts were last told to be. */
   style = "system";
+  trial: VoiceTrial = { missing: VOICE_MODELS, fetched: 0, running: null, problem: null, speed: "", sound: "" };
+  private trialFollower: ((said: unknown) => void) | null = null;
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { computer: string; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
@@ -87,6 +91,11 @@ export class StubNative {
     const left = (tried: boolean) => outbox.filter((m) => m.state !== "kept" && m.tried === tried).length;
     this.erase(id);
     this.set(id, { link: "removed", unsent: left(false), unsure: left(true) });
+  }
+
+  setTrial(change: Partial<VoiceTrial>): void {
+    this.trial = { ...this.trial, ...change };
+    this.trialFollower?.(this.trial);
   }
 
   add(computer: Computer, hub: StubHub): void {
@@ -176,6 +185,17 @@ export class StubNative {
         return this.saved.get(key) ?? null;
       case "saved_write":
         if (this.computers.some((c) => c.id === args.computer && c.link !== "removed")) this.saved.set(key, args.value as string);
+        return;
+      case "voice_trial_follow":
+        this.trialFollower = this.channel(args.events);
+        return this.setTrial({});
+      case "voice_trial_start":
+        return this.setTrial({ running: args.run as TrialRun, fetched: 0, problem: null });
+      case "voice_trial_stop":
+        return this.setTrial({ running: null });
+      case "voice_trial_remove":
+        return this.setTrial({ missing: VOICE_MODELS });
+      case "voice_trial_copy":
         return;
       case "hub_fetch": {
         const [computer, method, path] = ["hub", "method", "path"].map((h) => decodeURIComponent(headers[`x-desk-${h}`]!)) as [string, string, string];

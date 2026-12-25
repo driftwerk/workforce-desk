@@ -7,6 +7,7 @@ export type Page =
   | { page: "session"; computer: string; id: string }
   | { page: "need"; computer: string; key: string }
   | { page: "settings" }
+  | { page: "voiceTrial" }
   | { page: "pair" };
 
 interface Nav {

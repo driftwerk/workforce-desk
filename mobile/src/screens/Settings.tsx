@@ -53,6 +53,10 @@ export function Settings() {
           ))}
         </div>
       </section>
+      <section className="group">
+        <h2 className="heading">Only in this trial build</h2>
+        <Button onPress={() => push({ page: "voiceTrial" })}>Voice trial</Button>
+      </section>
       {chosen && <ComputerSheet key={chosen.id} computer={chosen} onClose={() => setOpen(null)} />}
     </main>
   );

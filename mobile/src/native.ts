@@ -92,3 +92,30 @@ export const readSaved = (computer: string, name: SavedName): Promise<string | n
 
 export const writeSaved = (computer: string, name: SavedName, value: string): Promise<void> =>
   invoke("saved_write", { computer, name, value }, { headers: once() });
+
+/** What the voice trial does, one at a time. */
+export type TrialRun = "fetch" | "speed" | "sound";
+
+export interface VoiceTrial {
+  /** What the models this phone lacks take to fetch, in bytes, and how much of
+   *  it has come. */
+  missing: number;
+  fetched: number;
+  running: TrialRun | null;
+  problem: string | null;
+  /** What each measured, as text. */
+  speed: string;
+  sound: string;
+}
+
+export const followVoiceTrial = (heard: (trial: VoiceTrial) => void): Promise<void> =>
+  invoke("voice_trial_follow", { events: listening(heard) }, { headers: once() });
+
+export const startVoiceTrial = (run: TrialRun): Promise<void> => invoke("voice_trial_start", { run }, { headers: once() });
+
+export const stopVoiceTrial = (): Promise<void> => invoke("voice_trial_stop");
+
+export const removeVoiceModels = (): Promise<void> => invoke("voice_trial_remove");
+
+/** Puts all that was measured where the person can paste it from. */
+export const copyVoiceTrial = (): Promise<void> => invoke("voice_trial_copy");
