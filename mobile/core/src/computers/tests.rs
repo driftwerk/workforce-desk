@@ -125,7 +125,7 @@ impl App {
             {"state":"waiting"},
             {"state":"kept"},
             {"state":"waiting","tried":true},
-            {"state":"held","tried":true}
+            {"state":"held","tried":true,"why":"Busy"}
         ]"#;
         for (name, value) in [
             (Name::Desk, "{}"),
@@ -207,6 +207,7 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
         states.collect::<Vec<_>>(),
         ["waiting", "kept", "unsure", "unsure"]
     );
+    assert!(outbox.iter().all(|m| m.get("why").is_none()));
     assert!(!app.has(again, Name::Chat));
     let introduced = phone.desk.introduced.lock().unwrap().clone();
     assert_eq!(introduced[0], introduced[1]);

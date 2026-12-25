@@ -1074,6 +1074,12 @@ describe("choosing an agent", () => {
     expect(writes.mock.calls.filter(([name]) => name === "mac/chat")).toEqual([]);
   });
 
+  it("takes nobody for gone while only what waits is left from before pairing again", async () => {
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "juno", text: "Later", at: "", state: "unsure", tried: true }]));
+    await openChat([computer("mac", { link: "offline" }), crew(), "sam"]);
+    expect(await screen.findByText("To an agent · May already have been sent")).toBeDefined();
+  });
+
   it("says who each waiting message is for while nobody is chosen", async () => {
     native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "juno", text: "Later", at: "", state: "refused", tried: true }]));
     await openChat([computer("mac"), crew({ bosses: [groupBoss()] }), "sam"]);

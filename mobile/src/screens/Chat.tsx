@@ -270,12 +270,13 @@ const Unsent = ({ computer, box, named = false }: { computer: Computer; box: Out
 function Waiting({ computer, message: m, named }: { computer: Computer; message: Outgoing; named: boolean }) {
   const key = keyOf(computer.id, m.agent);
   const was = useChats((s) => s.chats[key]?.name ?? null);
-  const to = useLive((s) => agentOn(s.desks[computer.id], m.agent, was).name);
+  const desk = useLive((s) => s.desks[computer.id]);
+  const to = agentOn(desk, m.agent, was);
   return (
     <div className="outgoing">
       <p className="bubble">{m.text}</p>
       <p className={isTheirs(m) ? "problem" : "muted"} role="status">
-        {named && `To ${to ?? "an agent that’s gone"} · `}
+        {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
         {STANDS[m.state]}
         {m.why && `: ${m.why}`}
       </p>
