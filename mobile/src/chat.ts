@@ -66,6 +66,10 @@ const HELD_MS = 3_000;
 const BUSY_MS = 15_000;
 const RETRY_MS = 5_000;
 
+/** The hub's code for a message to an agent that takes none from this
+ *  phone. */
+const BOSSES_ONLY = "phone_bosses_only";
+
 const NOT_TAKEN = "It isn’t there any more, or can’t take messages from a phone.";
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
 
@@ -246,6 +250,7 @@ const sendOne = async (key: string, computer: Computer, message: Outgoing): Prom
     }
     if (e instanceof HubError && e.status < 500) {
       await now({ state: "refused", why: e.message });
+      if (e.code === BOSSES_ONLY) await readWhoIsThere(computer.id);
       return null;
     }
     await now({ state: "waiting" });

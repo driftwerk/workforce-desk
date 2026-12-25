@@ -147,6 +147,7 @@ const hear = (computer: Computer): (() => void) => {
     const floor = readFloor(computer.id);
     void floor.then(() => resumeChats(computer.id));
     void readNeeds(computer.id, floor);
+    void readAgents(computer.id);
   };
   const stopEvents = new DeskHub(pairedHub(hub)).events(
     (e) => patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) })),
@@ -158,7 +159,6 @@ const hear = (computer: Computer): (() => void) => {
       hello: (features) => {
         freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
         moved();
-        void readAgents(computer.id);
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
       changed: (what) => (what === "appearance" ? void readAppearance(computer.id) : moved()),
@@ -168,10 +168,7 @@ const hear = (computer: Computer): (() => void) => {
     },
     async () => null,
   );
-  const timer = setInterval(() => {
-    moved();
-    void readAgents(computer.id);
-  }, NEEDS_EVERY_MS);
+  const timer = setInterval(moved, NEEDS_EVERY_MS);
   return () => {
     clearInterval(timer);
     stopEvents();
