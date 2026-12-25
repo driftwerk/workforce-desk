@@ -131,7 +131,7 @@ export const hubShown = (hubs: readonly HubAccount[], hubId: string): string | u
   return hub && !hub.local && !hub.machine && workspaces(hubs).length > 1 ? hub.label : undefined;
 };
 
-/** Who sent something, as a pop-up or system notification names them: the
+/** Who sent something, as a pop-up names them: the
  *  agent, and its hub where `hubShown` says. */
 export const sender = (agent: string, hub?: string): string => (hub ? `${agent} · ${hub}` : agent);
 

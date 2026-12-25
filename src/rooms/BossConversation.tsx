@@ -13,7 +13,7 @@ import type { BossStanding, BossUpdates } from "../hub/types";
 import { UUID } from "../shell/hubLinks";
 import { ImageBudget } from "../shell/RemoteImage";
 import { plainError } from "../ui/plainError";
-import { firstLine } from "../unread/notices";
+import { firstLine } from "../ui/plain";
 import { readBossState, resumable, useBossWork } from "./bossState";
 import { overseerShown } from "./Overseer";
 import { OpenSession } from "./Said";

@@ -29,7 +29,7 @@ export const hearing = (r: Ringing): string => {
   return { tone, tone_then_voice: `${tone}, then ${r.agent} says it`, voice: `Saying: “${r.say}”`, silent: "Silent" }[r.sound];
 };
 
-const act = (id: string, a: AlarmAction["act"]) => () => void askAlarm({ id, act: a });
+const act = (id: string, a: AlarmAction["act"], part?: string) => () => void askAlarm({ id, act: a, ...(part ? { part } : {}) });
 
 /** The ringing card's state: ringing with snoozes, ringing the last time,
  *  or missed (rung out, never answered). */
@@ -46,15 +46,15 @@ export const soundOnce = (r: Ringing): string =>
 
 /** An agent's notification: Open (where it says) and Dismiss, no snooze;
  *  for an item of your Needs you list, Answer, Snooze 1 hr (the item) and
- *  Dismiss (the popup), with its kind. It sounds once, then waits silent; one that arrived late shows missed. */
+ *  Dismiss (the popup), with its kind. It sounds once, then waits silent. */
 function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotice; now: number }) {
   const title = titleOf(r);
   const note = noteOf(r);
-  const sounding = !notice.late && now < soundsUntil(r) + MISSED_AFTER_MS;
+  const sounding = now < soundsUntil(r) + MISSED_AFTER_MS;
   const url = notice.open && "url" in notice.open ? notice.open.url : null;
   const from = sender(r.agent, r.hub);
-  const said = `${from} · ${notice.late ? `missed · ${clock(notice.sentAt)}` : notice.needs ? "Needs you" : "notification"}`;
-  const look = `pop ${r.size}${notice.late ? " missed" : ""}${notice.important ? " important" : ""}`;
+  const said = `${from} · ${notice.needs ? "Needs you" : "notification"}`;
+  const look = `pop ${r.size}${notice.important ? " important" : ""}`;
   const important = notice.needsKind ? (
     <span className={`chip${notice.important ? " warn" : ""}`}>{KIND_LABEL[notice.needsKind]}</span>
   ) : (
@@ -96,7 +96,7 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
     <article className={look} aria-label={`${from}: ${title}`}>
       <div className="pop-head">
         <span className={`pop-icon${sounding ? " ringing" : ""}`} aria-hidden>
-          {notice.late ? "🔕︎" : "🔔︎"}
+          🔔︎
         </span>
         <div className="pop-body">
           <span className="pop-who">
@@ -124,8 +124,79 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
   );
 }
 
+/** Desk's own word of what waits on you somewhere, or answered you there:
+ *  Open (the place) and Dismiss. It sounds once, then waits silent. */
+function HeadsUpCard({ r, now }: { r: Ringing; now: number }) {
+  const title = titleOf(r);
+  const note = noteOf(r);
+  const sounding = now < soundsUntil(r) + MISSED_AFTER_MS;
+  return (
+    <article className={`pop ${r.size === "compact" ? "regular" : r.size}`} aria-label={`${r.agent}: ${title}`}>
+      <div className="pop-head">
+        <span className={`pop-icon${sounding ? " ringing" : ""}`} aria-hidden>
+          🔔︎
+        </span>
+        <div className="pop-body">
+          <span className="pop-who">
+            <Mark name={r.agent} size="xs" />
+            {r.agent}
+          </span>
+          <div className="pop-title">{title}</div>
+          {note && <div className="muted pop-note">{note}</div>}
+        </div>
+      </div>
+      <div className="pop-actions">
+        <button type="button" className="btn btn-signal" onClick={act(r.id, "open")}>
+          Open
+        </button>
+        <button type="button" className="btn" onClick={act(r.id, "dismiss")}>
+          Dismiss
+        </button>
+      </div>
+    </article>
+  );
+}
+
+/** What pops up as one: what came close together, or what came while Desk
+ *  was away, each by its title, which opens it; Dismiss takes down all. */
+function TogetherCard({ r, parts, now }: { r: Ringing; parts: readonly Ringing[]; now: number }) {
+  const sounding = now < soundsUntil(r) + MISSED_AFTER_MS;
+  return (
+    <article className={`pop ${r.size === "compact" ? "regular" : r.size}`} aria-label={r.name}>
+      <div className="pop-head">
+        <span className={`pop-icon${sounding ? " ringing" : ""}`} aria-hidden>
+          🔔︎
+        </span>
+        <div className="pop-body">
+          <div className="pop-title">{r.name}</div>
+        </div>
+      </div>
+      <ul className="pop-parts" aria-label="What needs you">
+        {parts.map((p) => (
+          <li key={p.id}>
+            <button type="button" className="pop-part" onClick={act(r.id, "open", p.id)}>
+              <span className="pop-line">{titleOf(p)}</span>
+              <span className="tiny faint">
+                {sender(p.agent, p.hub)}
+                {p.notice?.needsKind && ` · ${KIND_LABEL[p.notice.needsKind]}`}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="pop-actions">
+        <button type="button" className="btn" onClick={act(r.id, "dismiss")}>
+          Dismiss
+        </button>
+      </div>
+    </article>
+  );
+}
+
 function RingingCard({ r, now }: { r: Ringing; now: number }) {
+  if (r.together) return <TogetherCard r={r} parts={r.together.parts} now={now} />;
   if (r.notice) return <NotificationCard r={r} notice={r.notice} now={now} />;
+  if (r.place) return <HeadsUpCard r={r} now={now} />;
   const state = stateOf(r, now);
   const kind = r.kind === "reminder" ? "reminder" : "scheduled job";
   const title = titleOf(r);

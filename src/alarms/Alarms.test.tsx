@@ -1,27 +1,38 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ringing } from "./alarm";
-import type { Screens, Shown } from "./window";
+import type { AlarmAction, Screens, Shown } from "./window";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
 vi.mock("./ring", () => ({ conduct: () => () => undefined }));
 vi.mock("../rooms/AgentPanel", () => ({ openAgent: vi.fn() }));
+vi.mock("../shell/navigate", () => ({ openTarget: vi.fn() }));
+const action = vi.hoisted(() => ({ ask: null as ((a: AlarmAction) => void) | null }));
 
 const SCREENS: Screens = { screens: ["s0", "s1"], desk: "s0", active: "s0" };
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("../platform", async (original) => ({ ...(await original<typeof import("../platform")>()), invoke }));
+vi.mock("../platform", async (original) => ({ ...(await original<typeof import("../platform")>()), invoke, focusMainWindow: vi.fn(() => Promise.resolve()) }));
 vi.mock("./window", async (original) => ({
   ...(await original<typeof import("./window")>()),
   sendAlarmState: vi.fn(() => Promise.resolve()),
-  onAlarmAction: () => Promise.resolve(() => undefined),
+  onAlarmAction: (f: (a: AlarmAction) => void) => {
+    action.ask = f;
+    return Promise.resolve(() => undefined);
+  },
   onAlarmFit: () => Promise.resolve(() => undefined),
   onAlarmReady: () => Promise.resolve(() => undefined),
 }));
 
 const { Alarms } = await import("./Alarms");
-const { raise, resetAlarms, snooze } = await import("./store");
-const { notifying, ringing } = await import("./alarm");
+const { raise, resetAlarms, snooze, useAlarms } = await import("./store");
+const { headsUp, notifying, ringing, together } = await import("./alarm");
 const { sendAlarmState } = await import("./window");
+const { openTarget } = await import("../shell/navigate");
+const { openAgent } = await import("../rooms/AgentPanel");
+const { focusMainWindow } = await import("../platform");
+const { useDesk } = await import("../hub/store");
+const { useChat } = await import("../chat/store");
+const { useNeedsYou } = await import("../needs/store");
 
 const NOW = Date.parse("2026-12-17T09:00:00Z");
 const alarm = (id: string, title: string, over: Partial<Ringing> = {}): Ringing => ({
@@ -42,6 +53,11 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.mocked(openTarget).mockClear();
+  vi.mocked(openAgent).mockClear();
+  vi.mocked(focusMainWindow).mockClear();
+  useDesk.setState({ sessions: {}, rooms: {} });
+  useNeedsYou.setState({ items: {}, picked: null });
   vi.useRealTimers();
   invoke.mockReset();
   vi.mocked(sendAlarmState).mockClear();
@@ -103,5 +119,53 @@ describe("a notification", () => {
     await settled();
     expect(lastShown().map((s) => s.label)).toEqual(["alarm-top_right-0"]);
     expect(lastTold("alarm-top_right-0").map((r) => r.id)).toEqual(["n", "a"]);
+  });
+});
+
+describe("Open", () => {
+  const blocked = (session: string) => headsUp({ id: `session:${session}`, place: { kind: "session", session }, from: "auth-fix", title: "auth-fix needs you", body: "Bash ls" }, NOW);
+  const notice = (id: string, needs?: string) =>
+    notifying({}, { id, hubId: "dw", agentId: "ada", agent: "Ada", agentKey: "dw/ada", messageId: id, notification: { id, title: `Notice ${id}`, ...(needs ? { needs } : {}) }, sentAt: NOW }, NOW)!;
+  const opened = async (a: AlarmAction) => {
+    act(() => action.ask!(a));
+    await settled();
+  };
+
+  it("goes to a machine's session by the key Desk holds it by", async () => {
+    useDesk.setState({ sessions: { "box/s1": { id: "s1" } as never } });
+    act(() => raise(blocked("box/s1")));
+    await opened({ id: "heads-up:session:box/s1", act: "open" });
+    expect(openTarget).toHaveBeenCalledWith({ kind: "session", sessionId: "box/s1" });
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("takes the popup down and opens nothing when what it is about is gone", async () => {
+    act(() => raise(blocked("closed")));
+    act(() => raise(notice("n1")));
+    await opened({ id: "heads-up:session:closed", act: "open" });
+    await opened({ id: "n1", act: "open" });
+    expect(openTarget).not.toHaveBeenCalled();
+    expect(openAgent).not.toHaveBeenCalled();
+    expect(focusMainWindow).not.toHaveBeenCalled();
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("opens nothing for an item of Needs you settled since", async () => {
+    useNeedsYou.setState({ items: { dw: [{ id: "i1", state: "answered" } as never] } });
+    act(() => raise(notice("n1", "i1")));
+    await opened({ id: "n1", act: "open" });
+    expect(focusMainWindow).not.toHaveBeenCalled();
+    expect(useDesk.getState().view).not.toBe("needs");
+    expect(useAlarms.getState().ringing).toEqual([]);
+  });
+
+  it("opens one part of what pops up together, leaving the rest", async () => {
+    useChat.setState({ roster: [{ hubId: "dw", id: "ada", name: "Ada" } as never] });
+    act(() => raise(together([notice("a"), notice("b")], false, NOW)));
+    await opened({ id: "a", act: "open", part: "b" });
+    expect(openAgent).toHaveBeenCalledWith("dw/ada");
+    expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "a", together: { away: false, parts: [expect.objectContaining({ id: "a" })] } })]);
+    await opened({ id: "a", act: "open" });
+    expect(openAgent).toHaveBeenCalledTimes(1);
   });
 });

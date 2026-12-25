@@ -1,9 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { useSettings } from "../settings/store";
 import type { Session } from "../hub/types";
-import { notificationFor } from "./notify";
+import { notificationFor } from "./notices";
 
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 
 const s = (state: Session["state"], extra: Partial<Session> = {}): Session => ({
   id: "1",
@@ -34,22 +33,21 @@ describe("notificationFor", () => {
     expect(notificationFor("working", s("blocked"))?.title).toBe("auth-fix needs you");
   });
 
-  it("tells you when a session needs you or finishes", () => {
+  it("tells you when a session needs you, never when it finishes", () => {
     expect(notificationFor("working", s("blocked"))?.title).toBe("auth-fix needs you");
-    expect(notificationFor("working", s("done", { lastReply: "Tests pass.\nmore" }))).toEqual({
-      title: "auth-fix is done",
-      body: "Tests pass.",
-    });
+    expect(notificationFor("working", s("done", { lastReply: "Tests pass.\nmore" }))).toBeNull();
   });
 
   it("tells you at once that a starting session waits for you to trust its folder", () => {
     const trust = { id: "p", tool: "Trust", detail: "/home/person/dev/infra", since: "", answerable: false, why: "Waiting for you to trust this folder" };
     expect(notificationFor("starting", s("blocked", { pending: trust }))).toEqual({
+      from: "auth-fix",
       title: "auth-fix is waiting for you to trust /home/person/dev/infra",
       body: "Open it to answer in its terminal.",
     });
     const other = { ...trust, tool: "Dialog", detail: "Apply these settings?", why: "Waiting for you to answer in its terminal" };
     expect(notificationFor("starting", s("blocked", { pending: other }))).toEqual({
+      from: "auth-fix",
       title: "auth-fix is waiting for you in its terminal",
       body: "Apply these settings?",
     });

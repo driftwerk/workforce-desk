@@ -14,3 +14,6 @@ export const plain = (md: string): string =>
  *  for a line that names tools and paths, where `plain`'s emphasis rule
  *  would eat a `_`. */
 export const unticked = (text: string): string => text.replaceAll("`", "");
+
+/** A notice's first line of text, short. */
+export const firstLine = (text: string): string => text.split("\n").find((l) => l.trim())?.trim().slice(0, 200) ?? "";

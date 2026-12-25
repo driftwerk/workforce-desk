@@ -7,14 +7,13 @@ import { useFloor } from "../floor/store";
 import { hub as account, need, session as who } from "../floor/testing";
 import { useDesk } from "../hub/store";
 import type { Asked, Session } from "../hub/types";
-import { notificationFor } from "../shell/notify";
+import { notificationFor } from "../unread/notices";
 import { sessionActions } from "./actions";
 import { allowLabel } from "./Approval";
 import { SessionCard } from "./SessionCard";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
-vi.mock("@tauri-apps/plugin-notification", () => ({}));
 vi.mock("@xterm/xterm", () => ({ Terminal: class {} }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
 vi.mock("./Terminal", () => ({ Terminal: () => null }));
@@ -157,10 +156,11 @@ describe("a session that stopped to ask", () => {
 
   it("notifies as needing you", () => {
     expect(notificationFor("working", session({ state: "asking", asked: question }))).toEqual({
+      from: "keychain-check",
       title: "keychain-check needs you",
       body: "Should I deploy main or release/4.2?",
     });
-    expect(notificationFor("asking", session({ state: "done" }))?.title).toBe("keychain-check is done");
+    expect(notificationFor("asking", session({ state: "done" }))).toBeNull();
   });
 });
 

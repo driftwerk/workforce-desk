@@ -11,7 +11,7 @@ vi.mock("../restore/boot", () => ({
 }));
 
 const notified = vi.hoisted(() => [] as { title: string; body: string }[]);
-vi.mock("../shell/notify", () => ({ notify: async (n: { title: string; body: string }) => void notified.push(n), notificationFor: () => null }));
+vi.mock("../alarms/store", async (real) => ({ ...(await real<object>()), raiseLive: (r: { name: string; text: string }) => void notified.push({ title: r.name, body: r.text }) }));
 
 const { useChat } = await import("../chat/store");
 const { emptyConversation } = await import("../chat/conversation");

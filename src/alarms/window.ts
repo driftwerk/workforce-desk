@@ -16,11 +16,12 @@ export interface AlarmState {
 }
 
 /** What a popup asks of one alarm: snooze or dismiss it, open its agent
- *  in Desk, or snooze for an hour the item of your Needs you list it pops
- *  up. */
+ *  in Desk (or one `part` of what pops up together), or snooze for an hour
+ *  the item of your Needs you list it pops up. */
 export interface AlarmAction {
   id: string;
   act: "snooze" | "dismiss" | "open" | "snooze_item";
+  part?: string;
 }
 
 export const sendAlarmState = (label: string, state: AlarmState): Promise<void> => emitTo(label, "alarm-state", state);

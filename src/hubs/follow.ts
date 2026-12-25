@@ -1,12 +1,11 @@
 import { useEffect } from "react";
 import { textOf, type HubMessage } from "../chat/history";
-import { ringsAloud } from "../alarms/store";
+import { heardLive, ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, splitKey, threadKey, threadParent } from "../chat/thread";
 import { agentKey, DESK_DM, FEATURES, hubShown, sender, type Agent, type HubAccount } from "../chat/types";
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
-import { useSettings } from "../settings/store";
 import { NOTICES_FEATURE } from "../notices/api";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
@@ -22,7 +21,8 @@ import { TALKS_FEATURE } from "../talks/api";
 import { talksMoved } from "../talks/store";
 import { drainer } from "../rooms/engine";
 import { themeUnwanted, themeWanted } from "../theme/handOver";
-import { DELIVERY_LABEL, firstLine, notifyPlace, QUIET, type Notice } from "../unread/notices";
+import { DELIVERY_LABEL, notifyPlace, QUIET, type Notice } from "../unread/notices";
+import { firstLine } from "../ui/plain";
 import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
 import { announceElsewhere, bossTold, quickTold, readAloud, readUpdate } from "../voice/useVoice";
 import { DRAIN_PREFIX, sourceKey } from "./drain";
@@ -95,6 +95,7 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
     urgency: d.kind === "notice" && !notify ? "new" : "forYou",
     quiet: !(notify ?? told) && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
+    from: name,
     title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
   };
@@ -133,12 +134,9 @@ export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: Hub
   else readUpdate(hub, agent, d.kind, said, text);
 }
 
-/** Whether agent `key`'s notifications come with a system notification
- *  too, as you chose for it on this computer. */
-const alsoSystem = (key: string): boolean => useSettings.getState().agentNotices[key]?.system === true;
-
 /** A message was delivered into one of your conversations on `hub`. */
 async function arrived(hub: HubAccount, d: Delivered) {
+  heardLive(sourceKey(hub.id, d.agentId, d.messageId));
   await drainer.drain(hub, d.agentId, d.channel).catch(() => false);
   const said = drainer.said(hub.id, d.agentId, d.messageId);
   const { roster, hubs } = useChat.getState();
@@ -148,7 +146,7 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, sender(agent?.name ?? d.agentId, hubShown(hubs, hub.id)));
-  if (notice && (d.kind !== "notification" || alsoSystem(agent ? agentKey(agent) : `${hub.id}/${d.agentId}`))) notifyPlace(notice);
+  if (notice && d.kind !== "notification") notifyPlace(notice);
   if (d.kind === "notification" || ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
 }

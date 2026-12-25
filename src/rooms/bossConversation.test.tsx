@@ -830,6 +830,7 @@ describe("telling you of what it posts", () => {
       urgency: "forYou",
       quiet: false,
       id: "dm:dw/allan/p1",
+      from: "Allan",
       title: "Allan · Message",
       body: "The export is merged.",
     });

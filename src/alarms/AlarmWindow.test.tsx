@@ -1,9 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deskReady, windowBackground } from "../platform";
-import { clock } from "../floor/time";
 import { resolveTheme } from "../theme/store";
-import { notifying, ringing, type Ringing } from "./alarm";
+import { headsUp, notifying, ringing, together, type Ringing } from "./alarm";
 import { addressOf, AlarmWindow, hearing, left, MISSED_AFTER_MS, soundOnce, stateOf } from "./AlarmWindow";
 import { alarmReady, askAlarm, fitsOf, tellCards, tellFit, type AlarmState } from "./window";
 
@@ -190,12 +189,11 @@ it("tells Desk where each of its cards stands each time the window, what it show
 });
 
 describe("a notification", () => {
-  const notice = (id: string, over: Partial<Parameters<typeof notifying>[1]["notification"]> = {}, late = false, way = {}) =>
+  const notice = (id: string, over: Partial<Parameters<typeof notifying>[1]["notification"]> = {}, way = {}) =>
     notifying(
       way,
       { id, hubId: "dw", agentId: "ada", agent: "Ada", agentKey: "dw/ada", messageId: "m1", notification: { id: "n-1", title: "All three PRs are merged", body: "CI is green.", ...over }, sentAt: NOW - 45 * 60_000 },
       NOW,
-      late,
     )!;
 
   it("shows who it's from, what it says and where Open goes, with Open and Dismiss but no Snooze", async () => {
@@ -222,19 +220,16 @@ describe("a notification", () => {
     expect(card.querySelector(".pop-open")).toBeNull();
   });
 
-  it("stays, silent and not missed, after it has sounded; one that arrived late shows missed at when it was sent", async () => {
-    await shown([notice("a"), notice("b", { title: "Deploy rolled back" }, true)]);
+  it("stays, silent and not missed, after it has sounded", async () => {
+    await shown([notice("a")]);
     act(() => vi.advanceTimersByTime(10 * 60_000));
     const fresh = screen.getByRole("article", { name: "Ada: All three PRs are merged" });
     expect(fresh.className).not.toContain("missed");
     expect(fresh.querySelector(".ringing")).toBeNull();
-    const late = screen.getByRole("article", { name: "Ada: Deploy rolled back" });
-    expect(late.className).toContain("missed");
-    expect(late.textContent).toContain(`missed · ${clock(NOW - 45 * 60_000)}`);
   });
 
   it("shows Open and ✕ when compact", async () => {
-    await shown([notice("a", {}, false, { size: "compact" })]);
+    await shown([notice("a", {}, { size: "compact" })]);
     const card = screen.getByRole("article", { name: "Ada: All three PRs are merged" });
     expect(within(card).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Open", "Dismiss"]);
     expect(card.textContent).toContain("Ada · notification");
@@ -242,6 +237,31 @@ describe("a notification", () => {
 
   it("says its address without https, and what you hear once", () => {
     expect([addressOf(" https://x.dev/a "), addressOf("http://x.dev/a")]).toEqual(["x.dev/a", "http://x.dev/a"]);
-    expect([soundOnce(notice("a")), soundOnce(notice("a", {}, false, { sound: "voice" })), soundOnce(notice("a", {}, true))]).toEqual(["Chime · once", "Ada says it · once", "Silent"]);
+    expect([soundOnce(notice("a")), soundOnce(notice("a", {}, { sound: "voice" })), soundOnce(notice("a", {}, { sound: "silent" }))]).toEqual(["Chime · once", "Ada says it · once", "Silent"]);
+  });
+});
+
+describe("Desk's own heads-up", () => {
+  it("says who it is about and what waits, with Open and Dismiss", async () => {
+    await shown([headsUp({ id: "session:s1:blocked", place: { kind: "session", session: "box/s1" }, from: "auth-fix", title: "auth-fix needs you", body: "Bash rm -rf dist" }, NOW)]);
+    const card = screen.getByRole("article", { name: "auth-fix: auth-fix needs you" });
+    expect(card.textContent).toContain("Bash rm -rf dist");
+    fireEvent.click(within(card).getByRole("button", { name: "Open" }));
+    expect(askAlarm).toHaveBeenCalledWith({ id: "heads-up:session:s1:blocked", act: "open" });
+  });
+});
+
+describe("what pops up together", () => {
+  const part = (id: string, title: string) =>
+    notifying({}, { id, hubId: "dw", agentId: "ada", agent: "Ada", agentKey: "dw/ada", messageId: id, notification: { id, title, needs: `i-${id}`, needs_kind: "approval" }, sentAt: NOW }, NOW)!;
+
+  it("lists each title, which opens its own, and Dismiss takes down all", async () => {
+    await shown([together([part("a", "Deploy to staging?"), part("b", "Merge the fix?")], true, NOW, "away:1")]);
+    const card = screen.getByRole("article", { name: "While you were away: 2 things need you" });
+    expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Deploy to staging?Ada · Approval", "Merge the fix?Ada · Approval"]);
+    fireEvent.click(within(card).getByRole("button", { name: /Merge the fix/ }));
+    expect(askAlarm).toHaveBeenCalledWith({ id: "away:1", act: "open", part: "b" });
+    fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
+    expect(askAlarm).toHaveBeenCalledWith({ id: "away:1", act: "dismiss" });
   });
 });

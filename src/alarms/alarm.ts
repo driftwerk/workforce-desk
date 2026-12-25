@@ -1,7 +1,8 @@
 import type { DeliveryKind, DeskNotification, NoticeOpen } from "../chat/types";
 import type { NeedKind } from "../needs/api";
 import { needKindOf } from "../needs/words";
-import { firstLine } from "../unread/notices";
+import { firstLine } from "../ui/plain";
+import type { Place } from "../unread/places";
 import { speakable } from "../voice/speakable";
 
 // A reminder's or a scheduled job's firing, as it rings on Desk: Desk's
@@ -141,8 +142,8 @@ export interface HistoryRow {
 type Shown = Omit<AlarmSettings, "ring" | "says">;
 
 /** A notification ringing: its row in its hub's ledger, the message it is
- *  in its conversation, where Open goes, whether it matters, when it was
- *  sent (ms), and whether it arrived too late to sound. */
+ *  in its conversation, where Open goes, whether it matters, and when it
+ *  was sent (ms). */
 export interface RingingNotice {
   hubId: string;
   agentId: string;
@@ -151,20 +152,25 @@ export interface RingingNotice {
   open?: NoticeOpen;
   important: boolean;
   sentAt: number;
-  late: boolean;
   /** The item of your Needs you list it pops up, and what kind it is. */
   needs?: string;
   needsKind?: NeedKind;
 }
 
-/** A reminder, job or notification ringing: what it says, where and how,
- *  and how many times it has been snoozed. */
+/** A reminder, job or notification ringing, Desk's own word of what waits
+ *  on you somewhere (`heads_up`), or several of them together: what it
+ *  says, where and how, and how many times it has been snoozed. */
 export interface Ringing extends Shown {
   /** The firing's own key (`hub/agent/message`). */
   id: string;
-  kind: "reminder" | "job" | "notification";
+  kind: "reminder" | "job" | "notification" | "heads_up" | "together";
   /** A notification's own, which only it has. */
   notice?: RingingNotice;
+  /** Where a heads-up's Open goes. */
+  place?: Place;
+  /** What pops up as one: those that came close together, or what came
+   *  while Desk was away (`away`), each opening its own. */
+  together?: { away: boolean; parts: Ringing[] };
   /** Who it's from, by name. */
   agent: string;
   /** Their hub, by name, where it isn't plain which (`hubShown`). */
@@ -235,18 +241,16 @@ export const knownAgentAlarms = knownByAgent(knownAlarm);
 export const NOTICE_SOUNDS = ["silent", "tone", "voice"] as const satisfies readonly AlarmSound[];
 
 /** How an agent's notifications pop up and sound on this computer, as
- *  settings keep it by agent key, and whether a system notification goes
- *  with them: whatever it leaves out is Desk's own. */
+ *  settings keep it by agent key: whatever it leaves out is Desk's own. */
 export type AgentNotice = Partial<Pick<AlarmSettings, "ring" | "position" | "size" | "screen" | "overFullScreen" | "tone">> & {
   sound?: (typeof NOTICE_SOUNDS)[number];
-  system?: boolean;
 };
 
 /** What of `saved` (an agent's own notification way) this Desk can show,
  *  the rest left out. */
 export const knownNotice = (saved: Readonly<Record<string, unknown>> | null | undefined): AgentNotice => {
   const { ring, position, size, screen, overFullScreen, tone } = knownAlarm(saved);
-  const known: AgentNotice = { ring, position, size, screen, overFullScreen, sound: oneOf(NOTICE_SOUNDS, saved?.sound), tone, system: flag(saved?.system) };
+  const known: AgentNotice = { ring, position, size, screen, overFullScreen, sound: oneOf(NOTICE_SOUNDS, saved?.sound), tone };
   return Object.fromEntries(Object.entries(known).filter(([, v]) => v !== undefined));
 };
 
@@ -347,13 +351,11 @@ export const openOf = (v: unknown): NoticeOpen | undefined => {
 
 /** A notification the agent `agentKey` (called `agent`) sent on hub
  *  `hubId` as message `messageId`, at `sentAt` (ms): ringing as the
- *  agent's own way says from `now`, silent when it arrived `late`. Null
- *  when it doesn't pop up. */
+ *  agent's own way says from `now`. Null when it doesn't pop up. */
 export const notifying = (
-  { system: _system, ...way }: AgentNotice,
+  way: AgentNotice,
   firing: { id: string; hubId: string; agentId: string; agent: string; hub?: string; agentKey: string; messageId: string; notification: DeskNotification; sentAt: number },
   now: number,
-  late = false,
 ): Ringing | null => {
   const { ring, says, ...shown } = settle(way, ONCE);
   if (!ring) return null;
@@ -362,7 +364,6 @@ export const notifying = (
   const body = n.body?.trim() ?? "";
   return {
     ...shown,
-    ...(late ? { sound: "silent" as const } : {}),
     id: firing.id,
     kind: "notification",
     agent: firing.agent,
@@ -381,9 +382,49 @@ export const notifying = (
       ...(open ? { open } : {}),
       important: n.importance === "important",
       sentAt: firing.sentAt,
-      late,
       ...needsOf(n.needs, n.needs_kind),
     },
+  };
+};
+
+/** Desk's own word, said as `title` and `body` of `from`, of what waits on
+ *  you at `place`, or answered you there (`id`: what it is about): it pops
+ *  up as a notification does, Desk's own way. */
+export const headsUp = (n: { id: string; place: Place; from: string; title: string; body: string }, now: number): Ringing => {
+  const { ring: _ring, says: _says, ...shown } = settle(ONCE);
+  return { ...shown, id: `heads-up:${n.id}`, kind: "heads_up", place: n.place, agent: n.from, agentKey: "", name: n.title, text: n.body, say: spoken("title", n.title, n.body), snoozed: 0, at: now };
+};
+
+/** What `r` pops up as one: its parts, else itself. */
+export const partsOf = (r: Ringing): Ringing[] => r.together?.parts ?? [r];
+
+/** What `parts` pop up as, together: as their first shows and sounds,
+ *  under `id`, from `at`; `away`, what came while Desk was away. */
+export const together = (parts: readonly Ringing[], away: boolean, at: number, id: string = parts[0]!.id): Ringing => {
+  const first = parts[0]!;
+  const n = parts.length;
+  const name = `${away ? "While you were away: " : ""}${n} ${n === 1 ? "thing needs" : "things need"} you`;
+  return {
+    position: first.position,
+    size: first.size,
+    screen: first.screen,
+    overFullScreen: first.overFullScreen,
+    sound: first.sound,
+    tone: first.tone,
+    louder: false,
+    repeatMinutes: 0,
+    snoozeMinutes: first.snoozeMinutes,
+    snoozes: 0,
+    id,
+    kind: "together",
+    together: { away, parts: [...parts] },
+    agent: first.agent,
+    agentKey: first.agentKey,
+    name,
+    text: parts.map(titleOf).join("\n"),
+    say: speakable(name),
+    snoozed: 0,
+    at,
   };
 };
 
@@ -409,7 +450,6 @@ const keptNotice = (v: unknown): RingingNotice | null => {
     ...(open ? { open } : {}),
     important: n.important === true,
     sentAt: n.sentAt,
-    late: n.late === true,
     ...needsOf(n.needs, n.needsKind),
   };
 };

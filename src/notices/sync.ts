@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { rowOf, type Ringing } from "../alarms/alarm";
-import { dismiss, pending, settleNotices, useAlarms } from "../alarms/store";
+import { partsOf, rowOf, type Ringing } from "../alarms/alarm";
+import { dismiss, settleNotices, takeDown, useAlarms } from "../alarms/store";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { useDesk } from "../hub/store";
@@ -64,10 +64,13 @@ export function actOn(hubId: string, id: string, action: NoticeAction): void {
     .catch(warn(`tell ${hub.label} the notification was ${action}`));
 }
 
-/** Tells the hub of pop-up `r`'s row in your History what you did with it. */
+/** Tells the hub of each row of your History pop-up `r` is what you did
+ *  with it. */
 export function told(r: Ringing, action: Exclude<NoticeAction, "seen">): void {
-  const row = rowOf(r);
-  if (row) actOn(row.hubId, row.id, action);
+  partsOf(r).forEach((p) => {
+    const row = rowOf(p);
+    if (row) actOn(row.hubId, row.id, action);
+  });
 }
 
 /** Answers pop-up `id` here, and tells its hub when it is a row of your
@@ -81,12 +84,10 @@ export function answer(id: string, action: Exclude<NoticeAction, "seen">): void 
 /** Closes the pop-up of hub `hubId`'s row `id` of your History, ringing or
  *  snoozed, answered there. */
 export const closeShown = (hubId: string, id: string): void =>
-  pending()
-    .filter((r) => {
-      const row = rowOf(r);
-      return row?.hubId === hubId && row.id === id;
-    })
-    .forEach((r) => dismiss(r.id));
+  takeDown((r) => {
+    const row = rowOf(r);
+    return row?.hubId === hubId && row.id === id;
+  });
 
 /** Opens History at `whose`'s notifications. */
 export const showHistory = (whose: Whose): void => {
