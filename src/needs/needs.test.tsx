@@ -59,7 +59,10 @@ const { actOnNeed, dialogHeard, needsMoved, openNeed, resetNeeds, settleNeed, us
 const { useFloor } = await import("../floor/store");
 const { NeedsView } = await import("./NeedsView");
 const { DecisionCard, answerOf } = await import("./NeedsView");
-const { NeedsSection, rowMeta } = await import("./NeedsSection");
+const { NeedsPage, fromOf } = await import("./NeedsPage");
+const { NeedsRow } = await import("./NeedsRow");
+const { useBulk } = await import("./bulk");
+const { useNeedsDismissed } = await import("../unread/needsSeen");
 const { notifying } = await import("../alarms/alarm");
 const { chipsOf } = await import("../notices/NoticesView");
 
@@ -145,12 +148,26 @@ describe("the list", () => {
     expect(useNeedsYou.getState().items.dw ?? []).toEqual([]);
   });
 
-  it("says who it is from, what waits or what it is, and for how long", () => {
-    expect(rowMeta(need("a"), NOW)).toBe("acme-web · a session waits · 3 hours");
-    expect(rowMeta(need("b", { blocking: false, kind: "followup", source: undefined }), NOW)).toBe("Follow-up · 3 hours");
-    expect(rowMeta(need("c", { blocking: false, kind: "message", source: "Slack message from bo" }), NOW)).toBe("Slack message from bo · Slack message · 3 hours");
-    expect(rowMeta(need("d", { blocking: false, kind: "invite", source: "Invitation from Ann" }), NOW)).toBe("Invitation from Ann · Invitation · 3 hours");
-    expect(rowMeta(need("e", { blocking: false, kind: "ticket", source: "Web" }), NOW)).toBe("Web · Ticket · 3 hours");
+  it("says who it is from, else what it is, and until when it is snoozed", () => {
+    expect(fromOf(need("a"))).toBe("acme-web");
+    expect(fromOf(need("b", { kind: "followup", source: undefined }))).toBe("Follow-up");
+    expect(fromOf(need("c", { state: "snoozed", snoozedUntil: "2026-12-22T10:00:00Z" }))).toMatch(/^acme-web · until /);
+  });
+
+  it("leaves out quietly a hub that refuses you its list, and says one that couldn't be read", async () => {
+    hub.items = [need("a")];
+    await needsMoved(dw);
+    hub.answer = () => {
+      throw new HubError(403, "not allowed");
+    };
+    await needsMoved(dw);
+    expect(useNeedsYou.getState().reads.dw).toBeNull();
+    expect(useNeedsYou.getState().items.dw).toEqual([]);
+    hub.answer = () => {
+      throw new HubError(500, "The hub is restarting.");
+    };
+    await needsMoved(dw);
+    expect(useNeedsYou.getState().reads.dw).toBeTruthy();
   });
 
   it("opens an item in Needs you", () => {
@@ -160,54 +177,190 @@ describe("the list", () => {
   });
 });
 
-describe("the sidebar", () => {
+describe("the sidebar's row", () => {
   beforeEach(() => useFloor.setState({ hubs: { dw: ready(view()) }, deciding: {}, problems: {}, answered: {} }));
 
-  it("groups what waits, folds the snoozed, and opens a row's item", async () => {
-    hub.items = [need("a"), need("b", { blocking: false, title: "Reply to the auditors" }), need("c", { state: "snoozed", title: "Rename the service" })];
+  it("counts what waits, in the colour waiting on you is only while work is held up, and opens the page", async () => {
+    hub.items = [need("a", { blocking: false }), need("b", { blocking: false }), need("c", { state: "snoozed" })];
     await needsMoved(dw);
-    render(<NeedsSection />);
-    expect(screen.getByRole("list", { name: "Blocking work" }).textContent).toContain("Erase the staging records a?");
-    expect(screen.getByRole("list", { name: "Waiting on you" }).textContent).toContain("Reply to the auditors");
-    expect(screen.queryByText("Rename the service")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 snoozed" }));
-    expect(screen.getByText("Rename the service")).toBeTruthy();
+    useNeedsYou.setState({ picked: { hubId: "dw", id: "a" } });
+    render(<NeedsRow />);
+    const row = screen.getByRole("button", { name: /^Needs you/ });
+    expect(within(row).getByText("2 need you").closest(".badge")!.className).toBe("badge");
+    act(() => useNeedsYou.setState((s) => ({ items: { dw: [...s.items.dw!, need("d")] } })));
+    expect(within(row).getByText("3 need you").closest(".badge")!.className).toContain("badge-needs");
+    fireEvent.click(row);
+    expect(useDesk.getState().view).toBe("needs");
+    expect(useNeedsYou.getState().picked).toBeNull();
+  });
+
+  it("lists nothing under it, and marks a hub that couldn't be read only quietly, never one that refuses you", async () => {
+    const ash = { id: "ash", url: "http://ash", label: "Ash" } as HubAccount;
+    const box = { id: "box", url: "http://box", label: "devbox" } as HubAccount;
+    const refusing = (status: number, why: string) =>
+      Object.assign(new NeedsHub(), {
+        answer: () => {
+          throw new HubError(status, why);
+        },
+      });
+    hubs.set("ash", refusing(403, "not allowed"));
+    hubs.set("box", refusing(500, "The hub is restarting."));
+    useChat.setState({ hubs: [dw, ash, box], hubFeatures: { dw: new Set([NEEDS_FEATURE]), ash: new Set([NEEDS_FEATURE]), box: new Set([NEEDS_FEATURE]) } });
+    hub.items = [need("a")];
+    render(<NeedsRow />);
+    await act(() => Promise.all([dw, ash, box].map(needsMoved)));
+    expect(screen.queryByText("Erase the staging records a?")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("img", { name: "Couldn’t check devbox" })).toBeTruthy();
+  });
+
+  it("reads every list once a minute and when Desk comes back to the front, with nothing waiting", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      render(<NeedsRow />);
+      hub.calls = [];
+      act(() => void vi.advanceTimersByTime(60_000));
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await settled();
+      expect(hub.calls.filter((c) => c.method === "GET")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the page", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    useFloor.setState({ hubs: { dw: ready(view()) }, deciding: {}, problems: {}, answered: {} });
+    useBulk.setState({ last: null });
+    useNeedsDismissed.setState({ gone: new Set() });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const lately = { since: new Date(NOW - 60_000).toISOString() };
+  const lines = () => screen.getByRole("list", { name: "What needs you" });
+  const titles = () => [...lines().querySelectorAll(".need-line-title")].map((t) => t.textContent);
+
+  it("groups what came in the last day by kind, folds the older and the snoozed, and opens a row's item", async () => {
+    hub.items = [
+      need("a"),
+      need("b", { blocking: false, kind: "followup", title: "Reply to the auditors" }),
+      need("c", { state: "snoozed", title: "Rename the service" }),
+      need("d", { title: "**Waiting on you:** merge `#341`?", since: new Date(NOW - 9 * 86_400_000).toISOString() }),
+    ];
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    expect(screen.getByRole("button", { name: "Questions and decisions (1)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Follow-ups (1)" })).toBeTruthy();
+    expect(titles()).toEqual(["Erase the staging records a?", "Reply to the auditors"]);
+    fireEvent.click(screen.getByRole("button", { name: "Older than a day (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Snoozed (1)" }));
+    expect(titles()).toEqual(["Erase the staging records a?", "Reply to the auditors", "Waiting on you: merge #341?", "Rename the service"]);
     fireEvent.click(screen.getByText("Reply to the auditors"));
     expect(useNeedsYou.getState().picked).toEqual({ hubId: "dw", id: "b" });
   });
 
-  it("is always there: reading, then nothing needs you once every hub was read", async () => {
-    useFloor.setState({ hubs: {} });
-    hub.items = [need("a", { state: "answered" })];
-    render(<NeedsSection />);
-    expect(screen.getByRole("region", { name: "Needs you" }).textContent).toContain("Reading what needs you…");
-    await act(() => needsMoved(dw));
-    act(() => useFloor.setState({ hubs: { dw: ready(view()) } }));
-    expect(screen.getByText("Nothing needs you")).toBeTruthy();
+  it("titles an approval to run a command by what allowing it does, the command itself on hover", () => {
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [approval("p-1", "s-1", { ...lately, ask: "Run gh pr merge 362 --squash --match-head-commit 4fbea12c" })] })) } });
+    render(<NeedsPage />);
+    expect(screen.getByText("Approve merging #362").closest("button")!.title).toBe("Run gh pr merge 362 --squash --match-head-commit 4fbea12c");
   });
 
-  it("says when a hub's list couldn't be read, and reads it again on Try again", async () => {
+  it("says once, quietly, the hubs it couldn't check, and reads them again on Retry", async () => {
     hub.answer = () => {
       throw new HubError(500, "The hub is restarting.");
     };
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     await act(() => needsMoved(dw));
-    expect(screen.getByRole("alert").textContent).toContain("Couldn’t read Needs you from DW.");
-    expect(screen.queryByText("Nothing needs you")).toBeNull();
+    expect(screen.getByText(/Couldn’t check DW/)).toBeTruthy();
+    expect(screen.queryByText("Nothing needs you.")).toBeNull();
     hub = new NeedsHub();
     hubs.set("dw", hub);
     hub.items = [need("a")];
     useFloor.setState({ load: vi.fn(() => Promise.resolve()) });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await settled();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Couldn’t check/)).toBeNull();
     expect(screen.getByText("Erase the staging records a?")).toBeTruthy();
+  });
+
+  it("is reading, then says nothing needs you once every hub was read", async () => {
+    useFloor.setState({ hubs: {} });
+    hub.items = [need("a", { state: "answered" })];
+    render(<NeedsPage />);
+    expect(screen.getByText("Reading what needs you…")).toBeTruthy();
+    await act(() => needsMoved(dw));
+    act(() => useFloor.setState({ hubs: { dw: ready(view()) } }));
+    expect(screen.getByText("Nothing needs you.")).toBeTruthy();
+  });
+
+  it("draws only the lines in sight of hundreds", async () => {
+    hub.items = Array.from({ length: 300 }, (_, i) => need(`n${i}`, { since: new Date(NOW - i * 60_000).toISOString() }));
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    expect(screen.getByRole("button", { name: "Questions and decisions (300)" })).toBeTruthy();
+    expect(lines().querySelectorAll("li").length).toBeLessThan(60);
+    expect(lines().style.height).toBe(`${301 * 34}px`);
+  });
+
+  it("sets aside a whole folded group in two clicks, what has to be decided left picked, with one Undo", async () => {
+    const old = (id: string, over: Partial<Need> = {}) => need(id, { since: new Date(NOW - 3 * 86_400_000).toISOString(), ...over });
+    const asked = floorNeed("q-1", session("s-1"), { ask: "Which branch?", since: new Date(NOW - 2 * 86_400_000).toISOString() });
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [asked] })) } });
+    hub.items = [old("a"), old("b"), old("p", { approval: { batch: "b1", card: "c1", since: "" } })];
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pick all 4 in Older than a day" }));
+    const bar = screen.getByRole("toolbar", { name: "What is picked" });
+    expect(within(bar).getByText("4 picked")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Not needed (3)" }));
+    await settled();
+    expect(hub.calls.filter((c) => c.path.endsWith("/dismiss")).map((c) => c.path)).toEqual(["/api/desk/needs-you/a/dismiss", "/api/desk/needs-you/b/dismiss"]);
+    expect(useNeedsDismissed.getState().gone.has("dw/q-1")).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain("3 set aside as not needed");
+    expect(within(screen.getByRole("toolbar", { name: "What is picked" })).getByText("1 picked")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settled();
+    expect(hub.calls.filter((c) => c.path.endsWith("/undo"))).toHaveLength(2);
+    expect(useNeedsDismissed.getState().gone.has("dw/q-1")).toBe(false);
+  });
+
+  it("snoozes only the list's open items of what is picked", async () => {
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [floorNeed("q-1", session("s-1"), { ask: "Which branch?", since: new Date(NOW - 60_000).toISOString() })] })) } });
+    hub.items = [need("a")];
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pick Erase the staging records a?" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pick Which branch?" }));
+    fireEvent.click(screen.getByRole("button", { name: "Snooze (1) ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Until tomorrow" }));
+    await settled();
+    expect(hub.calls.at(-1)).toEqual({ method: "POST", path: "/api/desk/needs-you/a/snooze", body: { until: "tomorrow" } });
+  });
+
+  it("moves with the arrows, picks with Space, folds with Enter, and lets go with Escape", async () => {
+    hub.items = [need("a"), need("b")];
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    const head = screen.getByRole("button", { name: "Questions and decisions (2)" });
+    head.focus();
+    fireEvent.keyDown(head, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toContain("Erase the staging records a?");
+    fireEvent.keyDown(document.activeElement!, { key: " " });
+    expect(screen.getByText("1 picked")).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByText("1 picked")).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect(titles()).toEqual([]);
   });
 
   it("answers from the row in one click, as read: it leaves at once, and comes back with the hub's words when refused", async () => {
     hub.items = [need("a", { revision: "r1" }), need("b")];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Keep them: Erase the staging records a?" }));
     expect(screen.queryByText("Erase the staging records a?")).toBeNull();
     await settled();
@@ -231,7 +384,7 @@ describe("the sidebar", () => {
   it("takes back what it settled, from its row", async () => {
     hub.items = [need("a")];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Keep them: Erase the staging records a?" }));
     await settled();
     fireEvent.click(screen.getByRole("button", { name: "Undo: Erase the staging records a?" }));
@@ -240,13 +393,22 @@ describe("the sidebar", () => {
     expect(screen.getByRole("button", { name: "Keep them: Erase the staging records a?" })).toBeTruthy();
   });
 
+  it("only opens a plan not looked at yet, never asking to look at it first", async () => {
+    hub.items = [need("i", { title: "Run the nightly plan?", plan: { id: "p1", revision: 1 } as never, choices: [{ label: "Approve and run", suggested: true }] })];
+    await needsMoved(dw);
+    render(<NeedsPage />);
+    expect(screen.getByText("Run the nightly plan?")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve and run: Run the nightly plan?" })).toBeNull();
+    expect(screen.queryByText("Look at it first")).toBeNull();
+  });
+
   it("lists a session's request to allow once with the list's word of it, and allows it in one click", async () => {
     const decide = vi.fn(() => Promise.resolve());
-    const ask = approval("p-1", "s-1", { ask: "Run npm test?" });
+    const ask = approval("p-1", "s-1", { ...lately, ask: "Run npm test?" });
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask] })) }, decide });
     hub.items = [need("i", { kind: "approval", session: "s-1", title: "acme-web wants to run its tests" })];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     expect(screen.queryByText("acme-web wants to run its tests")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Allow “Run npm test\?”/ }));
     expect(decide).toHaveBeenCalledWith("dw", expect.objectContaining({ id: "p-1", key: "dw/p-1" }), "allow");
@@ -254,22 +416,22 @@ describe("the sidebar", () => {
 
   it("allows what a session asks in one click, and lists another item about that session beside it", async () => {
     const decide = vi.fn(() => Promise.resolve());
-    const ask = approval("p-1", "s-1", { ask: "Run npm test?" });
+    const ask = approval("p-1", "s-1", { ...lately, ask: "Run npm test?" });
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask] })) }, decide });
     hub.items = [need("i", { session: "s-1", title: "acme-web wants to run its tests" })];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     expect(screen.getByText("acme-web wants to run its tests")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Allow “Run npm test\?”/ }));
     expect(decide).toHaveBeenCalledWith("dw", expect.objectContaining({ id: "p-1", key: "dw/p-1" }), "allow");
   });
 
   it("answers a session's question once, by the choices the list gave it, straight to the session", async () => {
-    const asked = floorNeed("q-1", session("s-1"), { ask: "Ship it?" });
+    const asked = floorNeed("q-1", session("s-1"), { ...lately, ask: "Ship it?" });
     useFloor.setState({ hubs: { dw: ready(view({ needs: [asked] })) } });
     hub.items = [need("i", { session: "s-1", title: "acme-web asks: ship it?", choices: [{ label: "Ship it", suggested: true }, { label: "Wait", suggested: false }] })];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     expect(screen.queryByText("Ship it?")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Ship it: acme-web asks: ship it?" }));
     await settled();
@@ -277,70 +439,70 @@ describe("the sidebar", () => {
   });
 
   it("keeps a card's requests snoozed with the item that decides them, and gone with it once answered", async () => {
-    const ask = approval("p-1", "s-1", { ask: "Run npm test?", answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["p-1"] } } });
+    const ask = approval("p-1", "s-1", { ...lately, ask: "Run npm test?", answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["p-1"] } } });
     const card = { approval: { batch: "b1", card: "c1", since: "" } } as Partial<Need>;
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask] })) } });
     hub.items = [need("i", { ...card, state: "snoozed", snoozedUntil: "2026-12-22T10:00:00Z" })];
     await needsMoved(dw);
-    render(<NeedsSection />);
-    expect(screen.queryByText("Wants to Run npm test?")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 snoozed" }));
-    expect(screen.getByText("Wants to Run npm test?")).toBeTruthy();
+    render(<NeedsPage />);
+    expect(screen.queryByText("Approve running npm test")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Snoozed (1)" }));
+    expect(screen.getByText("Approve running npm test")).toBeTruthy();
     cleanup();
     hub.items = [need("i", { ...card, state: "answered", settledAt: new Date(NOW + 60_000).toISOString() })];
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask], asOf: new Date(NOW).toISOString() })) } });
     await needsMoved(dw);
-    render(<NeedsSection />);
-    expect(screen.queryByText("Wants to Run npm test?")).toBeNull();
-    expect(screen.getByText("Nothing needs you")).toBeTruthy();
+    render(<NeedsPage />);
+    expect(screen.queryByText("Approve running npm test")).toBeNull();
+    expect(screen.getByText("Nothing needs you.")).toBeTruthy();
   });
 
   it("never lets an item only about the same session put off, settle or answer what the session asks", async () => {
-    const ask = approval("p-1", "s-1", { ask: "Run npm test?" });
+    const ask = approval("p-1", "s-1", { ask: "Run npm test?", since: new Date(NOW - 60_000).toISOString() });
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask], asOf: new Date(NOW).toISOString() })) } });
     hub.items = [need("i", { session: "s-1", state: "snoozed", snoozedUntil: "2026-12-22T10:00:00Z" })];
     await needsMoved(dw);
-    render(<NeedsSection />);
-    expect(within(screen.getByRole("list", { name: "Blocking work" })).getByText("Run npm test?")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 snoozed" }));
-    expect(within(screen.getByRole("list", { name: "Snoozed" })).queryByText("Run npm test?")).toBeNull();
+    render(<NeedsPage />);
+    expect(titles()).toEqual(["Approve running npm test"]);
+    fireEvent.click(screen.getByRole("button", { name: "Snoozed (1)" }));
+    expect(titles()).toEqual(["Approve running npm test", "Erase the staging records i?"]);
     cleanup();
     hub.items = [need("i", { session: "s-1", state: "answered", settledAt: new Date(NOW + 60_000).toISOString() })];
     await needsMoved(dw);
-    render(<NeedsSection />);
-    expect(screen.getByText("Run npm test?")).toBeTruthy();
+    render(<NeedsPage />);
+    expect(screen.getByText("Approve running npm test")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Allow “Run npm test\?”/ })).toBeTruthy();
   });
 
   it("keeps a session's request to allow while only another of its approvals was settled", async () => {
-    useFloor.setState({ hubs: { dw: ready(view({ needs: [approval("p-1", "s-1", { ask: "Run npm test?" })], asOf: new Date(NOW).toISOString() })) } });
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [approval("p-1", "s-1", { ...lately, ask: "Run npm test?" })], asOf: new Date(NOW).toISOString() })) } });
     hub.items = [need("i", { kind: "approval", session: "s-1", state: "answered", settledAt: new Date(NOW + 60_000).toISOString() })];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     expect(screen.getByRole("button", { name: /^Allow “Run npm test\?”/ })).toBeTruthy();
   });
 
   it("takes a session's question as settled only once the list's item answered it", async () => {
-    const ask = floorNeed("q-1", session("s-1"), { ask: "Ship it?" });
+    const ask = floorNeed("q-1", session("s-1"), { ...lately, ask: "Ship it?" });
     const choices = [{ label: "Ship it", suggested: true }];
     useFloor.setState({ hubs: { dw: ready(view({ needs: [ask], asOf: new Date(NOW).toISOString() })) } });
     const settledAt = new Date(NOW + 60_000).toISOString();
     hub.items = [need("i", { session: "s-1", choices, state: "dismissed", settledAt })];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     expect(screen.getByText("Ship it?")).toBeTruthy();
     cleanup();
     hub.items = [need("i", { session: "s-1", choices, state: "answered", settledAt })];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     expect(screen.queryByText("Ship it?")).toBeNull();
   });
 
   it("never lets a plan of a session's stand for the question the session asks", async () => {
-    useFloor.setState({ hubs: { dw: ready(view({ needs: [floorNeed("q-1", session("s-1"), { ask: "Ship it?" })] })) } });
+    useFloor.setState({ hubs: { dw: ready(view({ needs: [floorNeed("q-1", session("s-1"), { ...lately, ask: "Ship it?" })] })) } });
     hub.items = [need("i", { session: "s-1", title: "Run the nightly plan?", plan: { id: "p1", revision: 1 } as never, choices: [{ label: "Approve and run", suggested: true }] })];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     expect(screen.getByText("Ship it?")).toBeTruthy();
     expect(screen.getByText("Run the nightly plan?")).toBeTruthy();
   });
@@ -394,7 +556,7 @@ describe("the sidebar", () => {
   it("offers Undo again, with the hub's words, when it can't take it back", async () => {
     hub.items = [need("a")];
     await needsMoved(dw);
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Keep them: Erase the staging records a?" }));
     await settled();
     const answer = hub.answer.bind(hub);
@@ -409,15 +571,24 @@ describe("the sidebar", () => {
   });
 });
 
-describe("its page", () => {
-  beforeEach(() => useFloor.setState({ hubs: { dw: ready(view()) } }));
+describe("Needs you's view", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    useFloor.setState({ hubs: { dw: ready(view()) } });
+  });
+  afterEach(() => vi.useRealTimers());
 
-  it("lists everything that waits when nothing is picked", async () => {
+  it("lists everything that waits when nothing is picked, and goes back to it from an item", async () => {
     hub.items = [need("a")];
     await needsMoved(dw);
     render(<NeedsView />);
     expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep them: Erase the staging records a?" })).toBeTruthy();
+    act(() => openNeed("dw", "a"));
+    fireEvent.click(screen.getByRole("button", { name: "← Everything that needs you" }));
+    expect(useNeedsYou.getState().picked).toBeNull();
+    expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
   });
 
   it("never shows another item for one no hub lists: it looks, then lets it go", async () => {

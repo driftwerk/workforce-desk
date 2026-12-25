@@ -174,7 +174,3 @@
 }
 
 /* The sidebar's row for them, beside Unread. */
-.side-notices-icon {
-  flex: none;
-  color: var(--muted);
-}

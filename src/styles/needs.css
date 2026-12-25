@@ -1,70 +1,233 @@
 /* Needs you: what waits on the person, in the sidebar and as its own
    channel, its card over its chat with Desk. */
 
-.needs-section .need-group {
-  padding: 6px 12px 2px;
+/* The page: everything that waits on you, a line each, grouped and
+   folded; drawn only where in sight, so every line is as tall. */
+.needs-page {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 24px 28px 20px;
+  gap: 12px;
+  max-width: 880px;
 }
-.need-row {
-  align-items: flex-start;
-}
-.need-row > .dot {
-  margin-top: 6px;
-}
-.need-row-text {
+.needs-head {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+.needs-head h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 26px;
+  letter-spacing: -0.02em;
+}
+.needs-page .chip.sig {
+  border-color: transparent;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+}
+.needs-page .chip.warn {
+  border-color: transparent;
+  background: var(--blocked-soft);
+  color: var(--blocked);
+}
+.needs-unread,
+.needs-none {
+  margin: 0;
+}
+.needs-settled {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.needs-picked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--radius);
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+}
+.needs-picked-count {
+  margin-right: auto;
+  font-weight: 600;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.needs-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-fill);
+}
+.needs-lines {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.need-line,
+.need-group-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+}
+.need-line {
+  border-top: 1px solid var(--border);
+}
+.need-line:hover,
+.need-line:focus-within {
+  background: var(--raised);
+}
+.need-line.picked {
+  background: var(--signal-soft);
+}
+.need-group-line {
+  background: var(--sunken);
+}
+.need-group-line + .need-group-line,
+.need-line + .need-group-line {
+  border-top: 1px solid var(--border);
+}
+/* A row's box shows while it is pointed at, has focus, or rows are being
+   picked; a group's always, to pick all of it. */
+.need-check {
+  flex: none;
+  margin: 0 4px 0 0;
+  accent-color: var(--signal);
+}
+.need-line .need-check {
+  opacity: 0;
+}
+.need-line:hover .need-check,
+.need-line:focus-within .need-check,
+.needs-lines[data-picking] .need-check {
+  opacity: 1;
+}
+.need-line-open,
+.need-group-toggle {
   flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
 }
-.need-row-text .gi-name {
-  max-width: 100%;
+.need-line-open[aria-disabled="true"] {
+  cursor: default;
 }
-.need-row-meta {
+.need-line-open:focus-visible,
+.need-group-toggle:focus-visible {
+  outline: none;
+  box-shadow: inset 2px 0 0 var(--signal);
+}
+.need-line-open > .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+}
+.need-line-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+.need-line-from {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+.need-line-age {
+  flex: none;
+  font-size: 12px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+/* Its answers show over its right end while it is pointed at or has focus,
+   and stay while they say why one wasn't taken. */
+.need-line-acts {
+  position: absolute;
+  right: 6px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 24px;
+  background: linear-gradient(to right, transparent, var(--raised) 24px);
+  opacity: 0;
+  pointer-events: none;
+}
+.need-line:hover .need-line-acts,
+.need-line:focus-within .need-line-acts,
+.need-line:has([role="alert"]) .need-line-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.need-line.picked .need-line-acts {
+  background: linear-gradient(to right, transparent, var(--signal-soft) 24px);
+}
+.need-line-acts .need-row-acts,
+.need-line-acts .floor-need-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.need-line-acts .need-refused,
+.need-line-acts .state-blocked {
+  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.need-snoozed-fold {
-  margin: 4px 12px;
+.need-group-toggle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
 }
-/* A row answers in place: its buttons under its title, past its dot. */
-.need-item {
-  flex-direction: column;
-  align-items: stretch;
+.need-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.side-item.need-item > .gi {
-  padding-right: 8px;
-}
-.need-row:disabled {
-  cursor: default;
-}
-.need-item .need-row-acts,
-.need-item .floor-need-buttons {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 8px 6px 23px;
-}
-.need-refused {
-  flex-basis: 100%;
-}
-.need-undo,
-.need-unread,
-.need-none {
-  margin: 0;
-  padding: 4px 12px;
+.need-group-count {
+  font-weight: 500;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
 }
 .need-undo {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
+  margin: 0;
+  padding: 2px 0;
   list-style: none;
   color: var(--muted);
 }
 .need-undo-text {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -73,18 +236,8 @@
 .need-undo-text > span {
   color: var(--done);
 }
-.needs-page {
-  gap: 8px;
-  padding: 32px 28px;
-  overflow-y: auto;
-}
-.needs-page-list {
-  max-width: 640px;
-  margin-top: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card-fill);
-  padding: 6px 0;
+.need-back {
+  align-self: flex-start;
 }
 
 .needs-view {

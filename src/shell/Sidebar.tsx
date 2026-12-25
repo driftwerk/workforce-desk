@@ -38,7 +38,7 @@ import { NEW_CREW_LINE, NEW_SESSION_LINE } from "./newLines";
 import { JumpKey } from "./JumpKey";
 import { DeskVersion } from "./DeskVersion";
 import { NoticesRow } from "../notices/NoticesRow";
-import { NeedsSection } from "../needs/NeedsSection";
+import { NeedsRow } from "../needs/NeedsRow";
 import { CalendarsSection } from "../calendars/CalendarsSection";
 import { AppsSection } from "../library/AppsSection";
 import { LibraryRow } from "../library/LibraryRow";
@@ -61,6 +61,9 @@ function UnreadRow() {
       title={`Unread (${shortcutLabel(keys.unread)})${total.count ? `: ${needsYou(total.count)}` : total.dot ? ": something new" : ""}`}
       onClick={() => setInbox(true)}
     >
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" className="side-row-icon">
+        <path d="M1.75 8.25 3.5 2.75h7l1.75 5.5v3h-10.5ZM1.75 8.25h3l.75 1.25h3l.75-1.25h3" strokeLinejoin="round" />
+      </svg>
       <span className="gi-name">Unread</span>
       <Marks badge={total} />
     </button>
@@ -230,10 +233,10 @@ export function Sidebar({
         </button>
         <UnreadRow />
         <NoticesRow />
+        <NeedsRow />
       </div>
       <div className="side-mid">
         <div ref={middle} className="side-scroll">
-          <NeedsSection />
           <DashboardsSection />
           <GridsSection />
           <SideSection id="rooms" label="Rooms" newLabel="New room" onNew={onNewRoom} badge={roomsBadge}>

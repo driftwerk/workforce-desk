@@ -88,7 +88,9 @@ const fresher = (hubId: string, read: Need[], begun: number): Need[] | null => {
   return read.map((x) => acted.get(heldKeyOf(hubId, x.id))?.need ?? x);
 };
 
-/** Reads `hub`'s list again, when it keeps one. */
+/** Reads `hub`'s list again, when it keeps one. A hub that refuses (its
+ *  Desk routes are its administrators') keeps none for you: it is left out
+ *  quietly, never said to have failed. */
 export async function needsMoved(hub: HubAccount): Promise<void> {
   if (!useChat.getState().hubFeatures[hub.id]?.has(NEEDS_FEATURE)) return;
   const begun = ++readsBegun;
@@ -98,6 +100,12 @@ export async function needsMoved(hub: HubAccount): Promise<void> {
     if (read) kept(hub.id, read);
     useNeedsYou.setState((s) => ({ reads: { ...s.reads, [hub.id]: null } }));
   } catch (e) {
+    if (e instanceof HubError && e.status === 403) {
+      console.debug(`${hub.label} keeps no Needs you list for you:`, e);
+      kept(hub.id, []);
+      useNeedsYou.setState((s) => ({ reads: { ...s.reads, [hub.id]: null } }));
+      return;
+    }
     console.warn(`couldn’t read what needs you on ${hub.label}:`, e);
     useNeedsYou.setState((s) => ({ reads: { ...s.reads, [hub.id]: plainError(e) } }));
   } finally {
@@ -140,6 +148,13 @@ export const pickedNeed = (s: Pick<NeedsYou, "items" | "picked">): Held | null =
   const need = s.picked && s.items[s.picked.hubId]?.find((x) => x.id === s.picked!.id);
   return need ? { hubId: s.picked!.hubId, need } : null;
 };
+
+/** Opens Needs you's page: everything that waits on you, none picked. */
+export function openNeedsPage(): void {
+  useNeedsYou.setState({ picked: null });
+  useUi.getState().closeSettings();
+  useDesk.getState().setView("needs");
+}
 
 /** Opens item `id` of hub `hubId` in Needs you, reading its hub when the
  *  item isn't known here yet. */

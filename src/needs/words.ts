@@ -1,4 +1,4 @@
-import type { Loudness, NeedKind, NeedsFrom } from "./api";
+import type { Loudness, NeedKind, NeedsFrom, Snooze } from "./api";
 
 /** What each kind of item is called on its card, its popup and its row. */
 export const KIND_LABEL: Record<NeedKind, string> = {
@@ -15,6 +15,13 @@ export const KIND_LABEL: Record<NeedKind, string> = {
 
 /** `v` when it names a kind of item. */
 export const needKindOf = (v: unknown): NeedKind | undefined => (typeof v === "string" && Object.hasOwn(KIND_LABEL, v) ? (v as NeedKind) : undefined);
+
+/** How long each snooze puts an item off, as its menu says it. */
+export const SNOOZES: { until: Snooze; label: string }[] = [
+  { until: "hour", label: "1 hour" },
+  { until: "tomorrow", label: "Until tomorrow" },
+  { until: "week", label: "Next week" },
+];
 
 /** When a snoozed item is back: its weekday and time. */
 export const backAt = (iso: string): string => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
