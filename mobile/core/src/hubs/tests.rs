@@ -1,0 +1,780 @@
+use std::io::Write;
+use std::sync::LazyLock;
+use std::sync::atomic::Ordering;
+
+use desk_mobile_link::testing::Computer as Desk;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::io::AsyncReadExt as _;
+use tokio::net::TcpListener;
+
+use super::fake::{CODE, FakeHub};
+use super::*;
+use crate::vault::testing::Keychain;
+use crate::{Computers, Frame, Places, Saved, Sockets};
+
+const REQUEST: &str = "POST /api/pair/device/request";
+const STATUS: &str = "GET /api/pair/device/status/";
+const ROTATE: &str = "POST /api/pair/device/rotate";
+const REVOKE: &str = "POST /api/pair/device/revoke-self";
+const ME: &str = "GET /api/me";
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, said: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(said);
+        Ok(said.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What every test here logs.
+static LOG: LazyLock<Log> = LazyLock::new(|| {
+    let log = Log::default();
+    let writer = log.clone();
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .init();
+    log
+});
+
+struct Phone {
+    folder: TempDir,
+    keychain: Keychain,
+}
+
+struct App {
+    hubs: Arc<Hubs>,
+    shown: watch::Receiver<Option<Shown>>,
+}
+
+fn after_days(days: u64) -> SystemTime {
+    SystemTime::now() + Duration::from_secs(days * 24 * 60 * 60)
+}
+
+impl Phone {
+    fn new() -> Self {
+        LazyLock::force(&LOG);
+        Self {
+            folder: tempfile::tempdir().unwrap(),
+            keychain: Keychain::default(),
+        }
+    }
+
+    fn start(&self) -> App {
+        self.start_at(SystemTime::now)
+    }
+
+    fn start_at(&self, clock: fn() -> SystemTime) -> App {
+        let vault = Box::new(self.keychain.clone());
+        let folder = self.folder.path().join("hubs");
+        let hubs = Hubs::reached(vault, &folder, FakeHub::reach(), clock);
+        let shown = hubs.shown();
+        App { hubs, shown }
+    }
+
+    fn lock(&self, is_locked: bool) {
+        self.keychain.locked.store(is_locked, Ordering::SeqCst);
+    }
+
+    fn record(&self, id: Uuid) -> Value {
+        let items = self.keychain.items.lock().unwrap();
+        serde_json::from_slice(&items[&format!("hub-{id}")]).unwrap()
+    }
+
+    fn token(&self, id: Uuid) -> Value {
+        self.record(id)["access"]["token"].clone()
+    }
+
+    fn kept(&self) -> String {
+        let items = self.keychain.items.lock().unwrap();
+        let all = items.iter();
+        all.map(|(name, item)| format!("{name}={}\n", String::from_utf8_lossy(item)))
+            .collect()
+    }
+
+    /// One already connected to `hub`.
+    async fn connected(&self, hub: &FakeHub) -> Uuid {
+        let app = self.start();
+        let id = app.connect(hub).await;
+        app.ends().await;
+        id
+    }
+}
+
+impl App {
+    /// iOS ends it, with all it was doing.
+    async fn ends(self) {
+        let hubs = Arc::downgrade(&self.hubs);
+        drop(self);
+        while hubs.strong_count() > 0 {
+            sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    async fn until(&self, is: impl Fn(&Shown) -> bool) -> Shown {
+        let mut shown = self.shown.clone();
+        let found = shown.wait_for(|shown| shown.as_ref().is_some_and(&is));
+        let found = timeout(Duration::from_secs(20), found).await;
+        let found = found.ok().map(|found| found.unwrap().clone().unwrap());
+        found.unwrap_or_else(|| panic!("it stayed {:?}", self.now()))
+    }
+
+    async fn until_state(&self, state: HubState) -> Hub {
+        let shown = self
+            .until(|shown| shown.hubs.len() == 1 && shown.hubs[0].state == state)
+            .await;
+        shown.hubs[0].clone()
+    }
+
+    async fn until_step(&self, is: impl Fn(&Step) -> bool) -> Joining {
+        let shown = self
+            .until(|shown| shown.joining.as_ref().is_some_and(|j| is(&j.step)))
+            .await;
+        shown.joining.unwrap()
+    }
+
+    async fn until_waiting(&self) -> Joining {
+        self.until_step(|step| matches!(step, Step::Waiting { .. }))
+            .await
+    }
+
+    async fn until_ended(&self) -> End {
+        let is_over = |step: &Step| matches!(step, Step::Ended { .. });
+        match self.until_step(is_over).await.step {
+            Step::Ended { why } => why,
+            step => panic!("{step:?}"),
+        }
+    }
+
+    fn now(&self) -> Shown {
+        self.shown.borrow().clone().unwrap()
+    }
+
+    fn asks(&self, hub: &FakeHub) {
+        self.hubs.connect(hub.address.as_str(), "A phone");
+    }
+
+    async fn connect(&self, hub: &FakeHub) -> Uuid {
+        hub.inside().standing = "approved";
+        self.asks(hub);
+        self.until_step(|step| *step == Step::Connected).await;
+        self.until_state(HubState::Connected).await.id
+    }
+
+    /// Asks the hubs again, and waits until they answered.
+    async fn check(&self, hub: &FakeHub) {
+        let before = hub.times(ME);
+        self.hubs.came_forward();
+        hub.until_asked(ME, before + 1).await;
+        self.until(|shown| shown.hubs.iter().all(|hub| hub.state != HubState::Checking))
+            .await;
+        while self
+            .hubs
+            .kept()
+            .entries
+            .iter()
+            .flatten()
+            .any(|e| e.check != Check::Idle)
+        {
+            sleep(Duration::from_millis(2)).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_hub_is_connected_once_it_is_approved() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    app.asks(&hub);
+    let waiting = app.until_waiting().await;
+    let step = Step::Waiting {
+        code: CODE.into(),
+        reached: true,
+    };
+    assert_eq!(waiting.step, step);
+    assert_eq!(waiting.name.as_deref(), Some("Example Works"));
+    assert_eq!(app.now().hubs, []);
+    let page = app.hubs.approval_page().unwrap();
+    assert_eq!(page.scheme(), "https");
+    assert!(page.path().starts_with("/pair"));
+
+    hub.inside().standing = "approved";
+    app.until_step(|step| *step == Step::Connected).await;
+    let connected = app.until_state(HubState::Connected).await;
+    assert_eq!(connected.person.as_deref(), Some("Ada Example"));
+    assert_eq!(connected.name.as_deref(), Some("Example Works"));
+    assert_eq!(phone.token(connected.id), "secret-token-1");
+    assert_eq!(phone.record(connected.id)["pending"], Value::Null);
+
+    let asked = hub.inside().asked[0].clone();
+    assert_eq!(asked.what, REQUEST);
+    assert_eq!(asked.token, None);
+    assert_eq!(asked.body["device_kind"], "ios_device");
+    assert_eq!(asked.body["device_name"], "A phone");
+    assert_eq!(
+        asked.body["client_id"],
+        phone.record(connected.id)["clientId"]
+    );
+}
+
+#[tokio::test]
+async fn one_that_isnt_approved_says_why() {
+    for (standing, why) in [
+        ("rejected", End::Refused),
+        ("gone", End::Expired),
+        ("used", End::Used),
+    ] {
+        let (phone, hub) = (Phone::new(), FakeHub::start().await);
+        let app = phone.start();
+        app.asks(&hub);
+        app.until_waiting().await;
+        hub.inside().standing = standing;
+        assert_eq!(app.until_ended().await, why);
+        let asked = hub.times(STATUS);
+        sleep(ASKED_EVERY * 5).await;
+        assert_eq!(hub.times(STATUS), asked, "a code that has ended is let be");
+        assert_eq!(app.now().hubs, []);
+    }
+}
+
+#[tokio::test]
+async fn one_that_gives_no_code_says_why() {
+    const PATH: &str = "/api/pair/device/request";
+    for (status, body, why) in [
+        (404, "", End::Closed),
+        (429, "", End::TooMany),
+        (503, "", End::Down),
+        (200, "<!doctype html>", End::NotAWorkspace),
+        (302, "https://elsewhere.example.com", End::NotAWorkspace),
+    ] {
+        let (phone, hub) = (Phone::new(), FakeHub::start().await);
+        hub.inside().instead.insert(PATH, (status, body.into()));
+        let app = phone.start();
+        app.asks(&hub);
+        assert_eq!(app.until_ended().await, why, "{status}");
+    }
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    hub.inside().loses.insert(PATH);
+    let app = phone.start();
+    app.asks(&hub);
+    assert_eq!(app.until_ended().await, End::Unreachable);
+    app.hubs.network(true);
+    app.asks(&hub);
+    app.until_step(|step| *step == Step::Ended { why: End::Offline })
+        .await;
+}
+
+#[tokio::test]
+async fn a_hub_asked_too_often_or_out_of_reach_is_asked_again() {
+    const PATH: &str = "/api/pair/device/status/K7Q2XM";
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    app.asks(&hub);
+    app.until_waiting().await;
+    for status in [429, 502] {
+        hub.inside().instead.insert(PATH, (status, String::new()));
+        app.until_step(|step| matches!(step, Step::Waiting { reached: false, .. }))
+            .await;
+        hub.inside().instead.clear();
+        app.until_step(|step| matches!(step, Step::Waiting { reached: true, .. }))
+            .await;
+    }
+    hub.inside().standing = "approved";
+    app.until_state(HubState::Connected).await;
+}
+
+#[tokio::test]
+async fn a_code_outlives_the_app() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    app.asks(&hub);
+    let before = app.until_waiting().await;
+    app.ends().await;
+
+    let app = phone.start();
+    assert_eq!(app.now().joining, Some(before));
+    assert!(app.hubs.approval_page().is_some());
+    hub.inside().standing = "approved";
+    app.until_step(|step| *step == Step::Connected).await;
+    assert_eq!(hub.times(REQUEST), 1);
+}
+
+#[tokio::test]
+async fn a_code_is_asked_about_only_in_front_and_at_once_on_return() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    app.asks(&hub);
+    app.until_waiting().await;
+    hub.until_asked(STATUS, 2).await;
+    app.hubs.put_away();
+    sleep(ASKED_EVERY * 3).await;
+    hub.inside().standing = "approved";
+    let asked = hub.times(STATUS);
+    sleep(ASKED_EVERY * 5).await;
+    assert_eq!(hub.times(STATUS), asked);
+    app.hubs.uncovered();
+    app.until_step(|step| *step == Step::Connected).await;
+}
+
+#[tokio::test]
+async fn a_token_that_cant_be_kept_yet_is_kept_later_and_only_then_told_of() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    app.asks(&hub);
+    app.until_waiting().await;
+    let locked = Arc::clone(&phone.keychain.locked);
+    hub.inside().as_given = Some(Box::new(move || locked.store(true, Ordering::SeqCst)));
+    hub.inside().standing = "approved";
+    let inside = async {
+        while hub.inside().token.is_none() {
+            sleep(Duration::from_millis(2)).await;
+        }
+    };
+    inside.await;
+    sleep(KEPT_AGAIN * 5).await;
+    let now = app.now();
+    assert!(matches!(now.joining.unwrap().step, Step::Waiting { .. }));
+    assert_eq!(now.hubs, []);
+    assert_eq!(hub.times(ME), 0, "a token is used only once it is kept");
+
+    phone.lock(false);
+    let id = app.until_state(HubState::Connected).await.id;
+    assert_eq!(phone.token(id), "secret-token-1");
+}
+
+#[tokio::test]
+async fn a_token_isnt_collected_while_it_couldnt_be_kept() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    app.asks(&hub);
+    app.until_waiting().await;
+    phone.lock(true);
+    sleep(ASKED_EVERY * 3).await;
+    hub.inside().standing = "approved";
+    sleep(ASKED_EVERY * 5).await;
+    assert_eq!(hub.inside().token, None);
+    phone.lock(false);
+    app.until_state(HubState::Connected).await;
+}
+
+#[tokio::test]
+async fn a_hub_paired_again_keeps_its_place() {
+    let (phone, first, second) = (Phone::new(), FakeHub::start().await, FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&first).await;
+    second.inside().standing = "approved";
+    app.asks(&second);
+    app.until(|shown| shown.hubs.len() == 2).await;
+    assert!(app.hubs.rename(id, "Mine").unwrap());
+    let before = phone.record(id);
+
+    first.inside().standing = "pending";
+    app.asks(&first);
+    app.until_waiting().await;
+    let door = app.hubs.door(id).unwrap();
+    assert!(matches!(door.look().await, Look::Known { .. }));
+    first.inside().standing = "approved";
+    app.until_step(|step| *step == Step::Connected).await;
+    let hubs = app.now().hubs;
+    assert_eq!(hubs.len(), 2);
+    assert_eq!((hubs[0].id, hubs[0].name.as_deref()), (id, Some("Mine")));
+    assert_eq!(phone.record(id)["clientId"], before["clientId"]);
+    assert_eq!(phone.token(id), "secret-token-2");
+}
+
+#[tokio::test]
+async fn a_hub_refused_when_paired_again_stays_connected() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    hub.inside().standing = "rejected";
+    app.asks(&hub);
+    assert_eq!(app.until_ended().await, End::Refused);
+    app.hubs.stop_connecting();
+    assert_eq!(app.until_state(HubState::Connected).await.id, id);
+    assert_eq!(phone.token(id), "secret-token-1");
+}
+
+#[tokio::test]
+async fn one_given_up_leaves_nothing_here_or_there() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    app.asks(&hub);
+    app.until_waiting().await;
+    assert!(phone.kept().contains(CODE));
+    app.hubs.stop_connecting();
+    assert_eq!(app.now().joining, None);
+    assert_eq!(phone.kept(), "hubs=[]\n");
+
+    app.asks(&hub);
+    app.until_waiting().await;
+    let locked = Arc::clone(&phone.keychain.locked);
+    hub.inside().as_given = Some(Box::new(move || locked.store(true, Ordering::SeqCst)));
+    hub.inside().standing = "approved";
+    while hub.inside().token.is_none() {
+        sleep(Duration::from_millis(2)).await;
+    }
+    app.hubs.stop_connecting();
+    phone.lock(false);
+    hub.until_asked(REVOKE, 1).await;
+    assert_eq!(app.now().hubs, []);
+}
+
+#[tokio::test]
+async fn a_token_is_renewed_after_a_week_and_saved_before_it_is_used() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let id = phone.connected(&hub).await;
+    let app = phone.start_at(|| after_days(6));
+    app.check(&hub).await;
+    assert_eq!(hub.times(ROTATE), 0);
+    app.ends().await;
+
+    let locked = Arc::clone(&phone.keychain.locked);
+    hub.inside().as_given = Some(Box::new(move || locked.store(true, Ordering::SeqCst)));
+    let app = phone.start_at(|| after_days(8));
+    hub.until_asked(ROTATE, 1).await;
+    sleep(KEPT_AGAIN * 5).await;
+    let is_used = |hub: &FakeHub| {
+        let inside = hub.inside();
+        inside
+            .asked
+            .iter()
+            .any(|asked| asked.token.as_deref() == Some("secret-token-2"))
+    };
+    assert!(!is_used(&hub), "it was used before it was kept");
+    phone.lock(false);
+    app.until_state(HubState::Connected).await;
+    assert!(is_used(&hub));
+    assert_eq!(phone.token(id), "secret-token-2");
+    app.check(&hub).await;
+    assert_eq!(hub.times(ROTATE), 1);
+}
+
+#[tokio::test]
+async fn a_renewal_whose_answer_is_lost_locks_nobody_out() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let id = phone.connected(&hub).await;
+    hub.inside().loses.insert("/api/pair/device/rotate");
+    let app = phone.start_at(|| after_days(8));
+    app.until_state(HubState::Connected).await;
+    assert_eq!(hub.inside().token.as_deref(), Some("secret-token-2"));
+    assert_eq!(phone.token(id), "secret-token-1");
+
+    hub.inside().loses.clear();
+    app.check(&hub).await;
+    let asked = hub.times(ROTATE);
+    app.check(&hub).await;
+    assert_eq!(
+        hub.times(ROTATE),
+        asked,
+        "one that can't be renewed is let be"
+    );
+    assert_eq!(phone.token(id), "secret-token-1");
+    app.until_state(HubState::Connected).await;
+}
+
+#[tokio::test]
+async fn a_hub_that_cant_renew_now_is_asked_later() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let id = phone.connected(&hub).await;
+    let busy = (503, String::new());
+    hub.inside().instead.insert("/api/pair/device/rotate", busy);
+    let app = phone.start_at(|| after_days(8));
+    app.until_state(HubState::Connected).await;
+    assert_eq!(phone.token(id), "secret-token-1");
+    hub.inside().instead.clear();
+    app.check(&hub).await;
+    assert_eq!(phone.token(id), "secret-token-2");
+}
+
+#[tokio::test]
+async fn a_token_is_renewed_once_however_often_the_app_comes_forward() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    phone.connected(&hub).await;
+    let busy = (503, String::new());
+    hub.inside().instead.insert("/api/pair/device/rotate", busy);
+    let app = phone.start_at(|| after_days(8));
+    for _ in 0..5 {
+        app.hubs.came_forward();
+        sleep(Duration::from_millis(5)).await;
+    }
+    hub.until_asked(ROTATE, 2).await;
+    assert_eq!(hub.inside().most_renewing, 1);
+}
+
+#[tokio::test]
+async fn how_a_hub_answers_says_where_it_stands_and_signs_nobody_out() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    assert!(app.hubs.rename(id, "Mine").unwrap());
+    for (status, body, state) in [
+        (401, "", HubState::SignedOut),
+        (503, "", HubState::Unwell),
+        (200, "<!doctype html>", HubState::Unwell),
+    ] {
+        hub.inside()
+            .instead
+            .insert("/api/me", (status, body.into()));
+        app.hubs.came_forward();
+        let now = app.until_state(state).await;
+        assert_eq!((now.id, now.name.as_deref()), (id, Some("Mine")));
+        assert_eq!(phone.token(id), "secret-token-1");
+        hub.inside().instead.clear();
+        app.hubs.came_forward();
+        app.until_state(HubState::Connected).await;
+    }
+    hub.inside().loses.insert("/api/me");
+    app.hubs.came_forward();
+    app.until_state(HubState::Unreachable).await;
+    app.hubs.network(true);
+    app.until_state(HubState::Offline).await;
+    hub.inside().loses.clear();
+    app.hubs.network(false);
+    app.until_state(HubState::Connected).await;
+}
+
+#[tokio::test]
+async fn a_redirect_is_followed_nowhere() {
+    let (phone, hub, elsewhere) = (Phone::new(), FakeHub::start().await, FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    let to = elsewhere.address.join("/api/me").unwrap();
+    hub.inside().instead.insert("/api/me", (302, to.into()));
+    app.hubs.came_forward();
+    app.until_state(HubState::Unwell).await;
+    let door = app.hubs.door(id).unwrap();
+    assert_eq!(
+        door.request("GET", "/api/me", None).await.unwrap().status,
+        302
+    );
+    assert!(elsewhere.inside().asked.is_empty());
+}
+
+#[tokio::test]
+async fn a_hub_let_go_is_told_first() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    app.hubs.disconnect(id).await.unwrap();
+    assert_eq!(hub.times(REVOKE), 1);
+    let now = app.now();
+    assert_eq!((now.hubs, now.joining, now.untold), (vec![], None, None));
+    assert_eq!(phone.kept(), "hubs=[]\n");
+}
+
+#[tokio::test]
+async fn a_hub_that_cant_be_told_is_let_go_and_said_to_list_the_phone_still() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    hub.inside().loses.insert("/api/pair/device/revoke-self");
+    app.hubs.disconnect(id).await.unwrap();
+    assert_eq!(app.now().hubs, []);
+    assert_eq!(phone.kept(), "hubs=[]\n");
+    let untold = app.now().untold.unwrap();
+    assert_eq!(untold.name.as_deref(), Some("Example Works"));
+    app.hubs.untold_seen();
+    assert_eq!(app.now().untold, None);
+}
+
+#[tokio::test]
+async fn an_app_that_was_deleted_leaves_no_token() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    phone.connected(&hub).await;
+    std::fs::remove_dir_all(phone.folder.path().join("hubs")).unwrap();
+    let app = phone.start();
+    assert_eq!(app.now().hubs, []);
+    assert_eq!(phone.kept(), "");
+}
+
+#[tokio::test]
+async fn hubs_are_read_once_the_phone_is_unlocked() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    phone.connected(&hub).await;
+    phone.lock(true);
+    let app = phone.start();
+    assert_eq!(*app.shown.borrow(), None);
+    phone.lock(false);
+    app.hubs.uncovered();
+    app.until_state(HubState::Connected).await;
+}
+
+#[tokio::test]
+async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    let desk = Desk::new([]);
+    let computers = || {
+        let saved = Saved::at(phone.folder.path().join("saved"));
+        Computers::new(Box::new(phone.keychain.clone()), saved, desk.dial())
+    };
+    let first = computers();
+    let computer = first.pair(&desk.code(), "Phone", |_| {}).await.unwrap();
+    assert_eq!(first.shown().borrow().as_ref().map(Vec::len), Some(1));
+    assert_eq!(app.now().hubs.len(), 1);
+
+    let places = Places::new(Arc::clone(&first), Arc::clone(&app.hubs));
+    let me = places.request(id, "GET", "/api/me", None).await.unwrap();
+    assert_eq!(me.status, 200);
+    for (method, target) in [
+        ("POST", "/api/pair/device/rotate"),
+        ("GET", "/api/pair/device/status/K7Q2XM"),
+        ("GET", "/api/vault"),
+        ("GET", "https://elsewhere.example.com/api/me"),
+        ("GET", "/api/desk/conversations/..%2F..%2Fpair"),
+    ] {
+        let said = places.request(id, method, target, None).await;
+        assert!(said.is_err(), "{method} {target}");
+        let gives = Box::new(|_| {});
+        let opened = places.open(&Sockets::default(), id, target.into(), gives);
+        assert!(opened.is_err(), "{target}");
+    }
+    assert!(
+        places
+            .request(computer, "GET", "/api/me", None)
+            .await
+            .is_err()
+    );
+    assert_eq!(hub.times("POST /api/pair/device/rotate"), 0);
+
+    app.hubs.disconnect(id).await.unwrap();
+    drop(places);
+    drop(first);
+    let again = computers();
+    assert_eq!(again.shown().borrow().as_ref().map(Vec::len), Some(1));
+    assert!(phone.kept().contains(&format!("computer-{computer}")));
+
+    let id = app.connect(&hub).await;
+    again.remove(computer).unwrap();
+    assert_eq!(phone.token(id), hub.inside().token.clone().unwrap());
+    assert!(!phone.kept().contains(&format!("computer-{computer}")));
+}
+
+#[tokio::test]
+async fn a_hubs_socket_is_opened_with_the_token_beside_its_address() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    let saved = Saved::at(phone.folder.path().join("saved"));
+    let desk = Desk::new([]);
+    let computers = Computers::new(Box::new(phone.keychain.clone()), saved, desk.dial());
+    let places = Places::new(computers, Arc::clone(&app.hubs));
+    let sockets = Sockets::default();
+    let (gives, mut given) = tokio::sync::mpsc::unbounded_channel();
+    let gives = Box::new(move |frame| gives.send(frame).unwrap());
+    let socket = places
+        .open(&sockets, id, "/ws/desk?rich=tables".into(), gives)
+        .unwrap();
+    let open = given.recv().await.unwrap();
+    assert_eq!(open, Frame::Text(json!({ "type": "open" }).to_string()));
+    sockets.send(socket, Frame::Binary(vec![1, 2])).await;
+    assert_eq!(given.recv().await, Some(Frame::Binary(vec![1, 2])));
+    let asked = hub.inside().asked.last().unwrap().clone();
+    assert_eq!(asked.what, "GET /ws/desk?rich=tables");
+    assert_eq!(asked.token.as_deref(), Some("secret-token-1"));
+}
+
+#[tokio::test]
+async fn no_token_is_in_an_address_a_log_or_what_the_page_is_told() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let mut shown = app.shown.clone();
+    let told = tokio::spawn(async move {
+        let mut told = String::new();
+        while shown.changed().await.is_ok() {
+            told += &serde_json::to_string(&*shown.borrow_and_update()).unwrap();
+        }
+        told
+    });
+    let id = app.connect(&hub).await;
+    hub.inside().loses.insert("/api/me");
+    app.hubs.came_forward();
+    app.until_state(HubState::Unreachable).await;
+    let door = app.hubs.door(id).unwrap();
+    let failed = door.request("GET", "/api/me", None).await.err().unwrap();
+    app.hubs.disconnect(id).await.unwrap();
+    hub.inside().standing = "rejected";
+    app.asks(&hub);
+    app.until_ended().await;
+    drop((app, door));
+
+    let told = timeout(Duration::from_secs(20), told)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(told.contains("Example Works"));
+    let logged = String::from_utf8(LOG.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("wasn't connected"));
+    let ours = logged.lines().filter(|line| line.contains("desk_"));
+    let ours: String = ours.collect();
+    for said in [&told, &logged, &failed.to_string()] {
+        assert!(!said.contains("secret-token"), "{said}");
+    }
+    assert!(
+        !ours.contains("127.0.0.1") && !ours.contains(CODE),
+        "{ours}"
+    );
+    let inside = hub.inside();
+    assert!(
+        inside
+            .asked
+            .iter()
+            .all(|asked| !asked.what.contains("secret-token"))
+    );
+}
+
+#[tokio::test]
+async fn a_hub_is_reached_over_tls_alone() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reach = Reach::over_https();
+    let token = Token::new("secret-token-1".into()).unwrap();
+    let hub = |scheme: &str| Url::parse(&format!("{scheme}://127.0.0.1:{port}")).unwrap();
+    let first_byte = async || {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.read_u8().await.unwrap()
+    };
+    const HANDSHAKE: u8 = 0x16;
+
+    let door = reach.door(&hub("https"), &token);
+    let (asked, first) = tokio::join!(door.request("GET", "/api/me", None), first_byte());
+    assert_eq!(
+        (asked.err(), first),
+        (Some(door::Failed::Unreachable), HANDSHAKE)
+    );
+    let (opened, first) = tokio::join!(door.socket("/ws", 1024), first_byte());
+    assert_eq!(
+        (opened.err(), first),
+        (Some(door::Failed::Unreachable), HANDSHAKE)
+    );
+
+    let plain = reach.door(&hub("http"), &token);
+    let refused = timeout(Duration::from_millis(500), async {
+        tokio::select! {
+            asked = plain.request("GET", "/api/me", None) => asked.err(),
+            _ = listener.accept() => None,
+        }
+    });
+    assert_eq!(refused.await.unwrap(), Some(door::Failed::Unreachable));
+    let phone = Phone::new();
+    let vault = Box::new(phone.keychain.clone());
+    let hubs = Hubs::new(vault, &phone.folder.path().join("hubs"));
+    hubs.connect(hub("http").as_str(), "A phone");
+    let step = hubs.shown().borrow().clone().unwrap().joining.unwrap().step;
+    assert_eq!(
+        step,
+        Step::Ended {
+            why: End::NotSecure
+        }
+    );
+}

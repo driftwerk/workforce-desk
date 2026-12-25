@@ -25,6 +25,6 @@ tauri = { workspace = true }
 tauri-plugin-desk-device = { path = "../device" }
 tracing = { workspace = true }
 tracing-subscriber = "0.3.23"
-url = "2.5"
+url = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }

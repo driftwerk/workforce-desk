@@ -9,13 +9,10 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::record::{Computer, LinkState, Record, Unsent};
+use crate::records::Records;
 use crate::saved::{DataKey, Name, Saved};
 use crate::vault::{Unreadable, Vault};
 
-/// The vault's list of the computers it has a record of.
-const LIST: &str = "computers";
-/// A file that is gone with the app, as the vault's items aren't.
-const RAN_HERE: &str = "ran-here";
 const COUNT_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long, and how often, it is tried to keep a computer just paired: the
 /// phone may lock as the person allows it there.
@@ -30,7 +27,7 @@ pub struct Unknown;
 /// The computers this phone is paired with, each with its link and what is
 /// saved of it.
 pub struct Computers {
-    vault: Box<dyn Vault>,
+    records: Records,
     saved: Saved,
     dial: Dial,
     clock: fn() -> SystemTime,
@@ -107,10 +104,6 @@ impl Kept {
     }
 }
 
-fn item(id: Uuid) -> String {
-    format!("computer-{id}")
-}
-
 impl Computers {
     /// Those in `vault`, with what is saved of them in `saved`, reached with
     /// `dial`. Called on the runtime their links are to run on.
@@ -124,8 +117,9 @@ impl Computers {
         dial: Dial,
         clock: fn() -> SystemTime,
     ) -> Arc<Self> {
+        let ran_here = saved.folder().with_file_name("ran-here");
         let computers = Arc::new(Self {
-            vault,
+            records: Records::new(vault, "computer", ran_here),
             saved,
             dial,
             clock,
@@ -146,9 +140,10 @@ impl Computers {
         if kept.entries.is_some() {
             return;
         }
-        match self.read_all() {
+        let records = self.records.read_all(|| self.saved.forget_all());
+        match records {
             Ok(records) => {
-                let ids: Vec<Uuid> = records.iter().map(|record| record.id).collect();
+                let ids: Vec<Uuid> = records.iter().map(|record: &Record| record.id).collect();
                 if let Err(why) = self.saved.set_aside_others(&ids) {
                     tracing::error!(error = %why, "what is saved of no computer couldn't be put aside");
                 }
@@ -162,65 +157,6 @@ impl Computers {
                 kept.tell();
             }
             Err(why) => tracing::warn!(error = %why, "the computers can't be read yet"),
-        }
-    }
-
-    fn read_all(&self) -> Result<Vec<Record>, Unreadable> {
-        let ids = self.listed()?;
-        let marker = self.saved.folder().with_file_name(RAN_HERE);
-        let ran_here = marker.try_exists().map_err(|w| Unreadable(w.to_string()))?;
-        if !ran_here {
-            for id in &ids {
-                self.vault.delete(&item(*id))?;
-            }
-            self.vault.delete(LIST)?;
-            let made = self
-                .saved
-                .forget_all()
-                .and_then(|()| std::fs::create_dir_all(self.saved.folder()))
-                .and_then(|()| std::fs::write(marker, []));
-            return made
-                .map(|()| Vec::new())
-                .map_err(|why| Unreadable(why.to_string()));
-        }
-        ids.into_iter()
-            .filter_map(|id| self.read_one(id).transpose())
-            .collect()
-    }
-
-    fn listed(&self) -> Result<Vec<Uuid>, Unreadable> {
-        Ok(self
-            .vault
-            .read(LIST)?
-            .and_then(|list| serde_json::from_slice(&list).ok())
-            .unwrap_or_default())
-    }
-
-    fn read_one(&self, id: Uuid) -> Result<Option<Record>, Unreadable> {
-        Ok(self.vault.read(&item(id))?.and_then(|record| {
-            serde_json::from_slice(&record)
-                .inspect_err(|_| tracing::error!("a computer's record can't be understood"))
-                .ok()
-        }))
-    }
-
-    fn write(&self, record: &Record) -> Result<(), Unreadable> {
-        let value = serde_json::to_vec(record)
-            .map(zeroize::Zeroizing::new)
-            .map_err(|why| Unreadable(why.to_string()))?;
-        self.vault.write(&item(record.id), &value)
-    }
-
-    fn write_list(&self, ids: &[Uuid]) -> Result<(), Unreadable> {
-        let list = serde_json::to_vec(ids).map_err(|why| Unreadable(why.to_string()))?;
-        self.vault.write(LIST, &list)
-    }
-
-    /// Writes what can be written again later: when a computer was seen, or
-    /// what it calls itself.
-    fn write_soon(&self, record: &Record) {
-        if let Err(why) = self.write(record) {
-            tracing::warn!(error = %why, "a computer's record wasn't updated");
         }
     }
 
@@ -262,7 +198,7 @@ impl Computers {
             _ => {}
         }
         if was_online || matches!(state, State::Online(_) | State::Removed) {
-            self.write_soon(&entry.record);
+            self.records.write_soon(entry.record.id, &entry.record);
         }
         entry.state = state;
         entry.put_away = false;
@@ -282,7 +218,8 @@ impl Computers {
         }
         entry.record.key = DataKey::generate();
         let erased = self
-            .write(&entry.record)
+            .records
+            .write(id, &entry.record)
             .map_err(|why| why.to_string())
             .and_then(|()| self.saved.forget(id).map_err(|why| why.to_string()));
         if let Err(why) = &erased {
@@ -327,7 +264,7 @@ impl Computers {
             {
                 tracing::error!(error = %why, "what is saved of a computer couldn't be deleted");
             }
-            self.write_soon(&entry.record);
+            self.records.write_soon(entry.record.id, &entry.record);
         }
     }
 
@@ -344,7 +281,7 @@ impl Computers {
             if entry.is_online() {
                 entry.record.seen(now);
                 entry.put_away = true;
-                self.write_soon(&entry.record);
+                self.records.write_soon(entry.record.id, &entry.record);
             }
         }
     }
@@ -416,7 +353,7 @@ impl Computers {
         let mut renamed = entry.record.clone();
         let fits = renamed.rename(name);
         if fits {
-            self.write(&renamed)?;
+            self.records.write(id, &renamed)?;
             entry.record = renamed;
             kept.tell();
         }
@@ -433,13 +370,11 @@ impl Computers {
             return Ok(());
         }
         self.saved.forget(id).map_err(|why| why.to_string())?;
-        self.vault
-            .delete(&item(id))
-            .map_err(|why| why.to_string())?;
+        self.records.delete(id).map_err(|why| why.to_string())?;
         if let Some(entries) = &mut kept.entries {
             entries.retain(|entry| entry.record.id != id);
             let ids: Vec<Uuid> = entries.iter().map(|entry| entry.record.id).collect();
-            if let Err(why) = self.write_list(&ids) {
+            if let Err(why) = self.records.write_list(&ids) {
                 tracing::warn!(error = %why, "a computer let go is still listed");
             }
         }
@@ -480,7 +415,7 @@ impl Computers {
     /// Fails while none could be kept.
     fn paired_by(self: &Arc<Self>, code: &Code) -> Result<Option<Known>, Unreadable> {
         self.open();
-        self.listed()?;
+        self.records.listed()?;
         let kept = self.kept();
         let entries = kept.entries.as_ref();
         let entries = entries.ok_or_else(|| Unreadable("it wasn't read yet".into()))?;
@@ -499,7 +434,8 @@ impl Computers {
             .as_ref()
             .ok_or("the computers can't be read yet")?;
         let ids = entries.iter().map(|entry| entry.record.id).chain([id]);
-        self.write_list(&ids.collect::<Vec<_>>())
+        self.records
+            .write_list(&ids.collect::<Vec<_>>())
             .map_err(|why| why.to_string())?;
         let before: Vec<Record> = entries
             .iter()
@@ -512,7 +448,9 @@ impl Computers {
             self.move_outbox(old, &record)
                 .map_err(|why| why.to_string())?;
         }
-        self.write(&record).map_err(|why| why.to_string())?;
+        self.records
+            .write(id, &record)
+            .map_err(|why| why.to_string())?;
         kept.entries
             .get_or_insert_default()
             .push(self.entry_of(record));

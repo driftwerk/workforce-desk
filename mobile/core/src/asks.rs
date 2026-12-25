@@ -7,10 +7,6 @@ use percent_encoding::percent_decode_str;
 /// What this phone may do there is still the computer's to say.
 pub fn asks_for_desk(method: &str, target: &str) -> bool {
     let path = target.split(['?', '#']).next().unwrap_or_default();
-    let climbs = |part: &str| {
-        let part: Cow<'_, str> = percent_decode_str(part).decode_utf8_lossy();
-        part == "." || part == ".." || part.contains(['/', '\\'])
-    };
     let of_desk = |path: &str| {
         path.strip_prefix("/api/desk/")
             .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(climbs))
@@ -20,6 +16,35 @@ pub fn asks_for_desk(method: &str, target: &str) -> bool {
         "POST" | "PUT" => of_desk(path),
         _ => false,
     }
+}
+
+/// Whether the page may ask a hub to do `method` to `target`: less than it may
+/// ask a computer, and never what pairs, nor with a token of its own.
+pub fn asks_for_hub(method: &str, target: &str) -> bool {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let names_a_token = query.split('&').any(|pair| {
+        let key = pair.split('=').next().unwrap_or_default();
+        percent_decode_str(key).decode_utf8_lossy() == "token"
+    });
+    let is_agent = |agent: &str| !agent.is_empty() && !climbs(agent);
+    let conversation = path.strip_prefix("/api/desk/conversations/");
+    let is_asked = match method {
+        "GET" => {
+            matches!(path, "/api/me" | "/api/agents" | "/ws/desk" | "/ws")
+                || conversation.is_some_and(is_agent)
+        }
+        "PUT" => conversation
+            .and_then(|rest| rest.strip_suffix("/read"))
+            .is_some_and(is_agent),
+        _ => false,
+    };
+    is_asked && !names_a_token
+}
+
+/// Whether `part` of a path could lead out of where it is.
+fn climbs(part: &str) -> bool {
+    let part: Cow<'_, str> = percent_decode_str(part).decode_utf8_lossy();
+    part == "." || part == ".." || part.contains(['/', '\\'])
 }
 
 #[cfg(test)]
@@ -77,6 +102,52 @@ mod tests {
         ] {
             assert!(!asks_for_desk("GET", target), "{target}");
             assert!(!asks_for_desk("POST", target), "{target}");
+        }
+    }
+
+    #[test]
+    fn a_hub_is_asked_only_what_its_chats_need() {
+        for (method, target) in [
+            ("GET", "/api/me"),
+            ("GET", "/api/agents"),
+            ("GET", "/ws/desk"),
+            ("GET", "/ws?agent_id=a&rich=tables"),
+            ("GET", "/api/desk/conversations/a%20b?limit=50&before=token"),
+            ("PUT", "/api/desk/conversations/a/read"),
+        ] {
+            assert!(asks_for_hub(method, target), "{method} {target}");
+        }
+        for (method, target) in [
+            ("GET", ""),
+            ("GET", "/"),
+            ("GET", "api/me"),
+            ("GET", "//example.com/api/me"),
+            ("GET", "https://example.com/api/me"),
+            ("GET", "/api/me/"),
+            ("GET", "/api/vault"),
+            ("GET", "/api/desk/floor"),
+            ("GET", "/api/desk/conversations"),
+            ("GET", "/api/desk/conversations/"),
+            ("GET", "/api/desk/conversations/a/channels"),
+            ("GET", "/api/desk/conversations/.."),
+            ("GET", "/api/desk/conversations/%2e%2E"),
+            ("GET", "/api/desk/conversations/..%2F..%2Fpair%2Fdevice"),
+            ("GET", "/api/desk/conversations/a\\b"),
+            ("GET", "/api/pair/device/status/K7Q2XM"),
+            ("POST", "/api/pair/device/request"),
+            ("POST", "/api/pair/device/rotate"),
+            ("POST", "/api/pair/device/revoke-self"),
+            ("POST", "/api/me"),
+            ("POST", "/api/desk/dm/a/say"),
+            ("PUT", "/api/desk/conversations/read"),
+            ("PUT", "/api/desk/conversations//read"),
+            ("PUT", "/api/desk/conversations/a"),
+            ("DELETE", "/api/desk/conversations/a"),
+            ("GET", "/ws?token=abc"),
+            ("GET", "/api/me?a=1&%74oken=abc"),
+            ("get", "/api/me"),
+        ] {
+            assert!(!asks_for_hub(method, target), "{method} {target}");
         }
     }
 }

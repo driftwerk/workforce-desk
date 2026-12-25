@@ -15,3 +15,43 @@ pub trait Vault: Send + Sync {
     /// Fine with one that isn't there.
     fn delete(&self, name: &str) -> Result<(), Unreadable>;
 }
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard};
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Keychain {
+        pub(crate) items: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+        pub(crate) locked: Arc<AtomicBool>,
+    }
+
+    impl Keychain {
+        fn unlocked(&self) -> Result<MutexGuard<'_, HashMap<String, Vec<u8>>>, Unreadable> {
+            match self.locked.load(Ordering::SeqCst) {
+                true => Err(Unreadable("locked".into())),
+                false => Ok(self.items.lock().unwrap()),
+            }
+        }
+    }
+
+    impl Vault for Keychain {
+        fn read(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unreadable> {
+            Ok(self.unlocked()?.get(name).cloned().map(Zeroizing::new))
+        }
+
+        fn write(&self, name: &str, value: &[u8]) -> Result<(), Unreadable> {
+            self.unlocked()?.insert(name.into(), value.into());
+            Ok(())
+        }
+
+        fn delete(&self, name: &str) -> Result<(), Unreadable> {
+            self.unlocked()?.remove(name);
+            Ok(())
+        }
+    }
+}
