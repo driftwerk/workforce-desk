@@ -4,6 +4,15 @@
 // the update on this computer's hub; a DM, and each thread of it, on its
 // agent's hub.
 
+/** A message a notification is about, which its Open goes to: in a
+ *  thread of a DM (`thread`), or in another conversation with its agent,
+ *  as a group's boss conversation (`conversation`, its key). */
+export interface MessageAt {
+  id: string;
+  thread?: string;
+  conversation?: string;
+}
+
 /** Somewhere new content lands for the person. */
 export type Place =
   /** A DM, local or remote, the overseer's included. */

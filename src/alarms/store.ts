@@ -4,6 +4,7 @@ import { useChat } from "../chat/store";
 import { agentKey, hubShown, type HubAccount } from "../chat/types";
 import { sourceKey } from "../hubs/drain";
 import { historyOf } from "../notices/api";
+import { splitKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
 import { needsMoved, useNeedsYou } from "../needs/store";
 import { deskState } from "../restore/boot";
@@ -137,26 +138,26 @@ export function raise(r: Ringing): void {
   useAlarms.setState((s) => (s.ringing.some((x) => x.id === r.id) ? s : { ringing: [r, ...s.ringing] }));
 }
 
-/** The session `r` pops up about, by its own id: a heads-up's, where a
- *  notification's Open goes, or what its Needs you item is about. */
-const sessionAbout = (r: Ringing): string | null => {
-  if (r.place?.kind === "session") return r.place.session.split("/").at(-1) ?? null;
-  const open = r.notice?.open;
-  if (open && "session" in open) return open.session;
+/** The session `r` pops up as waiting on you, by its own id: a heads-up's,
+ *  or the session its Needs you item is about. */
+const sessionAsking = (r: Ringing): string | null => {
+  if (r.place?.kind === "session") return splitKey(r.place.session).id;
   const needs = r.notice?.needs;
   return (needs && useNeedsYou.getState().items[r.notice!.hubId]?.find((x) => x.id === needs)?.session) || null;
 };
 
+/** Whether heads-up `r` gives way to `to`, a popup of the same session
+ *  waiting on you: its hub's notification of it, or, `newer`, its own. */
+const givesWay = (r: Ringing, to: Ringing, newer = false): boolean =>
+  !!r.place && r.id !== to.id && (!!to.notice || (newer && !!to.place)) && sessionAsking(r) !== null && sessionAsking(r) === sessionAsking(to);
+
 /** Pops up `r` as it comes: with the popup before it, when that came
- *  within `COALESCE_MS` and still shows. One thing pops up once: Desk's
- *  heads-up of a session gives way to its hub's notification of it, and to
- *  its own newer one. */
+ *  within `COALESCE_MS` and still shows. One session waiting on you pops
+ *  up once: Desk's heads-up of it gives way to its hub's notification, and
+ *  to its own newer one. */
 export function raiseLive(r: Ringing, now = Date.now()): void {
-  const about = sessionAbout(r);
-  if (about) {
-    if (r.place && pending().some((p) => !!p.notice && sessionAbout(p) === about)) return;
-    takeDown((p) => p.id !== r.id && !!p.place && sessionAbout(p) === about);
-  }
+  if (pending().some((p) => givesWay(r, p))) return;
+  takeDown((p) => givesWay(p, r, true));
   const { ringing: all } = useAlarms.getState();
   const host = joining && now - joining.at <= COALESCE_MS ? all.find((x) => x.id === joining!.id && !x.together?.away) : undefined;
   joining = { id: host?.id ?? r.id, at: now };
@@ -270,7 +271,11 @@ export function restoreAlarms(now = Date.now()): () => void {
     if (s.ringing !== was.ringing) store(RINGING_KEY, s.ringing.filter((r) => !r.trial && !r.together && !r.place));
     if (s.away !== was.away) store(AWAY_KEY, s.away);
   });
-  const settled = useNeedsYou.subscribe((s, was) => s.items !== was.items && takeDown((r) => !stillNeeds(r)));
+  const settled = useNeedsYou.subscribe((s, was) => {
+    if (s.items === was.items) return;
+    const shown = pending();
+    takeDown((r) => !stillNeeds(r) || shown.some((p) => givesWay(r, p)));
+  });
   return () => {
     unsubscribe();
     settled();

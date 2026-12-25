@@ -2,7 +2,7 @@ import type { DeliveryKind, DeskNotification, NoticeOpen } from "../chat/types";
 import type { NeedKind } from "../needs/api";
 import { needKindOf } from "../needs/words";
 import { firstLine } from "../ui/plain";
-import type { Place } from "../unread/places";
+import type { MessageAt, Place } from "../unread/places";
 import { speakable } from "../voice/speakable";
 
 // A reminder's or a scheduled job's firing, as it rings on Desk: Desk's
@@ -168,7 +168,7 @@ export interface Ringing extends Shown {
   notice?: RingingNotice;
   /** Where a heads-up's Open goes: its place, at its message. */
   place?: Place;
-  message?: { id: string; thread?: string };
+  message?: MessageAt;
   /** A heads-up of something that waits on you, not only news. */
   asks?: boolean;
   /** What pops up as one: those that came close together, or what came
@@ -394,7 +394,7 @@ export const notifying = (
  *  you at `place` (`asks`), or answered you there (`id`: what it is about,
  *  at `message`): it pops up as a notification does, Desk's own way. */
 export const headsUp = (
-  n: { id: string; place: Place; message?: { id: string; thread?: string }; asks: boolean; from: string; title: string; body: string },
+  n: { id: string; place: Place; message?: MessageAt; asks: boolean; from: string; title: string; body: string },
   now: number,
 ): Ringing => {
   const { ring: _ring, says: _says, ...shown } = settle(ONCE);

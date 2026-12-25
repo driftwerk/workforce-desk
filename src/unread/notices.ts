@@ -8,7 +8,7 @@ import { useDesk, type EngineEvent } from "../hub/store";
 import type { PendingApproval, Room, RoomMessage, Session, SessionState, Urgency } from "../hub/types";
 import { isCliDialog, isQuestion, terminalAsk, TRUST_TOOL } from "../session/pending";
 import { firstLine } from "../ui/plain";
-import type { Place } from "./places";
+import type { MessageAt, Place } from "./places";
 import { levelOf, type NotifyLevel } from "./prefs";
 import { laterPoint, pointOf } from "./reads";
 import { keyOf, LOCAL, machineOf } from "../hub/machines";
@@ -36,9 +36,8 @@ export interface Notice {
   quiet?: boolean;
   /** When what it's about happened, on its hub's clock. */
   at?: string;
-  /** The message it is about, and the thread of a DM it is in, which its
-   *  Open goes to. */
-  message?: { id: string; thread?: string };
+  /** The message it is about. */
+  message?: MessageAt;
 }
 
 /** An answer to your ask quicker than this doesn't interrupt you. */

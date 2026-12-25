@@ -236,16 +236,29 @@ describe("a notification kept or shown", () => {
     stop();
   });
 
-  it("pops up one thing once: a session's heads-up gives way to its hub's notification of it, and to its own newer one", () => {
+  it("pops up a session waiting on you once: its heads-up gives way to its hub's notification of it, and to its own newer one", () => {
+    const stop = restoreAlarms(NOW);
     const up = (id: string) => headsUp({ id, place: { kind: "session", session: "box/s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW);
     raiseLive(up("blocked"), NOW);
-    raiseLive(up("asking"), NOW + COALESCE_MS + 1);
+    raiseLive(up("asking"), NOW + 2 * COALESCE_MS);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["heads-up:asking"]);
+    raiseLive(notice("n1", NOW, "i1"), NOW + 4 * COALESCE_MS);
+    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1", "heads-up:asking"]);
     useNeedsYou.setState({ items: { dw: [{ id: "i1", state: "open", session: "s1" } as never] } });
-    raiseLive(notice("n1", NOW, "i1"), NOW + 2 * COALESCE_MS);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1"]);
-    raiseLive(up("again"), NOW + 3 * COALESCE_MS);
+    raiseLive(up("again"), NOW + 6 * COALESCE_MS);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1"]);
+    stop();
+  });
+
+  it("keeps a session's heads-up beside a notification that only tells of it", () => {
+    const stop = restoreAlarms(NOW);
+    const told = { ...notice("n1", NOW), notice: { ...notice("n1", NOW).notice!, open: { session: "s1" } } };
+    raiseLive(told, NOW);
+    raiseLive(headsUp({ id: "blocked", place: { kind: "session", session: "s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW), NOW + 2 * COALESCE_MS);
+    raiseLive({ ...told, id: "n2" }, NOW + 4 * COALESCE_MS);
+    expect(useAlarms.getState().ringing.map((r) => r.id).sort()).toEqual(["heads-up:blocked", "n1", "n2"]);
+    stop();
   });
 
   it("is taken down once its item of Needs you is settled elsewhere, alone or together", () => {

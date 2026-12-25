@@ -27,6 +27,7 @@ import { cachedDms, dmsFrom, hubBack, refreshDms } from "../unread/summary";
 import { announceElsewhere, bossTold, quickTold, readAloud, readUpdate } from "../voice/useVoice";
 import { DRAIN_PREFIX, sourceKey } from "./drain";
 import type { HubRef } from "../hub/net";
+import type { MessageAt } from "../unread/places";
 import { useDesk } from "../hub/store";
 import { HubLink, type Changed, type ChangedIn, type Delivered } from "./link";
 import { probeLink } from "./probe";
@@ -84,20 +85,39 @@ async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS)
   else retries.set(hub.id, setTimeout(() => void catchUp(hub, link, Math.min(CATCH_UP_MAX_MS, wait * 2)), wait));
 }
 
+/** The key of the group's boss conversation of agent `agent` over `scope`
+ *  this Desk has read, if it has. */
+const bossConversation = (agent: string, scope: string): string | undefined => {
+  const { histories, conversations } = useChat.getState();
+  return [...Object.keys(histories), ...Object.keys(conversations)].find((key) => {
+    const at = splitKey(key);
+    return at.agent === agent && at.boss?.scope === scope && at.parent === undefined;
+  });
+};
+
+/** Where in `hub`'s conversation it was delivered to message `d` is, for
+ *  its Open: none in a group's boss conversation this Desk hasn't read. */
+const messageAt = (hub: HubRef, d: Delivered): MessageAt | null => {
+  const thread = threadParent(d.channel);
+  if (d.channel === DESK_DM || thread) return { id: d.messageId, ...(thread ? { thread } : {}) };
+  const conversation = d.channel.startsWith(BOSS_CHANNEL) ? bossConversation(agentKey({ hubId: hub.id, id: d.agentId }), d.channel.slice(BOSS_CHANNEL.length)) : undefined;
+  return conversation ? { id: d.messageId, conversation } : null;
+};
+
 /** What you're told of `d`, delivered into your DM with `name` on `hub`
  *  and kept there as `said`: a boss's own words to you are a message, as
  *  any is, and what your update settings say notifies is for you. */
 export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice {
   const told = !!said?.mark?.told;
   const notify = said?.mark?.notify;
-  const thread = threadParent(d.channel);
+  const message = messageAt(hub, d);
   return {
     place: { kind: "dm", hub: hub.id, agent: d.agentId },
     urgency: d.kind === "notice" && !notify ? "new" : "forYou",
     quiet: !(notify ?? told) && QUIET.has(d.kind),
     id: `dm:${hub.id}/${d.agentId}/${d.messageId}`,
     from: name,
-    ...(d.channel === DESK_DM || thread ? { message: { id: d.messageId, ...(thread ? { thread } : {}) } } : {}),
+    ...(message ? { message } : {}),
     title: `${name} · ${(!told && DELIVERY_LABEL[d.kind]) || "Message"}`,
     body: firstLine(said ? textOf(said) : ""),
   };

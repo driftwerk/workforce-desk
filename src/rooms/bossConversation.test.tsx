@@ -860,6 +860,10 @@ describe("telling you of what it posts", () => {
     const told = { id: "p1", from: "agent" as const, text: "acme-web is merged.", mark: { delivery: "update" as const, told: true } };
     expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")).toEqual({ ...dmNotice(HUB, delivered("update"), told, "Allan"), message: undefined });
     expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")).toMatchObject({ urgency: "forYou", quiet: false, title: "Allan · Message" });
+    const conversation = bossKey(`${HUB.id}/${delivered("update").agentId}`, { group: "acme", scope: "9f2cab" });
+    useChat.setState({ conversations: { [conversation]: emptyConversation() } });
+    expect(deliveryNotice(HUB, inGroup("update"), told, "Allan")?.message).toEqual({ id: delivered("update").messageId, conversation });
+    useChat.setState({ conversations: {} });
     const untold = [
       { id: "p1", from: "agent" as const, text: "Ticket 3 finished", mark: { delivery: "notice" as const } },
       { id: "p1", from: "agent" as const, text: "Looking at the PR first." },

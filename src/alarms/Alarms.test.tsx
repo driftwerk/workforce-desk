@@ -1,11 +1,12 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ringing } from "./alarm";
+import type { MessageAt } from "../unread/places";
 import type { AlarmAction, Screens, Shown } from "./window";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
 vi.mock("./ring", () => ({ conduct: () => () => undefined }));
-vi.mock("../rooms/AgentPanel", () => ({ openAgent: vi.fn() }));
+vi.mock("../rooms/AgentPanel", () => ({ openAgent: vi.fn(), openInRooms: vi.fn() }));
 vi.mock("../shell/navigate", () => ({ openTarget: vi.fn() }));
 vi.mock("../rooms/DmThread", () => ({ openDmThread: vi.fn() }));
 vi.mock("../hub/client", async (original) => ({ ...(await original<typeof import("../hub/client")>()), hubCall: vi.fn(() => new Promise(() => undefined)) }));
@@ -30,7 +31,7 @@ const { raise, resetAlarms, snooze, useAlarms } = await import("./store");
 const { headsUp, notifying, ringing, together } = await import("./alarm");
 const { sendAlarmState } = await import("./window");
 const { openTarget } = await import("../shell/navigate");
-const { openAgent } = await import("../rooms/AgentPanel");
+const { openAgent, openInRooms } = await import("../rooms/AgentPanel");
 const { openDmThread } = await import("../rooms/DmThread");
 const { focusMainWindow } = await import("../platform");
 const { useDesk } = await import("../hub/store");
@@ -58,6 +59,7 @@ afterEach(() => {
   cleanup();
   vi.mocked(openTarget).mockClear();
   vi.mocked(openAgent).mockClear();
+  vi.mocked(openInRooms).mockClear();
   vi.mocked(openDmThread).mockClear();
   vi.mocked(focusMainWindow).mockClear();
   useDesk.setState({ sessions: {}, rooms: {} });
@@ -147,7 +149,7 @@ describe("Open", () => {
   it("goes to the message it is about: in its DM's thread, or in its room", async () => {
     useChat.setState({ roster: [{ hubId: "dw", id: "ada", name: "Ada" } as never] });
     useDesk.setState({ rooms: { r1: { id: "r1" } as never } });
-    const answered = (id: string, place: Ringing["place"] & object, message: { id: string; thread?: string }) =>
+    const answered = (id: string, place: Ringing["place"] & object, message: MessageAt) =>
       headsUp({ id, place, message, asks: false, from: "Ada", title: "Ada · Message", body: "Done." }, NOW);
     act(() => raise(answered("thread", { kind: "dm", hub: "dw", agent: "ada" }, { id: "m1", thread: "k4" })));
     await opened({ id: "heads-up:thread", act: "open" });
@@ -156,6 +158,10 @@ describe("Open", () => {
     act(() => raise(answered("dm", { kind: "dm", hub: "dw", agent: "ada" }, { id: "m1" })));
     await opened({ id: "heads-up:dm", act: "open" });
     expect(openAgent).toHaveBeenCalledWith("dw/ada");
+    act(() => raise(answered("boss", { kind: "dm", hub: "dw", agent: "ada" }, { id: "m3", conversation: "dw/ada#boss:acme:9f2cab" })));
+    await opened({ id: "heads-up:boss", act: "open" });
+    expect(openInRooms).toHaveBeenCalledWith("dw/ada#boss:acme:9f2cab");
+    expect(openAgent).toHaveBeenCalledTimes(1);
     act(() => raise(answered("room", { kind: "thread", room: "r1", thread: "t1" }, { id: "m2" })));
     await opened({ id: "heads-up:room", act: "open" });
     expect(openTarget).toHaveBeenCalledWith({ kind: "room", roomId: "r1", threadId: "t1", messageId: "m2" });

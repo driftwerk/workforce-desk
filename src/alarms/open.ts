@@ -5,12 +5,12 @@ import { useDesk } from "../hub/store";
 import { needsMoved, openNeed, useNeedsYou } from "../needs/store";
 import { waits } from "../needs/waiting";
 import { focusMainWindow } from "../platform";
-import { openAgent } from "../rooms/AgentPanel";
+import { openAgent, openInRooms } from "../rooms/AgentPanel";
 import { openDmThread } from "../rooms/DmThread";
 import { openLink } from "../shell/links";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
-import type { Place } from "../unread/places";
+import type { MessageAt, Place } from "../unread/places";
 import { webAddress, type Ringing } from "./alarm";
 
 /** A notification, as far as opening it goes: the agent that sent it, the
@@ -94,7 +94,7 @@ export async function openNotice(n: Openable): Promise<boolean> {
 /** Opens `place` in Desk's main window, at `message` when it names one,
  *  while Desk still has it: its session, room or thread, or DM or a
  *  thread of it. Whether it did. */
-export function openPlace(place: Place, message?: { id: string; thread?: string }): boolean {
+export function openPlace(place: Place, message?: MessageAt): boolean {
   const { sessions, rooms } = useDesk.getState();
   switch (place.kind) {
     case "session": {
@@ -117,7 +117,10 @@ export function openPlace(place: Place, message?: { id: string; thread?: string 
       forward();
       const thread = place.kind === "dm-thread" ? place.anchor : message?.thread;
       if (thread) openDmThread(key, thread, true);
-      else {
+      else if (message?.conversation) {
+        openInRooms(message.conversation);
+        openAtMessage(message.conversation, message.id);
+      } else {
         openAgent(key);
         if (message) openAtMessage(key, message.id);
       }
