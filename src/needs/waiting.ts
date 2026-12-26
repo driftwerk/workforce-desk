@@ -46,10 +46,13 @@ const LINE = "line:";
  *  up in its terminal. */
 export const isLineNeed = (need: Pick<Need, "id">): boolean => need.id.startsWith(LINE);
 
-/** Where what `need` asks is dismissed, when its session is told so rather
- *  than it only being set aside: a question on its line, or what `session`,
- *  whose need it is, ended its turn asking. */
-export const askedIn = (need: Need, session: Session | undefined): { line: string } | { asked: Session } | null => {
+/** Where what a need asks is dismissed, when its session is told so rather
+ *  than it only being set aside: a question on its line, or what the session
+ *  ended its turn asking. */
+export type AskedIn = { line: string } | { asked: Session };
+
+/** Where what `need`, of `session`, asks is dismissed, if it is. */
+export const askedIn = (need: Need, session: Session | undefined): AskedIn | null => {
   if (need.who.kind !== "session") return null;
   if (isLineNeed(need)) return { line: need.id.slice(LINE.length) };
   return session?.state === "asking" && session.asked ? { asked: session } : null;
