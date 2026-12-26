@@ -216,8 +216,12 @@ final class Microphone {
   private func attempt(_ start: () throws -> Void) {
     do {
       try start()
+      let (mode, options) = (session.mode.rawValue, session.categoryOptions.rawValue)
       log.notice(
-        "started, cancelling echo: \(self.cancelsEcho), \(self.session.ioBufferDuration) s at once")
+        """
+        started, cancelling echo: \(self.cancelsEcho), \(self.session.ioBufferDuration) s at \
+        once, \(mode, privacy: .public) \(options)
+        """)
       say(.started)
     } catch {
       let why = (error as? Thrown)?.what ?? "\(error as NSError)"
