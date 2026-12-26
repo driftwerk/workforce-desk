@@ -465,3 +465,14 @@ fn a_sentence_ios_keeps_stopping_is_not_said_for_ever() {
     plays(&sound);
     assert_eq!(told(&done), [7]);
 }
+
+/// The phone has yet to stop the last one's microphone.
+#[test]
+fn one_opened_at_once_hears_nothing_before_it_is_started() {
+    let (sound, conversation) = started();
+    conversation.end();
+    let next = sound.open().unwrap();
+    let heard = listened(&next);
+    sound.heard(&[0.5; 960], 48_000);
+    assert!(heard.recv_timeout(SOON).is_err());
+}

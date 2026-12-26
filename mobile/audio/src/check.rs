@@ -17,6 +17,7 @@ use super::*;
 
 unsafe extern "C" {
     fn desk_audio_pretend(what: u32, port: *const c_char);
+    safe fn desk_audio_catches() -> bool;
     fn desk_audio_route(port: *const c_char) -> u32;
     safe fn desk_audio_describe(told: extern "C" fn(*const c_char));
 }
@@ -94,6 +95,9 @@ fn check() -> Checked<String> {
         ensure(route == wanted, || format!("{port} is {route:?}"))?;
     }
 
+    let caught = within("catching", || desk_audio_catches())?;
+    ensure(caught, || "AVFAudio threw nothing")?;
+
     let voice = open()?;
     let second = within("opening a second", || Audio(()).open().is_ok())?;
     ensure(!second, || "two conversations have the sound")?;
@@ -121,6 +125,7 @@ fn check() -> Checked<String> {
         voice.end();
     })?;
     is(&shown, "it was ended", |state| state == State::Off)?;
+    stopped()?;
     within("letting go", move || drop(last))?;
     let again = open()?;
     ended(&tone(&again, 1)?)?;
@@ -163,17 +168,17 @@ fn speaks_and_hears(voice: &Arc<Voice>) -> Checked<String> {
     let stops = Arc::clone(voice);
     let before = Instant::now();
     within("stopping", move || stops.stop())?;
-    let stopped = before.elapsed();
+    let stopping = before.elapsed();
     ended(&long)?;
-    ensure(stopped < Duration::from_millis(500), || {
-        format!("it took {stopped:?} to stop")
+    ensure(stopping < Duration::from_millis(500), || {
+        format!("it took {stopping:?} to stop")
     })?;
     ended(&tone(voice, 1)?)?;
     note("speech was stopped");
     let its = Arc::clone(voice);
     let (block, lag) = within("asking how late it is", move || (its.block(), its.lag()))?;
     Ok(format!(
-        "{pieces} pieces in {took:?}, {block:?} at once, {lag:?} behind, stopped in {stopped:?}"
+        "{pieces} pieces in {took:?}, {block:?} at once, {lag:?} behind, stopped in {stopping:?}"
     ))
 }
 
@@ -184,6 +189,7 @@ fn is_interrupted(voice: &Arc<Voice>) -> Checked {
     let state = voice.state();
     let interrupted = paused(Why::Interrupted, false);
     is(&state, "it was interrupted", |state| state == interrupted)?;
+    stopped()?;
     pretend(Pretence::MayResume, None)?;
     is(&state, "it went on", runs)
 }
@@ -195,6 +201,7 @@ fn is_reset(voice: &Arc<Voice>) -> Checked {
     let state = voice.state();
     let reset = paused(Why::SoundReset, true);
     is(&state, "it was reset", |state| state == reset)?;
+    stopped()?;
     carries_on(voice)?;
     ended(&tone(voice, 1)?)
 }
@@ -231,6 +238,7 @@ fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
     ended(&cut_off)?;
     let unplugged = paused(Why::Unplugged, true);
     is(&state, "headphones went", |state| state == unplugged)?;
+    stopped()?;
     carries_on(voice)?;
 
     pretend(Pretence::Routed, Some(HANDS_FREE))?;
@@ -276,6 +284,14 @@ fn described() -> Checked<Described> {
     SAID.lock()
         .map(|said| Described(said.clone()))
         .map_err(|why| why.to_string())
+}
+
+/// Whatever has it paused or ended, its microphone is off.
+fn stopped() -> Checked {
+    let now = described()?;
+    ensure(now.has("running=false"), || {
+        format!("it still runs: {now:?}")
+    })
 }
 
 fn pretend(what: Pretence, port: Option<&str>) -> Checked {

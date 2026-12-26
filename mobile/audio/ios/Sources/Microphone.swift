@@ -445,7 +445,7 @@ final class Microphone {
         var facts = [
           "mode=\(session.mode.rawValue)", "options=\(session.categoryOptions.rawValue)",
           "cancels=\(engine?.inputNode.isVoiceProcessingEnabled == true)",
-          "engines=\(made)",
+          "engines=\(made)", "running=\(engine?.isRunning == true)",
         ]
         if #available(iOS 17, *) {
           facts.append("disconnects=\(session.prefersInterruptionOnRouteDisconnect)")
@@ -498,6 +498,10 @@ func hush() { Microphone.shared.hush() }
   func route(_ port: UnsafePointer<CChar>) -> UInt32 {
     Microphone.route([AVAudioSession.Port(rawValue: String(cString: port))]).rawValue
   }
+
+  /// Whether what AVFAudio throws is caught: it does at a player in no engine.
+  @_cdecl("desk_audio_catches")
+  func catches() -> Bool { DeskPlay(AVAudioPlayerNode()) != nil }
 
   /// Gives how the session is to `told`, before it returns.
   @_cdecl("desk_audio_describe")
