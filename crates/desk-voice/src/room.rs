@@ -117,7 +117,9 @@ impl Verdict {
 
     /// With what `turns` came of each way they read, in as many seconds.
     pub fn with_turns(self, turns: &[(String, f32)]) -> Self {
-        let lost = turns.iter().map(|(heard, seconds)| lost(&COMMANDS, heard, *seconds));
+        let lost = turns
+            .iter()
+            .map(|(heard, seconds)| lost(&COMMANDS, heard, *seconds));
         let worst = lost.max_by(|a, b| a.fraction().total_cmp(&b.fraction()));
         let tried = Self {
             lost: worst.map(Counted::from),
@@ -264,7 +266,9 @@ impl Session {
         self.parts.push((part, heard));
         let trials = |is_read| self.of(is_read).map(Heard::trials).sum();
         let (heard, read) = (trials(true), self.read());
-        let of_each = read.iter().map(|(_, heard)| MIN_EACH.saturating_sub(*heard));
+        let of_each = read
+            .iter()
+            .map(|(_, heard)| MIN_EACH.saturating_sub(*heard));
         let more = MIN_TARGET.saturating_sub(heard).max(of_each.sum());
         let least = read.iter().min_by_key(|(_, heard)| *heard);
         Some(PartHeard {
@@ -288,7 +292,7 @@ impl Session {
 
     /// The last round of each way the person read.
     pub fn last_read(&self) -> impl Iterator<Item = &Heard> {
-        let last = |part| self.parts.iter().rev().find(move |(of, _)| *of == part);
+        let last = move |part| self.parts.iter().rev().find(move |(of, _)| *of == part);
         let read = Part::ALL.into_iter().filter(|part| part.is_read());
         read.filter_map(last).map(|(_, heard)| heard)
     }
@@ -729,9 +733,7 @@ mod tests {
         };
         let mut session = Session::default();
         let mut passes = |part, n: usize| {
-            let spans: Vec<_> = (0..n)
-                .map(|i| 2 * i * RATE..(2 * i + 1) * RATE)
-                .collect();
+            let spans: Vec<_> = (0..n).map(|i| 2 * i * RATE..(2 * i + 1) * RATE).collect();
             let speech = vec![0.0; 2 * n * RATE];
             session.takes("USB", part, Heard { speech, spans }).unwrap();
             let measured = session.measured(&OneVoice, Some(&print), 0).unwrap();
@@ -743,13 +745,19 @@ mod tests {
 
         let read = session.last_read().map(|heard| heard.spans.len());
         assert_eq!(read.collect::<Vec<_>>(), [110, 30]);
-        let verdict = session.measured(&OneVoice, Some(&print), 0).unwrap().verdict;
+        let verdict = session
+            .measured(&OneVoice, Some(&print), 0)
+            .unwrap()
+            .verdict;
         let turns = |sentences: usize| (COMMANDS[..sentences].join(" "), 100.0);
         let came = verdict.clone().with_turns(&[turns(16), turns(16)]);
         assert!(came.passed && came.lost.is_some_and(|lost| lost.errors == 0));
         let lost = verdict.with_turns(&[turns(16), turns(4)]);
         assert!(!lost.passed && lost.loses_them());
-        assert_eq!(lost.lost.map(|lost| (lost.errors, lost.trials)), Some((9, 13)));
+        assert_eq!(
+            lost.lost.map(|lost| (lost.errors, lost.trials)),
+            Some((9, 13))
+        );
     }
 
     #[test]

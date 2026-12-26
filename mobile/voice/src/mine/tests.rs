@@ -69,13 +69,7 @@ impl Tells for ByLoudness {
         Arc::new(Self)
     }
 
-    fn comes_through(
-        &self,
-        _: &Voice,
-        _: Thresholds,
-        _: &Path,
-        speech: &[f32],
-    ) -> Result<String> {
+    fn comes_through(&self, _: &Voice, _: Thresholds, _: &Path, speech: &[f32]) -> Result<String> {
         let is_heard = speech.iter().any(|sample| *sample > LOUD * 2.0);
         Ok(is_heard.then(|| COMMANDS.join(" ")).unwrap_or_default())
     }
@@ -214,13 +208,19 @@ async fn a_voice_is_taught_kept_and_forgotten() {
     test.learns().await;
     let shown = test.shown();
     assert!(shown.taught_at.is_some() && shown.is_wanted && shown.steps.is_empty());
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotTested));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::NotTested)
+    );
 
     let again = of(&test.vault, test.folder.path());
     assert_eq!(*again.shown().borrow(), shown);
     test.mine.forget().unwrap();
     assert_eq!(test.shown().taught_at, None);
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::Off));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::Off)
+    );
     let left = std::fs::read_dir(test.folder.path()).unwrap();
     assert_eq!(left.count(), 0);
     assert!(locked(&test.vault.items).is_empty());
@@ -325,7 +325,8 @@ async fn the_person_chooses_a_microphone_mode_while_the_microphone_is_on() {
     let is_choosing = || test.shown().doing == Doing::Choosing;
     let came = begins(running());
     until(is_choosing).await;
-    test.phone.is(running_by(Route::Phone, Mode::VoiceIsolation));
+    test.phone
+        .is(running_by(Route::Phone, Mode::VoiceIsolation));
     assert_eq!(came.await.unwrap(), Ok(()));
     assert_eq!(test.shown().mode, Some(Mode::VoiceIsolation));
     assert_eq!(test.shown().doing, Doing::Nothing);
@@ -348,22 +349,40 @@ async fn a_pass_counts_only_where_the_phone_was_tested() {
     test.learns().await;
     let table = Setup::of(Spot::Table, Route::Phone, Mode::Standard);
     test.tested(table, true);
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotTested));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::NotTested)
+    );
     test.mine.is_at(Spot::Table).unwrap();
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Ok(Thresholds::MEASURED));
-    assert_eq!(test.mine.at(Route::Bluetooth, Mode::Without), Err(Everyone::NotTested));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Ok(Thresholds::MEASURED)
+    );
+    assert_eq!(
+        test.mine.at(Route::Bluetooth, Mode::Without),
+        Err(Everyone::NotTested)
+    );
     assert_eq!(
         test.mine.at(Route::Phone, Mode::VoiceIsolation),
         Err(Everyone::NotTested)
     );
     test.mine.wants(false).unwrap();
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::Off));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::Off)
+    );
     test.mine.wants(true).unwrap();
     test.tested(table, false);
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotPassed));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::NotPassed)
+    );
     test.tested(table, true);
     test.learns().await;
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotTested));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::NotTested)
+    );
 }
 
 #[tokio::test]
@@ -379,7 +398,10 @@ async fn a_test_needs_every_part_and_is_kept_whatever_it_comes_to() {
         assert_eq!(came.await.unwrap(), Ok(()));
         let shown = test.shown().test.unwrap();
         assert_eq!(shown.parts.last(), Some(&part));
-        assert_eq!(shown.setup, Some(Setup::of(Spot::Hand, Route::Phone, Mode::Standard)));
+        assert_eq!(
+            shown.setup,
+            Some(Setup::of(Spot::Hand, Route::Phone, Mode::Standard))
+        );
         let is_asked_for = shown.heard.next == Some(Part::Read) && shown.heard.more > 0;
         assert_eq!(is_asked_for, part.is_read());
     }
@@ -390,7 +412,10 @@ async fn a_test_needs_every_part_and_is_kept_whatever_it_comes_to() {
         !shown.setups[0].verdict.passed,
         "it was read far too little"
     );
-    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotPassed));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::NotPassed)
+    );
 }
 
 /// Voices are told apart where it passed; what a conversation makes of what the

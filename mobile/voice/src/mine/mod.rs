@@ -22,11 +22,13 @@ use desk_voice::extract::{Extractor, Unhurried, Voxlock};
 use desk_voice::only::{Status, Why, decide};
 use desk_voice::personal::{Judge, Personal, Thresholds};
 use desk_voice::reading::replayed;
-use desk_voice::room::{Heard, Part, PartHeard, Session, Verdict};
 use desk_voice::resample::SPEECH_RATE;
+use desk_voice::room::{Heard, Part, PartHeard, Session, Verdict};
 use desk_voice::speech::{self, Listener};
 use desk_voice::voiceprint::sample::{clearest, wav};
-use desk_voice::voiceprint::{Calibration, Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint};
+use desk_voice::voiceprint::{
+    Calibration, Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint,
+};
 use desk_voice::{ListenMode, Pace};
 use eyre::{Result, eyre};
 use serde::{Deserialize, Serialize};
@@ -370,12 +372,19 @@ impl Mine {
         opens: impl FnOnce() -> Result<SharedSound, String>,
         loads: impl FnOnce() -> Result<Arc<dyn Tells>, String> + Send + 'static,
     ) -> Result<f32, String> {
-        self.hears(STEP_SECONDS, opens, loads, move |work, tells, setup, heard| {
-            let (speakers, key) = (tells.speakers(), Some(setup.key()));
-            let spans = &heard.spans;
-            let came = work.taught.take(&*speakers, step, key, &heard.speech, spans);
-            came.map_err(words::refused)
-        })
+        self.hears(
+            STEP_SECONDS,
+            opens,
+            loads,
+            move |work, tells, setup, heard| {
+                let (speakers, key) = (tells.speakers(), Some(setup.key()));
+                let spans = &heard.spans;
+                let came = work
+                    .taught
+                    .take(&*speakers, step, key, &heard.speech, spans);
+                came.map_err(words::refused)
+            },
+        )
         .await
     }
 
@@ -418,11 +427,16 @@ impl Mine {
         if !has_voice(&locked(&self.kept)) {
             return Err(words::NO_VOICE.to_owned());
         }
-        self.hears(part.seconds(), opens, loads, move |work, _, setup, heard| {
-            work.heard = work.test.takes(&setup.key(), part, heard);
-            let went_on = work.heard.as_ref().map(|_| ());
-            went_on.ok_or_else(|| words::ANOTHER_SETUP.to_owned())
-        })
+        self.hears(
+            part.seconds(),
+            opens,
+            loads,
+            move |work, _, setup, heard| {
+                work.heard = work.test.takes(&setup.key(), part, heard);
+                let went_on = work.heard.as_ref().map(|_| ());
+                went_on.ok_or_else(|| words::ANOTHER_SETUP.to_owned())
+            },
+        )
         .await
     }
 

@@ -151,11 +151,6 @@ impl Mode {
     pub fn read(code: u32) -> Self {
         Self::ALL.get(code as usize).copied().unwrap_or_default()
     }
-
-    /// Whether the person could have iOS take out more.
-    pub fn may_isolate(self) -> bool {
-        matches!(self, Self::Standard | Self::WideSpectrum)
-    }
 }
 
 #[cfg(test)]

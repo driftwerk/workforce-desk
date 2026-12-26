@@ -128,7 +128,9 @@ impl Judge for Follows {
         self.judge.speaking(on);
     }
     fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged {
-        let weighed = self.judge.weigh(from, to, lead, Thresholds::MEASURED.frame());
+        let weighed = self
+            .judge
+            .weigh(from, to, lead, Thresholds::MEASURED.frame());
         let judged = self.judge.verify(from, to, lead, commit);
         if commit {
             self.notes(What::Turn {
@@ -138,6 +140,9 @@ impl Judge for Follows {
             });
         }
         judged
+    }
+    fn admits(&mut self, from: u64, to: u64, lead: Option<u64>) -> bool {
+        self.judge.admits(from, to, lead)
     }
     fn heard_you(&self, since: u64) -> Option<u64> {
         let like = self.judge.heard_you(since);

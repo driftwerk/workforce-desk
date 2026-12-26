@@ -198,7 +198,10 @@ fn tested(place: Place) {
             Heard { speech, spans }
         };
         let over_music = [
-            (Part::QuietOverMusic, place.over_song(&quiet, &around, seed + 1)),
+            (
+                Part::QuietOverMusic,
+                place.over_song(&quiet, &around, seed + 1),
+            ),
             (Part::ReadOverMusic, place.over_song(&read, &around, seed)),
         ];
         let over_music = over_music
