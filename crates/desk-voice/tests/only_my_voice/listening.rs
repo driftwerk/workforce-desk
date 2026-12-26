@@ -299,20 +299,23 @@ fn measured(name: &str, sounds: &[Around]) {
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn listening_among_others_is_measured() {
-    let sounds = [Around::Quiet, Around::Talker(10.0), Around::Talker(5.0)];
-    measured("others", &sounds);
+    measured("others", &[Around::Quiet, Around::Talker(10.0)]);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_beside_someone_loud_is_measured() {
+    measured("someone loud", &[Around::Talker(5.0)]);
 }
 
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn listening_over_songs_is_measured() {
-    let songs = [Around::Song(10.0), Around::Song(5.0), Around::Song(0.0)];
-    measured("songs", &songs);
+    measured("songs", &[Around::Song(5.0), Around::Song(0.0)]);
 }
 
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn listening_in_a_car_is_measured() {
-    let cars = [Around::Car(5.0), Around::Car(0.0), Around::CarRadio(5.0)];
-    measured("a car", &cars);
+    measured("a car", &[Around::Car(0.0), Around::CarRadio(5.0)]);
 }

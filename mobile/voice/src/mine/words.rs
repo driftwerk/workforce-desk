@@ -6,6 +6,9 @@ use desk_voice::voiceprint::Refusal;
 
 /// What is stopped fails with: the page shows nothing for it.
 pub const CANCELLED: &str = "cancelled";
+/// What it may not hear fails with: the page has the words, and the way to the
+/// settings.
+pub const NOT_ALLOWED: &str = "notAllowed";
 pub const TAKEN: &str = "Something else took the microphone. Record it again.";
 pub const ANOTHER_WAY: &str =
     "The phone’s sound changed while it recorded. Leave it as it is, and record it again.";
@@ -22,7 +25,7 @@ pub fn not_heard(state: State) -> &'static str {
         State::Paused {
             why: Why::NotAllowed,
             ..
-        } => "Desk may not use the microphone. Allow it in the iPhone’s Settings.",
+        } => NOT_ALLOWED,
         State::Paused {
             why: Why::MicrophoneSilent | Why::MicrophoneDead,
             ..

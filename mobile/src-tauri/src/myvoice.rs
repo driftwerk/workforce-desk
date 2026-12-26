@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use desk_mobile_core::Screen;
 use desk_mobile_models::{Fetches, Name, SetShown, Step as Stands};
 use desk_mobile_voice::{Mine, Models, SharedSound, Shown, Spot, Telling, Tells};
 use desk_voice::room::Part;
@@ -11,6 +12,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_desk_audio::Audio;
 
+use super::pairing::Awake;
 use super::{Command, Following, follow, said};
 
 type Shared<'a> = State<'a, Arc<Mine>>;
@@ -73,6 +75,8 @@ pub async fn my_voice_spot(mine: Shared<'_>, spot: Spot) -> Command {
 /// do about it.
 #[tauri::command]
 pub async fn my_voice_teach(app: AppHandle, step: Step) -> Command<f32> {
+    let screen = app.state::<Screen>();
+    let _awake = Awake::keep(&screen);
     mine(&app).teaches(step, opens(&app), loads(&app)).await
 }
 
@@ -83,6 +87,8 @@ pub async fn my_voice_learn(app: AppHandle) -> Command {
 
 #[tauri::command]
 pub async fn my_voice_listen(app: AppHandle, part: Part) -> Command {
+    let screen = app.state::<Screen>();
+    let _awake = Awake::keep(&screen);
     mine(&app).listens(part, opens(&app), loads(&app)).await
 }
 

@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::scripted::{LOUD, Phone, paused, running};
+use crate::sound::Sound;
 
 #[derive(Clone, Default)]
 struct Keychain {
@@ -225,7 +226,10 @@ async fn the_page_is_told_nothing_of_the_voice_itself() {
 async fn a_passage_that_wont_do_is_read_again_and_the_microphone_is_off_after_each() {
     let test = Test::new();
     let silent = test.steps(Step::QuietClose, 0.0).await;
-    assert_eq!(silent, Err("Desk heard no speech. Read the passage again.".into()));
+    assert_eq!(
+        silent,
+        Err("Desk heard no speech. Read the passage again.".into())
+    );
     assert_eq!(*test.phone.state().borrow(), State::Off);
     assert_eq!(test.shown().doing, Doing::Nothing);
     assert_eq!(test.steps(Step::QuietClose, LOUD).await, Ok(20.0));
@@ -309,7 +313,10 @@ async fn a_test_needs_every_part_and_is_kept_whatever_it_comes_to() {
     assert_eq!(test.mine.measures().await, Ok(()));
     let shown = test.shown();
     assert!(shown.test.is_none());
-    assert!(!shown.setups[0].verdict.passed, "it was read far too little");
+    assert!(
+        !shown.setups[0].verdict.passed,
+        "it was read far too little"
+    );
     assert_eq!(test.mine.at(Route::Phone), Err(Everyone::NotPassed));
 }
 

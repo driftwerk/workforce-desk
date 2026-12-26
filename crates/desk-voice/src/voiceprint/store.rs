@@ -161,6 +161,7 @@ fn written(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resample::SPEECH_RATE;
     use crate::voiceprint::tests::{ByLevel, voice};
     use crate::voiceprint::{Embedding, Step};
 
