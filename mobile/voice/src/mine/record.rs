@@ -120,7 +120,8 @@ pub async fn records(
     let began = Instant::now();
     loop {
         tokio::select! {
-            () = is_whole.notified() => break,
+            biased;
+            // First, as what was heard whole may have been heard another way.
             changed = state.changed() => {
                 changed.map_err(|_| words::TAKEN.to_owned())?;
                 match *state.borrow_and_update() {
@@ -136,6 +137,7 @@ pub async fn records(
                 }
             }
             _ = stop.changed() => return Err(words::CANCELLED.to_owned()),
+            () = is_whole.notified() => break,
         }
     }
     let (samples, rate) =

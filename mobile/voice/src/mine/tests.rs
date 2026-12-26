@@ -217,7 +217,11 @@ async fn a_voice_is_taught_kept_and_forgotten() {
     );
 
     let again = of(&test.vault, test.folder.path());
-    assert_eq!(*again.shown().borrow(), shown);
+    let kept = Shown {
+        mode: None,
+        ..shown
+    };
+    assert_eq!(*again.shown().borrow(), kept);
     test.mine.forget().unwrap();
     assert_eq!(test.shown().taught_at, None);
     assert_eq!(
