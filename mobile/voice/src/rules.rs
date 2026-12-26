@@ -387,7 +387,7 @@ impl Loop {
         self.talking = None;
         self.heard = None;
         if self.is_interrupted {
-            self.goes_on_at = Some(now + GOES_ON_AFTER);
+            self.goes_on_at = self.goes_on_at.max(Some(now + GOES_ON_AFTER));
         }
     }
 

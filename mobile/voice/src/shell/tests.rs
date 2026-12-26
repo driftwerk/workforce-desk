@@ -15,15 +15,23 @@ const LONG: Duration = Duration::from_secs(10);
 const WORD: Duration = Duration::from_millis(600);
 
 #[derive(Default)]
-struct Files(Mutex<HashMap<Uuid, String>>);
+struct Files {
+    kept: Mutex<HashMap<Uuid, String>>,
+    at: Mutex<Option<Arc<Place>>>,
+    /// Each thing saved, with how many messages the place had by then.
+    saves: Mutex<Vec<(String, usize)>>,
+}
 
 impl Keeps for Files {
     fn read(&self, place: Uuid, _name: Name) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().get(&place).cloned())
+        Ok(self.kept.lock().unwrap().get(&place).cloned())
     }
 
     fn save(&self, place: Uuid, _name: Name, value: &str) -> Result<(), String> {
-        self.0.lock().unwrap().insert(place, value.to_owned());
+        let had = self.at.lock().unwrap().as_ref().map(|at| at.said().len());
+        let save = (value.to_owned(), had.unwrap_or_default());
+        self.saves.lock().unwrap().push(save);
+        self.kept.lock().unwrap().insert(place, value.to_owned());
         Ok(())
     }
 }
@@ -80,6 +88,7 @@ impl Test {
         let folder = tempfile::tempdir().unwrap();
         let files = Arc::new(Files::default());
         let (place, lines) = place::place(false);
+        *files.at.lock().unwrap() = Some(Arc::clone(&place));
         Self {
             talks: Talks::new(
                 files.clone(),
@@ -183,8 +192,17 @@ impl Test {
         assert_eq!(self.read(), texts);
     }
 
+    /// Waits until one message is saved, which isn't the person's to settle.
+    async fn saves_one_that_goes(&self) {
+        until("being saved", || {
+            let saved = self.saved();
+            (saved.len() == 1 && !saved[0].1.is_theirs()).then_some(())
+        })
+        .await;
+    }
+
     fn saved(&self) -> Vec<(String, Standing)> {
-        let saved = self.files.0.lock().unwrap().get(&self.id).cloned();
+        let saved = self.files.kept.lock().unwrap().get(&self.id).cloned();
         let all: Vec<Outgoing> = serde_json::from_str(&saved.unwrap()).unwrap();
         all.into_iter().map(|m| (m.text, m.state)).collect()
     }
@@ -267,11 +285,64 @@ async fn cut_by_a_call_mid_word_it_is_left_to_the_person() {
         (left.text.as_str(), left.state),
         ("How is the build?", Standing::Refused)
     );
-    assert_eq!(test.saved(), [(left.text, Standing::Refused)]);
+    assert_eq!(test.saved(), [(left.text.clone(), Standing::Refused)]);
     assert!(test.place.said().is_empty());
+    test.talks.end();
+    test.comes_to(Phase::Ended).await;
+    assert_eq!(test.saved(), [(left.text, Standing::Refused)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_left_to_the_person_is_there_once_when_they_send_it_again() {
+    let (test, _peer) = Test::talking(&["How is the build?"]).await;
+    test.phone.hears(LOUD, WORD);
+    until("being heard", || test.view().hears.then_some(())).await;
+    test.phone.pauses();
+    let left = until("being left", || test.view().messages.pop()).await;
+    test.place.next_say(place::Meets::Never);
+    test.talks
+        .asks(Person::Typed(Outgoing {
+            state: Standing::Waiting,
+            ..left
+        }))
+        .unwrap();
+    test.saves_one_that_goes().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_said_aloud_and_sent_again_by_hand_is_kept_as_typed() {
+    let (test, _peer) = Test::talking(&["How is the build?"]).await;
+    let refusal = json!({ "error": "No.", "code": "phone_not_allowed" });
+    test.place.next_say(place::Meets::Answer(403, refusal));
+    test.says().await;
+    let refused = until("being refused", || {
+        let refused = |m: &Outgoing| m.state == Standing::Refused;
+        test.view().messages.pop().filter(refused)
+    })
+    .await;
+    test.place.next_say(place::Meets::Never);
+    test.talks
+        .asks(Person::Typed(Outgoing {
+            state: Standing::Waiting,
+            ..refused
+        }))
+        .unwrap();
+    test.saves_one_that_goes().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_that_slept_connects_anew() {
+    let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
+    assert!(test.talks.went_on());
+    let beats = Arc::clone(&locked(&test.talks.open).as_ref().unwrap().beats);
+    locked(&beats).last -= HELD_AFTER * 2;
+    assert!(!test.talks.went_on(), "it wasn't awake until now");
+    test.line().await;
+    assert!(!test.talks.went_on(), "it slept a while ago");
+    assert!(test.talks.went_on());
+}
+
+#[tokio::test]
 async fn what_was_said_is_saved_as_unsure_before_it_leaves() {
     let (test, _peer) = Test::talking(&["How is the build?"]).await;
     test.place.next_say(place::Meets::Never);
@@ -283,6 +354,9 @@ async fn what_was_said_is_saved_as_unsure_before_it_leaves() {
     );
     let shown = until("being shown", || test.view().messages.pop()).await;
     assert!(!shown.state.is_theirs(), "it is on its way");
+    let saves = test.files.saves.lock().unwrap();
+    let first = saves.iter().find(|(saved, _)| saved.contains("build"));
+    assert_eq!(first.unwrap().1, 0, "it was saved first");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -388,13 +462,13 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_place_let_go_ends_its_conversation_and_nothing_of_it_is_written() {
     let (test, _peer) = Test::talking(&["How is the build?"]).await;
-    test.files.0.lock().unwrap().clear();
+    test.files.kept.lock().unwrap().clear();
     test.talks.removes(Uuid::new_v4());
     assert!(test.talks.went_on());
     test.talks.removes(test.id);
     let ended = test.comes_to(Phase::Ended).await;
     assert_eq!(ended.why, Some(Reason::Ended(End::Removed)));
-    assert!(test.files.0.lock().unwrap().is_empty());
+    assert!(test.files.kept.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -90,3 +90,20 @@ impl VoiceEvents for Hears {
         self.tells(Voice::Dropped(count));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scripted::Phone;
+
+    #[test]
+    fn someone_else_heard_says_nothing_to_the_agent() {
+        let (tells, mut told) = mpsc::unbounded_channel();
+        let hears = Hears::new(tells, Ear::on(Phone::new(), || {}));
+        hears.heard(Who::You);
+        assert!(told.try_recv().is_err());
+        hears.heard(Who::Someone);
+        let told = told.try_recv();
+        assert!(matches!(told, Ok(Input::Voice(Voice::Nothing))));
+    }
+}

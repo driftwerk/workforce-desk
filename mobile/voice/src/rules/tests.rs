@@ -380,6 +380,79 @@ fn a_wait_isnt_filled_once_it_is_over_or_said_to_last() {
 }
 
 #[test]
+fn a_noise_doesnt_shorten_a_wait_that_was_asked_for() {
+    let (mut test, _) = Test::answering(false);
+    test.interrupts();
+    test.says("Wait.");
+    test.after(SECOND * 2);
+    test.hears(Voice::Hears(true));
+    test.hears(Voice::Hears(false));
+    test.hears(Voice::Nothing);
+    assert_eq!(said(test.after(SECOND * 7)), [""; 0]);
+    let goes_on = said(test.after(SECOND));
+    assert_eq!(goes_on, ["One of it here.", "Two of it here."]);
+}
+
+#[test]
+fn their_words_stop_nothing_once_the_agent_is_done() {
+    let (mut test, id) = Test::answering(true);
+    let how = Ends::Whole;
+    test.tells(Event::Ended { id, how });
+    test.interrupts();
+    let (_, acts) = test.says("And the tests?");
+    assert!(!acts.contains(&Act::Stop));
+}
+
+#[test]
+fn what_was_given_as_they_began_is_hushed_too() {
+    let (mut test, _) = Test::answering(false);
+    test.hears(Voice::Hears(true));
+    test.hears(Voice::Stopped(StopReason::BargeIn));
+    assert_eq!(test.hears(Voice::Dropped(1)), [Act::Hush]);
+    assert_eq!(test.hears(Voice::Dropped(1)), []);
+}
+
+#[test]
+fn nothing_is_given_until_what_was_cut_is_back() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    test.sentence(id, "One of it here.");
+    assert_eq!(test.hears(Voice::Cut), [Act::Hush]);
+    assert_eq!(test.sentence(id, "Two of it here."), []);
+    let again = ["One of it here.", "Two of it here."].map(speak);
+    assert_eq!(test.hears(Voice::Dropped(1)), again);
+}
+
+#[test]
+fn it_ends_at_once_where_nothing_can_be_said() {
+    let mut test = Test::that(false);
+    test.takes(Input::Sound(paused()));
+    assert_eq!(test.tells(Event::RefusesPhone), [Act::End]);
+    assert_eq!(test.rules.view().phase, Phase::Ended);
+}
+
+#[test]
+fn a_pause_counts_for_nothing_once_it_is_over() {
+    let mut test = Test::that(false);
+    test.takes(Input::Sound(paused()));
+    test.after(SECOND * 14 * 60);
+    test.takes(Input::Sound(running()));
+    assert_eq!(test.after(SECOND * 14 * 60), []);
+}
+
+#[test]
+fn it_is_their_turn_for_as_long_as_they_hold_the_button() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    test.asks(Person::Listen(Listening::Held));
+    test.asks(Person::Hold(true));
+    test.hears(Voice::Hears(true));
+    test.hears(Voice::Hears(false));
+    test.after(SECOND * 20);
+    assert_eq!(test.sentence(id, "All green."), []);
+}
+
+#[test]
 fn nothing_begins_in_the_persons_turn() {
     let mut test = Test::that(false);
     let (id, _) = test.says("How is the build?");
