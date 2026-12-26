@@ -17,6 +17,9 @@ export interface HubAccount {
    *  renewed): an opaque value, never the token, which only Desk's native
    *  side holds. */
   revision: string;
+  /** The address Desk signed in at, when it isn't `url`: Settings then
+   *  offers only to disconnect it. */
+  movedFrom?: string;
 }
 
 const onlyWorkspaces = new WeakMap<readonly HubAccount[], readonly HubAccount[]>();

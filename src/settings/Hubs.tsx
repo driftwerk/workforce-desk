@@ -9,6 +9,7 @@ import { explain } from "../ui/problem";
 import { revokeSelf } from "../hubs/surface";
 import { useDesk } from "../hub/store";
 import { hubAccounts, removeHub, renameHub } from "../platform";
+import { deskState } from "../restore/boot";
 import { WorkspaceRoute } from "../hubs/RunMyWorkOn";
 
 /** "Connected as Kings · kings@example.com", once the hub has said. */
@@ -28,12 +29,31 @@ export const nameToOffer = (hub: Pick<HubAccount, "label">, who: Who | undefined
 
 const host = (url: string) => url.replace(/^https?:\/\//, "");
 
+/** A workspace Desk disconnected from without being able to tell it. */
+type Untold = Pick<HubAccount, "label" | "url">;
+
+const UNTOLD = "hubs.untold";
+
+const samePlace = (a: string, b: string): boolean => {
+  try {
+    return normaliseHubUrl(a) === normaliseHubUrl(b);
+  } catch {
+    return a === b;
+  }
+};
+
+const readUntold = (): Untold[] => {
+  const kept = deskState.get(UNTOLD);
+  return Array.isArray(kept) ? kept.filter((u: Partial<Untold> | null) => typeof u?.label === "string" && typeof u.url === "string") : [];
+};
+
 /** Other Workforce workspaces (Driftwerk, a client's) Desk is connected to. */
 export function Hubs() {
   const { hubs, roster, rosterErrors, rosterTrouble, setHubs } = useChat();
   const fail = useDesk((s) => s.fail);
   const [connecting, setConnecting] = useState<{ again?: HubAccount } | null>(null);
   const [who, setWho] = useState<Record<string, Who>>({});
+  const [untold, setUntold] = useState(readUntold);
   // A machine's engine is the person's own, not a workspace (Settings →
   // Machines has it).
   const remote = hubs.filter((h) => !h.local && !h.machine);
@@ -58,10 +78,18 @@ export function Hubs() {
     }
   };
 
+  const keepUntold = (next: Untold[]) => {
+    deskState.set(UNTOLD, next);
+    setUntold(next);
+  };
+  const others = ({ url }: Untold) => readUntold().filter((u) => u.url !== url);
+
   const remove = async (hub: HubAccount) => {
+    const gone = { label: hub.label, url: hub.movedFrom ?? hub.url };
     try {
-      await revokeSelf(hub);
+      const told = await revokeSelf(hub);
       await removeHub(hub.id);
+      if (!told) keepUntold([...others(gone), gone]);
       setHubs(await hubAccounts());
     } catch (e) {
       fail(e);
@@ -74,6 +102,17 @@ export function Hubs() {
         Connect a Workforce workspace you belong to — your company’s or a client’s — and its agents join your Crew, the way they
         are on your phone.
       </p>
+      {untold.map((gone) => (
+        <ProblemNote
+          key={gone.url}
+          problem={{
+            plain: remote.some((h) => !h.movedFrom && samePlace(h.url, gone.url))
+              ? `${gone.label} may still list this computer’s earlier connection. An admin can remove it there: Pairing, then Devices.`
+              : `${gone.label} may still list this computer. It’s disconnected here, but ${host(gone.url)} couldn’t be told. An admin can remove it there: Pairing, then Devices.`,
+          }}
+          onDone={() => keepUntold(others(gone))}
+        />
+      ))}
       {remote.length > 0 && (
         <div className="hub-list">
           {remote.map((h) => {
@@ -83,6 +122,7 @@ export function Hubs() {
             const anonymous = who[h.id]?.state === "nobody" && !rosterErrors[h.id];
             const signedOut = trouble === "signedOut";
             const offer = nameToOffer(h, who[h.id]);
+            const { movedFrom } = h;
             return (
               <div key={h.id} className="hub-row hub-row-who">
                 <span className="hub-name">
@@ -96,9 +136,9 @@ export function Hubs() {
                   )}
                 </span>
                 <span className="small muted">
-                  {trouble ? (trouble === "signedOut" ? "Signed out" : trouble === "unreachable" ? "Can’t reach it" : "Couldn’t read its agents") : `${roster.filter((a) => a.hubId === h.id).length} agents`}
+                  {movedFrom ? "Not connected" : trouble ? (trouble === "signedOut" ? "Signed out" : trouble === "unreachable" ? "Can’t reach it" : "Couldn’t read its agents") : `${roster.filter((a) => a.hubId === h.id).length} agents`}
                 </span>
-                {(anonymous || signedOut) && (
+                {!movedFrom && (anonymous || signedOut) && (
                   <button type="button" className="btn btn-signal" onClick={() => setConnecting({ again: h })}>
                     {signedOut ? "Sign in again" : "Sign in as you"}
                   </button>
@@ -111,7 +151,13 @@ export function Hubs() {
                     Connected without your account, so agents shared only with you are hidden.
                   </p>
                 )}
-                {trouble && trouble !== "signedOut" && (
+                {movedFrom && (
+                  <p className="small state-blocked hub-row-warning" role="alert">
+                    Desk signed in to {h.label} at {host(movedFrom)}, but its list on this computer now says {host(h.url)}. Desk sends nothing there. Disconnect it, then
+                    connect it again at the address your team gave you.
+                  </p>
+                )}
+                {!movedFrom && trouble && trouble !== "signedOut" && (
                   <div className="hub-row-warning">
                     <ProblemNote
                       problem={
@@ -151,14 +197,7 @@ export function Hubs() {
           again={connecting.again && { url: connecting.again.url, label: connecting.again.label }}
           onClose={() => setConnecting(null)}
           onAsYou={(paired) => {
-            const same = (a: string) => {
-              try {
-                return normaliseHubUrl(a) === normaliseHubUrl(paired.url);
-              } catch {
-                return a === paired.url;
-              }
-            };
-            const hub = useChat.getState().hubs.find((x) => same(x.url));
+            const hub = useChat.getState().hubs.find((x) => samePlace(x.url, paired.url));
             setConnecting(hub ? { again: hub } : null);
           }}
         />

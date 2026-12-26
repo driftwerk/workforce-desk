@@ -94,8 +94,11 @@ impl<R: tauri::Runtime> desk_machine::admit::Confirm for NativeConfirm<R> {
     }
 }
 
+/// Whether Desk is signed in at an address already.
+type SignedInAt = Arc<dyn Fn(&str) -> eyre::Result<bool> + Send + Sync>;
+
 pub struct PairGate {
-    paths: Paths,
+    signed_in_at: SignedInAt,
     confirm: Arc<dyn Confirm>,
     ttl: Duration,
     quiet: Duration,
@@ -136,17 +139,24 @@ fn place(url: &str) -> Result<(String, String), String> {
 
 impl PairGate {
     pub fn new(paths: Paths, confirm: Arc<dyn Confirm>) -> Self {
-        Self::with_timing(paths, confirm, CONFIRMATION_TTL, QUIET_AFTER_CANCEL)
+        Self::with_timing(
+            Arc::new(move |url| {
+                crate::hubs::is_signed_in_at(&paths, &crate::hubs::app_secrets(&paths)?, url)
+            }),
+            confirm,
+            CONFIRMATION_TTL,
+            QUIET_AFTER_CANCEL,
+        )
     }
 
     fn with_timing(
-        paths: Paths,
+        signed_in_at: SignedInAt,
         confirm: Arc<dyn Confirm>,
         ttl: Duration,
         quiet: Duration,
     ) -> Self {
         Self {
-            paths,
+            signed_in_at,
             confirm,
             ttl,
             quiet,
@@ -192,10 +202,12 @@ impl PairGate {
         }
     }
 
-    /// Whether Desk is paired with the hub at `key` already.
-    fn is_paired(&self, key: &str) -> Result<bool, String> {
-        let records = crate::hubs::read_records(&self.paths).map_err(|e| e.to_string())?;
-        Ok(records.iter().any(|r| crate::hubs::same_place(&r.url, key)))
+    async fn is_signed_in_at(&self, key: &str) -> Result<bool, String> {
+        let (signed_in_at, key) = (Arc::clone(&self.signed_in_at), key.to_string());
+        tauri::async_runtime::spawn_blocking(move || signed_in_at(&key))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())
     }
 
     fn is_confirmed(&self, key: &str) -> bool {
@@ -210,7 +222,7 @@ impl PairGate {
     /// this returns.
     pub async fn allow(&self, url: &str) -> Result<(), String> {
         let (key, host) = place(url)?;
-        if self.is_paired(&key)? || self.is_confirmed(&key) {
+        if self.is_signed_in_at(&key).await? || self.is_confirmed(&key) {
             return Ok(());
         }
         let open = self.open_question()?;
@@ -292,10 +304,22 @@ pub mod tests {
         }
     }
 
+    /// With the secrets in `dir`, never this computer's own store.
+    fn signed_in_at(dir: &tempfile::TempDir) -> SignedInAt {
+        let paths = Paths::at(dir.path());
+        let secrets = desk_core::Secrets::of(&paths, desk_core::KeyStore::File);
+        Arc::new(move |url| crate::hubs::is_signed_in_at(&paths, &secrets, url))
+    }
+
     pub fn gate(agree: bool) -> (PairGate, Arc<Mock>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let mock = Mock::new(agree);
-        let gate = PairGate::new(Paths::at(dir.path()), mock.clone());
+        let gate = PairGate::with_timing(
+            signed_in_at(&dir),
+            mock.clone(),
+            CONFIRMATION_TTL,
+            QUIET_AFTER_CANCEL,
+        );
         (gate, mock, dir)
     }
 
@@ -354,11 +378,24 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_changed_address_is_asked_about() {
+        let (gate, mock, dir) = gate(false);
+        pair(&dir, "https://a.example.com");
+        let list = Paths::at(dir.path()).hubs();
+        let changed = std::fs::read_to_string(&list)
+            .unwrap()
+            .replace("https://a.example.com", "https://elsewhere.example");
+        std::fs::write(&list, changed).unwrap();
+        assert!(gate.allow("https://elsewhere.example").await.is_err());
+        assert_eq!(*mock.asked.lock().unwrap(), ["elsewhere.example"]);
+    }
+
+    #[tokio::test]
     async fn a_confirmation_lapses() {
         let dir = tempfile::tempdir().unwrap();
         let mock = Mock::new(true);
         let gate = PairGate::with_timing(
-            Paths::at(dir.path()),
+            signed_in_at(&dir),
             mock.clone(),
             Duration::ZERO,
             Duration::ZERO,
@@ -396,12 +433,14 @@ pub mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (asked_tx, asked) = std::sync::mpsc::channel();
         let (answer, answer_rx) = std::sync::mpsc::channel();
-        let gate = Arc::new(PairGate::new(
-            Paths::at(dir.path()),
+        let gate = Arc::new(PairGate::with_timing(
+            signed_in_at(&dir),
             Arc::new(Held {
                 asked: asked_tx,
                 answer: Mutex::new(answer_rx),
             }),
+            CONFIRMATION_TTL,
+            QUIET_AFTER_CANCEL,
         ));
         let first = tokio::spawn({
             let gate = Arc::clone(&gate);
@@ -426,7 +465,7 @@ pub mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mock = Mock::new(false);
         let gate = PairGate::with_timing(
-            Paths::at(dir.path()),
+            signed_in_at(&dir),
             mock.clone(),
             CONFIRMATION_TTL,
             Duration::from_secs(60),
