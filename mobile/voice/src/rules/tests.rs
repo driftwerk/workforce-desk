@@ -348,12 +348,12 @@ fn a_wait_is_filled_by_a_tone_and_then_by_what_the_agent_does() {
 #[test]
 fn a_wait_isnt_filled_once_it_is_over_or_said_to_last() {
     let id = |test: &mut Test| test.says("How is the build?").0;
-    for (what, how) in [
-        ("its first sentence", 0),
-        ("busy", 1),
-        ("held", 2),
-        ("asks", 3),
-        ("over", 4),
+    for (what, how, sentences) in [
+        ("its first sentence", 0, 1),
+        ("busy", 1, 1),
+        ("held", 2, 1),
+        ("asks", 3, 2),
+        ("over", 4, 1),
     ] {
         let mut test = Test::that(false);
         let id = id(&mut test);
@@ -371,8 +371,10 @@ fn a_wait_isnt_filled_once_it_is_over_or_said_to_last() {
                 how: Ends::Command,
             }),
         };
-        assert_eq!(said(acts).len(), 1, "{what}");
-        test.hears(Voice::Spoke);
+        assert_eq!(said(acts).len(), sentences, "{what}");
+        for _ in 0..sentences {
+            test.hears(Voice::Spoke);
+        }
         assert_eq!(test.after(SECOND * 100), [], "{what}");
     }
 }

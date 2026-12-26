@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::queue::{Queue, Rank, Say, Whose};
-use crate::times::{Times, millis};
+use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
 use crate::view::{End, Heard, Interrupts, Microphone, Phase, Reason, View, Waits};
 use crate::words::{self, Meaning, meaning};
@@ -330,8 +330,8 @@ impl Loop {
             Voice::Stopped(StopReason::BargeIn | StopReason::PushToTalk) => {
                 self.talking.get_or_insert_default();
                 self.is_interrupted = true;
-                if let Some((_, times)) = self.spoken_of().and_then(|turn| turn.times.as_mut()) {
-                    times.is_interrupted = true;
+                if let Some(timing) = self.spoken_of().and_then(|turn| turn.timing.as_mut()) {
+                    timing.times.is_interrupted = true;
                 }
             }
             Voice::Dropped(count) => {
@@ -356,7 +356,9 @@ impl Loop {
     }
 
     fn speaks(&mut self, heard_at: Instant) {
-        if let Some((ended, times)) = self.spoken_of().and_then(|turn| turn.times.as_mut()) {
+        if let Some(Timing { ended, times, .. }) =
+            self.spoken_of().and_then(|turn| turn.timing.as_mut())
+        {
             let after = heard_at.duration_since(*ended);
             times.first_sound.get_or_insert(millis(after));
         }
@@ -451,7 +453,12 @@ impl Loop {
             ..Times::default()
         });
         let ended = now.checked_sub(ago).unwrap_or(now);
-        self.awaits(Turn::new(id, Some((ended, times))), now);
+        let timing = Timing {
+            ended,
+            said: now,
+            times,
+        };
+        self.awaits(Turn::new(id, Some(timing)), now);
         self.does(Act::Say(id, text));
     }
 
@@ -583,9 +590,12 @@ impl Loop {
                 self.lost_at = None;
                 self.was_connected = true;
                 for says in [words::LOST, words::NOT_REACHED] {
+                    if !self.once.contains(says) {
+                        continue;
+                    }
                     if self.queue.takes_back(says) {
                         self.once.remove(says);
-                    } else if self.once.contains(says) {
+                    } else {
                         self.says_once(words::BACK);
                     }
                 }
@@ -677,9 +687,10 @@ impl Loop {
             }
             Event::GoneOn { id } => self.turns.retain(|turn| turn.id != id),
             Event::Timed { id, step, after } => {
-                if let Some((ended, times)) = self.turn(id).and_then(|turn| turn.times.as_mut()) {
-                    let before = millis(now.duration_since(*ended)).saturating_sub(millis(after));
-                    times.comes_to(step, after + Duration::from_millis(before));
+                if let Some(Timing { ended, said, times }) =
+                    self.turn(id).and_then(|turn| turn.timing.as_mut())
+                {
+                    times.comes_to(step, said.duration_since(*ended) + after);
                 }
             }
         }
@@ -833,8 +844,9 @@ impl Loop {
         let queue = &self.queue;
         let is_over = |turn: &&mut Turn| turn.stage == Stage::Over && !queue.answers(turn.id);
         let over = self.turns.iter_mut().filter(is_over);
-        let times = over.filter_map(|turn| turn.times.take());
-        self.acts.extend(times.map(|(_, times)| Act::Time(times)));
+        let times = over.filter_map(|turn| turn.timing.take());
+        self.acts
+            .extend(times.map(|timing| Act::Time(timing.times)));
         let over = self.turns.len().saturating_sub(REMEMBERED);
         self.turns.drain(..over);
     }

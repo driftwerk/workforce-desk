@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use desk_mobile_core::Name;
-use desk_mobile_sound::State;
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;

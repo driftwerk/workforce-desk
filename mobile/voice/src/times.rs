@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use desk_mobile_talk::Step;
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 
 /// How many are kept.
 const KEPT: usize = 200;
@@ -43,6 +44,16 @@ impl Times {
         };
         *at = Some(millis(after));
     }
+}
+
+/// The times of a message that was spoken, as they come.
+#[derive(Debug)]
+pub struct Timing {
+    /// When the person stopped talking.
+    pub ended: Instant,
+    /// When the message was sent on.
+    pub said: Instant,
+    pub times: Times,
 }
 
 /// The last times there were, in one file.

@@ -232,7 +232,7 @@ mod tests {
         );
         queue.give();
         assert_eq!(queue.clear(), [id]);
-        assert_eq!(queue.clear(), []);
+        assert!(queue.clear().is_empty());
         queue.dropped(1);
         assert!(queue.is_empty());
         queue.meanwhile(Say::Tone);

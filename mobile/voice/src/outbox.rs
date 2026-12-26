@@ -203,7 +203,8 @@ mod tests {
             out("scout", "new"),
         );
         page(&held, place, &[&ada, &old]);
-        assert_eq!(held.takes(place, "scout", vec![old.clone()]), [old.clone()]);
+        let has = held.takes(place, "scout", vec![old.clone()]);
+        assert_eq!(has, std::slice::from_ref(&old));
         held.stands(place, "scout", vec![old.clone(), new.clone()])
             .unwrap();
         assert_eq!(texts(&held, place), ["to Ada", "old", "new"]);

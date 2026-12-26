@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use desk_mobile_sound::State;
 use desk_mobile_talk::place::{self, Peer, Place, typed};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -219,6 +220,11 @@ async fn what_a_call_cuts_is_read_out_again_after_it_and_nothing_twice() {
         .await;
     test.reads(&["It is all green.", "Nothing is waiting."])
         .await;
+    assert!(test.phone.plays_out());
+    until("the second", || {
+        (test.view().saying.as_deref() == Some("Nothing is waiting.")).then_some(())
+    })
+    .await;
     test.phone.pauses();
     test.comes_to(Phase::Paused).await;
     peer.say(delta(id, "The tests passed. ")).await;

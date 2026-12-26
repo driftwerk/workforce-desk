@@ -4,7 +4,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::queue::Say;
-use crate::times::Times;
+use crate::times::Timing;
 use crate::words;
 
 /// How long an answer may take before Desk makes a soft sound, and before it
@@ -39,21 +39,20 @@ pub struct Turn {
     pub is_hushed: bool,
     /// The person knows that it was stopped.
     pub is_known_stopped: bool,
-    /// How long it took, and since when that is counted; none for a message
-    /// that wasn't spoken.
-    pub times: Option<(Instant, Times)>,
+    /// How long it took; none for a message that wasn't spoken.
+    pub timing: Option<Timing>,
     wait: Option<Wait>,
 }
 
 impl Turn {
-    pub fn new(id: Uuid, times: Option<(Instant, Times)>) -> Self {
+    pub fn new(id: Uuid, timing: Option<Timing>) -> Self {
         Self {
             id,
             stage: Stage::Open,
             is_answered: false,
             is_hushed: false,
             is_known_stopped: false,
-            times,
+            timing,
             wait: None,
         }
     }
