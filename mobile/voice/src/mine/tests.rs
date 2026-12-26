@@ -71,7 +71,10 @@ impl Tells for ByLoudness {
 
     fn comes_through(&self, _: &Voice, _: Thresholds, _: &Path, speech: &[f32]) -> Result<String> {
         let is_heard = speech.iter().any(|sample| *sample > LOUD * 2.0);
-        Ok(is_heard.then(|| COMMANDS.join(" ")).unwrap_or_default())
+        Ok(match is_heard {
+            true => COMMANDS.join(" "),
+            false => String::new(),
+        })
     }
 }
 

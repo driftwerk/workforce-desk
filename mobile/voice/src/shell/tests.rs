@@ -1011,6 +1011,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             agent: "scout".to_owned(),
             listens,
             held: Vec::new(),
+            knows: test.knows.clone(),
             when: BEGUN,
         };
         let never = |_, _| -> Result<Loaded> { unreachable!() };

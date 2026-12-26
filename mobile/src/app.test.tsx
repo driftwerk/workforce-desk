@@ -2450,7 +2450,7 @@ describe("Desk’s voice", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open in the browser" }));
     await waitFor(() => expect(native.opened).toEqual(["https://github.com/k2-fsa/sherpa-onnx"]));
     fireEvent.click(over().getByRole("button", { name: /^The speech models/ }));
-    expect(await screen.findByRole("heading", { name: "Kokoro-82M" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Kokoro-82M and 1 more" })).toBeDefined();
     expect(over().getByText(/Apache License\s+Version 2\.0, January 2004/)).toBeDefined();
   });
 

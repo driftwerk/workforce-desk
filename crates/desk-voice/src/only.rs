@@ -30,7 +30,7 @@ pub enum Status {
     Paused {
         device: Option<String>,
         why: Why,
-        tried: Option<Verdict>,
+        tried: Option<Box<Verdict>>,
     },
 }
 
@@ -76,7 +76,7 @@ pub fn decide(
     let Some((device, room)) = device.and_then(|d| Some((d, print.calibration(d)?))) else {
         let tried = device
             .and_then(|d| print.rooms.iter().find(|r| r.device == d))
-            .map(|r| r.verdict.clone());
+            .map(|r| Box::new(r.verdict.clone()));
         return paused(Why::NotTested, tried);
     };
     (
@@ -155,7 +155,7 @@ mod tests {
                 Status::Paused {
                     device: device.map(str::to_string),
                     why: Why::NotTested,
-                    tried: (device == Some("USB")).then(|| p.rooms[0].verdict.clone()),
+                    tried: (device == Some("USB")).then(|| Box::new(p.rooms[0].verdict.clone())),
                 }
             );
             assert!(plan.is_none(), "paused listens as it used to");
