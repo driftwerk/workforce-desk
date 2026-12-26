@@ -424,7 +424,7 @@ describe("the page", () => {
       expect(dismissAsked).not.toHaveBeenCalled();
       await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
       expect(dismissLine).toHaveBeenCalledWith("l-1");
-      expect(dismissAsked).toHaveBeenCalledWith("s-2");
+      expect(dismissAsked).toHaveBeenCalledWith("s-2", "q-2");
       expect(useBulk.getState().last).toBeNull();
     });
 

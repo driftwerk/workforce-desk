@@ -759,8 +759,11 @@ export class DeskHub {
   /** Allows the tool auto mode refused for the rest of the session, and
    *  tells it to carry on. */
   allowAsked = (id: string): Promise<Session> => this.call("POST", `/api/desk/sessions/${id}/asked/allow`);
-  /** Leaves what it asked unanswered: it is done. */
-  dismissAsked = (id: string): Promise<Session> => this.call("POST", `/api/desk/sessions/${id}/asked/dismiss`);
+  /** Leaves what it asked unanswered: it is done. Only the question the
+   *  floor lists as `need`, when that is said: an older hub dismisses
+   *  whatever it asks. */
+  dismissAsked = (id: string, need?: string): Promise<Session> =>
+    this.call("POST", `/api/desk/sessions/${id}/asked/dismiss`, need?.startsWith("question:") ? { need } : undefined);
   resume = (id: string, prompt?: string): Promise<Session> =>
     this.call("POST", `/api/desk/sessions/${id}/resume`, { prompt });
   /** Stops it and resumes its conversation, as a new process: what a CLI

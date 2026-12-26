@@ -146,7 +146,7 @@ describe("a session that stopped to ask", () => {
     expect(hub.allowAsked).toHaveBeenCalledWith("s1");
     await act(() => Promise.resolve());
     fireEvent.click(screen.getByRole("button", { name: "Dismiss what keychain-check asked" }));
-    expect(hub.dismissAsked).toHaveBeenCalledWith("s1");
+    expect(hub.dismissAsked).toHaveBeenCalledWith("s1", "question:t1");
   });
 
   it("names what an allow allows: the one call where the tool has one, else the tool", () => {
