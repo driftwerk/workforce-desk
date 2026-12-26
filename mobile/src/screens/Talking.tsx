@@ -14,7 +14,7 @@ import { isReached, isWorkspace, nameOf, placeOf, usePlaces, type Place } from "
 import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
 import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useStand, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
-import { DIDNT_END, endWords, isForSettings, microphoneMeans, microphoneWords, PAUSES, refusalWords, roomiest, spokenUp, standWords } from "../talkWords";
+import { DIDNT_END, endWords, isForSettings, lackWords, microphoneMeans, microphoneWords, PAUSES, refusalWords, roomiest, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
 import { Card as NeedCard } from "./Needs";
@@ -259,6 +259,7 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
           {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
           <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
           {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
+          {view?.lacks && stand !== "ending" && <p className="muted note">{lackWords(view.lacks, name)}</p>}
         </div>
         {place && <Left at={at} place={place} />}
       </div>

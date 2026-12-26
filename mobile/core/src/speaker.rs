@@ -1,0 +1,73 @@
+use std::future::{pending, ready};
+use std::pin::Pin;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use desk_mobile_link::{Answer, State};
+use uuid::Uuid;
+
+use crate::computers::{Computers, Unknown};
+use crate::page::MAX_MESSAGE;
+use crate::saved::Name;
+use crate::wire::{Unanswered, Why, Wire};
+
+impl From<Unknown> for Unanswered {
+    fn from(unknown: Unknown) -> Self {
+        Self::new(Why::Refused, unknown)
+    }
+}
+
+/// The computer that makes the voices of the agents at one place. It is asked
+/// for more than the page may ask it for.
+#[derive(Clone)]
+pub struct Speaker {
+    pub(crate) computers: Arc<Computers>,
+    pub(crate) id: Uuid,
+    /// What the voices of the place's agents are kept under there.
+    pub place: String,
+}
+
+impl Speaker {
+    /// Until the phone isn't connected to it: at once where it isn't now.
+    pub fn left(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        match self.computers.link_to(self.id) {
+            Ok(link) => Box::pin(link.left()),
+            Err(Unknown) => Box::pin(ready(())),
+        }
+    }
+
+    /// Tries at once to connect to it where that has failed, or `anew` whatever
+    /// there is.
+    pub fn reconnects(&self, anew: bool) {
+        if let Ok(link) = self.computers.link_to(self.id)
+            && (anew || matches!(link.state(), State::Down(_)))
+        {
+            link.wake();
+        }
+    }
+
+    pub async fn connect(&self, target: &str) -> Result<Wire, Unanswered> {
+        let link = self.computers.link_to(self.id)?;
+        let socket = link.socket(target, MAX_MESSAGE).await?;
+        Ok(Wire::over(socket, pending()))
+    }
+
+    pub async fn ask(
+        &self,
+        method: &str,
+        target: &str,
+        body: Option<(&str, Bytes)>,
+    ) -> Result<Answer, Unanswered> {
+        let link = self.computers.link_to(self.id)?;
+        Ok(link.request(method, target, body).await?)
+    }
+
+    /// Its voices as they were last known.
+    pub fn voices(&self) -> Result<Option<String>, String> {
+        self.computers.read(self.id, Name::Voices)
+    }
+
+    pub fn keep_voices(&self, voices: &str) -> Result<(), String> {
+        self.computers.save(self.id, Name::Voices, voices)
+    }
+}

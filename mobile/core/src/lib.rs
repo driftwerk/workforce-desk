@@ -18,6 +18,7 @@ mod records;
 mod saved;
 mod screen;
 mod sockets;
+mod speaker;
 mod vault;
 mod wire;
 
@@ -32,5 +33,6 @@ pub use record::{Computer, LinkState};
 pub use saved::{Name, Saved};
 pub use screen::Screen;
 pub use sockets::{Frame, Gives, Sockets};
+pub use speaker::Speaker;
 pub use vault::{Unreadable, Vault};
 pub use wire::{Unanswered, Why, Wire};

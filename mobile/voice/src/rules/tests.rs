@@ -1,7 +1,9 @@
 use desk_mobile_sound::{Route, Why};
 use desk_mobile_talk::{OnScreen, Standing, Step};
+use desk_voice::voices::Provider;
 
 use super::*;
+use crate::cloud::Why as Lack;
 
 fn running() -> State {
     State::Running {
@@ -122,6 +124,7 @@ impl Test {
         }
         test.hears(Voice::Speaks {
             lag: Duration::ZERO,
+            made: None,
         });
         (test, id)
     }
@@ -140,18 +143,22 @@ impl Test {
 }
 
 fn speak(text: &str) -> Act {
-    Act::Speak(Say::Words(text.into()))
+    Act::Speak(Say::Words(text.into()), Whose::Desk)
+}
+
+fn read(id: Uuid, text: &str) -> Act {
+    Act::Speak(Say::Words(text.into()), Whose::Agent(Some(id)))
 }
 
 fn said(acts: Vec<Act>) -> Vec<String> {
     let words = acts.into_iter().filter_map(|act| match act {
-        Act::Speak(Say::Words(words)) => Some(words),
+        Act::Speak(Say::Words(words), _) => Some(words),
         _ => None,
     });
     words.collect()
 }
 
-const TONE: Act = Act::Speak(Say::Tone);
+const TONE: Act = Act::Speak(Say::Tone, Whose::Desk);
 const SECOND: Duration = Duration::from_secs(1);
 
 #[test]
@@ -180,9 +187,13 @@ fn a_message_is_sent_and_its_answer_said_and_timed() {
         step: Step::Kept,
         after: Duration::from_millis(300),
     });
-    assert_eq!(test.sentence(id, "All green."), [speak("All green.")]);
+    assert_eq!(test.sentence(id, "All green."), [read(id, "All green.")]);
     test.hears(Voice::Speaks {
         lag: Duration::from_millis(100),
+        made: Some(Made {
+            by: Provider::FishAudio,
+            took: Duration::from_millis(700),
+        }),
     });
     assert_eq!(test.rules.view().saying.as_deref(), Some("All green."));
     assert_eq!(test.rules.view().phase, Phase::Speaking);
@@ -196,9 +207,26 @@ fn a_message_is_sent_and_its_answer_said_and_timed() {
         decided: 600,
         kept: Some(900),
         first_sound: Some(1_700),
+        voice: Some(Provider::FishAudio),
+        made: Some(700),
         ..Times::default()
     };
     assert_eq!(test.hears(Voice::Spoke), [Act::Time(times)]);
+}
+
+#[test]
+fn why_the_built_in_voice_reads_is_shown_for_as_long_as_it_does() {
+    let (mut test, _) = Test::answering(false);
+    let lacks = Some(Lacks {
+        why: Lack::Slow,
+        provider: Some("Fish Audio"),
+    });
+    assert_eq!(test.takes(Input::Lacks(lacks)), []);
+    test.interrupts();
+    test.says("And the tests?");
+    assert_eq!(test.rules.view().lacks, lacks);
+    test.takes(Input::Lacks(None));
+    assert_eq!(test.rules.view().lacks, None);
 }
 
 #[test]
@@ -419,7 +447,7 @@ fn nothing_is_given_until_what_was_cut_is_back() {
     test.sentence(id, "One of it here.");
     assert_eq!(test.hears(Voice::Cut), [Act::Hush]);
     assert_eq!(test.sentence(id, "Two of it here."), []);
-    let again = ["One of it here.", "Two of it here."].map(speak);
+    let again = ["One of it here.", "Two of it here."].map(|text| read(id, text));
     assert_eq!(test.hears(Voice::Dropped(1)), again);
 }
 
@@ -464,7 +492,10 @@ fn nothing_begins_in_the_persons_turn() {
     let (next, acts) = test.says("And the tests?");
     assert_eq!(
         acts,
-        [Act::Say(next, "And the tests?".into()), speak("All green.")]
+        [
+            Act::Say(next, "And the tests?".into()),
+            read(id, "All green.")
+        ]
     );
 }
 
@@ -478,7 +509,7 @@ fn asks(what: Asked, tool: Option<&str>) -> Event {
 
 #[test]
 fn a_sentence_cut_by_a_call_is_said_again_after_it() {
-    let (mut test, _) = Test::answering(false);
+    let (mut test, id) = Test::answering(false);
     let mut acts = test.hears(Voice::Cut);
     assert_eq!(acts, [Act::Hush]);
     acts = test.takes(Input::Sound(paused()));
@@ -493,7 +524,7 @@ fn a_sentence_cut_by_a_call_is_said_again_after_it() {
         [
             Act::Hear(true),
             speak("Where were we."),
-            speak("One of it here.")
+            read(id, "One of it here.")
         ]
     );
 }

@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::*;
+use crate::speaker::Speaker;
 use crate::vault::testing::Keychain;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -490,4 +491,34 @@ async fn one_online_as_the_app_was_put_away_was_last_seen_then() {
         app.computers.came_forward();
     }
     assert!(!app.has(id, Name::Chat));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_speaks_is_connected_to_again_only_where_it_isnt() {
+    let phone = Phone::new([]);
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.until_link(LinkState::Online).await;
+    let speaker = Speaker {
+        computers: Arc::clone(&app.computers),
+        id,
+        place: "computer".into(),
+    };
+    let dialed = phone.desk.dialed();
+    speaker.reconnects(false);
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed);
+    let left = speaker.left();
+    speaker.reconnects(true);
+    left.await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 1);
+    app.until_link(LinkState::Online).await;
+
+    speaker.keep_voices("{}").unwrap();
+    assert_eq!(speaker.voices().unwrap().as_deref(), Some("{}"));
+    app.computers.remove(id).unwrap();
+    speaker.left().await;
+    assert!(speaker.keep_voices("{}").is_err());
+    assert!(speaker.ask("GET", "/", None).await.is_err());
 }

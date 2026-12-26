@@ -123,6 +123,13 @@ impl Utterance {
     }
 }
 
+/// Who made a sentence, and how long that took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Made {
+    pub by: voices::Provider,
+    pub took: std::time::Duration,
+}
+
 /// Why speech stopped before its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -178,8 +185,9 @@ pub trait VoiceEvents: Send + Sync + 'static {
     fn unclear(&self) {}
     /// How long the turn sent next took to be known.
     fn turn(&self, _times: &TurnTimes) {}
-    /// One thing given to be said has begun to play.
-    fn playing(&self) {}
+    /// One thing given to be said has begun to play, and how the first of it
+    /// was made; none for sound that was there already.
+    fn playing(&self, _made: Option<Made>) {}
     /// One thing given to be said has been, in the order they were given.
     fn said(&self) {}
     /// This many of the things given to be said won't be: the first of those

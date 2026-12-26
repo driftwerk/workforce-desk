@@ -5,7 +5,7 @@ import { boss, computer, item, need, nobody, speech, workspace } from "../dev/da
 import { SharedHub } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
-import type { TalkEnd, TalkPause, TalkRefusal, TalkView } from "./native";
+import type { TalkEnd, TalkLack, TalkPause, TalkRefusal, TalkView } from "./native";
 import type { Outgoing } from "./outbox";
 
 vi.setConfig({ testTimeout: 20_000 });
@@ -1020,6 +1020,18 @@ describe("while they talk", () => {
     await talks({ phase: "listening", microphone: "on", connection: "lost", notice: "The phone is getting hot." });
     expect(over().getByText(/Can’t reach .* just now/)).toBeDefined();
     expect(over().getByText("The phone is getting hot.")).toBeDefined();
+  });
+
+  it.each<[TalkLack, string | null, string]>([
+    ["notConnected", "Fish Audio", "Your computer isn’t connected, so Desk has the built-in voice for now."],
+    ["noCredit", "Fish Audio", "Fish Audio has no credit left, so Desk has the built-in voice for now."],
+    ["notMoved", null, "Open Desk on your computer once to use its voices here. Until then Desk has the built-in voice."],
+  ])("says why the agent hasn’t its own voice, for as long as that is so (%s)", async (why, provider, words) => {
+    await open();
+    await talks({ lacks: { why, provider } });
+    expect(over().getByText(words)).toBeDefined();
+    await goesOn({ lacks: null });
+    expect(over().queryByText(words)).toBeNull();
   });
 
   it("says that Desk hears everyone, but not while it hears nobody", async () => {

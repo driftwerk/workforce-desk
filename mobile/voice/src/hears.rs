@@ -1,6 +1,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use desk_voice::{AudioOut, StopReason, TurnTimes, Utterance, VoiceEvents, VoiceState, Who};
+use desk_voice::{
+    AudioOut, CloudVoiceFailed, Made, StopReason, TurnTimes, Utterance, VoiceEvents, VoiceState,
+    Who,
+};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -77,10 +80,13 @@ impl VoiceEvents for Hears {
         *self.turn.lock().unwrap_or_else(PoisonError::into_inner) = Some(*times);
     }
 
-    fn playing(&self) {
+    fn playing(&self, made: Option<Made>) {
         let lag = self.ear.lag();
-        self.tells(Voice::Speaks { lag });
+        self.tells(Voice::Speaks { lag, made });
     }
+
+    /// What makes it tells why itself.
+    fn cloud_voice_failed(&self, _failed: &CloudVoiceFailed) {}
 
     fn said(&self) {
         self.tells(Voice::Spoke);

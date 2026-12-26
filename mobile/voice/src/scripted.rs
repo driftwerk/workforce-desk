@@ -1,17 +1,23 @@
 //! A phone's sound, ears and voice that do as a test has them do.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::future::pending;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use desk_mobile_core::{Unanswered, Why as Away, Wire};
 use desk_mobile_sound::{Done, Ended, Hears, Route, State, Why};
+use desk_mobile_talk::{Answer, Coming, Way};
 use desk_voice::cascade::Voices;
 use desk_voice::conversation::Timing;
 use desk_voice::resample::SPEECH_RATE;
 use desk_voice::speech::{Ears, Listener, LocalSpeech, Sound as Heard};
 use desk_voice::{Audio, Cascade, Hearing, Pace, VoiceEvents};
 use eyre::Result;
-use tokio::sync::watch;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::sleep;
 
 use crate::Sound;
 use crate::engine::Opens;
@@ -277,4 +283,235 @@ pub fn loads(
         cloud: None,
     };
     Cascade::with_listener(listener.with_pace(Pace::TALK), voices, events, opens)
+}
+
+/// What the next sentence asked of a computer comes to.
+pub enum Comes {
+    After(Duration),
+    Refused(u16, &'static str),
+    Never,
+}
+
+/// How loud the voice a computer makes is.
+pub const OWN: f32 = 0.5;
+/// How many samples it makes of any text.
+pub const LENGTH: usize = 100;
+
+struct Speaks {
+    has_feature: bool,
+    voices: Value,
+    comes: VecDeque<Comes>,
+    asked: Vec<String>,
+    kept: Option<String>,
+    reconnects: Vec<bool>,
+    line: Option<mpsc::Sender<String>>,
+}
+
+/// A computer that makes voices, as a test has it do.
+pub struct Computer {
+    is_online: watch::Sender<bool>,
+    inside: Mutex<Speaks>,
+}
+
+/// `scout` of the computer itself has a voice of its own.
+pub fn voices() -> Value {
+    json!({
+        "movedOver": true,
+        "default": { "provider": "kokoro", "voice": "af_heart" },
+        "agents": [{
+            "place": "computer",
+            "agent": "scout",
+            "voice": { "provider": "fish_audio", "voice": "0123" },
+            "speed": 1,
+        }],
+    })
+}
+
+/// 16-bit sound of one level.
+fn sound() -> Vec<u8> {
+    let sample = ((OWN * 32_768.0) as i16).to_le_bytes();
+    let data = sample.repeat(LENGTH);
+    let long = |of: usize| u32::try_from(of).unwrap().to_le_bytes();
+    let format = [1_u16, 1].map(u16::to_le_bytes).concat();
+    let rates = [RATE, RATE * 2].map(u32::to_le_bytes).concat();
+    let widths = [2_u16, 16].map(u16::to_le_bytes).concat();
+    let parts: [&[u8]; 10] = [
+        b"RIFF",
+        &long(36 + data.len()),
+        b"WAVEfmt ",
+        &long(16),
+        &format,
+        &rates,
+        &widths,
+        b"data",
+        &long(data.len()),
+        &data,
+    ];
+    parts.concat()
+}
+
+impl Computer {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            is_online: watch::Sender::new(true),
+            inside: Mutex::new(Speaks {
+                has_feature: true,
+                voices: voices(),
+                comes: VecDeque::new(),
+                asked: Vec::new(),
+                kept: None,
+                reconnects: Vec::new(),
+                line: None,
+            }),
+        })
+    }
+
+    fn inside(&self) -> MutexGuard<'_, Speaks> {
+        self.inside.lock().unwrap()
+    }
+
+    /// Its Desk is from before it made voices for phones.
+    pub fn is_old(&self) {
+        self.inside().has_feature = false;
+    }
+
+    pub fn has(&self, voices: Value) {
+        self.inside().voices = voices;
+    }
+
+    pub fn next(&self, comes: Comes) {
+        self.inside().comes.push_back(comes);
+    }
+
+    pub fn is_online(&self, is_online: bool) {
+        self.is_online.send_replace(is_online);
+        if !is_online {
+            self.inside().line = None;
+        }
+    }
+
+    pub async fn says(&self, kind: &str) {
+        let line = self.inside().line.clone().unwrap();
+        line.send(json!({ "type": kind }).to_string())
+            .await
+            .unwrap();
+    }
+
+    /// What it was asked to say, in turn.
+    pub fn asked(&self) -> Vec<String> {
+        self.inside().asked.clone()
+    }
+
+    pub fn kept(&self) -> Option<String> {
+        self.inside().kept.clone()
+    }
+
+    pub fn keeps(&self, voices: &Value) {
+        self.inside().kept = Some(voices.to_string());
+    }
+
+    /// Whether it was to be connected to anew, each time it was to be.
+    pub fn reconnects(&self) -> Vec<bool> {
+        self.inside().reconnects.clone()
+    }
+
+    fn answers(&self, target: &str, body: Option<String>) -> Comes {
+        let mut inside = self.inside();
+        if target != "/api/desk/voices/say" {
+            assert_eq!(target, "/api/desk/voices");
+            return Comes::After(Duration::ZERO);
+        }
+        let body: Value = serde_json::from_str(&body.unwrap()).unwrap();
+        assert_eq!(
+            (&body["place"], &body["agent"]),
+            (&json!("computer"), &json!("scout"))
+        );
+        inside.asked.push(body["text"].as_str().unwrap().to_owned());
+        inside
+            .comes
+            .pop_front()
+            .unwrap_or(Comes::After(Duration::ZERO))
+    }
+}
+
+/// The way to it.
+pub struct At(pub Arc<Computer>);
+
+impl Way for At {
+    fn is_hub(&self) -> bool {
+        false
+    }
+
+    fn connect(&self, target: String) -> Coming<Wire> {
+        assert_eq!(target, "/ws/desk");
+        if !*self.0.is_online.borrow() {
+            return Box::pin(async { Err(Unanswered::new(Away::NeverLeft, "away")) });
+        }
+        let (tells, hears) = mpsc::channel(8);
+        let (says, _) = mpsc::channel(8);
+        let mut inside = self.0.inside();
+        let features: &[&str] = match inside.has_feature {
+            true => &["desk.phone_voices"],
+            false => &[],
+        };
+        let hello = json!({ "type": "hello", "features": features }).to_string();
+        tells.try_send(hello).unwrap();
+        inside.line = Some(tells);
+        Box::pin(async {
+            Ok(Wire {
+                says,
+                hears,
+                closed: oneshot::channel().1,
+            })
+        })
+    }
+
+    fn ask(&self, method: &'static str, target: String, body: Option<String>) -> Coming<Answer> {
+        let is_voices = method == "GET";
+        let comes = self.0.answers(&target, body);
+        let voices = self.0.inside().voices.to_string();
+        Box::pin(async move {
+            let answer = |status, kind: &str, body: Vec<u8>| Answer {
+                status,
+                content_type: Some(kind.to_owned()),
+                body: body.into(),
+            };
+            Ok(match comes {
+                Comes::After(after) => {
+                    sleep(after).await;
+                    match is_voices {
+                        true => answer(200, "application/json", voices.into()),
+                        false => answer(200, "audio/wav", sound()),
+                    }
+                }
+                Comes::Refused(status, code) => {
+                    let refusal = json!({ "error": "No.", "code": code });
+                    answer(status, "application/json", refusal.to_string().into())
+                }
+                Comes::Never => pending().await,
+            })
+        })
+    }
+}
+
+impl crate::Computer for At {
+    fn left(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        let mut is_online = self.0.is_online.subscribe();
+        Box::pin(async move {
+            let _ = is_online.wait_for(|is_online| !is_online).await;
+        })
+    }
+
+    fn reconnects(&self, anew: bool) {
+        self.0.inside().reconnects.push(anew);
+    }
+
+    fn voices(&self) -> Result<Option<String>, String> {
+        Ok(self.0.kept())
+    }
+
+    fn keep_voices(&self, voices: &str) -> Result<(), String> {
+        self.0.inside().kept = Some(voices.to_owned());
+        Ok(())
+    }
 }

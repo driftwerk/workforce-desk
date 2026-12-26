@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use desk_mobile_sound::State;
 use desk_mobile_talk::{Asked, By, End as Ends, Event, Outgoing};
-use desk_voice::{ListenMode, StopReason};
+use desk_voice::{ListenMode, Made, StopReason};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::cloud::Lacks;
 use crate::queue::{Queue, Rank, Say, Whose};
 use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
@@ -48,6 +49,8 @@ pub enum Input {
     Sound(State),
     Person(Person),
     Heat(Heat),
+    /// Why the built-in voice reads, or that it needn't any more.
+    Lacks(Option<Lacks>),
     /// The voice is loaded.
     Ready,
     /// It can't be.
@@ -77,6 +80,7 @@ pub enum Voice {
     Nothing,
     Speaks {
         lag: Duration,
+        made: Option<Made>,
     },
     Spoke,
     Stopped(StopReason),
@@ -137,8 +141,8 @@ pub enum Act {
     Leave(String),
     /// Has the agent stop.
     Stop,
-    /// Gives the voice something to say.
-    Speak(Say),
+    /// Gives the voice something to say, and whose words they are.
+    Speak(Say, Whose),
     /// Has the voice drop all it was given.
     Hush,
     /// Whether the voice is given what the microphone hears.
@@ -234,6 +238,7 @@ pub struct Loop {
     doing: Option<String>,
     asks: Vec<Waits>,
     notice: Option<String>,
+    lacks: Option<Lacks>,
     messages: Vec<Outgoing>,
     acts: Vec<Act>,
 }
@@ -269,6 +274,7 @@ impl Loop {
             doing: None,
             asks: Vec::new(),
             notice: None,
+            lacks: None,
             messages: Vec::new(),
             acts: Vec::new(),
         }
@@ -307,6 +313,7 @@ impl Loop {
                 Heat::Serious => self.notice = Some(words::IS_HOT.to_owned()),
                 Heat::Critical => self.ends(End::TooHot, words::TOO_HOT, now),
             },
+            Input::Lacks(lacks) => self.lacks = lacks,
             Input::Ready => {
                 self.is_ready = true;
                 self.sets_mode();
@@ -422,7 +429,7 @@ impl Loop {
             Voice::Said(id, text, spoken) => self.is_said(id, text, spoken, now),
             Voice::Unclear => self.is_unclear(now),
             Voice::Nothing => self.is_nothing(now),
-            Voice::Speaks { lag } => self.speaks(now + lag),
+            Voice::Speaks { lag, made } => self.speaks(now + lag, made),
             Voice::Spoke => {
                 if self.spoke() {
                     self.spoke_at = now;
@@ -457,12 +464,14 @@ impl Loop {
         self.turns.iter_mut().find(|turn| turn.id == id)
     }
 
-    fn speaks(&mut self, heard_at: Instant) {
+    fn speaks(&mut self, heard_at: Instant, made: Option<Made>) {
         if let Some(Timing { ended, times, .. }) =
             self.spoken_of().and_then(|turn| turn.timing.as_mut())
+            && times.first_sound.is_none()
         {
-            let after = heard_at.duration_since(*ended);
-            times.first_sound.get_or_insert(millis(after));
+            times.first_sound = Some(millis(heard_at.duration_since(*ended)));
+            times.voice = made.map(|made| made.by);
+            times.made = made.map(|made| millis(made.took));
         }
     }
 
@@ -1049,7 +1058,7 @@ impl Loop {
         while self.may_speak()
             && let Some(line) = self.queue.give()
         {
-            self.does(Act::Speak(line.say));
+            self.does(Act::Speak(line.say, line.whose));
         }
     }
 
@@ -1160,6 +1169,7 @@ impl Loop {
             }),
             asks: self.asks.clone(),
             notice: self.notice.clone(),
+            lacks: self.lacks.filter(|_| !is_over),
             why: match (self.course, self.sound) {
                 (Course::Over(why) | Course::Ends(why, _), _) => Some(Reason::Ended(why)),
                 (_, State::Paused { why, .. }) => Some(Reason::Paused(why)),

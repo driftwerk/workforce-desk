@@ -318,6 +318,12 @@ export type TalkEnd =
   | "failed";
 
 /** Whether the person is listened to all the while, or only as they hold. */
+/** Who makes a voice, as `desk_voice::voices::Provider` names it. */
+export type VoiceMaker = "kokoro" | "fish_audio" | "elevenlabs" | "openai";
+
+/** Why the phone's built-in voice reads, and not the agent's own. */
+export type TalkLack = "notConnected" | "slow" | "unavailable" | "busy" | "noKey" | "voiceGone" | "noAccess" | "noCredit" | "dailyLimit" | "notMoved";
+
 export type TalkListening = "open" | "held";
 
 /** A spoken conversation as it is now. */
@@ -343,6 +349,8 @@ export interface TalkView {
   /** What waits for the person, who can't answer it by voice. */
   asks: { what: "approval" | "signIn"; words: string }[];
   notice: string | null;
+  /** For as long as it is so, with whose voice it would be. */
+  lacks: { why: TalkLack; provider: string | null } | null;
   why: TalkPause | TalkEnd | null;
   needsTap: boolean;
   /** Its agent's part of the outbox, but for all but the last that were
@@ -481,6 +489,9 @@ export interface TalkTimes {
   firstWords: number | null;
   firstSentence: number | null;
   firstSound: number | null;
+  /** Who made the first sentence, and how long that alone took. */
+  voice: VoiceMaker | null;
+  made: number | null;
   isInterrupted: boolean;
 }
 

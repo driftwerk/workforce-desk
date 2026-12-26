@@ -1,4 +1,4 @@
-import type { TalkTimes, TalkView } from "../src/native";
+import type { TalkTimes, TalkView, VoiceMaker } from "../src/native";
 import type { Outgoing } from "../src/outbox";
 
 const LATE = { id: "late", agent: "desk", at: new Date().toISOString(), after: null, tried: false } as const;
@@ -33,6 +33,8 @@ export const TALKS: Record<string, Partial<TalkView>> = {
   notAllowed: { phase: "paused", microphone: "off", why: "notAllowed" },
   silent: { phase: "paused", microphone: "off", why: "microphoneSilent" },
   lost: { phase: "listening", connection: "lost", heard: ASKED, saying: null },
+  builtIn: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "noCredit", provider: "Fish Audio" } },
+  notMoved: { phase: "listening", heard: ASKED, lacks: { why: "notMoved", provider: null } },
   hot: { phase: "listening", notice: "The phone is getting hot." },
   speakingApproval: { phase: "speaking", microphone: "on", saying: "I’d like to archive 12 emails. Is that all right?", heard: { text: "Tidy up the inbox", isFinal: true }, asks: [{ what: "approval", words: "archive 12 emails" }] },
   approval: { phase: "thinking", heard: { text: "Tidy up the inbox", isFinal: true }, asks: [{ what: "approval", words: "archive 12 emails" }] },
@@ -51,7 +53,7 @@ export const TALKS: Record<string, Partial<TalkView>> = {
   endedFailed: { phase: "ended", microphone: "off", why: "failed" },
 };
 
-const timesOf = (decided: number, agent: number): TalkTimes => ({
+const timesOf = (decided: number, agent: number, voice: VoiceMaker, made: number): TalkTimes => ({
   on: new Date().toISOString().slice(0, 10),
   words: decided - 90,
   decided,
@@ -60,8 +62,17 @@ const timesOf = (decided: number, agent: number): TalkTimes => ({
   kept: decided + 140,
   firstWords: decided + agent,
   firstSentence: decided + agent + 260,
-  firstSound: decided + agent + 540,
+  firstSound: decided + agent + 280 + made,
+  voice,
+  made,
   isInterrupted: false,
 });
 
-export const TIMES: TalkTimes[] = [timesOf(610, 700), timesOf(630, 900), timesOf(1210, 640), timesOf(620, 3100), timesOf(640, 760), timesOf(600, 820)];
+export const TIMES: TalkTimes[] = [
+  timesOf(610, 700, "kokoro", 260),
+  timesOf(630, 900, "kokoro", 310),
+  timesOf(1210, 640, "fish_audio", 820),
+  timesOf(620, 3100, "fish_audio", 940),
+  timesOf(640, 760, "fish_audio", 780),
+  timesOf(600, 820, "kokoro", 280),
+];

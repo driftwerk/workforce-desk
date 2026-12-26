@@ -11,7 +11,11 @@ use crate::hubs::{Door, Hubs};
 use crate::page::MAX_MESSAGE;
 use crate::saved::Name;
 use crate::sockets::{Gives, Sockets};
+use crate::speaker::Speaker;
 use crate::wire::{Unanswered, Why, Wire};
+
+/// What the voices of a computer's own agents are kept under.
+const OWN_AGENTS: &str = "computer";
 
 /// Everywhere the page may ask for something, by one id: the person's
 /// computers and their hubs, each held to what may be asked of its kind.
@@ -47,12 +51,26 @@ impl Places {
                 .computers
                 .link_to(id)
                 .map(Place::Computer)
-                .map_err(|why| Unanswered::new(Why::Refused, why)),
+                .map_err(Unanswered::from),
             false => Err(Unanswered::new(
                 Why::Unsendable,
                 "The page may not ask a computer for that.",
             )),
         }
+    }
+
+    /// The computer that speaks for the agents at the place `id`: a computer
+    /// for its own, and the first there is for those of a hub.
+    pub fn speaker(&self, id: Uuid) -> Option<Speaker> {
+        let (id, place) = match self.hubs.has(id) {
+            true => (self.computers.first()?, self.hubs.voices_at(id)?),
+            false => (id, OWN_AGENTS.to_owned()),
+        };
+        Some(Speaker {
+            computers: Arc::clone(&self.computers),
+            id,
+            place,
+        })
     }
 
     /// What was saved of the place `id` as `name`.

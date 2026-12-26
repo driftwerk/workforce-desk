@@ -1048,6 +1048,20 @@ async fn hubs_whose_folder_cant_be_made_are_read_once_it_can() {
     assert_eq!(app.now().hubs, []);
 }
 
+#[test]
+fn a_hubs_voices_are_kept_under_what_desk_keeps_them_under() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        address: String,
+        place: Option<String>,
+    }
+    let cases = include_str!("../../../../src/voice/cases/place_cases.json");
+    for Case { address, place } in serde_json::from_str::<Vec<Case>>(cases).unwrap() {
+        let at = Url::parse(&address).ok();
+        assert_eq!(at.as_ref().and_then(voices_at), place, "{address}");
+    }
+}
+
 #[tokio::test]
 async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
     let (phone, hub) = (Phone::new(), FakeHub::start().await);
@@ -1098,6 +1112,15 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
     );
     assert_eq!(hub.times("POST /api/pair/device/rotate"), 0);
 
+    let speaks = |id| {
+        places
+            .speaker(id)
+            .map(|speaker| (speaker.id, speaker.place))
+    };
+    assert_eq!(speaks(computer), Some((computer, "computer".to_owned())));
+    let address = app.now().hubs[0].address.clone();
+    assert_eq!(speaks(id), Some((computer, address)));
+
     app.hubs.disconnect(id).await.unwrap();
     drop(places);
     drop(first);
@@ -1107,6 +1130,8 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
 
     let id = app.connect(&hub).await;
     again.remove(computer).unwrap();
+    let places = Places::new(again, Arc::clone(&app.hubs));
+    assert!(places.speaker(id).is_none());
     assert_eq!(phone.token(id), hub.inside().token.clone().unwrap());
     assert!(!phone.kept().contains(&format!("computer-{computer}")));
 }

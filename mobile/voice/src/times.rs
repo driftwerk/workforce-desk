@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use desk_mobile_talk::Step;
+use desk_voice::voices::Provider;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
@@ -27,6 +28,9 @@ pub struct Times {
     pub first_words: Option<u64>,
     pub first_sentence: Option<u64>,
     pub first_sound: Option<u64>,
+    /// Who made the first sentence, and how long that alone took.
+    pub voice: Option<Provider>,
+    pub made: Option<u64>,
     pub is_interrupted: bool,
 }
 
