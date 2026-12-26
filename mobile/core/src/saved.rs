@@ -17,10 +17,19 @@ pub enum Name {
     Outbox,
     /// What the person wrote to sessions, still to be sent.
     Line,
+    /// What the person is writing to sessions, and what of theirs they
+    /// answered.
+    Drafts,
 }
 
 impl Name {
-    const ALL: [Self; 4] = [Self::Desk, Self::Chat, Self::Outbox, Self::Line];
+    const ALL: [Self; 5] = [
+        Self::Desk,
+        Self::Chat,
+        Self::Outbox,
+        Self::Line,
+        Self::Drafts,
+    ];
     /// What the person wrote and is still to be sent.
     pub(crate) const WRITTEN: [Self; 2] = [Self::Outbox, Self::Line];
 
@@ -30,6 +39,7 @@ impl Name {
             Self::Chat => "chat",
             Self::Outbox => "outbox",
             Self::Line => "line",
+            Self::Drafts => "drafts",
         }
     }
 }

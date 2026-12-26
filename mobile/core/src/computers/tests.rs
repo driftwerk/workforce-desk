@@ -102,6 +102,7 @@ impl App {
             (Name::Chat, "[]"),
             (Name::Outbox, outbox),
             (Name::Line, outbox),
+            (Name::Drafts, "{}"),
         ] {
             self.computers.save(id, name, value).unwrap();
         }
@@ -237,7 +238,13 @@ async fn what_was_never_sent_is_counted_as_it_is_erased() {
     app.computers.reconnect(id).unwrap();
     let computer = app.until_link(LinkState::Removed).await;
     assert_eq!((computer.unsent, computer.unsure), (2, 4));
-    for name in [Name::Desk, Name::Chat, Name::Outbox, Name::Line] {
+    for name in [
+        Name::Desk,
+        Name::Chat,
+        Name::Outbox,
+        Name::Line,
+        Name::Drafts,
+    ] {
         assert!(!app.has(id, name), "{name:?}");
     }
 }

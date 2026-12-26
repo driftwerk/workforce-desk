@@ -1,24 +1,31 @@
 import { create } from "zustand";
 import { HubError, type DeskHub } from "../../src/hub/client";
+import { floorOf } from "../../src/hub/floor";
 import type { LineMessage, Need, Session } from "../../src/hub/types";
 import { lineOf, merged } from "../../src/line/rows";
-import { isCliDialog } from "../../src/session/pending";
-import { computerOf, isOnline } from "./computers";
+import { computerOf, isOnline, mayRunOn } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, partsOf, without as butFor, withoutPlace } from "./keys";
-import { decide, deskAt, useLive } from "./live";
+import { deskAt, readFloor, readNeeds, useLive } from "./live";
 import type { Computer } from "./native";
 import { changed, isTheirs, nextOf, outgoing, reopened, without, type Outbox, type Outgoing } from "./outbox";
 import { hubOf } from "./places";
-import { restore, save } from "./saved";
+import { restore, save, saveSoon } from "./saved";
 import { readTalk } from "./talk";
 import { takingTurns } from "./turns";
-import { asksInTerminal } from "./waiting";
+import { askId, asksInTerminal, isStillAsked } from "./waiting";
+
+/** What the person is writing, and what of a session's it was begun in answer
+ *  to. */
+interface Draft {
+  text: string;
+  answers?: string;
+}
 
 /** What the person writes to sessions, each session by its key. */
 interface Tells {
   /** What they are writing, to a session or in answer to a question. */
-  drafts: Record<string, string>;
+  drafts: Record<string, Draft>;
   /** What their computers don't have for sure yet, by computer. */
   boxes: Record<string, Outbox>;
   /** What a session's computer has of the person's own to it. */
@@ -28,8 +35,9 @@ interface Tells {
   sent: Record<string, readonly string[]>;
   /** The questions sessions asked more about than their headline. */
   longer: Record<string, readonly string[]>;
-  /** What sessions asked that was answered from here. */
-  answered: Readonly<Record<string, true>>;
+  /** What sessions asked that was answered from here, each with the message
+   *  that did. */
+  answered: Record<string, string>;
   problems: Record<string, string>;
 }
 
@@ -50,9 +58,19 @@ const BUSY_MS = 15_000;
  *  doesn't show it. */
 const SHOWN_MS = 20_000;
 
+/** The most of a session's messages its computer gives at once. */
+const PAGE = 200;
+/** How far off the time left on its computer may be, as the phone has it. */
+const CLOCKS_MS = 1_000;
+/** How many of the questions answered here are kept. */
+const KEPT_ANSWERED = 50;
+
 const NOT_THERE = "Your computer doesn’t have it.";
 const TOO_OLD = "Update Desk on your computer to write to a session from here.";
+const CANT_TELL = "This phone can’t tell whether your computer has it.";
 const GONE = "This session is gone.";
+export const NOT_ASKED = "It isn’t asking that any more.";
+const MOVED_ON = "It went on to something else meanwhile, so it wasn’t stopped.";
 const NOT_SAVED = "This phone couldn’t save your message. Keep the app open until it’s sent.";
 
 export const mayNotRun = (computer: string): string => `This phone may not run things on ${computer}, so it can’t write to its sessions. Turn that on in Desk there: Settings, then Phones.`;
@@ -98,17 +116,55 @@ const patchBox = async (key: string, change: (box: Outbox) => Outbox): Promise<v
   });
 };
 
+const inPlace = <T>(all: Record<string, T>, place: string): [string, T][] =>
+  Object.entries(all).flatMap(([key, one]) => (partsOf(key).place === place ? [[partsOf(key).id, one] as [string, T]] : []));
+
+/** What is kept of what the person is writing to a computer's sessions, and
+ *  of what they answered there. */
+interface Kept {
+  drafts: [string, Draft][];
+  answered: [string, string][];
+}
+
+const keptOf = (place: string): Kept => {
+  const { drafts, answered } = useTells.getState();
+  return { drafts: inPlace(drafts, place).filter(([, d]) => d.text), answered: inPlace(answered, place).slice(-KEPT_ANSWERED) };
+};
+
+const keepDrafts = (place: string): void => saveSoon(place, "drafts", () => keptOf(place));
+
+const WAITS: ReadonlySet<LineMessage["delivery"]> = new Set(["queued", "handed", "held"]);
+
+/** Whether `m` still waits to go into its session. */
+export const isWaiting = (m: LineMessage): boolean => WAITS.has(m.delivery);
+
+/** Whether it will never go in, as far as its computer can tell. */
+export const isFailed = (m: LineMessage): boolean => !isWaiting(m) && m.delivery !== "delivered";
+
+/** Has what `rows` answered, and never went in, be asked again. */
+const reopen = (place: string, rows: readonly LineMessage[]): void => {
+  const failed = new Set(rows.filter(isFailed).map((m) => m.id));
+  const { answered } = useTells.getState();
+  const still = Object.fromEntries(Object.entries(answered).filter(([, id]) => !failed.has(id)));
+  if (Object.keys(still).length === Object.keys(answered).length) return;
+  useTells.setState({ answered: still });
+  keepDrafts(place);
+};
+
 const isOwn = (m: LineMessage, session: string): boolean => m.from.kind === "you" && m.to.kind === "session" && m.to.id === session;
 
 const isLonger = (m: LineMessage): boolean => m.kind === "ask" && !!(m.question?.details ?? m.details);
 
-const readOwn = async (key: string, computer: Computer): Promise<readonly LineMessage[]> => {
-  const { id } = partsOf(key);
+/** Reads what a session's computer has of the person's to it, and how far
+ *  back that goes; null, when it is all there is. */
+const readOwn = async (key: string, computer: Computer): Promise<{ own: readonly LineMessage[]; from: string | null }> => {
+  const { place, id } = partsOf(key);
   const rows = await deskAt(hubOf(computer)).lineThread(id);
   const own = rows.filter((m) => isOwn(m, id));
   patch("had", key, own);
   patch("longer", key, rows.filter(isLonger).map((m) => m.id));
-  return own;
+  reopen(place, own);
+  return { own, from: rows.length < PAGE ? null : rows[0]!.at };
 };
 
 /** Reads what a session's computer has of the person's to it. */
@@ -117,11 +173,6 @@ export const readLine = takingTurns(async (key: string): Promise<void> => {
   if (!computer) return;
   await readOwn(key, computer).catch((e: unknown) => console.warn("a session’s messages couldn’t be read:", e));
 });
-
-const WAITS: ReadonlySet<LineMessage["delivery"]> = new Set(["queued", "handed", "held"]);
-
-/** Whether `m` still waits to go into its session. */
-export const isWaiting = (m: LineMessage): boolean => WAITS.has(m.delivery);
 
 /** Lets go of a message once the conversation had the time to show it. */
 const leaveSoon = (key: string, id: string): void => {
@@ -136,6 +187,7 @@ const hold = (key: string, m: LineMessage, removed = false): void => {
   const { had, sent } = useTells.getState();
   const was = had[key]?.find((o) => o.id === m.id);
   patch("had", key, merged(had[key] ?? NO_ROWS, m, removed));
+  reopen(partsOf(key).place, [m]);
   if (m.delivery === "delivered" && was?.delivery !== "delivered" && sent[key]?.includes(m.id)) leaveSoon(key, m.id);
 };
 
@@ -156,7 +208,10 @@ export const theirWords = (messages: readonly { role: string; text: string }[]):
 
 const arrived = async (key: string, m: Outgoing, row: LineMessage): Promise<void> => {
   patch("sent", key, [...(useTells.getState().sent[key] ?? NO_IDS), row.id]);
-  if (m.answers) useTells.setState(({ answered }) => ({ answered: { ...answered, [m.answers!]: true } }));
+  if (m.answers) {
+    useTells.setState(({ answered }) => ({ answered: { ...answered, [m.answers!]: row.id } }));
+    keepDrafts(partsOf(key).place);
+  }
   hold(key, row);
   if (row.delivery === "delivered") leaveSoon(key, row.id);
   await patchBox(key, (box) => without(box, m.id));
@@ -171,10 +226,16 @@ const whyRefused = (e: unknown): string => {
   return status === 404 ? GONE : said(e);
 };
 
+/** When `m` can first have reached its computer, by that one's clock. */
+const earliest = ({ left }: Outgoing): number => Date.parse(left ?? "") - CLOCKS_MS;
+
 /** What `m` became among what its computer `had`: a message in the same words
- *  that wasn't there before `m` was sent. */
+ *  that wasn't there before `m` was sent, nor written there before it was. */
 const foundIn = (had: readonly LineMessage[], m: Outgoing): LineMessage | undefined =>
-  m.before && had.find((o) => o.kind === "tell" && typed(o.text) === typed(m.text) && !m.before!.includes(o.id));
+  m.before && had.find((o) => o.kind === "tell" && typed(o.text) === typed(m.text) && !m.before!.includes(o.id) && !(Date.parse(o.at) < earliest(m)));
+
+/** Of a message its computer turned away: nothing there can be it. */
+const NEVER_THERE = { before: undefined, left: undefined } as const;
 
 /** What of `box` its computer isn't seen to have. */
 export const unfound = (box: Outbox, had: readonly LineMessage[] = NO_ROWS): Outbox => box.filter((m) => !foundIn(had, m));
@@ -192,13 +253,15 @@ const arrivesIn = ({ triedAt }: Outgoing): number => {
  *  says so. */
 const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<number | null> => {
   const now = (change: Partial<Outgoing>) => patchBox(key, (box) => changed(box, m.id, change));
-  const refuse = async (why: string): Promise<null> => {
-    await now({ state: "refused", why });
+  const giveBack = async (state: "refused" | "unsure", why: string): Promise<null> => {
+    await now({ state, why });
     return null;
   };
+  const refuse = (why: string): Promise<null> => giveBack("refused", why);
   let own: readonly LineMessage[];
+  let from: string | null;
   try {
-    own = await readOwn(key, computer);
+    ({ own, from } = await readOwn(key, computer));
   } catch (e) {
     return mayPass(e) ? RETRY_MS : refuse(whyRefused(e));
   }
@@ -207,19 +270,31 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     await arrived(key, m, there);
     return null;
   }
-  if (m.tried) return arrivesIn(m) || refuse(NOT_THERE);
-  if (computerOf(computer.id)?.mayRun === false) return refuse(mayNotRun(computer.name));
+  if (m.tried) {
+    const isAllRead = from === null || Date.parse(from) < earliest(m);
+    return arrivesIn(m) || (isAllRead ? refuse(NOT_THERE) : giveBack("unsure", CANT_TELL));
+  }
+  if (m.answers) {
+    if (!(await readFloor(computer.id))) return RETRY_MS;
+    if (!isStillAsked(useLive.getState().desks[computer.id], partsOf(m.answers).id)) return refuse(NOT_ASKED);
+  }
+  if (!mayRunOn(computerOf(computer.id) ?? computer)) return refuse(mayNotRun(computer.name));
   // It may have been taken back while all that was asked.
   if (nextOf(boxAt(key))?.id !== m.id) return null;
   const before = m.before ?? own.filter((o) => typed(o.text) === typed(m.text)).map((o) => o.id);
-  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), before, why: undefined });
+  const ahead = useLive.getState().desks[computer.id]?.offset ?? 0;
+  const left = m.left ?? new Date(Date.now() + ahead).toISOString();
+  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), before, left, why: undefined });
   try {
     await arrived(key, m, await deskAt(hubOf(computer)).postLine(m.agent, m.text, "queue"));
     return null;
   } catch (e) {
-    if (!mayPass(e)) return refuse(whyRefused(e));
+    if (!mayPass(e)) {
+      await now(NEVER_THERE);
+      return refuse(whyRefused(e));
+    }
     const isTurnedAway = !unanswered(e) && (e as HubError).status < 500;
-    await now({ state: "waiting", tried: !isTurnedAway });
+    await now({ state: "waiting", tried: !isTurnedAway, ...(isTurnedAway ? NEVER_THERE : {}) });
     return isTurnedAway ? BUSY_MS : ARRIVES_MS;
   }
 };
@@ -245,12 +320,30 @@ const sendWaiting = async (key: string): Promise<void> => {
   }
 };
 
-export const draftTell = (at: string, text: string): void => {
-  if (isOpen(partsOf(at).place)) useTells.setState(({ drafts }) => ({ drafts: { ...drafts, [at]: text } }));
+const NO_DRAFT: Draft = { text: "" };
+
+export const draftAt = (drafts: Tells["drafts"], at: string): Draft => drafts[at] ?? NO_DRAFT;
+
+const setDraft = (at: string, draft: Draft): void => {
+  const { place } = partsOf(at);
+  if (!isOpen(place)) return;
+  useTells.setState(({ drafts }) => ({ drafts: { ...drafts, [at]: draft } }));
+  if (draft.text) return keepDrafts(place);
+  save(place, "drafts", keptOf(place)).catch((e: unknown) => console.warn("what was sent is still kept as being written:", e));
 };
 
-/** One thing a session asked, by when it did: it may ask by one id again. */
-export const askedRef = (place: string, need: Pick<Need, "id" | "since">): string => keyOf(place, `${need.id}@${need.since}`);
+/** The person writes `text` at `at`: begun now, it's in answer to what is
+ *  asked as `answers`, and to nothing else later. */
+export const draftTell = (at: string, text: string, answers?: string): void => {
+  const was = draftAt(useTells.getState().drafts, at);
+  setDraft(at, was.text ? { ...was, text } : { text, answers });
+};
+
+/** Has what was begun at `at` be in answer to `answers` after all. */
+export const keepDraft = (at: string, answers: string | undefined): void => setDraft(at, { ...draftAt(useTells.getState().drafts, at), answers });
+
+/** What a session asked, by its computer and itself. */
+export const askedRef = (place: string, need: Pick<Need, "id" | "since">): string => keyOf(place, askId(need));
 
 /** Whether what a session asked was answered from here, or is being. */
 export const isAnswered = ({ boxes, answered }: Pick<Tells, "boxes" | "answered">, ref: string): boolean =>
@@ -276,6 +369,16 @@ export const tellAgain = async (key: string, message: string): Promise<void> => 
 export const leaveTell = async (key: string, message: string): Promise<void> => {
   await patchBox(key, (box) => without(box, message));
   await sendWaiting(key);
+};
+
+/** Puts a message that wasn't sent back where it was written, after what is
+ *  being written there now. */
+export const rewrite = async (key: string, message: string): Promise<void> => {
+  const m = boxAt(key).find((o) => o.id === message);
+  if (m?.state !== "refused") return;
+  const now = draftAt(useTells.getState().drafts, key);
+  setDraft(key, now.text.trim() ? { ...now, text: `${now.text.trimEnd()}\n\n${m.text}` } : { text: m.text, answers: m.answers });
+  await leaveTell(key, message);
 };
 
 /** Has something asked of the session at `key`; whether it was done. Why it
@@ -304,25 +407,31 @@ export const startAgain = (key: string): Promise<boolean> => asking(key, (desk, 
 /** The states of a session whose terminal isn't running it. */
 const ENDED: ReadonlySet<Session["state"]> = new Set(["stopped", "interrupted"]);
 
-/** Whether Stop ends something `s` does now: a turn, or a question that is
- *  answered in words. A request to allow has answers of its own. */
-export const canStop = (s: Session, need: Need | undefined): boolean => {
-  if (s.caps?.interrupt === "none" || !s.live) return false;
-  if (s.state === "working") return true;
-  return s.state === "blocked" && !!s.pending && !isCliDialog(s.pending) && (!s.pending.answerable || (!!need && asksInTerminal(need)));
+/** What Stop ends that `s` does now: its turn, or the question `need` that
+ *  its terminal shows. Null for nothing: a request to allow and a plan have
+ *  answers of their own. */
+export const stopsNow = (s: Session, need: Need | undefined): string | null => {
+  if (s.caps?.interrupt === "none" || !s.live) return null;
+  if (s.state === "working") return "turn";
+  return s.state === "blocked" && need && asksInTerminal(need, s.pending) ? need.id : null;
 };
 
 /** Whether `s` runs nowhere, and has a conversation to go on with. */
 export const canStartAgain = (s: Session): boolean => !s.live && (!s.terminalId || ENDED.has(s.state)) && !!s.cliSessionId && s.caps?.resume !== "none";
 
-/** Ends what the session at `key` does now, or what it asks in its terminal:
- *  a question still held for an answer is handed to the terminal first, as
- *  nothing ends it before. */
-export const stopSession = async (key: string, need: Need | undefined): Promise<void> => {
+/** Ends what the session at `key` did when the person said so (`stops`), and
+ *  nothing it went on to since. A question still held for an answer is handed
+ *  to the terminal first, as nothing ends it before. */
+export const stopSession = async (key: string, stops: string, need: Need | undefined): Promise<void> => {
   const { place, id } = partsOf(key);
-  const pending = useLive.getState().desks[place]?.sessions?.[id]?.pending;
-  if (pending?.answerable && need && asksInTerminal(need) && need.answer.kind === "decide") await decide(place, `floor/${need.id}`, need.answer.at, "deny");
-  await asking(key, (desk) => desk.interrupt(id));
+  const now = useLive.getState().desks[place]?.sessions?.[id];
+  if (!now || stopsNow(now, need) !== stops) return patch("problems", key, MOVED_ON);
+  const asked = stops !== "turn" && now.pending?.answerable && need?.answer.kind === "decide" ? need.answer.at : null;
+  await asking(key, async (desk) => {
+    if (asked) await floorOf(hubOf(computerOf(place)!)).decide(asked, "deny");
+    await desk.interrupt(id);
+  });
+  if (asked) await readNeeds(place);
 };
 
 /** Why the person can't write to `s` from here, or null when they can. */
@@ -330,13 +439,19 @@ export const whyNotTold = (s: Session, computer: Computer): string | null => {
   if (s.state === "closed") return "This session has ended.";
   if (s.origin === "external") return `This session runs in another terminal on ${computer.name}, so Desk can’t write to it.`;
   if (!lineOf(s).on) return "Desk can’t write to this kind of session.";
-  return computer.mayRun === false ? mayNotRun(computer.name) : null;
+  return mayRunOn(computer) ? null : mayNotRun(computer.name);
 };
 
 export const restoreTells = async (place: string): Promise<void> => {
   if (!computerOf(place)) return;
-  const box = await restore<Outbox>(place, "line");
-  if (computerOf(place)) useTells.setState(({ boxes }) => ({ boxes: { ...boxes, [place]: reopened(box ?? NONE) } }));
+  const [box, kept] = await Promise.all([restore<Outbox>(place, "line"), restore<Kept>(place, "drafts")]);
+  if (!computerOf(place)) return;
+  const ofPlace = <T>(all: [string, T][] = []): Record<string, T> => Object.fromEntries(all.map(([id, one]) => [keyOf(place, id), one]));
+  useTells.setState(({ boxes, drafts, answered }) => ({
+    boxes: { ...boxes, [place]: reopened(box ?? NONE) },
+    drafts: { ...drafts, ...ofPlace(kept?.drafts) },
+    answered: { ...answered, ...ofPlace(kept?.answered) },
+  }));
 };
 
 /** Sends what waits for the sessions of a computer that was reached. */
@@ -350,7 +465,7 @@ export const forgetTells = (place: string): void => {
   });
   useTells.setState(({ boxes: { [place]: _box, ...boxes }, answered, ...rest }) => ({
     boxes,
-    answered: butFor(answered as Record<string, true>, (key) => partsOf(key).place === place),
+    answered: withoutPlace(answered, place),
     drafts: withoutPlace(rest.drafts, place),
     had: withoutPlace(rest.had, place),
     sent: withoutPlace(rest.sent, place),

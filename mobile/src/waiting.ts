@@ -1,5 +1,5 @@
 import { needsOn } from "../../src/floor/merge";
-import type { Choice, DecideRef, Need, ShownRequest } from "../../src/hub/types";
+import type { Choice, DecideRef, Need, PendingApproval, ShownRequest } from "../../src/hub/types";
 import type { Need as Item, NeedKind } from "../../src/needs/api";
 import { shownOf, type Shown } from "../../src/needs/list";
 import { kindOf as shownKind, rawTitleOf, titleOf as shownTitle } from "../../src/needs/page";
@@ -116,18 +116,31 @@ const COMPUTER_ONLY: ReadonlySet<DecideRef["kind"]> = new Set(["prompt", "config
  *  allowing it would answer nothing. */
 const isQuestion = (need: Need): boolean => need.kind === "question" || !!need.options?.length;
 
-/** Whether a session asks it in its terminal, where it is answered in words
- *  or by a choice of its own. */
-export const asksInTerminal = (need: Need): boolean => need.who.kind === "session" && need.answer.kind !== "reply" && isQuestion(need);
+/** Whether `need` is the question that a session shows in its terminal
+ *  (`pending`): one to answer in words or by a choice of its own, unlike a
+ *  request to allow, a plan, or a form of another program's. */
+export const asksInTerminal = (need: Need, pending: PendingApproval | null | undefined): boolean =>
+  pending?.tool === "Question" && need.who.kind === "session" && need.answer.kind !== "reply" && need.id.endsWith(`:${pending.id}`);
 
 const LINE = "line:";
+/** What a session that ended its turn, or came to a stop, leaves open. */
+const ENDED = ["question:", "stalled:"];
 
 /** Where words answer `need`: a question on a session's line, by its id, or
- *  the session itself, as it ended its turn on one. */
+ *  the session itself, as it ended its turn on one. What its terminal still
+ *  waits on takes none, whatever it is. */
 export const repliesTo = ({ id, who, answer }: Need): { ask: string } | { session: string } | null => {
   if (answer.kind !== "reply" || who.kind !== "session") return null;
-  return id.startsWith(LINE) ? { ask: id.slice(LINE.length) } : { session: who.id };
+  if (id.startsWith(LINE)) return { ask: id.slice(LINE.length) };
+  return ENDED.some((kind) => id.startsWith(kind)) ? { session: who.id } : null;
 };
+
+/** One thing a session asked, by when it did: it may ask by one id again. */
+export const askId = (need: Pick<Need, "id" | "since">): string => `${need.id}@${need.since}`;
+
+/** Whether what a session asked as `asked` is still open among what its
+ *  computer said waits. */
+export const isStillAsked = (desk: Known | undefined, asked: string): boolean => !!desk?.floor?.needs.some((n) => askId(n) === asked);
 
 const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" | "codex" }> => at.kind === "session" || at.kind === "codex";
 

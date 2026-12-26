@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { create } from "zustand";
 import { since } from "../../../src/floor/time";
-import type { Need, ShownRequest } from "../../../src/hub/types";
+import type { Need, PendingApproval, ShownRequest } from "../../../src/hub/types";
 import { backAt } from "../../../src/needs/words";
+import { mayRunOn } from "../computers";
 import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed, showSession } from "../nav";
@@ -72,7 +73,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
       </div>
       <h2 className="ask">{titleOf(shown)}</h2>
       {words && <p className="own-words">{words}</p>}
-      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} listed={!replies || (!isWorkspace(place) && place.mayRun === false && "session" in replies)} /> : <ItemWords item={shown.item} />}
+      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} listed={!replies || (!isWorkspace(place) && !mayRunOn(place) && "session" in replies)} /> : <ItemWords item={shown.item} />}
       {how?.state === "failed" && (
         <p className="problem" role="alert">
           {how.why}
@@ -178,11 +179,12 @@ const IN_WORDS = "Stop it, then answer in your own words.";
 
 /** Why it takes the computer, or its terminal, when allowing or answering
  *  it does. */
-const onlyThere = (need: Need, { name, mayRun }: Computer, how: Answered | undefined): string | null => {
+const onlyThere = (need: Need, computer: Computer, pending: PendingApproval | null | undefined, how: Answered | undefined): string | null => {
   if (how?.state === "useComputer") return how.why;
+  const { name } = computer;
   const there = `Answer it in Desk on ${name}.`;
   if (repliesTo(need)) return null;
-  if (asksInTerminal(need) && mayRun !== false) return IN_WORDS;
+  if (asksInTerminal(need, pending) && mayRunOn(computer)) return IN_WORDS;
   if (need.answer.kind === "terminal" || (need.who.kind === "session" && (need.kind === "question" || !!need.options?.length)))
     return `Answer it in its terminal on ${name}.`;
   if (need.answer.kind === "reply" || need.options?.length) return there;
@@ -211,7 +213,8 @@ export function FloorAnswers({
   giving: Giving;
   inline?: boolean;
 }) {
-  const why = onlyThere(need, computer, how);
+  const pending = useLive((s) => s.desks[computer.id]?.sessions?.[need.who.id]?.pending);
+  const why = onlyThere(need, computer, pending, how);
   const offers = offersOf(need).filter((o) => !why || o.choice !== "allow");
   const asked = need.answer.kind === "decide" ? need.answer.at : null;
   const foot = useRef<HTMLElement>(null);

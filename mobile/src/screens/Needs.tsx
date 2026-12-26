@@ -6,6 +6,7 @@ import { backAt } from "../../../src/needs/words";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { ANSWERED_THERE, ItemAnswers, TakesComputer, Wake, type Giving } from "../ItemAnswers";
+import { mayRunOn } from "../computers";
 import { refreshNeeds, STALE, useLive } from "../live";
 import { push } from "../nav";
 import { PlaceLine, PlaceTrouble } from "../Place";
@@ -234,7 +235,7 @@ export function Card({ waiting, computer: place, now, alone = false, inSession =
         ) : (
           <Button onPress={open}>Read it first</Button>
         )}
-        {isAskedHere && "ask" in replies && place.mayRun !== false && <Button onPress={open}>Answer in your own words</Button>}
+        {isAskedHere && "ask" in replies && mayRunOn(place) && <Button onPress={open}>Answer in your own words</Button>}
       </Still>
     </section>
   );

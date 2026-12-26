@@ -27,6 +27,9 @@ export interface Outgoing {
   /** The messages in the same words that a session had of the person's before
    *  this first left the phone: it is none of those. */
   before?: readonly string[];
+  /** When this first left the phone, by its session's computer's clock: a
+   *  message from before then isn't it. */
+  left?: string;
   /** What a session asked that this answers. */
   answers?: string;
 }

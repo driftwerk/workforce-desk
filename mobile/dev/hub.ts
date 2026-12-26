@@ -175,12 +175,13 @@ export class SharedHub {
     };
     switch (`${method} ${act}`) {
       case "GET line":
-        return ok(lines[id] ?? []);
+        return ok((lines[id] ?? []).slice(-200));
       case "POST line":
         return this.taking(() => {
           const { text } = body as { text: string };
           const isBusy = session.state === "working";
           const row = tells(`${id}-line-${(lines[id] ?? []).length}`, id, text, {
+            at: new Date(Date.now() + this.ahead).toISOString(),
             delivery: session.live ? "queued" : "held",
             ...(isBusy ? { waiting: "working" as const, actions: ["send_now" as const] } : {}),
           });

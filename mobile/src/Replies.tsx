@@ -1,12 +1,13 @@
 import { useEffect } from "react";
 import type { Need } from "../../src/hub/types";
 import { Composer } from "./Composer";
+import { mayRunOn } from "./computers";
 import { Beside, TakesComputer, type Giving } from "./ItemAnswers";
 import { keyOf } from "./keys";
 import { answerAsk, dismissAsk, useLive } from "./live";
 import type { Computer } from "./native";
 import { showSession } from "./nav";
-import { askedRef, draftTell, isAnswered, mayNotRun, readLine, tell, useTells } from "./tell";
+import { askedRef, draftAt, draftTell, isAnswered, mayNotRun, readLine, tell, useTells } from "./tell";
 import { Button, Foot } from "./ui";
 import { repliesTo } from "./waiting";
 
@@ -49,7 +50,7 @@ export function ReplyOptions(asked: Asked) {
   useEffect(() => {
     if (!away) void readLine(keyOf(computer.id, session));
   }, [computer.id, session, away]);
-  if ("session" in to && computer.mayRun === false) return <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer>;
+  if ("session" in to && !mayRunOn(computer)) return <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer>;
   return (
     <>
       {isLonger && <p className="muted">There’s more to this question. Read all of it in Desk on {computer.name}.</p>}
@@ -64,7 +65,7 @@ export function ReplyOptions(asked: Asked) {
       )}
       {("ask" in to || isAsking) && (
         <Beside>
-          <Button busy={giving.busy} disabled={giving.away || isGiven} onPress={() => giving.settle(dismissAsk(computer.id, at, to))}>
+          <Button busy={giving.busy} disabled={giving.away || isGiven} onPress={() => giving.settle(dismissAsk(computer.id, at, need))}>
             Dismiss
           </Button>
         </Beside>
@@ -78,9 +79,9 @@ export function ReplyOptions(asked: Asked) {
 export function ReplyWords(asked: Asked) {
   const { computer, need, giving } = asked;
   const ref = askedRef(computer.id, need);
-  const text = useTells((s) => s.drafts[ref] ?? "");
+  const text = useTells((s) => draftAt(s.drafts, ref).text);
   const isGiven = useTells((s) => isAnswered(s, ref));
-  if (computer.mayRun === false) return "ask" in repliesTo(need)! ? <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer> : null;
+  if (!mayRunOn(computer)) return "ask" in repliesTo(need)! ? <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer> : null;
   if (giving.away || giving.busy || isGiven) return null;
   return (
     <Foot>

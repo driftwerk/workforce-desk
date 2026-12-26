@@ -4,7 +4,7 @@ import { DeskHub, HubError, hubCall } from "../../src/hub/client";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
-import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
+import type { Choice, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
@@ -23,6 +23,7 @@ import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
+import { askId, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
 /** What a place last said of itself: a workspace, only its agents and what
@@ -530,8 +531,17 @@ export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promis
 export const answerAsk = (id: string, key: string, ask: string, text: string): Promise<boolean> =>
   giving(id, key, (c) => deskAt(hubOf(c)).answerLine(ask, text));
 
-/** Leaves unanswered what a session asked on its line, or as its turn ended. */
-export const dismissAsk = (id: string, key: string, asked: { ask: string } | { session: string }): Promise<boolean> =>
-  giving(id, key, (c) => ("ask" in asked ? deskAt(hubOf(c)).dismissLine(asked.ask) : deskAt(hubOf(c)).dismissAsked(asked.session)));
+/** Leaves unanswered what a session asked on its line, or as its turn ended:
+ *  what is dismissed there by the session alone is looked at first, as it may
+ *  ask something newer. */
+export const dismissAsk = (id: string, key: string, need: Need): Promise<boolean> =>
+  giving(id, key, async (c) => {
+    const to = repliesTo(need)!;
+    const desk = deskAt(hubOf(c));
+    if ("ask" in to) return desk.dismissLine(to.ask);
+    if (!(await readFloor(id))) throw new HubError(503, "unavailable");
+    if (!isStillAsked(useLive.getState().desks[id], askId(need))) throw new HubError(409, "already_answered");
+    return desk.dismissAsked(to.session);
+  });
 
 export const heardNews = (): void => useLive.setState({ news: null });

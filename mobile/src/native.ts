@@ -53,7 +53,7 @@ export type Pairing =
 
 /** What is kept of a place, a computer or a workspace, encrypted, on the
  *  native side. */
-export type SavedName = "desk" | "chat" | "outbox" | "line";
+export type SavedName = "desk" | "chat" | "outbox" | "line" | "drafts";
 
 const listening = <T>(heard: (said: T) => void): Channel<T> => new Channel<T>(heard);
 
