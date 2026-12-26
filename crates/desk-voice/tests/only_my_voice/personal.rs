@@ -396,7 +396,7 @@ fn songs_and_cars_are_measured() {
         &Cohort::pinned().norm,
         thresholds.frame(),
         (&LENGTHS, &Condition::ON_THE_WAY),
-        (OWN_TRIALS, usize::MAX),
+        SWEEP_TRIALS,
     );
     let mut out = format!(
         "## Songs and cars made here, at the measured thresholds\n\n{} speakers. One utterance is heard at several lengths, so pooled counts carry no bound.\n\n| Condition | Kept speech | Missed the person | Accepted someone else |\n|---|---|---|---|\n",

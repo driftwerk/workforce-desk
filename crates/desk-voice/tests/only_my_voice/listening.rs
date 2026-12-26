@@ -262,13 +262,14 @@ fn measured(name: &str, sounds: &[Around]) {
     let half = &halves[1];
     let people: Vec<usize> = (0..SPEAKERS.min(half.group.len())).collect();
     let mut out = format!(
-        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | Asked again | Turns of others' words | Word errors | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|\n",
+        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | Of each person | Asked again | Turns of others' words | Word errors | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|\n",
         people.len()
     );
     for around in sounds {
         let came = parallel(&corpus.embeddings, &SPEAKER, &people, |_, _, index| {
             listens(&corpus, half, *index, *around)
         });
+        let of_each: Vec<String> = came.iter().map(|c| c.lost.to_string()).collect();
         let mut came = came.into_iter().fold(Came::default(), Came::and);
         came.after.sort_by(f32::total_cmp);
         let after = |share: f32| {
@@ -276,9 +277,10 @@ fn measured(name: &str, sounds: &[Around]) {
             came.after.get(at).copied().unwrap_or(f32::NAN)
         };
         let row = format!(
-            "| {} | {} | {} | {} | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
+            "| {} | {} | {} | {} | {} | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
             around.name(),
             rate(Rate::of(came.lost, came.said)),
+            of_each.join(" "),
             came.unclear,
             came.strangers,
             100.0 * came.errors.0 as f64 / came.errors.1.max(1) as f64,
