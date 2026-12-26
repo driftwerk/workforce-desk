@@ -3,11 +3,11 @@
 //! after, so Desk never hears itself.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long the microphone stays quiet after Desk stops speaking: the tail
 /// of the speech still in the room.
-const ECHO_TAIL_MS: u64 = 400;
+const ECHO_TAIL: Duration = Duration::from_millis(400);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -15,13 +15,28 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-#[derive(Default)]
 pub struct Speaking {
     queued: AtomicUsize,
     quiet_after: AtomicU64,
+    tail: Duration,
+}
+
+impl Default for Speaking {
+    fn default() -> Self {
+        Self::with_tail(ECHO_TAIL)
+    }
 }
 
 impl Speaking {
+    /// The microphone stays quiet for `tail` after Desk stops speaking.
+    pub fn with_tail(tail: Duration) -> Self {
+        Self {
+            queued: AtomicUsize::default(),
+            quiet_after: AtomicU64::default(),
+            tail,
+        }
+    }
+
     /// A buffer of speech was queued to play.
     pub fn started(&self) {
         self.queued.fetch_add(1, Ordering::SeqCst);
@@ -32,15 +47,18 @@ impl Speaking {
         let _ = self
             .queued
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
-        self.quiet_after
-            .store(now_ms() + ECHO_TAIL_MS, Ordering::SeqCst);
+        self.fades();
     }
 
     /// Playback was stopped, dropping whatever was queued.
     pub fn stopped(&self) {
         self.queued.store(0, Ordering::SeqCst);
-        self.quiet_after
-            .store(now_ms() + ECHO_TAIL_MS, Ordering::SeqCst);
+        self.fades();
+    }
+
+    fn fades(&self) {
+        let quiet_after = now_ms() + self.tail.as_millis() as u64;
+        self.quiet_after.store(quiet_after, Ordering::SeqCst);
     }
 
     /// Whether anything queued is still to play.
@@ -94,6 +112,18 @@ mod tests {
         s.finished();
         s.tail_over();
         assert!(!s.now(), "a late completion after stop never goes negative");
+    }
+
+    #[test]
+    fn the_tail_is_as_long_as_it_is_given() {
+        let speaks = |tail| {
+            let s = Speaking::with_tail(tail);
+            s.started();
+            s.finished();
+            s.now()
+        };
+        assert!(!speaks(Duration::ZERO));
+        assert!(speaks(Duration::from_secs(60)));
     }
 
     #[test]

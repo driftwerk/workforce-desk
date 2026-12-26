@@ -7,12 +7,12 @@
 mod cpal_audio;
 mod deadline;
 pub mod devices;
-pub mod gate;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac;
 pub mod prefs;
 
+pub use crate::gate;
 pub use devices::{Device, Devices};
 pub use live::{AudioStatus, level, meter, record, status, test};
 pub use prefs::{AudioPrefs, DeviceChoice};

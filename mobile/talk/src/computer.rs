@@ -17,13 +17,14 @@ use uuid::Uuid;
 use stops::{STOPS_WITHIN, Stopping};
 
 use crate::base::Base;
-use crate::event::{Asked, By, End, Event, Step};
+use crate::event::{Asked, By, End, Event, OnScreen, Step};
 use crate::keep::{Needs, PING};
 use crate::messages::{Clock, Message, Outgoing, Standing};
 use crate::recent::Recent;
 use crate::rows::{Came, Row};
 use crate::stood::{Stand, Stood, Told};
 use crate::talk::{Act, Ask, Input, Reply, Talk, own_words, unread};
+use crate::waits;
 use crate::written::Written;
 
 const SIGNALS: &str = "/ws/desk";
@@ -38,6 +39,10 @@ const NAMED: usize = 50;
 const HELD_FOR: Duration = Duration::from_secs(3);
 const FAILED_FOR: Duration = Duration::from_secs(5);
 const BUSY_FOR: Duration = Duration::from_secs(15);
+/// How soon what waits for the person is asked for again when that failed, and
+/// when it fails again.
+const LOOKS_AGAIN: Duration = Duration::from_secs(15);
+const LOOKS_AGAIN_LATER: Duration = Duration::from_secs(60);
 /// How long after a hold what lifts it may have been told before it.
 const LATE_BY: Duration = Duration::from_secs(3);
 /// How long a kept message may go without a word of where it stands.
@@ -198,6 +203,11 @@ pub struct Computer {
     /// be, unless the person interrupts.
     unfound: Recent<String>,
     needs: Recent<String>,
+    /// When what waits for the person is asked for again, as it couldn't be
+    /// read, and whether it couldn't before that.
+    looks_again: Option<Instant>,
+    has_failed_to_look: bool,
+    date: SystemTime,
     /// What went wrong, until it is told for which message.
     failure: Option<String>,
 }
@@ -223,6 +233,9 @@ impl Computer {
             passed: Recent::default(),
             unfound: Recent::default(),
             needs: Recent::default(),
+            looks_again: None,
+            has_failed_to_look: false,
+            date: SystemTime::UNIX_EPOCH,
             failure: None,
         }
     }
@@ -318,6 +331,7 @@ impl Computer {
     }
 
     fn loses(&mut self) -> Option<Act> {
+        self.looks_again = None;
         std::mem::take(&mut self.is_connected).then_some(Act::Tell(Event::Lost))
     }
 
@@ -411,20 +425,24 @@ impl Computer {
                 let messages = told.stood();
                 self.is_connected = true;
                 self.is_unheard = false;
+                self.has_failed_to_look = false;
                 for stopping in &mut self.stopping {
                     let held = stopping.holds_until.as_mut();
                     held.into_iter()
                         .for_each(|until| *until = now + STOPS_WITHIN);
                 }
                 let mut acts = vec![Act::Tell(Event::Connected)];
+                acts.push(self.reads_what_waits());
                 acts.extend(self.stands_anew(messages, now));
                 acts
             }
             "resync" => {
                 let messages = told.stood();
-                self.stands_anew(messages, now)
+                let mut acts = vec![self.reads_what_waits()];
+                acts.extend(self.stands_anew(messages, now));
+                acts
             }
-            "permission_prompt" | "connect_prompt" => self.asks(&told).into_iter().collect(),
+            "permission_prompt" | "connect_prompt" => self.is_asked(&told).into_iter().collect(),
             "error" => {
                 let names = told.names();
                 if names.is_empty() || self.wanted(&names).is_some() {
@@ -441,15 +459,47 @@ impl Computer {
         }
     }
 
-    fn asks(&mut self, told: &Told) -> Option<Act> {
+    fn is_asked(&mut self, told: &Told) -> Option<Act> {
         let (what, words) = match &told.connect_prompt {
             Some(asked) => (Asked::SignIn, asked.reason.clone()),
             None => (Asked::Approval, told.tool_name.clone().unwrap_or_default()),
         };
-        let which = told.frame.request_id.as_ref().unwrap_or(&words);
-        self.needs
-            .insert(format!("{what:?} {which}"))
-            .then_some(Act::Tell(Event::Asks { what, words }))
+        let which = told.frame.request_id.clone();
+        let which = which.unwrap_or_else(|| words.clone());
+        self.asks(what, [which], words)
+    }
+
+    fn asks(
+        &mut self,
+        what: Asked,
+        which: impl IntoIterator<Item = String>,
+        words: String,
+    ) -> Option<Act> {
+        let which = which.into_iter().map(|which| format!("{what:?} {which}"));
+        let new = which.filter(|one| self.needs.insert(one.clone())).count();
+        let words = OnScreen::new(words);
+        (new > 0).then_some(Act::Tell(Event::Asks { what, words }))
+    }
+
+    /// Reads what waits for the person: the computer doesn't tell again what
+    /// was asked while it wasn't heard.
+    fn reads_what_waits(&mut self) -> Act {
+        self.looks_again = None;
+        Act::read(Ask::Waits, waits::target(self.date))
+    }
+
+    fn still_waits(&mut self, answer: Result<Answer, Unanswered>, now: Instant) -> Vec<Act> {
+        let waiting = waits::on(&self.base.agent, answer);
+        let again = match std::mem::replace(&mut self.has_failed_to_look, waiting.is_none()) {
+            true => LOOKS_AGAIN_LATER,
+            false => LOOKS_AGAIN,
+        };
+        self.looks_again = (waiting.is_none() && self.is_connected).then_some(now + again);
+        waiting
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|waiting| self.asks(Asked::Approval, waiting.which, waiting.ask))
+            .collect()
     }
 
     /// The computer says anew where the messages stand, as something may have
@@ -572,6 +622,9 @@ impl Computer {
             return acts;
         }
         let is_answered = !stood.replies.is_empty();
+        let unsaid = self.sent.get(&id).map(|sent| sent.unsaid.as_slice());
+        let is_unsaid = |row| unsaid.is_some_and(|unsaid| unsaid.contains(row));
+        let is_only_unsaid = stood.replies.iter().all(is_unsaid);
         let rows: Vec<String> = stood
             .replies
             .into_iter()
@@ -603,10 +656,10 @@ impl Computer {
             }
             Stand::Unknown => acts.push(self.ends(id, End::Partial)),
             Stand::Unanswered => acts.push(self.ends(id, End::Later)),
+            Stand::Waiting if is_only_unsaid => acts.extend(self.is_busy(id)),
+            Stand::Answering if is_only_unsaid => {}
             _ if is_answered => acts.push(self.ends(id, End::Whole)),
-            Stand::Answered | Stand::Other => acts.push(self.ends(id, End::Later)),
-            Stand::Waiting => acts.extend(self.is_busy(id)),
-            Stand::Answering => {}
+            _ => acts.push(self.ends(id, End::Later)),
         }
         acts
     }
@@ -1146,6 +1199,9 @@ impl Computer {
         if self.listens_again().is_some_and(|at| now >= at) {
             acts.extend(self.listens(now));
         }
+        if self.looks_again.is_some_and(|at| now >= at) {
+            acts.push(self.reads_what_waits());
+        }
         match self.base.keep.needs(self.base.messages.has_next(), now) {
             Needs::Nothing => {}
             Needs::Opening => acts.push(Act::Open(self.target())),
@@ -1186,7 +1242,8 @@ impl Computer {
 }
 
 impl Talk for Computer {
-    fn takes(&mut self, input: Input, now: Instant, _date: SystemTime) -> Vec<Act> {
+    fn takes(&mut self, input: Input, now: Instant, date: SystemTime) -> Vec<Act> {
+        self.date = date;
         let mut acts = match self.base.takes(input, now) {
             Input::Say(message) => {
                 self.base.messages.say(message);
@@ -1205,6 +1262,7 @@ impl Talk for Computer {
                 Came::None => self.catches_up(false, now),
                 Came::Failed => Vec::new(),
             },
+            Input::Answered(Ask::Waits, answer) => self.still_waits(answer, now),
             Input::Answered(Ask::Say(id), answer) => self.was_sent(id, answer, now),
             Input::Answered(Ask::Stop(id), answer) => self.was_stopped(id, answer, now),
             Input::Woken => Vec::new(),
@@ -1213,6 +1271,7 @@ impl Talk for Computer {
         acts.extend(self.expires(now));
         acts.extend(self.base.expires(self.is_connected, now));
         acts.extend(self.expires(now));
+        self.base.messages.free(|_| true);
         acts.extend(self.sends(now));
         acts
     }
@@ -1234,6 +1293,7 @@ impl Talk for Computer {
             missed.min(),
             self.told_by(),
             self.listens_again(),
+            self.looks_again,
             self.sent
                 .iter()
                 .filter_map(|(_, sent)| sent.resumes())

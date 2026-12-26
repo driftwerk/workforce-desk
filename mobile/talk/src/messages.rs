@@ -1,8 +1,8 @@
 //! What the person said that the agent doesn't have yet, in order, and what
 //! became of what it was given.
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
-use std::time::Duration;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -14,6 +14,10 @@ use crate::event::{Event, Step};
 /// How long what was said is still worth sending. The person has moved on
 /// after.
 pub const WORTH_SENDING: Duration = Duration::from_secs(20);
+/// How long ago a message may have been written to go to a workspace unasked,
+/// as the page has it (`outbox.ts`), and how far ahead of the clock.
+const RECENT: Duration = Duration::from_secs(24 * 60 * 60);
+const AHEAD: Duration = Duration::from_secs(5 * 60);
 const NOT_SENT: &str = "Not sent";
 const NOT_KNOWN: &str = "Nobody can say whether this was sent.";
 
@@ -39,6 +43,17 @@ pub struct Outgoing {
     pub again: Option<String>,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
+}
+
+impl Outgoing {
+    /// Whether it was written so lately that it may go unasked: the person may
+    /// have said it elsewhere since.
+    pub fn is_recent(&self, date: SystemTime) -> bool {
+        humantime::parse_rfc3339(&self.at).is_ok_and(|at| match date.duration_since(at) {
+            Ok(age) => age < RECENT,
+            Err(ahead) => ahead.duration() < AHEAD,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,22 +158,29 @@ impl Clock {
 #[derive(Debug, Default)]
 pub struct Messages {
     waiting: VecDeque<Message>,
+    /// What the page handed over and may not go yet.
+    behind: Vec<Message>,
     /// Those the agent has, and those that are the person's to settle.
     done: Vec<Message>,
-    known: HashSet<Uuid>,
+    /// All of them, by when they came: the page's in its order.
+    known: HashMap<Uuid, usize>,
     /// Since when nothing can be sent.
     pub stuck_since: Option<Instant>,
 }
 
 impl Messages {
     pub fn new(held: Vec<Outgoing>, now: Instant) -> Self {
-        let known = held.iter().map(|out| out.id).collect();
-        let (done, waiting): (Vec<_>, Vec<_>) = held
+        let known = held.iter().zip(0..).map(|(out, at)| (out.id, at)).collect();
+        let (done, behind) = held
             .into_iter()
             .map(|out| Message::new(out, false, now))
-            .partition(|message| matches!(message.out.state, Standing::Kept | Standing::Stopped));
+            .partition(|message| {
+                let state = message.out.state;
+                state.is_theirs() || matches!(state, Standing::Kept | Standing::Stopped)
+            });
         Self {
-            waiting: waiting.into(),
+            waiting: VecDeque::new(),
+            behind,
             done,
             known,
             stuck_since: Some(now),
@@ -169,10 +191,13 @@ impl Messages {
     /// again only once it is the person's to send again.
     pub fn say(&mut self, message: Message) {
         let id = message.id();
-        let is_new = self.known.insert(id);
+        let is_new = !self.known.contains_key(&id);
         let was = self.done.iter().position(|done| done.id() == id);
         let message = match (is_new, was) {
-            (true, _) => message,
+            (true, _) => {
+                self.known.insert(id, self.known.len());
+                message
+            }
             (false, Some(was)) if self.done[was].out.state.is_theirs() => {
                 let Message { out, .. } = self.done.remove(was);
                 let out = Outgoing {
@@ -188,7 +213,34 @@ impl Messages {
             }
             _ => return,
         };
-        self.waiting.push_back(message);
+        self.waits(message);
+    }
+
+    /// `message` waits to be sent, before those that came after it.
+    fn waits(&mut self, message: Message) {
+        let came = self.came(message.id());
+        let mut waiting = self.waiting.iter();
+        let before = waiting.position(|other| self.came(other.id()) > came);
+        let at = before.unwrap_or(self.waiting.len());
+        self.waiting.insert(at, message);
+    }
+
+    fn came(&self, id: Uuid) -> usize {
+        self.known.get(&id).copied().unwrap_or(usize::MAX)
+    }
+
+    /// Lets go of what the page handed over, in its order: what waits behind
+    /// one that is the person's to settle only once that is settled, and none
+    /// that isn't to go by itself any more, which the page gives back.
+    pub fn free(&mut self, may_go: impl Fn(&Outgoing) -> bool) {
+        let theirs = self.theirs().map(|id| self.came(id)).min();
+        let (free, behind): (Vec<_>, Vec<_>) = std::mem::take(&mut self.behind)
+            .into_iter()
+            .partition(|message| {
+                theirs.is_none_or(|theirs| self.came(message.id()) < theirs) && may_go(&message.out)
+            });
+        self.behind = behind;
+        free.into_iter().for_each(|message| self.waits(message));
     }
 
     pub fn take_next(&mut self) -> Option<Message> {
@@ -313,22 +365,43 @@ impl Messages {
             .min()
     }
 
-    /// All of them as the page's outbox has them, with `under_way` before
-    /// what waits.
+    /// All of them as the page's outbox has them, in the order they came, with
+    /// those `under_way`.
     pub fn as_outbox(&self, under_way: impl IntoIterator<Item = Outgoing>) -> Vec<Outgoing> {
-        let out = |message: &Message| message.out.clone();
-        self.done
-            .iter()
-            .map(out)
-            .chain(under_way)
-            .chain(self.waiting.iter().map(out))
-            .collect()
+        let still = self.done.iter().chain(&self.behind).chain(&self.waiting);
+        let still = still.map(|message| message.out.clone());
+        let mut all: Vec<Outgoing> = still.chain(under_way).collect();
+        all.sort_by_key(|out| self.came(out.id));
+        all
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_recent_one_goes_unasked_by_a_clock_that_may_be_a_little_off() {
+        let now = SystemTime::now();
+        let written = |at: SystemTime| Outgoing {
+            at: humantime::format_rfc3339_millis(at).to_string(),
+            ..crate::tests::typed("Hi")
+        };
+        let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
+        for (at, is_recent) in [
+            (now - minutes(23 * 60), true),
+            (now - minutes(25 * 60), false),
+            (now + minutes(4), true),
+            (now + minutes(6), false),
+        ] {
+            assert_eq!(written(at).is_recent(now), is_recent, "{at:?}");
+        }
+        let undated = Outgoing {
+            at: "yesterday".into(),
+            ..written(now)
+        };
+        assert!(!undated.is_recent(now));
+    }
 
     #[test]
     fn a_message_goes_back_to_the_page_with_all_it_had() {

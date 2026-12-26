@@ -71,13 +71,20 @@ describe("messages still to go", () => {
 
   it("come after what the conversation held as they were written, and after those written before them", () => {
     const rows = [{ id: "r1", clientId: "theirs:phone:1:a" }, { id: "r2" }];
-    const afters = (of: typeof box, last: string | null = "r2") => following(of, rows, last).map((m) => m.after);
+    const afters = (of: typeof box, held = rows) => following(of, held).map((m) => m.after);
     const three = [...box, outgoing("desk", "three", "c", "t")].map((m) => ({ ...m, after: "r0" }));
     expect(afters(three)).toEqual(["r0", "r1", "r1"]);
     expect(afters(box.slice(1))).toEqual(["r2"]);
-    expect(afters(box.slice(1), null)).toEqual([null]);
-    expect(following(three.slice(1), rows, "r2")).toEqual(three.slice(1));
+    expect(afters(box.slice(1), [])).toEqual([null]);
+    expect(following(three.slice(1), rows)).toEqual(three.slice(1));
     const same = [{ ...box[1]!, after: null }];
-    expect(following(same, rows, "r2")).toBe(same);
+    expect(following(same, rows)).toBe(same);
+  });
+
+  it("come before the next that the conversation holds, when it was read only after they were written", () => {
+    const rows = [{ id: "r0" }, { id: "r1", clientId: "theirs:phone:1:c" }, { id: "r2" }];
+    const three = [...box, outgoing("desk", "three", "c", "t")];
+    expect(following(three, rows).map((m) => m.after)).toEqual(["r0", "r0", "r0"]);
+    expect(following(three, rows.slice(1)).map((m) => m.after)).toEqual([null, null, null]);
   });
 });

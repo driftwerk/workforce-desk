@@ -1793,6 +1793,18 @@ describe("choosing an agent", () => {
       expect(shown().slice(2, 7)).toEqual(["Said 2", "Said 3", "Stopped one", "Stopped", "Said 4"]);
     });
 
+    it("is where one that wasn’t sent is once that is read, which is below what is shown until then", async () => {
+      const old = Array.from({ length: 60 }, (_, i) => row(`m${i}`, "assistant", `Said ${i}`, NOW));
+      const hub = crew({ messages: old });
+      native.saved.set("mac/outbox", JSON.stringify([{ id: "s1", agent: "desk", text: "Said to it", at: NOW, state: "refused", tried: false, after: "m3" }]));
+      await begin(hub, "Said 59");
+      expect(shown().slice(-3)).toEqual(["Said 59", "Said to it", "Not sent"]);
+      press("Earlier messages");
+      await screen.findByText("Said 0");
+      expect(shown().slice(2, 7)).toEqual(["Said 2", "Said 3", "Said to it", "Not sent", "Said 4"]);
+      expect(shown().at(-1)).toBe("Said 59");
+    });
+
     it("stays after one written before it that the phone reads only later", async () => {
       const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW)] });
       await begin(hub, "Hello");
@@ -1812,6 +1824,25 @@ describe("choosing an agent", () => {
       await begin(hub, "Hello");
       await stops(hub, "Stopped one");
       expect(shown()).toEqual(["Hello", "From before", "Stopped", "Stopped one", "Stopped"]);
+    });
+
+    it.each([
+      ["refused", "Not sent", false],
+      ["unsure", "May already have been sent", true],
+    ] as const)("is a place that one left %s in a spoken conversation has too, until another waits for it", async (state, stands, tried) => {
+      const copy = { ...row("q2", "user", "Said after", NOW), client_id: "theirs:phone:1:s2" };
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW), copy, row("a2", "assistant", "Done", NOW)] });
+      const left = [
+        { id: "s1", agent: "desk", text: "Said first", at: NOW, state, tried },
+        { id: "s2", agent: "desk", text: "Said after", at: NOW, state: "kept", tried: true },
+      ];
+      native.saved.set("mac/outbox", JSON.stringify(left));
+      await begin(hub, "Done");
+      await waitFor(() => expect(shown()).toEqual(["Hello", "Said first", stands, "Said after", "Done"]));
+      write("Typed");
+      await screen.findByText("Waiting for the one above");
+      expect(shown()).toEqual(["Hello", "Said after", "Done", "Said first", stands, "Typed", "Waiting for the one above"]);
+      expect(sentTo()).toEqual([]);
     });
 
     it("is below what is shown while nobody can say what it follows", async () => {

@@ -37,6 +37,8 @@ pub enum Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
     Rows,
+    /// For what waits for the person.
+    Waits,
     /// To take a message, by its id.
     Say(Uuid),
     /// To stop one, by its id.

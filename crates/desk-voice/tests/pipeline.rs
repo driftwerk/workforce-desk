@@ -18,7 +18,8 @@ use desk_voice::resample::{Resampler, SPEECH_RATE};
 use desk_voice::speech::{Heard, Listener, Speaker};
 use desk_voice::voices::{Member, Provider, VoiceSpec};
 use desk_voice::{
-    Audio, AudioIn, AudioOut, Cascade, Utterance, VoiceEngine, VoiceEvents, VoiceState,
+    Audio, AudioIn, AudioOut, Cascade, ListenMode, Pace, Utterance, VoiceEngine, VoiceEvents,
+    VoiceState,
 };
 
 fn models() -> &'static Models {
@@ -163,6 +164,47 @@ fn wakes_on_a_name_follows_up_and_stops_at_thanks() {
         "{}",
         said[1].text
     );
+}
+
+#[test]
+#[ignore = "needs the speech models"]
+fn a_conversation_held_open_goes_through_a_pause_and_ends_a_turn_soon_after() {
+    let now = Instant::now();
+    let mut listener = Listener::held_open(models(), Pace::TALK, Timing::default(), now).unwrap();
+    listener.set_mode(ListenMode::Open, now);
+    let mut hear = |audio: Vec<f32>| {
+        let mut heard = Vec::new();
+        for chunk in audio.chunks(320) {
+            listener.feed(chunk, Instant::now(), &mut |h| heard.push(h));
+        }
+        eprintln!("{heard:#?}");
+        heard
+    };
+    let sent = |heard: &[Heard]| {
+        let said = heard.iter().filter_map(|h| match h {
+            Heard::Utterance(u) => Some(words(&u.text)),
+            _ => None,
+        });
+        said.collect::<Vec<_>>()
+    };
+    let looked = |heard: &[Heard]| heard.iter().any(|h| matches!(h, Heard::Early(_)));
+    let first = [silence(1.0), spoken("Please fix the build"), silence(0.1)].concat();
+    let heard = [
+        hear(first),
+        hear([silence(0.2), spoken("and run the tests."), silence(1.0)].concat()),
+    ]
+    .concat();
+    let turns = sent(&heard);
+    assert!(looked(&heard));
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert!(
+        turns[0].contains("build") && turns[0].contains("tests"),
+        "{turns:?}"
+    );
+    let next = sent(&hear(
+        [spoken("What failed overnight?"), silence(1.0)].concat(),
+    ));
+    assert!(next.len() == 1 && next[0].contains("overnight"), "{next:?}");
 }
 
 #[test]

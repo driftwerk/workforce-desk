@@ -114,6 +114,10 @@ const KLAXON: &[Note] = &[
     held(329.63, 0.75, 0.25, SQUARE, ATTACK),
 ];
 
+const SOFT: &[Note] = &[struck(587.33, 0.0, 0.35, PURE, 0.12)];
+/// The loudest [`soft`] reaches.
+const SOFT_PEAK: f32 = 0.25;
+
 fn notes(tone: Tone) -> &'static [Note] {
     match tone {
         Tone::Bell => BELL_STRIKES,
@@ -146,7 +150,18 @@ fn sounded(note: &Note, t: f32) -> f32 {
 
 /// `tone` as mono samples at `rate`, its loudest at [`PEAK`].
 pub fn samples(tone: Tone, rate: u32) -> Vec<f32> {
-    let notes = notes(tone);
+    played(notes(tone), PEAK, rate)
+}
+
+/// One short, soft note: Desk listens, or still waits for an answer.
+pub fn soft() -> Audio {
+    Audio {
+        samples: played(SOFT, SOFT_PEAK, RATE),
+        rate: RATE,
+    }
+}
+
+fn played(notes: &[Note], peak: f32, rate: u32) -> Vec<f32> {
     let secs = notes.iter().map(|n| n.at + n.len).fold(0.0, f32::max);
     let raw: Vec<f32> = (0..(secs * rate as f32).ceil() as usize)
         .map(|i| i as f32 / rate as f32)
@@ -159,7 +174,7 @@ pub fn samples(tone: Tone, rate: u32) -> Vec<f32> {
         })
         .collect();
     let loudest = raw.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    raw.iter().map(|s| s * PEAK / loudest).collect()
+    raw.iter().map(|s| s * peak / loudest).collect()
 }
 
 /// One ring of an alarm: `tone`, then a pause and `speech`, at `gain` of
@@ -239,6 +254,15 @@ mod tests {
             let s = samples(tone, RATE);
             assert!(s[0].abs() < 0.01 && s[s.len() - 1].abs() < 0.01, "{tone:?}");
         }
+    }
+
+    #[test]
+    fn the_soft_note_is_short_and_far_below_an_alarm() {
+        let note = soft();
+        assert!((200..500).contains(&millis(&note)));
+        let loudest = note.samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!((loudest - SOFT_PEAK).abs() < 1e-4);
+        assert!(note.samples[0].abs() < 0.01 && note.samples[note.samples.len() - 1].abs() < 0.01);
     }
 
     #[test]

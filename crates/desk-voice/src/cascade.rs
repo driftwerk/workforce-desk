@@ -4,7 +4,7 @@
 //! conversation; the speaker thread synthesises sentence by sentence so long
 //! answers start playing quickly, and stops the moment the user talks over it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -25,7 +25,8 @@ use crate::{
 };
 
 enum Input {
-    Audio(Vec<f32>, u32),
+    /// From the microphone, and when.
+    Audio(Vec<f32>, u32, Instant),
     Names(Vec<String>),
     /// What each roster name hears in.
     Hearings(HashMap<String, Hearing>),
@@ -50,6 +51,7 @@ enum Input {
     /// A sentence of it has gone to the speaker.
     Playing {
         generation: u64,
+        job: u64,
         text: String,
     },
     /// The speaker has finished one.
@@ -58,6 +60,7 @@ enum Input {
     },
     Spoken {
         generation: u64,
+        job: u64,
     },
     Shutdown,
 }
@@ -80,6 +83,16 @@ impl Speech {
 struct Job {
     speech: Speech,
     generation: u64,
+    id: u64,
+}
+
+/// Something given to be said, until it has been.
+struct Given {
+    id: u64,
+    plays: bool,
+    /// It was told to have begun.
+    is_told: bool,
+    is_over: bool,
 }
 
 /// How the cascade speaks: Kokoro here, cloud voices through the hub.
@@ -119,7 +132,7 @@ impl Cascade {
         let (tx, rx) = channel();
         let audio_tx = tx.clone();
         let out = open(Box::new(move |samples, rate| {
-            let _ = audio_tx.send(Input::Audio(samples.to_vec(), rate));
+            let _ = audio_tx.send(Input::Audio(samples.to_vec(), rate, Instant::now()));
         }))?;
         let generation = Arc::new(AtomicU64::new(0));
         let (jobs_tx, jobs_rx) = channel();
@@ -147,7 +160,8 @@ impl Cascade {
                 state: state.clone(),
                 generation,
                 jobs: jobs_tx,
-                pending: 0,
+                given: VecDeque::new(),
+                jobs_given: 0,
                 replying: false,
             };
             std::thread::Builder::new()
@@ -262,7 +276,8 @@ struct Worker {
     state: Arc<Mutex<VoiceState>>,
     generation: Arc<AtomicU64>,
     jobs: Sender<Job>,
-    pending: usize,
+    given: VecDeque<Given>,
+    jobs_given: u64,
     /// What's being said includes a reply, not only things said meanwhile.
     replying: bool,
 }
@@ -278,7 +293,7 @@ impl Worker {
             self.listener.tick(Instant::now());
             self.publish(self.listener.state());
         }
-        if self.pending > 0 {
+        if !self.given.is_empty() {
             tracing::info!(reason = "engine stopped", "voice: speech stopped");
         }
         self.out.stop();
@@ -287,13 +302,14 @@ impl Worker {
     fn handle(&mut self, input: Input) {
         let now = Instant::now();
         match input {
-            Input::Audio(samples, rate) => {
+            Input::Audio(samples, rate, at) => {
                 level(&samples, rate);
                 let resampler = match &mut self.resampler {
                     Some(r) if r.from_rate() == rate => r,
                     slot => slot.insert(Resampler::new(rate, SPEECH_RATE)),
                 };
                 let samples = resampler.process(&samples);
+                self.listener.set_behind(now.duration_since(at));
                 self.listen(|l, out| l.feed(&samples, now, out));
             }
             Input::Names(names) => {
@@ -325,23 +341,39 @@ impl Worker {
             }
             Input::PushToTalk(false) => self.listen(|l, out| l.finish_push_to_talk(now, out)),
             Input::Speak { speech, meanwhile } => {
-                self.pending += 1;
+                self.jobs_given += 1;
+                let id = self.jobs_given;
+                self.given.push_back(Given {
+                    id,
+                    plays: false,
+                    is_told: false,
+                    is_over: false,
+                });
                 self.replying |= !meanwhile;
                 tracing::info!(chars = speech.words().len(), "voice: speaking");
                 self.listener.set_lag(self.out.lag());
                 self.listener.speaking();
                 let generation = self.generation.load(Ordering::SeqCst);
-                let _ = self.jobs.send(Job { speech, generation });
+                let _ = self.jobs.send(Job {
+                    speech,
+                    generation,
+                    id,
+                });
             }
             Input::StopSpeaking => {
-                if self.pending > 0 {
+                if !self.given.is_empty() {
                     self.silence(StopReason::Asked);
                 }
                 self.listener.spoken(now, true);
             }
-            Input::Playing { generation, text } => {
+            Input::Playing {
+                generation,
+                job,
+                text,
+            } => {
                 if generation == self.generation.load(Ordering::SeqCst) {
                     self.listener.playing(&text);
+                    self.follow(job, |given| given.plays = true);
                 }
             }
             Input::Played { generation } => {
@@ -349,10 +381,10 @@ impl Worker {
                     self.listener.played();
                 }
             }
-            Input::Spoken { generation } => {
-                if generation == self.generation.load(Ordering::SeqCst) && self.pending > 0 {
-                    self.pending -= 1;
-                    if self.pending == 0 {
+            Input::Spoken { generation, job } => {
+                if generation == self.generation.load(Ordering::SeqCst) && !self.given.is_empty() {
+                    self.follow(job, |given| given.is_over = true);
+                    if self.given.is_empty() {
                         tracing::info!("voice: speech finished");
                         let replied = std::mem::take(&mut self.replying);
                         self.listener.spoken(now, replied);
@@ -360,6 +392,25 @@ impl Worker {
                 }
             }
             Input::Shutdown => {}
+        }
+    }
+
+    /// Notes how `job` goes, and tells what has begun and been said since, in
+    /// the order it was given: one with no sound of its own is over before
+    /// those ahead of it.
+    fn follow(&mut self, job: u64, goes: impl FnOnce(&mut Given)) {
+        if let Some(given) = self.given.iter_mut().find(|g| g.id == job) {
+            goes(given);
+        }
+        while let Some(first) = self.given.front_mut() {
+            if first.plays && !std::mem::replace(&mut first.is_told, true) {
+                self.events.playing();
+            }
+            if !first.is_over {
+                return;
+            }
+            self.events.said();
+            self.given.pop_front();
         }
     }
 
@@ -376,6 +427,9 @@ impl Worker {
             }
             Heard::Speaking(speaking) => events.hearing(speaking),
             Heard::Transcribing => set_state(state, events, VoiceState::Transcribing),
+            Heard::Early(text) => events.early(&text),
+            Heard::Unclear => events.unclear(),
+            Heard::Turn(times) => events.turn(&times),
             Heard::Utterance(u) => events.utterance(&u),
             Heard::NotToThem(n) => events.notice(&n.message()),
             Heard::Nothing => events.unheard(),
@@ -384,14 +438,14 @@ impl Worker {
             Heard::Notice(message) => events.notice(&message),
         });
         if barged {
-            self.pending = 0;
+            self.given.clear();
             self.replying = false;
         }
     }
 
     fn silence(&mut self, reason: StopReason) {
         stop(&self.out, &self.generation, &*self.events, reason);
-        self.pending = 0;
+        self.given.clear();
         self.replying = false;
     }
 
@@ -456,7 +510,12 @@ struct Mouth {
 
 impl Mouth {
     fn run(&self, jobs: &Receiver<Job>) {
-        while let Ok(Job { speech, generation }) = jobs.recv() {
+        while let Ok(Job {
+            speech,
+            generation,
+            id,
+        }) = jobs.recv()
+        {
             let parts = match speech {
                 Speech::Audio(audio) => vec![Part::Audio(audio)],
                 Speech::Text(text, voice) => sentences(&text)
@@ -464,16 +523,16 @@ impl Mouth {
                     .map(|s| Part::Text(s, voice.clone()))
                     .collect(),
             };
-            self.say(parts, generation);
+            self.say(parts, generation, id);
         }
     }
 
-    fn say(&self, parts: Vec<Part>, generation: u64) {
+    fn say(&self, parts: Vec<Part>, generation: u64, job: u64) {
         let current = || self.generation.load(Ordering::SeqCst) == generation;
         let spoken = || {
             let tx = self.tx.clone();
             let done: Box<dyn FnOnce() + Send> = Box::new(move || {
-                let _ = tx.send(Input::Spoken { generation });
+                let _ = tx.send(Input::Spoken { generation, job });
             });
             done
         };
@@ -501,7 +560,11 @@ impl Mouth {
                     also();
                 }
             });
-            let _ = self.tx.send(Input::Playing { generation, text });
+            let _ = self.tx.send(Input::Playing {
+                generation,
+                job,
+                text,
+            });
             self.out.play(&audio.samples, audio.rate, done);
             last_rate = Some(audio.rate);
             finished_by_last = last;

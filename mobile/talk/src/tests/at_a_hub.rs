@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::place::{Peer, Phone, plain, sentences, settle, typed};
-use crate::{Asked, Conversation, End, Event, Outgoing, Standing, Step};
+use super::place::{LONG_AGO, Peer, Phone, plain, sentences, settle, typed};
+use crate::{Asked, End, Event, OnScreen, Outgoing, Standing, Step};
 
 const FEATURES: [&str; 4] = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
 
@@ -637,7 +637,7 @@ async fn an_approval_and_a_sign_in_are_asked_for_once() {
     .await;
     let asks = |what, words: &str| Event::Asks {
         what,
-        words: words.into(),
+        words: OnScreen::new(words),
     };
     assert_eq!(
         plain(phone.told().await),
@@ -728,7 +728,11 @@ async fn nothing_goes_while_a_turn_begun_elsewhere_runs() {
 
 #[tokio::test(start_paused = true)]
 async fn what_the_outbox_holds_goes_first_and_what_left_before_is_only_looked_for() {
-    let (there, gone, waits) = (typed("There"), typed("Gone"), typed("Waits"));
+    let gone = Outgoing {
+        at: LONG_AGO.into(),
+        ..typed("Gone")
+    };
+    let (there, waits) = (typed("There"), typed("Waits"));
     let left = |message: &Outgoing, state| Outgoing {
         state,
         tried: true,
@@ -758,23 +762,132 @@ async fn what_the_outbox_holds_goes_first_and_what_left_before_is_only_looked_fo
 }
 
 #[tokio::test(start_paused = true)]
-async fn none_is_opened_over_a_message_the_person_must_settle() {
+async fn what_is_the_persons_to_settle_stays_theirs_as_words_go_past_it() {
+    for state in [Standing::Refused, Standing::Unsure] {
+        let theirs = Outgoing {
+            state,
+            tried: state == Standing::Unsure,
+            why: Some("Why it is".into()),
+            ..typed("Which?")
+        };
+        let of_another = Outgoing {
+            agent: "ada".into(),
+            ..typed("Not ours")
+        };
+        let (before, behind) = (typed("One"), typed("Two"));
+        let held = vec![before.clone(), of_another, theirs.clone(), behind.clone()];
+        let mut phone = Phone::with(true, held, |place| {
+            place.keeps(answer(Uuid::new_v4(), "last", "This was said before."));
+            place.keeps(
+                json!({ "id": "n", "from": "agent", "text": "Hm.", "mark": { "note": true } }),
+            );
+        });
+        let said = phone.say("Three");
+        let mut peer = line(&mut phone).await;
+        for id in [before.id, said] {
+            let sent = peer.hear().await;
+            assert_eq!(sent["desk"]["message"], json!(id));
+            says(&peer, &sent, &[wrote("Done. "), does("turn_end")]).await;
+            phone.told().await;
+        }
+        peer.hears_nothing().await;
+        let left = phone.talk.close().await;
+        assert!(left.contains(&theirs) && left.contains(&behind));
+        let left: Vec<Uuid> = left.iter().map(|out| out.id).collect();
+        assert_eq!(left, [before.id, theirs.id, behind.id, said]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_goes_back_in_the_order_it_was_handed_over() {
     let theirs = Outgoing {
-        state: Standing::Unsure,
+        state: Standing::Refused,
         ..typed("Which?")
     };
-    let other = Outgoing {
-        agent: "ada".into(),
-        ..theirs.clone()
-    };
-    let (place, _lines) = super::place::place(true);
-    let open = |held| Conversation::open(super::place::reach(&place), "scout", held);
-    assert!(open(vec![other]).is_ok());
-    let id = theirs.id;
-    assert_eq!(
-        open(vec![typed("One"), theirs]).err(),
-        Some(crate::Unsettled { id })
-    );
+    let held = vec![typed("One"), theirs, typed("Two")];
+    let phone = Phone::with(true, held.clone(), |_| {});
+    assert_eq!(phone.talk.close().await, held);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waited_behind_a_message_goes_once_that_is_settled() {
+    for is_found in [true, false] {
+        let theirs = Outgoing {
+            state: Standing::Unsure,
+            tried: true,
+            ..typed("Which?")
+        };
+        let old = Outgoing {
+            at: LONG_AGO.into(),
+            ..typed("Written long ago")
+        };
+        let behind = typed("Two");
+        let held = vec![theirs.clone(), old.clone(), behind.clone()];
+        let mut phone = Phone::with(true, held, |place| {
+            if is_found {
+                place.keeps(asked(theirs.id));
+                place.keeps(answer(theirs.id, "r", "This one."));
+            }
+        });
+        let said = phone.say("Three");
+        if !is_found {
+            phone.talk.typed(theirs.clone());
+        }
+        let mut peer = line(&mut phone).await;
+        let again = (!is_found).then_some(theirs.id);
+        for id in again.into_iter().chain([behind.id, said]) {
+            let sent = peer.hear().await;
+            assert_eq!(sent["desk"]["message"], json!(id));
+            says(&peer, &sent, &[wrote("Done. "), does("turn_end")]).await;
+            phone.told().await;
+        }
+        peer.hears_nothing().await;
+        assert!(phone.talk.close().await.contains(&old));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_became_of_a_message_before_the_conversation_isnt_told_again() {
+    for (state, has_failed) in [
+        (Standing::Unsure, false),
+        (Standing::Refused, false),
+        (Standing::Unsure, true),
+    ] {
+        let theirs = Outgoing {
+            state,
+            ..typed("Which?")
+        };
+        let id = theirs.id;
+        let mut phone = Phone::with(true, vec![theirs], |place| {
+            place.keeps(asked(id));
+            let mut old = answer(id, "r", "Yesterday\u{2019}s answer.");
+            old["mark"]["failed"] = json!(has_failed);
+            place.keeps(old);
+        });
+        let mut peer = line(&mut phone).await;
+        assert_eq!(
+            plain(phone.told().await),
+            [Event::Connected, Event::Kept { id }]
+        );
+        let next = phone.say("And now?");
+        assert_eq!(peer.hear().await["desk"]["message"], json!(next));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_said_and_not_sent_is_placed_after_what_the_page_showed_last() {
+    let mut phone = Phone::with(true, Vec::new(), |place| {
+        place.keeps(answer(Uuid::new_v4(), "last", "This was said before."));
+        place.keeps(json!({ "id": "n", "from": "agent", "text": "Hm.", "mark": { "note": true } }));
+    });
+    let peer = line(&mut phone).await;
+    phone.told().await;
+    phone.place.connects(Err(desk_mobile_core::Why::NeverLeft));
+    drop(peer);
+    settle().await;
+    let id = phone.say("One");
+    phone.until(&Event::NotSent { id }).await;
+    assert_eq!(phone.talk.outbox().await[0].rest["after"], "last");
 }
 
 #[tokio::test(start_paused = true)]

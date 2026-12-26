@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::{Computer, Phase};
+use super::{CHANGED_AGAIN, Computer, Phase, UNHEARD_AGAIN};
 use crate::event::Event;
 use crate::messages::Message;
 use crate::stood::{Stand, Stood};
@@ -33,6 +33,8 @@ pub struct Stopping {
     pub holds_until: Option<Instant>,
     /// When the person is told that it may run on.
     pub told_at: Option<Instant>,
+    /// Whether it was refused since the person was told so.
+    pub is_refused: bool,
     /// Whether another was stopped since it was asked: with that, the turn it
     /// may be in.
     pub is_outdated: bool,
@@ -85,6 +87,7 @@ impl Computer {
                 at: Some(now),
                 holds_until: Some(now + STOPS_WITHIN),
                 told_at: Some(now + STOPS_WITHIN),
+                is_refused: false,
                 is_outdated: false,
             });
         }
@@ -139,12 +142,15 @@ impl Computer {
         answer: Result<Answer, Unanswered>,
         now: Instant,
     ) -> Vec<Act> {
+        let is_refused = matches!(&answer, Ok(answer) if matches!(answer.status, 403 | 404));
         let again = |talk: &mut Self| {
             let asked = talk.stopping.iter_mut().find(|asked| asked.id == id);
             asked.into_iter().for_each(|asked| {
                 let after = match asked.told_at {
                     Some(_) => STOPS_AGAIN,
-                    None => STOPS_LATER,
+                    None if !is_refused => STOPS_LATER,
+                    None if std::mem::replace(&mut asked.is_refused, true) => UNHEARD_AGAIN,
+                    None => CHANGED_AGAIN,
                 };
                 asked.at = Some(match std::mem::take(&mut asked.is_outdated) {
                     true => now,

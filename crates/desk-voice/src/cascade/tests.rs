@@ -6,10 +6,10 @@ use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::Utterance;
 use crate::hub::{CloudSpeech, SpeechError};
 use crate::speech::{Ears, Sound};
 use crate::voices::Provider;
+use crate::{Pace, TurnTimes, Utterance};
 
 const FRAME: usize = 512;
 /// How loud the agent's voice comes back, and a person.
@@ -18,6 +18,8 @@ const PERSON_LEVEL: f32 = 0.4;
 /// The simulated model's own timings, as Silero is configured.
 const ONSET_FRAMES: usize = 8;
 const SILENCE_FRAMES: usize = 22;
+/// The same at the look of [`Pace::TALK`].
+const LOOK_FRAMES: usize = 10;
 
 /// What the simulated recogniser makes of the agent's voice coming back.
 #[derive(Clone, Copy)]
@@ -39,9 +41,12 @@ struct FakeEars {
     audio: Vec<f32>,
     loud_run: usize,
     quiet_run: usize,
+    silence_frames: usize,
     in_speech: bool,
     window: Vec<f32>,
     transcriptions: Arc<AtomicU64>,
+    /// How long it takes to make words of speech.
+    slow: Duration,
 }
 
 impl Ears for FakeEars {
@@ -75,7 +80,7 @@ impl Ears for FakeEars {
                 self.audio = self.onset.drain(..).collect();
                 out(Sound::SpeechStarted);
             }
-            if self.in_speech && self.quiet_run >= SILENCE_FRAMES {
+            if self.in_speech && self.quiet_run >= self.silence_frames {
                 self.in_speech = false;
                 out(Sound::Segment(std::mem::take(&mut self.audio)));
             }
@@ -102,6 +107,7 @@ impl Ears for FakeEars {
 
     fn transcribe(&mut self, samples: &[f32], _hearing: crate::voices::Hearing) -> String {
         self.transcriptions.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.slow);
         let peak = samples.iter().fold(0.0f32, |p, s| p.max(s.abs()));
         if peak > PERSON_LEVEL / 2.0 {
             return self.person_says.clone();
@@ -126,6 +132,8 @@ struct Room {
     echo: f32,
     /// What every sentence sounds like.
     voice: Audio,
+    /// How long the recogniser takes.
+    slow: Duration,
     /// Played audio on its way to the microphone, with the sentence it's of:
     /// a speaker may say a sentence is done this long before the room has
     /// heard the end of it.
@@ -151,6 +159,7 @@ impl Room {
         Self {
             echo,
             voice: second(),
+            slow: Duration::ZERO,
             in_flight: Mutex::default(),
             playing: Mutex::default(),
             rendered: Mutex::default(),
@@ -261,6 +270,11 @@ impl Room {
         frame
     }
 
+    fn pauses(&self, seconds: f32) {
+        let quiet = std::iter::repeat_n(0.0, (16_000.0 * seconds) as usize);
+        self.person.lock().unwrap().extend(quiet);
+    }
+
     fn says(&self, seconds: f32) {
         let n = (16_000.0 * seconds) as usize;
         self.person.lock().unwrap().extend((0..n).map(|i| {
@@ -326,6 +340,15 @@ struct Recorded {
     stopped: Mutex<Vec<StopReason>>,
     cloud_failed: Mutex<Vec<crate::CloudVoiceFailed>>,
     hearing: Mutex<Vec<bool>>,
+    turns: Mutex<Vec<TurnTimes>>,
+    /// What was told of turns and of what is said, in order.
+    told: Mutex<Vec<String>>,
+}
+
+impl Recorded {
+    fn tells(&self, what: impl Into<String>) {
+        self.told.lock().unwrap().push(what.into());
+    }
 }
 
 impl VoiceEvents for Recorded {
@@ -343,6 +366,27 @@ impl VoiceEvents for Recorded {
 
     fn error(&self, message: &str) {
         self.errors.lock().unwrap().push(message.to_string());
+    }
+
+    fn early(&self, text: &str) {
+        self.tells(format!("early: {text}"));
+    }
+
+    fn unclear(&self) {
+        self.tells("unclear");
+    }
+
+    fn turn(&self, times: &TurnTimes) {
+        self.turns.lock().unwrap().push(*times);
+        self.tells("turn");
+    }
+
+    fn playing(&self) {
+        self.tells("playing");
+    }
+
+    fn said(&self) {
+        self.tells("said");
     }
 
     fn stopped(&self, reason: StopReason) {
@@ -403,6 +447,16 @@ impl Sim {
     }
 
     fn in_room(room: Room, heard_as: EchoHeardAs, person_says: &str, cloud_works: usize) -> Self {
+        Self::at_pace(None, room, heard_as, person_says, cloud_works)
+    }
+
+    fn at_pace(
+        pace: Option<Pace>,
+        room: Room,
+        heard_as: EchoHeardAs,
+        person_says: &str,
+        cloud_works: usize,
+    ) -> Self {
         let room = Arc::new(room);
         let events = Arc::new(Recorded::default());
         let local = Arc::new(Local {
@@ -426,11 +480,21 @@ impl Sim {
             audio: Vec::new(),
             loud_run: 0,
             quiet_run: 0,
+            silence_frames: if pace.is_some() {
+                LOOK_FRAMES
+            } else {
+                SILENCE_FRAMES
+            },
             in_speech: false,
             window: Vec::new(),
             transcriptions: transcriptions.clone(),
+            slow: room.slow,
         };
         let listener = Listener::with_ears(Box::new(ears), Timing::default(), Instant::now());
+        let listener = match pace {
+            Some(pace) => listener.with_pace(pace),
+            None => listener,
+        };
         let voices = Voices {
             kokoro: local.clone(),
             cloud: Some(cloud.clone()),
@@ -563,6 +627,10 @@ fn someone_talking_over_it_stops_it() {
     sim.wait_for("it to stop", |s| s.room.stops.load(Ordering::SeqCst) > 0);
     let heard = sim.room.person_said.load(Ordering::SeqCst) as f32 / 16_000.0;
     assert!(heard <= 1.0, "stopped after {heard} s of speech");
+    // Why it stopped is said just after the speaker is stopped.
+    sim.wait_for("it to say why it stopped", |s| {
+        !s.events.stopped.lock().unwrap().is_empty()
+    });
     assert_eq!(*sim.events.stopped.lock().unwrap(), [StopReason::BargeIn]);
     sim.wait_for("what they said", |s| {
         !s.events.utterances.lock().unwrap().is_empty()
@@ -572,6 +640,48 @@ fn someone_talking_over_it_stops_it() {
     assert_eq!(said[0].text, "hold on a second");
     assert!(sim.played() < 3, "the rest of the reply was dropped");
     assert_eq!(sim.events.hearing.lock().unwrap()[..2], [true, false]);
+}
+
+/// What was still to be said when someone interrupted isn't waited for.
+#[test]
+fn what_is_said_after_an_interruption_is_told_of() {
+    let sim = Sim::new(EchoHeardAs::Reply, "hold on a second", 9);
+    sim.engine.speak(REPLY.into(), sim.fish());
+    sim.wait_for("the reply to start", |s| {
+        s.engine.state() == VoiceState::Speaking
+    });
+    sim.room.says(2.0);
+    sim.wait_for("what they said", |s| {
+        !s.events.utterances.lock().unwrap().is_empty()
+    });
+    sim.events.told.lock().unwrap().clear();
+    sim.engine.speak("Fine.".into(), sim.fish());
+    sim.wait_for("it to be told as said", |s| {
+        *s.events.told.lock().unwrap() == ["playing", "said"]
+    });
+}
+
+/// Speech waits behind what is being heard, and that counts for how long a
+/// turn took.
+#[test]
+fn how_long_a_turn_took_is_counted_from_when_the_microphone_heard_its_end() {
+    let slow = Duration::from_millis(600);
+    let room = Room {
+        slow,
+        ..Room::with_echo(0.0)
+    };
+    let sim = Sim::at_pace(Some(Pace::TALK), room, EchoHeardAs::Nothing, "go on", 9);
+    sim.room.says(1.0);
+    sim.room.pauses(0.4);
+    sim.room.says(1.0);
+    sim.wait_for("the turn", |s| !s.events.turns.lock().unwrap().is_empty());
+    let turn = sim.events.turns.lock().unwrap()[0];
+    let waited = Duration::from_millis(300);
+    assert!(
+        turn.words >= Pace::TALK.look + slow + waited,
+        "{:?} until its words",
+        turn.words
+    );
 }
 
 /// The echo canceller has it all, and a word too short to be sustained still
@@ -828,4 +938,55 @@ fn what_stopped_a_reply_is_sent_whatever_it_says() {
         sim.events.utterances.lock().unwrap()[0].text,
         "no not the build failed at three"
     );
+}
+
+/// Someone interrupts a reply, pauses, and goes on: one turn, told as it comes.
+#[test]
+fn an_interruption_at_a_pace_is_one_turn_told_as_it_comes() {
+    let sim = Sim::at_pace(
+        Some(Pace::TALK),
+        Room::with_echo(0.0),
+        EchoHeardAs::Nothing,
+        "hold on a second",
+        9,
+    );
+    sim.engine.speak(REPLY.into(), sim.fish());
+    sim.wait_for("the reply to start", |s| {
+        s.engine.state() == VoiceState::Speaking
+    });
+    sim.room.says(1.5);
+    sim.room.pauses(0.45);
+    sim.room.says(1.0);
+    sim.wait_for("what they said", |s| {
+        !s.events.utterances.lock().unwrap().is_empty()
+    });
+    sim.hears_for(2.0);
+    assert_eq!(sim.events.utterances.lock().unwrap().len(), 1);
+    assert_eq!(*sim.events.stopped.lock().unwrap(), [StopReason::BargeIn]);
+    assert_eq!(
+        *sim.events.told.lock().unwrap(),
+        [
+            "playing",
+            "early: hold on a second",
+            "early: hold on a second",
+            "turn"
+        ]
+    );
+}
+
+/// Two things given to be said, and one between them with nothing to hear.
+#[test]
+fn each_thing_said_is_told_to_begin_and_to_be_over_in_order() {
+    let sim = Sim::new(EchoHeardAs::Nothing, "", 0);
+    let told = |s: &Sim| s.events.told.lock().unwrap().clone();
+    sim.engine.speak("One is here. Two is here.".into(), None);
+    sim.engine.speak("(excited)".into(), None);
+    sim.engine.say_meanwhile("Three is here.".into(), None);
+    sim.wait_for("all of it", |s| told(s).len() >= 5);
+    assert_eq!(told(&sim), ["playing", "said", "said", "playing", "said"]);
+    sim.engine.speak(LONG_REPLY.into(), None);
+    sim.wait_for("the next", |s| told(s).len() >= 6);
+    sim.engine.stop_speaking();
+    sim.hears_for(1.5);
+    assert_eq!(told(&sim)[5..], ["playing"], "what was stopped wasn't said");
 }
