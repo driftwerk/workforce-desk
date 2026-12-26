@@ -93,6 +93,8 @@ export class StubNative {
   opensTalk: Promise<void> = Promise.resolve();
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
+  /** How many of the next times it is asked for something get lost. */
+  losesAsks = 0;
   /** What it was asked for each time, with what it was asked for before. */
   readonly talkHears: { at: number; what: string }[][] = [];
   private readonly callbacks = new Map<number, (said: unknown) => void>();
@@ -393,6 +395,10 @@ export class StubNative {
         this.talkIsOut = false;
         return;
       case "talk_asks":
+        if (this.losesAsks > 0) {
+          this.losesAsks--;
+          return new Promise(() => undefined);
+        }
         this.talkGoesOn();
         this.talkHears.push(args.asks as { at: number; what: string }[]);
         return;

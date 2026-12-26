@@ -309,22 +309,64 @@ const PAGE = crypto.randomUUID();
 /** What is asked of a spoken conversation, in an order that matters. */
 export type TalkAsk = { what: "mute"; on: boolean } | { what: "hold"; on: boolean; drops: boolean } | { what: "listen"; how: TalkListening };
 
+/** How long an answer is waited for before it is asked again, and then again. */
+const UNANSWERED_MS = 500;
+const AGAIN_MS = 1_000;
+
 let count = 0;
 let asked: (TalkAsk & { at: number })[] = [];
 
 /** Asks for `ask`, and again for all that wasn't answered yet: what is asked
  *  for may arrive in another order, or not at all. None has to be waited
  *  for. */
-const asksTalk = async (ask: TalkAsk): Promise<void> => {
-  const at = ++count;
-  asked = [...asked, { ...ask, at }];
-  await invoke("talk_asks", { page: PAGE, asks: asked }, { headers: once() });
-  asked = asked.filter((a) => a.at > at);
+const asksTalk = (ask: TalkAsk): Promise<void> => {
+  asked = [...asked, { ...ask, at: ++count }];
+  asksAgain(UNANSWERED_MS);
+  return saysAsked();
+};
+
+const saysAsked = async (): Promise<void> => {
+  const at = count;
+  try {
+    await invoke("talk_asks", { page: PAGE, asks: asked }, { headers: once() });
+    forgetsAsked(at);
+  } catch (e) {
+    // The native side refuses in words. Anything else, it may not have heard.
+    if (typeof e === "string") forgetsAsked(at);
+    throw e;
+  }
+};
+
+let again: ReturnType<typeof setTimeout> | undefined;
+
+/** Nothing may be asked for after the last, which could be to let go of
+ *  holding to talk. */
+const asksAgain = (after: number): void => {
+  clearTimeout(again);
+  again = setTimeout(() => {
+    asksAgain(AGAIN_MS);
+    saysAsked().catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
+  }, after);
+};
+
+const forgetsAsked = (upTo = count): void => {
+  asked = asked.filter((a) => a.at > upTo);
+  if (asked.length === 0) clearTimeout(again);
 };
 
 /** The spoken conversation, now and each time it changes: null before any. */
 export const followTalk = (heard: (view: TalkView | null) => void): Promise<void> =>
-  invoke("talk_follow", { page: PAGE, events: listening(heard) }, { headers: once() });
+  invoke(
+    "talk_follow",
+    {
+      page: PAGE,
+      events: listening((view: TalkView | null) => {
+        if (view?.phase === "ended") forgetsAsked();
+        heard(view);
+      }),
+    },
+    { headers: once() },
+  );
 
 /** Why a conversation can't begin. */
 export interface TalkRefusal {
@@ -339,7 +381,7 @@ export interface TalkRefusal {
  *  Listens all the while, unless it is said how. Rejects with a
  *  {@link TalkRefusal}. */
 export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening): Promise<void> => {
-  asked = [];
+  forgetsAsked();
   return invoke("talk_start", { place, agent, held, listens });
 };
 
