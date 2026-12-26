@@ -1,0 +1,402 @@
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useChat } from "../chat/store";
+import { agentKey } from "../chat/types";
+import { deskListeners, useDesk } from "../hub/store";
+import type { DeskEvent } from "../hub/types";
+import { DmThreadBody } from "../rooms/DmThread";
+import { RoomThreadBody } from "../rooms/RoomView";
+import { useMainKey } from "../shell/mainName";
+import { useSideWidth } from "../shell/sideWidth";
+import { useSettings } from "../settings/store";
+import { shortcutLabel } from "../shortcuts/keys";
+import { useAppShortcut } from "../shortcuts/manager";
+import { useMinute } from "../floor/time";
+import { Badge } from "../ui/Badge";
+import {
+  clockOf,
+  filterRows,
+  groupByDay,
+  inTab,
+  MARK_TONES,
+  MARK_WORDS,
+  refKey,
+  sameRef,
+  sortRows,
+  tabCounts,
+  unreadThreads,
+  type Origin,
+  type Sort,
+  type Tab,
+  type ThreadRef,
+  type ThreadRow,
+  type Where,
+} from "./list";
+import { coversMain, layoutOf, useWindowWidth, type ThreadsLayout } from "./layout";
+import {
+  goneFrom,
+  PAGE,
+  readOlder,
+  readOpened,
+  readThreads,
+  roomsMoved,
+  selectThread,
+  setFilters,
+  setSort,
+  setThreadsOpen,
+  showRoomThread,
+  toggleThreads,
+  useListing,
+  useThreads,
+  type Listing,
+} from "./store";
+import "../styles/threads.css";
+
+// The Threads view (DW-1231): every thread in one list beside main, the one
+// picked open beside it, folded to a slim bar of its own when closed.
+
+/** Where the view sits now, from the window, the sidebar and what's open. */
+export const useThreadsLayout = (): ThreadsLayout => {
+  const open = useThreads((s) => s.open);
+  const picked = useThreads((s) => s.selected !== null);
+  const window = useWindowWidth();
+  const side = useSideWidth((s) => s.width);
+  return layoutOf({ open, picked, window, side });
+};
+
+/** Keeps the list read, every source on start and as the roster and hubs
+ *  change, and ⌘\ opening and closing the view. */
+function useThreadsFeed(): void {
+  const roster = useChat((s) => s.roster);
+  const features = useChat((s) => s.hubFeatures);
+  const local = useDesk((s) => s.connected);
+  useEffect(() => readThreads(), [roster, features, local]);
+  useEffect(() => {
+    const heard = (e: DeskEvent) => e.type === "roomMessage" && e.message.threadId && roomsMoved();
+    deskListeners.add(heard);
+    return () => void deskListeners.delete(heard);
+  }, []);
+  useAppShortcut("toggleThreads", toggleThreads, true, { fromFields: "composers" });
+}
+
+const TABS: readonly { tab: Tab; label: string; marked?: true; anchored?: true }[] = [
+  { tab: "all", label: "All" },
+  { tab: "needs", label: "Needs you", marked: true },
+  { tab: "running", label: "Running" },
+  { tab: "mine", label: "Mine", anchored: true },
+  { tab: "finished", label: "Finished", marked: true },
+];
+
+const WHERES: readonly { where: Where; label: string }[] = [
+  { where: "all", label: "Everywhere" },
+  { where: "main", label: "Main" },
+  { where: "dm", label: "Other agents" },
+  { where: "room", label: "Rooms" },
+  { where: "slack", label: "Slack" },
+  { where: "retired", label: "Old channels" },
+];
+
+const SORTS: readonly { sort: Sort; label: string }[] = [
+  { sort: "newest", label: "Newest activity" },
+  { sort: "oldest", label: "Oldest" },
+  { sort: "replies", label: "Most replies" },
+];
+
+const ORIGIN_ICONS: Readonly<Record<Origin, ReactNode>> = {
+  main: <path d="M4 5h16v11H9l-5 4z" />,
+  dm: <path d="M4 5h16v11H9l-5 4zM9 10h6" />,
+  slack: <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />,
+  retired: (
+    <>
+      <rect x="3" y="4" width="18" height="5" rx="1" />
+      <path d="M5 9v10h14V9M10 13h4" />
+    </>
+  ),
+  room: (
+    <>
+      <circle cx="9" cy="9" r="3" />
+      <circle cx="16" cy="10" r="2.5" />
+      <path d="M3 19c1-3 3.5-4.5 6-4.5s5 1.5 6 4.5M15 14.5c2.5 0 4.5 1.5 5.5 4.5" />
+    </>
+  ),
+};
+
+const Icon = ({ children, size = 14 }: { children: ReactNode; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {children}
+  </svg>
+);
+
+const ThreadsIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M4 4h12v9H8l-4 3z" />
+    <path d="M10 16v1h6l4 3V9h-2" />
+  </Icon>
+);
+
+function MarkPill({ mark }: { mark: ThreadRow["mark"] }) {
+  return mark ? <span className={`status-chip status-chip-sm tone-${MARK_TONES[mark]} thread-mark`}>{MARK_WORDS[mark]}</span> : null;
+}
+
+const ThreadLine = memo(function ThreadLine({ row, on }: { row: ThreadRow; on: boolean }) {
+  return (
+    <button
+      type="button"
+      className={`threads-row${on ? " on" : ""}${row.unread ? " unread" : ""}`}
+      aria-current={on ? "true" : undefined}
+      aria-label={`${row.name}${row.unread ? `, ${row.unread} unread` : ""}${row.mark ? `, ${MARK_WORDS[row.mark]}` : ""}, ${row.where}`}
+      onClick={() => selectThread(row.ref)}
+    >
+      <span className="threads-dot" aria-hidden="true" />
+      <span className="threads-origin" role="img" aria-label={row.where} title={row.where}>
+        <Icon>{ORIGIN_ICONS[row.origin]}</Icon>
+      </span>
+      <span className="threads-who">{row.who}</span>
+      <span className="threads-text">
+        <span className="threads-name">{row.name}</span>
+        {row.snippet && <span className="threads-snippet"> · {row.snippet}</span>}
+      </span>
+      <MarkPill mark={row.mark} />
+      <span className="threads-time">{clockOf(row.lastAt)}</span>
+    </button>
+  );
+});
+
+/** Picks one of `options`, drawn as the view's filter buttons are. */
+function Pick<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: readonly { value: T; label: string }[]; onPick: (v: T) => void }) {
+  return (
+    <span className="threads-select">
+      <select aria-label={label} value={value} onChange={(e) => onPick(e.target.value as T)}>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+const plural = (n: number, complete: boolean) => `${n}${complete ? "" : "+"} thread${n === 1 && complete ? "" : "s"}`;
+
+/** The list: tabs, filters, and the rows under their days. */
+function ThreadList({ listing, width }: { listing: Listing; width: number | null }) {
+  const filters = useThreads((s) => s.filters);
+  const sort = useThreads((s) => s.sort);
+  const selected = useThreads((s) => s.selected);
+  const now = useMinute();
+  const counts = useMemo(() => tabCounts(listing.shown), [listing.shown]);
+  const shown = useMemo(() => sortRows(filterRows(listing.shown, filters), sort), [listing.shown, filters, sort]);
+  const groups = useMemo(() => (sort === "replies" ? [{ label: "", rows: shown }] : groupByDay(shown, now)), [shown, sort, now]);
+  const tabs = TABS.filter((t) => (!t.marked || listing.marked) && (!t.anchored || listing.anchored));
+  const end = useRef<HTMLDivElement>(null);
+  const wants = !listing.complete && (sort !== "newest" || shown.length < PAGE);
+  useEffect(() => {
+    if (wants) void readOlder();
+  }, [wants, listing.rows.length]);
+  useEffect(() => {
+    const el = end.current;
+    if (!el || listing.complete || typeof IntersectionObserver === "undefined") return;
+    const o = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && void readOlder(), { rootMargin: "400px" });
+    o.observe(el);
+    return () => o.disconnect();
+  }, [listing.complete, listing.rows.length]);
+  return (
+    <section className="threads-list" aria-label="Threads" style={width ? { width } : undefined}>
+      <header className="threads-head">
+        <h1 className="display">Threads</h1>
+        <button type="button" className="threads-close" aria-label="Close Threads" title="Close Threads" onClick={() => setThreadsOpen(false)}>
+          <Icon>
+            <path d="M11 6l-6 6 6 6M19 6l-6 6 6 6" />
+          </Icon>
+          Close
+        </button>
+      </header>
+      <div role="tablist" aria-label="Which threads" className="threads-tabs">
+        {tabs.map((t) => (
+          <button key={t.tab} type="button" role="tab" aria-selected={filters.tab === t.tab} onClick={() => setFilters({ tab: t.tab })}>
+            {t.label}
+            {t.tab !== "finished" && <span className="threads-tab-count">{counts[t.tab]}{listing.complete ? "" : "+"}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="threads-filters">
+        <Pick label="Where" value={filters.where} options={WHERES.map((w) => ({ value: w.where, label: w.label }))} onPick={(where) => setFilters({ where })} />
+        <button type="button" className="threads-toggle" aria-pressed={filters.unreadOnly} onClick={() => setFilters({ unreadOnly: !filters.unreadOnly })}>
+          Unread only
+        </button>
+        <Pick label="Sort" value={sort} options={SORTS.map((s) => ({ value: s.sort, label: s.label }))} onPick={setSort} />
+        <span className="threads-total">{plural(shown.length, listing.complete)}</span>
+      </div>
+      {listing.unreachable.length > 0 && (
+        <p className="threads-note small" role="status">
+          {listing.unreachable.join(", ")} didn’t answer: {listing.unreachable.length === 1 ? "its" : "their"} threads are left out until {listing.unreachable.length === 1 ? "it does" : "they do"}.
+        </p>
+      )}
+      <div className="threads-scroll">
+        {listing.rows.length === 0 && listing.complete ? (
+          <p className="threads-empty">No threads yet. Longer work Desk does for you shows up here.</p>
+        ) : shown.length === 0 && listing.complete ? (
+          <p className="threads-empty">No threads here.</p>
+        ) : (
+          groups.map((g) => (
+            <div key={g.label || "all"} role="group" aria-label={g.label || "Threads"}>
+              {g.label && <h2 className="threads-day">{g.label}</h2>}
+              {g.rows.map((r) => (
+                <ThreadLine key={r.key} row={r} on={sameRef(r.ref, selected)} />
+              ))}
+            </div>
+          ))
+        )}
+        {!listing.complete && (
+          <div ref={end} className="threads-more faint small">
+            Loading more threads…
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** "Running · 2 sessions · 7 replies", or since when nothing ran. */
+const stateLine = (row: ThreadRow): ReactNode => {
+  const replies = `${row.replies} ${row.replies === 1 ? "reply" : "replies"}`;
+  const sessions = row.helper?.sessions ? `${row.helper.sessions} session${row.helper.sessions === 1 ? "" : "s"}` : null;
+  const rest = [row.paused, sessions, replies].filter(Boolean).join(" · ");
+  return row.mark ? (
+    <>
+      <span className={`tone-${MARK_TONES[row.mark]} threads-pane-mark`}>
+        <span className="status-dot" aria-hidden="true" /> {MARK_WORDS[row.mark]}
+      </span>{" "}
+      · {rest}
+    </>
+  ) : (
+    `Last reply ${clockOf(row.lastAt)} · ${rest}`
+  );
+};
+
+/** The thread picked: its name and state, then the thread itself. */
+function ThreadPane({ picked, row, alone }: { picked: ThreadRef; row: ThreadRow | undefined; alone: boolean }) {
+  const agent = useChat((s) => (picked.kind === "dm" ? s.roster.find((a) => agentKey(a) === `${picked.hub}/${picked.agent}`) : undefined));
+  const hub = useChat((s) => (agent ? s.hubs.find((h) => h.id === agent.hubId) : undefined));
+  const room = useDesk((s) => (picked.kind === "room" ? s.rooms[picked.room] : undefined));
+  const roomReady = useDesk((s) => picked.kind === "room" && !!s.timelines[picked.room]?.some((m) => m.id === picked.thread));
+  const opened = useThreads((s) => s.opened);
+  const loadedFirst = useChat((s) => picked.kind === "dm" && !!s.histories[`${picked.hub}/${picked.agent}`]?.messages.some((m) => m.id === picked.parent));
+  const connected = useDesk((s) => s.connected);
+  useEffect(() => {
+    if (picked.kind === "dm" && !loadedFirst) void readOpened(picked);
+  }, [picked, loadedFirst]);
+  useEffect(() => {
+    if (picked.kind === "room" && !roomReady && connected) void showRoomThread(picked.room, picked.thread);
+  }, [picked, roomReady, connected]);
+  const name = row?.name ?? "Thread";
+  return (
+    <section className="threads-pane" aria-label={`Thread ${name}`}>
+      <header className="threads-pane-head">
+        {alone && (
+          <button type="button" className="threads-back" onClick={() => selectThread(null)}>
+            ‹ Threads
+          </button>
+        )}
+        <div className="threads-pane-title">
+          <h2 className="display">{name}</h2>
+          {row && <p className="threads-pane-state small">{stateLine(row)}</p>}
+        </div>
+        {!alone && (
+          <button type="button" className="threads-icon-btn" aria-label="Close thread" title="Close thread" onClick={() => selectThread(null)}>
+            <Icon size={13}>
+              <path d="M6 6l12 12M18 6L6 18" />
+            </Icon>
+          </button>
+        )}
+      </header>
+      {picked.kind === "dm" && agent && hub ? (
+        <DmThreadBody key={refKey(picked)} agent={agent} hub={hub} parent={picked.parent} opened={opened} />
+      ) : picked.kind === "room" && room && roomReady ? (
+        <RoomThreadBody key={refKey(picked)} room={room} thread={picked.thread} />
+      ) : (
+        <p className="threads-empty">Loading the thread…</p>
+      )}
+    </section>
+  );
+}
+
+/** The closed view: a slim bar with the Threads icon, what's unread, and
+ *  what needs you and runs, opening the view. */
+function ThreadsBar({ listing }: { listing: Listing }) {
+  const unread = unreadThreads(listing.shown);
+  const needs = listing.shown.filter((r) => inTab(r, "needs")).length;
+  const running = listing.shown.filter((r) => inTab(r, "running")).length;
+  const last = useThreads((s) => s.selected);
+  const lastName = listing.rows.find((r) => sameRef(r.ref, last))?.name;
+  const keys = useSettings((s) => s.keys.toggleThreads);
+  const said = [`Threads`, unread ? `${unread} unread` : null, keys ? `${shortcutLabel(keys)} opens it` : null].filter(Boolean).join(" · ");
+  const title = lastName ? `${said}\nOpens on ${lastName}, where you left off` : said;
+  return (
+    <aside className="threads-bar" aria-label="Threads, closed">
+      <button type="button" className="threads-bar-open" aria-label={`Open Threads${unread ? `, ${unread} unread` : ""}`} aria-expanded={false} title={title} onClick={() => setThreadsOpen(true)}>
+        <ThreadsIcon size={20} />
+        Threads
+        {unread > 0 && <Badge count={unread} says={`${unread} unread`} />}
+      </button>
+      {(needs > 0 || running > 0) && <span className="threads-bar-rule" aria-hidden="true" />}
+      {needs > 0 && (
+        <span className="threads-bar-count tone-blocked" title={`${needs} need you`}>
+          <span className="status-dot" aria-hidden="true" />
+          {needs}
+          <span className="sr-only"> need you</span>
+        </span>
+      )}
+      {running > 0 && (
+        <span className="threads-bar-count tone-working" title={`${running} running`}>
+          <span className="status-dot" aria-hidden="true" />
+          {running}
+          <span className="sr-only"> running</span>
+        </span>
+      )}
+      <button type="button" className="threads-bar-foot" aria-label="Open Threads" title={title} onClick={() => setThreadsOpen(true)}>
+        »
+      </button>
+    </aside>
+  );
+}
+
+/** The view between Desk's sidebar and main, as `layout` places it. Main
+ *  covered, picking something else in the sidebar brings it back. */
+export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
+  useThreadsFeed();
+  const listing = useListing();
+  const selected = useThreads((s) => s.selected);
+  const dms = useThreads((s) => s.dms);
+  const rooms = useThreads((s) => s.rooms);
+  const rosterRead = useChat((s) => s.rosterRead);
+  const roster = useChat((s) => s.roster);
+  const loaded = useDesk((s) => s.loaded);
+  const roomList = useDesk((s) => s.rooms);
+  const mainKey = useMainKey();
+  const covered = coversMain(layout);
+  const was = useRef(mainKey);
+  useEffect(() => {
+    if (was.current === mainKey) return;
+    was.current = mainKey;
+    if (!covered) return;
+    if (layout.kind === "alone") setThreadsOpen(false);
+    else selectThread(null);
+  }, [mainKey, covered, layout.kind]);
+  const gone =
+    !!selected &&
+    goneFrom(selected, { dms, rooms }, { agents: rosterRead ? new Set(roster.map(agentKey)) : null, rooms: loaded ? new Set(Object.keys(roomList)) : null }, listing.rows);
+  useEffect(() => {
+    if (gone) selectThread(null);
+  }, [gone]);
+  if (layout.kind === "closed") return <ThreadsBar listing={listing} />;
+  const row = selected ? listing.rows.find((r) => sameRef(r.ref, selected)) : undefined;
+  const pane = selected && !gone && (layout.kind !== "beside" || layout.pane);
+  const list = layout.kind !== "alone" || !pane;
+  return (
+    <div className={`threads threads-${layout.kind}`}>
+      {list && <ThreadList listing={listing} width={layout.kind === "alone" ? null : layout.list} />}
+      {pane && <ThreadPane picked={selected} row={row} alone={layout.kind === "alone"} />}
+    </div>
+  );
+}

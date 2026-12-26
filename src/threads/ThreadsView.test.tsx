@@ -1,0 +1,101 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useChat } from "../chat/store";
+import { FEATURES } from "../chat/types";
+import type { ListedThread } from "./list";
+import { useThreads } from "./store";
+import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
+
+// The view between the sidebar and main: folded to its slim bar, open as a
+// list, and back, on whichever hub it lists from.
+
+vi.mock("@workforce/rich", () => ({
+  RichHostProvider: ({ children }: { children: ReactNode }) => children,
+  RichMarkdown: ({ text }: { text: string }) => text,
+}));
+
+const listed = vi.hoisted(() => ({ threads: [] as ListedThread[] }));
+vi.mock("../chat/thread", async (orig) => ({
+  ...(await orig<typeof import("../chat/thread")>()),
+  fetchThreadPage: async () => listed.threads,
+}));
+vi.mock("../chat/history", async (orig) => ({
+  ...(await orig<typeof import("../chat/history")>()),
+  fetchHistory: async () => ({ messages: [], more: false }),
+}));
+
+const at = new Date().toISOString();
+const thread = (parent: string, extra: Partial<ListedThread> = {}): ListedThread => ({
+  parent,
+  replies: 3,
+  lastAt: at,
+  authors: ["agent"],
+  working: false,
+  name: `Name of ${parent}`,
+  snippet: { who: "agent", text: `Latest in ${parent}`, at },
+  mark: null,
+  helper: null,
+  origin: null,
+  unread: null,
+  anchor: null,
+  ...extra,
+});
+
+const hub = (features: string[]) =>
+  useChat.setState({
+    hubs: [{ id: "h", label: "Hub", url: "http://hub.test", local: false }] as never,
+    roster: [{ hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false }] as never,
+    rosterRead: true,
+    hubFeatures: { h: new Set([FEATURES.dmThreads, ...features]) },
+  });
+
+function Dock() {
+  return <ThreadsDock layout={useThreadsLayout()} />;
+}
+
+const fresh = useThreads.getState();
+beforeEach(() => {
+  useThreads.setState(fresh, true);
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+});
+afterEach(cleanup);
+
+describe("ThreadsDock", () => {
+  it("opens from its slim bar, folds back to it, and opens again", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a", { mark: "needs" }), thread("b", { mark: "running" })];
+    render(<Dock />);
+    const bar = await screen.findByRole("complementary", { name: "Threads, closed" });
+    expect(await within(bar).findByText("need you", { exact: false })).toBeTruthy();
+    fireEvent.click(within(bar).getAllByRole("button", { name: /^Open Threads/ })[0]!);
+    expect(await screen.findByText("Name of a")).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Threads, closed" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close Threads" }));
+    expect(useThreads.getState().open).toBe(false);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open Threads/ })[1]!);
+    expect(useThreads.getState().open).toBe(true);
+  });
+
+  it("opens on the list when the last thread open is gone", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "retired-agent", parent: "x" } });
+    render(<Dock />);
+    await act(async () => undefined);
+    expect(useThreads.getState().selected).toBeNull();
+    expect(await screen.findByText("Name of a")).toBeTruthy();
+  });
+
+  it("lists an older hub's threads without the tabs it can't answer", async () => {
+    hub([]);
+    listed.threads = [thread("a", { name: null, snippet: null }), thread("b", { name: null, snippet: null, working: true })];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const tabs = await screen.findByRole("tablist");
+    expect(await within(tabs).findByRole("tab", { name: /Running/ })).toBeTruthy();
+    expect(within(tabs).queryByRole("tab", { name: /Needs you/ })).toBeNull();
+    expect(within(tabs).queryByRole("tab", { name: /Mine/ })).toBeNull();
+    expect(screen.getAllByText("A thread")).toHaveLength(2);
+  });
+});

@@ -108,6 +108,7 @@ export const SHORTCUTS = [
     scope: "app",
     terminal: false,
   },
+  { id: "toggleThreads", name: "Threads", about: "Opens or closes Threads: every thread, beside your conversation.", keys: "Primary+Backslash", scope: "app" },
   { id: "board", name: "Board", about: "Opens the board: the tickets sessions and agents work on.", keys: "Primary+B", scope: "app", terminal: false },
   {
     id: "previousChannel",

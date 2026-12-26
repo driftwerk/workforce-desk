@@ -1,0 +1,26 @@
+#!/bin/sh
+# Every shot the Threads view's PR carries: sh shots.sh <outdir>, with the
+# harness served (npx vite --config preview-harness/threads/vite.config.ts).
+set -e
+cd "$(dirname "$0")"
+out=${1:-shots}
+mkdir -p "$out"
+open_close='document.querySelector(".threads-close").click(); await new Promise(r => setTimeout(r, 400));'
+reopen="$open_close document.querySelector(\".threads-bar-open\").click();"
+for theme in night day; do
+  W=1440 node shoot.mjs "$out" "open-$theme-1440" "theme=$theme&open=1&pick=t-desk-0" "" "list-$theme-1440" "theme=$theme&open=1" "" "closed-$theme-1440" "theme=$theme&pick=t-desk-0" ""
+  W=1100 node shoot.mjs "$out" "open-$theme-1100" "theme=$theme&open=1&pick=t-desk-0" "" "list-$theme-1100" "theme=$theme&open=1" "" "closed-$theme-1100" "theme=$theme" ""
+  W=800 node shoot.mjs "$out" "narrow-thread-$theme-800" "theme=$theme&open=1&pick=t-desk-0" "" "narrow-list-$theme-800" "theme=$theme&open=1" "" "closed-$theme-800" "theme=$theme" ""
+done
+W=1440 node shoot.mjs "$out" \
+  cycle-1-open "open=1" "" \
+  cycle-2-closed "open=1" "$open_close" \
+  cycle-3-reopened "open=1" "$reopen" \
+  room-thread-1440 "open=1&pick=rp-0" "" \
+  long-name-1440 "open=1&pick=t-desk-15" "" \
+  needs-tab-1440 "open=1&tab=needs" "" \
+  scrolled-300-1440 "open=1" 'const s = document.querySelector(".threads-scroll"); for (let i = 0; i < 8; i++) { s.scrollTop = s.scrollHeight; await new Promise(r => setTimeout(r, 500)); }' \
+  empty-1440 "open=1&n=0" "" \
+  empty-closed-1440 "n=0" "" \
+  older-hub-open-1440 "hub=old&open=1&pick=t-desk-0" "" \
+  older-hub-closed-1440 "hub=old" ""

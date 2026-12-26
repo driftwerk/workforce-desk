@@ -1,0 +1,150 @@
+import "@fontsource-variable/bricolage-grotesque";
+import "@fontsource-variable/figtree";
+import "@fontsource-variable/geist-mono";
+import "../../src/styles/app.css";
+import "../../src/styles/crew.css";
+import "../../src/styles/problem.css";
+import "../../src/styles/overview.css";
+import "../../src/styles/floor.css";
+import "../../src/styles/grids.css";
+import "../../src/styles/panels.css";
+import "../../src/styles/attachments.css";
+import "../../src/styles/board.css";
+import "../../src/styles/memory.css";
+import "../../src/styles/session-chrome.css";
+import "../../src/styles/notices.css";
+import "../../src/styles/needs.css";
+import { AGENTS, ago, HISTORY, older, repliesOf, ROOMS, roomThreads, threadsOf } from "./data";
+
+// The Threads view against a fake hub. Query: theme=night|day, hub=old,
+// n=<threads>, open=1, pick=<thread id>, unreadOnly=1.
+
+const q = new URLSearchParams(location.search);
+const OLD = q.get("hub") === "old";
+const N = Number(q.get("n") ?? 300);
+const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
+const FEATURES = OLD ? BASE : [...BASE, "desk.threads"];
+const HUB = "dw";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const real = globalThis.fetch.bind(globalThis);
+const lists = Object.fromEntries(AGENTS.map((a) => [a.id, threadsOf(a.id, N)]));
+
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
+  if (url.origin === location.origin) return real(input, init);
+  const path = url.pathname;
+  const m = /^\/api\/desk\/conversations\/([^/]+)(\/threads)?$/.exec(path);
+  if (m && m[2]) {
+    const all = lists[m[1]!] ?? [];
+    if (OLD) return json({ threads: all.slice(0, 200).map(older) });
+    const before = url.searchParams.get("before");
+    const limit = Number(url.searchParams.get("limit") ?? 200);
+    return json({ threads: all.filter((t) => !before || t.last_at < before).slice(0, limit) });
+  }
+  if (m) {
+    const channel = url.searchParams.get("channel");
+    const around = url.searchParams.get("around");
+    if (channel?.startsWith("desk:thread:")) return json({ messages: repliesOf(channel.slice("desk:thread:".length)), more: false });
+    if (around) {
+      const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);
+      return json({ messages: t ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at }] : [], more: false, more_after: false });
+    }
+    return json({ messages: m[1] === "desk" ? HISTORY : [], more: false });
+  }
+  if (path.endsWith("/read")) return json({});
+  if (path === "/api/desk/needs-you") return json({ items: [] });
+  if (path === "/api/desk/notices") return json({ notices: [], unseen: 0 });
+  return json({ error: "Not Found" }, 404);
+}) as typeof fetch;
+
+class HarnessSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(readonly url: string) {
+    setTimeout(() => {
+      this.readyState = 1;
+      this.onopen?.();
+      const channel = new URL(url).searchParams.get("channel") ?? "main";
+      this.onmessage?.({ data: JSON.stringify({ type: "connected", session_id: `s-${channel}`, features: FEATURES }) });
+    }, 0);
+  }
+  send() {}
+  close() {
+    this.readyState = 3;
+  }
+  addEventListener() {}
+  removeEventListener() {}
+}
+globalThis.WebSocket = HarnessSocket as never;
+
+const { createRoot } = await import("react-dom/client");
+const { applyTheme, resolveTheme } = await import("../../src/theme/store");
+const { useChat } = await import("../../src/chat/store");
+const { useDesk } = await import("../../src/hub/store");
+const { useUi } = await import("../../src/shell/ui");
+const { useReads } = await import("../../src/unread/reads");
+const { useSettings } = await import("../../src/settings/store");
+const { Sidebar } = await import("../../src/shell/Sidebar");
+const { Rooms } = await import("../../src/rooms/Rooms");
+const { Stage } = await import("../../src/panels/Stage");
+const { useMainKey } = await import("../../src/shell/mainName");
+const { ThreadsDock, useThreadsLayout } = await import("../../src/threads/ThreadsView");
+const { coversMain } = await import("../../src/threads/layout");
+const { useThreads } = await import("../../src/threads/store");
+
+applyTheme(resolveTheme(q.get("theme") ?? "night", [], true));
+const rooms = roomThreads(N);
+const localHub = {
+  search: async (f: { before?: string }) => rooms.map((r) => ({ roomId: r.reply.roomId, message: r.reply, snippet: r.reply.content })).filter((h) => !f.before || h.message.createdAt < f.before),
+  roomMessage: async (roomId: string, id: string) => rooms.find((r) => r.parent.id === id && r.parent.roomId === roomId)!.parent,
+  roomMessages: async (roomId: string, p: { thread?: string }) => (p.thread ? rooms.filter((r) => r.parent.id === p.thread).map((r) => r.reply) : rooms.filter((r) => r.parent.roomId === roomId).map((r) => r.parent)),
+  unread: async () => ({ rooms: [], sessions: [] }),
+};
+useChat.setState({
+  hubs: [{ id: HUB, label: "This computer", url: "http://dw.test", local: true, revision: "t" }] as never,
+  roster: AGENTS.map((a) => ({ hubId: HUB, id: a.id, name: a.name, model: null, provider: null, isDefault: a.isDefault })) as never,
+  rosterRead: true,
+  hubFeatures: { [HUB]: new Set(FEATURES) } as never,
+});
+useSettings.setState({ threadReplies: [] } as never);
+useReads.setState({ local: {}, dms: {}, loaded: true } as never);
+useDesk.setState({
+  view: "rooms",
+  activeRoom: null,
+  inbox: false,
+  hub: localHub as never,
+  connected: true,
+  loaded: true,
+  rooms: Object.fromEntries(ROOMS.map((r) => [r.id, { id: r.id, name: r.name, members: [], createdAt: ago(9000), updatedAt: ago(10) }])) as never,
+} as never);
+useUi.setState({ dmThreads: {}, channels: {} } as never);
+useChat.getState().openDm(`${HUB}/desk`);
+const pick = q.get("pick");
+useThreads.setState({
+  open: q.get("open") === "1",
+  selected: pick ? (pick.startsWith("rp-") ? { kind: "room", room: rooms.find((r) => r.parent.id === pick)!.parent.roomId, thread: pick } : { kind: "dm", hub: HUB, agent: pick.split("-")[1]!, parent: pick }) : null,
+  filters: { tab: (q.get("tab") as never) ?? "all", where: "all", unreadOnly: q.get("unreadOnly") === "1" },
+});
+
+const noop = () => undefined;
+function Shell() {
+  const layout = useThreadsLayout();
+  const mainKey = useMainKey();
+  return (
+    <div className="app">
+      <div className="titlebar" />
+      <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={noop} />
+      <ThreadsDock layout={layout} />
+      <Stage away={coversMain(layout)} mainKey={mainKey} mainName="Desk" panels={[]} main={<Rooms />} />
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<Shell />);

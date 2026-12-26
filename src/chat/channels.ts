@@ -2,7 +2,7 @@ import { absent } from "./history";
 import { refusal } from "../hub/client";
 import { jsonBody, pairedHub } from "../hub/net";
 import type { ReadPoint } from "../hub/types";
-import { pointFrom, type ConversationRead, type ConversationUnread } from "../hubs/surface";
+import { conversationReadOf, conversationUnreadOf, pointFrom, type ConversationUnread } from "../hubs/surface";
 import type { HubAccount } from "./types";
 
 // A boss's work channels, on a hub with `boss.work_channels`: a conversation
@@ -71,26 +71,8 @@ const STATES: readonly ChannelState[] = ["open", "done", "archived"];
 
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
-const conversationRead = (v: unknown): ConversationRead | null => {
-  const r = v as Record<string, unknown> | null;
-  return r && typeof r.at === "string" ? { at: r.at, message_id: text(r.message_id) } : null;
-};
-
-const unreadOf = (v: unknown): ConversationUnread | null => {
-  const u = v as Record<string, unknown> | null;
-  return u && typeof u.count === "number"
-    ? {
-        count: u.count,
-        for_you: typeof u.for_you === "number" ? u.for_you : 0,
-        first: text(u.first),
-        last: conversationRead(u.last),
-        capped: u.capped === true,
-      }
-    : null;
-};
-
 const pointOf = (v: unknown): ReadPoint | null => {
-  const r = conversationRead(v);
+  const r = conversationReadOf(v);
   return r && pointFrom(r);
 };
 
@@ -128,7 +110,7 @@ const listed = (v: unknown): WorkChannel[] => {
       archivesAt: text(c.archives_at),
       slack: text(c.slack),
       read: pointOf(c.read),
-      unread: unreadOf(c.unread),
+      unread: conversationUnreadOf(c.unread),
     },
   ];
 };

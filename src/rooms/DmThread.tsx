@@ -8,7 +8,7 @@ import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../c
 import { mainKey, threadChannel, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, isCommand, useRepliesInThreads } from "../chat/threadReplies";
 import { useHubCommands } from "../chat/commands";
-import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
+import { agentKey, FEATURES, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
 import { SidePanel, useOutOfSight } from "../panels/Stage";
@@ -346,6 +346,7 @@ export function DmThreadBody({
   channel,
   writing,
   head,
+  opened,
 }: {
   agent: Agent;
   hub: HubAccount;
@@ -354,6 +355,8 @@ export function DmThreadBody({
   channel?: string;
   writing?: string;
   head?: ReactNode;
+  /** The message it is on, read for it where its DM hasn't it loaded. */
+  opened?: ChatMessage | null;
 }) {
   const base = agentKey(agent);
   const key = threadKey(base, parent);
@@ -368,12 +371,13 @@ export function DmThreadBody({
   const convo = useChat((s) => s.conversations[key]);
   const history = useChat((s) => s.histories[key]);
   const summary = useChat((s) => s.threads[base]?.find((t) => t.parent === parent));
-  const first = useChat(
+  const loadedFirst = useChat(
     (s) =>
       s.histories[base]?.messages.find((m) => m.id === parent) ??
       s.conversations[base]?.messages.find((m) => m.id === parent) ??
       s.starting[base]?.find((m) => m.id === parent),
   );
+  const first = loadedFirst ?? opened ?? undefined;
   const read = history?.state === "ready" || history?.state === "absent" || history?.state === "failed";
   const stay = useStayPut(`thread:${key}`, read);
   const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);

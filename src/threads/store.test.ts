@@ -1,0 +1,164 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useChat } from "../chat/store";
+import { FEATURES } from "../chat/types";
+import type { ListedThread, ThreadRow } from "./list";
+import { goneFrom, MOVED_DEBOUNCE_MS, PAGE, readDm, readOlder, selectThread, threadsLast, threadsMoved, threadsOpen, useThreads } from "./store";
+
+// The view's state: open or folded, the thread open, and each agent's
+// threads read a page at a time, or whole from an older hub.
+
+const pages = vi.hoisted(() => ({ calls: [] as { agent: string; before?: string; limit?: number }[], threads: [] as ListedThread[] }));
+const history = vi.hoisted(() => ({ calls: 0 }));
+
+vi.mock("../chat/thread", async (orig) => ({
+  ...(await orig<typeof import("../chat/thread")>()),
+  fetchThreadPage: async (_hub: unknown, agent: string, p: { before?: string; limit?: number }) => {
+    pages.calls.push({ agent, ...p });
+    const all = pages.threads.filter((t) => !p.before || t.lastAt < p.before);
+    return p.limit ? all.slice(0, p.limit) : all;
+  },
+}));
+vi.mock("../chat/history", async (orig) => ({
+  ...(await orig<typeof import("../chat/history")>()),
+  fetchHistory: async () => {
+    history.calls++;
+    return { messages: [{ id: "t-0", role: "user", content: "check the release notes", timestamp: 0 }], more: false };
+  },
+}));
+
+const minute = (n: number) => new Date(Date.UTC(2026, 11, 26, 12) - n * 60_000).toISOString();
+const thread = (i: number, name: string | null = `Thread ${i}`): ListedThread => ({
+  parent: `t-${i}`,
+  replies: 2,
+  lastAt: minute(i),
+  authors: ["agent"],
+  working: false,
+  name,
+  snippet: null,
+  mark: null,
+  helper: null,
+  origin: null,
+  unread: null,
+  anchor: null,
+});
+
+const hubWith = (features: string[]) =>
+  useChat.setState({
+    hubs: [{ id: "h", label: "Hub", url: "http://hub.test", local: false }] as never,
+    roster: [{ hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false }] as never,
+    hubFeatures: { h: new Set(features) },
+  });
+
+const fresh = useThreads.getState();
+beforeEach(() => {
+  useThreads.setState(fresh, true);
+  pages.calls = [];
+  history.calls = 0;
+});
+afterEach(() => vi.useRealTimers());
+
+describe("open and picked", () => {
+  it("opens on the thread picked, keeping what it had loaded for the same one", () => {
+    selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" });
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: { parent: "t-1" } });
+    useThreads.setState({ opened: { id: "t-1" } as never, open: false });
+    selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" });
+    expect(useThreads.getState()).toMatchObject({ open: true, opened: { id: "t-1" } });
+    selectThread(null);
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null, opened: null });
+  });
+
+  it("comes back after a restart folded or open, on the last thread without opening it", () => {
+    useThreads.setState({ open: true, selected: { kind: "room", room: "r", thread: "p" } });
+    const saved = [threadsOpen.read(), threadsLast.read()];
+    useThreads.setState(fresh, true);
+    threadsLast.write(saved[1]);
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { kind: "room", room: "r", thread: "p" } });
+    threadsOpen.write(saved[0]);
+    expect(useThreads.getState().open).toBe(true);
+    threadsLast.write({ kind: "dm", hub: 3 });
+    threadsOpen.write("yes");
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: null });
+  });
+});
+
+describe("readDm", () => {
+  it("reads a page at a time from a hub that pages, and stops at its end", async () => {
+    hubWith([FEATURES.threads]);
+    pages.threads = Array.from({ length: PAGE + 10 }, (_, i) => thread(i));
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: true, oldest: minute(PAGE - 1), state: "ready", paged: true });
+    await readOlder();
+    expect(pages.calls).toEqual([
+      { agent: "kestrel", limit: PAGE },
+      { agent: "kestrel", limit: PAGE, before: minute(PAGE - 1) },
+    ]);
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false, oldest: minute(PAGE + 9) });
+    expect(useThreads.getState().dms["h/kestrel"]!.threads).toHaveLength(PAGE + 10);
+    await readOlder();
+    expect(pages.calls).toHaveLength(2);
+  });
+
+  it("keeps older pages when the newest is read again", async () => {
+    hubWith([FEATURES.threads]);
+    pages.threads = Array.from({ length: PAGE + 5 }, (_, i) => thread(i));
+    await readDm("h/kestrel");
+    await readDm("h/kestrel", true);
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false });
+    expect(useThreads.getState().dms["h/kestrel"]!.threads).toHaveLength(PAGE + 5);
+  });
+
+  it("reads an older hub's list whole, once, and names its threads from the DM", async () => {
+    hubWith([]);
+    pages.threads = [thread(0, null), thread(1)];
+    await readDm("h/kestrel");
+    await readDm("h/kestrel", true);
+    expect(pages.calls).toEqual([{ agent: "kestrel" }]);
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false, paged: false });
+    await vi.waitFor(() => expect(useThreads.getState().anchors["h/kestrel#t-0"]).toEqual({ text: "check the release notes", mine: true }));
+    await readDm("h/kestrel");
+    expect(history.calls).toBe(1);
+  });
+
+  it("reads nothing for an agent no longer listed", async () => {
+    hubWith([FEATURES.threads]);
+    await readDm("h/gone");
+    expect(pages.calls).toEqual([]);
+  });
+});
+
+describe("threadsMoved", () => {
+  it("reads an agent's threads once for a burst of changes", async () => {
+    vi.useFakeTimers();
+    hubWith([FEATURES.dmThreads, FEATURES.threads]);
+    useThreads.setState({ dms: { "h/kestrel": { hub: "h", agent: "kestrel", threads: [], more: false, oldest: null, state: "ready", paged: true } } });
+    pages.threads = [thread(0)];
+    threadsMoved("h", "kestrel");
+    threadsMoved("h");
+    threadsMoved("h", "kestrel");
+    await vi.advanceTimersByTimeAsync(MOVED_DEBOUNCE_MS - 1);
+    expect(pages.calls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(pages.calls).toHaveLength(1);
+  });
+});
+
+describe("goneFrom", () => {
+  const ref = { kind: "dm", hub: "h", agent: "kestrel", parent: "t-9" } as const;
+  const feed = (more: boolean, state: "ready" | "loading" = "ready") => ({ dms: { "h/kestrel": { hub: "h", agent: "kestrel", threads: [], more, oldest: null, state, paged: true } }, rooms: { replies: [], more: false, oldest: null, state: "ready" as const } });
+  const known = { agents: new Set(["h/kestrel"]), rooms: new Set(["r"]) };
+
+  it("is gone only once settled without it", () => {
+    expect(goneFrom(ref, feed(false), known, [])).toBe(true);
+    expect(goneFrom(ref, feed(true), known, [])).toBe(false);
+    expect(goneFrom(ref, feed(false, "loading"), known, [])).toBe(false);
+    expect(goneFrom(ref, feed(false), known, [{ ref } as ThreadRow])).toBe(false);
+  });
+
+  it("is gone with its agent or room, unknown while those aren't read", () => {
+    expect(goneFrom(ref, feed(true), { agents: new Set(), rooms: null }, [])).toBe(true);
+    expect(goneFrom({ kind: "room", room: "x", thread: "p" }, feed(true), known, [])).toBe(true);
+    expect(goneFrom({ kind: "room", room: "x", thread: "p" }, feed(true), { agents: null, rooms: null }, [])).toBe(false);
+  });
+});
