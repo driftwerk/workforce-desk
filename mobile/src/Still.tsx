@@ -39,7 +39,7 @@ export function Still({ asks, className, children }: { asks: string; className: 
   useLayoutEffect(() => {
     const answers = box.current!;
     const page = scrollerOf(answers);
-    const unwatch = watch(answers, (button) => {
+    watch(answers, (button) => {
       look();
       return stood.current.get(button);
     });
@@ -54,7 +54,6 @@ export function Still({ asks, className, children }: { asks: string; className: 
     return () => {
       sizes.disconnect();
       parts.disconnect();
-      unwatch();
     };
   }, [look]);
 

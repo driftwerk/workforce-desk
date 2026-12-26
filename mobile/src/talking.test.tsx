@@ -90,10 +90,12 @@ beforeEach(async () => {
   native.speech = speech(3, { type: "ready" });
   hub = new SharedHub({ sam: { ...nobody(), bosses: [boss(), boss({ agent: "juno", name: "Juno", scope: { kind: "group", group: "web" } as never })] } });
   native.add(computer("mac"), hub.as("sam"));
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
 });
 afterEach(() => {
   cleanup();
   stop();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

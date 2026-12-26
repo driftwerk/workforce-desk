@@ -356,6 +356,32 @@ describe("a tap on an answer", () => {
     expect(said()).toBeUndefined();
   });
 
+  it("is told so for as long as it isn’t opened: from another tab, and under Older", async () => {
+    const hub = await opened();
+    const said = async (): Promise<string | null | undefined> => within(await card("Approve deleting build")).queryByRole("alert")?.textContent;
+    const changed = "This changed since you first saw it.";
+    asksOther(hub);
+    expect(await said()).toBe(changed);
+    const tabs = within(screen.getByRole("navigation"));
+    fireEvent.click(tabs.getByRole("button", { name: /Chat/ }));
+    expect(screen.queryByRole("region", { name: "Approve deleting build" })).toBeNull();
+    fireEvent.click(tabs.getByRole("button", { name: /Needs you/ }));
+    expect(await said()).toBe(changed);
+    act(() => hub.change("sam", ({ needs }) => ({ needs: needs.map((n) => ({ ...n, since: ago(9 * DAY) })) })));
+    fireEvent.click(await screen.findByRole("button", { name: /^Older/ }));
+    expect(await said()).toBe(changed);
+    fireEvent.click(screen.getByText("rm -rf build"));
+    expect(await said()).toBeUndefined();
+  });
+
+  it("isn’t told so of one that went and came again", async () => {
+    const hub = await opened();
+    act(() => hub.change("sam", () => ({ needs: [] })));
+    await waitFor(() => expect(cards()).toEqual([]));
+    asksOther(hub);
+    expect(within(await card("Approve deleting build")).queryByRole("alert")).toBeNull();
+  });
+
   it("leaves VoiceOver on the next card, not on its answer", async () => {
     await opened();
     const allow = within(await card("Run npm run lint")).getByRole("button", { name: "Allow once" });
