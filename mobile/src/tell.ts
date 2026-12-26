@@ -175,6 +175,7 @@ export const readLine = takingTurns(async (key: string): Promise<void> => {
   const computer = reached(key);
   if (!computer) return;
   await readOwn(key, computer).catch((e: unknown) => console.warn("a session’s messages couldn’t be read:", e));
+  letGo(key);
 });
 
 /** Lets go of a message once the conversation had the time to show it. */
@@ -196,7 +197,10 @@ const hold = (key: string, m: LineMessage, removed = false): void => {
 
 /** A computer says how a message of the person's to a session stands. */
 export const heardLine = (place: string, m: LineMessage, removed = false): void => {
-  if (m.to.kind === "session" && isOwn(m, m.to.id)) hold(keyOf(place, m.to.id), m, removed);
+  if (m.to.kind !== "session" || !isOwn(m, m.to.id)) return;
+  const key = keyOf(place, m.to.id);
+  hold(key, m, removed);
+  letGo(key);
 };
 
 /** `had` as the session's page shows it apart from the conversation, whose
@@ -249,6 +253,18 @@ const NEVER_THERE = { before: undefined, left: undefined, named: undefined } as 
 
 /** What of `box` its computer isn't seen to have. */
 export const unfound = (box: Outbox, had: readonly LineMessage[] = NO_ROWS): Outbox => box.filter((m) => !foundIn(had, m));
+
+/** What was given back to the person and has come to its computer after all. */
+const lateAt = (key: string): { m: Outgoing; row: LineMessage } | undefined => {
+  const m = boxAt(key).find(isTheirs);
+  const row = m && foundIn(useTells.getState().had[key] ?? NO_ROWS, m);
+  return row && { m, row };
+};
+
+/** Has what waits behind a message go, should that one have come late. */
+const letGo = (key: string): void => {
+  if (lateAt(key)) void sendWaiting(key);
+};
 
 /** How long until a message whose answer was lost would have arrived. */
 const arrivesIn = ({ triedAt }: Outgoing): number => {
@@ -331,6 +347,8 @@ const sendWaiting = async (key: string): Promise<void> => {
   sending.add(key);
   try {
     for (;;) {
+      const late = lateAt(key);
+      if (late) await arrived(key, late.m, late.row);
       const [computer, m] = [reached(key), nextOf(boxAt(key))];
       if (!computer || !m) return;
       const wait = await sendOne(key, computer, m);
@@ -477,9 +495,13 @@ export const restoreTells = async (place: string): Promise<void> => {
   }));
 };
 
-/** Sends what waits for the sessions of a computer that was reached. */
+/** Sends what waits for the sessions of a computer that was reached, and looks
+ *  whether what was given back to the person came late. */
 export const resumeTells = (place: string): void =>
-  new Set((useTells.getState().boxes[place] ?? NONE).map((m) => m.agent)).forEach((id) => void sendWaiting(keyOf(place, id)));
+  new Set((useTells.getState().boxes[place] ?? NONE).map((m) => m.agent)).forEach((id) => {
+    const key = keyOf(place, id);
+    void (boxAt(key).some(isTheirs) ? readLine(key) : sendWaiting(key));
+  });
 
 export const forgetTells = (place: string): void => {
   [...timers].filter(([key]) => partsOf(key).place === place).forEach(([key, timer]) => {
