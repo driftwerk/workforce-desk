@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["audio", "core", "device", "link", "models", "sound", "src-tauri", "talk"]
+members = ["audio", "core", "device", "link", "models", "sound", "src-tauri", "talk", "voice"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,9 +15,12 @@ desk-mobile-core = { path = "core" }
 desk-mobile-link = { path = "link" }
 desk-mobile-models = { path = "models" }
 desk-mobile-sound = { path = "sound" }
+desk-mobile-talk = { path = "talk" }
+desk-mobile-voice = { path = "voice" }
 desk-net = { path = "../crates/desk-net" }
 desk-voice = { path = "../crates/desk-voice" }
 desk-words = { path = "../crates/desk-words" }
+eyre = "0.6.14"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 percent-encoding = "2.3.2"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -27,6 +30,7 @@ thiserror = "2"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
 url = "2.5"
 uuid = { version = "1.12.1", features = ["serde", "v4"] }
 workforce-phone-link = { path = "../../workforce-public-desk/crates/phone-link" }

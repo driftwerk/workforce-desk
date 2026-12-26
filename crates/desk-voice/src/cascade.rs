@@ -43,6 +43,10 @@ enum Input {
     },
     Mode(ListenMode),
     PushToTalk(bool),
+    /// Push-to-talk ends, and what was held isn't wanted.
+    LetGo,
+    /// No more audio comes for now: what is being said is whole.
+    CutOff,
     Speak {
         speech: Speech,
         meanwhile: bool,
@@ -200,6 +204,22 @@ impl Cascade {
         self.send(Input::Mode(mode));
     }
 
+    /// Ends what is being said now, for one who gives it no more audio: its
+    /// turn is over, whatever it breaks off on.
+    pub fn cut_off(&self) {
+        self.send(Input::CutOff);
+    }
+
+    /// Ends push-to-talk, and drops what was held.
+    pub fn let_go(&self) {
+        self.send(Input::LetGo);
+    }
+
+    /// Whether it still listens and speaks: a fault in either ends that for good.
+    pub fn is_running(&self) -> bool {
+        !self.threads.iter().any(JoinHandle::is_finished)
+    }
+
     /// What the conversation holding the microphone hears in.
     pub fn set_claim_hearing(&self, hearing: Hearing) {
         self.send(Input::ClaimHearing(hearing));
@@ -340,6 +360,8 @@ impl Worker {
                 }
             }
             Input::PushToTalk(false) => self.listen(|l, out| l.finish_push_to_talk(now, out)),
+            Input::LetGo => self.listen(|l, out| l.drop_push_to_talk(now, out)),
+            Input::CutOff => self.listen(|l, out| l.cut_off(now, out)),
             Input::Speak { speech, meanwhile } => {
                 self.jobs_given += 1;
                 let id = self.jobs_given;
@@ -417,13 +439,13 @@ impl Worker {
     /// Runs the listener, acting on what it hears as it hears it: barge-in
     /// must not wait for a transcription to finish.
     fn listen(&mut self, f: impl FnOnce(&mut Listener, &mut dyn FnMut(Heard))) {
-        let mut barged = false;
         let (state, events, out, generation) =
             (&self.state, &*self.events, &self.out, &*self.generation);
+        let (given, replying) = (&mut self.given, &mut self.replying);
         f(&mut self.listener, &mut |h| match h {
             Heard::BargeIn => {
-                stop(out, generation, events, StopReason::BargeIn);
-                barged = true;
+                stop(out, generation, events, given, StopReason::BargeIn);
+                *replying = false;
             }
             Heard::Speaking(speaking) => events.hearing(speaking),
             Heard::Transcribing => set_state(state, events, VoiceState::Transcribing),
@@ -437,15 +459,11 @@ impl Worker {
             Heard::Ignored => events.heard(Who::Someone),
             Heard::Notice(message) => events.notice(&message),
         });
-        if barged {
-            self.given.clear();
-            self.replying = false;
-        }
     }
 
     fn silence(&mut self, reason: StopReason) {
-        stop(&self.out, &self.generation, &*self.events, reason);
-        self.given.clear();
+        let (out, generation, events) = (&self.out, &self.generation, &*self.events);
+        stop(out, generation, events, &mut self.given, reason);
         self.replying = false;
     }
 
@@ -481,12 +499,14 @@ fn stop(
     out: &SharedAudioOut,
     generation: &AtomicU64,
     events: &dyn VoiceEvents,
+    given: &mut VecDeque<Given>,
     reason: StopReason,
 ) {
     tracing::info!(reason = reason.name(), "voice: speech stopped");
     generation.fetch_add(1, Ordering::SeqCst);
     out.stop();
     events.stopped(reason);
+    events.dropped(std::mem::take(given).len());
 }
 
 fn set_state(current: &Mutex<VoiceState>, events: &dyn VoiceEvents, state: VoiceState) {

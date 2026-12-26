@@ -94,6 +94,9 @@ jobs:
       run:
         shell: bash
         working-directory: desk/mobile
+    env:
+      # sherpa-onnx's archives, kept out of target/ (see scripts/sherpa-onnx.sh).
+      SHERPA_ONNX_ARCHIVE_DIR: ${{ github.workspace }}/sherpa-onnx
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
@@ -115,12 +118,23 @@ jobs:
       - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
         with:
           tool: cargo-deny@0.20.2
-      - run: cargo fmt --all --check
-      # What Desk's voice is built with on Linux.
+      # Desk's voice is built with ALSA on Linux.
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Read the sherpa-onnx version
+        id: sherpa
+        run: echo "version=$(../scripts/sherpa-onnx.sh version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.SHERPA_ONNX_ARCHIVE_DIR }}
+          key: sherpa-onnx-${{ steps.sherpa.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Speech libraries
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/desk/mobile/target
+        run: ../scripts/sherpa-onnx.sh prepare
+      - run: cargo fmt --all --check
       # The rest is for iOS alone: mobile-ios.yml builds it.
-      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk --all-targets -- -D warnings
-      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk
+      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice --all-targets -- -D warnings
+      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice
       - run: cargo deny --config ../deny.toml check licenses
 
   mac:

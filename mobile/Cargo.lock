@@ -1078,6 +1078,8 @@ dependencies = [
  "desk-mobile-core",
  "desk-mobile-link",
  "desk-mobile-models",
+ "desk-mobile-talk",
+ "desk-mobile-voice",
  "percent-encoding",
  "security-framework",
  "security-framework-sys",
@@ -1181,6 +1183,28 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "desk-mobile-voice"
+version = "0.1.0"
+dependencies = [
+ "desk-mobile-core",
+ "desk-mobile-models",
+ "desk-mobile-sound",
+ "desk-mobile-talk",
+ "desk-voice",
+ "desk-words",
+ "eyre",
+ "futures-util",
+ "humantime",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -4820,6 +4844,7 @@ name = "tauri-plugin-desk-audio"
 version = "0.1.0"
 dependencies = [
  "desk-mobile-sound",
+ "desk-mobile-voice",
  "desk-voice",
  "tauri",
  "tauri-plugin",

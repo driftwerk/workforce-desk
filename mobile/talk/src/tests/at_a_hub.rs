@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::place::{LONG_AGO, Peer, Phone, plain, sentences, settle, typed};
+use crate::place::{LONG_AGO, Peer, Phone, plain, sentences, settle, typed};
 use crate::{Asked, End, Event, OnScreen, Outgoing, Standing, Step};
 
 const FEATURES: [&str; 4] = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
@@ -637,6 +637,7 @@ async fn an_approval_and_a_sign_in_are_asked_for_once() {
     .await;
     let asks = |what, words: &str| Event::Asks {
         what,
+        tool: None,
         words: OnScreen::new(words),
     };
     assert_eq!(

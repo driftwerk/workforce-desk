@@ -209,6 +209,42 @@ fn a_conversation_held_open_goes_through_a_pause_and_ends_a_turn_soon_after() {
 
 #[test]
 #[ignore = "needs the speech models"]
+fn a_turn_cut_off_is_heard_to_its_last_word_and_leaves_nothing_behind() {
+    for text in [
+        "Fix the tests because",
+        "Look at the build and",
+        "Please run it with",
+        "How is the build today?",
+    ] {
+        let now = Instant::now;
+        let mut listener =
+            Listener::held_open(models(), Pace::TALK, Timing::default(), now()).unwrap();
+        listener.set_mode(ListenMode::Open, now());
+        let speech = spoken(text);
+        let end = speech.iter().rposition(|s| s.abs() > 0.02).unwrap();
+        let mut heard = Vec::new();
+        for block in [&silence(1.0), &speech[..end]].concat().chunks(320) {
+            listener.feed(block, now(), &mut |h| heard.push(h));
+        }
+        listener.cut_off(now(), &mut |h| heard.push(h));
+        let said: Vec<_> = heard
+            .drain(..)
+            .filter_map(|h| match h {
+                Heard::Utterance(said) => Some(words(&said.text)),
+                _ => None,
+            })
+            .collect();
+        eprintln!("{text:?} was heard as {said:?}");
+        assert_eq!(said, [words(text)]);
+        for block in silence(3.0).chunks(320) {
+            listener.feed(block, now(), &mut |h| heard.push(h));
+        }
+        assert_eq!(heard, [], "nobody talks any more");
+    }
+}
+
+#[test]
+#[ignore = "needs the speech models"]
 fn a_request_without_a_name_is_not_heard() {
     let audio = [silence(1.0), spoken("What failed overnight?"), silence(2.0)].concat();
     assert_eq!(listen(&mut listener(), &audio), []);

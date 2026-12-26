@@ -4,7 +4,7 @@ import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
-import { answerForm, askAgain, begun, draft, follow, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Aside, type Chat } from "../chat";
+import { answerForm, askAgain, begun, canLetGo, draft, follow, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, sendAgain, shownIn, stopAgent, takeBack, isUnsettledElsewhere, useChats, type Aside, type Chat } from "../chat";
 import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
 import { Icon } from "../icons";
@@ -14,7 +14,7 @@ import { useLines } from "../lines";
 import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
 import { push, useNav } from "../nav";
-import { canTakeBack, isBehind, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
+import { isBehind, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameOf, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
@@ -500,7 +500,7 @@ function Waiting({ place, message: m, named, behind }: { place: Place; message: 
           {m.state === "refused" ? "Try again" : "Send again"}
         </button>
       )}
-      {canTakeBack(m) && (
+      {canLetGo(key, m) && (
         <button type="button" className="link" onClick={() => void takeBack(key, m.id)}>
           {m.state === "unsure" || m.state === "stopped" ? "Leave it" : "Don’t send"}
         </button>

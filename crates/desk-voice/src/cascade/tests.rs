@@ -407,6 +407,10 @@ impl VoiceEvents for Recorded {
         self.tells("said");
     }
 
+    fn dropped(&self, count: usize) {
+        self.tells(format!("dropped {count}"));
+    }
+
     fn stopped(&self, reason: StopReason) {
         self.stopped.lock().unwrap().push(reason);
     }
@@ -988,6 +992,7 @@ fn an_interruption_at_a_pace_is_one_turn_told_as_it_comes() {
         *sim.events.told.lock().unwrap(),
         [
             "playing",
+            "dropped 1",
             "early: hold on a second",
             "early: hold on a second",
             "turn"
@@ -1006,8 +1011,10 @@ fn each_thing_said_is_told_to_begin_and_to_be_over_in_order() {
     sim.wait_for("all of it", |s| told(s).len() >= 5);
     assert_eq!(told(&sim), ["playing", "said", "said", "playing", "said"]);
     sim.engine.speak(LONG_REPLY.into(), None);
+    sim.engine.speak("Four is here.".into(), None);
     sim.wait_for("the next", |s| told(s).len() >= 6);
     sim.engine.stop_speaking();
-    sim.hears_for(1.5);
-    assert_eq!(told(&sim)[5..], ["playing"], "what was stopped wasn't said");
+    sim.engine.speak("Five is here.".into(), None);
+    sim.wait_for("what came after", |s| told(s).len() >= 9);
+    assert_eq!(told(&sim)[5..], ["playing", "dropped 2", "playing", "said"]);
 }

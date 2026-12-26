@@ -74,6 +74,8 @@ pub enum Event {
     /// It waits for the person, who can't answer it here.
     Asks {
         what: Asked,
+        /// The tool it wants to use, where that is known.
+        tool: Option<String>,
         words: OnScreen,
     },
     Ended {

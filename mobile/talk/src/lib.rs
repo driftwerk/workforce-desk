@@ -20,6 +20,8 @@ mod hub;
 mod keep;
 mod line;
 mod messages;
+#[cfg(any(test, feature = "scripted"))]
+pub mod place;
 mod recent;
 mod rows;
 mod speech;
@@ -35,18 +37,17 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use desk_mobile_core::{Why, Wire};
-use serde_json::Map;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep_until, timeout};
 use uuid::Uuid;
 
+pub use clock::Clock;
 pub use event::{Asked, By, End, Event, OnScreen, Step};
 pub use messages::{Outgoing, Standing};
 pub use way::{Coming, Reached, Way};
 
 use asks::Asks;
-use clock::Clock;
 use messages::Message;
 use talk::{Act, Ask, Input, Talk};
 
@@ -125,18 +126,7 @@ impl Conversation {
     /// The person said `text`, as the message `id`. It goes once what was said
     /// before has, and not at all if it can't within 20 seconds.
     pub fn say(&self, id: Uuid, text: &str) {
-        let message = Outgoing {
-            id,
-            agent: self.agent.clone(),
-            text: text.to_owned(),
-            at: humantime::format_rfc3339_millis(SystemTime::now()).to_string(),
-            state: Standing::Waiting,
-            tried: false,
-            why: None,
-            again: None,
-            rest: Map::new(),
-        };
-        self.has(message, true);
+        self.has(Outgoing::said(id, &self.agent, text), true);
     }
 
     /// The person typed `message` in this conversation. It goes in order with

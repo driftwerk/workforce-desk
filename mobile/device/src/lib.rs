@@ -43,6 +43,15 @@ pub enum Style {
     System,
 }
 
+/// How hot the phone is, as iOS has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Heat {
+    Fine,
+    Serious,
+    Critical,
+}
+
 #[derive(Serialize)]
 struct Follow {
     events: Channel,
@@ -101,6 +110,42 @@ impl<R: Runtime> Device<R> {
         });
         self.0
             .run_mobile_plugin::<IgnoredAny>("followActive", Follow { events })
+            .map(drop)
+    }
+
+    /// Tells `hears` whether the app is in front, now and each time that
+    /// changes: it isn't once it was put away or the phone locked, and still is
+    /// where [`Device::follow_active`] speaks of it as covered.
+    pub fn follow_front(&self, hears: impl Fn(bool) + Send + Sync + 'static) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Now {
+            front: bool,
+        }
+        let events = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(now) = body {
+                hears(serde_json::from_str::<Now>(&now)?.front);
+            }
+            Ok(())
+        });
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("followFront", Follow { events })
+            .map(drop)
+    }
+
+    /// Tells `hears` how hot the phone is, now and at each change.
+    pub fn follow_heat(&self, hears: impl Fn(Heat) + Send + Sync + 'static) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Now {
+            heat: Heat,
+        }
+        let events = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(now) = body {
+                hears(serde_json::from_str::<Now>(&now)?.heat);
+            }
+            Ok(())
+        });
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("followHeat", Follow { events })
             .map(drop)
     }
 

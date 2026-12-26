@@ -6,6 +6,10 @@ license-file.workspace = true
 publish.workspace = true
 description = "One spoken conversation with one agent, at a computer or a hub: what is sent, what is heard back, and what is said aloud"
 
+[features]
+# A place that does as a test has it do, for the tests of what talks to one.
+scripted = []
+
 [dependencies]
 bytes = { workspace = true }
 desk-mobile-core = { workspace = true }

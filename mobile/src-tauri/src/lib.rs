@@ -9,13 +9,17 @@ mod keychain;
 mod latest;
 mod models;
 mod pairing;
+mod talk;
 mod workspaces;
 
 use std::sync::Arc;
 
-use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Screen, Sockets};
+use desk_mobile_core::{
+    Calls, Computer, Computers, Front, Hubs, Name, Places, Saved, Screen, Sockets,
+};
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
+use desk_mobile_voice::{Talks, log_filter};
 use latest::Latest;
 use pairing::Pairing;
 use serde::Serialize;
@@ -24,19 +28,24 @@ use tauri::ipc::{Channel, Invoke};
 use tauri::webview::{PageLoadEvent, WebviewWindowBuilder};
 use tauri::{App, AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tauri_plugin_desk_device::{Device, Online, Style};
+use tokio::runtime::Handle;
 use tokio::sync::watch;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
+use tracing_subscriber::util::SubscriberInitExt;
 use url::Url;
 use uuid::Uuid;
 
 type Shared<'a> = State<'a, Arc<Computers>>;
 type Phone<'a> = State<'a, Device<Wry>>;
 
-/// The page being told of the computers, of the hubs and of the speech models.
+/// The page being told of the computers, of the hubs, of the speech models and
+/// of the spoken conversation.
 #[derive(Default)]
 struct Following {
     computers: Latest,
     hubs: Latest,
     models: Latest,
+    talk: Latest,
 }
 
 /// What went wrong, for the page's log.
@@ -89,18 +98,20 @@ fn computer_rename(computers: Shared<'_>, id: Uuid, name: String) -> Command<boo
 }
 
 #[tauri::command]
-fn computer_remove(computers: Shared<'_>, id: Uuid) -> Command {
-    computers.remove(id)
+fn computer_remove(computers: Shared<'_>, talks: talk::Shared<'_>, id: Uuid) -> Command {
+    computers.remove(id)?;
+    talks.removes(id);
+    Ok(())
 }
 
 #[tauri::command]
-fn saved_read(places: State<'_, Places>, place: Uuid, name: Name) -> Command<Option<String>> {
-    places.read(place, name)
+fn saved_read(talks: talk::Shared<'_>, place: Uuid, name: Name) -> Command<Option<String>> {
+    talks.read(place, name)
 }
 
 #[tauri::command]
-fn saved_write(places: State<'_, Places>, place: Uuid, name: Name, value: String) -> Command {
-    places.save(place, name, &value)
+fn saved_write(talks: talk::Shared<'_>, place: Uuid, name: Name, value: String) -> Command {
+    talks.save(place, name, &value)
 }
 
 #[tauri::command]
@@ -150,11 +161,12 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }));
     let saved = Saved::at(computers_folder.join("saved"));
     let phone = models::IPhone(app.handle().clone());
-    let (computers, hubs, models) = block_on(async {
+    let (computers, hubs, models, runtime) = block_on(async {
         (
             Computers::new(Box::new(keychain::Keychain), saved, over_the_relay()),
             Hubs::new(Box::new(keychain::Keychain), &hubs_folder),
             Fetches::new(&voice_folder, SETS, Box::new(phone)),
+            Handle::current(),
         )
     });
     let hears = (
@@ -183,7 +195,24 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(why) = device.follow_active(uncovered) {
         tracing::warn!(error = %why, "the app can't tell when it is used again");
     }
-    app.manage(Places::new(Arc::clone(&computers), Arc::clone(&hubs)));
+    let places = Arc::new(Places::new(Arc::clone(&computers), Arc::clone(&hubs)));
+    let talks = Talks::new(places.clone(), voice_folder.join("times.json"), runtime);
+    let front = Arc::new(Front::default());
+    let hears = (Arc::clone(&front), Arc::clone(&talks));
+    let fronts = move |in_front: bool| {
+        hears.0.is(in_front);
+        hears.1.goes_away(!in_front);
+    };
+    if let Err(why) = device.follow_front(fronts) {
+        tracing::warn!(error = %why, "the app can't tell when it is put away");
+    }
+    let hears = Arc::clone(&talks);
+    if let Err(why) = device.follow_heat(move |heat| hears.is_heated(talk::heat_of(heat))) {
+        tracing::warn!(error = %why, "how hot the phone is can't be followed");
+    }
+    app.manage(front);
+    app.manage(places);
+    app.manage(talks);
     app.manage(computers);
     app.manage(hubs);
     app.manage(models);
@@ -199,6 +228,7 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
                 if load.event() == PageLoadEvent::Started {
                     window.state::<Calls>().forget();
                     window.state::<Sockets>().close_all();
+                    window.state::<Arc<Talks>>().page_goes();
                     if let Err(why) = window
                         .state::<Pairing>()
                         .stop(&window.state::<Device<Wry>>())
@@ -213,24 +243,32 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn on_window(window: &Window<Wry>, event: &WindowEvent) {
-    let (Some(computers), Some(hubs), Some(models)) = (
+    let (Some(computers), Some(hubs), Some(models), Some(talks)) = (
         window.try_state::<Arc<Computers>>(),
         window.try_state::<Arc<Hubs>>(),
         window.try_state::<Arc<Fetches>>(),
+        window.try_state::<Arc<Talks>>(),
     ) else {
         return;
     };
     let (computers, hubs) = (Arc::clone(computers.inner()), Arc::clone(hubs.inner()));
+    if matches!(event, WindowEvent::Resumed) {
+        models.returns();
+        window.state::<Screen>().returns();
+    }
     match event {
         WindowEvent::Suspended => {
             hubs.put_away();
             computers.put_away();
         }
+        // To connect anew would cut an answer short.
+        WindowEvent::Resumed if talks.went_on() => {
+            computers.uncovered();
+            hubs.returns();
+        }
         WindowEvent::Resumed => {
             computers.returns();
             hubs.returns();
-            models.returns();
-            window.state::<Screen>().returns();
             spawn(async move {
                 computers.came_forward();
                 hubs.came_forward();
@@ -268,7 +306,13 @@ fn once(
 
 #[tauri::mobile_entry_point]
 pub fn run() {
-    tracing_subscriber::fmt().with_ansi(false).init();
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_filter(log_filter()),
+        )
+        .init();
     tauri::Builder::default()
         .plugin(tauri_plugin_desk_device::init())
         .plugin(tauri_plugin_desk_audio::init())
@@ -306,6 +350,15 @@ pub fn run() {
             saved_read,
             saved_write,
             style_set,
+            talk::talk_asks,
+            talk::talk_carry_on,
+            talk::talk_end,
+            talk::talk_follow,
+            talk::talk_interrupt,
+            talk::talk_start,
+            talk::talk_taken_back,
+            talk::talk_times,
+            talk::talk_typed,
             workspaces::workspace_approve,
             workspaces::workspace_check,
             workspaces::workspace_connect,

@@ -243,6 +243,7 @@ impl Hub {
             .then(|| {
                 Act::Tell(Event::Asks {
                     what,
+                    tool: None,
                     words: OnScreen::new(words),
                 })
             })
