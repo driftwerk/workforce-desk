@@ -4,10 +4,11 @@ use desk_mobile_core::{Front, Hubs, Places};
 use desk_mobile_models::{Fetches, Name};
 use desk_mobile_talk::{Outgoing, Reached};
 use desk_mobile_voice::{
-    Asked, Heat, Listening, Person, Refusal, Refused, SharedSound, Start, Talks, Times, View, load,
+    Asked, Ending, Heat, Listening, Person, Refusal, Refused, SharedSound, Start, Talks, Times,
+    View, When, load,
 };
 use tauri::async_runtime::spawn;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_desk_audio::Audio;
 use tauri_plugin_desk_device::Heat as OfPhone;
@@ -36,6 +37,8 @@ pub fn talk_start(
     agent: String,
     held: Vec<Outgoing>,
     listens: Option<Listening>,
+    page: Uuid,
+    at: u64,
 ) -> Result<(), Refusal> {
     let places = Arc::clone(app.state::<Arc<Places>>().inner());
     if !places.has(place) {
@@ -51,6 +54,7 @@ pub fn talk_start(
         agent,
         listens,
         held,
+        when: When { page, at },
     };
     app.state::<Arc<Talks>>().start(
         start,
@@ -60,9 +64,15 @@ pub fn talk_start(
     )
 }
 
+/// It takes the request itself, `{page, at, asks}`: whatever is wrong with that,
+/// the microphone goes off. `at` counts among what the page asked for, by which
+/// it is told which conversation is meant.
 #[tauri::command]
-pub fn talk_end(talks: Shared<'_>, page: Uuid, asks: Vec<Asked>) {
-    talks.page_ends(page, asks);
+pub fn talk_end(talks: Shared<'_>, request: Request<'_>) {
+    talks.end(match request.body() {
+        InvokeBody::Json(said) => said.into(),
+        InvokeBody::Raw(_) => Ending::default(),
+    });
 }
 
 #[tauri::command]
