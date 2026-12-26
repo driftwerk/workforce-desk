@@ -889,6 +889,31 @@ async fn an_end_said_again_never_ends_the_next_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_ended_before_its_start_came_never_begins_and_the_next_does() {
+    for next in [
+        When { page: PAGE, at: 4 },
+        // The page loaded anew, and counts from the start.
+        When {
+            page: Uuid::from_u128(2),
+            at: 0,
+        },
+    ] {
+        let mut test = Test::new();
+        test.begun = When { page: PAGE, at: 3 };
+        test.talks.end(ends(PAGE, 4, json!([])));
+        // One before it, said again and late, changes nothing.
+        test.talks.end(ends(PAGE, 2, json!([])));
+        let refused = test.starts("scout", Vec::new(), &["Hi"]).unwrap_err();
+        assert_eq!(refused.code, Refused::NotOver);
+        assert!(test.talks.shown().borrow().is_none());
+        test.begun = next;
+        test.starts("scout", Vec::new(), &["Hi"]).unwrap();
+        test.connects().await;
+        test.comes_to(Phase::Listening).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_end_that_cant_be_read_ends_it() {
     for said in [json!(null), json!({ "page": 7, "at": "x", "asks": {} })] {
         let (test, _peer) = Test::talking(&["Hi"]).await;

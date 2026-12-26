@@ -40,6 +40,7 @@ const KEPT_SHOWN: usize = 10;
 
 const ANOTHER: &str = "Another conversation is going on.";
 const NOT_OVER_YET: &str = "The last conversation isn't over yet. Try again in a moment.";
+const ENDED_BEFORE: &str = "This conversation was ended before it began.";
 const NO_PAGE: &str = "This page isn't there any more.";
 const NONE: &str = "No conversation is going on.";
 
@@ -122,6 +123,8 @@ pub struct Talks {
     held: Held,
     times: Arc<TimesKept>,
     open: Mutex<Option<Open>>,
+    /// The last time a page ended one, which may be known before it began.
+    ended: Mutex<Option<When>>,
     heat: Mutex<Heat>,
     /// The page there is, once it follows the conversation.
     page: Mutex<Option<Page>>,
@@ -143,6 +146,7 @@ impl Talks {
             held: Held::new(keeps),
             times: Arc::new(TimesKept::at(times)),
             open: Mutex::default(),
+            ended: Mutex::default(),
             heat: Mutex::default(),
             page: Mutex::default(),
             is_away: Mutex::default(),
@@ -175,6 +179,9 @@ impl Talks {
             when,
         } = start;
         let mut open = locked(&self.open);
+        if locked(&self.ended).is_some_and(|ended| when.is_before(ended)) {
+            return Err(Refusal::new(Refused::NotOver, ENDED_BEFORE));
+        }
         if let Some(open) = open.as_mut().filter(|open| !open.runs.is_finished()) {
             let not_over = || Refusal::new(Refused::NotOver, NOT_OVER_YET);
             if open.inputs.is_closed() {
@@ -295,6 +302,10 @@ impl Talks {
     /// off once this is back, whatever still runs. What wasn't answered yet is
     /// done first: once the loop knows of the end, it can come too late.
     pub fn end(&self, Ending { when, asks }: Ending) {
+        if let Some(when) = when {
+            let mut ended = locked(&self.ended);
+            *ended = Some(ended.filter(|last| when.is_before(*last)).unwrap_or(when));
+        }
         let page = locked(&self.page).as_ref().map(|page| page.id);
         let is_meant = |open: &&Open| {
             !open.inputs.is_closed() && when.is_none_or(|when| open.is_meant(when, page))
