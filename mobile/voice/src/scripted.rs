@@ -90,6 +90,11 @@ impl Phone {
         plays.into_iter().for_each(|done| done(Ended::Cut));
     }
 
+    /// How much it was given to say that hasn't ended.
+    pub fn still_plays(&self) -> usize {
+        self.plays.lock().unwrap().len()
+    }
+
     /// What is being said ends; whether anything was.
     pub fn plays_out(&self) -> bool {
         let done = self.plays.lock().unwrap().pop_front();
@@ -115,7 +120,8 @@ impl Sound for Phone {
         if !matches!(self.is_now(), State::Running { .. }) {
             return done(Ended::Cut);
         }
-        self.said.lock().unwrap().push(samples[0]);
+        let mut said = self.said.lock().unwrap();
+        said.push(samples[0]);
         self.plays.lock().unwrap().push_back(done);
     }
 

@@ -197,11 +197,14 @@ impl Test {
     /// the last.
     async fn reads(&self, texts: &[&str]) {
         until(&texts.join(" "), || {
-            let read = self.read();
-            if read.len() < texts.len() {
+            // Looked at first: the last may come at any moment.
+            let plays = self.phone.still_plays() > 0;
+            let has_last = self.read().len() >= texts.len();
+            let is_last = has_last && self.phone.still_plays() == 1;
+            if plays && !is_last {
                 self.phone.plays_out();
             }
-            (read.len() >= texts.len()).then_some(())
+            is_last.then_some(())
         })
         .await;
         assert_eq!(self.read(), texts);
@@ -253,7 +256,6 @@ async fn what_a_call_cuts_is_read_out_again_after_it_and_nothing_twice() {
         .await;
     test.reads(&["It is all green.", "Nothing is waiting."])
         .await;
-    assert!(test.phone.plays_out());
     until("the second", || {
         (test.view().saying.as_deref() == Some("Nothing is waiting.")).then_some(())
     })
@@ -564,8 +566,16 @@ async fn let_go_and_ended_at_once_what_was_held_is_left_to_the_person() {
     test.talks.asks(Person::Hold(false)).unwrap();
     test.talks.end();
     test.comes_to(Phase::Ended).await;
-    assert_eq!(test.saved(), [(text.to_owned(), Standing::Refused)]);
-    assert!(test.place.said().is_empty());
+    let saved = test.saved();
+    let [(said, stands)] = &saved[..] else {
+        panic!("{saved:?}");
+    };
+    assert_eq!(said, text);
+    // Its words may be known, and sent, before the end is.
+    match test.place.said().is_empty() {
+        true => assert_eq!(*stands, Standing::Refused),
+        false => assert!(matches!(stands, Standing::Unsure | Standing::Kept)),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -640,7 +650,7 @@ async fn begun_on_a_phone_too_hot_it_says_so_and_ends() {
 }
 
 /// A sound that has the loop panic once it is told to mute.
-struct Breaks(Arc<Phone>);
+struct Breaks(Arc<Phone>, Mutex<std::sync::mpsc::Receiver<()>>);
 
 impl crate::Sound for Breaks {
     fn state(&self) -> watch::Receiver<State> {
@@ -659,6 +669,7 @@ impl crate::Sound for Breaks {
         self.0.lag()
     }
     fn mute(&self, _on: bool) {
+        let _ = self.1.lock().unwrap().recv();
         panic!("as a test asked");
     }
     fn carry_on(&self) {
@@ -679,14 +690,16 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         listens: Listening::Open,
         held: vec![typed("Held.")],
     };
-    let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone)));
+    let (breaks, at) = std::sync::mpsc::channel();
+    let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone), Mutex::new(at)));
     let reader = Arc::clone(&test.reader);
     let loads = move |events, opens| Ok(Loaded::new(loads(&["Hi"], &reader, events, opens)?, ()));
     let way = place::way(&test.place);
     test.talks.start(start, way, || Ok(sound), loads).unwrap();
     test.comes_to(Phase::Listening).await;
     test.talks.asks(Person::Mute(true)).unwrap();
-    let _ = test.talks.asks(Person::Typed(typed("Typed.")));
+    test.talks.asks(Person::Typed(typed("Typed."))).unwrap();
+    breaks.send(()).unwrap();
     let ended = test.comes_to(Phase::Ended).await;
     assert_eq!(test.phone.is_now(), State::Off);
     assert_eq!(ended.why, Some(Reason::Ended(End::Failed)));
