@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use desk_mobile_core::{Unanswered, Why, Wire};
@@ -408,7 +408,7 @@ pub fn typed(text: &str) -> Outgoing {
         "id": Uuid::new_v4(),
         "agent": "scout",
         "text": text,
-        "at": "2026-12-25T21:00:00.000Z",
+        "at": humantime::format_rfc3339_millis(SystemTime::now()).to_string(),
         "state": "waiting",
         "tried": false,
     }))

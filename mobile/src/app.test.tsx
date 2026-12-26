@@ -1793,6 +1793,18 @@ describe("choosing an agent", () => {
       expect(shown().slice(2, 7)).toEqual(["Said 2", "Said 3", "Stopped one", "Stopped", "Said 4"]);
     });
 
+    it("is where one that wasn’t sent is once that is read, which is below what is shown until then", async () => {
+      const old = Array.from({ length: 60 }, (_, i) => row(`m${i}`, "assistant", `Said ${i}`, NOW));
+      const hub = crew({ messages: old });
+      native.saved.set("mac/outbox", JSON.stringify([{ id: "s1", agent: "desk", text: "Said to it", at: NOW, state: "refused", tried: false, after: "m3" }]));
+      await begin(hub, "Said 59");
+      expect(shown().slice(-3)).toEqual(["Said 59", "Said to it", "Not sent"]);
+      press("Earlier messages");
+      await screen.findByText("Said 0");
+      expect(shown().slice(2, 7)).toEqual(["Said 2", "Said 3", "Said to it", "Not sent", "Said 4"]);
+      expect(shown().at(-1)).toBe("Said 59");
+    });
+
     it("stays after one written before it that the phone reads only later", async () => {
       const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW)] });
       await begin(hub, "Hello");

@@ -9,7 +9,7 @@ use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use crate::place::{Meets, Peer, Phone, plain, sentences, settle, stood, typed};
-use crate::{Asked, By, End, Event, Outgoing, Standing, Step};
+use crate::{Asked, By, End, Event, OnScreen, Outgoing, Standing, Step};
 
 const STOP: &str = "POST /api/desk/dm/scout/stop";
 const LISTEN: &str = "/api/desk/dm/scout/listen";
@@ -1039,15 +1039,16 @@ async fn what_waits_for_the_person_is_told_of_once() {
     let connect = json!({ "kind": "chatgpt", "agent_id": "scout", "reason": "Scout runs on your account.", "resumes": true });
     let signs = frame("connect_prompt", json!({ "connect_prompt": connect }));
     says(&peer, [allows.clone(), allows, signs.clone(), signs]).await;
-    let asks = |what, words: &str| Event::Asks {
+    let asks = |what, tool: Option<&str>, words: &str| Event::Asks {
         what,
-        words: words.into(),
+        tool: tool.map(str::to_owned),
+        words: OnScreen::new(words),
     };
     assert_eq!(
         phone.told().await,
         [
-            asks(Asked::Approval, "exec.run"),
-            asks(Asked::SignIn, "Scout runs on your account.")
+            asks(Asked::Approval, Some("exec.run"), "exec.run"),
+            asks(Asked::SignIn, None, "Scout runs on your account.")
         ]
     );
 }
@@ -2630,6 +2631,14 @@ async fn a_held_ones_turn_that_ends_as_it_is_said_goes_on_before_its_end() {
     );
 }
 
+fn asks(words: &str) -> Event {
+    Event::Asks {
+        what: Asked::Approval,
+        tool: None,
+        words: OnScreen::new(words),
+    }
+}
+
 fn need(who: (&str, &str), at: Value, ask: &str) -> Value {
     let (kind, id) = who;
     let answer = json!({ "kind": "decide", "at": at });
@@ -2655,10 +2664,6 @@ async fn what_was_asked_while_the_phone_was_away_is_told_once() {
         need(scout, batch, "Send two letters"),
     ]);
     drop(peer);
-    let asks = |words: &str| Event::Asks {
-        what: Asked::Approval,
-        words: words.into(),
-    };
     let peer = listens(&mut phone, json!([])).await;
     assert_eq!(
         plain(phone.told().await),
@@ -2671,9 +2676,98 @@ async fn what_was_asked_while_the_phone_was_away_is_told_once() {
     );
     says(&peer, [frame("resync", json!({ "messages": [] }))]).await;
     assert_eq!(plain(phone.told().await), []);
+    says(
+        &peer,
+        [frame("permission_prompt", json!({ "request_id": "d" }))],
+    )
+    .await;
+    assert_eq!(plain(phone.told().await), [], "it was told with its batch");
     let read = phone.place.asked("GET /api/desk/floor?day=");
     assert_eq!(read.len(), 3);
-    assert!(read[0].what.ends_with('Z'));
+    let day = read[0].what.rsplit('=').next().unwrap();
+    let day = humantime::parse_rfc3339(day).unwrap();
+    let ago = std::time::SystemTime::now().duration_since(day).unwrap();
+    assert!(
+        ago > Duration::from_secs(60 * 60),
+        "a phone's clock may be fast"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batch_isnt_told_again_when_one_of_it_was() {
+    let mut phone = Phone::at(false);
+    let batch = json!({ "kind": "batch", "requestIds": ["a", "b"] });
+    phone
+        .place
+        .waits(vec![need(("agent", "scout"), batch, "Send two letters")]);
+    let peer = signals(&mut phone).await;
+    drop(peer);
+    let peer = listens(&mut phone, json!([])).await;
+    let told = plain(phone.told().await);
+    assert_eq!(told, [Event::Connected, asks("Send two letters")]);
+    drop(peer);
+    let more = json!({ "kind": "batch", "requestIds": ["b", "c"] });
+    phone
+        .place
+        .waits(vec![need(("agent", "scout"), more, "Send two letters")]);
+    let _peer = listens(&mut phone, json!([])).await;
+    assert_eq!(
+        plain(phone.told().await),
+        [Event::Lost, Event::Connected]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_is_asked_for_again_in_one_connection_when_it_cant_be_read() {
+    let (mut phone, peer) = connected().await;
+    let asked = |phone: &Phone| phone.place.asked("GET /api/desk/floor").len();
+    let passes = async |seconds: u64| {
+        for _ in 0..seconds {
+            peer.say(frame("pong", json!({}))).await;
+            sleep(Duration::from_secs(1)).await;
+        }
+        settle().await;
+    };
+    assert_eq!(asked(&phone), 1);
+    for (after, times) in [(13, 1), (4, 2), (56, 2), (6, 3), (54, 3)] {
+        passes(after).await;
+        assert_eq!(asked(&phone), times, "{after} s later");
+    }
+    let one = json!({ "kind": "prompt", "requestId": "a" });
+    phone
+        .place
+        .waits(vec![need(("agent", "scout"), one, "Run ls")]);
+    passes(10).await;
+    assert_eq!(plain(phone.told().await), [asks("Run ls")]);
+    passes(200).await;
+    assert_eq!(asked(&phone), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_became_of_a_message_before_the_conversation_isnt_told_again() {
+    for (state, stand, replies) in [
+        (Standing::Unsure, "answered", &["r"][..]),
+        (Standing::Refused, "answered", &["r"]),
+        (Standing::Unsure, "failed", &["r"]),
+    ] {
+        let theirs = Outgoing {
+            state,
+            ..typed("Which?")
+        };
+        let id = theirs.id;
+        let mut phone = Phone::with(false, vec![theirs], |place| {
+            place.keeps(row("r", "Yesterday\u{2019}s answer."));
+        });
+        let mut stands = stood(&id, stand, true);
+        stands["replies"] = json!(replies);
+        let _peer = opened(&mut phone, json!([stands])).await;
+        assert_eq!(
+            plain(phone.told().await),
+            [Event::Connected, Event::Kept { id }]
+        );
+        let outbox = phone.talk.outbox().await;
+        assert_eq!(outbox[0].state, Standing::Kept);
+    }
 }
 
 #[tokio::test(start_paused = true)]

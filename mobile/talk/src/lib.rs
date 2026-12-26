@@ -43,7 +43,7 @@ use tokio::time::{sleep_until, timeout};
 use uuid::Uuid;
 
 pub use clock::Clock;
-pub use event::{Asked, By, End, Event, Step};
+pub use event::{Asked, By, End, Event, OnScreen, Step};
 pub use messages::{Outgoing, Standing};
 pub use way::{Coming, Reached, Way};
 

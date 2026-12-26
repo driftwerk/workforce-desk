@@ -6,7 +6,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::base::Base;
-use crate::event::{End, Event, Step};
+use crate::event::{End, Event, OnScreen, Step};
 use crate::keep::{Needs, PING};
 use crate::line::{Frame, Line, State, Word, cancels, is_to_read, path, sent_as, word_of};
 use crate::messages::{Clock, Message, Outgoing, Standing};
@@ -240,7 +240,13 @@ impl Hub {
         let which = said.request_id.clone().unwrap_or_else(|| words.clone());
         self.asked
             .insert(format!("{} {which}", said.kind))
-            .then_some(Act::Tell(Event::Asks { what, words }))
+            .then(|| {
+                Act::Tell(Event::Asks {
+                    what,
+                    tool: None,
+                    words: OnScreen::new(words),
+                })
+            })
     }
 
     /// The workspace `said` something of the turn under way, which means
@@ -439,6 +445,9 @@ impl Hub {
             return vec![kept];
         };
         self.past.put(id, Past::Over);
+        if self.base.rows.was_before(&row) {
+            return vec![kept];
+        }
         let text = row.text().to_owned();
         let (said, ends) = match row.has_failed() {
             true => (Vec::new(), Event::Failed { id, why: text }),
@@ -755,6 +764,9 @@ impl Talk for Hub {
         };
         acts.extend(self.is_woken(now));
         acts.extend(self.base.expires(self.can_send(), now));
+        self.base
+            .messages
+            .free(|out| out.tried || out.is_recent(date));
         acts.extend(self.sends(now));
         acts
     }

@@ -25,7 +25,8 @@ use crate::{
 };
 
 enum Input {
-    Audio(Vec<f32>, u32),
+    /// From the microphone, and when.
+    Audio(Vec<f32>, u32, Instant),
     Names(Vec<String>),
     /// What each roster name hears in.
     Hearings(HashMap<String, Hearing>),
@@ -131,7 +132,7 @@ impl Cascade {
         let (tx, rx) = channel();
         let audio_tx = tx.clone();
         let out = open(Box::new(move |samples, rate| {
-            let _ = audio_tx.send(Input::Audio(samples.to_vec(), rate));
+            let _ = audio_tx.send(Input::Audio(samples.to_vec(), rate, Instant::now()));
         }))?;
         let generation = Arc::new(AtomicU64::new(0));
         let (jobs_tx, jobs_rx) = channel();
@@ -301,13 +302,14 @@ impl Worker {
     fn handle(&mut self, input: Input) {
         let now = Instant::now();
         match input {
-            Input::Audio(samples, rate) => {
+            Input::Audio(samples, rate, at) => {
                 level(&samples, rate);
                 let resampler = match &mut self.resampler {
                     Some(r) if r.from_rate() == rate => r,
                     slot => slot.insert(Resampler::new(rate, SPEECH_RATE)),
                 };
                 let samples = resampler.process(&samples);
+                self.listener.set_behind(now.duration_since(at));
                 self.listen(|l, out| l.feed(&samples, now, out));
             }
             Input::Names(names) => {

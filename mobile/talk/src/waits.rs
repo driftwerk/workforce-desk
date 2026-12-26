@@ -1,12 +1,16 @@
 //! What waits for the person at a computer, as its Desk lists it.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use desk_mobile_core::Unanswered;
 use desk_mobile_link::Answer;
 use serde::Deserialize;
 
 use crate::talk::{read_of, unread};
+
+/// How far back the day is said to have begun, which has no part in what waits:
+/// a computer answers for no day that is ahead of its own clock.
+const DAY_BEGAN: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// What one answer settles of the approvals an agent waits for.
 pub struct Waiting {
@@ -48,21 +52,22 @@ struct Request {
 }
 
 pub fn target(date: SystemTime) -> String {
-    let day = humantime::format_rfc3339_seconds(date);
+    let day = humantime::format_rfc3339_seconds(date - DAY_BEGAN);
     format!("/api/desk/floor?day={day}")
 }
 
-/// The approvals of `agent` that the `answer` says still wait: none where it
-/// can't be had.
-pub fn on(agent: &str, answer: Result<Answer, Unanswered>) -> Vec<Waiting> {
+/// The approvals of `agent` that the `answer` says still wait, unless it
+/// couldn't be read.
+pub fn on(agent: &str, answer: Result<Answer, Unanswered>) -> Option<Vec<Waiting>> {
     let Some(answer) = answer.ok().filter(|answer| answer.status == 200) else {
         tracing::debug!("what waits for the person couldn't be read");
-        return Vec::new();
+        return None;
     };
     let floor = serde_json::from_slice::<Floor>(&answer.body)
-        .inspect_err(|e| unread("what waits for the person", e));
-    let needs = floor.map_or_else(|_| Vec::new(), |floor| floor.needs);
-    needs
+        .inspect_err(|e| unread("what waits for the person", e))
+        .ok()?;
+    let waiting = floor
+        .needs
         .into_iter()
         .filter_map(|need| read_of::<Need>("something that waits for the person", need))
         .filter(|need| need.who.kind == "agent" && need.who.id == agent)
@@ -74,6 +79,6 @@ pub fn on(agent: &str, answer: Result<Answer, Unanswered>) -> Vec<Waiting> {
                 .chain(answer.at.request_ids)
                 .collect(),
             ask,
-        })
-        .collect()
+        });
+    Some(waiting.collect())
 }
