@@ -272,6 +272,9 @@ final class Microphone {
     letGo()
     try category()
     try session.setPreferredIOBufferDuration(0.02)
+    // iOS then stops the sound itself as headphones go, sooner than it can be
+    // asked to. It isn't so unless it is asked for.
+    if #available(iOS 17, *) { try? session.setPrefersInterruptionOnRouteDisconnect(true) }
     try session.setActive(true)
     let engine = AVAudioEngine()
     self.engine = engine

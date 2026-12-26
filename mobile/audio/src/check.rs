@@ -109,7 +109,7 @@ fn check() -> Checked<String> {
     if cancelling.0.contains("disconnects=") {
         ensure(
             cancelling.has("disconnects=true"),
-            || "iOS was told not to stop the sound as headphones go",
+            || "iOS wouldn't stop the sound as headphones go",
         )?;
     }
 
