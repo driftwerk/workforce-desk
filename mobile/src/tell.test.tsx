@@ -166,6 +166,21 @@ describe("writing to a session", () => {
       expect(told()).toEqual(["Go on|Waiting to go in"]);
     });
 
+    it("waits for its computer to say that it does, once it’s reached again", async () => {
+      const hub = await inNamed();
+      const { useLive } = await import("./live");
+      const says = (lineIds: boolean | null) => act(() => useLive.setState(({ fresh }) => ({ fresh: { ...fresh, mac: { ...fresh.mac!, lineIds } } })));
+      hub.tells.push("lost");
+      await send("Go on");
+      says(null);
+      await pass(12_000);
+      expect(told()).toEqual(["Go on|Seeing whether it arrived…"]);
+      expect(posts(LINE)).toHaveLength(1);
+      says(true);
+      await pass(6_000);
+      expect(rows(hub)).toEqual(["Go on"]);
+    });
+
     it("isn’t fooled by the same words from elsewhere", async () => {
       const hub = await inNamed();
       hub.tells.push("lost");

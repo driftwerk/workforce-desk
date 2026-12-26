@@ -289,7 +289,9 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     await arrived(key, m, there);
     return null;
   }
-  const named = !!useLive.getState().fresh[computer.id]?.lineIds;
+  const keepsIds = useLive.getState().fresh[computer.id]?.lineIds ?? null;
+  if (m.tried && m.named && keepsIds === null) return RETRY_MS;
+  const named = keepsIds === true;
   if (m.tried && !(m.named && named)) {
     // One alike that looks too early may be it after all, by a clock put right.
     const isKnown = (from === null || Date.parse(from) < earliest(m)) && (m.named || alikeIn(own, m).length === 0);

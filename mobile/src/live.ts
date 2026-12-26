@@ -61,13 +61,14 @@ export interface Fresh {
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
-  /** Whether a message to a session goes there under its id, and once. */
-  lineIds: boolean;
+  /** Whether a message to a session goes there under its id, and once; null
+   *  until it has said. */
+  lineIds: boolean | null;
   /** Whether what a session's terminal asks is answered there. */
   questions: boolean;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: false, questions: false };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: false };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
