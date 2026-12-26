@@ -5,8 +5,6 @@
 //! The page is told each hub but never its token: it reaches a hub by id,
 //! through `hub_io`, which adds the token on this side.
 
-use std::collections::BTreeMap;
-
 use desk_core::backend::{Backend, Connection};
 use desk_core::host::Host;
 use desk_core::{LOCAL_HUB_ID, Paths, Secrets, device_token_account, device_token_address_account};
@@ -325,7 +323,7 @@ fn read_ids(paths: &Paths) -> Result<BTreeMap<String, String>> {
     }
 }
 
-fn ids_file(paths: &Paths) -> std::path::PathBuf {
+fn ids_file(paths: &Paths) -> PathBuf {
     paths.root.join("workspace-ids.json")
 }
 
