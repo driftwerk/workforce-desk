@@ -1,10 +1,11 @@
 //! What the person attaches to a message, and the files that agents send: the
 //! page has an id of each, a name and a small picture, and never where it is.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use desk_mobile_core::{Places, Upload, framed, shown_as};
 use serde::Serialize;
@@ -12,6 +13,7 @@ use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Response;
 use tauri_plugin_desk_device::{Picked, Refused, Source};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::{Command, Phone, said};
@@ -41,6 +43,28 @@ pub enum Attaching {
         refused: Vec<Refused>,
     },
     NoCamera,
+}
+
+/// The files on their way to be shown, by what the page calls each opening,
+/// and how to stop them.
+#[derive(Default)]
+pub struct Openings(Mutex<HashMap<Uuid, oneshot::Sender<()>>>);
+
+impl Openings {
+    fn begins(&self, opening: Uuid) -> oneshot::Receiver<()> {
+        let (stops, stopped) = oneshot::channel();
+        self.all().insert(opening, stops);
+        stopped
+    }
+
+    /// Lets go of `opening`, which stops it if it still goes on.
+    fn ends(&self, opening: Uuid) {
+        self.all().remove(&opening);
+    }
+
+    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, oneshot::Sender<()>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A folder for files on their way between iOS and here, gone with this.
@@ -203,21 +227,38 @@ pub async fn file_read(
     Ok(Response::new(framed(answer.status, kind, &answer.body)))
 }
 
-/// Shows the person a file of a conversation, until they close it.
+/// Shows the person a file of a conversation, until they close it, unless its
+/// `opening` is stopped while the file is on its way.
 #[tauri::command]
+#[expect(clippy::too_many_arguments, reason = "each is one the page names")]
 pub async fn file_open(
     device: Phone<'_>,
     places: Shared<'_>,
+    openings: State<'_, Openings>,
     place: Uuid,
     agent: String,
     artifact: String,
     name: String,
+    opening: Uuid,
 ) -> Command {
-    let answer = places.file(place, &agent, &artifact, MOST_OPENED).await?;
+    let stopped = openings.begins(opening);
+    let came = tokio::select! {
+        came = places.file(place, &agent, &artifact, MOST_OPENED) => Some(came),
+        _ = stopped => None,
+    };
+    openings.ends(opening);
+    let Some(answer) = came.transpose()? else {
+        return Ok(());
+    };
     match answer.status {
         200 => show(&device, &name, &answer.body).await,
         status => Err(format!("The file wasn't given: {status}.")),
     }
+}
+
+#[tauri::command]
+pub fn file_open_stop(openings: State<'_, Openings>, opening: Uuid) {
+    openings.ends(opening);
 }
 
 async fn show(device: &Phone<'_>, name: &str, bytes: &[u8]) -> Command {

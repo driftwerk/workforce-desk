@@ -98,6 +98,10 @@ export class StubNative {
   readonly attached = new Map<string, Attached>();
   /** The names of the files shown in the iPhone's own viewer. */
   readonly viewed: string[] = [];
+  /** What a file of a conversation waits for on its way. */
+  opensFile: Promise<void> = Promise.resolve();
+  private opening: string | null = null;
+  private stopsOpening = (): void => undefined;
   /** What the iPhone's own parts were last told to be. */
   style = "system";
   /** The spoken conversation, or the last; its agent's part of the outbox is
@@ -340,8 +344,9 @@ export class StubNative {
     if (!has) return { type: "gone" };
     const answer = await this.online(place).upload?.(agent, has);
     if (!answer) return { type: "tooOld" };
-    if (answer === "lost" || answer.status >= 500) return { type: "later", answered: answer !== "lost" };
-    if (answer.status >= 400) return { type: "refused", status: answer.status, words: (answer.body as { error?: string } | undefined)?.error ?? null };
+    const words = (answer !== "lost" && (answer.body as { error?: string } | undefined)?.error) || null;
+    if (answer === "lost" || answer.status >= 500 || answer.status === 429) return { type: "later", answered: answer !== "lost", moved: false, words: answer !== "lost" && answer.status === 429 ? words : null };
+    if (answer.status >= 400) return { type: "refused", status: answer.status, words };
     return { type: "done", file: answer.body };
   }
 
@@ -425,8 +430,16 @@ export class StubNative {
         return this.uploads(args.place as string, args.agent as string, args.file as string);
       case "files_take_back":
         return this.online(args.place as string).takeBack?.(args.files as string[]);
-      case "file_show":
       case "file_open":
+        this.opening = args.opening as string;
+        await Promise.race([this.opensFile, new Promise<void>((stops) => (this.stopsOpening = stops))]);
+        if (this.opening !== args.opening) return;
+        this.viewed.push(args.name as string);
+        return;
+      case "file_open_stop":
+        if (this.opening === args.opening) this.opening = null;
+        return this.stopsOpening();
+      case "file_show":
         this.viewed.push(args.name as string);
         return;
       case "file_read":

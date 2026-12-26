@@ -322,6 +322,7 @@ pub fn run() {
         .manage(Sockets::default())
         .manage(Pairing::default())
         .manage(Following::default())
+        .manage(files::Openings::default())
         .setup(set_up)
         .on_window_event(on_window)
         .on_web_content_process_terminate(|webview| {
@@ -335,6 +336,7 @@ pub fn run() {
             computer_rename,
             computers_follow,
             files::file_open,
+            files::file_open_stop,
             files::file_read,
             files::file_show,
             files::file_upload,

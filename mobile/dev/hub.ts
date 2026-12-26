@@ -76,7 +76,7 @@ export class SharedHub {
         return said;
       },
       upload: (_agent, { id, name, type, size, preview }) => {
-        if (!this.features.has("desk.phone_files")) return { status: 404 };
+        if (!this.features.has("desk.phone_files")) return { status: 403, body: { error: "A phone can't do that. Do it in Desk on your computer.", code: "phone_not_allowed" } };
         const does = this.takes.shift();
         if (does && does !== "lostAfter") return does;
         const shown = { artifact_id: `at-${id}`, media_type: type, filename: name, size, width: 4, height: 3 };

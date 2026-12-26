@@ -12,7 +12,7 @@ import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
-import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
+import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, sendFiles, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
@@ -89,9 +89,16 @@ export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {},
 
 const TAKES_FILES = "desk.phone_files";
 
-/** Whether files go to and come from `place`; null while a computer hasn't
- *  said. */
-export const useTakesFiles = (place: Place): boolean | null => useLive((s) => isWorkspace(place) || (s.fresh[place.id]?.files ?? null));
+const takesFilesIn = ({ fresh }: Live, id: string): boolean | null => {
+  const place = placeOf(id);
+  return (!!place && isWorkspace(place)) || (fresh[id]?.files ?? null);
+};
+
+/** Whether files go to and come from the place `id`; null while a computer
+ *  hasn't said. */
+export const takesFiles = (id: string): boolean | null => takesFilesIn(useLive.getState(), id);
+
+export const useTakesFiles = ({ id }: Place): boolean | null => useLive((s) => takesFilesIn(s, id));
 
 const NEEDS_EVERY_MS = 60_000;
 
@@ -283,6 +290,7 @@ const hearComputer = (computer: Computer): (() => void) => {
     {
       hello: (features) => {
         freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), files: features.has(TAKES_FILES) });
+        void sendFiles(computer.id);
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },

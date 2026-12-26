@@ -18,6 +18,8 @@ use crate::wire::{Unanswered, Why};
 /// takes in one request, and what comes within one's time.
 const GIVEN_AT_ONCE: usize = 192 * 1024;
 const ASKED_AT_ONCE: usize = 512 * 1024;
+/// How many times in a row a computer is asked for the same part.
+const ASKED_FOR_PART: u32 = 4;
 
 /// What came of giving a place a file.
 #[derive(Debug, PartialEq, Serialize)]
@@ -32,9 +34,20 @@ pub enum Upload {
     /// The phone has it no more.
     Gone,
     /// It couldn't be asked, or can't say: it may be asked again, and whether
-    /// that is what it `answered`, rather than what stands before it.
-    Later { answered: bool },
+    /// that is what it `answered`, rather than what stands before it, in
+    /// `words` for the person. It `moved`, if it has more of it than before.
+    Later {
+        answered: bool,
+        moved: bool,
+        words: Option<String>,
+    },
 }
+
+const UNANSWERED: Upload = Upload::Later {
+    answered: false,
+    moved: false,
+    words: None,
+};
 
 impl Upload {
     fn of(answer: &Answer) -> Self {
@@ -42,16 +55,37 @@ impl Upload {
         match (answer.status, said) {
             (200..=299, Some(file)) if file["artifact_id"].is_string() => Self::Done { file },
             (200..=299, _) | (404 | 405, None) => Self::TooOld,
-            (401, _) => Self::Later { answered: false },
-            (502 | 504, _) => Self::Later { answered: false },
-            (408 | 429 | 500.., _) => Self::Later { answered: true },
+            (401 | 502 | 504, _) => UNANSWERED,
+            (status @ (408 | 429 | 500..), said) => Self::Later {
+                answered: true,
+                moved: false,
+                words: said.filter(|_| status == 429).and_then(words_of),
+            },
             (status @ 400..=499, said) => Self::Refused {
                 status,
-                words: said.and_then(|said| said["error"].as_str().map(str::to_owned)),
+                words: said.and_then(words_of),
             },
-            _ => Self::Later { answered: false },
+            _ => UNANSWERED,
         }
     }
+
+    /// It, of a file that the place has more of than before, if it `moved`.
+    fn once(self, moved: bool) -> Self {
+        match self {
+            Self::Later {
+                answered, words, ..
+            } => Self::Later {
+                answered,
+                moved,
+                words,
+            },
+            other => other,
+        }
+    }
+}
+
+fn words_of(said: Value) -> Option<String> {
+    said["error"].as_str().map(str::to_owned)
 }
 
 impl Places {
@@ -117,11 +151,11 @@ impl Places {
         if !self.is_hub(id) {
             return Ok(match self.computers.link_to(id) {
                 Ok(link) => given(&link, &in_dm(agent, &file.to_string()), name, &bytes).await,
-                Err(_) => Upload::Later { answered: false },
+                Err(_) => UNANSWERED,
             });
         }
         let Some(door) = self.hubs.page_door(id) else {
-            return Ok(Upload::Later { answered: false });
+            return Ok(UNANSWERED);
         };
         let query = form_urlencoded::Serializer::new(String::new())
             .append_pair("channel", "desk")
@@ -129,9 +163,7 @@ impl Places {
             .finish();
         let target = format!("{}?{query}", files_of(agent));
         let answer = door.upload(&target, kind, bytes).await;
-        Ok(answer
-            .as_ref()
-            .map_or(Upload::Later { answered: false }, Upload::of))
+        Ok(answer.as_ref().map_or(UNANSWERED, Upload::of))
     }
 
     /// Has a computer let go of `files` it was given for `agent`, which no
@@ -185,11 +217,13 @@ async fn given(link: &Link, target: &str, name: &str, bytes: &Bytes) -> Upload {
         .append_pair("sha256", &sha256(bytes))
         .finish();
     let mut at = 0;
+    let mut begun_at = None;
     let mut piece = Bytes::new();
     loop {
         let is_asked = piece.is_empty();
+        let moved = begun_at.is_some_and(|begun| at > begun);
         let Ok(answer) = link.give(&format!("{target}?{query}&at={at}"), piece).await else {
-            return Upload::Later { answered: false };
+            return UNANSWERED.once(moved);
         };
         let said: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
         if said["file"]["artifact_id"].is_string() {
@@ -200,9 +234,16 @@ async fn given(link: &Link, target: &str, name: &str, bytes: &Bytes) -> Upload {
         let had = said["had"].as_u64().and_then(|had| had.try_into().ok());
         match had.filter(|had| *had < bytes.len()) {
             Some(had) if had > at || is_asked => at = had,
-            Some(_) => return Upload::Later { answered: true },
-            None => return Upload::of(&answer),
+            Some(_) => {
+                return Upload::Later {
+                    answered: true,
+                    moved,
+                    words: None,
+                };
+            }
+            None => return Upload::of(&answer).once(moved),
         }
+        begun_at.get_or_insert(at);
         piece = bytes.slice(at..bytes.len().min(at + GIVEN_AT_ONCE));
     }
 }
@@ -212,15 +253,30 @@ fn sha256(bytes: &[u8]) -> String {
     hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The part of the file at `target` that begins `at`, asked for again when the
+/// connection was lost on its way.
+async fn part(link: &Link, target: &str, at: usize) -> Result<Answer, Failed> {
+    let mut asked = 1;
+    loop {
+        match link.part(target, at, ASKED_AT_ONCE).await {
+            Err(Failed::Lost | Failed::Late | Failed::NotConnected) if asked < ASKED_FOR_PART => {
+                asked += 1;
+            }
+            answered => return answered,
+        }
+    }
+}
+
 /// The file at `target` of a computer, if it has no more than `most` bytes.
 async fn read(link: &Link, target: &str, most: usize) -> Result<Answer, Failed> {
     let mut whole = BytesMut::new();
     let mut content_type = None;
     loop {
-        let answer = link.part(target, whole.len(), ASKED_AT_ONCE).await?;
+        let answer = part(link, target, whole.len()).await?;
         let is_over = match answer.status {
             206 => answer.body.len() < ASKED_AT_ONCE,
             416 => true,
+            200 if answer.body.len() > most => return Err(Failed::TooLong),
             _ => return Ok(answer),
         };
         if answer.status == 206 {

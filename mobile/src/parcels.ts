@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { keyOf, without } from "./keys";
 import { dropFiles, keepOnlyFiles, readSaved, takeBackFiles, uploadFile, type Attached, type Upload } from "./native";
+import { takesFiles } from "./live";
 import { isOld, leftIn, type Carried, type Outbox } from "./outbox";
 import { isReached, isWorkspace, placeOf } from "./places";
 import { save } from "./saved";
@@ -57,8 +58,8 @@ const MOST_FAILED = 5;
 const WAITED = "It waited for more than a day.";
 const GONE = "This phone no longer has the file. Attach it again.";
 const TOO_OLD = "This workspace is too old to take pictures and files.";
-/** The same of a computer. */
-export const NEEDS_UPDATE = "Desk on your computer needs an update before it can take pictures and files from this phone.";
+/** The same of a computer, which may also have nowhere to keep them. */
+export const TAKES_NONE = "Desk on your computer can’t take pictures and files from this phone yet. If there’s an update for it, that may help.";
 const NOT_THERE = "It isn’t there any more, or can’t take files from a phone.";
 const NO_REASON = "The file wasn’t taken.";
 const CANT_NOW = "It can’t take files just now.";
@@ -94,18 +95,46 @@ const tries = new Map<string, Tries>();
  *  can be. */
 export const goSoon = (place: string): void => parcelsAt(place).forEach(({ id }) => tries.get(id)?.answered === 0 && tries.delete(id));
 
-/** Lets go of `gone`, with what this phone has of their files. */
-const letGo = async (place: string, gone: (p: Parcel) => boolean): Promise<void> => {
-  const going = parcelsAt(place).filter(gone);
-  const files = going.flatMap((p) => p.files.map((f) => f.id));
-  going.forEach((p) => tries.delete(p.id));
-  await change(place, (all) => (all.some(gone) ? all.filter((p) => !gone(p)) : all)).catch(unkept);
-  if (files.length > 0) await dropFiles(place, files).catch((e: unknown) => console.warn("files that aren’t needed any more weren’t deleted yet:", e));
+/** Deletes what this phone has of `files`, but for those of `held` and of the
+ *  messages here. */
+export const dropBut = async (place: string, files: readonly string[], held: ReadonlySet<string>): Promise<void> => {
+  const still = new Set(parcelsAt(place).flatMap((p) => p.files.map((f) => f.id)));
+  const gone = files.filter((id) => !still.has(id) && !held.has(id));
+  if (gone.length > 0) await dropFiles(place, gone).catch((e: unknown) => console.warn("files that aren’t needed any more weren’t deleted yet:", e));
 };
 
-/** Gives a place's outbox, or its spoken conversation, a message whose files
- *  are there. */
-export type HandsOver = (place: string, parcel: Parcel, files: readonly Carried[]) => Promise<void>;
+/** Lets go of `gone`, with what this phone has of their files but for `held`. */
+const letGo = async (place: string, gone: (p: Parcel) => boolean, held: () => ReadonlySet<string> = () => new Set()): Promise<void> => {
+  const going = parcelsAt(place).filter(gone);
+  going.forEach((p) => tries.delete(p.id));
+  await change(place, (all) => (all.some(gone) ? all.filter((p) => !gone(p)) : all)).catch(unkept);
+  await dropBut(place, going.flatMap((p) => p.files.map((f) => f.id)), held());
+};
+
+/** Where a message goes once its files are at its place: its outbox, or its
+ *  spoken conversation. */
+export interface Outlet {
+  takes: (place: string, parcel: Parcel, files: readonly Carried[]) => Promise<void>;
+  /** The files of what is there, which this phone keeps until its place has
+   *  the message. */
+  holds: (place: string) => ReadonlySet<string>;
+}
+
+/** What places said they have since the app was opened. */
+const there = new Set<string>();
+
+/** Whether `place` has what `message` carries, as far as can be told: a
+ *  computer lets go of what no message took in a while, and knows nothing of
+ *  what was given before the phone was paired again. */
+export const isKnownThere = (place: string, { files = [] }: { files?: readonly Carried[] }): boolean => files.every(({ id }) => !id || there.has(`${place}/${id}`));
+
+const isAtComputer = (place: string): boolean => {
+  const at = placeOf(place);
+  return !!at && !isWorkspace(at);
+};
+
+/** `parcel` as one whose files `place` is to be asked for once more. */
+const askedAnew = (place: string, parcel: Parcel): Parcel => (isAtComputer(place) ? { ...parcel, files: parcel.files.map(({ carried: _, ...file }) => file) } : parcel);
 
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
 const going = new Set<string>();
@@ -116,8 +145,7 @@ const carriedAs = (id: string, { artifact_id, media_type, filename, size, width,
 const whyNot = (place: string, came: Exclude<Upload, { type: "done" }>): string => {
   if (came.type === "refused") return came.status === 404 ? NOT_THERE : came.words || NO_REASON;
   if (came.type === "gone") return GONE;
-  const at = placeOf(place);
-  return at && !isWorkspace(at) ? NEEDS_UPDATE : TOO_OLD;
+  return isAtComputer(place) ? TAKES_NONE : TOO_OLD;
 };
 
 /** Gives `file` of a message to its place, or says why that won't have it, or
@@ -125,34 +153,41 @@ const whyNot = (place: string, came: Exclude<Upload, { type: "done" }>): string 
 const carry = async (place: string, { id, agent, files }: Parcel, file: Packed): Promise<void> => {
   const came = await uploadFile(place, agent, file).catch((e: unknown) => {
     console.warn("a file isn’t known to have arrived:", e);
-    return { type: "later", answered: false } as const;
+    return { type: "later", answered: false, moved: false, words: null } as const;
   });
+  // What was on its way as the person let it go may have come after that.
+  if (!isAt(place, id)) return takeBackFrom(place, agent, [file]);
   if (came.type === "done") {
     tries.delete(id);
+    there.add(`${place}/${file.id}`);
     const carried = carriedAs(file.id, came.file);
     return patch(place, id, (p) => ({ files: p.files.map((f) => (f.id === file.id ? { ...f, carried } : f)) }));
   }
-  const was = tries.get(id) ?? { failed: 0, answered: 0 };
+  const was = (came.type === "later" && came.moved ? null : tries.get(id)) ?? { failed: 0, answered: 0 };
   const answered = was.answered + Number(came.type === "later" && came.answered);
   if (came.type === "later" && answered < MOST_FAILED) {
-    if (isAt(place, id)) tries.set(id, { failed: was.failed + 1, answered, until: Date.now() + Math.min(LONGEST_MS, RETRY_MS * 2 ** was.failed) });
+    tries.set(id, { failed: was.failed + 1, answered, until: Date.now() + Math.min(LONGEST_MS, RETRY_MS * 2 ** was.failed) });
     return;
   }
   tries.delete(id);
-  const why = came.type === "later" ? CANT_NOW : whyNot(place, came);
+  const why = came.type === "later" ? (came.words ?? CANT_NOW) : whyNot(place, came);
   return patch(place, id, () => ({ why: files.length > 1 ? `${file.name}: ${why}` : why }));
 };
 
-const goAll = async (place: string, handsOver: HandsOver): Promise<void> => {
+const goAll = async (place: string, outlet: Outlet): Promise<void> => {
   for (;;) {
     await giveBackOldParcels(place);
     const at = placeOf(place);
     if (!at || !isReached(at)) return;
+    const takes = takesFiles(place);
+    // It hasn't said: once it has, they go.
+    if (takes === null) return;
+    if (!takes) return change(place, (all) => (all.some((p) => !p.why) ? all.map((p) => (p.why ? p : { ...p, why: TAKES_NONE })) : all)).catch(unkept);
     const left = parcelsAt(place).filter((p) => !p.why);
     const restsFor = ({ id }: Parcel): number => (tries.get(id)?.until ?? 0) - Date.now();
     const parcel = left.find((p) => restsFor(p) <= 0);
     if (!parcel) {
-      if (left.length > 0) retries.set(place, setTimeout(() => void sendParcels(place, handsOver), Math.min(...left.map(restsFor))));
+      if (left.length > 0) retries.set(place, setTimeout(() => void sendParcels(place, outlet), Math.min(...left.map(restsFor))));
       return;
     }
     const file = parcel.files.find((f) => !f.carried);
@@ -163,20 +198,20 @@ const goAll = async (place: string, handsOver: HandsOver): Promise<void> => {
     await patch(place, parcel.id, () => ({ isHandedOver: true }));
     // The person may have let it go meanwhile.
     if (!isAt(place, parcel.id)) continue;
-    await handsOver(place, parcel, parcel.files.flatMap((f) => f.carried ?? []));
-    await letGo(place, (p) => p.id === parcel.id);
+    await outlet.takes(place, parcel, parcel.files.flatMap((f) => f.carried ?? []));
+    await letGo(place, (p) => p.id === parcel.id, () => outlet.holds(place));
   }
 };
 
 /** Has the files of a place's messages go there, one at a time, while it can be
  *  reached, and each message once its own are there: one whose files don't
  *  arrive holds up no other. */
-export const sendParcels = async (place: string, handsOver: HandsOver): Promise<void> => {
+export const sendParcels = async (place: string, outlet: Outlet): Promise<void> => {
   clearTimeout(retries.get(place));
   retries.delete(place);
   if (going.has(place)) return;
   going.add(place);
-  await goAll(place, handsOver).finally(() => going.delete(place));
+  await goAll(place, outlet).finally(() => going.delete(place));
 };
 
 /** Whether a place's messages with files were restored, and so can be added
@@ -185,9 +220,9 @@ export const canPack = (place: string): boolean => place in useParcels.getState(
 
 /** Rejects when it couldn't be kept: then it is lost with the app, or at once
  *  where nothing can be packed yet. */
-export const pack = async (place: string, parcel: Parcel): Promise<void> => {
+export const pack = async (place: string, ...parcels: readonly Parcel[]): Promise<void> => {
   if (!canPack(place)) throw new Error("its messages with files aren’t restored yet");
-  await change(place, (all) => [...all, parcel]);
+  await change(place, (all) => [...all, ...parcels]);
 };
 
 /** Has a place let go of files it was given for `agent`, on a message that
@@ -207,7 +242,7 @@ export const unpack = (place: string, id: string): Promise<void> => takeBack(pla
 
 export const packAgain = (place: string, id: string): Promise<void> => {
   tries.delete(id);
-  return patch(place, id, () => ({ why: undefined, at: new Date().toISOString() }));
+  return patch(place, id, (p) => ({ ...askedAnew(place, p), why: undefined, at: new Date().toISOString() }));
 };
 
 export const giveBackOldParcels = (place: string): Promise<void> => {
@@ -216,9 +251,9 @@ export const giveBackOldParcels = (place: string): Promise<void> => {
   return change(place, (all) => (all.some(isDue) ? all.map((p) => (isDue(p) ? { ...p, why: WAITED } : p)) : all)).catch(unkept);
 };
 
-/** Shows what was kept of a place, but for what its outbox has (`isThere`), and
- *  deletes the files that nothing is left of. */
-export const restoreParcels = async (place: string, isThere: (id: string) => boolean): Promise<void> => {
+/** Shows what was kept of a place, but for what its `outbox` has, and deletes
+ *  the files that nothing is left of, there (`held`) or here. */
+export const restoreParcels = async (place: string, outbox: Outbox, held: ReadonlySet<string>): Promise<void> => {
   let all: readonly Parcel[] | null = null;
   try {
     all = JSON.parse((await readSaved(place, "parcels")) ?? "[]") as Parcel[];
@@ -226,12 +261,12 @@ export const restoreParcels = async (place: string, isThere: (id: string) => boo
     console.warn("the messages with files couldn’t be read:", e);
   }
   if (!placeOf(place)) return;
-  const left = (all ?? NO_PARCELS).filter((p) => !isThere(p.id));
+  const left = (all ?? NO_PARCELS).filter((p) => !outbox.some((m) => m.id === p.id)).map((p) => askedAnew(place, p));
   useParcels.setState({ [place]: left });
   if (!all) return;
   if (left.length < all.length) await save(place, "parcels", left).catch(unkept);
   const files = left.flatMap((p) => p.files.map((f) => f.id));
-  await keepOnlyFiles(place, files).catch((e: unknown) => console.warn("old files weren’t deleted yet:", e));
+  await keepOnlyFiles(place, [...files, ...held]).catch((e: unknown) => console.warn("old files weren’t deleted yet:", e));
 };
 
 export const forgetParcelsOf = (place: string, agent: string): Promise<void> => takeBack(place, (p) => p.agent === agent);

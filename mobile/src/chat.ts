@@ -14,9 +14,9 @@ import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMo
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import { endTalk, followTalk, interruptTalk, listenAs, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Carried, type Outbox, type Outgoing } from "./outbox";
-import { canPack, forgetParcels, forgetParcelsOf, giveBackOldParcels, pack, packAgain, restoreParcels, sendParcels, takeBackFrom, unpack, useParcels, type Parcel } from "./parcels";
+import { canPack, dropBut, forgetParcels, forgetParcelsOf, giveBackOldParcels, isKnownThere, pack, packAgain, restoreParcels, sendParcels, takeBackFrom, unpack, useParcels, type Parcel } from "./parcels";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
-import { seen } from "./pictures";
+import { atHand, seen } from "./pictures";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { restore, save, saveSoon } from "./saved";
 import { isTaken, letsGo, runningIn, takes, understood, useSpoken } from "./spoken";
@@ -154,12 +154,20 @@ const waitingFor = (key: string): Outbox => {
   return (useChats.getState().outboxes[place] ?? NO_MESSAGES).filter((m) => m.agent === id);
 };
 
+/** The files that this phone keeps for `box`: until a message is kept, its
+ *  place may let go of them. */
+const heldFor = (box: Outbox): string[] => box.flatMap((m) => (m.state === "kept" ? [] : (m.files ?? []).flatMap((f) => f.id ?? [])));
+
+const holds = (place: string): ReadonlySet<string> => new Set(heldFor(useChats.getState().outboxes[place] ?? NO_MESSAGES));
+
 /** Shows `box` as the messages still to go to one agent: all of its place's. */
 const setBox = (key: string, box: Outbox): Outbox => {
   const { place, id } = partsOf(key);
+  const held = heldFor(waitingFor(key));
   const outbox = [...useChats.getState().outboxes[place]!.filter((m) => m.agent !== id), ...box];
   useChats.setState(({ outboxes }) => ({ outboxes: { ...outboxes, [place]: outbox } }));
   mind(key);
+  void dropBut(place, held, holds(place));
   return outbox;
 };
 
@@ -628,6 +636,12 @@ const sendAll = async (key: string): Promise<void> => {
     const place = reached(key);
     const message = nextOf(waitingFor(key));
     if (!place || !message || !isOurs(key)) return;
+    const unsure = notKnownThere(key);
+    if (unsure.length > 0) {
+      if (!canPack(place.id)) return;
+      await packAnew(key, unsure);
+      continue;
+    }
     const then = await sendOne(key, place, message);
     if (then === "next") continue;
     if (then !== "waits" && isOpen(place.id) && isOurs(key)) retries.set(key, setTimeout(() => void sendWaiting(key), then));
@@ -880,6 +894,7 @@ export const startTalking = async (key: string, listens?: TalkListening, isCalle
   listensAs = listens;
   try {
     await Promise.race([sending.get(key), sleep(HANDS_OVER_MS)]);
+    if (canPack(place)) await packAnew(key, notKnownThere(key));
     if (isCalledOff()) return [];
     if (!isOpen(place)) throw new CantTalk("notConnected", NOT_CONNECTED);
     useSpoken.setState({ view: null });
@@ -965,13 +980,47 @@ const handOver = async (place: string, { id, agent, text, files: packed, isHande
   const key = keyOf(place, agent);
   packed.forEach(({ preview, carried }) => preview && carried && seen(key, carried, preview));
   const message = { ...written(key, id, text, files), ...(isHandedOver && { tried: true }) };
+  replaced.delete(id);
   if (isTaken(key)) return typeIn(key, message);
   await patchOutbox(key, (box) => (box.some((m) => m.id === id) ? box : [...box, message]));
   void sendWaiting(key);
 };
 
+/** What waits to go to a computer with files that it may have let go of. */
+const notKnownThere = (key: string): Outbox => {
+  const { place } = partsOf(key);
+  return isOnWorkspace(key) ? NO_MESSAGES : waitingFor(key).filter((m) => (m.state === "waiting" || m.state === "held") && !isKnownThere(place, m));
+};
+
+/** Has `messages` to a computer go as when they were written: their files
+ *  first, of which it is asked for what it hasn't any more. One goes under its
+ *  own id, unless its computer never takes that again. */
+const packAnew = async (key: string, messages: Outbox): Promise<void> => {
+  if (messages.length === 0) return;
+  const { place, id: agent } = partsOf(key);
+  const parcels = messages.map(({ id, text, state, tried, files = [] }): Parcel => ({
+    id: state === "stopped" ? crypto.randomUUID() : id,
+    agent,
+    text,
+    at: new Date().toISOString(),
+    files: files.flatMap((f) => (f.id ? [{ id: f.id, name: f.filename, type: f.media_type, size: f.size, preview: atHand(key, f) }] : [])),
+    ...(tried && state !== "stopped" && state !== "refused" && { isHandedOver: true }),
+  }));
+  const packed = pack(place, ...parcels);
+  if (isTaken(key)) {
+    messages.forEach((m) => replaced.add(m.id));
+    showTaken(key);
+  } else setBox(key, waitingFor(key).filter((m) => !messages.includes(m)));
+  await packed.catch((e: unknown) => {
+    console.warn("a message with files wasn’t kept:", e);
+    patch(key, { problem: UNKEPT });
+  });
+  if (!isTaken(key)) await patchOutbox(key, (box) => [...box]);
+  void sendFiles(place);
+};
+
 /** Has the messages with files go to `place`, while it can be reached. */
-export const sendFiles = (place: string): Promise<void> => sendParcels(place, handOver);
+export const sendFiles = (place: string): Promise<void> => sendParcels(place, { takes: handOver, holds });
 
 export const say = async (key: string): Promise<void> => {
   const text = (useChats.getState().drafts[key] ?? "").trim();
@@ -980,7 +1029,7 @@ export const say = async (key: string): Promise<void> => {
     draft(key, "");
     return send(key, crypto.randomUUID(), text);
   }
-  if (isOnWorkspace(key) && mayBeCommand(text)) return sayOfAttached(key, COMMANDS_CARRY_NONE);
+  if (mayBeCommand(text)) return sayOfAttached(key, COMMANDS_CARRY_NONE);
   const { place, id: agent } = partsOf(key);
   if (!canPack(place)) return sayOfAttached(key, NOT_READY);
   draft(key, "");
@@ -1036,12 +1085,16 @@ export const takeBack = async (key: string, message: string): Promise<void> => {
 
 export const sendAgain = async (key: string, message: string): Promise<void> => {
   clearProblem(key, true);
+  const again = waitingFor(key).find((o) => o.id === message);
+  if (again?.files && !isOnWorkspace(key)) {
+    if (!canPack(partsOf(key).place)) return patch(key, { problem: NOT_READY });
+    return again.state === "stopped" || isTheirs(again) ? packAnew(key, [again]) : undefined;
+  }
   if (isTaken(key)) {
-    const m = waitingFor(key).find((o) => o.id === message);
-    if (m?.state === "stopped") {
+    if (again?.state === "stopped") {
       replaced.add(message);
-      await typeIn(key, written(key, crypto.randomUUID(), m.text, m.files));
-    } else if (m && isTheirs(m)) await typeIn(key, { ...m, state: "waiting", why: undefined, at: new Date().toISOString() });
+      await typeIn(key, written(key, crypto.randomUUID(), again.text, again.files));
+    } else if (again && isTheirs(again)) await typeIn(key, { ...again, state: "waiting", why: undefined, at: new Date().toISOString() });
     return;
   }
   await patchOutbox(key, (box) => {
@@ -1206,7 +1259,7 @@ export const restoreChat = async (place: string, desk: Desk | null): Promise<voi
     if (view?.phase === "ended") void takeOver(taken);
     else showTaken(taken);
   }
-  await restoreParcels(place, (id) => still.some((m) => m.id === id));
+  await restoreParcels(place, still, holds(place));
   // Else a clock put right would have it go by itself after all.
   if (still !== left) await save(place, "outbox", still).catch((e: unknown) => console.warn("what was given back wasn’t kept:", e));
 };

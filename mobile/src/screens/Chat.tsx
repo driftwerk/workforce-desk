@@ -19,7 +19,7 @@ import { readFloor, useLive, useTakesFiles } from "../live";
 import { push, useNav } from "../nav";
 import { isBehind, isTheirs, type Outbox, type Outgoing } from "../outbox";
 import { OnTheWay } from "../OnTheWay";
-import { isGivenBackElsewhere, lastWritten, leftWith, NEEDS_UPDATE, NO_PARCELS, useParcels, type Parcel } from "../parcels";
+import { isGivenBackElsewhere, lastWritten, leftWith, NO_PARCELS, TAKES_NONE, useParcels, type Parcel } from "../parcels";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
@@ -487,7 +487,7 @@ const isPlaced = (box: Outbox, m: Outgoing): boolean => m.after !== undefined &&
 function Writing({ to, at, place }: { to: string; at: string; place: Place }) {
   const text = useChats((s) => s.drafts[at] ?? "");
   const { files, isChoosing } = useAttaching((s) => s[at] ?? NOTHING);
-  const cannot = useTakesFiles(place) === false ? NEEDS_UPDATE : null;
+  const cannot = useTakesFiles(place) === false ? TAKES_NONE : null;
   return (
     <>
       <AttachedList at={at} />

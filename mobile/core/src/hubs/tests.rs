@@ -1322,7 +1322,16 @@ async fn an_attached_file_is_kept_until_its_hub_has_it() {
         assert!(!bytes.windows(5).any(|bytes| bytes == b"a dog"));
     }
 
-    let later = |answered| Upload::Later { answered };
+    let later = |answered| Upload::Later {
+        answered,
+        moved: false,
+        words: None,
+    };
+    let full = Upload::Later {
+        answered: true,
+        moved: false,
+        words: Some("Too many files wait here.".into()),
+    };
     let refused = |status, words: Option<&str>| Upload::Refused {
         status,
         words: words.map(str::to_owned),
@@ -1344,6 +1353,8 @@ async fn an_attached_file_is_kept_until_its_hub_has_it() {
         (200, "<!doctype html>", Upload::TooOld),
         (401, "{}", later(false)),
         (429, "{}", later(true)),
+        (429, r#"{"error":"Too many files wait here."}"#, full),
+        (503, r#"{"error":"no artifact store"}"#, later(true)),
         (503, "<html>", later(true)),
         (502, "<html>", later(false)),
         (504, "<html>", later(false)),
