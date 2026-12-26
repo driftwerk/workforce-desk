@@ -20,6 +20,10 @@ pub const RATE: u32 = SPEECH_RATE;
 /// 20 ms, as the phone's microphone gives it.
 pub const BLOCK: usize = RATE as usize / 50;
 pub const LOUD: f32 = 0.3;
+/// How much speech there is before it is reported, as with the real ears.
+const LATE: usize = RATE as usize * 28 / 100;
+/// What the ears break down on.
+pub const BREAKS: &str = "breaks";
 
 pub fn running() -> State {
     State::Running {
@@ -163,12 +167,15 @@ pub struct ByLoudness {
 impl Ears for ByLoudness {
     fn feed(&mut self, samples: &[f32], out: &mut dyn FnMut(Heard)) {
         let is_loud = samples.iter().any(|sample| sample.abs() > LOUD / 2.0);
-        if is_loud && !self.in_speech {
-            self.in_speech = true;
+        if !is_loud && !self.in_speech {
             self.speech.clear();
-            out(Heard::SpeechStarted);
+            return;
         }
         self.speech.extend_from_slice(samples);
+        if !self.in_speech && self.speech.len() >= LATE {
+            self.in_speech = true;
+            out(Heard::SpeechStarted);
+        }
         self.quiet = if is_loud {
             0
         } else {
@@ -204,15 +211,18 @@ impl Ears for ByLoudness {
 
     fn reset(&mut self) {
         self.in_speech = false;
+        self.speech.clear();
     }
 
     fn reset_spotter(&self) {}
 
     fn transcribe(&mut self, _samples: &[f32], _hearing: Hearing) -> String {
-        match self.says.len() {
+        let says = match self.says.len() {
             0 | 1 => self.says.front().cloned().unwrap_or_default(),
             _ => self.says.pop_front().unwrap(),
-        }
+        };
+        assert_ne!(says, BREAKS, "as a test asked");
+        says
     }
 }
 

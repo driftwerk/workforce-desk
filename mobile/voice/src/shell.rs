@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::future::pending;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -8,10 +9,11 @@ use desk_mobile_core::Name;
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;
+use futures_util::FutureExt;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::ear::Ear;
@@ -19,7 +21,8 @@ use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
 use crate::outbox::{Held, Keeps};
 use crate::queue::Say;
-use crate::rules::{Act, Heat, Input, Loop, Person, Voice};
+use crate::refusal::{Refusal, Refused};
+use crate::rules::{Act, Heat, Input, Listening, Loop, Person, Voice};
 use crate::sound::SharedSound;
 use crate::times::{Times, TimesKept};
 use crate::view::{Phase, View};
@@ -28,6 +31,11 @@ const BEATS_EVERY: Duration = Duration::from_secs(1);
 /// A gap longer than this between two beats is one in which the phone slept, or
 /// iOS held the app.
 const HELD_AFTER: Duration = Duration::from_secs(5);
+/// How long the last words may take to be made out once a conversation is over.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+/// How many of the messages that were kept are still told of: the agent's own
+/// conversation has them all.
+const KEPT_SHOWN: usize = 10;
 
 const ANOTHER: &str = "Another conversation is going on.";
 const NOT_OVER_YET: &str = "The last conversation isn't over yet. Try again in a moment.";
@@ -73,10 +81,21 @@ struct Open {
     runs: JoinHandle<()>,
 }
 
-/// Whom to talk with, and what the page's outbox `held` for them.
+/// The phone's sound, which goes off with the conversation, however that ends.
+struct Sounding(SharedSound);
+
+impl Drop for Sounding {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+/// Whom to talk with and how they are listened to, and what the page's outbox
+/// `held` for the agent.
 pub struct Start {
     pub place: Uuid,
     pub agent: String,
+    pub listens: Listening,
     pub held: Vec<Outgoing>,
 }
 
@@ -123,24 +142,33 @@ impl Talks {
         way: Arc<dyn Way>,
         opens: impl FnOnce() -> Result<SharedSound, String>,
         loads: impl FnOnce(Arc<dyn VoiceEvents>, Opens) -> Result<Loaded> + Send + 'static,
-    ) -> Result<(), String> {
-        let Start { place, agent, held } = start;
+    ) -> Result<(), Refusal> {
+        let Start {
+            place,
+            agent,
+            listens,
+            held,
+        } = start;
         let mut open = locked(&self.open);
         if let Some(open) = open.as_ref().filter(|open| !open.runs.is_finished()) {
             return match open.place == place && open.agent == agent {
-                _ if open.inputs.is_closed() => Err(NOT_OVER_YET.to_owned()),
+                _ if open.inputs.is_closed() => {
+                    Err(Refusal::new(Refused::NotOverYet, NOT_OVER_YET))
+                }
                 true => Ok(()),
-                false => Err(ANOTHER.to_owned()),
+                false => Err(Refusal::new(Refused::Another, ANOTHER)),
             };
         }
         let _in = self.runtime.enter();
-        let sound = opens()?;
+        let sound = opens().map_err(|why| Refusal::new(Refused::NoSound, why))?;
         let (inputs, given) = mpsc::unbounded_channel();
-        let cuts = inputs.clone();
+        // Closed once the voice is gone, so that all it heard is known by then.
+        let (tells, heard) = mpsc::unbounded_channel();
+        let cuts = tells.clone();
         let ear = Ear::on(Arc::clone(&sound), move || {
-            let _ = cuts.send(Input::Voice(Voice::Cut));
+            let _ = cuts.send(Voice::Cut);
         });
-        let events = Arc::new(Hears::new(inputs.clone(), Arc::clone(&ear)));
+        let events = Arc::new(Hears::new(tells, Arc::clone(&ear)));
         let out = Arc::clone(&ear);
         let loading = spawn_blocking(move || {
             let opens: Opens = Box::new(move |input| {
@@ -157,7 +185,8 @@ impl Talks {
         let held = self.held.takes(place, &agent, held);
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
         let beats = Arc::new(Mutex::new(Beats::new()));
-        let mut rules = Loop::new(place, &agent, false, locked(&beats).clock.now());
+        let now = locked(&beats).clock.now();
+        let mut rules = Loop::new(place, &agent, listens, false, now);
         rules.takes(Input::Messages(held, true), locked(&beats).last);
         self.shown.send_replace(Some(rules.view()));
         let shell = Shell {
@@ -166,7 +195,7 @@ impl Talks {
             agent: agent.clone(),
             rules,
             conversation,
-            sound: Arc::clone(&sound),
+            sound: Sounding(Arc::clone(&sound)),
             ear,
             voice: None,
             beats: Arc::clone(&beats),
@@ -181,7 +210,7 @@ impl Talks {
             inputs,
             sound,
             beats,
-            runs: self.runtime.spawn(shell.runs(given, told, loading)),
+            runs: self.runtime.spawn(shell.runs(given, heard, told, loading)),
         });
         Ok(())
     }
@@ -204,6 +233,12 @@ impl Talks {
             sound.end();
             let _ = self.asks(Person::End);
         }
+    }
+
+    /// The person can't be holding to talk any more: the page is gone, or the
+    /// app was put away. What they said until then is dropped.
+    pub fn lets_go(&self) {
+        let _ = self.asks(Person::LetGo);
     }
 
     /// How hot the phone is, whether there is a conversation or not.
@@ -248,6 +283,22 @@ impl Talks {
         self.held.taken_back();
     }
 
+    /// Gives the page back the messages of a conversation that something went
+    /// wrong in, with what was `typed` in it since, and tells it so.
+    async fn breaks_off(self: Arc<Self>, place: Uuid, agent: String, typed: Vec<Outgoing>) {
+        let talks = Arc::clone(&self);
+        let gives_back = move || {
+            let mut now = talks.held.stood(place, &agent);
+            now.retain(|had| typed.iter().all(|typed| typed.id != had.id));
+            now.extend(typed);
+            was_kept(&talks.held.leaves(place, &agent, now.clone()));
+            now
+        };
+        let now = spawn_blocking(gives_back).await.unwrap_or_default();
+        self.shown
+            .send_modify(|shown| *shown = shown.take().map(|view| view.broken_off(now)));
+    }
+
     /// How long the last messages took, the latest last.
     pub fn times(&self) -> Vec<Times> {
         self.times.all().into()
@@ -267,13 +318,37 @@ fn as_found(message: &Outgoing, spoken: &HashSet<Uuid>) -> Outgoing {
     }
 }
 
+/// `message` as the page has it back once the conversation is over: nothing
+/// that was said aloud goes out by itself any more.
+fn given_back(message: Outgoing, spoken: &HashSet<Uuid>) -> Outgoing {
+    match message.state {
+        _ if !spoken.contains(&message.id) => message,
+        Standing::Waiting if !message.tried => message.not_sent(),
+        Standing::Waiting | Standing::Sending | Standing::Held => message.unsure(),
+        _ => message,
+    }
+}
+
+/// `messages` but for those kept long since.
+fn that_matter(mut messages: Vec<Outgoing>) -> Vec<Outgoing> {
+    let is_kept = |message: &Outgoing| message.state == Standing::Kept;
+    let kept = messages.iter().filter(|message| is_kept(message)).count();
+    let mut spare = kept.saturating_sub(KEPT_SHOWN);
+    messages.retain(|message| {
+        let goes = spare > 0 && is_kept(message);
+        spare -= usize::from(goes);
+        !goes
+    });
+    messages
+}
+
 struct Shell {
     talks: Arc<Talks>,
     place: Uuid,
     agent: String,
     rules: Loop,
     conversation: Conversation,
-    sound: SharedSound,
+    sound: Sounding,
     ear: Arc<Ear>,
     voice: Option<Loaded>,
     beats: Arc<Mutex<Beats>>,
@@ -288,13 +363,38 @@ struct Shell {
 
 impl Shell {
     async fn runs(
-        mut self,
+        self,
         mut given: mpsc::UnboundedReceiver<Input>,
+        heard: mpsc::UnboundedReceiver<Voice>,
+        told: mpsc::UnboundedReceiver<Event>,
+        loading: JoinHandle<Result<Loaded>>,
+    ) {
+        let (talks, place) = (Arc::clone(&self.talks), self.place);
+        let agent = self.agent.clone();
+        let goes = AssertUnwindSafe(self.goes(&mut given, heard, told, loading));
+        if goes.catch_unwind().await.is_ok() {
+            return;
+        }
+        tracing::error!("a conversation broke off");
+        given.close();
+        let mut typed = Vec::new();
+        while let Some(input) = given.recv().await {
+            if let Input::Person(Person::Typed(message)) = input {
+                typed.push(message);
+            }
+        }
+        talks.breaks_off(place, agent, typed).await;
+    }
+
+    async fn goes(
+        mut self,
+        given: &mut mpsc::UnboundedReceiver<Input>,
+        mut heard: mpsc::UnboundedReceiver<Voice>,
         mut told: mpsc::UnboundedReceiver<Event>,
         loading: JoinHandle<Result<Loaded>>,
     ) {
         let mut loading = Some(loading);
-        let mut state = self.sound.state();
+        let mut state = self.sound.0.state();
         let mut beats = interval(BEATS_EVERY);
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.stands(None).await;
@@ -319,6 +419,7 @@ impl Shell {
             };
             let input = tokio::select! {
                 Some(input) = given.recv() => input,
+                Some(voice) = heard.recv() => Input::Voice(voice),
                 Some(event) = told.recv() => Input::Talk(event),
                 Ok(()) = state.changed() => Input::Sound(*state.borrow_and_update()),
                 loaded = loaded => {
@@ -334,13 +435,16 @@ impl Shell {
                     if must_wake {
                         self.conversation.wake();
                     }
-                    Input::Woken
+                    match &self.voice {
+                        Some(voice) if !voice.voice.is_running() => Input::Gone,
+                        _ => Input::Woken,
+                    }
                 }
                 () = wakes => Input::Woken,
             };
             goes_on = self.takes(input).await;
         }
-        self.closes(given, loading).await;
+        self.closes(given, heard, loading).await;
     }
 
     fn has(&mut self, voice: Result<Loaded>) -> Input {
@@ -398,14 +502,18 @@ impl Shell {
                 self.stands(None).await;
             }
             Act::Leave(text) => {
-                let left = Outgoing::said(Uuid::new_v4(), &self.agent, &text);
-                self.left.push(left.not_sent());
+                self.left.push(left_of(&self.agent, &text));
                 self.stands(None).await;
             }
             Act::Stop => self.conversation.stop(),
-            Act::Hear(on) => self.ear.listens(on),
-            Act::Mute(on) => self.sound.mute(on),
-            Act::CarryOn => self.sound.carry_on(),
+            Act::Hear(on) => {
+                self.ear.listens(on);
+                if !on {
+                    self.tells_voice(Cascade::cut_off);
+                }
+            }
+            Act::Mute(on) => self.sound.0.mute(on),
+            Act::CarryOn => self.sound.0.carry_on(),
             Act::Time(times) => {
                 let kept = Arc::clone(&self.talks.times);
                 spawn_blocking(move || kept.keep(times));
@@ -417,6 +525,7 @@ impl Shell {
             Act::Hush => self.tells_voice(VoiceEngine::stop_speaking),
             Act::Mode(mode) => self.tells_voice(|voice| voice.set_mode(mode)),
             Act::Hold(on) => self.tells_voice(|voice| voice.push_to_talk(on)),
+            Act::LetGo => self.tells_voice(Cascade::let_go),
             Act::End => {}
         }
     }
@@ -436,14 +545,14 @@ impl Shell {
             .chain(next)
             .chain(self.left.clone())
             .collect();
+        let now = that_matter(now);
         let saved: Vec<Outgoing> = now.iter().map(|m| as_found(m, &self.spoken)).collect();
         let mut is_kept = true;
         if self.saved.as_ref() != Some(&saved) {
-            let keeps = self
-                .talks
-                .held
-                .stands(self.place, &self.agent, saved.clone());
-            is_kept = was_kept(&keeps);
+            let (talks, place) = (Arc::clone(&self.talks), self.place);
+            let (agent, next) = (self.agent.clone(), saved.clone());
+            let keeps = move || was_kept(&talks.held.stands(place, &agent, next));
+            is_kept = spawn_blocking(keeps).await.unwrap_or(false);
             self.saved = is_kept.then_some(saved);
         }
         if self.shown != now || !is_kept {
@@ -457,10 +566,11 @@ impl Shell {
     /// before it is told.
     async fn closes(
         mut self,
-        mut given: mpsc::UnboundedReceiver<Input>,
+        given: &mut mpsc::UnboundedReceiver<Input>,
+        mut heard: mpsc::UnboundedReceiver<Voice>,
         loading: Option<JoinHandle<Result<Loaded>>>,
     ) {
-        self.sound.end();
+        self.sound.0.end();
         given.close();
         let ending = View {
             phase: self
@@ -472,8 +582,27 @@ impl Shell {
             ..self.rules.view()
         };
         self.shows(ending);
+        let now = locked(&self.beats).last;
+        while let Some(input) = given.recv().await {
+            for act in self.rules.takes(input, now) {
+                self.does(act).await;
+            }
+        }
+        let Self {
+            talks,
+            place,
+            agent,
+            mut rules,
+            conversation,
+            ear,
+            voice,
+            spoken,
+            left,
+            ..
+        } = self;
+        drop(ear);
+        let has_heard = voice.is_some();
         // It waits for its threads, and one that still loads has to be whole.
-        let voice = self.voice.take();
         let voice = tokio::spawn(async move {
             let loaded = match loading {
                 Some(loading) => loading.await.ok().and_then(Result::ok),
@@ -481,20 +610,40 @@ impl Shell {
             };
             let _ = spawn_blocking(move || drop(loaded)).await;
         });
-        let mut now = self.conversation.close().await;
-        now.append(&mut self.left);
-        while let Some(input) = given.recv().await {
-            if let Input::Person(Person::Typed(message)) = input {
-                now.retain(|had| had.id != message.id);
-                now.push(message);
+        let last_words = async {
+            let mut acts = Vec::new();
+            if has_heard {
+                let hears = async {
+                    while let Some(voice) = heard.recv().await {
+                        acts.extend(rules.takes(Input::Voice(voice), now));
+                    }
+                };
+                if timeout(LAST_WORDS, hears).await.is_err() {
+                    tracing::warn!("the last words weren't made out in time");
+                }
             }
-        }
-        was_kept(&self.talks.held.leaves(self.place, &self.agent, now.clone()));
-        let at = locked(&self.beats).last;
-        self.rules.takes(Input::Messages(now, true), at);
-        self.talks.shown.send_replace(Some(self.rules.view()));
+            acts.extend(rules.takes(Input::Gone, now));
+            acts
+        };
+        let (sent, acts) = tokio::join!(conversation.close(), last_words);
+        let last = acts.into_iter().filter_map(|act| match act {
+            Act::Leave(text) => Some(left_of(&agent, &text)),
+            _ => None,
+        });
+        let back = sent.into_iter().map(|message| given_back(message, &spoken));
+        let messages = that_matter(back.chain(left).chain(last).collect());
+        let (keeps, leaves) = (Arc::clone(&talks), messages.clone());
+        let is_kept = move || was_kept(&keeps.held.leaves(place, &agent, leaves));
+        let is_kept = spawn_blocking(is_kept).await.unwrap_or(false);
+        rules.takes(Input::Messages(messages, is_kept), now);
+        talks.shown.send_replace(Some(rules.view()));
         let _ = voice.await;
     }
+}
+
+/// What the person said that was never sent, for them to settle.
+fn left_of(agent: &str, text: &str) -> Outgoing {
+    Outgoing::said(Uuid::new_v4(), agent, text).not_sent()
 }
 
 fn was_kept(saved: &Result<(), String>) -> bool {

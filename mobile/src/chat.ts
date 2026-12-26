@@ -11,11 +11,11 @@ import { keyOf, partsOf, withoutPlace } from "./keys";
 import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
-import { endTalk, followTalk, interruptTalk, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkView, type Workspace } from "./native";
+import { endTalk, followTalk, interruptTalk, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
-import { restore, save, saveSoon } from "./saved";
+import { readKept, restore, save, saveSoon } from "./saved";
 import { isTaken, letsGo, takes, useSpoken } from "./spoken";
 import { takingTurns } from "./turns";
 
@@ -93,6 +93,8 @@ const KEEPS_MS = 5_000;
 const AFTER_STOP_MS = [1_000, 3_000];
 /** How long talking waits for a message on its way to be settled. */
 const HANDS_OVER_MS = 5_000;
+/** How long a spoken conversation may take to give its messages back. */
+const GIVEN_BACK_MS = 10_000;
 
 /** The hub's code for a message to an agent that takes none from this
  *  phone. */
@@ -107,6 +109,7 @@ const NOT_CONNECTED = "This phone isn’t connected to it just now. Try again in
 const BUSY = "It’s busy with something else. Try again in a moment.";
 const TOO_OLD = "This workspace is too old to show its chats here.";
 const GONE_ON = "It wasn’t sent again, as the conversation has gone on since.";
+const NOT_READ_BACK = "It couldn’t be read back after you talked, so it isn’t sent by itself.";
 const TALKS_ELSEWHERE = "You’re talking with someone else. End that first.";
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
 
@@ -680,11 +683,18 @@ const takeOver = takingTurns(async (key): Promise<void> => {
     return tookBack();
   }
   if (!isOpen(place)) return;
-  const all = await restore<Outbox>(place, "outbox");
-  const left = all?.filter((m) => m.agent === id) ?? useSpoken.getState().view?.messages ?? [];
+  const all = await readKept<Outbox>(place, "outbox").catch((e: unknown) => {
+    console.warn("what a spoken conversation left couldn’t be read:", e);
+    return null;
+  });
+  const shown = useSpoken.getState().view?.messages ?? [];
   await tookBack();
-  await goesOnWith(key, left);
+  if (!all) typed = typed.map(notByItself);
+  await goesOnWith(key, all ? all.filter((m) => m.agent === id) : shown.map(notByItself));
 });
+
+/** `m`, of which it isn't known how it stands now, as the person's to send. */
+const notByItself = (m: Outgoing): Outgoing => (isOver(m) || isTheirs(m) ? m : { ...m, state: m.tried ? "unsure" : "refused", why: NOT_READ_BACK });
 
 /** Resolves once the messages of `key` are the page's. */
 const givenBack = (key: string): Promise<void> =>
@@ -727,10 +737,23 @@ export const followingTalk = (): Promise<void> =>
     });
   }));
 
+/** Why a conversation can't begin, in words to show. */
+export class CantTalk extends Error {
+  constructor(
+    readonly code: TalkRefusal["code"] | "notConnected",
+    words: string,
+  ) {
+    super(words);
+  }
+}
+
+const isRefusal = (e: unknown): e is TalkRefusal => typeof e === "object" && e !== null && "code" in e && "words" in e;
+
 /** Begins to talk with an agent, whose messages are the conversation's until
- *  it is over. The speech models that are missing, if it can't begin for
- *  that; throws why, if it can't for anything else. */
-export const startTalking = async (key: string): Promise<MissingModel[]> => {
+ *  it is over, and who `listens` from the first as is said. The speech models
+ *  that are missing, if it can't begin for that; throws a {@link CantTalk}, if
+ *  it can't for anything else. */
+export const startTalking = async (key: string, listens: TalkListening = "open"): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);
   await followingTalk();
   if (handing === key) return [];
@@ -738,26 +761,24 @@ export const startTalking = async (key: string): Promise<MissingModel[]> => {
   if (last.taken && last.view?.phase === "ended") await takeOver(last.taken);
   const { taken } = useSpoken.getState();
   if (taken === key) return [];
-  if (taken ?? handing) throw new Error(TALKS_ELSEWHERE);
+  if (taken ?? handing) throw new CantTalk("another", TALKS_ELSEWHERE);
   handing = key;
   try {
     await Promise.race([sending.get(key), sleep(HANDS_OVER_MS)]);
-    if (!isOpen(place)) throw new Error(NOT_CONNECTED);
+    if (!isOpen(place)) throw new CantTalk("notConnected", NOT_CONNECTED);
     useSpoken.setState({ view: null });
     takes(key);
     mind(key);
-    const start = startTalk(place, id, waitingFor(key));
+    const start = startTalk(place, id, waitingFor(key), listens);
     begins = start.catch(() => undefined);
-    const { missing } = await start;
-    if (missing.length > 0) {
-      handing = null;
-      await goesOnWith(key, waitingFor(key));
-    }
-    return missing;
+    await start;
+    return [];
   } catch (e) {
     handing = null;
     if (isTaken(key)) await goesOnWith(key, waitingFor(key));
-    throw e;
+    if (!isRefusal(e)) throw e;
+    if (e.code === "missingModels") return e.missing;
+    throw new CantTalk(e.code, e.words);
   } finally {
     handing = null;
   }
@@ -921,12 +942,21 @@ const askToStop = async (key: string): Promise<"asked" | null> => {
  *  that's all that is known; null when it couldn't be asked, or its computer
  *  didn't say. */
 export const stopAgent = async (key: string): Promise<boolean | "asked" | null> => {
-  const place = reached(key);
   if (isTaken(key)) {
-    await interruptTalk();
-    return "asked";
+    try {
+      await interruptTalk();
+      return "asked";
+    } catch (e) {
+      // It is just ending, and the agent may work on.
+      console.warn("the spoken conversation couldn’t stop its agent:", e);
+      await Promise.race([givenBack(key), sleep(GIVEN_BACK_MS)]);
+    }
   }
-  if (!place) return null;
+  const place = reached(key);
+  if (!place || isTaken(key)) {
+    patch(key, { problem: NOT_CONNECTED });
+    return null;
+  }
   if (isWorkspace(place)) return askToStop(key);
   patch(key, { stopping: true, problem: null, taken: null });
   try {

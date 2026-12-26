@@ -3,6 +3,8 @@ use desk_mobile_talk::{Asked, OnScreen, Outgoing};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::rules::Listening;
+
 /// A conversation as the page is told of it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +13,11 @@ pub struct View {
     pub agent: String,
     pub phase: Phase,
     pub microphone: Microphone,
+    /// Whether the person is listened to all the while, or only as they hold.
+    pub listens: Listening,
+    /// They hold to talk now.
+    pub is_held: bool,
+    pub connection: Connection,
     /// The person, or someone, is talking.
     pub hears: bool,
     pub interrupts: Interrupts,
@@ -26,7 +33,8 @@ pub struct View {
     pub why: Option<Reason>,
     /// It goes on only once the person taps.
     pub needs_tap: bool,
-    /// What was sent and is to be, as the page's outbox has it.
+    /// What was sent and is to be, as the page's outbox has it, but for all
+    /// but the last that were kept.
     pub messages: Vec<Outgoing>,
 }
 
@@ -48,6 +56,13 @@ pub enum Microphone {
     /// Nobody is given what it hears, though iOS shows it as on.
     Muted,
     Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Connection {
+    There,
+    Lost,
 }
 
 /// How the person cuts Desk short.
@@ -105,6 +120,27 @@ pub enum End {
     Removed,
     /// The voice couldn't be started.
     NoVoice,
+    /// Something went wrong in the app itself.
+    Failed,
+}
+
+impl View {
+    /// It, once something went wrong in the app that ended it.
+    pub fn broken_off(self, messages: Vec<Outgoing>) -> Self {
+        Self {
+            phase: Phase::Ended,
+            microphone: Microphone::Off,
+            is_held: false,
+            hears: false,
+            saying: None,
+            doing: None,
+            asks: Vec::new(),
+            why: Some(Reason::Ended(End::Failed)),
+            needs_tap: false,
+            messages,
+            ..self
+        }
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +161,9 @@ mod tests {
             agent: "scout".into(),
             phase: Phase::Paused,
             microphone: Microphone::Off,
+            listens: Listening::Held,
+            is_held: true,
+            connection: Connection::Lost,
             hears: false,
             interrupts: Interrupts::ByVoice,
             heard: Some(Heard {
@@ -146,6 +185,7 @@ mod tests {
             serde_json::to_value(view).unwrap(),
             json!({
                 "place": Uuid::nil(), "agent": "scout", "phase": "paused", "microphone": "off",
+                "listens": "held", "isHeld": true, "connection": "lost",
                 "hears": false, "interrupts": "byVoice", "heard": { "text": "And", "isFinal": false },
                 "saying": null, "doing": null, "asks": [{ "what": "signIn", "words": "Sign in" }],
                 "notice": null, "why": "phoneCall", "needsTap": true, "messages": [message],
@@ -175,6 +215,14 @@ mod tests {
             named(&[Interrupts::ByVoice, Interrupts::ByTap]),
             json!(["byVoice", "byTap"])
         );
+        assert_eq!(
+            named(&[Connection::There, Connection::Lost]),
+            json!(["there", "lost"])
+        );
+        assert_eq!(
+            named(&[super::Listening::Open, super::Listening::Held]),
+            json!(["open", "held"])
+        );
         let ends = [
             End::Asked,
             End::Idle,
@@ -186,6 +234,7 @@ mod tests {
             End::TooOld,
             End::Removed,
             End::NoVoice,
+            End::Failed,
         ];
         assert_eq!(
             named(&ends.map(Reason::Ended)),
@@ -200,6 +249,7 @@ mod tests {
                 "tooOld",
                 "removed",
                 "noVoice",
+                "failed",
             ])
         );
         let pauses = [

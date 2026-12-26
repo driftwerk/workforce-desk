@@ -113,6 +113,25 @@ impl<R: Runtime> Device<R> {
             .map(drop)
     }
 
+    /// Tells `hears` whether the app is in front, now and each time that
+    /// changes: it isn't once it was put away or the phone locked, and still is
+    /// where [`Device::follow_active`] speaks of it as covered.
+    pub fn follow_front(&self, hears: impl Fn(bool) + Send + Sync + 'static) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Now {
+            front: bool,
+        }
+        let events = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(now) = body {
+                hears(serde_json::from_str::<Now>(&now)?.front);
+            }
+            Ok(())
+        });
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("followFront", Follow { events })
+            .map(drop)
+    }
+
     /// Tells `hears` how hot the phone is, now and at each change.
     pub fn follow_heat(&self, hears: impl Fn(Heat) + Send + Sync + 'static) -> Result<()> {
         #[derive(Deserialize)]

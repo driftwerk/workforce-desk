@@ -176,7 +176,7 @@ it("begins anew the moment the last is over", async () => {
   await goesOn({ phase: "ended", why: "asked", messages: [message("Left")] });
   await act(async () => expect(await again).toEqual([]));
   expect(native.talk!.phase).toBe("starting");
-  expect(texts(native.talk!.messages)).toEqual([["Left", "waiting"]]);
+  expect(texts(native.talk!.messages)).toEqual([["Left", "refused"]]);
 });
 
 it("keeps its messages when a speech model is missing", async () => {
@@ -197,7 +197,7 @@ it("says why it can’t begin, and keeps its messages", async () => {
   await screen.findByText("Before");
   await start();
   await goesOn({ agent: "juno", messages: [] });
-  await expect(start("mac/robin")).rejects.toThrow("You’re talking with someone else");
+  await expect(start("mac/robin")).rejects.toMatchObject({ code: "another", message: expect.stringContaining("You’re talking with someone else") });
 });
 
 it("leaves a message on its way to the conversation, whatever is heard of it later", async () => {
@@ -222,7 +222,7 @@ it("leaves a message on its way to the conversation, whatever is heard of it lat
   expect(screen.queryByText("Not sent: No.")).toBeNull();
 });
 
-it("sends nothing of a conversation that goes on when the page opens", async () => {
+it("sends nothing of a conversation that goes on when the page opens, and nothing said aloud once it is over", async () => {
   await open();
   await start();
   await goesOn({ messages: [message("Said aloud")] });
@@ -231,7 +231,10 @@ it("sends nothing of a conversation that goes on when the page opens", async () 
   await later();
   expect(said()).toEqual([]);
   await goesOn({ phase: "ended", why: "asked" });
-  await waitFor(() => expect(said()).toEqual(["Said aloud"]));
+  await later();
+  expect(said()).toEqual([]);
+  expect(texts(kept())).toEqual([["Said aloud", "refused"]]);
+  expect(log().getByRole("button", { name: "Try again" })).toBeDefined();
 });
 
 it("takes back what one that ended without the page left", async () => {
@@ -245,7 +248,7 @@ it("takes back what one that ended without the page left", async () => {
   expect(said()).toEqual([]);
   expect(log().getByRole("button", { name: "Send again" })).toBeDefined();
   expect(log().getByRole("button", { name: "Leave it" })).toBeDefined();
-  expect(texts(kept())).toEqual([["Left", "unsure"], ["Behind it", "waiting"]]);
+  expect(texts(kept())).toEqual([["Left", "unsure"], ["Behind it", "refused"]]);
 });
 
 it("offers to send what was refused again, but not to let go of it, while it goes on", async () => {
@@ -282,6 +285,46 @@ it("stops the agent by way of the conversation", async () => {
   expect(native.talkAsked).toEqual(["talk_interrupt"]);
 });
 
+it("stops the agent itself once a conversation that was just ending is over", async () => {
+  await open();
+  await start();
+  native.talkCloses = true;
+  const { stopAgent } = await chat();
+  await act(async () => {
+    const stopped = stopAgent(DESK);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(native.asked.some((a) => a.path.endsWith("/stop"))).toBe(false);
+    native.talks({ phase: "ended", why: "asked" });
+    expect(await stopped).not.toBeNull();
+  });
+  expect(native.talkAsked).toEqual([]);
+  expect(native.asked.some((a) => a.path.endsWith("/stop"))).toBe(true);
+});
+
+it("sends nothing by itself of what it can’t read back, and says so", async () => {
+  await open();
+  await start();
+  write("Typed");
+  await waitFor(() => expect(texts(native.talk!.messages)).toEqual([["Typed", "waiting"]]));
+  native.hidesSaved = true;
+  await goesOn({ phase: "ended", why: "asked" });
+  await later();
+  expect(said()).toEqual([]);
+  expect(screen.getByText(/couldn’t be read back/)).toBeDefined();
+  expect(log().getByRole("button", { name: "Try again" })).toBeDefined();
+});
+
+it("listens from the first as it is asked to, and says by a code why it can’t begin", async () => {
+  await open();
+  const { startTalking } = await chat();
+  await act(() => startTalking(DESK, "held"));
+  expect(native.talk!.listens).toBe("held");
+  native.talk = { ...native.talk!, agent: "robin", phase: "ended" };
+  await goesOn({});
+  native.talk = { ...native.talk!, phase: "listening" };
+  await expect(startTalking(DESK)).rejects.toMatchObject({ code: "another", message: "Another conversation is going on." });
+});
+
 it("begins another once the last has given back its messages", async () => {
   await open();
   await start();
@@ -290,7 +333,7 @@ it("begins another once the last has given back its messages", async () => {
   native.talks({ phase: "ended", why: "asked" });
   await later();
   await start();
-  expect(texts(native.talk!.messages)).toEqual([["Left", "waiting"]]);
+  expect(texts(native.talk!.messages)).toEqual([["Left", "refused"]]);
   expect(native.talk!.phase).toBe("starting");
   await later();
   expect(said()).toEqual([]);

@@ -6,11 +6,17 @@ const waiting = new Map<string, ReturnType<typeof setTimeout>>();
 
 const keyOf = (place: string, name: SavedName): string => `${name}/${place}`;
 
+/** What was kept of `place`, or null when nothing was; throws when it can’t
+ *  be read. */
+export const readKept = async <T>(place: string, name: SavedName): Promise<T | null> => {
+  const kept = await readSaved(place, name);
+  return kept === null ? null : (JSON.parse(kept) as T);
+};
+
 /** What was kept of `place`, or null when nothing readable was. */
 export const restore = async <T>(place: string, name: SavedName): Promise<T | null> => {
   try {
-    const kept = await readSaved(place, name);
-    return kept === null ? null : (JSON.parse(kept) as T);
+    return await readKept<T>(place, name);
   } catch (e) {
     console.warn("what was kept of a place couldn’t be read:", e);
     return null;

@@ -8,17 +8,10 @@ use tokio::sync::watch;
 
 use crate::sound::SharedSound;
 
-/// How much silence ends any turn, however it breaks off.
-const SETTLES: Duration = Duration::from_millis(1_300);
-/// As the microphone gives it.
-const BLOCKS_PER_SECOND: u32 = 50;
-
 #[derive(Default)]
 struct Mic {
     gives: Option<AudioIn>,
     is_open: bool,
-    /// What it last heard at.
-    rate: Option<u32>,
     silence: Vec<f32>,
 }
 
@@ -37,7 +30,6 @@ impl Gate {
 
     fn hears(&self, samples: &[f32], rate: u32) {
         let mut mic = self.mic();
-        mic.rate = Some(rate);
         let Mic {
             gives: Some(gives),
             is_open: true,
@@ -99,20 +91,10 @@ impl Ear {
         self.gate.mic().gives = Some(to);
     }
 
-    /// Whether the voice is given what the microphone hears. As it no longer
-    /// is, silence ends what was being said: the voice goes by what it hears,
-    /// and would wait for ever.
+    /// Whether the voice is given what the microphone hears. Once this is back
+    /// it is given nothing more, if not.
     pub fn listens(&self, on: bool) {
-        let mut mic = self.gate.mic();
-        let was_open = std::mem::replace(&mut mic.is_open, on);
-        if on || !was_open {
-            return;
-        }
-        if let (Some(gives), Some(rate)) = (&mic.gives, mic.rate) {
-            let block = vec![0.0; (rate / BLOCKS_PER_SECOND) as usize];
-            let blocks = SETTLES.as_millis() * u128::from(BLOCKS_PER_SECOND) / 1_000;
-            (0..blocks).for_each(|_| gives(&block, rate));
-        }
+        self.gate.mic().is_open = on;
     }
 }
 

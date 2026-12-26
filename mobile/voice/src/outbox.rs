@@ -95,6 +95,13 @@ impl Held {
         held
     }
 
+    /// The messages to `agent` as they were last kept.
+    pub fn stood(&self, place: Uuid, agent: &str) -> Vec<Outgoing> {
+        let taken = self.taken();
+        let one = taken.iter().find(|taken| taken.is(place, agent));
+        one.map(|one| one.messages.clone()).unwrap_or_default()
+    }
+
     /// Keeps the messages to `agent` as they now stand.
     pub fn stands(&self, place: Uuid, agent: &str, now: Vec<Outgoing>) -> Result<(), String> {
         self.keep(place, agent, now, true)

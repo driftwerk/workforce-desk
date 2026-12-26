@@ -7,14 +7,14 @@ use std::time::Duration;
 use desk_mobile_sound::State;
 use desk_mobile_talk::{Asked, By, End as Ends, Event, Outgoing};
 use desk_voice::{ListenMode, StopReason};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::queue::{Queue, Rank, Say, Whose};
 use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
-use crate::view::{End, Heard, Interrupts, Microphone, Phase, Reason, View, Waits};
+use crate::view::{Connection, End, Heard, Interrupts, Microphone, Phase, Reason, View, Waits};
 use crate::words::{self, Meaning, meaning};
 
 /// How long after an interruption that came to nothing Desk goes on, and after
@@ -26,6 +26,8 @@ const LOST_AFTER: Duration = Duration::from_secs(5);
 const LOST_FOR: Duration = Duration::from_secs(5 * 60);
 /// How long what someone said may take to come to anything.
 const HEARD_WITHIN: Duration = Duration::from_secs(10);
+/// How long the person may hold to talk.
+const HOLD_FOR: Duration = Duration::from_secs(60);
 /// How long neither the person nor Desk need say anything.
 const IDLE_FOR: Duration = Duration::from_secs(15 * 60);
 /// How long what is said at the end may take.
@@ -50,6 +52,8 @@ pub enum Input {
     Ready,
     /// It can't be.
     NoVoice,
+    /// The voice is gone, and tells of nothing more.
+    Gone,
     /// The person let the place go.
     Removed,
     /// The messages as they stand, and whether this phone could keep them.
@@ -97,13 +101,16 @@ pub enum Person {
     Mute(bool),
     CarryOn,
     Hold(bool),
+    /// The page went away while they held to talk.
+    LetGo,
     Listen(Listening),
     Typed(Outgoing),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Listening {
+    #[default]
     Open,
     /// Only while the person holds to talk.
     Held,
@@ -136,6 +143,8 @@ pub enum Act {
     Hear(bool),
     Mode(ListenMode),
     Hold(bool),
+    /// No longer holds, and drops what was held.
+    LetGo,
     Mute(bool),
     CarryOn,
     Time(Times),
@@ -148,6 +157,9 @@ struct Talking {
     so_far: String,
     /// When they were last heard to stop.
     quiet_at: Option<Instant>,
+    /// It is left to them, whole: a call cut it short, or they held for too
+    /// long.
+    is_left: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,12 +182,16 @@ pub struct Loop {
     lost_at: Option<Instant>,
     was_connected: bool,
     mode: Listening,
-    is_held: bool,
+    /// Since when the person holds to talk.
+    held_since: Option<Instant>,
     /// Whether the voice is given what the microphone hears.
     is_hearing: bool,
     /// Whether someone talks.
     hears: bool,
     talking: Option<Talking>,
+    /// What was known of the last turn was left to the person, as the rest
+    /// didn't come.
+    has_given_up: bool,
     /// The person cut Desk short, and what they said isn't known yet or came
     /// to nothing.
     is_interrupted: bool,
@@ -196,7 +212,7 @@ pub struct Loop {
 }
 
 impl Loop {
-    pub fn new(place: Uuid, agent: &str, knows_you: bool, now: Instant) -> Self {
+    pub fn new(place: Uuid, agent: &str, mode: Listening, knows_you: bool, now: Instant) -> Self {
         Self {
             place,
             agent: agent.to_owned(),
@@ -207,11 +223,12 @@ impl Loop {
             paused_at: None,
             lost_at: Some(now),
             was_connected: false,
-            mode: Listening::Open,
-            is_held: false,
+            mode,
+            held_since: None,
             is_hearing: false,
             hears: false,
             talking: None,
+            has_given_up: false,
             is_interrupted: false,
             goes_on_at: None,
             is_hushing: false,
@@ -238,8 +255,11 @@ impl Loop {
             return Vec::new();
         }
         match self.course {
-            Course::Over(_) => return Vec::new(),
-            Course::Ends(why, _) => self.goes_to_its_end(why, input),
+            Course::Over(_) => {
+                self.meets_after_the_end(input, now);
+                return std::mem::take(&mut self.acts);
+            }
+            Course::Ends(why, _) => self.goes_to_its_end(why, input, now),
             Course::Goes => self.meets(input, now),
         }
         self.passes(now);
@@ -261,31 +281,54 @@ impl Loop {
             },
             Input::Ready => {
                 self.is_ready = true;
-                self.does(Act::Mode(ListenMode::Open));
+                self.sets_mode();
                 self.queue.meanwhile(Say::Tone);
-                self.listens();
+                self.listens(now);
             }
-            Input::NoVoice => self.is_over(End::NoVoice),
-            Input::Removed => self.is_over(End::Removed),
+            Input::NoVoice => self.is_over(End::NoVoice, now),
+            Input::Gone => self.is_over(End::Failed, now),
+            Input::Removed => self.is_over(End::Removed, now),
             Input::Messages(..) | Input::Woken => {}
         }
     }
 
-    /// Only what is being said matters any more.
-    fn goes_to_its_end(&mut self, why: End, input: Input) {
+    /// Only what is being said matters any more, and what the person was
+    /// saying.
+    fn goes_to_its_end(&mut self, why: End, input: Input, now: Instant) {
         match input {
             Input::Voice(Voice::Spoke) => {
                 self.spoke();
                 if self.queue.is_empty() {
-                    self.is_over(why);
+                    self.is_over(why, now);
                 }
             }
             Input::Voice(Voice::Dropped(count)) => self.dropped(count),
             Input::Person(Person::End)
             | Input::Removed
+            | Input::Gone
             | Input::Voice(Voice::Cut)
-            | Input::Sound(State::Off | State::Paused { .. }) => self.is_over(why),
+            | Input::Sound(State::Off | State::Paused { .. }) => self.is_over(why, now),
             Input::Sound(state) => self.sound = state,
+            input => self.meets_after_the_end(input, now),
+        }
+    }
+
+    /// Nothing the person said, typed or asked for is lost for its coming as
+    /// the conversation ends.
+    fn meets_after_the_end(&mut self, input: Input, now: Instant) {
+        match input {
+            Input::Voice(voice @ (Voice::Hears(_) | Voice::Early(_))) => self.hears_of(voice, now),
+            Input::Voice(Voice::Said(_, text, _)) => {
+                if self.ends_turn().is_some() && meaning(&text) == Meaning::Message {
+                    self.does(Act::Leave(text));
+                }
+            }
+            Input::Voice(Voice::Nothing) => self.talking = None,
+            Input::Voice(Voice::Unclear) | Input::Gone => {
+                self.leaves_what_was_begun();
+            }
+            Input::Person(Person::Typed(message)) => self.types(message, now),
+            Input::Person(Person::Interrupt) => self.does(Act::Stop),
             _ => {}
         }
     }
@@ -301,12 +344,13 @@ impl Loop {
             Voice::Hears(hears) => {
                 self.hears = hears;
                 if hears {
-                    self.talking.get_or_insert_default();
+                    self.begins_turn();
                 }
                 if let Some(talking) = &mut self.talking {
                     talking.quiet_at = (!hears).then_some(now);
                 }
             }
+            Voice::Early(_) if self.has_given_up => {}
             Voice::Early(text) => {
                 self.talking
                     .get_or_insert_default()
@@ -382,6 +426,19 @@ impl Loop {
         }
     }
 
+    fn begins_turn(&mut self) -> &mut Talking {
+        self.has_given_up = false;
+        self.talking.get_or_insert_default()
+    }
+
+    /// The turn whose words are known now; none if they were left to the
+    /// person already.
+    fn ends_turn(&mut self) -> Option<Talking> {
+        let talking = self.talking.take();
+        let is_known = std::mem::take(&mut self.has_given_up) && talking.is_none();
+        (!is_known).then(|| talking.unwrap_or_default())
+    }
+
     /// Someone talked, and it says nothing to the agent: Desk goes on.
     fn is_nothing(&mut self, now: Instant) {
         self.talking = None;
@@ -408,7 +465,9 @@ impl Loop {
             meaning if speaks || works => meaning,
             _ => Meaning::Message,
         };
-        self.talking = None;
+        let Some(Talking { is_left, .. }) = self.ends_turn() else {
+            return;
+        };
         self.asked_again = 0;
         self.notice = None;
         self.heard = Some(Heard {
@@ -419,6 +478,11 @@ impl Loop {
             Meaning::Wait => self.goes_on_at = Some(now + WAITS_FOR),
             Meaning::Quiet => {
                 self.drops();
+                let turns = self.turns.iter_mut();
+                for turn in turns.filter(|turn| turn.stage != Stage::Over) {
+                    turn.is_hushed = true;
+                    turn.is_heard_of();
+                }
             }
             Meaning::Stop | Meaning::Cancel if works => {
                 self.drops();
@@ -428,9 +492,19 @@ impl Loop {
                 self.drops();
             }
             Meaning::Nothing | Meaning::Cancel | Meaning::Message => match self.sound {
-                State::Running { .. } => self.sends(id, text, spoken, now),
-                _ => self.does(Act::Leave(text)),
+                State::Running { .. } if !is_left => self.sends(id, text, spoken, now),
+                _ => self.leaves(text),
             },
+        }
+    }
+
+    /// Leaves what the person said to them. What it cut short goes on.
+    fn leaves(&mut self, text: String) {
+        self.is_interrupted = false;
+        self.goes_on_at = None;
+        self.does(Act::Leave(text));
+        if matches!(self.sound, State::Running { .. }) {
+            self.queue.push(Rank::First, Whose::Desk, words::LEFT);
         }
     }
 
@@ -465,9 +539,15 @@ impl Loop {
     /// One sent again under its id begins anew.
     fn awaits(&mut self, mut turn: Turn, now: Instant) {
         self.turns.retain(|before| before.id != turn.id);
+        self.fills_no_wait();
         turn.waits_from(now);
         self.turns.push(turn);
         self.spoke_at = now;
+    }
+
+    /// One wait is filled at a time: that of the latest message.
+    fn fills_no_wait(&mut self) {
+        self.turns.iter_mut().for_each(Turn::is_heard_of);
     }
 
     /// Says nothing more of what there is to say: the messages it answered.
@@ -496,7 +576,7 @@ impl Loop {
 
     fn is_asked(&mut self, asks: Person, now: Instant) {
         match asks {
-            Person::End => self.is_over(End::Asked),
+            Person::End => self.is_over(End::Asked, now),
             Person::Interrupt => {
                 let speaks = self.is_interrupted || !self.queue.is_empty();
                 self.drops();
@@ -504,40 +584,63 @@ impl Loop {
             }
             Person::Mute(on) => self.does(Act::Mute(on)),
             Person::CarryOn => self.does(Act::CarryOn),
-            Person::Hold(on) => self.holds(on),
+            Person::Hold(on) => self.holds(on, now),
+            Person::LetGo => {
+                if self.held_since.is_some() {
+                    self.releases(Act::LetGo, now);
+                }
+            }
             Person::Listen(mode) if mode != self.mode => {
                 self.mode = mode;
                 match mode {
                     Listening::Open => {
-                        self.does(Act::Mode(ListenMode::Open));
-                        self.listens();
+                        self.sets_mode();
+                        self.listens(now);
                     }
                     // What was being said ends first, and is sent.
                     Listening::Held => {
-                        self.listens();
-                        self.does(Act::Mode(ListenMode::Held));
+                        self.listens(now);
+                        self.sets_mode();
                     }
                 }
             }
             Person::Listen(_) => {}
-            Person::Typed(message) => {
-                self.awaits(Turn::new(message.id, None), now);
-                self.does(Act::Type(message));
-            }
+            Person::Typed(message) => self.types(message, now),
         }
     }
 
-    fn holds(&mut self, on: bool) {
+    fn types(&mut self, message: Outgoing, now: Instant) {
+        self.awaits(Turn::new(message.id, None), now);
+        self.does(Act::Type(message));
+    }
+
+    fn sets_mode(&mut self) {
+        self.does(Act::Mode(match self.mode {
+            Listening::Open => ListenMode::Open,
+            Listening::Held => ListenMode::Held,
+        }));
+    }
+
+    fn holds(&mut self, on: bool, now: Instant) {
         let can_hold = self.is_ready && matches!(self.sound, State::Running { muted: false, .. });
-        if on == self.is_held || (on && !can_hold) {
-            return;
+        match (on, self.held_since) {
+            (true, None) if can_hold => {
+                self.held_since = Some(now);
+                self.begins_turn().quiet_at = None;
+                self.does(Act::Hold(true));
+                self.listens(now);
+            }
+            (false, Some(_)) => self.releases(Act::Hold(false), now),
+            _ => {}
         }
-        self.is_held = on;
-        self.does(Act::Hold(on));
-        if on {
-            self.talking.get_or_insert_default();
-        }
-        self.listens();
+    }
+
+    /// The person no longer holds, and the voice is told so by `act`.
+    fn releases(&mut self, act: Act, now: Instant) {
+        self.held_since = None;
+        self.begins_turn().quiet_at = Some(now);
+        self.does(act);
+        self.listens(now);
     }
 
     // The sound.
@@ -545,7 +648,7 @@ impl Loop {
     fn sounds(&mut self, state: State, now: Instant) {
         self.sound = state;
         match state {
-            State::Off => return self.is_over(End::Asked),
+            State::Off => return self.is_over(End::Asked, now),
             State::Paused { .. } => {
                 self.paused_at.get_or_insert(now);
             }
@@ -558,9 +661,12 @@ impl Loop {
             State::Starting => {}
         }
         if !matches!(state, State::Running { muted: false, .. }) {
-            self.holds(false);
+            self.holds(false, now);
         }
-        self.listens();
+        self.listens(now);
+        if let (State::Paused { .. }, Some(talking)) = (state, &mut self.talking) {
+            talking.is_left = true;
+        }
     }
 
     fn is_back(&mut self, after: Duration) {
@@ -575,12 +681,25 @@ impl Loop {
         }
     }
 
-    fn listens(&mut self) {
-        let is_open = self.mode == Listening::Open || self.is_held;
-        let hears =
-            self.is_ready && is_open && matches!(self.sound, State::Running { muted: false, .. });
-        if std::mem::replace(&mut self.is_hearing, hears) != hears {
-            self.does(Act::Hear(hears));
+    fn listens(&mut self, now: Instant) {
+        let is_open = self.mode == Listening::Open || self.held_since.is_some();
+        self.hears_them(
+            self.course == Course::Goes
+                && self.is_ready
+                && is_open
+                && matches!(self.sound, State::Running { muted: false, .. }),
+            now,
+        );
+    }
+
+    /// As it no longer does, what was being said is over, and soon known.
+    fn hears_them(&mut self, on: bool, now: Instant) {
+        if std::mem::replace(&mut self.is_hearing, on) == on {
+            return;
+        }
+        self.does(Act::Hear(on));
+        if let Some(talking) = self.talking.as_mut().filter(|_| !on) {
+            talking.quiet_at.get_or_insert(now);
         }
     }
 
@@ -630,6 +749,7 @@ impl Loop {
                 self.notice = Some(why);
             }
             Event::Resumed { id } => {
+                self.fills_no_wait();
                 self.known(id).waits_from(now);
                 self.notice = None;
             }
@@ -746,7 +866,8 @@ impl Loop {
     /// Whether it is Desk's turn.
     fn may_speak(&self) -> bool {
         self.can_speak()
-            && (self.course != Course::Goes || self.talking.is_none() && self.goes_on_at.is_none())
+            && (self.course != Course::Goes
+                || self.talking.is_none() && self.held_since.is_none() && self.goes_on_at.is_none())
     }
 
     /// Whether a wait for an answer may be filled.
@@ -758,7 +879,7 @@ impl Loop {
         if let Course::Ends(why, by) = self.course
             && now >= by
         {
-            return self.is_over(why);
+            return self.is_over(why, now);
         }
         if self.course != Course::Goes {
             return;
@@ -774,7 +895,13 @@ impl Loop {
         if now >= self.spoke_at + IDLE_FOR {
             return self.ends(End::Idle, words::IDLE, now);
         }
+        if self.held_until().is_some_and(|until| now >= until) {
+            self.holds(false, now);
+            self.begins_turn().is_left = true;
+            self.queue.push(Rank::First, Whose::Desk, words::HELD_LONG);
+        }
         if self.heard_by().is_some_and(|by| now >= by) {
+            self.has_given_up = self.leaves_what_was_begun();
             self.is_nothing(now);
         }
         if self.goes_on().is_some_and(|at| now >= at) {
@@ -792,8 +919,13 @@ impl Loop {
 
     /// When what someone said must have come to nothing.
     fn heard_by(&self) -> Option<Instant> {
-        let talking = self.talking.as_ref().filter(|_| !self.is_held)?;
+        let is_held = self.held_since.is_some();
+        let talking = self.talking.as_ref().filter(|_| !is_held)?;
         talking.quiet_at.map(|at| at + HEARD_WITHIN)
+    }
+
+    fn held_until(&self) -> Option<Instant> {
+        self.held_since.map(|since| since + HOLD_FOR)
     }
 
     /// When Desk goes on by itself.
@@ -824,7 +956,8 @@ impl Loop {
                     .then(|| self.turns.iter().filter_map(Turn::due).min())
                     .flatten();
                 let idle = Some(self.spoke_at + IDLE_FOR);
-                [lost, fills, self.heard_by(), self.goes_on(), idle]
+                let (held, heard) = (self.held_until(), self.heard_by());
+                [lost, fills, held, heard, self.goes_on(), idle]
                     .into_iter()
                     .flatten()
                     .min()
@@ -858,27 +991,37 @@ impl Loop {
     /// Ends it once `says` was said, if it can be.
     fn ends(&mut self, why: End, says: &str, now: Instant) {
         if !self.is_ready || !matches!(self.sound, State::Running { .. }) {
-            return self.is_over(why);
+            return self.is_over(why, now);
         }
-        self.leaves_what_was_begun();
+        self.stops_listening(now);
         self.drops();
         self.does(Act::Mute(true));
         self.queue.push(Rank::First, Whose::Desk, says);
         self.course = Course::Ends(why, now + ENDS_WITHIN);
     }
 
-    fn is_over(&mut self, why: End) {
-        self.leaves_what_was_begun();
+    fn is_over(&mut self, why: End, now: Instant) {
+        self.stops_listening(now);
         self.course = Course::Over(why);
         self.does(Act::End);
     }
 
-    /// Leaves what the person was saying to them.
-    fn leaves_what_was_begun(&mut self) {
-        let so_far = self.talking.take().map(|talking| talking.so_far);
-        if let Some(so_far) = so_far.filter(|so_far| meaning(so_far) == Meaning::Message) {
-            self.does(Act::Leave(so_far));
+    /// Hears nobody any more. What they were saying is yet to be known whole.
+    fn stops_listening(&mut self, now: Instant) {
+        if self.held_since.take().is_some() {
+            self.does(Act::Hold(false));
         }
+        self.hears_them(false, now);
+    }
+
+    /// Leaves what is known of what the person was saying to them; whether
+    /// anything is.
+    fn leaves_what_was_begun(&mut self) -> bool {
+        let so_far = self.talking.take().map(|talking| talking.so_far);
+        let so_far = so_far.filter(|so_far| meaning(so_far) == Meaning::Message);
+        let is_left = so_far.is_some();
+        self.acts.extend(so_far.map(Act::Leave));
+        is_left
     }
 
     // What the page is told.
@@ -896,6 +1039,16 @@ impl Loop {
         }
     }
 
+    /// One that is only being made isn't lost, until Desk says that the place
+    /// can't be reached.
+    fn connection(&self) -> Connection {
+        let is_missed = self.was_connected || self.once.contains(words::NOT_REACHED);
+        match self.lost_at {
+            Some(_) if is_missed => Connection::Lost,
+            _ => Connection::There,
+        }
+    }
+
     pub fn view(&self) -> View {
         let is_over = matches!(self.course, Course::Over(_));
         View {
@@ -907,6 +1060,9 @@ impl Loop {
                 State::Running { .. } if !is_over => Microphone::On,
                 _ => Microphone::Off,
             },
+            listens: self.mode,
+            is_held: self.held_since.is_some(),
+            connection: self.connection(),
             hears: self.hears && !is_over,
             interrupts: match (self.sound, self.mode) {
                 (

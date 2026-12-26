@@ -14,6 +14,7 @@ desk-mobile-talk = { workspace = true }
 desk-voice = { workspace = true }
 desk-words = { workspace = true }
 eyre = { workspace = true }
+futures-util = { workspace = true }
 humantime = "2.3.0"
 serde = { workspace = true }
 serde_json = { workspace = true }

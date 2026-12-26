@@ -1197,6 +1197,7 @@ dependencies = [
  "desk-voice",
  "desk-words",
  "eyre",
+ "futures-util",
  "humantime",
  "serde",
  "serde_json",
