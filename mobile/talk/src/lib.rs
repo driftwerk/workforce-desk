@@ -27,6 +27,7 @@ mod stood;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod waits;
 mod way;
 mod written;
 
@@ -52,13 +53,6 @@ use talk::{Act, Ask, Input, Talk};
 /// How long a conversation that closes waits for a turn to be asked to stop.
 const STOPS_WITHIN: Duration = Duration::from_secs(2);
 
-/// The person has to say first what becomes of the message `id`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a message to this agent waits for you")]
-pub struct Unsettled {
-    pub id: Uuid,
-}
-
 enum Command {
     Say { message: Outgoing, is_spoken: bool },
     Stop,
@@ -83,13 +77,14 @@ impl Drop for Conversation {
 
 impl Conversation {
     /// Opens a conversation with `agent`, on the runtime this is called on.
-    /// What the page's outbox `held` for the agent goes first, in its order;
-    /// it isn't opened over a message that is the person's to settle.
+    /// What the page's outbox `held` for the agent goes first, in its order. A
+    /// message that is the person's to settle stays theirs, with those that wait
+    /// behind it, and what is said now goes past them.
     pub fn open(
         way: Arc<dyn Way>,
         agent: &str,
         held: Vec<Outgoing>,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<Event>), Unsettled> {
+    ) -> (Self, mpsc::UnboundedReceiver<Event>) {
         Self::open_by(Clock::default(), way, agent, held)
     }
 
@@ -98,15 +93,12 @@ impl Conversation {
         way: Arc<dyn Way>,
         agent: &str,
         held: Vec<Outgoing>,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<Event>), Unsettled> {
+    ) -> (Self, mpsc::UnboundedReceiver<Event>) {
         let held: Vec<Outgoing> = held
             .into_iter()
             .filter(|message| message.agent == agent)
             .map(taken_over)
             .collect();
-        if let Some(theirs) = held.iter().find(|message| message.state.is_theirs()) {
-            return Err(Unsettled { id: theirs.id });
-        }
         let now = clock.now();
         let talk: Box<dyn Talk> = match way.is_hub() {
             true => Box::new(hub::Hub::new(agent.to_owned(), held, now)),
@@ -127,7 +119,7 @@ impl Conversation {
             commands,
             runs: tokio::spawn(shell.runs(commanded)),
         };
-        Ok((conversation, told))
+        (conversation, told)
     }
 
     /// The person said `text`, as the message `id`. It goes once what was said

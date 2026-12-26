@@ -354,8 +354,7 @@ export const readChat = takingTurns(async (key): Promise<unknown> => {
     showNoMore(key, over);
     const unsettled = (): number => waitingFor(key).filter(isTheirs).length;
     const were = unsettled();
-    const last = shownIn(page.messages).at(-1)?.id ?? null;
-    await patchOutbox(key, (box) => settled(isWorkspace(place) ? box : following(box, page.messages, last), page.messages.map((m) => m.clientId), kept));
+    await patchOutbox(key, (box) => settled(isWorkspace(place) ? box : following(box, shownIn(page.messages)), page.messages.map((m) => m.clientId), kept));
     if (unsettled() < were) void sendWaiting(key);
     void lookForGivenUp(key);
     return null;

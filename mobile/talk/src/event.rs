@@ -74,6 +74,7 @@ pub enum Event {
     /// It waits for the person, who can't answer it here.
     Asks {
         what: Asked,
+        /// For the person's eyes: they may hold what isn't for others' ears.
         words: String,
     },
     Ended {

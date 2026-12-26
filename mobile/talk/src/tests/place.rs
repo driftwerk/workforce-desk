@@ -42,6 +42,7 @@ struct Inside {
     dialed: Vec<String>,
     asked: Vec<Asked>,
     rows: Vec<Value>,
+    waiting: Option<Vec<Value>>,
     unread: Option<u16>,
     says: VecDeque<Meets>,
     stops: VecDeque<Meets>,
@@ -137,6 +138,11 @@ impl Place {
 
     pub fn keeps(&self, row: Value) {
         self.inside().rows.push(row);
+    }
+
+    /// What it says still waits for the person: it can't be read before.
+    pub fn waits(&self, needs: Vec<Value>) {
+        self.inside().waiting = Some(needs);
     }
 
     /// What its conversations are answered with, unless they can be read.
@@ -265,6 +271,10 @@ impl Way for Reach {
                 let stands = stood(&stops, "stopped", true);
                 Meets::Answer(200, json!({ "stopped": true, "message": stands }))
             }),
+            "floor" => match &inside.waiting {
+                Some(needs) => Meets::Answer(200, json!({ "needs": needs })),
+                None => Meets::Answer(500, Value::Null),
+            },
             _ if inside.do_reads_hang => Meets::Never,
             _ => match inside.unread {
                 Some(status) => Meets::Answer(status, Value::Null),
@@ -331,7 +341,7 @@ impl Phone {
         let way = Arc::new(Reach(Arc::clone(&place)));
         let (began, sleeps) = (Instant::now(), Arc::clone(&place));
         let clock = Clock::by(move || began.elapsed() + sleeps.inside().slept);
-        let (talk, events) = Conversation::open_by(clock, way, agent, held).unwrap();
+        let (talk, events) = Conversation::open_by(clock, way, agent, held);
         Self {
             place,
             talk,
@@ -398,8 +408,4 @@ pub fn typed(text: &str) -> Outgoing {
         "tried": false,
     }))
     .unwrap()
-}
-
-pub fn reach(place: &Arc<Place>) -> Arc<dyn Way> {
-    Arc::new(Reach(Arc::clone(place)))
 }

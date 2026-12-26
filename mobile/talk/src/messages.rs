@@ -143,7 +143,8 @@ impl Clock {
 #[derive(Debug, Default)]
 pub struct Messages {
     waiting: VecDeque<Message>,
-    /// Those the agent has, and those that are the person's to settle.
+    /// Those the agent has, and those that are the person's to settle, with
+    /// what the page has wait behind one.
     done: Vec<Message>,
     known: HashSet<Uuid>,
     /// Since when nothing can be sent.
@@ -153,13 +154,19 @@ pub struct Messages {
 impl Messages {
     pub fn new(held: Vec<Outgoing>, now: Instant) -> Self {
         let known = held.iter().map(|out| out.id).collect();
-        let (done, waiting): (Vec<_>, Vec<_>) = held
-            .into_iter()
-            .map(|out| Message::new(out, false, now))
-            .partition(|message| matches!(message.out.state, Standing::Kept | Standing::Stopped));
+        let theirs = held.iter().position(|out| out.state.is_theirs());
+        let goes = |(at, out): &(usize, Outgoing)| {
+            !matches!(out.state, Standing::Kept | Standing::Stopped)
+                && theirs.is_none_or(|theirs| *at < theirs)
+        };
+        let (waiting, done): (Vec<_>, Vec<_>) = held.into_iter().enumerate().partition(goes);
+        let messages = |held: Vec<(usize, Outgoing)>| {
+            held.into_iter()
+                .map(move |(_, out)| Message::new(out, false, now))
+        };
         Self {
-            waiting: waiting.into(),
-            done,
+            waiting: messages(waiting).collect(),
+            done: messages(done).collect(),
             known,
             stuck_since: Some(now),
         }

@@ -624,7 +624,7 @@ impl Hub {
         let rest = &mut message.out.rest;
         rest.insert("triedAt".into(), date.into());
         rest.entry("after")
-            .or_insert_with(|| self.base.rows.last_id().into());
+            .or_insert_with(|| self.base.rows.last_shown().flatten().into());
         let reference = Uuid::new_v4().to_string();
         let frame = sent_as(
             &self.line,
@@ -726,7 +726,11 @@ impl Talk for Hub {
     fn takes(&mut self, input: Input, now: Instant, date: SystemTime) -> Vec<Act> {
         self.date = date;
         let mut acts = match self.base.takes(input, now) {
-            Input::Say(message) => {
+            Input::Say(mut message) => {
+                if let Some(last) = self.base.rows.last_shown() {
+                    let rest = &mut message.out.rest;
+                    rest.entry("after").or_insert_with(|| last.into());
+                }
                 self.base.messages.say(message);
                 Vec::new()
             }

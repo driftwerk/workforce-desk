@@ -98,6 +98,15 @@ impl Row {
         self.from == "user"
     }
 
+    /// Whether the page shows it.
+    fn is_shown(&self) -> bool {
+        let is_beside = self
+            .mark
+            .as_ref()
+            .is_some_and(|mark| mark.note || mark.notice.is_some() || mark.reacts_to.is_some());
+        !is_beside && !(self.text().trim().is_empty() && self.attachments.is_empty())
+    }
+
     /// The message it answers; none for what an agent says of itself.
     pub fn answers(&self) -> Option<&str> {
         self.mark.as_ref()?.in_reply_to.as_deref()
@@ -292,8 +301,12 @@ impl Rows {
         self.is_known && !self.has_baseline
     }
 
-    pub fn last_id(&self) -> Option<&str> {
-        self.latest.last().map(|row| row.id.as_str())
+    /// The last the page shows of it, where what is said now is placed: none
+    /// while it isn't known.
+    pub fn last_shown(&self) -> Option<Option<&str>> {
+        let mut shown = self.latest.iter().rev().filter(|row| row.is_shown());
+        self.has_baseline
+            .then(|| shown.next().map(|row| row.id.as_str()))
     }
 
     /// The agent's last word in answer to `id`, or the one kept as `reply`.

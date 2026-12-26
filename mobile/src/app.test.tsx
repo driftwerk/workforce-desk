@@ -1814,6 +1814,25 @@ describe("choosing an agent", () => {
       expect(shown()).toEqual(["Hello", "From before", "Stopped", "Stopped one", "Stopped"]);
     });
 
+    it.each([
+      ["refused", "Not sent", false],
+      ["unsure", "May already have been sent", true],
+    ] as const)("is a place that one left %s in a spoken conversation has too, until another waits for it", async (state, stands, tried) => {
+      const copy = { ...row("q2", "user", "Said after", NOW), client_id: "theirs:phone:1:s2" };
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW), copy, row("a2", "assistant", "Done", NOW)] });
+      const left = [
+        { id: "s1", agent: "desk", text: "Said first", at: NOW, state, tried },
+        { id: "s2", agent: "desk", text: "Said after", at: NOW, state: "kept", tried: true },
+      ];
+      native.saved.set("mac/outbox", JSON.stringify(left));
+      await begin(hub, "Done");
+      await waitFor(() => expect(shown()).toEqual(["Hello", "Said first", stands, "Said after", "Done"]));
+      write("Typed");
+      await screen.findByText("Waiting for the one above");
+      expect(shown()).toEqual(["Hello", "Said after", "Done", "Said first", stands, "Typed", "Waiting for the one above"]);
+      expect(sentTo()).toEqual([]);
+    });
+
     it("is below what is shown while nobody can say what it follows", async () => {
       const read = { messages: [{ id: "a1", role: "assistant", content: "Hello", at: NOW, status: "complete", tools: [] }], before: null };
       native.saved.set("mac/chat", JSON.stringify({ agents: { desk: { name: "Desk", used: 1, read } } }));

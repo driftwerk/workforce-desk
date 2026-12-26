@@ -185,7 +185,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   const outbox = useChats((s) => s.outboxes[id] ?? NO_MESSAGES);
   const agentId = partsOf(at).id;
   const box = outbox.filter((m) => m.agent === agentId);
-  const [stopped, left] = [box.filter(isPlaced), box.filter((m) => !isPlaced(m))];
+  const [placed, left] = [box.filter((m) => isPlaced(box, m)), box.filter((m) => !isPlaced(box, m))];
   const desk = useLive((s) => s.desks[id]);
   const agent = agentOn(desk, agentId, chat.name);
   const { boss, reach } = agent;
@@ -254,13 +254,13 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         {read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
         {messages.length === 0 && box.length === 0 && chat.asides.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} remote={remote} />}
         <Asides at={at} asides={chat.asides.filter((a) => a.after === null || !ids.has(a.after))} />
-        <Unsent place={place} box={stopped.filter((m) => m.after === null || !ids.has(m.after!))} />
+        <Unsent place={place} box={placed.filter((m) => m.after === null || !ids.has(m.after!))} />
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
             <Message at={at} place={place} card={cards.get(m.id)} missing={isIn(missing, cards.get(m.id))} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
             <Asides at={at} asides={chat.asides.filter((a) => a.after === m.id)} />
-            <Unsent place={place} box={stopped.filter((o) => o.after === m.id)} />
+            <Unsent place={place} box={placed.filter((o) => o.after === m.id)} />
           </Fragment>
         ))}
         {unanswered && (
@@ -458,8 +458,8 @@ const STANDS: Record<Outgoing["state"], string> = {
 };
 
 /** Whether it stays where it was written in the conversation, which goes on
- *  past it. */
-const isPlaced = (m: Outgoing): boolean => m.state === "stopped" && m.after !== undefined;
+ *  past it: not one that others wait for, which is shown with them. */
+const isPlaced = (box: Outbox, m: Outgoing): boolean => m.after !== undefined && (m.state === "stopped" || (isTheirs(m) && !box.some((o) => isBehind(box, o))));
 
 /** One that a workspace wouldn't take yet, so this phone has it still. */
 const NOT_YET = "Waiting to send: it’s still busy";
