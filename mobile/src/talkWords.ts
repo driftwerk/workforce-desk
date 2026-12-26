@@ -25,7 +25,7 @@ export const refusalWords = (why: Refusal, name: string, place: string, remote: 
     case "notOver":
       return { title: "The last conversation is still closing", text: `Give it a moment. ${AGAIN}` };
     case "noSound":
-      return { title: "The microphone didn’t start", text: `Something else on the iPhone may be using it, such as a call. ${AGAIN}` };
+      return { title: "The microphone didn’t start", text: "Something else on the iPhone, such as a call, may be using it. Try again in a moment." };
     case "failed":
       return { title: "It didn’t start", text: "Something went wrong on this phone. Try again." };
   }

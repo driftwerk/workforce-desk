@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useApprovals } from "./approvals";
 import { Icon } from "./icons";
 import { keyOf, partsOf } from "./keys";
 import type { TalkEnd, TalkView } from "./native";
@@ -39,9 +40,11 @@ const Strip = ({ at, isOn = false, title, line, isNews = false, children }: { at
 function Going({ at, view }: { at: string; view: TalkView | null }) {
   const name = useAgentName(at);
   const didntEnd = useTalking((s) => s.didntEnd);
-  const stand = standOf(view);
+  const { isAnswered } = useApprovals(view);
+  const stand = standOf(view, isAnswered);
   const isTold = stand === "paused" || stand === "starting" || stand === "ending";
-  const line = view?.asks.length ? "Needs you" : isTold ? standWords(stand, view, name) : null;
+  const needsThem = !!view?.asks.some((a) => a.what !== "approval" || !isAnswered);
+  const line = needsThem ? "Needs you" : isTold ? standWords(stand, view, name) : null;
   const isOn = !view || view.microphone === "on";
   const isStuck = didntEnd && stand !== "ending";
   return (

@@ -35,14 +35,14 @@ export type Stand = "starting" | "listening" | "hearing" | "resting" | "thinking
 
 const PHASES: ReadonlySet<string> = new Set<TalkView["phase"]>(["starting", "listening", "thinking", "speaking", "paused", "ended"]);
 
-/** How `view` stands; none is of one that has only been asked for. */
-export const standOf = (view: TalkView | null): Stand => {
+/** How `view` stands, whose approvals `isAnswered` says are given; none is of one that has only been asked for. */
+export const standOf = (view: TalkView | null, isAnswered = false): Stand => {
   if (!view) return "starting";
   if (!PHASES.has(view.phase)) return "unknown";
   const { phase, why, microphone, listens, isHeld, hears, asks } = view;
   if (phase === "ended") return "ended";
   if (isEnd(why)) return "ending";
-  if (phase === "thinking" && asks.length > 0) return "asking";
+  if (phase === "thinking" && asks.some((a) => a.what !== "approval" || !isAnswered)) return "asking";
   if (phase !== "listening") return phase;
   if (microphone === "muted") return "muted";
   if (microphone === "off") return "starting";

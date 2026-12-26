@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { thinkingLine } from "../../../src/chat/thinking";
+import { useApprovals } from "../approvals";
 import { NO_MESSAGES, useChats } from "../chat";
 import { FetchVoice } from "../FetchVoice";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
-import { readNeeds, useLive } from "../live";
+import { useLive } from "../live";
 import { carryOnTalk, interruptTalk, openSettings, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "../native";
 import { push, show } from "../nav";
 import { isTheirs, type Outgoing } from "../outbox";
@@ -16,7 +17,6 @@ import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, stand
 import { DIDNT_END, endWords, isForSettings, microphoneMeans, PAUSES, refusalWords, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
-import { waitingOn } from "../waiting";
 import { Card as NeedCard } from "./Needs";
 
 const EVERYONE = "Desk hears everyone nearby for now, not only you.";
@@ -159,7 +159,9 @@ function Refused({ at, name, place, placeName, why }: { at: string; name: string
             >
               Choose an agent
             </Button>
-          ) : <ToChat at={at} />}
+          ) : (
+            <ToChat at={at} />
+          )}
         </>
       }
     >
@@ -225,21 +227,22 @@ interface Going {
 }
 
 function Conversation({ at, name, place, view, isAsked }: Going & { place: Place | undefined }) {
-  const stand = standOf(view);
+  const approvals = useApprovals(view);
+  const stand = standOf(view, approvals.isAnswered);
   const placeName = place ? nameOf(place) : "its computer";
   const goes = stand !== "starting" && stand !== "ending" && stand !== "paused";
   const didntEnd = useTalking((s) => s.didntEnd);
   const isLeft = useLeft(at).length > 0;
-  const hasMore = isLeft || !!view?.asks.length;
+  const hasMore = isLeft || stand === "asking";
   return (
     <>
       <div className="talk-body" data-full={hasMore || undefined}>
         <Stage name={name} view={view} stand={stand} isAsked={isAsked} />
         {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
         {stand === "paused" && <Paused at={at} view={view!} />}
-        <Words name={name} view={view} />
+        <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
         {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
-        {view && place && <Asks view={view} place={place} name={name} />}
+        {view && place && <Asks view={view} approvals={approvals} place={place} name={name} />}
         {place && <Left at={at} place={place} />}
       </div>
       <footer className="talk-foot">
@@ -311,13 +314,12 @@ interface Spoken {
 }
 
 /** What Desk says now or said last, and what it heard before that. */
-function Words({ name, view }: { name: string; view: TalkView | null }) {
+function Words({ name, view, isAsking }: { name: string; view: TalkView | null; isAsking: boolean }) {
   const [was, setWas] = useState<Spoken>({ heard: null, said: null });
   const heard = view?.heard?.text ?? null;
   const said = view?.saying ?? (heard === was.heard ? was.said : null);
   useEffect(() => setWas((was) => (was.heard === heard && was.said === said ? was : { heard, said })), [heard, said]);
   const early = !!view?.heard && !view.heard.isFinal;
-  const isAsking = !!view?.asks.some((a) => a.what === "approval");
   const you = heard && !isAsking && (
     <>
       <span className="muted">You: </span>
@@ -346,55 +348,40 @@ function Words({ name, view }: { name: string; view: TalkView | null }) {
 }
 
 /** What the agent waits for, answered here by a tap where this phone may. */
-function Asks({ view: { asks }, place, name }: { view: TalkView; place: Place; name: string }) {
-  const approvals = asks.filter((a) => a.what === "approval");
-  const signIns = asks.filter((a) => a.what === "signIn");
+function Asks({ view: { asks }, approvals, place, name }: { view: TalkView; approvals: ReturnType<typeof useApprovals>; place: Place; name: string }) {
+  const isFresh = useLive((s) => s.fresh[place.id]?.needs === "read");
+  const { cards, isAnswered, isRead } = approvals;
+  const isUnlisted = cards.length === 0 && !isAnswered && isRead;
   return (
     <>
-      {approvals.length > 0 && <Approvals key={approvals.map((a) => a.words).join()} asks={approvals} place={place} name={name} />}
-      {signIns.map(({ words }) => (
-        <section key={words} className="card talk-ask" aria-label="Sign in">
-          <span className="tag" data-tone="blocked">
-            Sign in
-          </span>
-          <b>{name} needs you to sign in</b>
-          {words && <p>{words}</p>}
-          <p className="muted">Do that in Desk on your computer.</p>
-        </section>
-      ))}
+      {!isWorkspace(place) && cards.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} />)}
+      {asks.map(({ what, words }) =>
+        what === "signIn" ? (
+          <Ask key={what + words} tag="Sign in" title={`${name} needs you to sign in`} words={words}>
+            <p className="muted">Do that in Desk on your computer.</p>
+          </Ask>
+        ) : (
+          isUnlisted && (
+            <Ask key={what + words} tag="Approval" title={`${name} needs your approval`} words={words}>
+              {isWorkspace(place) ? <p className="muted">Answer it in Desk on your computer.</p> : <Button onPress={() => show("needs")}>See what needs you</Button>}
+            </Ask>
+          )
+        ),
+      )}
     </>
   );
 }
 
-function Approvals({ asks, place, name }: { asks: TalkView["asks"]; place: Place; name: string }) {
-  const { agent } = useSpoken((s) => s.view!);
-  const desk = useLive((s) => s.desks[place.id]);
-  const isFresh = useLive((s) => s.fresh[place.id]?.needs === "read");
-  const remote = isWorkspace(place);
-  const waiting = remote ? [] : waitingOn(place.id, desk).filter((w) => w.from === "floor" && w.need.who.kind === "agent" && w.need.who.id === agent);
-  const [looked, setLooked] = useState(false);
-  const wasThere = useRef(false);
-  const isThere = waiting.length > 0;
-  useEffect(() => {
-    wasThere.current ||= isThere;
-  }, [isThere]);
-  useEffect(() => {
-    if (!remote) void readNeeds(place.id).finally(() => setLooked(true));
-  }, [remote, place.id]);
-  if (!remote && isThere) return waiting.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} />);
-  // It was answered, and the agent hasn't gone on yet.
-  if (wasThere.current || (!remote && !looked)) return null;
-  return asks.map(({ words }) => (
-    <section key={words} className="card talk-ask" aria-label="Approval">
-      <span className="tag" data-tone="blocked">
-        Approval
-      </span>
-      <b>{name} needs your approval</b>
-      {words && <p>{words}</p>}
-      {remote ? <p className="muted">Answer it in Desk on your computer.</p> : <Button onPress={() => show("needs")}>See what needs you</Button>}
-    </section>
-  ));
-}
+const Ask = ({ tag, title, words, children }: { tag: string; title: string; words: string; children: ReactNode }) => (
+  <section className="card talk-ask" aria-label={tag}>
+    <span className="tag" data-tone="blocked">
+      {tag}
+    </span>
+    <b>{title}</b>
+    {words && <p>{words}</p>}
+    {children}
+  </section>
+);
 
 /** Whom Desk hears, and the other way of being heard. */
 function How({ view: { listens, microphone } }: { view: TalkView }) {
