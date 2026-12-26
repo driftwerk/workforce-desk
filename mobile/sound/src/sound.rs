@@ -133,8 +133,8 @@ impl<P: Phone> Sound<P> {
         };
         inner.in_use = true;
         inner.keeper.open();
-        self.phone.ask();
         drop(inner);
+        self.phone.ask();
         self.show();
         Ok(Conversation {
             sound: Arc::clone(self),

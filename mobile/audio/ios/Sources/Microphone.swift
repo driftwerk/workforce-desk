@@ -84,10 +84,12 @@ final class Microphone {
     let answered = { (allowed: Bool) in
       self.queue.async { self.say(allowed ? .allowed : .refused) }
     }
-    if #available(iOS 17, *) {
-      AVAudioApplication.requestRecordPermission(completionHandler: answered)
-    } else {
-      session.requestRecordPermission(answered)
+    queue.async {
+      if #available(iOS 17, *) {
+        AVAudioApplication.requestRecordPermission(completionHandler: answered)
+      } else {
+        self.session.requestRecordPermission(answered)
+      }
     }
   }
 
