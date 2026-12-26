@@ -9,7 +9,8 @@ import { HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { RoomMessage } from "../hub/types";
 import type { ListedThread } from "./list";
-import { ROOM_PAGE, useThreads } from "./store";
+import { useUi } from "../shell/ui";
+import { ROOM_PAGE, selectThread, stageWanted, useThreads } from "./store";
 import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
 
 // The view between the sidebar and main: folded to its slim bar, open as a
@@ -55,8 +56,9 @@ const hub = (features: string[]) =>
     hubFeatures: { h: new Set([FEATURES.dmThreads, ...features]) },
   });
 
-function Dock({ columns = [] }: { columns?: string[] }) {
-  return <ThreadsDock layout={useThreadsLayout(columns.length)} columns={columns.join("\n")} />;
+/** The dock, with `columns` open on the stage's right. */
+function Dock({ columns = 0 }: { columns?: number }) {
+  return <ThreadsDock layout={useThreadsLayout(columns)} />;
 }
 
 Element.prototype.scrollIntoView = () => {};
@@ -200,15 +202,33 @@ describe("ThreadsDock", () => {
     useDesk.setState({ hub: null, rooms: {}, timelines: {} } as never);
   });
 
-  it("gives the stage back when a column opens on it while it's covered, not when one goes", async () => {
+  it("gives the stage back when a column opens on it while it's covered, not when one shows late or comes back", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    useDesk.setState({ view: "rooms", activeRoom: null, openId: null });
+    useChat.setState({ activeAgent: "h/kestrel", panelAgent: "h/kestrel" });
+    useUi.setState({ dmThreads: { "h/kestrel": "a" } });
+    const a = { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } as const;
+    useThreads.setState({ open: true, selected: a });
+    const { rerender } = render(<Dock columns={2} />);
+    await screen.findByPlaceholderText("Reply in thread");
+    act(() => selectThread({ ...a, parent: "b" }));
+    rerender(<Dock columns={3} />);
+    expect(useThreads.getState().selected).toMatchObject({ parent: "b" });
+    act(() => useChat.setState({ roster: [], rosterRead: false }));
+    act(() => hub([FEATURES.threads]));
+    expect(useThreads.getState().selected).toMatchObject({ parent: "b" });
+    act(() => useDesk.setState({ openId: "s1" }));
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+
+  it("gives the stage back when what it covers is asked for again", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a")];
     useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
-    const { rerender } = render(<Dock columns={["session:s1", "thread:Thread"]} />);
+    render(<Dock columns={2} />);
     await screen.findByPlaceholderText("Reply in thread");
-    rerender(<Dock columns={["session:s1"]} />);
-    expect(useThreads.getState().selected).not.toBeNull();
-    rerender(<Dock columns={["session:s1", "ticket:Ticket"]} />);
+    act(() => stageWanted());
     expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
   });
 });

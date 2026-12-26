@@ -79,7 +79,7 @@ import { useThemeJobs } from "../theme/themeJobs";
 import { useVoiceJobs } from "../voice/speedJobs";
 import { QuickAsk } from "./QuickAsk";
 import { ThreadsDock, useThreadsLayout } from "../threads/ThreadsView";
-import { columnsOpen, coversMain } from "../threads/layout";
+import { coversMain } from "../threads/layout";
 import { sameRef } from "../threads/list";
 import { useThreads } from "../threads/store";
 import { SearchMemory } from "../memory/SearchMemory";
@@ -489,19 +489,6 @@ export function App() {
     });
   }
   const threadsLayout = useThreadsLayout(panels.length);
-  const ticketId = useBoard((s) => s.open);
-  const talk = useTalks((s) => s.open);
-  const openId = useDesk((s) => s.openId);
-  const threadsColumns = columnsOpen({
-    roomThread: roomThread && { room: roomThread.room.id, thread: roomThread.thread },
-    dmThread: besideThread && { agent: agentKey(besideThread.agent), parent: besideThread.parent },
-    agent: beside ? agentKey(beside) : null,
-    search: searching,
-    ledger: !!ledger,
-    ticket: ticketId,
-    talk,
-    session: openId,
-  }).join("\n");
   return (
     <MainWindowParts.Provider value={MAIN_WINDOW_PARTS}>
       <div className="app" data-hub-down={hubDown || undefined}>
@@ -536,7 +523,7 @@ export function App() {
               />
             </ErrorBoundary>
             <ErrorBoundary name="threads">
-              <ThreadsDock layout={threadsLayout} columns={threadsColumns} />
+              <ThreadsDock layout={threadsLayout} />
             </ErrorBoundary>
             <Stage
               away={coversMain(threadsLayout)}

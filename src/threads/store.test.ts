@@ -250,6 +250,27 @@ describe("threadsMoved", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(pages.calls).toHaveLength(1);
   });
+
+  it("reads as far down as was read for a change that moves no thread up, the newest page for a reply", async () => {
+    hubWith([FEATURES.dmThreads, FEATURES.threads]);
+    pages.threads = Array.from({ length: PAGE + 10 }, (_, i) => ({ ...thread(i), mark: null }));
+    await readDm("h/kestrel");
+    await readOlder();
+    vi.useFakeTimers();
+    pages.calls = [];
+    pages.threads = pages.threads.map((t, i) => (i === PAGE + 5 ? { ...t, mark: "needs" } : t));
+    threadsMoved("h", "kestrel", { reply: true });
+    await vi.advanceTimersByTimeAsync(MOVED_DEBOUNCE_MS);
+    expect(pages.calls).toHaveLength(1);
+    expect(useThreads.getState().dms["h/kestrel"]!.threads[PAGE + 5]!.mark).toBeNull();
+    threadsMoved("h", "kestrel");
+    threadsMoved("h", "kestrel", { reply: true });
+    await vi.advanceTimersByTimeAsync(MOVED_DEBOUNCE_MS);
+    expect(pages.calls).toHaveLength(3);
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false, state: "ready" });
+    expect(useThreads.getState().dms["h/kestrel"]!.threads).toHaveLength(PAGE + 10);
+    expect(useThreads.getState().dms["h/kestrel"]!.threads[PAGE + 5]!.mark).toBe("needs");
+  });
 });
 
 describe("room threads", () => {
@@ -267,6 +288,15 @@ describe("room threads", () => {
     await readRooms();
     expect(useThreads.getState().rooms).toMatchObject({ more: true });
     expect(useThreads.getState().rooms.replies).toHaveLength(ROOM_PAGE);
+    useDesk.setState({ hub: null });
+  });
+
+  it("goes on paging past a full page that holds a message in no thread", async () => {
+    const hits = [{ id: "top", roomId: "r", createdAt: minute(0) }, ...Array.from({ length: ROOM_PAGE + 5 }, (_, i) => ({ id: `m${i}`, roomId: "r", threadId: "p", createdAt: minute(i + 1) }))];
+    const search = vi.fn(async (f: { before?: string }, limit: number) => hits.filter((m) => !f.before || m.createdAt < f.before).slice(0, limit).map((message) => ({ message })));
+    useDesk.setState({ hub: { search, roomMessage: async () => ({ id: "p", roomId: "r" }) } as never, timelines: {} });
+    await readRooms();
+    expect(useThreads.getState().rooms).toMatchObject({ more: true });
     useDesk.setState({ hub: null });
   });
 

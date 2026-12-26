@@ -18,11 +18,12 @@ import { AGENTS, ago, HISTORY, older, repliesOf, ROOMS, roomThreads, threadsOf }
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
-// session open on the right).
+// session open on the right), down=1 (this computer's rooms don't answer).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
 const N = Number(q.get("n") ?? 300);
+const DOWN = q.get("down") === "1";
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
 const FEATURES = OLD ? BASE : [...BASE, "desk.threads"];
 const HUB = "dw";
@@ -106,9 +107,11 @@ const { useThreads } = await import("../../src/threads/store");
 
 applyTheme(resolveTheme(q.get("theme") ?? "night", [], true));
 const rooms = roomThreads(N);
+const answer = <T,>(value: T): Promise<T> => (DOWN ? Promise.reject(new Error("down")) : Promise.resolve(value));
 const localHub = {
-  search: async (f: { before?: string }) => rooms.map((r) => ({ roomId: r.reply.roomId, message: r.reply, snippet: r.reply.content })).filter((h) => !f.before || h.message.createdAt < f.before),
-  roomMessage: async (roomId: string, id: string) => rooms.find((r) => r.parent.id === id && r.parent.roomId === roomId)!.parent,
+  search: (f: { before?: string }) =>
+    answer(rooms.map((r) => ({ roomId: r.reply.roomId, message: r.reply, snippet: r.reply.content })).filter((h) => !f.before || h.message.createdAt < f.before)),
+  roomMessage: (roomId: string, id: string) => answer(rooms.find((r) => r.parent.id === id && r.parent.roomId === roomId)!.parent),
   roomMessages: async (roomId: string, p: { thread?: string }) => (p.thread ? rooms.filter((r) => r.parent.id === p.thread).map((r) => r.reply) : rooms.filter((r) => r.parent.roomId === roomId).map((r) => r.parent)),
   unread: async () => ({ rooms: [], sessions: [] }),
 };
@@ -160,7 +163,7 @@ function Shell() {
     <div className="app">
       <div className="titlebar" />
       <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={noop} />
-      <ThreadsDock layout={layout} columns={panels.map((p) => `${p.kind}:${p.label}`).join("\n")} />
+      <ThreadsDock layout={layout} />
       <Stage away={coversMain(layout)} mainKey={mainKey} mainName="Desk" panels={panels} main={<Rooms />} />
     </div>
   );

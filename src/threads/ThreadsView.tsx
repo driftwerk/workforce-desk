@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBoard } from "../board/store";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { deskListeners, useDesk } from "../hub/store";
@@ -6,6 +7,8 @@ import type { DeskEvent } from "../hub/types";
 import { DmThreadBody } from "../rooms/DmThread";
 import { RoomThreadBody } from "../rooms/RoomView";
 import { useMainKey } from "../shell/mainName";
+import { useUi } from "../shell/ui";
+import { useTalks } from "../talks/store";
 import { useSideWidth } from "../shell/sideWidth";
 import { useSettings } from "../settings/store";
 import { shortcutLabel } from "../shortcuts/keys";
@@ -32,7 +35,7 @@ import {
   type Where,
 } from "./list";
 import { plural } from "../unread/rows";
-import { coversMain, layoutOf, PANE_PX, useWindowWidth, type ThreadsLayout } from "./layout";
+import { columnsOpen, coversMain, layoutOf, PANE_PX, useWindowWidth, type ThreadsLayout } from "./layout";
 import {
   forgetThread,
   goneFrom,
@@ -66,6 +69,32 @@ export const useThreadsLayout = (columns = 0): ThreadsLayout => {
   const window = useWindowWidth();
   const side = useSideWidth((s) => s.width);
   return layoutOf({ open, picked, window, side, columns });
+};
+
+/** What's open in the columns on the stage's right, a name a line, from the
+ *  ids Desk restores before it shows anything (./layout.ts `columnsOpen`). */
+export const useColumnsOpen = (): string => {
+  const room = useDesk((s) => (s.view === "rooms" ? s.activeRoom : null));
+  const roomThread = useUi((u) => (room ? (u.roomThreads[room] ?? null) : null));
+  const dm = useChat((s) => s.activeAgent);
+  const dmThread = useUi((u) => (dm ? (u.dmThreads[dm] ?? null) : null));
+  const agent = useChat((s) => s.panelAgent);
+  const dashboard = useDesk((s) => s.view === "dashboard");
+  const search = useUi((u) => u.search !== null);
+  const ledger = useUi((u) => u.ledger);
+  const ticket = useBoard((s) => s.open);
+  const talk = useTalks((s) => s.open);
+  const session = useDesk((s) => s.openId);
+  return columnsOpen({
+    roomThread: room && roomThread ? { room, thread: roomThread } : null,
+    dmThread: dm && dmThread ? { agent: dm, parent: dmThread } : null,
+    agent: dashboard ? agent : null,
+    search,
+    ledger,
+    ticket,
+    talk,
+    session,
+  }).join("\n");
 };
 
 /** Keeps the list read: every source on start and as agents come and go,
@@ -326,9 +355,9 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
       ) : picked.kind === "room" && room && roomReady ? (
         <RoomThreadBody key={refKey(picked)} room={room} thread={picked.thread} />
       ) : unreadable ? (
-        <p className="threads-empty">
+        <p className="threads-empty" role="alert">
           This thread couldn’t be read.{" "}
-          <button type="button" className="link small" onClick={() => setTries((n) => n + 1)}>
+          <button type="button" className="btn btn-sm" onClick={() => setTries((n) => n + 1)}>
             Try again
           </button>
         </p>
@@ -382,14 +411,14 @@ function ThreadsBar({ listing }: { listing: Listing }) {
   );
 }
 
-/** Whether main key `key` names what main shows, not a view still waiting
- *  for its grids, dashboards or apps to load. */
-const settled = (key: string): boolean => !/^(grid|dashboard|app):$/.test(key);
+/** Whether main going from key `was` to `now` is its view loading what it
+ *  shows (its grid, dashboard, app or DM), not something else picked. */
+const loading = (was: string, now: string): boolean => was.endsWith(":") && now.startsWith(was);
 
 /** The view between Desk's sidebar and main, as `layout` places it. Main
- *  covered, picking something else for main, or opening a column on its
- *  right (`columns` names those open, a line each), brings it back. */
-export function ThreadsDock({ layout, columns = "" }: { layout: ThreadsLayout; columns?: string }) {
+ *  covered, picking something for main, even what it shows, or opening a
+ *  column on its right brings it back. */
+export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
   useThreadsFeed();
   const listing = useListing();
   const selected = useThreads((s) => s.selected);
@@ -401,18 +430,20 @@ export function ThreadsDock({ layout, columns = "" }: { layout: ThreadsLayout; c
   const loaded = useDesk((s) => s.loaded);
   const roomList = useDesk((s) => s.rooms);
   const mainKey = useMainKey();
+  const columns = useColumnsOpen();
+  const asks = useThreads((s) => s.stageAsks);
   const covered = coversMain(layout);
-  const was = useRef({ mainKey, columns });
+  const was = useRef({ mainKey, columns, asks });
   useEffect(() => {
     const before = was.current;
-    was.current = { mainKey, columns };
-    const picked = mainKey !== before.mainKey && settled(before.mainKey);
+    was.current = { mainKey, columns, asks };
+    const picked = mainKey !== before.mainKey && !loading(before.mainKey, mainKey);
     const had = new Set(before.columns.split("\n"));
     const opened = columns.split("\n").some((c) => c && !had.has(c));
-    if (!covered || !(picked || opened)) return;
+    if (!covered || !(picked || opened || asks !== before.asks)) return;
     if (layout.kind === "alone") setThreadsOpen(false);
     else selectThread(null);
-  }, [mainKey, columns, covered, layout.kind]);
+  }, [mainKey, columns, asks, covered, layout.kind]);
   const agentsKnown = rosterRead && !(selected?.kind === "dm" && rosterErrors[selected.hub] !== undefined);
   const gone =
     !!selected &&
@@ -427,7 +458,7 @@ export function ThreadsDock({ layout, columns = "" }: { layout: ThreadsLayout; c
   return (
     <div className={`threads threads-${layout.kind}`}>
       {list && <ThreadList listing={listing} width={layout.kind === "alone" ? null : layout.list} />}
-      {pane && <ThreadPane picked={selected} row={row} alone={layout.kind === "alone"} width={layout.kind === "beside" ? PANE_PX : null} />}
+      {pane && <ThreadPane key={refKey(selected)} picked={selected} row={row} alone={layout.kind === "alone"} width={layout.kind === "beside" ? PANE_PX : null} />}
     </div>
   );
 }

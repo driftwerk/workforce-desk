@@ -26,4 +26,6 @@ W=1440 node shoot.mjs "$out" \
   empty-1440 "open=1&n=0" "" \
   empty-closed-1440 "n=0" "" \
   older-hub-open-1440 "hub=old&open=1&pick=t-desk-0" "" \
-  older-hub-closed-1440 "hub=old" ""
+  older-hub-closed-1440 "hub=old" "" \
+  down-night-1440 "down=1&open=1&pick=rp-0" "" \
+  down-day-1440 "theme=day&down=1&open=1&pick=rp-0" ""

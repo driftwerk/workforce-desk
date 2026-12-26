@@ -152,6 +152,16 @@ describe("asking for focus", () => {
   });
 });
 
+describe("asking for the stage", () => {
+  it("steps a covering Threads view back for anything but a thread", () => {
+    const before = useThreads.getState().stageAsks;
+    openTarget({ kind: "room", roomId: "r", threadId: null });
+    expect(useThreads.getState().stageAsks).toBe(before + 1);
+    openTarget({ kind: "thread", ref: { kind: "room", room: "r", thread: "t" } });
+    expect(useThreads.getState().stageAsks).toBe(before + 1);
+  });
+});
+
 describe("a thread target", () => {
   it("opens the Threads view on that thread, focusing nothing in the sidebar", () => {
     useThreads.setState({ open: false, selected: null });

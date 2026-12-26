@@ -41,9 +41,10 @@ export const layoutOf = ({ open, picked, window, side, columns = 0 }: { open: bo
   return space - MAIN_MIN >= LIST_MIN ? { kind: "over", list: clamp(space - MAIN_MIN) } : { kind: "alone", pane: true };
 };
 
-/** What's open in the columns on the stage's right, a name each, from
- *  what the person opened, whether or not it shows now: a side thread the
- *  view stands in for keeps its name. */
+/** What's open in the columns on the stage's right, a name each, from the
+ *  ids of what the person opened, whether or not it shows yet: one whose
+ *  agent or room is still loading, or a side thread the view stands in for,
+ *  keeps its name. */
 export const columnsOpen = (open: {
   roomThread: { room: string; thread: string } | null;
   dmThread: { agent: string; parent: string } | null;
