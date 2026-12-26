@@ -160,7 +160,7 @@ function Shell() {
     <div className="app">
       <div className="titlebar" />
       <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={noop} />
-      <ThreadsDock layout={layout} columns={panels.map((p) => `${p.kind}:${p.label}`).join(" ")} />
+      <ThreadsDock layout={layout} columns={panels.map((p) => `${p.kind}:${p.label}`).join("\n")} />
       <Stage away={coversMain(layout)} mainKey={mainKey} mainName="Desk" panels={panels} main={<Rooms />} />
     </div>
   );

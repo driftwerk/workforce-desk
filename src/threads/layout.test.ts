@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coversMain, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, PANE_PX, stageMin } from "./layout";
+import { columnsOpen, coversMain, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, PANE_PX, stageMin } from "./layout";
 
 // Where the view sits: folded, beside main, or in main's place.
 
@@ -45,5 +45,14 @@ describe("layoutOf", () => {
     expect(open(true, 280 + LIST_MIN + PANE_PX + stageMin(1))).toEqual({ kind: "beside", list: LIST_MIN, pane: true });
     expect(layoutOf({ open: true, picked: false, window: 1100, side: 280, columns: 2 })).toEqual({ kind: "alone", pane: false });
     expect(stageMin(0)).toBe(MAIN_MIN);
+  });
+});
+
+describe("columnsOpen", () => {
+  const none = { roomThread: null, dmThread: null, agent: null, search: false, ledger: false, ticket: null, talk: null, session: null };
+  it("names each column by what is open in it", () => {
+    expect(columnsOpen(none)).toEqual([]);
+    expect(columnsOpen({ ...none, dmThread: { agent: "h/kestrel", parent: "p" }, ticket: "T-1", session: "s 1" })).toEqual(["thread:dm:h/kestrel#p", "ticket:T-1", "session:s 1"]);
+    expect(columnsOpen({ ...none, ticket: "T-2" })).not.toEqual(columnsOpen({ ...none, ticket: "T-1" }));
   });
 });

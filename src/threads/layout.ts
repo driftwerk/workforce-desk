@@ -41,6 +41,30 @@ export const layoutOf = ({ open, picked, window, side, columns = 0 }: { open: bo
   return space - MAIN_MIN >= LIST_MIN ? { kind: "over", list: clamp(space - MAIN_MIN) } : { kind: "alone", pane: true };
 };
 
+/** What's open in the columns on the stage's right, a name each, from
+ *  what the person opened, whether or not it shows now: a side thread the
+ *  view stands in for keeps its name. */
+export const columnsOpen = (open: {
+  roomThread: { room: string; thread: string } | null;
+  dmThread: { agent: string; parent: string } | null;
+  agent: string | null;
+  search: boolean;
+  ledger: boolean;
+  ticket: string | null;
+  talk: { hubId: string; id: string } | null;
+  session: string | null;
+}): string[] =>
+  [
+    open.roomThread && `thread:room:${open.roomThread.room}/${open.roomThread.thread}`,
+    open.dmThread && `thread:dm:${open.dmThread.agent}#${open.dmThread.parent}`,
+    open.agent && `agent:${open.agent}`,
+    open.search && "search",
+    open.ledger && "ledger",
+    open.ticket && `ticket:${open.ticket}`,
+    open.talk && `talk:${open.talk.hubId}/${open.talk.id}`,
+    open.session && `session:${open.session}`,
+  ].filter((c): c is string => !!c);
+
 /** Whether main is out of sight behind the view. */
 export const coversMain = (l: ThreadsLayout): boolean => l.kind === "over" || l.kind === "alone";
 

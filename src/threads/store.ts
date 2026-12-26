@@ -162,14 +162,34 @@ const oneAtATime = (source: string, ask: string, read: () => Promise<void>): Pro
   return next;
 };
 
-/** Whether newest page `page` joins up with the threads read before it: it
- *  isn't full, or it holds one of them unchanged, so everything that changed
- *  since is in it. Otherwise more changed than a page holds, and what lies
- *  between it and them is unread. */
-const joinsUp = (page: readonly ListedThread[], before: readonly ListedThread[]): boolean => {
-  const was = new Map(before.map((t) => [t.parent, t.lastAt]));
-  return page.length < PAGE || !before.length || page.some((t) => was.get(t.parent) === t.lastAt);
+/** How a source's items are told apart, and told unchanged. */
+interface Paging<T> {
+  size: number;
+  key: (t: T) => string;
+  unchanged: (now: T, was: T) => boolean;
+}
+
+/** Page `page` read into the items read before it. An older page adds to
+ *  them. The newest joins up with them while it holds one of them
+ *  unchanged, so everything that changed since is in it; else it starts
+ *  again from that page (more changed than a page holds, or fewer than a
+ *  page are left). Whether there's more after, or null where that's as it
+ *  was. */
+const readInto = <T>(before: readonly T[], page: readonly T[], older: boolean, p: Paging<T>): { items: T[]; more: boolean | null } => {
+  const was = new Map(before.map((t) => [p.key(t), t]));
+  const joined =
+    older ||
+    (page.length >= p.size &&
+      page.some((t) => {
+        const w = was.get(p.key(t));
+        return !!w && p.unchanged(t, w);
+      }));
+  const fresh = new Set(page.map(p.key));
+  return { items: [...page, ...(joined ? before.filter((t) => !fresh.has(p.key(t))) : [])], more: joined && !older ? null : page.length >= p.size };
 };
+
+const DM_PAGING: Paging<ListedThread> = { size: PAGE, key: (t) => t.parent, unchanged: (now, was) => now.lastAt === was.lastAt };
+const ROOM_PAGING: Paging<RoomMessage> = { size: ROOM_PAGE, key: (m) => m.id, unchanged: () => true };
 
 /** Reads agent `key`'s DM threads: its newest page again, or with `older`
  *  the page after those read. */
@@ -184,11 +204,9 @@ export const readDm = (key: string, older = false): Promise<void> =>
     try {
       const page = await fetchThreadPage(at.hub, at.agent.id, paged ? { limit: PAGE, ...(older ? { before: was!.oldest! } : {}) } : {});
       putDm(key, (f) => {
-        const fresh = new Set(page.map((t) => t.parent));
-        const kept = paged && f?.paged && (older || joinsUp(page, f.threads)) ? f.threads.filter((t) => !fresh.has(t.parent)) : [];
-        const threads = [...page, ...kept];
-        const more = paged && (kept.length && !older ? f!.more : page.length >= PAGE);
-        return { hub: at.agent.hubId, agent: at.agent.id, threads, more, oldest: oldestOf(threads.map((t) => t.lastAt)), state: "ready", paged };
+        const read = paged ? readInto(f?.paged ? f.threads : [], page, older, DM_PAGING) : { items: page, more: false };
+        const more = read.more ?? !!f?.more;
+        return { hub: at.agent.hubId, agent: at.agent.id, threads: read.items, more, oldest: oldestOf(read.items.map((t) => t.lastAt)), state: "ready", paged };
       });
       if (!paged) void readAnchors(key, page);
     } catch {
@@ -238,9 +256,8 @@ export const readRooms = (older = false): Promise<void> =>
       const hits = await hub.search({ q: "", has: [], inThread: true, ...(older ? { before: was.oldest! } : {}) }, ROOM_PAGE);
       const page = hits.map((h) => h.message).filter((m) => m.threadId);
       useThreads.setState((s) => {
-        const replies = merge(s.rooms.replies, page);
-        const more = older || s.rooms.oldest === null ? hits.length >= ROOM_PAGE : s.rooms.more;
-        return { rooms: { replies, more, oldest: oldestOf(replies.map((m) => m.createdAt)), state: "ready" } };
+        const read = readInto(s.rooms.replies, page, older, ROOM_PAGING);
+        return { rooms: { replies: read.items, more: read.more ?? s.rooms.more, oldest: oldestOf(read.items.map((m) => m.createdAt)), state: "ready" } };
       });
       await readParents(page);
     } catch {
@@ -273,14 +290,15 @@ const readParents = async (replies: readonly RoomMessage[]): Promise<void> => {
 /** Room thread `thread` ready to show: its first message among the room's
  *  without moving what the room shows, then its newest replies. One its hub
  *  no longer has is forgotten. */
-export const showRoomThread = async (room: string, thread: string): Promise<void> => {
+export const showRoomThread = async (room: string, thread: string): Promise<boolean> => {
   const desk = useDesk.getState();
-  if (!desk.hub) return;
+  if (!desk.hub) return false;
   const parent = desk.timelines[room]?.find((m) => m.id === thread) ?? (await roomParent(room, thread));
   if (parent === null) forgetThread({ kind: "room", room, thread });
-  if (!parent) return;
+  if (!parent) return false;
   useDesk.setState((s) => ({ timelines: { ...s.timelines, [room]: merge(s.timelines[room] ?? [], [parent]) } }));
   await desk.openThread(room, thread).catch(() => undefined);
+  return true;
 };
 
 /** The agents whose DM threads the view lists: every one on a hub with them. */
@@ -303,10 +321,11 @@ export const readThreads = (): void => {
   void readRooms();
 };
 
-/** Reads again the sources whose last read failed. */
-export const retryThreads = (): void => {
+/** Reads again the sources nothing tells Desk of: those whose last read
+ *  failed, and older hubs' lists, which say nothing when they change. */
+export const refreshThreads = (): void => {
   const { dms, rooms } = useThreads.getState();
-  for (const [key, f] of Object.entries(dms)) if (f.state === "failed") void readDm(key);
+  for (const [key, f] of Object.entries(dms)) if (f.state === "failed" || !f.paged) void readDm(key);
   if (rooms.state === "failed") void readRooms();
 };
 
@@ -420,9 +439,7 @@ export const useListing = (): Listing => {
     const feeds = Object.values(dms);
     const sources = sourcesOf({ dms, rooms }, new Set(owners.keys()), hasLocal);
     const at = frontier(sources);
-    const failed = Object.entries(dms)
-      .filter(([key, f]) => f.state === "failed" || (!owners.has(key) && rosterErrors[f.hub] !== undefined))
-      .map(([, f]) => hubs.find((h) => h.id === f.hub)?.label ?? f.hub);
+    const failed = [...feeds.filter((f) => f.state === "failed").map((f) => f.hub), ...Object.keys(rosterErrors)].map((id) => hubs.find((h) => h.id === id)?.label ?? id);
     return {
       rows,
       shown: wholeRows(rows, at),

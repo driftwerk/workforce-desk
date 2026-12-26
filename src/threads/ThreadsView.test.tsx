@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { FEATURES } from "../chat/types";
+import { useDashboards } from "../dashboards/store";
+import { HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
+import type { RoomMessage } from "../hub/types";
 import type { ListedThread } from "./list";
-import { useThreads } from "./store";
+import { ROOM_PAGE, useThreads } from "./store";
 import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
 
 // The view between the sidebar and main: folded to its slim bar, open as a
@@ -53,7 +56,7 @@ const hub = (features: string[]) =>
   });
 
 function Dock({ columns = [] }: { columns?: string[] }) {
-  return <ThreadsDock layout={useThreadsLayout(columns.length)} columns={columns.join(" ")} />;
+  return <ThreadsDock layout={useThreadsLayout(columns.length)} columns={columns.join("\n")} />;
 }
 
 Element.prototype.scrollIntoView = () => {};
@@ -147,6 +150,54 @@ describe("ThreadsDock", () => {
     await screen.findByPlaceholderText("Reply in thread");
     act(() => useDesk.setState({ view: "board" }));
     expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+
+  it("stays open while main is still loading what it shows", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    useDesk.setState({ view: "dashboard" });
+    useDashboards.setState({ dashboards: [] });
+    useThreads.setState({ open: true, selected: null });
+    render(<Dock />);
+    await screen.findByText("Name of a");
+    act(() => useDashboards.setState({ dashboards: [{ id: "d1", name: "Overview" }] as never }));
+    expect(useThreads.getState().open).toBe(true);
+    act(() => useDesk.setState({ view: "board" }));
+    expect(useThreads.getState().open).toBe(false);
+  });
+
+  it("says when a room thread couldn't be read, and tries again", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [];
+    const parent = { id: "p", roomId: "r", author: "you", content: "the parent", createdAt: at, replyCount: 1 } as RoomMessage;
+    const roomMessage = vi.fn().mockRejectedValueOnce(new HubError(500, "busy")).mockResolvedValue(parent);
+    const search = vi.fn(async () => []);
+    useDesk.setState({ hub: { roomMessage, search, roomMessages: async () => [] } as never, connected: true, loaded: true, timelines: {}, rooms: { r: { id: "r", name: "ops" } } as never, openThread: async () => undefined } as never);
+    useThreads.setState({ open: true, selected: { kind: "room", room: "r", thread: "p" } });
+    render(<Dock />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(roomMessage).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("This thread couldn’t be read.", { exact: false })).toBeNull();
+    useDesk.setState({ hub: null, rooms: {}, timelines: {} } as never);
+  });
+
+  it("pages on through replies that add no thread, to the end", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [];
+    const ago = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+    const parent = { id: "p", roomId: "r", author: "you", content: "the parent", createdAt: ago(999), replyCount: 250, lastReplyAt: ago(0) } as RoomMessage;
+    const replies = Array.from({ length: 250 }, (_, i) => ({ id: `m${i}`, roomId: "r", threadId: "p", author: "you", content: `reply ${i}`, createdAt: ago(i) }) as RoomMessage);
+    const search = vi.fn(async (f: { before?: string }, limit: number) =>
+      replies.filter((m) => !f.before || m.createdAt < f.before).slice(0, limit).map((message) => ({ roomId: "r", message, snippet: "" })),
+    );
+    useDesk.setState({ hub: { search, roomMessage: async () => parent } as never, connected: true, loaded: true, timelines: {}, rooms: { r: { id: "r", name: "ops" } } as never } as never);
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    await vi.waitFor(() => expect(screen.queryByText("Loading more threads…")).toBeNull());
+    expect(search).toHaveBeenCalledTimes(Math.ceil(250 / ROOM_PAGE));
+    expect(screen.getByText("the parent")).toBeTruthy();
+    useDesk.setState({ hub: null, rooms: {}, timelines: {} } as never);
   });
 
   it("gives the stage back when a column opens on it while it's covered, not when one goes", async () => {

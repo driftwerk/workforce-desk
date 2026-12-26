@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { deskListeners, useDesk } from "../hub/store";
@@ -41,7 +41,7 @@ import {
   readOlder,
   readOpened,
   readThreads,
-  retryThreads,
+  refreshThreads,
   roomsMoved,
   selectThread,
   setFilters,
@@ -69,14 +69,14 @@ export const useThreadsLayout = (columns = 0): ThreadsLayout => {
 };
 
 /** Keeps the list read: every source on start and as agents come and go,
- *  those that failed again as the roster is read again, and ⌘\ opening and
- *  closing the view. */
+ *  those nothing tells Desk of again as the roster is read again, and ⌘\
+ *  opening and closing the view. */
 function useThreadsFeed(): void {
   const listed = useChat(listedSignature);
   const roster = useChat((s) => s.roster);
   const local = useDesk((s) => s.connected);
   useEffect(() => readThreads(), [listed, local]);
-  useEffect(() => retryThreads(), [roster]);
+  useEffect(() => refreshThreads(), [roster]);
   useEffect(() => {
     const heard = (e: DeskEvent) => e.type === "roomMessage" && e.message.threadId && roomsMoved();
     deskListeners.add(heard);
@@ -290,12 +290,16 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
   const opened = useThreads((s) => s.opened);
   const loadedFirst = useChat((s) => picked.kind === "dm" && !!s.histories[`${picked.hub}/${picked.agent}`]?.messages.some((m) => m.id === picked.parent));
   const connected = useDesk((s) => s.connected);
+  const [tries, setTries] = useState(0);
+  const [unreadable, setUnreadable] = useState(false);
   useEffect(() => {
     if (picked.kind === "dm" && !loadedFirst) void readOpened(picked);
   }, [picked, loadedFirst]);
   useEffect(() => {
-    if (picked.kind === "room" && !roomReady && connected) void showRoomThread(picked.room, picked.thread);
-  }, [picked, roomReady, connected]);
+    if (picked.kind !== "room" || roomReady || !connected) return;
+    setUnreadable(false);
+    void showRoomThread(picked.room, picked.thread).then((shown) => setUnreadable(!shown));
+  }, [picked, roomReady, connected, tries]);
   const name = row?.name ?? "Thread";
   return (
     <section className="threads-pane" aria-label={`Thread ${name}`} style={width ? { width } : undefined}>
@@ -321,6 +325,13 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
         <DmThreadBody key={refKey(picked)} agent={agent} hub={hub} parent={picked.parent} opened={opened} />
       ) : picked.kind === "room" && room && roomReady ? (
         <RoomThreadBody key={refKey(picked)} room={room} thread={picked.thread} />
+      ) : unreadable ? (
+        <p className="threads-empty">
+          This thread couldn’t be read.{" "}
+          <button type="button" className="link small" onClick={() => setTries((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
       ) : (
         <p className="threads-empty">Loading the thread…</p>
       )}
@@ -371,9 +382,13 @@ function ThreadsBar({ listing }: { listing: Listing }) {
   );
 }
 
+/** Whether main key `key` names what main shows, not a view still waiting
+ *  for its grids, dashboards or apps to load. */
+const settled = (key: string): boolean => !/^(grid|dashboard|app):$/.test(key);
+
 /** The view between Desk's sidebar and main, as `layout` places it. Main
  *  covered, picking something else for main, or opening a column on its
- *  right (`columns` names those open), brings it back. */
+ *  right (`columns` names those open, a line each), brings it back. */
 export function ThreadsDock({ layout, columns = "" }: { layout: ThreadsLayout; columns?: string }) {
   useThreadsFeed();
   const listing = useListing();
@@ -391,8 +406,10 @@ export function ThreadsDock({ layout, columns = "" }: { layout: ThreadsLayout; c
   useEffect(() => {
     const before = was.current;
     was.current = { mainKey, columns };
-    const opened = columns.split(" ").some((c) => c && !before.columns.split(" ").includes(c));
-    if (!covered || (mainKey === before.mainKey && !opened)) return;
+    const picked = mainKey !== before.mainKey && settled(before.mainKey);
+    const had = new Set(before.columns.split("\n"));
+    const opened = columns.split("\n").some((c) => c && !had.has(c));
+    if (!covered || !(picked || opened)) return;
     if (layout.kind === "alone") setThreadsOpen(false);
     else selectThread(null);
   }, [mainKey, columns, covered, layout.kind]);

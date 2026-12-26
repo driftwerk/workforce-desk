@@ -5,7 +5,7 @@ import type { ListedThread, ThreadRow } from "./list";
 import { renderHook } from "@testing-library/react";
 import { HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
-import { forgetThread, goneFrom, MOVED_DEBOUNCE_MS, PAGE, readDm, readOlder, selectThread, showRoomThread, threadsLast, threadsMoved, threadsOpen, useListing, useThreads } from "./store";
+import { forgetThread, goneFrom, MOVED_DEBOUNCE_MS, PAGE, readDm, readOlder, readRooms, refreshThreads, ROOM_PAGE, selectThread, showRoomThread, threadsLast, threadsMoved, threadsOpen, useListing, useThreads } from "./store";
 
 // The view's state: open or folded, the thread open, and each agent's
 // threads read a page at a time, or whole from an older hub.
@@ -178,6 +178,32 @@ describe("readDm", () => {
     expect(useThreads.getState().dms["h/kestrel"]!.threads).toHaveLength(PAGE + 11);
   });
 
+  it("keeps a list of exactly a page read out when its newest is read again", async () => {
+    hubWith([FEATURES.threads]);
+    pages.threads = Array.from({ length: PAGE }, (_, i) => thread(i));
+    await readDm("h/kestrel");
+    await readOlder();
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false });
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false });
+    expect(pages.calls).toHaveLength(3);
+  });
+
+  it("reads again an older hub's list and those that failed when asked to refresh, not a paging hub's", async () => {
+    hubWith([FEATURES.threads]);
+    useChat.setState({
+      roster: [
+        { hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false },
+        { hubId: "h", id: "bramble", name: "Bramble", model: null, provider: null, isDefault: false },
+        { hubId: "h", id: "ines", name: "Ines", model: null, provider: null, isDefault: false },
+      ] as never,
+    });
+    const feed = (agent: string, paged: boolean, state: "ready" | "failed") => ({ hub: "h", agent, threads: [], more: false, oldest: null, state, paged });
+    useThreads.setState({ dms: { "h/kestrel": feed("kestrel", true, "ready"), "h/bramble": feed("bramble", false, "ready"), "h/ines": feed("ines", true, "failed") } });
+    refreshThreads();
+    await vi.waitFor(() => expect(pages.calls.map((c) => c.agent).sort()).toEqual(["bramble", "ines"]));
+  });
+
   it("reads once more for any number of asks while a read is under way", async () => {
     hubWith([FEATURES.threads]);
     pages.threads = [thread(0)];
@@ -227,6 +253,23 @@ describe("threadsMoved", () => {
 });
 
 describe("room threads", () => {
+  it("starts again when more replies came than a page holds, and joins up otherwise", async () => {
+    let replies = Array.from({ length: ROOM_PAGE + 20 }, (_, i) => ({ id: `m${i}`, roomId: "r", threadId: "p", createdAt: minute(i + 200) }));
+    const search = vi.fn(async (f: { before?: string }, limit: number) => replies.filter((m) => !f.before || m.createdAt < f.before).slice(0, limit).map((message) => ({ message })));
+    useDesk.setState({ hub: { search, roomMessage: async () => ({ id: "p", roomId: "r" }) } as never, timelines: {} });
+    await readRooms();
+    await readRooms(true);
+    expect(useThreads.getState().rooms).toMatchObject({ more: false });
+    replies = [{ id: "new", roomId: "r", threadId: "p", createdAt: minute(0) }, ...replies];
+    await readRooms();
+    expect(useThreads.getState().rooms.replies).toHaveLength(ROOM_PAGE + 21);
+    replies = [...Array.from({ length: ROOM_PAGE }, (_, i) => ({ id: `n${i}`, roomId: "r", threadId: "p", createdAt: minute(i - 200) })), ...replies];
+    await readRooms();
+    expect(useThreads.getState().rooms).toMatchObject({ more: true });
+    expect(useThreads.getState().rooms.replies).toHaveLength(ROOM_PAGE);
+    useDesk.setState({ hub: null });
+  });
+
   it("forgets one its hub no longer has, and keeps one it couldn't read", async () => {
     const roomMessage = vi.fn().mockRejectedValueOnce(new HubError(500, "busy")).mockRejectedValueOnce(new HubError(404, "no such message"));
     useDesk.setState({ hub: { roomMessage } as never, timelines: {} });

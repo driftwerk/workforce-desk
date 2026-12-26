@@ -768,22 +768,20 @@ button.card-icon:hover:not(:disabled) {
 
 /* ── The agent's tabs ───────────────────────────────────────────────────── */
 
-/* Beside its name while both fit, else on a line of their own, scrolling
-   only when even that is too narrow. */
-.room-head:has(> .agent-tabs) {
-  flex-wrap: wrap;
-}
 .agent-tabs {
   margin-left: auto;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex: none;
 }
 .agent-tabs button {
   padding: 6px 16px;
   white-space: nowrap;
+}
+/* Where the conversation is narrow, the tabs go under the agent's name once
+   the two don't fit side by side, and tighten to fit its least width. */
+@container chat (max-width: 700px) {
+  .room-head:has(> .agent-tabs) {
+    flex-wrap: wrap;
+  }
 }
 @container chat (max-width: 520px) {
   .agent-tabs button {
