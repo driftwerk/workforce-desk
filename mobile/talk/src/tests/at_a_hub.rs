@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::place::{Peer, Phone, plain, sentences, settle, typed};
+use super::place::{LONG_AGO, Peer, Phone, plain, sentences, settle, typed};
 use crate::{Asked, End, Event, OnScreen, Outgoing, Standing, Step};
 
 const FEATURES: [&str; 4] = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
@@ -728,7 +728,11 @@ async fn nothing_goes_while_a_turn_begun_elsewhere_runs() {
 
 #[tokio::test(start_paused = true)]
 async fn what_the_outbox_holds_goes_first_and_what_left_before_is_only_looked_for() {
-    let (there, gone, waits) = (typed("There"), typed("Gone"), typed("Waits"));
+    let gone = Outgoing {
+        at: LONG_AGO.into(),
+        ..typed("Gone")
+    };
+    let (there, waits) = (typed("There"), typed("Waits"));
     let left = |message: &Outgoing, state| Outgoing {
         state,
         tried: true,
@@ -814,7 +818,7 @@ async fn what_waited_behind_a_message_goes_once_that_is_settled() {
             ..typed("Which?")
         };
         let old = Outgoing {
-            at: "2026-12-20T21:00:00.000Z".into(),
+            at: LONG_AGO.into(),
             ..typed("Written long ago")
         };
         let behind = typed("Two");

@@ -381,6 +381,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_recent_one_goes_unasked_by_a_clock_that_may_be_a_little_off() {
+        let now = SystemTime::now();
+        let written = |at: SystemTime| Outgoing {
+            at: humantime::format_rfc3339_millis(at).to_string(),
+            ..crate::tests::typed("Hi")
+        };
+        let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
+        for (at, is_recent) in [
+            (now - minutes(23 * 60), true),
+            (now - minutes(25 * 60), false),
+            (now + minutes(4), true),
+            (now + minutes(6), false),
+        ] {
+            assert_eq!(written(at).is_recent(now), is_recent, "{at:?}");
+        }
+        let undated = Outgoing {
+            at: "yesterday".into(),
+            ..written(now)
+        };
+        assert!(!undated.is_recent(now));
+    }
+
+    #[test]
     fn a_message_goes_back_to_the_page_with_all_it_had() {
         let said = serde_json::json!({
             "id": "3f0c1e2a-0000-4000-8000-000000000001",

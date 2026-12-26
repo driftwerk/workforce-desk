@@ -277,6 +277,17 @@ fn what_was_said_before_a_long_stretch_is_judged_while_it_is_held() {
 }
 
 #[test]
+fn a_long_turn_that_nobody_goes_on_with_is_judged_once_it_ends() {
+    let (judge, asked) = judged(true);
+    let mut talk = Talk::with(&["One and"], |listener| listener.with_judge(judge));
+    talk.talks(19_500);
+    assert_eq!(talk.pauses(1_000), [early("One and")]);
+    assert_eq!(asked.lock().unwrap().verified.len(), 0);
+    assert_eq!(talk.pauses(300), [Heard::You, sent("One and")]);
+    assert_eq!(asked.lock().unwrap().verified.len(), 1);
+}
+
+#[test]
 fn a_noise_comes_to_nothing() {
     let mut talk = Talk::hearing(&[""]);
     talk.talks(500);
