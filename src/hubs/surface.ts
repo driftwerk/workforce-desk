@@ -154,13 +154,15 @@ export const approvalState = async (hub: HubAccount, requestId: string): Promise
 };
 
 /** Unpairs this device from `hub`, so what it set up for rooms on this computer
- *  goes to your DM instead. A hub too old to have the route, or one that
- *  can't be reached, is left as it is. */
-export const revokeSelf = async (hub: HubAccount): Promise<void> => {
+ *  goes to your DM instead: whether its sign-in there is surely over. It isn't
+ *  on a hub too old to have the route, or one that can't be reached. */
+export const revokeSelf = async (hub: HubAccount): Promise<boolean> => {
   try {
     const res = await call(hub, "POST", "/api/pair/device/revoke-self");
-    if (!res.ok && !absent(res)) console.warn(`${hub.label} didn't unpair this computer: ${(await refusal(res)).message}`);
+    if (res.ok || res.status === 401) return true;
+    console.warn(`${hub.label} didn't unpair this computer: ${(await refusal(res)).message}`);
   } catch (e) {
     console.warn(`couldn't reach ${hub.label} to unpair this computer:`, e);
   }
+  return false;
 };
