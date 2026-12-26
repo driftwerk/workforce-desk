@@ -134,6 +134,7 @@ impl Hub {
     /// The hub at `base`, which the caller has checked is on this computer
     /// (`desk_core::net::loopback_url`). The token goes nowhere else: never
     /// through a proxy set in the environment, never after a redirect.
+    #[cfg(not(target_os = "ios"))]
     pub fn new(base: impl Into<String>, token: impl Into<String>) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)

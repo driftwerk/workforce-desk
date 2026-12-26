@@ -248,6 +248,7 @@ pub fn run() {
     tracing_subscriber::fmt().with_ansi(false).init();
     tauri::Builder::default()
         .plugin(tauri_plugin_desk_device::init())
+        .plugin(tauri_plugin_desk_audio::init())
         .manage(Calls::default())
         .manage(Sockets::default())
         .manage(Pairing::default())
