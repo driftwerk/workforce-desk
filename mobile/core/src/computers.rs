@@ -507,8 +507,10 @@ impl Computers {
                 Some(outbox) => self.saved.write(to.id, name, &to.key, &doubted(outbox)),
                 None => Ok(()),
             })?;
-        if let Some(drafts) = saved(Name::Drafts)? {
-            self.saved.write(to.id, Name::Drafts, &to.key, &drafts)?;
+        for name in [Name::Drafts, Name::VoiceChoices] {
+            if let Some(theirs) = saved(name)? {
+                self.saved.write(to.id, name, &to.key, &theirs)?;
+            }
         }
         let Some(parcels) = saved(Name::Parcels)? else {
             return Ok(());

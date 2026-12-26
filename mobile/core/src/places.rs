@@ -60,10 +60,14 @@ impl Places {
     }
 
     /// The computer that speaks for the agents at the place `id`: a computer
-    /// for its own, and the first there is for those of a hub.
-    pub fn speaker(&self, id: Uuid) -> Option<Speaker> {
+    /// for its own, and `chosen` for those of a hub, else the first there is.
+    pub fn speaker(&self, id: Uuid, chosen: Option<Uuid>) -> Option<Speaker> {
+        let chosen = chosen.filter(|id| self.computers.link_to(*id).is_ok());
         let (id, place) = match self.hubs.has(id) {
-            true => (self.computers.first()?, self.hubs.voices_at(id)?),
+            true => (
+                chosen.or_else(|| self.computers.first())?,
+                self.hubs.voices_at(id)?,
+            ),
             false => (id, OWN_AGENTS.to_owned()),
         };
         Some(Speaker {

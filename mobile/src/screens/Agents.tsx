@@ -4,7 +4,7 @@ import { choose, NO_MESSAGES, useChats, type Chat } from "../chat";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { refreshAgents, STALE, useLive, type Desk, type Fresh, type Reading } from "../live";
-import { show } from "../nav";
+import { push, show } from "../nav";
 import { isOver, isTheirs, type Outbox } from "../outbox";
 import { PlaceLine, PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
@@ -139,6 +139,7 @@ function AgentRow({ row: { key, agent, left }, chosen, fresh }: { row: Row; chos
         </span>
         {chosen && <Icon name="check" size={18} />}
       </button>
+      {agent.reach !== "gone" && agent.reach !== "readOnly" && <IconButton icon="settings" label={`How ${name} sounds`} onPress={() => push({ page: "sounds", at: key })} />}
       {agent.reach !== "gone" && agent.reach !== "readOnly" && <IconButton icon="voice" label={`Talk with ${name}`} onPress={() => talkWith(key)} />}
     </li>
   );

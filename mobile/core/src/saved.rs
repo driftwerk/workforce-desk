@@ -24,6 +24,8 @@ pub enum Name {
     Parcels,
     /// The voices a computer's agents speak in, and those it can speak with.
     Voices,
+    /// What the person chose about them that the computer is still to be told.
+    VoiceChoices,
 }
 
 impl Name {
@@ -41,6 +43,7 @@ impl Name {
             Self::Drafts => "drafts",
             Self::Parcels => "parcels",
             Self::Voices => "voices",
+            Self::VoiceChoices => "voiceChoices",
         }
     }
 }

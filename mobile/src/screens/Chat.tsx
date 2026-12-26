@@ -270,6 +270,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         title={name}
         note={working ? `Working · ${placeName}` : placeName}
         mark={<Mark name={name} small />}
+        about={reach === "gone" || reach === "readOnly" ? undefined : { label: `How ${name} sounds`, onPress: () => push({ page: "sounds", at }) }}
         onBack={null}
         action={
           <>

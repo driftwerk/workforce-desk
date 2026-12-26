@@ -8,6 +8,7 @@ import { many, waitsAt } from "./needs";
 import { RemoteHub } from "./remote";
 import { DIALOG, SESSION, SESSIONS, standsAt } from "./sessions";
 import { TALKS, TIMES } from "./talks";
+import { FISH, LIGHTHOUSE } from "./voices";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
@@ -24,6 +25,10 @@ import { TALKS, TIMES } from "./talks";
 // `terminal` one, or the `held` one, answered here.
 // `?attach=picked`, or another of ATTACHES, has files go to a workspace's
 // agent, or be in its conversation; `?attach=sheet` asks where from.
+// `?sounds=own`, or another of SOUNDS, shows how the computer's boss sounds,
+// with `&at=default` the default voice, with `&at=add` adding one by its id,
+// and with `&at=voice` all of it in the settings; `&silent=no_credit`, or
+// another code, keeps the next sample from coming.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 
 const asked = new URLSearchParams(location.search);
@@ -122,10 +127,33 @@ const SPEECH: Record<string, Speech> = {
   ready: speech(3, { type: "ready" }),
   inUse: speech(3, { type: "ready" }, { inUse: true }),
 };
+const MINE = { provider: FISH, id: "fedcba9876543210fedcba9876543210", name: "My own voice", description: "Recorded at home" };
+const own = (voice: { provider: string; model?: string; voice?: string } | null, speed = 1) => () => {
+  hub.voices.custom = [MINE];
+  hub.voices.agents = [{ place: "computer", agent: "desk", voice, speed }];
+};
+const SOUNDS: Record<string, () => void> = {
+  own: own({ provider: FISH, model: "s2.1-pro", voice: MINE.id }, 1.25),
+  default: () => undefined,
+  fixed: own({ provider: FISH, model: "s2.1-pro-free", voice: MINE.id }),
+  unlisted: own({ provider: FISH, model: "s2.1-pro", voice: LIGHTHOUSE }),
+  here: own({ provider: "kokoro", voice: "bf_emma" }),
+  noKey: () => hub.voices.keys.clear(),
+  notMoved: () => void (hub.voices.movedOver = false),
+  old: () => hub.features.delete("desk.phone_voices"),
+  unread: () => hub.fails.set("GET /api/desk/voices", { status: 500, body: { error: "It’s restarting." } }),
+  refused: () => {
+    own({ provider: FISH, model: "s2.1-pro", voice: MINE.id })();
+    hub.fails.set("PUT /api/desk/voices/agent", { status: 400, body: { error: "Choose a voice from the list.", code: "voice_unknown" } });
+  },
+};
+const sounds = asked.get("sounds");
+SOUNDS[sounds ?? ""]?.();
+if (asked.get("silent")) hub.voices.refusals.push({ status: 409, body: { error: "It can’t.", code: asked.get("silent") } });
 const voice = asked.get("voice");
 const talk = asked.get("talk");
 native.times = asked.has("times") ? TIMES : [];
-native.speech = SPEECH[voice ?? asked.get("models") ?? (talk ? "ready" : "missing")] ?? SPEECH.missing!;
+native.speech = SPEECH[voice ?? asked.get("models") ?? (talk || sounds ? "ready" : "missing")] ?? SPEECH.missing!;
 
 Object.assign(window, { native, hub });
 
@@ -195,6 +223,14 @@ if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");
 if (stands) push(asked.has("asks") ? { page: "need", computer: "mac", key: `floor/${me.needs[0]!.id}` } : { page: "session", computer: "mac", id: SESSION });
 if (voice) push({ page: "voice" });
+if (sounds) {
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const at = asked.get("at");
+  if (at === "voice") push({ page: "voice" });
+  else if (at === "default") push({ page: "defaultVoice", computer: "mac" });
+  else if (at === "add") push({ page: "addVoice", computer: "mac", for: "mac/desk" });
+  else push({ page: "sounds", at: state ? "works/scout" : "mac/desk" });
+}
 if (asked.has("licences")) push({ page: "licences" });
 const licence = asked.get("licence") as LicencesOf | null;
 if (licence) push({ page: "licence", of: licence });
