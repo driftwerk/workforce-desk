@@ -13,10 +13,10 @@ export const listenToThrough = (): Promise<void> => followThrough(goes);
 /** Has `computer` let this phone in to its workspaces `which`; to all of them
  *  for null. */
 export const through = (computer: string, which: string[] | null, phone: string): void => {
-  goes({ computer, way: { type: "reading" }, workspaces: [] });
+  goes({ computer, way: { type: "reading" }, waitSecs: null, workspaces: [] });
   connectThrough(computer, which, phone).catch((e: unknown) => {
     console.warn("a computer couldn’t be asked:", e);
-    goes({ computer, way: { type: "ended", why: "failed" }, workspaces: [] });
+    goes({ computer, way: { type: "ended", why: "failed" }, waitSecs: null, workspaces: [] });
   });
 };
 

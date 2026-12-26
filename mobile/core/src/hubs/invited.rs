@@ -65,6 +65,7 @@ impl Out {
             (_, "not_invited") => Self::For(Fate::Late),
             (_, "admins_only") => Self::For(Fate::AdminsOnly),
             (_, "suspended") => Self::For(Fate::Suspended),
+            (_, "too_many") => Self::For(Fate::TooMany),
             _ => Self::For(Fate::SignInThere),
         }
     }

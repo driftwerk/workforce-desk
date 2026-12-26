@@ -16,14 +16,16 @@
 //! and the phone never Desk's.
 //!
 //! What Desk let in is kept ([`LetIn`]) until the workspace has ended it: a
-//! phone removed from this computer is signed out of them too.
+//! phone removed from this computer is signed out of them too, and Desk
+//! leaving a workspace ends the phones it let in there ([`leave`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use desk_core::Paths;
+use desk_core::machine::is_format;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -33,6 +35,7 @@ use tokio::time::Instant;
 use crate::broker::{Answer, Unanswered};
 use crate::crew_relay::{Timing, post_with, uuid_ok};
 use crate::hubs::{HubAccount, same_place};
+use crate::pair_gate::NotAsked;
 use crate::paired::{Failure, Paired};
 
 /// What a hub takes only from Desk's native side: the page's requests carry
@@ -40,17 +43,23 @@ use crate::paired::{Failure, Paired};
 const NATIVE: &str = "x-desk-native";
 const VOUCH: &str = "/api/pair/device/vouch";
 const END: &str = "/api/pair/device/vouch/end";
+const REVOKE_SELF: &str = "/api/pair/device/revoke-self";
 
 /// The most workspaces one request names, as the hub takes them.
 const MOST_WORKSPACES: usize = 20;
 /// How long a request stands, the person's answer to it included.
 const STANDS_FOR: Duration = Duration::from_secs(5 * 60);
-/// The most requests kept at once.
-const MOST_REQUESTS: usize = 32;
+/// The most requests kept at once for each phone.
+const MOST_REQUESTS: usize = 8;
 /// How long an ask for how a request stands waits for its next step.
 const HELD_FOR: Duration = Duration::from_secs(20);
 /// How long before a workspace that couldn't end a phone is asked again.
 const END_AGAIN: Duration = Duration::from_secs(5 * 60);
+/// How often that is tried before the person is told: a day of it.
+const MOST_TRIES: u32 = 24 * 12;
+/// How long an invitation may be open once Desk asked for it. A phone's end is
+/// only over once this has passed.
+const INVITED_FOR: Duration = Duration::from_secs(3 * 60);
 const MOST_POLL: usize = 1024 * 1024;
 const MOST_ANSWER: usize = 64 * 1024;
 
@@ -72,16 +81,8 @@ impl From<HubAccount> for Workspace {
     }
 }
 
-/// What this courier reaches: this computer's hub, Desk's workspaces, and
-/// the person.
-pub trait Ends: Send + Sync + 'static {
-    fn take(&self) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
-    fn answer(
-        &self,
-        id: &str,
-        body: Vec<u8>,
-    ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
-    fn workspaces(&self) -> impl Future<Output = Result<Vec<Workspace>, String>> + Send;
+/// How the workspaces are asked.
+pub trait Posts: Send + Sync + 'static {
     /// `body` posted to `path` of the workspace `id`, only if Desk is signed
     /// in to it at `address`: its status, and its JSON.
     fn post(
@@ -91,8 +92,24 @@ pub trait Ends: Send + Sync + 'static {
         path: &'static str,
         body: Value,
     ) -> impl Future<Output = Result<(u16, Value), Failure>> + Send;
+}
+
+/// What this courier reaches: this computer's hub, Desk's workspaces, and
+/// the person.
+pub trait Ends: Posts {
+    fn take(&self) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
+    fn answer(
+        &self,
+        id: &str,
+        body: Vec<u8>,
+    ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
+    fn workspaces(&self) -> impl Future<Output = Result<Vec<Workspace>, String>> + Send;
+    /// What the workspace at `address` knows this Desk by when it pairs
+    /// again.
+    fn known_by(&self, address: &str) -> impl Future<Output = Option<String>> + Send;
     /// Asks the person: `Err` when they can't be asked now.
-    fn allow(&self, question: String) -> impl Future<Output = Result<bool, String>> + Send;
+    fn allow(&self, question: String) -> impl Future<Output = Result<bool, NotAsked>> + Send;
+    fn tell(&self, said: String) -> impl Future<Output = ()> + Send;
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -108,6 +125,7 @@ enum Ask {
     List,
     Connect { id: String, workspaces: Vec<Wanted> },
     Standing { id: String, seen: u64 },
+    Cancel { id: String },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -142,11 +160,14 @@ enum State {
     /// They said yes: each workspace has its own outcome.
     Allowed,
     Declined,
-    /// Desk couldn't ask: another question is open, or was just cancelled.
-    Busy,
+    /// Another question is open there.
+    Open,
+    /// Nothing more is asked for `wait_secs`.
+    Wait,
+    Failed,
     /// The answer came after the request ran out.
     Late,
-    /// No such request.
+    /// No such request, or the phone gave it up.
     Gone,
 }
 
@@ -202,6 +223,8 @@ struct Standing {
     /// Grows with each step, so the phone waits for the next.
     step: u64,
     state: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wait_secs: Option<u64>,
     workspaces: Vec<Of>,
 }
 
@@ -210,6 +233,7 @@ impl Standing {
         Self {
             step: 0,
             state: State::Gone,
+            wait_secs: None,
             workspaces: Vec::new(),
         }
     }
@@ -227,9 +251,20 @@ struct LetIn {
     phone: String,
     workspace: String,
     address: String,
+    /// What the person calls each.
+    phone_name: String,
+    workspace_name: String,
+    /// How often the workspace couldn't be told to end it.
+    #[serde(default)]
+    tries: u32,
 }
 
 impl LetIn {
+    fn is(&self, other: &Self) -> bool {
+        let who = |l: &Self| (l.phone.clone(), l.workspace.clone(), l.address.clone());
+        who(self) == who(other)
+    }
+
     /// What the workspace knows the phone by: told apart from any other
     /// phone there, and matching nothing any other workspace is told.
     fn known_as(&self) -> String {
@@ -246,14 +281,15 @@ impl LetIn {
 /// The phones Desk let in, in one file.
 struct Kept {
     file: std::path::PathBuf,
-    turn: Mutex<()>,
 }
+
+/// Held while that file changes.
+static CHANGING: Mutex<()> = Mutex::new(());
 
 impl Kept {
     fn at(paths: &Paths) -> Self {
         Self {
             file: paths.root.join("phones-let-in.json"),
-            turn: Mutex::default(),
         }
     }
 
@@ -265,24 +301,50 @@ impl Kept {
         }
     }
 
-    fn change(&self, change: impl FnOnce(&mut Vec<LetIn>)) -> eyre::Result<()> {
-        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut kept = self.read()?;
-        change(&mut kept);
-        desk_core::write_private(&self.file, &serde_json::to_string_pretty(&kept)?)
+    fn change<T>(&self, change: impl FnOnce(&mut Vec<LetIn>) -> T) -> eyre::Result<T> {
+        let _turn = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = self.read()?;
+        let mut kept = before.clone();
+        let changed = change(&mut kept);
+        if kept != before {
+            desk_core::write_private(&self.file, &serde_json::to_string_pretty(&kept)?)?;
+        }
+        Ok(changed)
     }
 
     fn add(&self, one: &LetIn) -> eyre::Result<()> {
         self.change(|kept| {
-            if !kept.contains(one) {
-                kept.push(one.clone());
-            }
+            kept.retain(|k| !k.is(one));
+            kept.push(one.clone());
         })
     }
 
     fn remove(&self, one: &LetIn) -> eyre::Result<()> {
-        self.change(|kept| kept.retain(|k| k != one))
+        self.change(|kept| kept.retain(|k| !k.is(one)))
     }
+
+    fn tried(&self, one: &LetIn) -> eyre::Result<()> {
+        self.change(|kept| {
+            for k in kept.iter_mut().filter(|k| k.is(one)) {
+                k.tries += 1;
+            }
+        })
+    }
+
+    /// Those Desk has stopped trying to end, each given once.
+    fn given_up(&self) -> eyre::Result<Vec<LetIn>> {
+        self.change(|kept| kept.extract_if(.., |k| k.tries >= MOST_TRIES).collect())
+    }
+}
+
+/// `name` on one line, as it shows: a workspace names itself.
+fn shown(name: &str) -> String {
+    let shows: String = name
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control() && !is_format(*c))
+        .collect();
+    shows.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The question: the phone, and every workspace by name and address.
@@ -291,7 +353,7 @@ fn question(phone: &str, workspaces: &[Workspace]) -> String {
         .iter()
         .map(|w| {
             let host = w.address.trim_start_matches("https://");
-            format!("{} ({host})", w.name)
+            format!("{} ({host})", shown(&w.name))
         })
         .collect();
     let named = match named.as_slice() {
@@ -304,6 +366,14 @@ fn question(phone: &str, workspaces: &[Workspace]) -> String {
     )
 }
 
+/// What a yes that came to nothing is answered.
+fn nothing_connected(phone: &str) -> String {
+    format!(
+        "Nothing was connected.\n\n{phone} had stopped asking. \
+         To connect it, ask again on the phone."
+    )
+}
+
 /// What is carried, and what came of it.
 struct Courier<E> {
     ends: E,
@@ -312,6 +382,10 @@ struct Courier<E> {
     requests: Mutex<HashMap<(String, String), Request>>,
     /// When each phone that is gone was last tried to be ended.
     tried: Mutex<HashMap<String, Instant>>,
+    /// When a workspace was last asked to invite each phone.
+    invited: Mutex<HashMap<String, Instant>>,
+    /// The keys of the phones paired, as last heard.
+    paired: Mutex<Option<Vec<String>>>,
 }
 
 impl<E: Ends> Courier<E> {
@@ -321,7 +395,14 @@ impl<E: Ends> Courier<E> {
             kept: Kept::at(paths),
             requests: Mutex::default(),
             tried: Mutex::default(),
+            invited: Mutex::default(),
+            paired: Mutex::default(),
         }
+    }
+
+    fn is_paired(&self, phone: &Phone) -> bool {
+        let paired = self.paired.lock().unwrap_or_else(|e| e.into_inner());
+        paired.as_ref().is_none_or(|keys| keys.contains(&phone.key))
     }
 
     async fn answered(self: &Arc<Self>, phone: Phone, ask: Ask) -> Value {
@@ -335,12 +416,27 @@ impl<E: Ends> Courier<E> {
             },
             Ask::Connect { id, workspaces } => json!(self.connect(phone, id, workspaces)),
             Ask::Standing { id, seen } => json!(self.standing((phone.id, id), seen).await),
+            Ask::Cancel { id } => json!(self.cancel((phone.id, id))),
         }
+    }
+
+    /// The request given up, unless it was answered: one that comes only
+    /// after this is never asked about.
+    fn cancel(&self, key: (String, String)) -> Standing {
+        let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        let request = requests.entry(key).or_insert_with(|| Request {
+            begun: Instant::now(),
+            standing: watch::Sender::new(Standing::gone()),
+        });
+        settled(&request.standing, State::Gone, None);
+        request.standing.borrow().clone()
     }
 
     /// Begins the request `id`, once however often it is sent: how it
     /// stands.
-    fn connect(self: &Arc<Self>, phone: Phone, id: String, wanted: Vec<Wanted>) -> Standing {
+    fn connect(self: &Arc<Self>, phone: Phone, id: String, mut wanted: Vec<Wanted>) -> Standing {
+        let mut named = HashSet::new();
+        wanted.retain(|w| named.insert(w.id.clone()));
         let key = (phone.id.clone(), id);
         let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
         requests.retain(|_, r| r.begun.elapsed() < STANDS_FOR);
@@ -354,16 +450,28 @@ impl<E: Ends> Courier<E> {
             };
             wanted.iter().map(of).collect()
         };
-        if requests.len() >= MOST_REQUESTS || wanted.len() > MOST_WORKSPACES {
+        let theirs = requests.iter().filter(|((of, _), _)| *of == phone.id);
+        let begun: Vec<_> = theirs.map(|(_, r)| r.begun).collect();
+        let refused = match begun.iter().min() {
+            _ if wanted.len() > MOST_WORKSPACES => Some((State::Failed, None)),
+            Some(first) if begun.len() >= MOST_REQUESTS => {
+                let left = STANDS_FOR.saturating_sub(first.elapsed());
+                Some((State::Wait, Some(whole_secs(left))))
+            }
+            _ => None,
+        };
+        if let Some((state, wait_secs)) = refused {
             return Standing {
                 step: 1,
-                state: State::Busy,
+                state,
+                wait_secs,
                 workspaces: workspaces(Outcome::Refused),
             };
         }
         let standing = watch::Sender::new(Standing {
             step: 1,
             state: State::Asking,
+            wait_secs: None,
             workspaces: workspaces(Outcome::Waiting),
         });
         let now = standing.borrow().clone();
@@ -399,15 +507,11 @@ impl<E: Ends> Courier<E> {
         standing: watch::Sender<Standing>,
         begun: Instant,
     ) {
-        let step = |state: Option<State>, of: Option<(&str, Outcome)>| {
+        let comes_to = |id: &str, outcome: Outcome| {
             standing.send_modify(|s| {
                 s.step += 1;
-                s.state = state.unwrap_or(s.state);
-                for w in &mut s.workspaces {
-                    match of {
-                        Some((id, outcome)) if w.id == id => w.outcome = outcome,
-                        _ => {}
-                    }
+                for w in s.workspaces.iter_mut().filter(|w| w.id == id) {
+                    w.outcome = outcome;
                 }
             });
         };
@@ -419,32 +523,45 @@ impl<E: Ends> Courier<E> {
                 .find(|w| w.id == wanted.id && same_place(&w.address, &wanted.address))
             {
                 Some(workspace) => checked.push((workspace.clone(), wanted.secret_hash)),
-                None => step(None, Some((&wanted.id, Outcome::Changed))),
+                None => comes_to(&wanted.id, Outcome::Changed),
             }
         }
         if checked.is_empty() {
-            return step(Some(State::Allowed), None);
+            settled(&standing, State::Allowed, None);
+            return;
+        }
+        if standing.borrow().state != State::Asking {
+            return;
         }
         let named: Vec<_> = checked.iter().map(|(w, _)| w.clone()).collect();
         let allowed = self.ends.allow(question(&phone.name, &named)).await;
-        let state = match allowed {
-            Ok(true) if begun.elapsed() < STANDS_FOR => State::Allowed,
-            Ok(true) => State::Late,
-            Ok(false) => State::Declined,
+        let is_yes = matches!(allowed, Ok(true));
+        let (state, wait) = match allowed {
+            Ok(true) if !self.is_paired(&phone) => (State::Gone, None),
+            Ok(true) if begun.elapsed() < STANDS_FOR => (State::Allowed, None),
+            Ok(true) => (State::Late, None),
+            Ok(false) => (State::Declined, None),
             Err(why) => {
-                tracing::info!(why, "Desk couldn't ask about a phone's workspaces now");
-                State::Busy
+                tracing::info!(%why, "Desk couldn't ask about a phone's workspaces now");
+                match why {
+                    NotAsked::Open => (State::Open, None),
+                    NotAsked::Wait(left) => (State::Wait, Some(whole_secs(left))),
+                    NotAsked::Failed(_) => (State::Failed, None),
+                }
             }
         };
-        step(Some(state), None);
-        if state != State::Allowed {
+        let is_theirs = settled(&standing, state, wait);
+        if !is_theirs || state != State::Allowed {
+            if is_yes {
+                self.ends.tell(nothing_connected(&phone.name)).await;
+            }
             return;
         }
         let inviting = checked.iter().map(|(workspace, secret_hash)| {
-            let (this, step, key) = (&self, &step, &phone.key);
+            let (this, comes_to, phone) = (&self, &comes_to, &phone);
             async move {
-                let outcome = this.invite(key, workspace, secret_hash).await;
-                step(None, Some((&workspace.id, outcome)));
+                let outcome = this.invite(phone, workspace, secret_hash).await;
+                comes_to(&workspace.id, outcome);
             }
         });
         futures_util::future::join_all(inviting).await;
@@ -452,21 +569,35 @@ impl<E: Ends> Courier<E> {
 
     /// The holder of `secret_hash`'s secret invited to `workspace`. Kept
     /// first, so that it is ended with the phone whatever comes of this.
-    async fn invite(&self, key: &str, workspace: &Workspace, secret_hash: &str) -> Outcome {
+    async fn invite(&self, phone: &Phone, workspace: &Workspace, secret_hash: &str) -> Outcome {
         let let_in = LetIn {
-            phone: key.to_string(),
+            phone: phone.key.clone(),
             workspace: workspace.id.clone(),
             address: workspace.address.clone(),
+            phone_name: phone.name.clone(),
+            workspace_name: shown(&workspace.name),
+            tries: 0,
         };
         if let Err(e) = self.kept.add(&let_in) {
             tracing::warn!(error = %e, "a phone wasn't let in: Desk couldn't keep that it was");
             return Outcome::Refused;
         }
-        let body = json!({ "secret_hash": secret_hash, "for": let_in.known_as() });
+        let known_as = let_in.known_as();
+        let mut body = json!({ "secret_hash": secret_hash, "for": known_as });
+        if let Some(id) = self.ends.known_by(&workspace.address).await {
+            body["client_id"] = id.into();
+        }
+        let inviting = || {
+            let mut invited = self.invited.lock().unwrap_or_else(|e| e.into_inner());
+            invited.retain(|_, at| at.elapsed() < INVITED_FOR);
+            invited.insert(known_as.clone(), Instant::now());
+        };
+        inviting();
         let answer = self
             .ends
             .post(&workspace.id, &workspace.address, VOUCH, body)
             .await;
+        inviting();
         let outcome = match answer {
             Ok((status, body)) => Outcome::of(status, &body),
             Err(Failure::Unreachable(_)) => Outcome::Unreachable,
@@ -474,6 +605,14 @@ impl<E: Ends> Courier<E> {
         };
         tracing::info!(workspace = %workspace.id, ?outcome, "a phone was invited to a workspace");
         outcome
+    }
+
+    /// Whether an invitation of the phone `known_as` may still be open.
+    fn may_be_invited(&self, known_as: &str) -> bool {
+        let invited = self.invited.lock().unwrap_or_else(|e| e.into_inner());
+        invited
+            .get(known_as)
+            .is_some_and(|at| at.elapsed() < INVITED_FOR)
     }
 
     /// Ends, at each workspace, what was let in for phones not among
@@ -486,7 +625,8 @@ impl<E: Ends> Courier<E> {
                 return;
             }
         };
-        for gone in kept.iter().filter(|k| !paired.contains(&k.phone)) {
+        let is_tried = |k: &&LetIn| !paired.contains(&k.phone) && k.tries < MOST_TRIES;
+        for gone in kept.iter().filter(is_tried) {
             let known_as = gone.known_as();
             let waits = {
                 let mut tried = self.tried.lock().unwrap_or_else(|e| e.into_inner());
@@ -500,6 +640,7 @@ impl<E: Ends> Courier<E> {
             if waits {
                 continue;
             }
+            let is_last = !self.may_be_invited(&known_as);
             let body = json!({ "for": known_as });
             let answer = self
                 .ends
@@ -516,17 +657,102 @@ impl<E: Ends> Courier<E> {
                     .is_ok_and(|ours| ours.iter().all(|w| w.id != gone.workspace)),
                 Err(Failure::Refused(_) | Failure::Unreachable(_)) => false,
             };
-            match over.then(|| self.kept.remove(gone)) {
-                Some(Ok(())) => {
-                    tracing::info!(workspace = %gone.workspace, "a removed phone was signed out of a workspace");
-                }
-                Some(Err(e)) => tracing::warn!(error = %e, "a phone's end wasn't kept"),
-                None => {
-                    tracing::info!(workspace = %gone.workspace, "a removed phone isn't signed out of a workspace yet");
-                }
+            tracing::info!(workspace = %gone.workspace, over, "a removed phone is signed out of a workspace");
+            let noted = match over {
+                true if is_last => self.kept.remove(gone),
+                true => Ok(()),
+                false => self.kept.tried(gone),
+            };
+            if let Err(e) = noted {
+                tracing::warn!(error = %e, "a phone's end wasn't kept");
             }
         }
     }
+}
+
+/// `standing` brought to `state`, if the person was still being asked:
+/// whether it was.
+fn settled(standing: &watch::Sender<Standing>, state: State, wait_secs: Option<u64>) -> bool {
+    standing.send_if_modified(|s| {
+        let is_asking = s.state == State::Asking;
+        if is_asking {
+            s.step += 1;
+            s.state = state;
+            s.wait_secs = wait_secs;
+        }
+        is_asking
+    })
+}
+
+fn whole_secs(left: Duration) -> u64 {
+    left.as_secs_f64().ceil().max(1.0) as u64
+}
+
+/// What Desk couldn't tell a workspace, for the person to be told.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Untold {
+    label: String,
+    url: String,
+    /// The phones that may still be signed in there.
+    phones: Vec<String>,
+}
+
+/// Desk's sign-in to workspace `id` at `address` given up, with the phones
+/// it let in there: `None` once the workspace has ended them, else the
+/// phones it may still have.
+async fn left_with(ends: &impl Posts, kept: &Kept, id: &str, address: &str) -> Option<Vec<String>> {
+    let let_in = kept.read().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "the phones Desk let in couldn't be read");
+        Vec::new()
+    });
+    let mut phones = Vec::new();
+    for one in let_in.into_iter().filter(|k| k.workspace == id) {
+        let body = json!({ "for": one.known_as() });
+        match ends.post(id, &one.address, END, body).await {
+            Ok((200..300, _)) => {}
+            _ if phones.contains(&one.phone_name) => {}
+            _ => phones.push(one.phone_name),
+        }
+    }
+    let is_told = match ends.post(id, address, REVOKE_SELF, json!({})).await {
+        Ok((200..300, _)) => true,
+        // Signed out there already: only phones are left to say.
+        Ok((401, _)) | Err(Failure::Unknown) => phones.is_empty(),
+        why => {
+            tracing::warn!(workspace = id, ?why, "a workspace wasn't told Desk left it");
+            false
+        }
+    };
+    if let Err(e) = kept.change(|kept| kept.retain(|k| k.workspace != id)) {
+        tracing::warn!(error = %e, "the phones of a workspace Desk left are still kept");
+    }
+    (!is_told).then_some(phones)
+}
+
+/// [`left_with`], with what Desk is signed in to.
+pub async fn leave(
+    paired: &Arc<Paired>,
+    paths: &Paths,
+    id: &str,
+    address: &str,
+) -> Option<Vec<String>> {
+    left_with(paired, &Kept::at(paths), id, address).await
+}
+
+/// The removed phones that a workspace couldn't be told of, each said once.
+#[tauri::command]
+pub fn phones_untold(app: tauri::State<'_, crate::App>) -> crate::CommandResult<Vec<Untold>> {
+    let given_up = Kept::at(&app.paths).given_up();
+    let untold = |k: LetIn| Untold {
+        label: k.workspace_name,
+        url: k.address,
+        phones: vec![k.phone_name],
+    };
+    Ok(given_up
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(untold)
+        .collect())
 }
 
 fn taken(answer: Answer) -> Result<Taken, String> {
@@ -563,6 +789,10 @@ async fn run<E: Ends>(courier: Arc<Courier<E>>, mut stop: watch::Receiver<bool>,
             }
         };
         let Taken { calls, phones } = got.unwrap_or_default();
+        if let Some(phones) = &phones {
+            let mut paired = courier.paired.lock().unwrap_or_else(|e| e.into_inner());
+            *paired = Some(phones.clone());
+        }
         for call in calls {
             let courier = Arc::clone(&courier);
             tokio::spawn(async move {
@@ -605,7 +835,12 @@ impl Stop {
 
 pub fn start(app: tauri::AppHandle, paired: Arc<Paired>, paths: &Paths) -> Stop {
     let (tx, rx) = watch::channel(false);
-    let courier = Arc::new(Courier::new(Desk { app, paired }, paths));
+    let desk = Desk {
+        app,
+        paired,
+        paths: paths.clone(),
+    };
+    let courier = Arc::new(Courier::new(desk, paths));
     tauri::async_runtime::spawn(run(courier, rx, Timing::default()));
     Stop(tx)
 }
@@ -613,6 +848,7 @@ pub fn start(app: tauri::AppHandle, paired: Arc<Paired>, paths: &Paths) -> Stop 
 struct Desk {
     app: tauri::AppHandle,
     paired: Arc<Paired>,
+    paths: Paths,
 }
 
 impl Desk {
@@ -631,6 +867,30 @@ impl Desk {
     }
 }
 
+impl Posts for Arc<Paired> {
+    async fn post(
+        &self,
+        id: &str,
+        address: &str,
+        path: &'static str,
+        body: Value,
+    ) -> Result<(u16, Value), Failure> {
+        post_to(self, id, address, path, &body).await
+    }
+}
+
+impl Posts for Desk {
+    async fn post(
+        &self,
+        id: &str,
+        address: &str,
+        path: &'static str,
+        body: Value,
+    ) -> Result<(u16, Value), Failure> {
+        self.paired.post(id, address, path, body).await
+    }
+}
+
 impl Ends for Desk {
     async fn take(&self) -> Result<Answer, Unanswered> {
         self.relay("GET", "/api/desk/phone/workspaces/relay", None, MOST_POLL)
@@ -646,22 +906,33 @@ impl Ends for Desk {
         workspaces_of(&self.paired).await
     }
 
-    async fn post(
-        &self,
-        id: &str,
-        address: &str,
-        path: &'static str,
-        body: Value,
-    ) -> Result<(u16, Value), Failure> {
-        post_to(&self.paired, id, address, path, &body).await
+    async fn known_by(&self, address: &str) -> Option<String> {
+        let (paths, address) = (self.paths.clone(), address.to_string());
+        let read = move || crate::hubs::lasting_id(&paths, &address);
+        tauri::async_runtime::spawn_blocking(read)
+            .await
+            .map_err(eyre::Report::from)
+            .and_then(|id| id)
+            .inspect_err(
+                |e| tracing::warn!(error = %e, "what a workspace knows Desk by couldn't be read"),
+            )
+            .ok()
     }
 
-    async fn allow(&self, question: String) -> Result<bool, String> {
+    async fn allow(&self, question: String) -> Result<bool, NotAsked> {
         use tauri::Manager;
         self.app
             .state::<crate::pair_gate::PairGate>()
             .let_phone_in(question)
             .await
+    }
+
+    async fn tell(&self, said: String) {
+        use tauri::Manager;
+        self.app
+            .state::<crate::pair_gate::PairGate>()
+            .tell(said)
+            .await;
     }
 }
 

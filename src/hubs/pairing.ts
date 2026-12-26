@@ -1,6 +1,7 @@
 import { pairedHub, type HubRef } from "../hub/net";
 import { invoke } from "../platform";
 import { capName, nameOfHost } from "./address";
+import { keepUntold } from "./untold";
 
 /** Pairing Desk with a remote hub: ask for a code, the person signs in to
  *  that hub in their browser and approves it there (which links Desk to
@@ -19,10 +20,12 @@ export interface PairedAs {
   email: string | null;
 }
 
-/** How a pairing stands. An approved one has been kept, as hub `hub`. */
+/** How a pairing stands. An approved one has been kept, as hub `hub`; with
+ *  `untold`, in place of another person's that the workspace may still have,
+ *  and these phones with it. */
 export type PairStatus =
   | { status: "pending" }
-  | { status: "approved"; hub: string; identity: PairedAs | null }
+  | { status: "approved"; hub: string; identity: PairedAs | null; untold?: string[] }
   | { status: "rejected" }
   | { status: "expired" }
   | { status: "used" };
@@ -118,6 +121,8 @@ export interface PendingPairing {
   approveUrl?: string;
   /** The email an older hub's code was asked for with, to ask again by. */
   email?: string;
+  /** Asked for to connect as someone else, to ask again so. */
+  anew?: boolean;
 }
 
 const PENDING = "pairing.pending";
@@ -141,6 +146,7 @@ export const pendingPairing = (store: PendingStore): PendingPairing | null => {
     code: p.code,
     ...(page ? { approveUrl: page } : {}),
     ...(email ? { email } : {}),
+    ...(p.anew === true ? { anew: true } : {}),
   };
 };
 
@@ -216,6 +222,7 @@ export function collectPairing(
       const s = await pairingStatus(p.url, p.code, label);
       if (s.status === "approved") {
         dropPending(store, p.code);
+        if (s.untold) keepUntold(store, { label, url: p.url, phones: s.untold });
         await saved(s.hub);
         return { label, url: p.url, as: s.identity };
       }

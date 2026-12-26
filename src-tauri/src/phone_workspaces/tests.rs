@@ -17,6 +17,11 @@ struct Fake {
     yes: AtomicBool,
     click: Semaphore,
     asked: Mutex<Vec<String>>,
+    told: Mutex<Vec<String>>,
+    /// Why the person can't be asked, when they can't.
+    cannot: Mutex<Option<NotAsked>>,
+    /// What a path answers instead of `status`.
+    instead: Mutex<HashMap<&'static str, u16>>,
     posted: Mutex<Vec<Posted>>,
     status: AtomicU16,
     unknown: AtomicBool,
@@ -51,6 +56,29 @@ impl Ends for Arc<Fake> {
         self.workspaces.lock().unwrap().clone()
     }
 
+    async fn known_by(&self, address: &str) -> Option<String> {
+        Some(format!("desk at {address}"))
+    }
+
+    async fn tell(&self, said: String) {
+        self.told.lock().unwrap().push(said);
+    }
+
+    async fn allow(&self, question: String) -> Result<bool, NotAsked> {
+        if let Some(why) = self.cannot.lock().unwrap().clone() {
+            return Err(why);
+        }
+        if self.open.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Err(NotAsked::Open);
+        }
+        self.asked.lock().unwrap().push(question);
+        self.click.acquire().await.unwrap().forget();
+        self.open.store(0, Ordering::SeqCst);
+        Ok(self.yes.load(Ordering::SeqCst))
+    }
+}
+
+impl Posts for Arc<Fake> {
     async fn post(
         &self,
         id: &str,
@@ -62,20 +90,14 @@ impl Ends for Arc<Fake> {
             .lock()
             .unwrap()
             .push((id.into(), address.into(), path, body));
+        let instead = self.instead.lock().unwrap().get(path).copied();
         match self.unknown.load(Ordering::SeqCst) {
             true => Err(Failure::Unknown),
-            false => Ok((self.status.load(Ordering::SeqCst), json!({}))),
+            false => {
+                let status = instead.unwrap_or_else(|| self.status.load(Ordering::SeqCst));
+                Ok((status, json!({})))
+            }
         }
-    }
-
-    async fn allow(&self, question: String) -> Result<bool, String> {
-        if self.open.fetch_add(1, Ordering::SeqCst) > 0 {
-            return Err("Answer the question already open first.".into());
-        }
-        self.asked.lock().unwrap().push(question);
-        self.click.acquire().await.unwrap().forget();
-        self.open.store(0, Ordering::SeqCst);
-        Ok(self.yes.load(Ordering::SeqCst))
     }
 }
 
@@ -105,6 +127,9 @@ fn world(yes: bool) -> World {
         yes: AtomicBool::new(yes),
         click: Semaphore::new(0),
         asked: Mutex::default(),
+        told: Mutex::default(),
+        cannot: Mutex::default(),
+        instead: Mutex::default(),
         posted: Mutex::default(),
         status: AtomicU16::new(200),
         unknown: AtomicBool::new(false),
@@ -165,6 +190,30 @@ impl World {
     fn asked(&self) -> Vec<String> {
         self.ends.asked.lock().unwrap().clone()
     }
+
+    fn told(&self) -> Vec<String> {
+        self.ends.told.lock().unwrap().clone()
+    }
+
+    async fn until_asked(&self, times: usize) {
+        while self.asked().len() < times {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// `of` let in to `ids`, by the person's yes.
+    async fn let_in(&self, of: &str, ids: &[&str]) {
+        self.ends.click.add_permits(1);
+        let wants = ids.iter().map(|id| wanted(id)).collect();
+        self.courier.connect(phone(of), "r1".into(), wants);
+        self.settled(of, "r1").await;
+    }
+
+    fn posts_to(&self, path: &str) -> Vec<Posted> {
+        let mut posted = self.posted();
+        posted.retain(|p| p.2 == path);
+        posted
+    }
 }
 
 fn outcomes(standing: &Standing) -> Vec<(&str, Outcome)> {
@@ -205,6 +254,7 @@ async fn one_yes_invites_the_phone_to_each_workspace() {
         ("acme", "https://acme.example", VOUCH)
     );
     assert_eq!(acme.3["secret_hash"], "hash-acme");
+    assert_eq!(acme.3["client_id"], "desk at https://acme.example");
     assert_eq!(acme.3["for"].as_str().unwrap().len(), 64);
     assert_ne!(acme.3["for"], globex.3["for"]);
     // Sent again, it is the same request: nobody is asked twice.
@@ -232,6 +282,113 @@ async fn a_late_yes_tells_no_workspace() {
     w.ends.click.add_permits(1);
     assert_eq!(w.settled("Sam", "r1").await.state, State::Late);
     assert!(w.posted().is_empty());
+    while w.told().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        w.told(),
+        [
+            "Nothing was connected.\n\nSam's iPhone had stopped asking. \
+             To connect it, ask again on the phone."
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_to_a_request_given_up_tells_no_workspace() {
+    let w = world(true);
+    let key = |request: &str| ("id-Sam".to_string(), request.to_string());
+    let wants = || vec![wanted("acme")];
+    w.courier.connect(phone("Sam"), "r1".into(), wants());
+    w.until_asked(1).await;
+    assert_eq!(w.courier.cancel(key("r1")).state, State::Gone);
+    w.courier.connect(phone("Sam"), "r2".into(), wants());
+    assert_eq!(w.settled("Sam", "r2").await.state, State::Open);
+    w.ends.click.add_permits(1);
+    while w.told().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    // Given up before it came.
+    assert_eq!(w.courier.cancel(key("r3")).state, State::Gone);
+    let came = w.courier.connect(phone("Sam"), "r3".into(), wants());
+    assert_eq!(came.state, State::Gone);
+    assert_eq!((w.asked().len(), w.posted().len()), (1, 0));
+
+    // One answered goes on.
+    w.ends.click.add_permits(1);
+    w.courier.connect(phone("Sam"), "r4".into(), wants());
+    w.settled("Sam", "r4").await;
+    assert_eq!(w.courier.cancel(key("r4")).state, State::Allowed);
+    assert_eq!((w.told().len(), w.posted().len()), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_went_while_the_person_was_asked_is_not_let_in() {
+    let w = world(true);
+    w.courier
+        .connect(phone("Sam"), "r1".into(), vec![wanted("acme")]);
+    w.until_asked(1).await;
+    *w.courier.paired.lock().unwrap() = Some(vec!["key-Ash".into()]);
+    w.ends.click.add_permits(1);
+    assert_eq!(w.settled("Sam", "r1").await.state, State::Gone);
+    assert!(w.posted().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn why_the_person_was_not_asked() {
+    let w = world(true);
+    for (why, state, wait) in [
+        (NotAsked::Open, State::Open, None),
+        (
+            NotAsked::Wait(Duration::from_millis(19_200)),
+            State::Wait,
+            Some(20),
+        ),
+        (NotAsked::Failed("why".into()), State::Failed, None),
+    ] {
+        *w.ends.cannot.lock().unwrap() = Some(why);
+        let request = format!("{state:?}");
+        w.courier
+            .connect(phone("Sam"), request.clone(), vec![wanted("acme")]);
+        let done = w.settled("Sam", &request).await;
+        assert_eq!((done.state, done.wait_secs), (state, wait));
+    }
+    assert!(w.posted().is_empty() && w.told().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_phones_requests_leave_room_for_anothers() {
+    let w = world(true);
+    let ask = |of: &str, n: usize| {
+        let wants = vec![wanted("initech")];
+        w.courier.connect(phone(of), format!("r{n}"), wants)
+    };
+    for n in 0..MOST_REQUESTS {
+        assert_eq!(ask("Sam", n).state, State::Asking);
+    }
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let more = ask("Sam", 90);
+    assert_eq!((more.state, more.wait_secs), (State::Wait, Some(240)));
+    assert_eq!(ask("Ash", 0).state, State::Asking);
+    tokio::time::sleep(Duration::from_secs(240)).await;
+    assert_eq!(ask("Sam", 91).state, State::Asking);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workspace_named_twice_is_one() {
+    let w = world(true);
+    w.let_in("Sam", &["acme", "acme"]).await;
+    let done = w.settled("Sam", "r1").await;
+    assert_eq!(outcomes(&done), [("acme", Outcome::Invited)]);
+    assert!(w.asked()[0].starts_with("Let Sam's iPhone connect to Acme (acme.example)?"));
+    assert_eq!(w.posted().len(), 1);
+}
+
+#[test]
+fn a_workspaces_name_is_shown_on_one_line() {
+    let named = workspace("acme", "Ac\u{202E}me\n\n Only\u{200B}\tthis");
+    let asked = question("Sam's iPhone", &[named]);
+    assert!(asked.starts_with("Let Sam's iPhone connect to Acme Only this (acme.example)?"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -270,12 +427,10 @@ async fn two_phones_at_once_are_not_one_question() {
     let w = world(true);
     w.courier
         .connect(phone("Sam"), "r1".into(), vec![wanted("acme")]);
-    while w.asked().is_empty() {
-        tokio::task::yield_now().await;
-    }
+    w.until_asked(1).await;
     w.courier
         .connect(phone("Ash"), "r1".into(), vec![wanted("globex")]);
-    assert_eq!(w.settled("Ash", "r1").await.state, State::Busy);
+    assert_eq!(w.settled("Ash", "r1").await.state, State::Open);
     // Neither can see the other's request.
     let other = ("id-Ash".to_string(), "r2".to_string());
     assert_eq!(w.courier.standing(other, 0).await, Standing::gone());
@@ -313,6 +468,7 @@ async fn a_removed_phone_is_signed_out_of_what_desk_let_it_in_to() {
         .connect(phone("Sam"), "r1".into(), vec![wanted("acme")]);
     w.settled("Sam", "r1").await;
     let known_as = w.posted()[0].3["for"].clone();
+    tokio::time::sleep(INVITED_FOR).await;
 
     w.courier.end_gone(&["key-Sam".into()]).await;
     assert_eq!(w.posted().len(), 1);
@@ -331,6 +487,71 @@ async fn a_removed_phone_is_signed_out_of_what_desk_let_it_in_to() {
     tokio::time::sleep(END_AGAIN).await;
     w.courier.end_gone(&[]).await;
     assert_eq!(w.posted().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phones_end_is_over_once_no_invitation_is_open() {
+    let w = world(true);
+    w.let_in("Sam", &["acme"]).await;
+    for (times, left) in [(1, 1), (2, 0), (2, 0)] {
+        w.courier.end_gone(&[]).await;
+        assert_eq!(w.posts_to(END).len(), times);
+        assert_eq!(w.courier.kept.read().unwrap().len(), left);
+        tokio::time::sleep(END_AGAIN).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workspace_that_cannot_be_told_is_said_once_in_the_end() {
+    let w = world(true);
+    w.let_in("Sam", &["acme"]).await;
+    w.ends.status.store(404, Ordering::SeqCst);
+    for _ in 0..MOST_TRIES + 3 {
+        w.courier.end_gone(&[]).await;
+        tokio::time::sleep(END_AGAIN).await;
+    }
+    assert_eq!(w.posts_to(END).len(), MOST_TRIES as usize);
+    let given_up = w.courier.kept.given_up().unwrap();
+    let said: Vec<_> = given_up
+        .iter()
+        .map(|k| (&*k.workspace_name, &*k.address, &*k.phone_name))
+        .collect();
+    assert_eq!(said, [("Acme", "https://acme.example", "Sam's iPhone")]);
+    assert!(w.courier.kept.given_up().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_a_workspace_ends_its_phones_first() {
+    for (ends, own, left) in [
+        (200, 200, None),
+        (401, 200, None),
+        (401, 401, Some(vec!["Sam's iPhone".to_string()])),
+        (200, 401, None),
+        (503, 503, Some(vec!["Sam's iPhone".to_string()])),
+        (200, 503, Some(vec![])),
+    ] {
+        let w = world(true);
+        w.let_in("Sam", &["acme", "globex"]).await;
+        w.ends.posted.lock().unwrap().clear();
+        let instead = HashMap::from([(END, ends), (REVOKE_SELF, own)]);
+        *w.ends.instead.lock().unwrap() = instead;
+        let at = "https://acme.example";
+        let untold = left_with(&w.ends, &w.courier.kept, "acme", at).await;
+        assert_eq!(untold, left, "{ends} {own}");
+        let asked: Vec<_> = w.posted().into_iter().map(|p| (p.0, p.2)).collect();
+        let acme = || "acme".to_string();
+        assert_eq!(asked, [(acme(), END), (acme(), REVOKE_SELF)]);
+        let kept = w.courier.kept.read().unwrap();
+        assert_eq!((kept.len(), &*kept[0].workspace), (1, "globex"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_a_workspace_signed_out_of_before() {
+    let w = world(true);
+    w.ends.status.store(401, Ordering::SeqCst);
+    let left = left_with(&w.ends, &w.courier.kept, "acme", "https://acme.example");
+    assert_eq!(left.await, None);
 }
 
 #[tokio::test(start_paused = true)]

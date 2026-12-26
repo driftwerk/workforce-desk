@@ -111,12 +111,12 @@ function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose:
 
 /** Connecting a workspace: its address, letting this phone in on its page,
  *  and connected. */
-export function ConnectWorkspace() {
+export function ConnectWorkspace({ note }: { note?: string }) {
   const joining = useWorkspaces((s) => s.all?.joining ?? null);
   const phone = usePhoneName();
   const [address, setAddress] = useState(joining?.address ?? "");
   useStepRead(joining?.step.type ?? "address");
-  if (!joining) return <Address address={address} phone={phone} onChange={setAddress} />;
+  if (!joining) return <Address address={address} phone={phone} note={note} onChange={setAddress} />;
   const { step } = joining;
   if (step.type === "connected") return <Joined joining={joining} />;
   if (step.type !== "ended") return <Waiting joining={joining} />;
@@ -139,7 +139,7 @@ export function ConnectWorkspace() {
   );
 }
 
-function Address({ address, phone, onChange }: { address: string; phone: string | null; onChange: (address: string) => void }) {
+function Address({ address, phone, note, onChange }: { address: string; phone: string | null; note: string | undefined; onChange: (address: string) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const ready = !!address.trim() && phone !== null;
@@ -160,6 +160,7 @@ function Address({ address, phone, onChange }: { address: string; phone: string 
       <IconButton icon="back" label="Back" onPress={leaveConnecting} />
       <h1>Connect a workspace</h1>
       <p className="muted lead">Type the address your team opens it at. You’ll sign in there and let this phone in.</p>
+      {note && <p className="muted lead">{note}</p>}
       <form onSubmit={submit}>
         <label className="field">
           Workspace address

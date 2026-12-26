@@ -153,19 +153,20 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let phone = app.handle().clone();
-    app.manage(Screen::new(move |on| {
+    let screen = Arc::new(Screen::new(move |on| {
         let told = phone.state::<Device<Wry>>().keep_awake(on);
         if let Err(why) = &told {
             tracing::warn!(error = %why, on, "whether the screen stays on couldn't be set");
         }
         told.is_ok()
     }));
+    app.manage(Arc::clone(&screen));
     let saved = Saved::at(computers_folder.join("saved"));
     let phone = models::IPhone(app.handle().clone());
     let (computers, hubs, through, models, runtime) = block_on(async {
         let computers = Computers::new(Box::new(keychain::Keychain), saved, over_the_relay());
         let hubs = Hubs::new(Box::new(keychain::Keychain), &hubs_folder);
-        let through = Through::new(Arc::clone(&computers), Arc::clone(&hubs));
+        let through = Through::new(Arc::clone(&computers), Arc::clone(&hubs), screen);
         let models = Fetches::new(&voice_folder, SETS, Box::new(phone));
         (computers, hubs, through, models, Handle::current())
     });
@@ -255,7 +256,7 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
     let (computers, hubs) = (Arc::clone(computers.inner()), Arc::clone(hubs.inner()));
     if matches!(event, WindowEvent::Resumed) {
         models.returns();
-        window.state::<Screen>().returns();
+        window.state::<Arc<Screen>>().returns();
     }
     match event {
         WindowEvent::Suspended => {

@@ -22,6 +22,15 @@ export const normaliseHubUrl = (raw: string): string => {
   return `${u.protocol}//${u.host}`;
 };
 
+/** Whether two addresses are the same workspace's. */
+export const samePlace = (a: string, b: string): boolean => {
+  try {
+    return normaliseHubUrl(a) === normaliseHubUrl(b);
+  } catch {
+    return a === b;
+  }
+};
+
 /** The words a hub's address often starts with, which say nothing of whose
  *  it is. */
 const GENERIC = new Set(["www", "workforce", "hub", "app", "desk", "api", "gateway", "agents", "ai"]);

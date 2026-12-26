@@ -80,6 +80,7 @@ pub const COMMANDS: &[&str] = &[
     "hub_path_reveal",
     "hubs_list",
     "hubs_remove",
+    "phones_untold",
     "hubs_rename",
     "tuple_enable",
     "tuple_disable",

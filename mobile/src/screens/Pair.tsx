@@ -7,7 +7,7 @@ import { usePhoneName, usePhoneNames } from "../phone";
 import { through, useThrough } from "../through";
 import { Button, Connected, Ended, IconButton, Sheet, useStepRead } from "../ui";
 import { useWorkspaces } from "../workspaces";
-import { PAIRING_ENDS } from "../words";
+import { NOT_THROUGH, PAIRING_ENDS } from "../words";
 import { Passes } from "./Through";
 import { WorkspaceList } from "./Workspaces";
 
@@ -139,9 +139,11 @@ function Paired({ id, phone }: { id: string; phone: string }) {
   useEffect(() => through(id, null, phone), [id, phone]);
   const opens = () => show("sessions");
   if (passage?.computer === id && passage.workspaces.length > 0 && passage.way.type !== "ended") return <Passes passage={passage} skip="Skip this" onDone={opens} />;
+  const why = passage?.computer === id && passage.way.type === "ended" ? passage.way.why : null;
   return (
     <Connected to={computer?.name ?? "your computer"} action="Open Desk" onPress={opens}>
       Its sessions, its boss and what needs you are here now. This phone reconnects by itself.
+      {why && ` ${NOT_THROUGH[why]}`}
     </Connected>
   );
 }

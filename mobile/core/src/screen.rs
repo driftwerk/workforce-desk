@@ -1,5 +1,14 @@
 use std::sync::{Mutex, PoisonError};
 
+/// The screen kept on, until this is dropped.
+pub struct Awake<'a>(&'a Screen);
+
+impl Drop for Awake<'_> {
+    fn drop(&mut self) {
+        self.0.stays_on(false);
+    }
+}
+
 /// Whether the phone's screen stays on by itself: it does for as long as anyone
 /// who said so hasn't taken it back, once each.
 pub struct Screen {
@@ -32,6 +41,14 @@ impl Screen {
                 wanted.saturating_sub(1)
             }
         });
+    }
+
+    /// Keeps it on until what this gives is dropped: the person looks from the
+    /// phone to their computer meanwhile, and one that locks loses its
+    /// connection.
+    pub fn awake(&self) -> Awake<'_> {
+        self.stays_on(true);
+        Awake(self)
     }
 
     /// Tells the phone what it couldn't be told before.

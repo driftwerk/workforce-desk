@@ -174,7 +174,7 @@ export interface Offer {
 }
 
 /** Why none of a computer's workspaces was connected. */
-export type Stopped = "deskOld" | "deskClosed" | "unreachable" | "declined" | "busy" | "late" | "failed";
+export type Stopped = "deskOld" | "deskClosed" | "unreachable" | "declined" | "open" | "wait" | "late" | "failed";
 
 /** What came of one workspace. */
 export type Fate =
@@ -186,6 +186,7 @@ export type Fate =
   | "deskSignedOut"
   | "changed"
   | "limited"
+  | "tooMany"
   | "deskCantReach"
   | "unreachable"
   | "late"
@@ -206,6 +207,8 @@ export interface Passage {
     | { type: "joining" }
     | { type: "over" }
     | { type: "ended"; why: Stopped };
+  /** How long to wait before asking again, where that is why it ended. */
+  waitSecs: number | null;
   workspaces: Passing[];
 }
 

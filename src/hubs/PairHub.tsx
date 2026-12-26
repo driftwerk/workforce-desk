@@ -134,7 +134,7 @@ export function PairHub({
               ? "The code expired, so Desk asked for a new one. Approve the new code on the page."
               : "The code expired, so Desk asked for a new one.",
           );
-          void requestPairing(pairing.url, "Desk", pairing.email).then(
+          void requestPairing(pairing.url, "Desk", pairing.email, pairing.anew).then(
             (asked) =>
               live &&
               wait({
@@ -143,16 +143,17 @@ export function PairHub({
                 code: asked.code,
                 ...(asked.approveUrl ? { approveUrl: asked.approveUrl } : {}),
                 ...(pairing.email ? { email: pairing.email } : {}),
+                ...(pairing.anew ? { anew: true } : {}),
               }),
             (err: unknown) => {
               if (!live) return;
-              setError(err, () => void restart(pairing.url, pairing.email));
+              setError(err, () => void restart(pairing.url, pairing.email, pairing.anew));
               setStep({ kind: "form" });
             },
           );
           return;
         }
-        setError(e, () => void restart(pairing.url, pairing.email));
+        setError(e, () => void restart(pairing.url, pairing.email, pairing.anew));
         if (e instanceof PairingEnded) setStep({ kind: "form" });
       },
     );
@@ -181,7 +182,7 @@ export function PairHub({
     try {
       const asked = await requestPairing(url, "Desk", email, anew);
       const named = capName(label) ?? asked.name ?? nameOfHost(url);
-      if (asked.approveUrl) wait({ url, label: named, code: asked.code, approveUrl: asked.approveUrl });
+      if (asked.approveUrl) wait({ url, label: named, code: asked.code, approveUrl: asked.approveUrl, ...(anew && { anew }) });
       else if (email) wait({ url, label: named, code: asked.code, email });
       else setStep({ kind: "email", url, label: named });
     } catch (err) {
@@ -341,14 +342,17 @@ export function PairHub({
             {again && step.pairing.approveUrl && (
               <p className="small muted">
                 Someone else’s account now?{" "}
-                <button type="button" className="link small" disabled={busy} onClick={() => void restart(step.pairing.url, undefined, true)}>
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void restart(step.pairing.url, undefined, true)}>
                   Connect as someone else
                 </button>
               </p>
             )}
             {note && <p className="small muted" role="status">{note}</p>}
-            <p className="faint small">Waiting for approval… You can close this; Desk finishes connecting once it’s approved, even after a restart.</p>
-            {problem && <ProblemNote problem={problem} />}
+            {problem ? (
+              <ProblemNote problem={problem} />
+            ) : (
+              <p className="faint small">Waiting for approval… You can close this; Desk finishes connecting once it’s approved, even after a restart.</p>
+            )}
             <footer className="sheet-foot">
               <button type="button" className="btn btn-ghost" onClick={cancel}>
                 Stop waiting

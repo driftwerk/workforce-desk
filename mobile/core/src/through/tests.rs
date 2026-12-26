@@ -19,6 +19,12 @@ struct Mac {
     /// What Desk says of a workspace it doesn't get this phone in to.
     instead: Vec<(&'static str, &'static str)>,
     state: Mutex<&'static str>,
+    /// How long it has the phone wait before asking again.
+    wait_secs: Option<u64>,
+    /// How Desk's hub refuses, whatever it is asked.
+    refuses: Option<(u16, &'static str)>,
+    /// How long an answer to "how does it stand" is held.
+    held: Duration,
     asked: Mutex<Vec<Value>>,
     /// How many of its next answers are lost.
     loses: AtomicU32,
@@ -38,6 +44,9 @@ impl Mac {
             hubs: hubs.into_iter().collect(),
             instead: Vec::new(),
             state: Mutex::new("allowed"),
+            wait_secs: None,
+            refuses: None,
+            held: Duration::ZERO,
             asked: Mutex::default(),
             loses: AtomicU32::new(0),
         }
@@ -66,13 +75,17 @@ impl Mac {
 
     fn answers(&self, ask: &Value) -> Result<Answer, Failed> {
         let state = *self.state.lock().unwrap();
+        if let Some((status, why)) = self.refuses {
+            return answer(status, &json!({ "error": why }));
+        }
+        if ask["do"] == "cancel" {
+            let state = if state == "allowed" { state } else { "gone" };
+            return answer(200, &json!({ "step": 2, "state": state, "workspaces": [] }));
+        }
         if ask["do"] == "list" {
             let theirs = |(id, hub): &(&str, Arc<FakeHub>)| json!({ "id": id, "name": id.to_uppercase(), "address": address(hub) });
             let all: Vec<Value> = self.hubs.iter().map(theirs).collect();
             return answer(200, &json!({ "workspaces": all }));
-        }
-        if state.starts_with("desk_") {
-            return answer(409, &json!({ "error": state }));
         }
         let asked = self.asked.lock().unwrap();
         let connect = asked.iter().find(|ask| ask["do"] == "connect").unwrap();
@@ -83,7 +96,7 @@ impl Mac {
         let workspaces: Vec<Value> = wanted.iter().map(of).collect();
         answer(
             200,
-            &json!({ "step": 1, "state": state, "workspaces": workspaces }),
+            &json!({ "step": 1, "state": state, "wait_secs": self.wait_secs, "workspaces": workspaces }),
         )
     }
 }
@@ -93,6 +106,9 @@ impl Desk for Mac {
         let ask: Value = serde_json::from_slice(&body).unwrap();
         self.asked.lock().unwrap().push(ask.clone());
         sleep(Duration::from_millis(2)).await;
+        if ask["do"] == "standing" {
+            sleep(self.held).await;
+        }
         let said = self.answers(&ask);
         let is_lost = |left: u32| left.checked_sub(1);
         match self
@@ -114,6 +130,8 @@ struct Phone {
     keychain: Keychain,
     hubs: Arc<Hubs>,
     through: Arc<Through>,
+    /// Whether the screen was told to stay on, each time.
+    screen: Arc<Mutex<Vec<bool>>>,
 }
 
 impl Phone {
@@ -124,12 +142,19 @@ impl Phone {
         let saved = Saved::at(folder.path().join("computers").join("saved"));
         let computers =
             Computers::new(Box::new(Keychain::default()), saved, Linked::new([]).dial());
-        let through = Through::new(computers, Arc::clone(&hubs));
+        let screen = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&screen);
+        let awake = Screen::new(move |on| {
+            told.lock().unwrap().push(on);
+            true
+        });
+        let through = Through::new(computers, Arc::clone(&hubs), Arc::new(awake));
         Self {
             _folder: folder,
             keychain,
             hubs,
             through,
+            screen,
         }
     }
 
@@ -281,7 +306,7 @@ async fn what_a_hub_answers_says_what_came_of_joining() {
         (
             409,
             json!({ "error": "too_many" }).to_string(),
-            Fate::SignInThere,
+            Fate::TooMany,
         ),
         (
             403,
@@ -319,11 +344,11 @@ async fn what_a_hub_answers_says_what_came_of_joining() {
 async fn without_a_yes_no_workspace_is_joined() {
     for (state, why) in [
         ("declined", Stopped::Declined),
-        ("busy", Stopped::Busy),
+        ("open", Stopped::Open),
+        ("wait", Stopped::Wait),
+        ("failed", Stopped::Failed),
         ("late", Stopped::Late),
         ("gone", Stopped::Late),
-        ("desk_old", Stopped::DeskOld),
-        ("desk_closed", Stopped::DeskClosed),
     ] {
         let (phone, acme) = (Phone::new(), hub().await);
         let ended = phone.goes(&Mac::says(state, &acme)).await;
@@ -333,16 +358,72 @@ async fn without_a_yes_no_workspace_is_joined() {
 }
 
 #[tokio::test]
-async fn one_left_before_the_yes_comes_to_nothing() {
+async fn how_long_to_wait_is_said() {
+    let (phone, acme) = (Phone::new(), hub().await);
+    let mut mac = Mac::new([("acme", acme)]);
+    (mac.state, mac.wait_secs) = (Mutex::new("wait"), Some(20));
+    let ended = phone.goes(&Arc::new(mac)).await;
+    assert_eq!(ended.wait_secs, Some(20));
+}
+
+#[tokio::test]
+async fn a_computer_that_cannot_be_asked_says_why() {
+    for (status, error, why) in [
+        (404, "", Stopped::DeskOld),
+        (405, "", Stopped::DeskOld),
+        (403, "phone_not_allowed", Stopped::DeskOld),
+        (403, "another", Stopped::Failed),
+        (409, "desk_old", Stopped::DeskOld),
+        (409, "desk_closed", Stopped::DeskClosed),
+        (409, "another", Stopped::DeskClosed),
+    ] {
+        let mut mac = Mac::new([]);
+        mac.refuses = Some((status, error));
+        let ended = Phone::new().goes(&Arc::new(mac)).await;
+        assert_eq!(ended.way, Way::Ended { why }, "{status} {error}");
+    }
+}
+
+#[tokio::test]
+async fn the_screen_stays_on_while_the_computer_is_asked() {
     let (phone, acme) = (Phone::new(), hub().await);
     let mac = Mac::says("asking", &acme);
     phone.begins(&mac);
     phone.until(|way| way == Way::Asking).await;
+    assert_eq!(*phone.screen.lock().unwrap(), [true]);
+    *mac.state.lock().unwrap() = "allowed";
+    phone.over().await;
+    while Arc::strong_count(&mac) > 1 {
+        sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(*phone.screen.lock().unwrap(), [true, false]);
+}
+
+#[tokio::test]
+async fn one_left_before_the_yes_is_taken_back_at_once() {
+    let (phone, acme) = (Phone::new(), hub().await);
+    let mut mac = Mac::new([("acme", Arc::clone(&acme))]);
+    (mac.state, mac.held) = (Mutex::new("asking"), Duration::from_secs(60));
+    let mac = Arc::new(mac);
+    phone.begins(&mac);
+    phone.until(|way| way == Way::Asking).await;
+    while mac.asked.lock().unwrap().last().unwrap()["do"] != "standing" {
+        sleep(Duration::from_millis(2)).await;
+    }
     phone.through.leave();
     assert_eq!(*phone.through.shown().borrow(), None);
-    let done = || Arc::strong_count(&mac) == 1;
-    while !done() {
-        sleep(Duration::from_millis(2)).await;
+    let done = async {
+        while Arc::strong_count(&mac) > 1 {
+            sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let done = timeout(Duration::from_secs(10), done).await;
+    done.expect("Desk's answer was waited for");
+    {
+        let asked = mac.asked.lock().unwrap();
+        let connect = asked.iter().find(|ask| ask["do"] == "connect").unwrap();
+        let taken_back = json!({ "do": "cancel", "id": connect["id"] });
+        assert_eq!(asked.last(), Some(&taken_back));
     }
     *mac.state.lock().unwrap() = "allowed";
     assert_eq!(acme.inside().asked.len(), 0);

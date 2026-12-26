@@ -89,27 +89,10 @@ pub fn pair_cancel(device: Phone<'_>, pairing: State<'_, Pairing>) -> Command {
     pairing.stop(&device).map_err(said)
 }
 
-/// Keeps the screen on until it is dropped: the person looks from it to the
-/// computer meanwhile, and a phone that locks loses its connection.
-struct Awake<'a>(&'a Screen);
-
-impl<'a> Awake<'a> {
-    fn keep(screen: &'a Screen) -> Self {
-        screen.stays_on(true);
-        Self(screen)
-    }
-}
-
-impl Drop for Awake<'_> {
-    fn drop(&mut self) {
-        self.0.stays_on(false);
-    }
-}
-
 async fn paired(app: &AppHandle, name: &str, events: &Channel<Step>) -> Result<Uuid, End> {
     let device = app.state::<Device<Wry>>();
-    let screen = app.state::<Screen>();
-    let _awake = Awake::keep(&screen);
+    let screen = app.state::<Arc<Screen>>();
+    let _awake = screen.awake();
     let failed = |why| {
         tracing::error!(error = %why, "a code couldn't be scanned");
         End::Failed

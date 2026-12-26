@@ -121,14 +121,39 @@ export const CONNECTING_ENDS: Record<ConnectingEnd, { title: string; text: strin
 };
 
 /** Why none of a computer's workspaces was connected. */
-export const STOPPED: Record<Exclude<Stopped, "deskOld">, { title: string; text: string }> = {
+export const STOPPED: Record<Stopped, { title: string; text: string }> = {
+  deskOld: { title: "Desk there is too old for this", text: "Desk on your computer is too old to connect its workspaces for you. Update it there to skip this." },
   deskClosed: { title: "Desk isn’t open there", text: "Open Desk on your computer, then try again." },
   unreachable: { title: "Can’t reach your computer", text: "Check that it’s awake and online, then try again." },
   declined: { title: "You turned it down there", text: "Nothing was connected. If that wasn’t meant, try again." },
-  busy: { title: "Desk has another question open", text: "Answer it on your computer, wait a moment, then try again." },
+  open: { title: "Desk still has a question open", text: "Answer it on your computer, then try again." },
+  wait: { title: "Too soon to ask again", text: "Wait a moment, then try again." },
   late: { title: "Nobody allowed it in time", text: "Your computer waits five minutes for you. Try again when you’re at it." },
   failed: { title: "Something went wrong", text: "Nothing was connected. Try again." },
 };
+
+const LATER = "To connect them later, go to Settings, then Workspaces.";
+
+/** The same in a line, where the computer itself was just connected. */
+export const NOT_THROUGH: Record<Stopped, string> = {
+  deskOld: "Its workspaces aren’t connected yet: Desk there is too old to connect them. Update it, then go to Settings, then Workspaces.",
+  deskClosed: `Its workspaces aren’t connected yet: Desk isn’t open there. ${LATER}`,
+  unreachable: `Its workspaces aren’t connected yet: it stopped answering. ${LATER}`,
+  declined: `Its workspaces aren’t connected yet: you turned that down there. ${LATER}`,
+  open: `Its workspaces aren’t connected yet: Desk there has another question open. ${LATER}`,
+  wait: `Its workspaces aren’t connected yet: Desk there was asked too often. ${LATER}`,
+  late: `Its workspaces aren’t connected yet: nobody allowed it in time. ${LATER}`,
+  failed: `Its workspaces aren’t connected yet: something went wrong. ${LATER}`,
+};
+
+const waitWords = (seconds: number): string => {
+  if (seconds <= 90) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  return `${Math.ceil(seconds / 60)} minutes`;
+};
+
+/** Those words, with how long to wait where the computer said. */
+export const stoppedWords = (why: Stopped, waitSecs: number | null): { title: string; text: string } =>
+  why === "wait" && waitSecs ? { ...STOPPED.wait, text: `Wait ${waitWords(waitSecs)}, then try again.` } : STOPPED[why];
 
 /** What came of a workspace, and whether signing in there may do instead. */
 export const FATES: Record<Fate, { text: string; signIn: boolean }> = {
@@ -140,8 +165,9 @@ export const FATES: Record<Fate, { text: string; signIn: boolean }> = {
   deskSignedOut: { text: "Desk on your computer was signed out there.", signIn: true },
   changed: { text: "Your computer isn’t connected to it there any more.", signIn: true },
   limited: { text: "Too many tries. Wait a few minutes.", signIn: true },
-  deskCantReach: { text: "Your computer can’t reach it right now.", signIn: true },
-  unreachable: { text: "This phone can’t reach it right now.", signIn: true },
+  tooMany: { text: "Your computer has connected as many phones there as it can. Sign in here instead.", signIn: true },
+  deskCantReach: { text: "Your computer can’t reach it right now. If this phone can, sign in here.", signIn: true },
+  unreachable: { text: "This phone can’t reach it right now.", signIn: false },
   late: { text: "That took too long.", signIn: true },
   failed: { text: "This phone couldn’t keep what it needs to connect.", signIn: true },
 };

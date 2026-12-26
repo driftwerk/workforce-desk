@@ -6,7 +6,7 @@ import { back, push } from "../nav";
 import { usePhoneName } from "../phone";
 import { leave, through, useThrough } from "../through";
 import { Button, Ended, IconButton, useStepRead } from "../ui";
-import { FATES, personWords, STOPPED } from "../words";
+import { FATES, personWords, STOPPED, stoppedWords } from "../words";
 import { connect, useWorkspaces } from "../workspaces";
 import { ConnectWorkspace } from "./Workspaces";
 
@@ -36,16 +36,16 @@ export function ConnectThrough() {
     back();
   };
   if (!computer) return <ConnectWorkspace />;
-  if (passage?.way.type === "ended") return <NotDone why={passage.way.why} onBack={done} onAgain={again} />;
+  if (passage?.way.type === "ended") return <NotDone why={passage.way.why} waitSecs={passage.waitSecs} onBack={done} onAgain={again} />;
   if (passage) return <Passes passage={passage} skip="Cancel" onDone={done} onAgain={again} />;
   const other = computers[(computers.indexOf(computer) + 1) % computers.length]!;
   return <Choose key={`${computer.id}/${tries}`} computer={computer} other={other === computer ? null : other} onOther={() => setFrom(other.id)} onAgain={again} />;
 }
 
-function NotDone({ why, onBack, onAgain }: { why: Stopped; onBack: () => void; onAgain: () => void }) {
-  if (why === "deskOld") return <ConnectWorkspace />;
+function NotDone({ why, waitSecs = null, onBack, onAgain }: { why: Stopped; waitSecs?: number | null; onBack: () => void; onAgain: () => void }) {
+  if (why === "deskOld") return <ConnectWorkspace note={STOPPED.deskOld.text} />;
   return (
-    <Ended {...STOPPED[why]} onBack={onBack}>
+    <Ended {...stoppedWords(why, waitSecs)} onBack={onBack}>
       <Button kind="main" onPress={onAgain}>
         Try again
       </Button>
@@ -64,7 +64,7 @@ function Choose({ computer, other, onOther, onAgain }: { computer: Computer; oth
     const heard = (said: Offer[] | Stopped) => over || setOffers(said);
     offersOf(computer.id).then(heard, (e: unknown) => {
       console.warn("a computer didn’t say its workspaces:", e);
-      heard(typeof e === "string" && (e === "deskOld" || e in STOPPED) ? (e as Stopped) : "failed");
+      heard(typeof e === "string" && e in STOPPED ? (e as Stopped) : "failed");
     });
     return () => {
       over = true;

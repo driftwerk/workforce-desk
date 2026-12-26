@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::computers::Computers;
 use crate::hubs::{Guest, Hubs, Secret};
+use crate::screen::Screen;
 
 const TARGET: &str = "/api/desk/phone/workspaces";
 
@@ -57,6 +58,8 @@ pub struct Offer {
 pub struct Passage {
     pub computer: Uuid,
     pub way: Way,
+    /// How long to wait before asking again, where that is why it ended.
+    pub wait_secs: Option<u64>,
     pub workspaces: Vec<Passing>,
 }
 
@@ -85,8 +88,10 @@ pub enum Stopped {
     /// The computer doesn't answer.
     Unreachable,
     Declined,
-    /// Another question was open there, or was just cancelled.
-    Busy,
+    /// A question is still open there.
+    Open,
+    /// It was asked too often, or a question there was just cancelled.
+    Wait,
     Late,
     Failed,
 }
@@ -115,6 +120,8 @@ pub enum Fate {
     /// The computer has it at another address by now.
     Changed,
     Limited,
+    /// The computer has let in as many phones there as it may.
+    TooMany,
     /// The computer can't reach it.
     DeskCantReach,
     /// This phone can't.
@@ -140,6 +147,7 @@ impl Desk for Link {
 struct Standing {
     step: u64,
     state: State,
+    wait_secs: Option<u64>,
     workspaces: Vec<Of>,
 }
 
@@ -149,7 +157,9 @@ enum State {
     Asking,
     Allowed,
     Declined,
-    Busy,
+    Open,
+    Wait,
+    Failed,
     Late,
     #[serde(other)]
     Gone,
@@ -171,8 +181,9 @@ enum Outcome {
     AdminsOnly,
     Suspended,
     Limited,
+    TooMany,
     Unreachable,
-    /// Too old, turned off, full, or for a reason this app doesn't know.
+    /// Too old, turned off, or for a reason this app doesn't know.
     #[serde(other)]
     Refused,
 }
@@ -187,6 +198,7 @@ impl Outcome {
             Self::AdminsOnly => Some(Fate::AdminsOnly),
             Self::Suspended => Some(Fate::Suspended),
             Self::Limited => Some(Fate::Limited),
+            Self::TooMany => Some(Fate::TooMany),
             Self::Unreachable => Some(Fate::DeskCantReach),
             Self::Refused => Some(Fate::SignInThere),
         }
@@ -205,6 +217,7 @@ struct Wanted {
 pub struct Through {
     computers: Arc<Computers>,
     hubs: Arc<Hubs>,
+    screen: Arc<Screen>,
     runtime: Handle,
     going: Mutex<Going>,
 }
@@ -212,16 +225,17 @@ pub struct Through {
 #[derive(Default)]
 struct Going {
     /// Counts the requests: only the last is shown.
-    turn: u64,
+    turn: watch::Sender<u64>,
     shown: watch::Sender<Option<Passage>>,
 }
 
 impl Through {
     /// Called on the runtime it is to run on.
-    pub fn new(computers: Arc<Computers>, hubs: Arc<Hubs>) -> Arc<Self> {
+    pub fn new(computers: Arc<Computers>, hubs: Arc<Hubs>, screen: Arc<Screen>) -> Arc<Self> {
         Arc::new(Self {
             computers,
             hubs,
+            screen,
             runtime: Handle::current(),
             going: Mutex::default(),
         })
@@ -256,22 +270,23 @@ impl Through {
     }
 
     /// The person has seen how it went, or doesn't wait for it. What was
-    /// allowed on the computer goes on; what wasn't yet comes to nothing.
+    /// allowed on the computer goes on; what wasn't yet is taken back there.
     pub fn leave(&self) {
-        let mut going = self.going();
-        going.turn += 1;
+        let going = self.going();
+        going.turn.send_modify(|turn| *turn += 1);
         going.shown.send_replace(None);
     }
 
     fn next(&self, computer: Uuid) -> u64 {
-        let mut going = self.going();
-        going.turn += 1;
+        let going = self.going();
+        going.turn.send_modify(|turn| *turn += 1);
         going.shown.send_replace(Some(Passage {
             computer,
             way: Way::Reading,
+            wait_secs: None,
             workspaces: Vec::new(),
         }));
-        going.turn
+        *going.turn.borrow()
     }
 
     fn begin<D: Desk>(
@@ -284,6 +299,7 @@ impl Through {
         let turn = self.next(computer);
         let this = Arc::clone(self);
         self.runtime.spawn(async move {
+            let _awake = this.screen.awake();
             let way = match this.pass(&*desk, which, &phone, turn).await {
                 Ok(()) => Way::Over,
                 Err(why) => {
@@ -296,12 +312,19 @@ impl Through {
     }
 
     fn is_on(&self, turn: u64) -> bool {
-        self.going().turn == turn
+        *self.going().turn.borrow() == turn
+    }
+
+    /// Returns once `turn` isn't what is shown any more.
+    async fn left(&self, turn: u64) {
+        let mut now = self.going().turn.subscribe();
+        // An error only says that nothing is shown at all.
+        let _ = now.wait_for(|now| *now != turn).await;
     }
 
     fn say(&self, turn: u64, change: impl FnOnce(&mut Passage)) {
         let going = self.going();
-        if going.turn == turn {
+        if *going.turn.borrow() == turn {
             going.shown.send_modify(|passage| {
                 if let Some(passage) = passage {
                     change(passage);
@@ -426,15 +449,24 @@ impl Through {
             .collect();
         let mut ask = json!({ "do": "connect", "id": id, "workspaces": named });
         let until = Instant::now() + ANSWERED_WITHIN;
-        let mut is_allowed = false;
+        let (mut is_allowed, mut is_left) = (false, false);
         loop {
-            let standing: Standing = match patiently(desk, &ask, until).await {
+            let said = tokio::select! {
+                biased;
+                () = self.left(turn), if !is_allowed && !is_left => {
+                    is_left = true;
+                    ask = json!({ "do": "cancel", "id": id });
+                    continue;
+                }
+                said = patiently(desk, &ask, until) => said,
+            };
+            let standing: Standing = match said {
                 Ok(standing) => standing,
                 Err(_) if is_allowed => return Err(Lost::After),
                 Err(why) => return Err(Lost::Before(why)),
             };
             match standing.state {
-                State::Asking if !self.is_on(turn) => return Ok(()),
+                State::Asking if is_left => return Ok(()),
                 State::Asking => {}
                 State::Allowed => {
                     if !is_allowed {
@@ -444,7 +476,12 @@ impl Through {
                 }
                 _ if is_allowed => return Err(Lost::After),
                 State::Declined => return Err(Lost::Before(Stopped::Declined)),
-                State::Busy => return Err(Lost::Before(Stopped::Busy)),
+                State::Open => return Err(Lost::Before(Stopped::Open)),
+                State::Wait => {
+                    self.say(turn, |passage| passage.wait_secs = standing.wait_secs);
+                    return Err(Lost::Before(Stopped::Wait));
+                }
+                State::Failed => return Err(Lost::Before(Stopped::Failed)),
                 State::Late | State::Gone => return Err(Lost::Before(Stopped::Late)),
             }
             for Of { id, outcome } in &standing.workspaces {
@@ -494,12 +531,13 @@ async fn patiently<T: for<'de> Deserialize<'de>>(
             Ok(answer) if answer.status == 200 => {
                 return serde_json::from_slice(&answer.body).map_err(|_| Stopped::Failed);
             }
-            Ok(answer) if matches!(answer.status, 403..=405) => return Err(Stopped::DeskOld),
-            Ok(answer) if answer.status == 409 => {
+            Ok(answer) if matches!(answer.status, 403..=405 | 409) => {
                 let said: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
-                return Err(match said["error"].as_str() {
-                    Some("desk_closed") => Stopped::DeskClosed,
-                    _ => Stopped::DeskOld,
+                return Err(match (answer.status, said["error"].as_str()) {
+                    (404 | 405, _) | (403, Some("phone_not_allowed")) => Stopped::DeskOld,
+                    (409, Some("desk_old")) => Stopped::DeskOld,
+                    (409, _) => Stopped::DeskClosed,
+                    _ => Stopped::Failed,
                 });
             }
             Ok(answer) if !matches!(answer.status, 429 | 500..) => return Err(Stopped::Failed),

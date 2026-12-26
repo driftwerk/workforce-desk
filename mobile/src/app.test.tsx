@@ -362,7 +362,7 @@ describe("a computer’s workspaces", () => {
     expect(await screen.findByRole("heading", { name: "Some are connected" })).toBeDefined();
   });
 
-  it.each(["declined", "busy", "late", "deskClosed", "unreachable", "failed"] as const)("that weren’t connected say why, and are asked for again: %s", async (why) => {
+  it.each(["declined", "open", "wait", "late", "deskClosed", "unreachable", "failed"] as const)("that weren’t connected say why, and are asked for again: %s", async (why) => {
     const { STOPPED } = await import("./words");
     native.offers = OFFERS;
     await choose();
@@ -375,9 +375,33 @@ describe("a computer’s workspaces", () => {
     expect(await screen.findByRole("checkbox", { name: /Acme/ })).toBeDefined();
   });
 
-  it("that a computer can’t tell leave the address to be typed", async () => {
+  it("say how long to wait before asking again", async () => {
+    native.offers = OFFERS;
+    await choose();
+    await screen.findByRole("checkbox", { name: /Acme/ });
+    await connects();
+    await screen.findByText(/Choose Connect there/);
+    act(() => native.setPassage({ way: { type: "ended", why: "wait" }, waitSecs: 20 }));
+    expect(await screen.findByText("Wait 20 seconds, then try again.")).toBeDefined();
+    act(() => native.setPassage({ way: { type: "ended", why: "wait" }, waitSecs: 200 }));
+    expect(await screen.findByText("Wait 4 minutes, then try again.")).toBeDefined();
+  });
+
+  it("are signed in to here once the computer has let in as many phones as it can", async () => {
+    native.offers = OFFERS;
+    await choose();
+    await screen.findByRole("checkbox", { name: /Acme/ });
+    await connects();
+    await screen.findByText(/Choose Connect there/);
+    act(() => native.setPassage({ way: { type: "over" }, workspaces: fated("tooMany") }));
+    expect(await screen.findByText(/as many phones there as it can/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDefined();
+  });
+
+  it("that a computer can’t tell leave the address to be typed, and say why", async () => {
     await choose();
     expect(await screen.findByRole("textbox", { name: "Workspace address" })).toBeDefined();
+    expect(screen.getByText(/Desk on your computer is too old .* Update it there/)).toBeDefined();
     press("Back");
     expect(await screen.findByRole("heading", { name: "Workspaces" })).toBeDefined();
   });
@@ -403,6 +427,7 @@ describe("a computer’s workspaces", () => {
     expect(native.through).toEqual([{ computer: "mac", which: null }]);
     act(() => native.setPassage({ way: { type: "ended", why: "declined" } }));
     expect(await screen.findByText("You’re connected to Sam’s MacBook")).toBeDefined();
+    expect(screen.getByText(/you turned that down there\. To connect them later, go to Settings, then Workspaces\./)).toBeDefined();
   });
 
   it("don’t hold up pairing where there are none, or Desk there is too old", async () => {
@@ -412,6 +437,7 @@ describe("a computer’s workspaces", () => {
     act(() => press("Connect my computer"));
     expect(await screen.findByText("You’re connected to Sam’s MacBook")).toBeDefined();
     await waitFor(() => expect(native.through).toHaveLength(1));
+    expect(await screen.findByText(/Desk there is too old to connect them\. Update it/)).toBeDefined();
     press("Open Desk");
     expect(await screen.findByRole("heading", { name: "Sessions" })).toBeDefined();
   });

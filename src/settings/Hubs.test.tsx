@@ -5,7 +5,7 @@ import type { HubAccount } from "../chat/types";
 import { PairHub } from "../hubs/PairHub";
 import { keepPending, pendingPairing } from "../hubs/pairing";
 import { setDevToken } from "../hub/devTokens";
-import { hubAccounts, invoke, openUrl, renameHub } from "../platform";
+import { hubAccounts, invoke, openUrl, phonesUntold, removeHub, renameHub } from "../platform";
 import { deskState } from "../restore/boot";
 import { Hubs } from "./Hubs";
 
@@ -15,7 +15,8 @@ vi.mock("../platform", async (original) => ({
   statePut: vi.fn(() => Promise.resolve()),
   stateRemove: vi.fn(() => Promise.resolve()),
   hubAccounts: vi.fn(() => Promise.resolve([])),
-  removeHub: vi.fn(() => Promise.resolve()),
+  removeHub: vi.fn(() => Promise.resolve(null)),
+  phonesUntold: vi.fn(() => Promise.resolve([])),
   renameHub: vi.fn(() => Promise.resolve()),
   openUrl: vi.fn(),
 }));
@@ -202,6 +203,7 @@ describe("Workspaces", () => {
     expect(await screen.findByText("K7Q3")).toBeTruthy();
     const anew = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "pair_request").map(([, args]) => (args as { anew?: boolean }).anew);
     expect(anew).toEqual([undefined, true]);
+    expect(pendingPairing(deskState)?.anew).toBe(true);
   });
 });
 
@@ -364,33 +366,30 @@ describe("Connect a workspace", () => {
     expect(pendingPairing(deskState)?.email).toBe("k@example.com");
   }, 15000);
 
-  it("unpairs this computer from a workspace before it forgets it", async () => {
-    const asked: string[] = [];
-    hubsAnswer({
-      "/api/me": () => json({ display_name: "Kings", email: "k@example.com" }),
-      "/api/pair/device/revoke-self": () => (asked.push("revoke-self"), json({ revoked: true })),
-    });
-    const { removeHub } = await import("../platform");
-    vi.mocked(removeHub).mockImplementation(async () => void asked.push("removed"));
-    render(<Hubs />);
+  const disconnects = async (untold: string[] | null) => {
+    vi.mocked(removeHub).mockResolvedValue(untold);
+    vi.mocked(hubAccounts).mockResolvedValue([thisComputer]);
+    const view = render(<Hubs />);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    await waitFor(() => expect(asked).toEqual(["revoke-self", "removed"]));
-    await waitFor(() => expect(hubAccounts).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull());
+    expect(removeHub).toHaveBeenCalledWith(acme.id);
+    return view;
+  };
+
+  it("disconnects from a workspace that was told", async () => {
+    await disconnects(null);
     expect(screen.queryByText(/may still list this computer/)).toBeNull();
   });
 
   it.each([
-    ["can't be reached", () => Promise.reject(new TypeError("Load failed"))],
-    ["is too old to be told", () => Promise.resolve(new Response(null, { status: 404 }))],
-    ["fails", () => Promise.resolve(new Response(null, { status: 500 }))],
-  ])("disconnects from a workspace that %s, and says it may still list this computer until that is read", async (_, answer) => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(answer);
-    vi.mocked(hubAccounts).mockResolvedValue([thisComputer]);
-    const view = render(<Hubs />);
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    const said = /Acme may still list this computer\. It’s disconnected here, but hub\.example\.com couldn’t be told\./;
+    [[], "Acme may still list this computer. It’s disconnected here, but hub.example.com couldn’t be told. An admin can remove it there: Pairing, then Devices."],
+    [
+      ["Sam’s iPhone", "Sam’s old phone"],
+      "Acme may still list this computer, and Sam’s iPhone and Sam’s old phone may still be signed in there. It’s disconnected here, but hub.example.com couldn’t be told. An admin can remove them there: Pairing, then Devices.",
+    ],
+  ])("says what a workspace that couldn't be told may still have, until that is read: %j", async (phones, said) => {
+    const view = await disconnects(phones);
     expect(await screen.findByText(said)).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull());
     view.unmount();
     render(<Hubs />);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -405,12 +404,25 @@ describe("Connect a workspace", () => {
     expect(screen.queryByText(/disconnected here/)).toBeNull();
   });
 
-  it("disconnects from a workspace this computer was signed out of", async () => {
-    hubsAnswer({ "/api/pair/device/revoke-self": () => new Response(null, { status: 401 }) });
-    vi.mocked(hubAccounts).mockResolvedValue([thisComputer]);
+  it("says what a workspace may still have of whoever Desk was there before", async () => {
+    vi.mocked(invoke).mockImplementation((async (cmd: string) =>
+      cmd === "pair_request"
+        ? { status: 200, body: { code: "K7Q2", approve_url: PAGE } }
+        : { status: "approved", hub: acme.id, identity: null, untold: ["Sam’s iPhone"] }) as typeof invoke);
+    vi.mocked(hubAccounts).mockResolvedValue([thisComputer, { ...acme, revision: "another" }]);
     render(<Hubs />);
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull());
-    expect(screen.queryByText(/may still list this computer/)).toBeNull();
+    render(<PairHub again={{ url: acme.url, label: "Acme" }} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    const said = "Acme may still list this computer’s earlier connection, and Sam’s iPhone may still be signed in there. An admin can remove them there: Pairing, then Devices.";
+    expect(await screen.findByText(said)).toBeTruthy();
+  });
+
+  it("says which removed phones a workspace couldn't be told of", async () => {
+    const phone = (name: string) => ({ label: "Acme", url: acme.url, phones: [name] });
+    vi.mocked(phonesUntold).mockResolvedValueOnce([phone("Sam’s iPhone"), phone("Ash’s phone")]);
+    render(<Hubs />);
+    expect(await screen.findByText("Sam’s iPhone and Ash’s phone may still be signed in to Acme, which couldn’t be told. An admin can remove them there: Pairing, then Devices.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(deskState.get("hubs.untold")).toEqual([]);
   });
 });

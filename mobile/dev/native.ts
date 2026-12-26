@@ -165,7 +165,7 @@ export class StubNative {
   }
 
   setPassage(change: Partial<Passage> | null): void {
-    this.passage = change && { computer: "mac", way: { type: "reading" }, workspaces: [], ...this.passage, ...change };
+    this.passage = change && { computer: "mac", way: { type: "reading" }, waitSecs: null, workspaces: [], ...this.passage, ...change };
     this.passageFollower?.(this.passage);
   }
 

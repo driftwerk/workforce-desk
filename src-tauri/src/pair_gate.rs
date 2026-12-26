@@ -43,6 +43,32 @@ pub trait Confirm: Send + Sync + 'static {
     fn pair_with(&self, host: &str) -> bool;
     /// Asks `question`, whether a phone is let in to workspaces.
     fn let_phone_in(&self, question: String) -> bool;
+    /// Says what came of a phone's request.
+    fn tell(&self, said: String);
+}
+
+/// Why the person wasn't asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotAsked {
+    /// Another question is open.
+    Open,
+    /// One was cancelled, and the next is asked only after this.
+    Wait(Duration),
+    Failed(String),
+}
+
+impl std::fmt::Display for NotAsked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Open => f.write_str("Desk is already asking about pairing with a workspace."),
+            Self::Wait(left) => write!(
+                f,
+                "Pairing was cancelled. Try again in {} seconds.",
+                left.as_secs().max(1)
+            ),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
 }
 
 /// The question as the native dialog asks it.
@@ -62,6 +88,16 @@ impl<R: tauri::Runtime> Confirm for NativeConfirm<R> {
 
     fn let_phone_in(&self, question: String) -> bool {
         self.ask("Connect a phone", question, "Connect")
+    }
+
+    fn tell(&self, said: String) {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        self.0
+            .dialog()
+            .message(said)
+            .title("Connect a phone")
+            .kind(MessageDialogKind::Info)
+            .blocking_show();
     }
 }
 
@@ -173,20 +209,17 @@ impl PairGate {
 
     /// The question may be asked now: none is open, and none was cancelled a
     /// moment ago. It is open until the returned guard drops.
-    fn open_question(&self) -> Result<Open, String> {
+    fn open_question(&self) -> Result<Open, NotAsked> {
         let mut asking = self.asking.lock().unwrap_or_else(|e| e.into_inner());
         if asking.open {
-            return Err("Desk is already asking about pairing with a workspace.".to_string());
+            return Err(NotAsked::Open);
         }
         if let Some(left) = asking
             .quiet_until
             .and_then(|until| until.checked_duration_since(Instant::now()))
             .filter(|left| !left.is_zero())
         {
-            return Err(format!(
-                "Pairing was cancelled. Try again in {} seconds.",
-                left.as_secs().max(1)
-            ));
+            return Err(NotAsked::Wait(left));
         }
         asking.open = true;
         Ok(Open(Arc::clone(&self.asking)))
@@ -231,7 +264,8 @@ impl PairGate {
         if self.is_signed_in_at(&key).await? || self.is_confirmed(&key) {
             return Ok(());
         }
-        if !self.asked(move |confirm| confirm.pair_with(&host)).await? {
+        let asked = self.asked(move |confirm| confirm.pair_with(&host)).await;
+        if !asked.map_err(|why| why.to_string())? {
             return Err("Pairing was cancelled.".to_string());
         }
         self.confirmed
@@ -243,21 +277,30 @@ impl PairGate {
 
     /// Whether the person lets a phone in as `question` says. Asked every
     /// time: a yes is for that request alone.
-    pub async fn let_phone_in(&self, question: String) -> Result<bool, String> {
+    pub async fn let_phone_in(&self, question: String) -> Result<bool, NotAsked> {
         self.asked(move |confirm| confirm.let_phone_in(question))
             .await
+    }
+
+    /// Says `said` natively, until the person has read it.
+    pub async fn tell(&self, said: String) {
+        let confirm = Arc::clone(&self.confirm);
+        let told = tauri::async_runtime::spawn_blocking(move || confirm.tell(said)).await;
+        if let Err(e) = told {
+            tracing::warn!(error = %e, "what came of a phone's request wasn't said");
+        }
     }
 
     /// The person's answer to `ask`, when they may be asked now.
     async fn asked(
         &self,
         ask: impl FnOnce(&dyn Confirm) -> bool + Send + 'static,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, NotAsked> {
         let _open = self.open_question()?;
         let confirm = Arc::clone(&self.confirm);
         let agreed = tauri::async_runtime::spawn_blocking(move || ask(&*confirm))
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| NotAsked::Failed(e.to_string()))?;
         self.answered(agreed);
         Ok(agreed)
     }
@@ -325,6 +368,10 @@ pub mod tests {
 
         fn let_phone_in(&self, question: String) -> bool {
             self.pair_with(&question)
+        }
+
+        fn tell(&self, said: String) {
+            self.asked.lock().unwrap().push(said);
         }
     }
 
@@ -468,6 +515,8 @@ pub mod tests {
         fn let_phone_in(&self, question: String) -> bool {
             self.pair_with(&question)
         }
+
+        fn tell(&self, _: String) {}
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -349,7 +349,9 @@ export async function devInvoke<T>(cmd: string, args?: Record<string, unknown>):
       return answer(await previewPairing(cmd, args ?? {}));
     case "hubs_remove":
       keepWorkspaces(workspaces().filter((w) => w.id !== args?.id));
-      return answer(undefined);
+      return answer(null);
+    case "phones_untold":
+      return answer([]);
     case "hubs_rename":
       keepWorkspaces(workspaces().map((w) => (w.id === args?.id ? { ...w, label: String(args?.label ?? w.label).trim() } : w)));
       return answer(undefined);
