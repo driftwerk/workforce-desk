@@ -27,8 +27,6 @@ use super::sounds::car;
 use super::*;
 
 const SPEAKERS: usize = 10;
-/// Enough that half of them are as many, though a few can't be enrolled.
-const ENROLLED: usize = 2 * SPEAKERS + 4;
 /// What each says, and the pause after each.
 const SAID: usize = 5;
 const PAUSE: usize = SPEECH_RATE as usize * 4;
@@ -106,6 +104,12 @@ enum What {
         span: Range<usize>,
         weighed: Option<Weighed>,
         judged: Judged,
+        around: Vec<f32>,
+    },
+    /// What let someone stop Desk, or would have.
+    Admitted {
+        span: Range<usize>,
+        weighed: Option<Weighed>,
     },
 }
 
@@ -139,11 +143,17 @@ impl Judge for Follows {
             .weigh(from, to, lead, Thresholds::MEASURED.frame());
         let judged = self.judge.verify(from, to, lead, commit);
         if commit {
+            let spans = weighed.as_ref().map_or(&[][..], |w| &w.spans);
+            let around = self.judge.around(from, to, spans);
             self.notes(What::Turn {
+                around,
                 span: from as usize..to as usize,
                 weighed,
                 judged: judged.clone(),
             });
+        } else if matches!(judged, Judged::You { .. }) {
+            let span = from as usize..to as usize;
+            self.notes(What::Admitted { span, weighed });
         }
         judged
     }
@@ -223,10 +233,11 @@ impl LostAt {
 fn scored(weighed: Option<&Weighed>) -> String {
     weighed.map_or("nothing like the person".into(), |w| {
         format!(
-            "{:.2} of {:.2} needed, {:.1} s kept",
+            "{:.2} of {:.2} needed for {:.1} s, {:.1} s kept",
             w.score,
             Thresholds::MEASURED.utterance_for(w.seconds),
-            w.audio.len() as f32 / SPEECH_RATE as f32
+            w.seconds,
+            seconds(w.audio.len()),
         )
     })
 }
@@ -235,9 +246,8 @@ fn seconds(at: usize) -> f32 {
     at as f32 / SPEECH_RATE as f32
 }
 
-/// What a turn may be transcribed from: what was separated, what was heard, and
-/// half of each.
-const WAYS: usize = 3;
+/// What a turn is transcribed from: what the judge gives, and what was heard.
+const WAYS: usize = 2;
 
 /// How many of the words `heard` that weren't `read` are among those of
 /// `others`.
@@ -252,15 +262,6 @@ fn of_others(read: &str, heard: &str, others: &str) -> usize {
         .filter(|word| !takes(&mut read, word));
     let more: Vec<String> = more.collect();
     more.iter().filter(|word| takes(&mut others, word)).count()
-}
-
-/// What is taken out of `heard` to come to `separated`, however loud that is.
-fn taken_out(heard: &[f32], separated: &[f32]) -> Vec<f32> {
-    let by = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
-    let gain = by(heard, separated) / by(separated, separated).max(f32::MIN_POSITIVE);
-    let both = heard.iter().zip(separated);
-    both.map(|(heard, separated)| heard - gain * separated)
-        .collect()
 }
 
 /// What became of one person's sentences, and of Desk's.
@@ -365,9 +366,13 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
             Thresholds::MEASURED,
         )
     };
+    let speech_in = |sound: &[f32]| speech_spans(&corpus.models, sound).unwrap();
+    let models = corpus.models.clone();
+    let has_speech =
+        Box::new(move |sound: &[f32]| !speech_spans(&models, sound).unwrap().is_empty());
     let asked = Arc::default();
     let personal = Follows {
-        judge: judges().only_extracted(extractor),
+        judge: judges().only_extracted(extractor, has_speech),
         heard: 0,
         like: Mutex::default(),
         asked: Arc::clone(&asked),
@@ -384,10 +389,13 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
         ..Came::default()
     };
     let mut turns: Vec<Vec<&str>> = vec![Vec::new(); said.len()];
+    // A sentence with a pause in it may come as two turns.
+    let sentence_at = |at: usize| {
+        let of = spans.iter().rposition(|span| span.start < at);
+        of.filter(|i| at < spans[*i].end + COMES_WITHIN)
+    };
     for (at, heard) in &told {
-        // A sentence with a pause in it may come as two turns.
-        let of = spans.iter().rposition(|span| span.start < *at);
-        let of = of.filter(|i| *at < spans[*i].end + COMES_WITHIN);
+        let of = sentence_at(*at);
         match (heard, of) {
             (Heard::Utterance(turn), Some(i)) => {
                 if turns[i].is_empty() || *at >= spans[i].end {
@@ -405,19 +413,20 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
     let all: Vec<&str> = turns.iter().flatten().copied().collect();
     came.seem_lost = lost(&read, &all.join(" "), 0.0).errors;
     let asr = Transcriber::new(&corpus.models).unwrap();
-    let asked = std::mem::take(&mut *asked.lock().unwrap());
-    for ((turn, (_, text)), span) in turns.iter().zip(&said).zip(&spans) {
-        let of_it: Vec<&Asked> = asked
+    let was_asked = std::mem::take(&mut *asked.lock().unwrap());
+    for (i, ((turn, (_, text)), span)) in turns.iter().zip(&said).zip(&spans).enumerate() {
+        let of_it: Vec<&Asked> = was_asked
             .iter()
             .filter(|a| match &a.what {
                 What::Turn { span: of, .. } => of.start < span.end && span.start < of.end,
+                What::Admitted { .. } => false,
                 What::Speech(_) | What::Like(_) => {
                     (span.start..span.end + COMES_WITHIN).contains(&a.at)
                 }
             })
             .collect();
         if turn.is_empty() {
-            let at = LostAt::of(span, &asked);
+            let at = LostAt::of(span, &was_asked);
             came.lost += 1;
             came.lost_at[at as usize] += 1;
             let mut judge = judges();
@@ -437,12 +446,14 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
             );
             for Asked { at, what } in of_it {
                 let what = match what {
+                    What::Admitted { .. } => continue,
                     What::Speech(on) => format!("speech {}", if *on { "found" } else { "over" }),
                     What::Like(until) => format!("like the person until {:.1} s", seconds(*until)),
                     What::Turn {
                         span,
                         weighed,
                         judged,
+                        ..
                     } => {
                         let judged = match judged {
                             Judged::You { audio } => {
@@ -461,38 +472,33 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
                 println!("  {:.1} s: {what}", seconds(*at));
             }
         } else {
-            let theirs = of_it.iter().filter_map(|a| match &a.what {
+            let its = was_asked.iter().filter(|a| sentence_at(a.at) == Some(i));
+            let theirs = its.filter_map(|a| match &a.what {
                 What::Turn {
                     span,
                     weighed: Some(weighed),
                     judged: Judged::You { audio },
-                } => Some((span, &weighed.audio, audio)),
+                    around,
+                } => Some((span, weighed, audio, around)),
                 _ => None,
             });
             let mut said: [String; WAYS] = std::array::from_fn(|_| String::new());
-            let (mut others, mut out, mut len) = (String::new(), 0, 0);
-            for (span, heard, separated) in theirs {
-                let both = heard.iter().zip(separated).map(|(a, b)| (a + b) / 2.0);
-                let both: Vec<f32> = both.collect();
-                for (said, audio) in said.iter_mut().zip([separated, heard, &both]) {
+            let mut others = String::new();
+            for (span, weighed, given, around_it) in theirs {
+                println!(
+                    "Around a turn of {} over {}: {:.1} s, {:.1} s of it speech.",
+                    me.id,
+                    around.name(),
+                    seconds(around_it.len()),
+                    seconds(speech_in(around_it).iter().map(Range::len).sum()),
+                );
+                for (said, audio) in said.iter_mut().zip([given, &weighed.audio]) {
                     *said += &asr.transcribe(audio);
                     said.push(' ');
                 }
-                let spoken = speech_spans(&corpus.models, &taken_out(heard, separated)).unwrap();
-                out += spoken.iter().map(Range::len).sum::<usize>();
-                len += heard.len();
                 others += &asr.transcribe(&without_them[span.clone()]);
                 others.push(' ');
             }
-            println!(
-                "Heard of {} over {}: {:.2} of what was taken out is speech; wrong {:?}, of others {:?}, of {} words.",
-                me.id,
-                around.name(),
-                out as f32 / len.max(1) as f32,
-                said.each_ref().map(|said| word_errors(text, said).0),
-                said.each_ref().map(|said| of_others(text, said, &others)),
-                words(text).len(),
-            );
             for (way, said) in said.iter().enumerate() {
                 let (errors, words) = word_errors(text, said);
                 came.errors[way].0 += errors;
@@ -510,37 +516,52 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
             let told = replayed(&mut listener, &is_idle, stretch);
             let stopped = told.iter().filter(|(_, h)| *h == Heard::BargeIn).count();
             came.interruptions += stopped;
+            let let_in = std::mem::take(&mut *asked.lock().unwrap());
+            for Asked { at, what } in let_in.iter().filter(|_| stopped > 0) {
+                if let What::Admitted { span, weighed } = what {
+                    println!(
+                        "Stopped by others, not {}, over {}: at {:.1} s, {:.1} s long: {}.",
+                        me.id,
+                        around.name(),
+                        seconds(*at),
+                        seconds(span.len()),
+                        scored(weighed.as_ref()),
+                    );
+                }
+            }
         }
         came.spoken_over = alone.len() as f32 / SPEECH_RATE as f32;
     }
     came
 }
 
-/// Set, those are heard whom nothing was chosen on, over sounds that nothing
-/// was: what is found then is what counts.
-const HELD_OUT: &str = "DESK_VOICE_HELD_OUT";
-
 fn measured(name: &str, sounds: &[Around]) {
     let started = Instant::now();
-    let is_held_out = std::env::var_os(HELD_OUT).is_some();
-    let (which, seed) = if is_held_out {
-        (0, 60_000)
+    let (of, seed) = if is_untouched() {
+        (", untouched", 60_000)
     } else {
-        (1, 40_000)
+        ("", 40_000)
     };
-    let of = if is_held_out { ", held out" } else { "" };
     let corpus = load_corpus();
     corpus
         .models
         .ensure(&[&VOXLOCK, &ASR], &AtomicBool::new(false), &mut |_| {})
         .unwrap();
-    let (enrolled, _) = corpus.enrolled_of(&corpus.speakers[..ENROLLED], &SPEAKER);
+    let enrolled = corpus.some_enrolled();
     println!("Enrolled after {:.0} s.", started.elapsed().as_secs_f64());
     let halves = halves(&enrolled, &corpus.outsiders);
-    let half = &halves[which];
-    let people: Vec<usize> = (0..SPEAKERS.min(half.group.len())).collect();
+    let everyone = Half {
+        group: enrolled.iter().collect(),
+        outsiders: corpus.outsiders.iter().collect(),
+    };
+    let (half, most) = if is_untouched() {
+        (&everyone, usize::MAX)
+    } else {
+        (&halves[1], SPEAKERS)
+    };
+    let people: Vec<usize> = (0..most.min(half.group.len())).collect();
     let mut out = format!(
-        "# Listening over {name}{of}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | By their words alone | Of each person | At speech, like, turn, judge, separating, words | Theirs once told where they are | Asked again | Turns of others' words | Word errors as separated, as heard, half of each | Of others' words in each | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+        "# Listening over {name}{of}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | By their words alone | Of each person | At speech, like, turn, judge, separating, words | Theirs once told where they are | Asked again | Turns of others' words | Word errors, and as heard | Of others' words in each | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",
         people.len()
     );
     for around in sounds {
@@ -595,20 +616,35 @@ fn listening_among_others_is_measured() {
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn listening_beside_someone_loud_is_measured() {
-    measured(
-        "someone loud",
-        &[Around::Talker(5.0), Around::CarTalker(5.0)],
-    );
+    measured("someone loud", &[Around::Talker(5.0)]);
 }
 
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
-fn listening_over_songs_is_measured() {
-    measured("songs", &[Around::Song(5.0), Around::Song(0.0)]);
+fn listening_beside_a_passenger_is_measured() {
+    measured("a passenger", &[Around::CarTalker(5.0)]);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_over_a_song_is_measured() {
+    measured("a song", &[Around::Song(5.0)]);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_over_a_loud_song_is_measured() {
+    measured("a loud song", &[Around::Song(0.0)]);
 }
 
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn listening_in_a_car_is_measured() {
-    measured("a car", &[Around::Car(0.0), Around::CarRadio(5.0)]);
+    measured("a car", &[Around::Car(0.0)]);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_in_a_car_with_a_song_is_measured() {
+    measured("a car with a song", &[Around::CarRadio(5.0)]);
 }

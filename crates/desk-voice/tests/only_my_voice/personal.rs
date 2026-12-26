@@ -348,23 +348,7 @@ fn personal_is_measured() {
     }
 
     let mixes = mixes(&corpus, report, &cohort, thresholds);
-    writeln!(
-        out,
-        "\n### The person and someone else in one segment (clean, room noise 10 dB, babble 5 dB)\n"
-    )
-    .unwrap();
-    writeln!(out, "| Segment | Heard as the person | Person's words kept | Other's words kept |\n|---|---|---|---|").unwrap();
-    for m in &mixes {
-        writeln!(
-            out,
-            "| {} | {} | {:.1}% | {:.1}% |",
-            m.name,
-            count(m.heard),
-            100.0 * m.kept_of_person,
-            100.0 * m.kept_of_other
-        )
-        .unwrap();
-    }
+    out += &mixes_table(&mixes);
 
     let (adapted, drift) = adaptation(&corpus, report, &cohort, thresholds);
     let leaked = adaptation_by_others(&corpus, report, &cohort, thresholds);
@@ -385,37 +369,65 @@ fn personal_is_measured() {
 
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
-fn songs_and_cars_are_measured() {
+fn who_gets_in_is_measured() {
     let corpus = load_corpus();
-    let (enrolled, _) = corpus.enrolled(&SPEAKER);
+    let enrolled = corpus.some_enrolled();
     let halves = halves(&enrolled, &corpus.outsiders);
     let thresholds = Thresholds::MEASURED;
-    let segments = measure(
-        &corpus,
-        &halves[1],
-        &Cohort::pinned().norm,
-        thresholds.frame(),
-        (&LENGTHS, &Condition::ON_THE_WAY),
-        SWEEP_TRIALS,
-    );
+    let cohort = Cohort::pinned().norm;
+    let conditions = [
+        Condition::Clean,
+        Condition::Noise { db: 10.0 },
+        Condition::Over { db: 5.0 },
+        Condition::Babble { db: 5.0 },
+        Condition::Song { db: 5.0 },
+        Condition::Car { db: 0.0 },
+        Condition::CarRadio { db: 5.0 },
+    ];
     let mut out = format!(
-        "## Songs and cars made here, at the measured thresholds\n\n{} speakers. One utterance is heard at several lengths, so pooled counts carry no bound.\n\n| Condition | Kept speech | Missed the person | Accepted someone else |\n|---|---|---|---|\n",
-        halves[1].group.len()
+        "## Who gets in, at the measured thresholds\n\n{} speakers{}. One utterance is heard at several lengths, so pooled counts carry no bound.\n\n| Condition | Kept speech | Missed the person | Accepted someone else |\n|---|---|---|---|\n",
+        enrolled.len(),
+        if is_untouched() { ", untouched" } else { "" }
     );
-    for condition in Condition::ON_THE_WAY.map(Condition::name) {
+    let mut all = Vec::new();
+    for half in &halves {
+        let trials = (&LENGTHS[..], &conditions[..]);
+        let frame = thresholds.frame();
+        all.extend(measure(&corpus, half, &cohort, frame, trials, SWEEP_TRIALS));
+    }
+    let names: Vec<String> = conditions.iter().map(|c| c.name()).collect();
+    let each = names.iter().map(|name| (name.as_str(), Some(name)));
+    for (name, only) in each.chain([("all of them", None)]) {
         for b in 0..BUCKETS {
-            let here: Vec<&Segment> = segments
-                .iter()
-                .filter(|s| s.condition == condition && s.bucket == b)
-                .collect();
+            let is_here =
+                |s: &&Segment| s.bucket == b && only.is_none_or(|only| s.condition == *only);
+            let here: Vec<&Segment> = all.iter().filter(is_here).collect();
             let [missed, accepted] =
                 [true, false].map(|target| count(rate_at(&thresholds, &here, target)));
             let length = bucket_name(b);
-            writeln!(out, "| {condition} | {length} | {missed} | {accepted} |").unwrap();
+            writeln!(out, "| {name} | {length} | {missed} | {accepted} |").unwrap();
         }
     }
+    let both = halves
+        .each_ref()
+        .map(|half| mixes(&corpus, half, &cohort, thresholds));
+    out += &mixes_table(both.iter().flatten());
     println!("{out}");
-    std::fs::write(corpus.home.join("report-songs-and-cars.md"), &out).unwrap();
+    std::fs::write(corpus.home.join("report-who-gets-in.md"), &out).unwrap();
+}
+
+fn mixes_table<'a>(mixes: impl IntoIterator<Item = &'a Mixed>) -> String {
+    let rows = mixes.into_iter().map(|m| {
+        format!(
+            "| {} | {} | {:.1}% | {:.1}% |\n",
+            m.name,
+            count(m.heard),
+            100.0 * m.kept_of_person,
+            100.0 * m.kept_of_other
+        )
+    });
+    let head = "\n### The person and someone else in one segment (clean, room noise 10 dB, babble 5 dB)\n\n| Segment | Heard as the person | Person's words kept | Other's words kept |\n|---|---|---|---|\n";
+    [head.to_owned()].into_iter().chain(rows).collect()
 }
 
 fn bucket_name(b: usize) -> String {

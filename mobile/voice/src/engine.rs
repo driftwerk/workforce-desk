@@ -50,7 +50,7 @@ pub fn load(
     let listener = Listener::held_open(models, Pace::TALK, Timing::default(), Instant::now())?;
     let told = telling.and_then(|telling| {
         let failed = |why: &_| tracing::warn!(error = %why, "voices can't be told apart");
-        telling.loads().inspect_err(failed).ok()
+        telling.loads(models).inspect_err(failed).ok()
     });
     let (listener, needs) = match told {
         Some((judge, needs)) => (listener.with_judge(judge).hearing_everyone(), Some(needs)),

@@ -40,17 +40,6 @@ pub enum Condition {
 }
 
 impl Condition {
-    /// Heard besides those of [`REPORTED`](Self::REPORTED), which the committed
-    /// cohort was made in.
-    pub const ON_THE_WAY: [Condition; 6] = [
-        Condition::Song { db: 10.0 },
-        Condition::Song { db: 5.0 },
-        Condition::Song { db: 0.0 },
-        Condition::Car { db: 10.0 },
-        Condition::Car { db: 0.0 },
-        Condition::CarRadio { db: 5.0 },
-    ];
-
     pub const REPORTED: [Condition; 9] = [
         Condition::Clean,
         Condition::Noise { db: 10.0 },

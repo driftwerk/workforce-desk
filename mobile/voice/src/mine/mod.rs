@@ -20,7 +20,7 @@ use desk_mobile_sound::{Mode, Route};
 use desk_voice::conversation::Timing;
 use desk_voice::extract::{Extractor, Unhurried, Voxlock};
 use desk_voice::only::{Status, Why, decide};
-use desk_voice::personal::{Judge, Personal, Thresholds};
+use desk_voice::personal::{HasSpeech, Judge, Personal, Thresholds};
 use desk_voice::reading::replayed;
 use desk_voice::resample::SPEECH_RATE;
 use desk_voice::room::{Heard, Part, PartHeard, Session, Verdict};
@@ -121,9 +121,10 @@ impl Tells for Models {
         };
         let extractor = separator(&voice.sample, sample, separates)?;
         let is_idle = extractor.is_idle();
-        let judge = judge(models, voice.print.centroid(), thresholds)?.only_extracted(extractor);
-        let now = Instant::now();
         let talk = self.talk.models();
+        let judge = judge(models, voice.print.centroid(), thresholds)?
+            .only_extracted(extractor, has_speech(talk));
+        let now = Instant::now();
         let mut listener = Listener::held_open(talk, Pace::TALK, Timing::default(), now)?
             .with_judge(Box::new(judge));
         listener.set_mode(ListenMode::Open, now);
@@ -650,14 +651,25 @@ pub struct Telling {
 }
 
 impl Telling {
-    /// It, and what it needs for as long as it is there.
-    pub fn loads(self) -> Result<(Box<dyn Judge>, Held)> {
+    /// It, and what it needs for as long as it is there; `talk` are the models a
+    /// conversation is held with.
+    pub fn loads(self, talk: &desk_voice::Models) -> Result<(Box<dyn Judge>, Held)> {
         let models = self.held.models();
         let separates = |file: &Path| Extractor::voxlock(models, file, THREADS);
         let extractor = separator(&self.sample, &self.mine.sample, separates)?;
-        let judge = judge(models, self.centroid, Thresholds::MEASURED)?.only_extracted(extractor);
+        let judge = judge(models, self.centroid, Thresholds::MEASURED)?
+            .only_extracted(extractor, has_speech(talk));
         Ok((Box::new(judge), self.held))
     }
+}
+
+/// Whether there is speech in a sound, as `talk` hears it: what it can't tell
+/// may have some.
+fn has_speech(talk: &desk_voice::Models) -> HasSpeech {
+    let talk = talk.clone();
+    Box::new(move |sound| {
+        speech::speech_spans(&talk, sound).map_or(true, |spans| !spans.is_empty())
+    })
 }
 
 /// What takes others out of what is heard, as `separates` makes it of the voice

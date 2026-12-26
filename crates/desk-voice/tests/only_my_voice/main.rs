@@ -42,6 +42,16 @@ use corpus::{DEV_CLEAN, DEV_OTHER, Speaker, TEST_CLEAN, TEST_OTHER};
 use rooms::{Condition, Surroundings, heard};
 
 const THREADS: usize = 6;
+/// How many are enrolled where not everyone is needed: ten in each half, and a
+/// few who can't be.
+const ENROLLED: usize = 24;
+/// Set, the readers after those are, among others, songs and cars that nothing
+/// was chosen on either: what is found then is what counts.
+const UNTOUCHED: &str = "DESK_VOICE_UNTOUCHED";
+
+fn is_untouched() -> bool {
+    std::env::var_os(UNTOUCHED).is_some()
+}
 /// Seconds of a speaker's recordings each enrolment step is read from.
 const STEP_SECONDS: f32 = 16.0;
 /// How many times a refused step is read again.
@@ -478,7 +488,12 @@ fn load_corpus() -> Corpus {
         .ensure(&[&VAD, &SPEAKER], &AtomicBool::new(false), &mut |_| {})
         .unwrap();
     let speakers = corpus::speakers(&home, &TEST_CLEAN, usize::MAX);
-    let outsiders: Vec<Voice> = corpus::speakers(&home, &TEST_OTHER, OUTSIDER_RECORDINGS)
+    let others = if is_untouched() {
+        &DEV_OTHER
+    } else {
+        &TEST_OTHER
+    };
+    let outsiders: Vec<Voice> = corpus::speakers(&home, others, OUTSIDER_RECORDINGS)
         .iter()
         .map(|s| voice(&models, s, 0))
         .collect();
@@ -497,6 +512,13 @@ impl Corpus {
     /// Every speaker enrolled with `model`, and how their readings went.
     fn enrolled(&self, model: &'static Model) -> (Vec<Enrolled>, Readings) {
         self.enrolled_of(&self.speakers, model)
+    }
+
+    /// The first [`ENROLLED`], or the rest if those are [`UNTOUCHED`].
+    fn some_enrolled(&self) -> Vec<Enrolled> {
+        let (first, rest) = self.speakers.split_at(ENROLLED);
+        let speakers = if is_untouched() { rest } else { first };
+        self.enrolled_of(speakers, &SPEAKER).0
     }
 
     /// `speakers` alone, just as among everyone.

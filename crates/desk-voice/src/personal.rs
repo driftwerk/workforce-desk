@@ -27,6 +27,10 @@ const HOP: usize = FRAME;
 const PAD: usize = SPEECH_RATE as usize / 5;
 /// Less kept speech than this is too little to verify on its own.
 const SHORT: usize = SPEECH_RATE as usize * 3 / 5;
+/// How much of what came before a turn is around it too.
+const BEFORE: u64 = RATE * 3;
+/// Less than this around what is theirs doesn't tell that nobody else talks.
+const TELLING: usize = SPEECH_RATE as usize;
 /// The furthest back what a short utterance is verified with may reach.
 const CONTEXT: u64 = RATE * 3;
 /// How far before the voice model reports speech extraction starts: what it
@@ -104,13 +108,16 @@ pub enum Judged {
 /// A stretch of speech, weighed but not yet decided.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Weighed {
-    /// The audio that is theirs, and where in the stretch it was.
+    /// The audio that is theirs, and where in the stretch it was: what surely
+    /// is, or all that may be if that is too little to say. The score is of all
+    /// that may be: by what surely is, others are taken for the person more
+    /// often.
     pub audio: Vec<f32>,
     pub spans: Vec<Range<usize>>,
     /// How like the person it is, AS-normalised.
     pub score: f32,
-    /// The seconds of speech the score rests on, with any that belongs
-    /// before it.
+    /// The seconds of speech that may be theirs, with any that belongs before
+    /// it, which say how much the score must be.
     pub seconds: f32,
     /// Every frame of the stretch was theirs.
     pub all_theirs: bool,
@@ -181,6 +188,35 @@ pub fn theirs(len: usize, windows: &[(Range<usize>, Option<f32>)], threshold: f3
                 score.is_some_and(|s| s >= threshold) && w.start < frame.end && frame.start < w.end
             })
         })
+        .collect()
+}
+
+/// Those of them that most of the scored windows over their middle say are the
+/// person's. Where others go on around what they say, the first and the last
+/// window that has some of it is mostly others.
+pub fn surely_theirs(
+    len: usize,
+    windows: &[(Range<usize>, Option<f32>)],
+    threshold: f32,
+) -> Vec<bool> {
+    (0..len.div_ceil(FRAME))
+        .map(|i| {
+            let start = i * FRAME;
+            let middle = (start + (start + FRAME).min(len)) / 2;
+            let over = windows.iter().filter(|(w, _)| w.contains(&middle));
+            let scores: Vec<f32> = over.filter_map(|(_, score)| *score).collect();
+            let agree = scores.iter().filter(|s| **s >= threshold).count();
+            agree * 2 > scores.len()
+        })
+        .collect()
+}
+
+/// What of `samples` is in none of `spans`.
+fn outside(samples: &[f32], spans: &[Range<usize>]) -> Vec<f32> {
+    let is_in = |at: usize| spans.iter().any(|s| s.contains(&at));
+    let all = samples.iter().enumerate();
+    all.filter(|(at, _)| !is_in(*at))
+        .map(|(_, sample)| *sample)
         .collect()
 }
 
@@ -275,12 +311,22 @@ enum Running {
     Tail(u64),
 }
 
+/// Whether there is speech in a sound.
+pub type HasSpeech = Box<dyn Fn(&[f32]) -> bool + Send>;
+
 struct Extraction {
     extractor: Extractor,
     running: Running,
     told: bool,
-    /// What it hasn't made is told to be missing, not taken as it was heard.
-    is_needed: bool,
+    /// Set, what it hasn't made is told to be missing, not taken as it was
+    /// heard, and this is asked what is around it.
+    has_speech: Option<HasSpeech>,
+}
+
+impl Extraction {
+    fn is_needed(&self) -> bool {
+        self.has_speech.is_some()
+    }
 }
 
 pub struct Personal {
@@ -325,36 +371,47 @@ impl Personal {
     /// Transcribes what `extractor` makes of the person's speech, instead of
     /// the raw audio; who is speaking is still judged on the raw audio.
     pub fn with_extractor(self, extractor: Extractor) -> Self {
-        self.extracting(extractor, false)
+        self.extracting(extractor, None)
     }
 
     /// [`with_extractor`](Self::with_extractor), and never the raw audio: what
-    /// can't be extracted is [`Judged::Mixed`].
-    pub fn only_extracted(self, extractor: Extractor) -> Self {
-        self.extracting(extractor, true)
+    /// can't be extracted is [`Judged::Mixed`]. Where nobody else talks or sings
+    /// around it, as `has_speech` tells, it is half raw: an engine's noise is
+    /// easier to understand speech in than what extraction leaves of both.
+    pub fn only_extracted(self, extractor: Extractor, has_speech: HasSpeech) -> Self {
+        self.extracting(extractor, Some(has_speech))
     }
 
-    fn extracting(mut self, extractor: Extractor, is_needed: bool) -> Self {
+    fn extracting(mut self, extractor: Extractor, has_speech: Option<HasSpeech>) -> Self {
         self.extraction = Some(Extraction {
             extractor,
             running: Running::Idle,
             told: false,
-            is_needed,
+            has_speech,
         });
         self
     }
 
-    /// The audio of `spans` of `[from, to)` as extraction made it, if it did.
-    fn extracted(&self, from: u64, to: u64, spans: &[Range<usize>]) -> Option<Vec<f32>> {
+    /// The audio of `w`, which is of `[from, to)`, as extraction made it, if it
+    /// did.
+    fn extracted(&self, from: u64, to: u64, w: &Weighed) -> Option<Vec<f32>> {
         let e = self.extraction.as_ref()?;
-        let wait = if e.is_needed { WAIT_NEEDED } else { WAIT };
+        let wait = if e.is_needed() { WAIT_NEEDED } else { WAIT };
         let made = e.extractor.extracted(from, to, wait)?;
-        Some(
-            spans
-                .iter()
-                .flat_map(|s| made[s.clone()].to_vec())
-                .collect(),
-        )
+        let made = w.spans.iter().flat_map(|s| made[s.clone()].to_vec());
+        let around = self.around(from, to, &w.spans);
+        let is_quiet = |has_speech: &HasSpeech| around.len() >= TELLING && !has_speech(&around);
+        Some(if e.has_speech.as_ref().is_some_and(is_quiet) {
+            made.zip(&w.audio).map(|(a, b)| (a + b) / 2.0).collect()
+        } else {
+            made.collect()
+        })
+    }
+
+    /// What was heard just before `[from, to)`, and in it but in none of `spans`.
+    pub fn around(&self, from: u64, to: u64, spans: &[Range<usize>]) -> Vec<f32> {
+        let before = self.heard.slice(from.saturating_sub(BEFORE), from);
+        [before, outside(&self.heard.slice(from, to), spans)].concat()
     }
 
     fn extract_audio(&mut self, samples: &[f32]) {
@@ -496,21 +553,35 @@ impl Personal {
             )]
         };
         let frames = theirs(len, &scored, frame);
-        let spans = kept(len, &frames);
-        let audio: Vec<f32> = spans.iter().flat_map(|s| raw[s.clone()].to_vec()).collect();
-        if audio.is_empty() {
+        let of = |spans: &[Range<usize>]| -> Vec<f32> {
+            spans.iter().flat_map(|s| raw[s.clone()].to_vec()).collect()
+        };
+        let maybe = kept(len, &frames);
+        let all = of(&maybe);
+        if all.is_empty() {
             return None;
         }
-        let before = match (audio.len() < SHORT, early.is_empty()) {
+        let before = match (all.len() < SHORT, early.is_empty()) {
             (false, _) => Vec::new(),
             (true, false) => early,
             (true, true) => self.context(from, lead),
         };
-        let whole = [before.as_slice(), audio.as_slice()].concat();
+        let whole = [before.as_slice(), all.as_slice()].concat();
+        let seconds = whole.len() as f32 / SPEECH_RATE as f32;
         let embedding = self.speakers.embed(&whole)?;
+
+        // Less than a window says no more than the one window did.
+        let surely = kept(len, &surely_theirs(len, &scored, frame));
+        let is_enough = surely.iter().map(Range::len).sum::<usize>() >= WINDOW;
+        let (spans, audio) = if is_enough {
+            let audio = of(&surely);
+            (surely, audio)
+        } else {
+            (maybe, all)
+        };
         Some(Weighed {
             score: self.scorer.score(&embedding),
-            seconds: whole.len() as f32 / SPEECH_RATE as f32,
+            seconds,
             all_theirs: frames.iter().all(|f| *f),
             audio,
             spans,
@@ -560,9 +631,9 @@ impl Judge for Personal {
         if !commit {
             return Judged::You { audio: w.audio };
         }
-        match (self.extracted(from, to, &w.spans), &self.extraction) {
+        match (self.extracted(from, to, &w), &self.extraction) {
             (Some(audio), _) => Judged::You { audio },
-            (None, Some(e)) if e.is_needed => Judged::Mixed {
+            (None, Some(e)) if e.is_needed() => Judged::Mixed {
                 behind: e.extractor.behind(),
             },
             (None, _) => Judged::You { audio: w.audio },
@@ -587,7 +658,7 @@ impl Judge for Personal {
     }
 
     fn notice(&mut self) -> Option<String> {
-        let e = self.extraction.as_mut().filter(|e| !e.is_needed)?;
+        let e = self.extraction.as_mut().filter(|e| !e.is_needed())?;
         (e.extractor.has_given_up() && !std::mem::replace(&mut e.told, true)).then(|| {
             "Only my voice couldn't keep up with separating voices, so it is listening without for now."
                 .to_string()
@@ -640,6 +711,33 @@ mod tests {
         let mine = theirs(len, &windows, 1.0);
         assert_eq!(mine.len(), 8);
         assert_eq!(mine, [true, true, true, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn a_frame_is_surely_theirs_when_most_windows_over_it_score_enough() {
+        let len = 6 * SECOND;
+        let windows = |theirs: Range<usize>| -> Vec<_> {
+            (0..=9)
+                .map(|i| {
+                    (
+                        half(i)..half(i) + WINDOW,
+                        Some(if theirs.contains(&i) { 2.0 } else { 0.1 }),
+                    )
+                })
+                .collect()
+        };
+        let runs = |frames: Vec<bool>| -> Vec<usize> {
+            (0..frames.len()).filter(|i| frames[*i]).collect()
+        };
+        let some = windows(2..6);
+        assert_eq!(runs(theirs(len, &some, 1.0)), [2, 3, 4, 5, 6, 7]);
+        assert_eq!(runs(surely_theirs(len, &some, 1.0)), [3, 4, 5, 6]);
+        let one = windows(4..5);
+        assert!(runs(surely_theirs(len, &one, 1.0)).is_empty());
+        let all = windows(0..10);
+        assert_eq!(runs(surely_theirs(len, &all, 1.0)).len(), 12);
+        assert_eq!(surely_theirs(FRAME, &[(0..FRAME, Some(2.0))], 1.0), [true]);
+        assert_eq!(surely_theirs(FRAME, &[(0..FRAME, None)], 1.0), [false]);
     }
 
     #[test]
@@ -741,6 +839,34 @@ mod tests {
     }
 
     #[test]
+    fn others_around_the_person_are_cut_and_still_count_against_them() {
+        let mut p = personal();
+        for (level, seconds) in [(0.8, 4.0), (0.0, 2.0), (0.8, 4.0)] {
+            feed(&mut p, level, seconds);
+        }
+        let w = p.weigh(0, 10 * SECOND as u64, None, 0.9).unwrap();
+        assert_eq!(w.spans, [half(8) - PAD..half(12) + PAD]);
+        assert_eq!(w.audio.len(), w.spans[0].len());
+        let all = (half(7) - PAD) as u64..(half(13) + PAD) as u64;
+        assert_eq!(w.seconds, (all.end - all.start) as f32 / SPEECH_RATE as f32);
+        let all = p.heard.slice(all.start, all.end);
+        assert_eq!(p.score(&all), Some(w.score));
+    }
+
+    /// One window like the person's at an edge, which nothing else is over, is
+    /// no surer than it was: all that may be theirs is kept.
+    #[test]
+    fn less_than_a_window_that_is_surely_theirs_decides_nothing() {
+        let mut p = personal();
+        for (level, seconds) in [(0.0, 1.0), (0.8, 5.0)] {
+            feed(&mut p, level, seconds);
+        }
+        let w = p.weigh(0, 6 * SECOND as u64, None, 0.95).unwrap();
+        assert_eq!(w.spans, [0..half(3) + PAD]);
+        assert_eq!(w.seconds, 1.7);
+    }
+
+    #[test]
     fn someone_talking_over_the_start_is_cut_and_the_person_kept() {
         let mut p = personal();
         feed(&mut p, 0.8, 2.0);
@@ -779,9 +905,38 @@ mod tests {
         assert_eq!(p.notice(), None);
     }
 
+    /// The person for two seconds with `before` of something else ahead of
+    /// them, as extraction of it all as 9.0 makes it.
+    fn beside(before: f32, has_speech: bool) -> Vec<f32> {
+        let extractor = Extractor::start(Box::new(Marks));
+        let mut p = personal().only_extracted(extractor, Box::new(move |_| has_speech));
+        feed(&mut p, 0.8, before);
+        let Judged::You { audio } = says(&mut p, 0.0) else {
+            panic!("the person is heard");
+        };
+        audio
+    }
+
+    #[test]
+    fn they_are_heard_half_raw_only_where_enough_around_them_has_no_speech() {
+        let extracted = |audio: Vec<f32>| audio.iter().all(|s| *s == 9.0);
+        assert!(extracted(beside(3.0, true)), "someone else talks");
+        assert!(extracted(beside(0.5, false)), "too little to tell");
+        let half_raw = beside(3.0, false);
+        assert!(half_raw.iter().all(|s| *s == 4.5));
+    }
+
+    #[test]
+    fn what_is_outside_is_all_that_is_in_no_span() {
+        let samples = [0.0, 1.0, 2.0, 3.0, 4.0];
+        assert_eq!(outside(&samples, &[1..2, 3..4]), [0.0, 2.0, 4.0]);
+        assert!(outside(&samples, &[0..5]).is_empty());
+    }
+
     #[test]
     fn what_must_be_extracted_and_wasnt_is_never_taken_as_it_was_heard() {
-        let mut p = personal().only_extracted(Extractor::start(Box::new(Marks)));
+        let extractor = Extractor::start(Box::new(Marks));
+        let mut p = personal().only_extracted(extractor, Box::new(|_| true));
         assert!(marked(says(&mut p, 0.0)));
         feed(&mut p, 0.0, 2.0);
         let end = p.heard.end();
