@@ -172,20 +172,20 @@ export function PairHub({
 
   /** Asks `url` for a new code and waits for it, as Connect does; an older
    *  hub's by `email` again when it was asked for by one. */
-  const restart = async (url: string, email?: string) => {
+  const restart = async (url: string, email?: string, anew = false) => {
     // Asked for by the person: its page opens again.
     opened.current = false;
     setProblem(null);
     setNote(null);
     setBusy(true);
     try {
-      const asked = await requestPairing(url, "Desk", email);
+      const asked = await requestPairing(url, "Desk", email, anew);
       const named = capName(label) ?? asked.name ?? nameOfHost(url);
       if (asked.approveUrl) wait({ url, label: named, code: asked.code, approveUrl: asked.approveUrl });
       else if (email) wait({ url, label: named, code: asked.code, email });
       else setStep({ kind: "email", url, label: named });
     } catch (err) {
-      setError(err, () => void restart(url, email));
+      setError(err, () => void restart(url, email, anew));
     } finally {
       setBusy(false);
     }
@@ -336,6 +336,14 @@ export function PairHub({
             {step.pairing.approveUrl && (
               <p className="faint small">
                 If no page opened, go to <span className="mono selectable">{step.pairing.approveUrl}</span>
+              </p>
+            )}
+            {again && step.pairing.approveUrl && (
+              <p className="small muted">
+                Someone else’s account now?{" "}
+                <button type="button" className="link small" disabled={busy} onClick={() => void restart(step.pairing.url, undefined, true)}>
+                  Connect as someone else
+                </button>
               </p>
             )}
             {note && <p className="small muted" role="status">{note}</p>}

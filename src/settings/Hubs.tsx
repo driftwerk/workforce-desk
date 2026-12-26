@@ -188,6 +188,7 @@ export function Hubs() {
           })}
         </div>
       )}
+      {remote.length > 0 && <p className="small muted">Disconnecting one also signs out the phones that Desk connected to it.</p>}
       <button type="button" className="btn btn-signal" onClick={() => setConnecting({})}>
         Connect a workspace
       </button>

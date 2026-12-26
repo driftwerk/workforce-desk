@@ -60,13 +60,15 @@ const approvePage = (raw: unknown, hub: string): string | null => {
 
 /** Asks `url` for a pairing code. `email` matters only to a hub without
  *  browser approval: it links the device to that account when the code is
- *  approved, the only time such a hub does. */
-export const requestPairing = async (url: string, deviceName: string, email?: string): Promise<PairingCode> => {
+ *  approved, the only time such a hub does. A hub Desk was in before knows it
+ *  as the same device, which stays its person's; `anew`, as another. */
+export const requestPairing = async (url: string, deviceName: string, email?: string, anew = false): Promise<PairingCode> => {
   const identity = email?.trim();
   const res = await invoke<{ status: number; body: { code?: unknown; approve_url?: unknown; name?: unknown } | null }>("pair_request", {
     url,
     deviceName,
     identityHint: identity || null,
+    ...(anew && { anew }),
   });
   const host = hostOf(url);
   if (res.status === 404) throw new PairingRefused(`${host} doesn’t let new devices connect. Ask its admin to turn on device pairing.`, res.status);

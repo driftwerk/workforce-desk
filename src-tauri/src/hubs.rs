@@ -5,6 +5,8 @@
 //! The page is told each hub but never its token: it reaches a hub by id,
 //! through `hub_io`, which adds the token on this side.
 
+use std::collections::BTreeMap;
+
 use desk_core::backend::{Backend, Connection};
 use desk_core::host::Host;
 use desk_core::{LOCAL_HUB_ID, Paths, Secrets, device_token_account, device_token_address_account};
@@ -313,6 +315,53 @@ pub(crate) fn save_with(
     Ok(record)
 }
 
+/// What the workspaces know this Desk by, by address: the same however
+/// often it signs in to one, and a new one once it is disconnected.
+fn read_ids(paths: &Paths) -> Result<BTreeMap<String, String>> {
+    match std::fs::read_to_string(ids_file(paths)) {
+        Ok(kept) => Ok(serde_json::from_str(&kept)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn ids_file(paths: &Paths) -> std::path::PathBuf {
+    paths.root.join("workspace-ids.json")
+}
+
+fn write_ids(paths: &Paths, ids: &BTreeMap<String, String>) -> Result<()> {
+    desk_core::write_private(&ids_file(paths), &serde_json::to_string_pretty(ids)?)
+}
+
+/// What the workspace at `url` knows this Desk by ([`read_ids`]), made and
+/// kept the first time. `anew`, it is given another: a workspace leaves a
+/// device with the person it is already of.
+pub fn lasting_id(paths: &Paths, url: &str, anew: bool) -> Result<String> {
+    use rand::RngExt;
+    let mut ids = read_ids(paths)?;
+    if anew {
+        ids.retain(|at, _| !same_place(at, url));
+    }
+    if let Some((_, id)) = ids.iter().find(|(at, _)| same_place(at, url)) {
+        return Ok(id.clone());
+    }
+    let random: [u8; 16] = rand::rng().random();
+    let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    ids.insert(url.to_string(), id.clone());
+    write_ids(paths, &ids)?;
+    Ok(id)
+}
+
+fn forget_id(paths: &Paths, url: &str) -> Result<()> {
+    let mut ids = read_ids(paths)?;
+    let kept = ids.len();
+    ids.retain(|at, _| !same_place(at, url));
+    match ids.len() == kept {
+        true => Ok(()),
+        false => write_ids(paths, &ids),
+    }
+}
+
 /// Whether two hub addresses are the same place, as Desk keeps them.
 pub(crate) fn same_place(a: &str, b: &str) -> bool {
     match (desk_core::net::hub_url(a), desk_core::net::hub_url(b)) {
@@ -340,10 +389,11 @@ pub fn rename(paths: &Paths, id: &str, label: &str) -> Result<HubRecord> {
 }
 
 pub fn remove(paths: &Paths, id: &str) -> Result<()> {
-    let records: Vec<_> = read_records(paths)?
-        .into_iter()
-        .filter(|r| r.id != id)
-        .collect();
+    let (gone, records): (Vec<_>, Vec<_>) =
+        read_records(paths)?.into_iter().partition(|r| r.id == id);
+    for record in &gone {
+        forget_id(paths, &record.url)?;
+    }
     write_records(paths, &records)?;
     let secrets = app_secrets(paths)?;
     secrets.delete_account(&device_token_account(id))?;
@@ -665,6 +715,29 @@ mod tests {
         assert!(!is_signed_in_at(&paths, &secrets, at).unwrap());
         let hubs = accounts_with(&paths, None, &secrets).unwrap();
         assert_eq!((hubs.len(), hubs[0].token.as_str()), (1, "new"));
+    }
+
+    #[test]
+    fn a_workspace_knows_desk_by_one_id_until_it_is_disconnected() {
+        let (_dir, paths, secrets) = file_secrets();
+        let at = "https://a.example.com";
+        let id = lasting_id(&paths, at, false).unwrap();
+        assert_eq!(id.len(), 32);
+        assert_eq!(
+            lasting_id(&paths, "https://A.example.com/", false).unwrap(),
+            id
+        );
+        let other = lasting_id(&paths, "https://b.example.com", false).unwrap();
+        assert_ne!(other, id);
+        save_with(&secrets, &paths, "Acme", at, "tok").unwrap();
+        forget_id(&paths, at).unwrap();
+        let next = lasting_id(&paths, at, false).unwrap();
+        assert_ne!(next, id);
+        assert_ne!(lasting_id(&paths, at, true).unwrap(), next);
+        assert_eq!(
+            lasting_id(&paths, "https://b.example.com", false).unwrap(),
+            other
+        );
     }
 
     #[test]

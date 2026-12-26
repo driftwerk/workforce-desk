@@ -41,6 +41,8 @@ const MAX_QUIET: Duration = Duration::from_secs(15 * 60);
 pub trait Confirm: Send + Sync + 'static {
     /// Asks, and waits: true only when they chose to pair.
     fn pair_with(&self, host: &str) -> bool;
+    /// Asks `question`, whether a phone is let in to workspaces.
+    fn let_phone_in(&self, question: String) -> bool;
 }
 
 /// The question as the native dialog asks it.
@@ -56,6 +58,10 @@ impl<R: tauri::Runtime> Confirm for NativeConfirm<R> {
             ),
             "Pair",
         )
+    }
+
+    fn let_phone_in(&self, question: String) -> bool {
+        self.ask("Connect a phone", question, "Connect")
     }
 }
 
@@ -225,14 +231,7 @@ impl PairGate {
         if self.is_signed_in_at(&key).await? || self.is_confirmed(&key) {
             return Ok(());
         }
-        let open = self.open_question()?;
-        let confirm = Arc::clone(&self.confirm);
-        let agreed = tauri::async_runtime::spawn_blocking(move || confirm.pair_with(&host))
-            .await
-            .map_err(|e| e.to_string())?;
-        self.answered(agreed);
-        drop(open);
-        if !agreed {
+        if !self.asked(move |confirm| confirm.pair_with(&host)).await? {
             return Err("Pairing was cancelled.".to_string());
         }
         self.confirmed
@@ -240,6 +239,27 @@ impl PairGate {
             .unwrap_or_else(|e| e.into_inner())
             .insert(key, Instant::now());
         Ok(())
+    }
+
+    /// Whether the person lets a phone in as `question` says. Asked every
+    /// time: a yes is for that request alone.
+    pub async fn let_phone_in(&self, question: String) -> Result<bool, String> {
+        self.asked(move |confirm| confirm.let_phone_in(question))
+            .await
+    }
+
+    /// The person's answer to `ask`, when they may be asked now.
+    async fn asked(
+        &self,
+        ask: impl FnOnce(&dyn Confirm) -> bool + Send + 'static,
+    ) -> Result<bool, String> {
+        let _open = self.open_question()?;
+        let confirm = Arc::clone(&self.confirm);
+        let agreed = tauri::async_runtime::spawn_blocking(move || ask(&*confirm))
+            .await
+            .map_err(|e| e.to_string())?;
+        self.answered(agreed);
+        Ok(agreed)
     }
 
     /// `url` is paired: its confirmation is spent.
@@ -301,6 +321,10 @@ pub mod tests {
             self.count.fetch_add(1, Ordering::SeqCst);
             self.asked.lock().unwrap().push(host.to_string());
             self.agree
+        }
+
+        fn let_phone_in(&self, question: String) -> bool {
+            self.pair_with(&question)
         }
     }
 
@@ -391,6 +415,20 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_phone_is_asked_about_each_time() {
+        let (gate, mock, _dir) = gate(true);
+        for _ in 0..2 {
+            assert_eq!(gate.let_phone_in("Let it in?".into()).await, Ok(true));
+        }
+        assert_eq!(mock.count.load(Ordering::SeqCst), 2);
+        let (gate, mock, _dir) = super::tests::gate(false);
+        assert_eq!(gate.let_phone_in("Let it in?".into()).await, Ok(false));
+        assert!(gate.let_phone_in("Let it in?".into()).await.is_err());
+        assert!(gate.allow("https://a.example.com").await.is_err());
+        assert_eq!(mock.count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn a_confirmation_lapses() {
         let dir = tempfile::tempdir().unwrap();
         let mock = Mock::new(true);
@@ -425,6 +463,10 @@ pub mod tests {
         fn pair_with(&self, _host: &str) -> bool {
             self.asked.send(()).unwrap();
             self.answer.lock().unwrap().recv().unwrap()
+        }
+
+        fn let_phone_in(&self, question: String) -> bool {
+            self.pair_with(&question)
         }
     }
 

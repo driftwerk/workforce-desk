@@ -33,6 +33,7 @@ mod machines;
 mod navigation;
 mod pair_gate;
 mod paired;
+mod phone_workspaces;
 mod privacy;
 mod remote_images;
 mod repos;
@@ -1560,6 +1561,7 @@ pub fn run() {
                 }),
             ));
             app.manage(broker::Broker::new(backend.clone(), Arc::clone(&sockets)));
+            let workspaces = Arc::clone(&paired);
             app.manage(hub_io::HubIo::new(paired, Arc::clone(&sockets)));
             app.manage(pair_gate::PairGate::new(
                 paths.clone(),
@@ -1578,6 +1580,12 @@ pub fn run() {
             // calls, carried to this computer's hub, which holds the boards'
             // links and the sidebar's groups.
             app.manage(issues_relay::start(app.handle().clone()));
+            // The person's phones connected to Desk's workspaces.
+            app.manage(phone_workspaces::start(
+                app.handle().clone(),
+                workspaces,
+                &paths,
+            ));
             // The calendars on this Mac, carried for this computer's hub,
             // which can't ask for them itself.
             #[cfg(target_os = "macos")]
@@ -1849,6 +1857,11 @@ pub fn run() {
                 && let Some(relay) = app.try_state::<issues_relay::Stop>()
             {
                 relay.stop();
+            }
+            if let tauri::RunEvent::Exit = event
+                && let Some(phones) = app.try_state::<phone_workspaces::Stop>()
+            {
+                phones.stop();
             }
             if let tauri::RunEvent::Exit = event
                 && let Some(calendars) =

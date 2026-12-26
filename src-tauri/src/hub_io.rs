@@ -930,17 +930,19 @@ fn unanswered(url: &str, why: Unanswered) -> String {
 
 /// Asks the hub at `url` for a pairing code, as a desktop device named
 /// `device_name`; `identity_hint` (an email) matters only to a hub without
-/// browser approval. No token is sent.
+/// browser approval, and `client_id` is what the hub knows this Desk by
+/// ([`crate::hubs::lasting_id`]). No token is sent.
 pub async fn request_pairing(
     url: &str,
     device_name: &str,
+    client_id: Option<&str>,
     identity_hint: Option<&str>,
 ) -> Result<PairingAnswer, String> {
     let (base, client) = pairing_client(url)?;
     let device = Device {
         device_name,
         device_kind: DEVICE_KIND,
-        client_id: None,
+        client_id,
         identity_hint: identity_hint.map(str::trim).filter(|h| !h.is_empty()),
     };
     pairing::request(&client, &base, &device)
@@ -960,23 +962,35 @@ pub async fn pairing_standing(url: &str, code: &str) -> Result<Standing, String>
 /// (see [`PairGate`]): nothing is sent before they have.
 #[tauri::command]
 pub async fn pair_request(
+    app: tauri::State<'_, crate::App>,
     gate: tauri::State<'_, PairGate>,
     url: String,
     device_name: String,
     identity_hint: Option<String>,
+    anew: Option<bool>,
 ) -> CommandResult<PairingAnswer> {
-    request_confirmed(&gate, &url, &device_name, identity_hint.as_deref()).await
+    let hint = identity_hint.as_deref();
+    let anew = anew.unwrap_or_default();
+    request_confirmed(&gate, &app.paths, &url, &device_name, hint, anew).await
 }
 
 /// [`request_pairing`], after `gate` has allowed the address.
 async fn request_confirmed(
     gate: &PairGate,
+    paths: &Paths,
     url: &str,
     device_name: &str,
     identity_hint: Option<&str>,
+    anew: bool,
 ) -> Result<PairingAnswer, String> {
     gate.allow(url).await?;
-    request_pairing(url, device_name, identity_hint).await
+    let (paths, at) = (paths.clone(), url.to_string());
+    let id =
+        tauri::async_runtime::spawn_blocking(move || crate::hubs::lasting_id(&paths, &at, anew))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    request_pairing(url, device_name, Some(&id), identity_hint).await
 }
 
 /// Collects pairing `code` at `url`: once approved, the hub is kept as
@@ -1122,7 +1136,7 @@ pub(crate) mod tests {
         let port = free.local_addr().unwrap().port();
         drop(free);
         let url = format!("http://127.0.0.1:{port}");
-        let Err(why) = request_pairing(&url, "Desk", None).await else {
+        let Err(why) = request_pairing(&url, "Desk", None, None).await else {
             panic!("nothing listens there");
         };
         assert_eq!(
@@ -1779,8 +1793,9 @@ pub(crate) mod tests {
     async fn pairing_a_new_hub_asks_the_person_first_and_sends_nothing_on_cancel() {
         use crate::pair_gate::tests::gate;
         let (url, mut seen) = hub(vec![ok("application/json", r#"{"code":"AB-12"}"#)]).await;
-        let (declined, mock, _dir) = gate(false);
-        let err = request_confirmed(&declined, &url, "My Mac", None)
+        let (declined, mock, dir) = gate(false);
+        let paths = Paths::at(dir.path());
+        let err = request_confirmed(&declined, &paths, &url, "My Mac", None, false)
             .await
             .unwrap_err();
         assert_eq!(err, "Pairing was cancelled.");
@@ -1788,7 +1803,7 @@ pub(crate) mod tests {
         assert!(seen.try_recv().is_err(), "the hub was never contacted");
 
         let (agreed, mock, _dir) = gate(true);
-        let answer = request_confirmed(&agreed, &url, "My Mac", None)
+        let answer = request_confirmed(&agreed, &paths, &url, "My Mac", None, false)
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -1806,7 +1821,7 @@ pub(crate) mod tests {
         let (url, _seen) = hub(vec![ok("application/json", r#"{"code":"AB-12"}"#)]).await;
         let (gate, mock, dir) = gate(false);
         pair(&dir, &url);
-        request_confirmed(&gate, &url, "My Mac", None)
+        request_confirmed(&gate, &Paths::at(dir.path()), &url, "My Mac", None, false)
             .await
             .unwrap();
         assert_eq!(mock.asked.lock().unwrap().len(), 0);
@@ -2135,7 +2150,7 @@ pub(crate) mod tests {
             ),
         ])
         .await;
-        let asked = request_pairing(&url, "Desk on Ash", Some(" ash@example.com "))
+        let asked = request_pairing(&url, "Desk on Ash", None, Some(" ash@example.com "))
             .await
             .unwrap();
         assert_eq!(asked.status, 200);
@@ -2187,7 +2202,10 @@ pub(crate) mod tests {
             "ftp://x",
             "https://u:p@hub.example.com",
         ] {
-            assert!(request_pairing(url, "Desk", None).await.is_err(), "{url}");
+            assert!(
+                request_pairing(url, "Desk", None, None).await.is_err(),
+                "{url}"
+            );
         }
         for code in ["", "../x", "a/b", "a?b", &"x".repeat(65)] {
             assert!(

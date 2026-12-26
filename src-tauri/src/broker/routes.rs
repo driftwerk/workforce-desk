@@ -417,6 +417,10 @@ const RELAY_LOCAL: &[Route] = &[
     route("GET", "/api/desk/calendars/mac/relay"),
     route("POST", "/api/desk/calendars/mac/relay/{}"),
     route("POST", "/api/desk/calendars/mac/changed"),
+    // What the person's phones ask of Desk's workspaces, and Desk's answers
+    // (`crate::phone_workspaces`).
+    route("GET", "/api/desk/phone/workspaces/relay"),
+    route("POST", "/api/desk/phone/workspaces/relay/{}"),
 ];
 /// And a plan's sessions on a machine, as New session's own requests.
 const RELAY_MACHINE: &[Route] = &[
@@ -933,6 +937,8 @@ mod tests {
             format!("{keep}/x"),
             "/api/desk/memory/kept".to_string(),
             "/api/desk/memory/kept?token=x".to_string(),
+            "/api/desk/phone/workspaces/relay".to_string(),
+            format!("/api/desk/phone/workspaces/relay/{id}"),
             "/api/desk/calendars/mac/relay".to_string(),
             "/api/desk/calendars/mac/relay?token=x".to_string(),
             calendar.clone(),
@@ -987,6 +993,7 @@ mod tests {
         assert!(relay_machine("POST", "/api/desk/memory/kept").is_err());
         assert!(relay_local("GET", "/api/desk/memory/keep").is_err());
         assert!(relay_local("POST", &keep).is_err());
+        assert!(relay_local("GET", "/api/desk/phone/workspaces/relay").is_ok());
         assert!(relay_local("GET", "/api/desk/calendars/mac/relay").is_ok());
         assert!(relay_local("POST", &calendar).is_ok());
         assert!(relay_local("POST", "/api/desk/calendars/mac/changed").is_ok());

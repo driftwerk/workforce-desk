@@ -188,6 +188,21 @@ describe("Workspaces", () => {
     expect(hubAccounts).toHaveBeenCalled();
     expect(codeRequests()).toEqual([{ device_name: "Desk", device_kind: "desktop_device" }]);
   });
+
+  it("connects as someone else by asking as a new device, only when told to", async () => {
+    let asked = 0;
+    hubsAnswer({
+      "/api/pair/device/request": () => json({ code: ++asked === 1 ? "K7Q2" : "K7Q3", approve_url: PAGE }),
+      "/api/pair/device/status/K7Q2": () => json({ status: "pending" }),
+      "/api/pair/device/status/K7Q3": () => json({ status: "pending" }),
+    });
+    render(<PairHub again={{ url: "https://hub.example.com", label: "Acme" }} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect as someone else" }));
+    expect(await screen.findByText("K7Q3")).toBeTruthy();
+    const anew = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "pair_request").map(([, args]) => (args as { anew?: boolean }).anew);
+    expect(anew).toEqual([undefined, true]);
+  });
 });
 
 describe("Connect a workspace", () => {

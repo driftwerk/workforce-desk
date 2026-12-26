@@ -199,6 +199,17 @@ impl Paired {
         self.hub(id).map(|h| h.label)
     }
 
+    /// The workspaces elsewhere that Desk is signed in to.
+    pub async fn workspaces(self: &Arc<Self>) -> Result<Vec<HubAccount>, String> {
+        let this = Arc::clone(self);
+        let hubs = tauri::async_runtime::spawn_blocking(move || this.all())
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let elsewhere = |h: &&HubAccount| !h.local && h.machine.is_none() && h.moved_from.is_none();
+        Ok(hubs.iter().filter(elsewhere).cloned().collect())
+    }
+
     /// Hub `id`, read again when it isn't among those already read (it may
     /// have just been paired).
     fn hub(&self, id: &str) -> Option<HubAccount> {
