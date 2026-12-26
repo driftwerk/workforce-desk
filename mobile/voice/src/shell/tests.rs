@@ -14,6 +14,9 @@ use crate::view::{End, Microphone, Reason};
 const LONG: Duration = Duration::from_secs(10);
 const WORD: Duration = Duration::from_millis(600);
 
+const PAGE: Uuid = Uuid::from_u128(1);
+const BEGUN: When = When { page: PAGE, at: 0 };
+
 #[derive(Default)]
 struct Files {
     kept: Mutex<HashMap<Uuid, String>>,
@@ -54,6 +57,7 @@ struct Test {
     id: Uuid,
     /// What each voice needs while it is there.
     models: Arc<()>,
+    begun: When,
     _folder: tempfile::TempDir,
 }
 
@@ -111,6 +115,7 @@ impl Test {
             lines,
             id: Uuid::new_v4(),
             models: Arc::default(),
+            begun: BEGUN,
             _folder: folder,
         }
     }
@@ -121,6 +126,7 @@ impl Test {
             agent: agent.to_owned(),
             listens: None,
             held,
+            when: self.begun,
         };
         self.phone.is(running());
         let sound: SharedSound = self.phone.clone();
@@ -303,7 +309,7 @@ async fn cut_by_a_call_mid_word_it_is_left_to_the_person() {
     );
     assert_eq!(test.saved(), [(left.text.clone(), Standing::Refused)]);
     assert!(test.place.said().is_empty());
-    test.talks.end();
+    test.talks.end(Ending::default());
     test.comes_to(Phase::Ended).await;
     assert_eq!(test.saved(), [(left.text, Standing::Refused)]);
 }
@@ -407,7 +413,7 @@ async fn an_end_turns_the_microphone_off_at_once_and_gives_the_messages_back() {
     let waits = typed("Typed.");
     test.place.next_say(place::Meets::NeverLeaves);
     test.talks.asks(Person::Typed(waits.clone())).unwrap();
-    test.talks.end();
+    test.talks.end(Ending::default());
     assert_eq!(test.phone.is_now(), State::Off);
     let ended = test.comes_to(Phase::Ended).await;
     assert_eq!(ended.why, Some(Reason::Ended(End::Asked)));
@@ -435,7 +441,7 @@ async fn one_sent_again_as_it_ends_is_given_back_once() {
     let again = typed("Again.");
     test.starts("scout", vec![again.clone().not_sent()], &[])
         .unwrap();
-    test.talks.end();
+    test.talks.end(Ending::default());
     test.talks.asks(Person::Typed(again)).unwrap();
     test.comes_to(Phase::Ended).await;
     assert_eq!(test.saved(), [("Again.".to_owned(), Standing::Waiting)]);
@@ -459,6 +465,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         agent: agent.to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        when: BEGUN,
     };
     let is_loaded = Arc::new(AtomicBool::new(false));
     let loads = Arc::clone(&is_loaded);
@@ -524,14 +531,14 @@ async fn lost_mid_answer_the_rest_is_read_out_once_it_is_back() {
 async fn its_models_are_kept_until_its_voice_is_gone() {
     let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
     assert_eq!(Arc::strong_count(&test.models), 2);
-    test.talks.end();
+    test.talks.end(Ending::default());
     until("letting go", || {
         (Arc::strong_count(&test.models) == 1).then_some(())
     })
     .await;
 
     until("being over", || test.starts("scout", Vec::new(), &[]).ok()).await;
-    test.talks.end();
+    test.talks.end(Ending::default());
     until("letting go of what it still loaded", || {
         (Arc::strong_count(&test.models) == 1).then_some(())
     })
@@ -549,7 +556,7 @@ async fn ended_mid_word_what_was_said_is_left_to_the_person_whole() {
     let text = "Fix the tests because";
     let (test, _peer) = Test::talking(&[text]).await;
     begins_to_talk(&test).await;
-    test.talks.end();
+    test.talks.end(Ending::default());
     assert_eq!(test.phone.is_now(), State::Off);
     let ended = test.comes_to(Phase::Ended).await;
     assert_eq!(test.saved(), [(text.to_owned(), Standing::Refused)]);
@@ -566,7 +573,7 @@ async fn let_go_and_ended_at_once_what_was_held_is_left_to_the_person() {
     until("holding", || test.view().is_held.then_some(())).await;
     test.phone.hears(LOUD, WORD);
     test.talks.asks(Person::Hold(false)).unwrap();
-    test.talks.end();
+    test.talks.end(Ending::default());
     test.comes_to(Phase::Ended).await;
     let saved = test.saved();
     let [(said, stands)] = &saved[..] else {
@@ -594,10 +601,10 @@ async fn what_was_held_and_not_let_go_of_to_be_sent_is_never_heard_of() {
         is_dropped_as(|talks, page| asks(talks, page, json!([mutes(), drops()]))).await;
         is_dropped_as(|talks, page| {
             asks(talks, page, json!([drops()]));
-            talks.end();
+            talks.end(Ending::default());
         })
         .await;
-        is_dropped_as(|talks, page| talks.page_ends(page, asked(json!([drops()])))).await;
+        is_dropped_as(|talks, page| talks.end(ends(page, 5, json!([drops()])))).await;
     }
 }
 
@@ -614,7 +621,7 @@ async fn is_dropped_as(ends: impl FnOnce(&Talks, Uuid)) {
     test.phone.hears(LOUD, WORD);
     ends(&test.talks, page);
     until("letting go", || (!test.view().is_held).then_some(())).await;
-    test.talks.end();
+    test.talks.end(Ending::default());
     test.comes_to(Phase::Ended).await;
     assert_eq!(test.saved(), []);
     assert!(test.place.said().is_empty());
@@ -666,7 +673,7 @@ async fn nothing_said_aloud_goes_out_by_itself_once_it_is_over() {
             is_it.then_some(())
         })
         .await;
-        test.talks.end();
+        test.talks.end(Ending::default());
         let ended = test.comes_to(Phase::Ended).await;
         let mut saved = test.saved();
         assert_eq!(saved.pop(), Some(("How is the build?".to_owned(), stands)));
@@ -739,6 +746,7 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         agent: "scout".to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        when: BEGUN,
     };
     let (breaks, at) = std::sync::mpsc::channel();
     let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone), Mutex::new(at)));
@@ -795,6 +803,7 @@ impl Test {
             agent: "scout".to_owned(),
             listens: None,
             held: Vec::new(),
+            when: BEGUN,
         };
         let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
         let loads = move |events, opens| {
@@ -826,7 +835,7 @@ async fn what_never_comes_whole_as_it_ends_is_left_as_far_as_it_was_known() {
     test.phone.hears(0.0, Duration::from_millis(400));
     until("being known", || test.view().heard).await;
     test.phone.hears(LOUD, WORD);
-    test.talks.end();
+    test.talks.end(Ending::default());
     test.comes_to(Phase::Ended).await;
     let left = ("Fix the tests because".to_owned(), Standing::Refused);
     assert_eq!(test.saved(), [left]);
@@ -834,6 +843,82 @@ async fn what_never_comes_whole_as_it_ends_is_left_as_far_as_it_was_known() {
 
 fn asked(asks: Value) -> Vec<Asked> {
     serde_json::from_value(asks).unwrap()
+}
+
+fn ends(page: Uuid, at: u64, asks: Value) -> Ending {
+    Ending::from(&json!({ "page": page, "at": at, "asks": asks }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_end_said_again_never_ends_the_next_one() {
+    let mut test = Test::new();
+    let (gone, new) = (Uuid::from_u128(2), Uuid::from_u128(3));
+    let starts = |test: &mut Test, page, at| {
+        test.begun = When { page, at };
+        test.starts("scout", Vec::new(), &["Hi"]).unwrap();
+    };
+    let is_on = |test: &Test| test.phone.is_now() == running();
+    let none = || json!([]);
+    test.talks.follows(PAGE);
+    starts(&mut test, PAGE, 3);
+    // From before it began, and again by the page before.
+    test.talks.end(ends(PAGE, 3, none()));
+    test.talks.end(ends(gone, 9, none()));
+    assert!(is_on(&test));
+    test.talks.end(ends(PAGE, 4, none()));
+    assert!(!is_on(&test));
+    test.comes_to(Phase::Ended).await;
+    test.talks.end(ends(PAGE, 4, none()));
+    test.begun.at = 4;
+    until("starting anew", || {
+        test.starts("scout", Vec::new(), &["Hi"]).ok()
+    })
+    .await;
+    test.talks.end(ends(PAGE, 4, none()));
+    assert!(is_on(&test));
+    // Begun again as it goes on, it is one from now on.
+    starts(&mut test, PAGE, 6);
+    test.talks.end(ends(PAGE, 5, none()));
+    assert!(is_on(&test));
+    // The page that loaded anew may end it, though it didn't begin it.
+    test.talks.page_goes();
+    test.talks.follows(new);
+    test.talks.end(ends(new, 1, none()));
+    assert!(!is_on(&test));
+    test.comes_to(Phase::Ended).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_end_that_cant_be_read_ends_it() {
+    for said in [json!(null), json!({ "page": 7, "at": "x", "asks": {} })] {
+        let (test, _peer) = Test::talking(&["Hi"]).await;
+        test.talks.follows(PAGE);
+        test.talks.end(Ending::from(&said));
+        assert_eq!(test.phone.is_now(), State::Off);
+        test.comes_to(Phase::Ended).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_that_breaks_down_over_what_was_dropped_loses_nothing_else() {
+    let drops = json!([{ "at": 1, "what": "hold", "on": false, "drops": true }]);
+    // What comes first of a drop and an end is chance.
+    for _ in 0..5 {
+        let (test, _peer) = Test::talking(&["Fix the tests because", BREAKS]).await;
+        test.talks.follows(PAGE);
+        test.phone.hears(LOUD, WORD);
+        test.phone.hears(0.0, Duration::from_millis(400));
+        until("being known", || test.view().heard).await;
+        test.talks.asks(Person::Hold(true)).unwrap();
+        until("holding", || test.view().is_held.then_some(())).await;
+        test.phone.hears(LOUD, WORD);
+        test.talks.end(ends(PAGE, 2, drops.clone()));
+        test.comes_to(Phase::Ended).await;
+        // It may be known, and sent, before the end is.
+        let saved = test.saved();
+        let texts: Vec<_> = saved.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["Fix the tests because"]);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -890,6 +975,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             agent: "scout".to_owned(),
             listens,
             held: Vec::new(),
+            when: BEGUN,
         };
         let never = |_, _| -> Result<Loaded> { unreachable!() };
         let way = place::way(&test.place);
@@ -911,7 +997,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
 async fn none_begins_until_the_last_is_let_go_of() {
     let mut test = Test::new();
     let lets_go = test.slow_to_go().await;
-    test.talks.end();
+    test.talks.end(Ending::default());
     test.comes_to(Phase::Ended).await;
     for agent in ["scout", "ada"] {
         let refused = test.starts(agent, Vec::new(), &[]).unwrap_err();

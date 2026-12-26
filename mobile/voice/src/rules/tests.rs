@@ -1145,8 +1145,25 @@ fn what_is_dropped_as_it_ends_is_the_last_that_was_held() {
             assert_eq!(test.asks(person), [], "{why}");
         }
         let mut acts: Vec<_> = heard.into_iter().flat_map(|v| test.hears(v)).collect();
-        acts.extend(test.takes(Input::Gone));
+        acts.extend(test.takes(Input::HeardOut));
         assert_eq!(acts, becomes, "{why}");
+    }
+}
+
+#[test]
+fn where_what_was_dropped_is_never_made_out_the_message_before_it_is_left() {
+    for (last, is_left) in [(Input::HeardOut, false), (Input::Gone, true)] {
+        let mut test = Test::that(false);
+        test.asks(Person::Hold(true));
+        test.asks(Person::Hold(false));
+        test.asks(Person::Hold(true));
+        test.asks(Person::End);
+        test.asks(Person::LetGo);
+        let text = "Fix the tests.".to_owned();
+        let said = Voice::Said(Uuid::new_v4(), text.clone(), None);
+        assert_eq!(test.hears(said), []);
+        let left = is_left.then_some(Act::Leave(text));
+        assert_eq!(test.takes(last), Vec::from_iter(left));
     }
 }
 

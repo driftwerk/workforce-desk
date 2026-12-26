@@ -52,8 +52,10 @@ pub enum Input {
     Ready,
     /// It can't be.
     NoVoice,
-    /// The voice is gone, and tells of nothing more.
+    /// The voice is gone, with what it had yet to make out.
     Gone,
+    /// It is gone, and made out all that it heard.
+    HeardOut,
     /// The person let the place go.
     Removed,
     /// The messages as they stand, and whether this phone could keep them.
@@ -314,7 +316,7 @@ impl Loop {
             Input::NoVoice => self.is_over(End::NoVoice, now),
             Input::Gone => self.is_over(End::Failed, now),
             Input::Removed => self.is_over(End::Removed, now),
-            Input::Messages(..) | Input::Woken => {}
+            Input::HeardOut | Input::Messages(..) | Input::Woken => {}
         }
     }
 
@@ -356,7 +358,11 @@ impl Loop {
                 let begun = self.what_was_begun();
                 self.made_out(begun);
             }
-            Input::Gone => {
+            Input::Gone | Input::HeardOut => {
+                // The last that was made out wasn't what they held, then.
+                if matches!(input, Input::Gone) {
+                    self.made_out(None);
+                }
                 let begun = self.what_was_begun();
                 self.acts.extend(begun.map(Act::Leave));
             }

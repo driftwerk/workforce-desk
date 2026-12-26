@@ -625,7 +625,9 @@ describe("what the native side doesn’t say", () => {
     await talks();
     let fails = true;
     answers("talk_end", (really) => (fails ? Promise.reject(new Error("no")) : really()));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     press("End");
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(await over().findByText("It didn’t end. Try again.")).toBeDefined();
     expect(microphone()).toBe("Microphone on");
     press("Chat");
