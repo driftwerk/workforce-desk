@@ -10,9 +10,9 @@
 
 use std::sync::Arc;
 
-use desk_core::Paths;
 use desk_core::net::pairing::{self, Answer as PairingAnswer, Device, PairedAs, Standing};
 use desk_core::net::{Unanswered, read_capped};
+use desk_core::{Paths, Secrets};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Method, Url};
 use serde::Serialize;
@@ -21,6 +21,7 @@ use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
 use crate::CommandResult;
 use crate::broker::socket::{self, Dial, Legacy, LegacyHubs, Pool, Sockets};
 use crate::broker::{BODY_TYPES, MAX_BODY, header};
+use crate::hubs::HubRecord;
 use crate::pair_gate::PairGate;
 use crate::paired::Paired;
 
@@ -1018,6 +1019,31 @@ async fn left_for_another(
     Ok((true, untold))
 }
 
+/// The workspace at `url` kept as `label`, now that the pairing `code` gave
+/// Desk `token` there: whoever Desk was there before is signed out first, by
+/// the earlier token. With it, what couldn't be told of that.
+async fn kept_as(
+    paired: &Arc<Paired>,
+    paths: &Paths,
+    secrets: fn(&Paths) -> eyre::Result<Secrets>,
+    label: String,
+    url: String,
+    code: &str,
+    token: String,
+) -> Result<(HubRecord, Option<Vec<String>>), String> {
+    let (is_another, untold) = left_for_another(paired, paths, &url, code).await?;
+    let paths = paths.clone();
+    let hub = blocking(move || {
+        let saved = crate::hubs::save_with(&secrets(&paths)?, &paths, &label, &url, &token)?;
+        if is_another && let Err(e) = crate::hubs::became_another(&paths, &url) {
+            tracing::warn!(error = %e, "what the workspace knows Desk by now wasn't kept");
+        }
+        Ok(saved)
+    })
+    .await?;
+    Ok((hub, untold))
+}
+
 /// What `run` comes to, run where it may block.
 async fn blocking<T: Send + 'static>(
     run: impl FnOnce() -> eyre::Result<T> + Send + 'static,
@@ -1046,18 +1072,11 @@ pub async fn pair_collect(
         Standing::Expired => Collected::Expired,
         Standing::Used => Collected::Used,
         Standing::Approved { token, identity } => {
-            let paths: Paths = app.paths.clone();
-            let kept = url.clone();
-            let (is_another, untold) = left_for_another(&io.paired, &paths, &url, &code).await?;
-            let hub = blocking(move || {
-                let saved = crate::hubs::save(&paths, &label, &url, &token)?;
-                if is_another && let Err(e) = crate::hubs::became_another(&paths, &url) {
-                    tracing::warn!(error = %e, "what the workspace knows Desk by now wasn't kept");
-                }
-                Ok(saved)
-            })
-            .await?;
-            gate.spent(&kept);
+            let secrets = crate::hubs::app_secrets;
+            let at = url.clone();
+            let kept = kept_as(&io.paired, &app.paths, secrets, label, at, &code, token);
+            let (hub, untold) = kept.await?;
+            gate.spent(&url);
             io.forget();
             Collected::Approved {
                 hub: hub.id,
@@ -1886,6 +1905,37 @@ pub(crate) mod tests {
         assert!(asked.contains("earlier-token"));
         // And one that can't be told is said.
         assert_eq!(left("AB-13").await.unwrap(), (true, Some(vec![])));
+    }
+
+    #[tokio::test]
+    async fn the_earlier_sign_in_is_used_before_the_new_one_is_kept() {
+        fn secrets(paths: &Paths) -> eyre::Result<Secrets> {
+            Ok(Secrets::of(paths, desk_core::KeyStore::File))
+        }
+        let (url, mut seen) = hub(vec![ok("text/plain", "")]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let first = crate::hubs::save_with(&secrets(&paths).unwrap(), &paths, "Acme", &url, "t1");
+        let id = first.unwrap().id;
+        let token = {
+            let (paths, account) = (paths.clone(), desk_core::device_token_account(&id));
+            move || secrets(&paths)?.get_account(&account)
+        };
+        let paired = {
+            let (token, url) = (token.clone(), url.clone());
+            Arc::new(Paired::with_source(Arc::new(move || {
+                let token = token()?.unwrap_or_default();
+                Ok(vec![account(&id, &url, false, &token)])
+            })))
+        };
+        crate::hubs::asked_as_another(&paths, &url, "AB-12", "id").unwrap();
+        let (label, new) = ("Acme".to_string(), "t2".to_string());
+        let kept = kept_as(&paired, &paths, secrets, label, url, "AB-12", new);
+        assert_eq!(kept.await.unwrap().1, None);
+        let asked = seen.recv().await.unwrap();
+        assert!(asked.starts_with("POST /api/pair/device/revoke-self "));
+        assert!(asked.contains("Bearer t1"), "{asked}");
+        assert_eq!(token().unwrap().as_deref(), Some("t2"));
     }
 
     #[tokio::test]

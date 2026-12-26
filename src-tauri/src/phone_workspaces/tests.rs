@@ -24,7 +24,10 @@ struct Fake {
     instead: Mutex<HashMap<&'static str, u16>>,
     posted: Mutex<Vec<Posted>>,
     status: AtomicU16,
-    unknown: AtomicBool,
+    /// Why no post reaches a workspace, when none does.
+    fails: Mutex<Option<fn() -> Failure>>,
+    /// Held while the workspaces are slow to answer an end.
+    slow: tokio::sync::Mutex<()>,
     polls: tokio::sync::Mutex<mpsc::UnboundedReceiver<String>>,
     answers: mpsc::UnboundedSender<(String, Value)>,
     open: AtomicUsize,
@@ -90,14 +93,15 @@ impl Posts for Arc<Fake> {
             .lock()
             .unwrap()
             .push((id.into(), address.into(), path, body));
-        let instead = self.instead.lock().unwrap().get(path).copied();
-        match self.unknown.load(Ordering::SeqCst) {
-            true => Err(Failure::Unknown),
-            false => {
-                let status = instead.unwrap_or_else(|| self.status.load(Ordering::SeqCst));
-                Ok((status, json!({})))
-            }
+        if path == END {
+            drop(self.slow.lock().await);
         }
+        if let Some(why) = *self.fails.lock().unwrap() {
+            return Err(why());
+        }
+        let instead = self.instead.lock().unwrap().get(path).copied();
+        let status = instead.unwrap_or_else(|| self.status.load(Ordering::SeqCst));
+        Ok((status, json!({})))
     }
 }
 
@@ -132,7 +136,8 @@ fn world(yes: bool) -> World {
         instead: Mutex::default(),
         posted: Mutex::default(),
         status: AtomicU16::new(200),
-        unknown: AtomicBool::new(false),
+        fails: Mutex::default(),
+        slow: tokio::sync::Mutex::default(),
         polls: tokio::sync::Mutex::new(polled),
         answers: answered,
         open: AtomicUsize::new(0),
@@ -502,6 +507,43 @@ async fn a_phones_end_is_over_once_no_invitation_is_open() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_phone_invited_again_while_its_end_is_under_way() {
+    let w = world(true);
+    w.let_in("Sam", &["acme"]).await;
+    tokio::time::sleep(INVITED_FOR).await;
+    let invites = async {
+        let slow = w.ends.slow.lock().await;
+        while w.posts_to(END).is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let acme = workspace("acme", "Acme");
+        let outcome = w.courier.invite(&phone("Sam"), &acme, "hash").await;
+        assert_eq!(outcome, Outcome::Invited);
+        drop(slow);
+    };
+    tokio::join!(invites, w.courier.end_gone(&[]));
+    assert_eq!(w.courier.kept.read().unwrap().len(), 1);
+    tokio::time::sleep(END_AGAIN).await;
+    w.courier.end_gone(&[]).await;
+    assert_eq!(w.posts_to(END).len(), 2);
+    assert!(w.courier.kept.read().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn requests_given_up_are_kept_only_for_so_long() {
+    let w = world(true);
+    let given_up = |n: usize| w.courier.cancel(("id-Sam".into(), format!("r{n}")));
+    for n in 0..MOST_REQUESTS + 3 {
+        assert_eq!(given_up(n).state, State::Gone);
+    }
+    let kept = || w.courier.requests.lock().unwrap().len();
+    assert_eq!(kept(), MOST_REQUESTS);
+    tokio::time::sleep(STANDS_FOR).await;
+    given_up(0);
+    assert_eq!(kept(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_workspace_that_cannot_be_told_is_said_once_in_the_end() {
     let w = world(true);
     w.let_in("Sam", &["acme"]).await;
@@ -547,6 +589,21 @@ async fn leaving_a_workspace_ends_its_phones_first() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn leaving_a_workspace_that_cannot_be_reached() {
+    let w = world(true);
+    for of in ["Sam", "Ash"] {
+        w.let_in(of, &["acme"]).await;
+    }
+    w.ends.posted.lock().unwrap().clear();
+    *w.ends.fails.lock().unwrap() = Some(|| Failure::Unreachable("no route".into()));
+    let left = left_with(&w.ends, &w.courier.kept, "acme", "https://acme.example").await;
+    let phones = ["Sam's iPhone", "Ash's iPhone"].map(String::from);
+    assert_eq!(left, Some(phones.to_vec()));
+    assert_eq!(w.posted().len(), 1);
+    assert!(w.courier.kept.read().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn leaving_a_workspace_signed_out_of_before() {
     let w = world(true);
     w.ends.status.store(401, Ordering::SeqCst);
@@ -561,7 +618,7 @@ async fn a_list_that_cannot_be_read_forgets_no_phone() {
     w.courier
         .connect(phone("Sam"), "r1".into(), vec![wanted("acme")]);
     w.settled("Sam", "r1").await;
-    w.ends.unknown.store(true, Ordering::SeqCst);
+    *w.ends.fails.lock().unwrap() = Some(|| Failure::Unknown);
     *w.ends.workspaces.lock().unwrap() = Err("locked".into());
     w.courier.end_gone(&[]).await;
     assert_eq!(w.courier.kept.read().unwrap().len(), 1);

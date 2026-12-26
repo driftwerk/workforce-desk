@@ -253,10 +253,6 @@ pub fn local_account(c: Connection) -> Option<HubAccount> {
 /// The longest name a workspace is kept by (as the page's `NAME_MAX`).
 pub const LABEL_MAX: usize = 60;
 
-pub fn save(paths: &Paths, label: &str, url: &str, token: &str) -> Result<HubRecord> {
-    save_with(&app_secrets(paths)?, paths, label, url, token)
-}
-
 pub(crate) fn save_with(
     secrets: &Secrets,
     paths: &Paths,

@@ -321,10 +321,6 @@ impl Kept {
         })
     }
 
-    fn remove(&self, one: &LetIn) -> eyre::Result<()> {
-        self.change(|kept| kept.retain(|k| !k.is(one)))
-    }
-
     fn tried(&self, one: &LetIn) -> eyre::Result<()> {
         self.change(|kept| {
             for k in kept.iter_mut().filter(|k| k.is(one)) {
@@ -423,9 +419,14 @@ impl<E: Ends> Courier<E> {
     }
 
     /// The request given up, unless it was answered: one that comes only
-    /// after this is never asked about.
+    /// after this is never asked about, nor any while so many are kept.
     fn cancel(&self, key: (String, String)) -> Standing {
         let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        requests.retain(|_, r| r.begun.elapsed() < STANDS_FOR);
+        let theirs = requests.keys().filter(|(of, _)| *of == key.0).count();
+        if theirs >= MOST_REQUESTS && !requests.contains_key(&key) {
+            return Standing::gone();
+        }
         let request = requests.entry(key).or_insert_with(|| Request {
             begun: Instant::now(),
             standing: watch::Sender::new(Standing::gone()),
@@ -580,21 +581,21 @@ impl<E: Ends> Courier<E> {
             workspace_name: shown(&workspace.name),
             tries: 0,
         };
+        let known_as = let_in.known_as();
+        let inviting = || {
+            let mut open = self.invited.lock().unwrap_or_else(|e| e.into_inner());
+            open.retain(|_, at| at.elapsed() < INVITED_FOR);
+            open.insert(known_as.clone(), Instant::now());
+        };
+        inviting();
         if let Err(e) = self.kept.add(&let_in) {
             tracing::warn!(error = %e, "a phone wasn't let in: Desk couldn't keep that it was");
             return Outcome::Refused;
         }
-        let known_as = let_in.known_as();
         let mut body = json!({ "secret_hash": secret_hash, "for": known_as });
         if let Some(id) = self.ends.known_by(&workspace.address).await {
             body["client_id"] = id.into();
         }
-        let inviting = || {
-            let mut invited = self.invited.lock().unwrap_or_else(|e| e.into_inner());
-            invited.retain(|_, at| at.elapsed() < INVITED_FOR);
-            invited.insert(known_as.clone(), Instant::now());
-        };
-        inviting();
         let answer = self
             .ends
             .post(&workspace.id, &workspace.address, VOUCH, body)
@@ -661,7 +662,9 @@ impl<E: Ends> Courier<E> {
             };
             tracing::info!(workspace = %gone.workspace, over, "a removed phone is signed out of a workspace");
             let noted = match over {
-                true if is_last => self.kept.remove(gone),
+                true if is_last => self.kept.change(|kept| {
+                    kept.retain(|k| !k.is(gone) || self.may_be_invited(&known_as));
+                }),
                 true => Ok(()),
                 false => self.kept.tried(gone),
             };
@@ -708,23 +711,29 @@ async fn left_with(ends: &impl Posts, kept: &Kept, id: &str, address: &str) -> O
         Vec::new()
     });
     let mut phones = Vec::new();
+    // Once it can't be reached, it isn't asked for each of the rest.
+    let mut is_reached = true;
     for one in let_in.into_iter().filter(|k| k.workspace == id) {
-        let body = json!({ "for": one.known_as() });
-        match ends.post(id, &one.address, END, body).await {
-            Ok((200..300, _)) => {}
-            _ if phones.contains(&one.phone_name) => {}
-            _ => phones.push(one.phone_name),
+        let is_over = is_reached && {
+            let body = json!({ "for": one.known_as() });
+            let answer = ends.post(id, &one.address, END, body).await;
+            is_reached = !matches!(answer, Err(Failure::Unreachable(_)));
+            matches!(answer, Ok((200..300, _)))
+        };
+        if !is_over && !phones.contains(&one.phone_name) {
+            phones.push(one.phone_name);
         }
     }
-    let is_told = match ends.post(id, address, REVOKE_SELF, json!({})).await {
-        Ok((200..300, _)) => true,
-        // Signed out there already: only phones are left to say.
-        Ok((401, _)) | Err(Failure::Unknown) => phones.is_empty(),
-        why => {
-            tracing::warn!(workspace = id, ?why, "a workspace wasn't told Desk left it");
-            false
-        }
-    };
+    let is_told = is_reached
+        && match ends.post(id, address, REVOKE_SELF, json!({})).await {
+            Ok((200..300, _)) => true,
+            // Signed out there already: only phones are left to say.
+            Ok((401, _)) | Err(Failure::Unknown) => phones.is_empty(),
+            why => {
+                tracing::warn!(workspace = id, ?why, "a workspace wasn't told Desk left it");
+                false
+            }
+        };
     if let Err(e) = kept.change(|kept| kept.retain(|k| k.workspace != id)) {
         tracing::warn!(error = %e, "the phones of a workspace Desk left are still kept");
     }

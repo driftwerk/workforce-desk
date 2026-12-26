@@ -1,3 +1,4 @@
+import { phonesUntold } from "../platform";
 import { samePlace } from "./address";
 import type { PendingStore } from "./pairing";
 
@@ -38,6 +39,17 @@ export const keepUntold = (store: PendingStore, next: Untold): Untold[] => {
   const all = [...kept.filter((u) => !isSame(u, next)), { ...next, phones: [...phones] }];
   store.set(KEY, all);
   return all;
+};
+
+/** Keeps the removed phones that a workspace couldn't be told of, which Desk
+ *  says once: all there is to read. */
+export const gatherUntold = async (store: PendingStore): Promise<Untold[]> => {
+  try {
+    for (const gone of await phonesUntold()) keepUntold(store, { ...gone, phonesOnly: true });
+  } catch (e) {
+    console.warn("the phones a workspace may still have couldn't be read:", e);
+  }
+  return readUntold(store);
 };
 
 const host = (url: string): string => url.replace(/^https?:\/\//, "");

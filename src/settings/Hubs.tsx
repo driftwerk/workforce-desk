@@ -4,11 +4,11 @@ import type { HubAccount } from "../chat/types";
 import { PairHub } from "../hubs/PairHub";
 import { capName, samePlace } from "../hubs/address";
 import { whoAmI, type Who } from "../hubs/pairing";
-import { dropUntold, keepUntold, readUntold, untoldWords } from "../hubs/untold";
+import { dropUntold, gatherUntold, keepUntold, readUntold, untoldWords } from "../hubs/untold";
 import { ProblemNote } from "../ui/ProblemNote";
 import { explain } from "../ui/problem";
 import { useDesk } from "../hub/store";
-import { hubAccounts, phonesUntold, removeHub, renameHub } from "../platform";
+import { hubAccounts, removeHub, renameHub } from "../platform";
 import { deskState } from "../restore/boot";
 import { WorkspaceRoute } from "../hubs/RunMyWorkOn";
 
@@ -53,12 +53,7 @@ export function Hubs() {
   }, [revisions]);
 
   useEffect(() => {
-    phonesUntold().then(
-      (phones) => {
-        for (const gone of phones) setUntold(keepUntold(deskState, { ...gone, phonesOnly: true }));
-      },
-      (e: unknown) => console.warn("the phones a workspace may still have couldn't be read:", e),
-    );
+    void gatherUntold(deskState).then(setUntold);
   }, []);
 
   const rename = async (hub: HubAccount, label: string) => {
