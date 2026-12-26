@@ -101,6 +101,7 @@ impl App {
             (Name::Desk, "{}"),
             (Name::Chat, "[]"),
             (Name::Outbox, outbox),
+            (Name::Line, outbox),
         ] {
             self.computers.save(id, name, value).unwrap();
         }
@@ -170,18 +171,20 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
     assert_ne!(before, again);
     let all = app.until(|all| all.len() == 1 && all[0].id == again).await;
     assert_eq!(all[0].name, "Work");
-    let outbox = app.computers.read(again, Name::Outbox).unwrap().unwrap();
-    let outbox: Vec<Value> = serde_json::from_str(&outbox).unwrap();
-    let states = outbox.iter().map(|m| m["state"].as_str().unwrap());
-    assert_eq!(
-        states.collect::<Vec<_>>(),
-        ["waiting", "kept", "stopped", "unsure", "unsure"]
-    );
-    assert!(outbox.iter().all(|m| m.get("why").is_none()));
+    for name in Name::WRITTEN {
+        let outbox = app.computers.read(again, name).unwrap().unwrap();
+        let outbox: Vec<Value> = serde_json::from_str(&outbox).unwrap();
+        let states = outbox.iter().map(|m| m["state"].as_str().unwrap());
+        assert_eq!(
+            states.collect::<Vec<_>>(),
+            ["waiting", "kept", "stopped", "unsure", "unsure"]
+        );
+        assert!(outbox.iter().all(|m| m.get("why").is_none()));
+        assert!(!app.has(before, name));
+    }
     assert!(!app.has(again, Name::Chat));
     let introduced = phone.desk.introduced.lock().unwrap().clone();
     assert_eq!(introduced[0], introduced[1]);
-    assert!(!app.has(before, Name::Outbox));
     assert_eq!(phone.items(), 2);
 }
 
@@ -233,8 +236,8 @@ async fn what_was_never_sent_is_counted_as_it_is_erased() {
     app.save_all(id);
     app.computers.reconnect(id).unwrap();
     let computer = app.until_link(LinkState::Removed).await;
-    assert_eq!((computer.unsent, computer.unsure), (1, 2));
-    for name in [Name::Desk, Name::Chat, Name::Outbox] {
+    assert_eq!((computer.unsent, computer.unsure), (2, 4));
+    for name in [Name::Desk, Name::Chat, Name::Outbox, Name::Line] {
         assert!(!app.has(id, name), "{name:?}");
     }
 }
@@ -438,7 +441,7 @@ async fn what_came_from_one_not_heard_from_goes_in_fourteen_counted_days() {
     app.computers.came_forward();
     assert!(!app.has(id, Name::Chat));
     assert!(!app.has(id, Name::Desk));
-    assert!(app.has(id, Name::Outbox));
+    assert!(Name::WRITTEN.into_iter().all(|name| app.has(id, name)));
     assert_eq!(app.now(), Some(1));
 }
 

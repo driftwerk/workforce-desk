@@ -8,6 +8,7 @@ import { leftIn } from "../outbox";
 import { setOf, useSpeech } from "../speech";
 import { chooseTheme, useLooks, type Choice } from "../theme";
 import { NO_MESSAGES, useChats } from "../chat";
+import { useTells } from "../tell";
 import { Bar, Button, NameField, Problem, Sheet } from "../ui";
 import { linkWords, lostWords, standWords } from "../words";
 import { WorkspaceList } from "./Workspaces";
@@ -100,7 +101,9 @@ function VoiceRow() {
 function ComputerSheet({ computer, onClose }: { computer: Computer; onClose: () => void }) {
   const [removing, setRemoving] = useState(false);
   const { busy, problem, change } = useChange(onClose);
-  const lost = useChats((s) => lostWords(leftIn(s.outboxes[computer.id] ?? NO_MESSAGES)));
+  const toAgents = useChats((s) => s.outboxes[computer.id] ?? NO_MESSAGES);
+  const toSessions = useTells((s) => s.boxes[computer.id] ?? NO_MESSAGES);
+  const lost = lostWords(leftIn([...toAgents, ...toSessions]));
   if (removing)
     return (
       <Sheet title={`Remove ${computer.name}?`} onClose={onClose}>

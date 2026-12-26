@@ -15,16 +15,21 @@ pub enum Name {
     Desk,
     Chat,
     Outbox,
+    /// What the person wrote to sessions, still to be sent.
+    Line,
 }
 
 impl Name {
-    const ALL: [Self; 3] = [Self::Desk, Self::Chat, Self::Outbox];
+    const ALL: [Self; 4] = [Self::Desk, Self::Chat, Self::Outbox, Self::Line];
+    /// What the person wrote and is still to be sent.
+    pub(crate) const WRITTEN: [Self; 2] = [Self::Outbox, Self::Line];
 
     fn file(self) -> &'static str {
         match self {
             Self::Desk => "desk",
             Self::Chat => "chat",
             Self::Outbox => "outbox",
+            Self::Line => "line",
         }
     }
 }
@@ -140,7 +145,7 @@ impl Saved {
     pub(crate) fn forget_received(&self, place: Uuid) -> io::Result<()> {
         Name::ALL
             .into_iter()
-            .filter(|name| *name != Name::Outbox)
+            .filter(|name| !Name::WRITTEN.contains(name))
             .try_for_each(|name| gone(fs::remove_file(self.path(place, name))))
     }
 
@@ -272,13 +277,16 @@ mod tests {
         let (_folder, saved, key) = saved();
         for computer in [MAC, OTHER] {
             saved.write(computer, Name::Desk, &key, "desk").unwrap();
-            saved.write(computer, Name::Outbox, &key, "[]").unwrap();
+            for name in Name::WRITTEN {
+                saved.write(computer, name, &key, "[]").unwrap();
+            }
         }
         saved.forget_received(MAC).unwrap();
         assert_eq!(saved.read(MAC, Name::Desk, &key).unwrap(), None);
-        assert!(saved.read(MAC, Name::Outbox, &key).unwrap().is_some());
+        let has = |name| saved.read(MAC, name, &key).unwrap().is_some();
+        assert!(Name::WRITTEN.into_iter().all(has));
         saved.forget(MAC).unwrap();
-        assert_eq!(saved.read(MAC, Name::Outbox, &key).unwrap(), None);
+        assert!(!Name::WRITTEN.into_iter().any(has));
         assert!(saved.read(OTHER, Name::Desk, &key).unwrap().is_some());
         saved.forget_all().unwrap();
         saved.forget_all().unwrap();

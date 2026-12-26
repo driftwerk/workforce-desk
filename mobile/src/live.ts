@@ -21,6 +21,7 @@ import { leaveComputer } from "./nav";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
+import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
@@ -81,6 +82,9 @@ interface Live {
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
+
+/** The sessions' side of a computer's hub. */
+export const deskAt = (hub: HubRef): DeskHub => new DeskHub(pairedHub(hub));
 
 interface Followed {
   isWorkspace: boolean;
@@ -200,7 +204,7 @@ export const readNeeds = async (id: string, floor = readFloor(id)): Promise<bool
 const readSessions = reading("the sessions", async (hub) => {
   const known = () => useLive.getState().desks[hub.id]?.sessions;
   const before = known();
-  const sessions = await new DeskHub(pairedHub(hub)).sessions();
+  const sessions = await deskAt(hub).sessions();
   return known() === before ? { sessions: apply({}, { type: "snapshot", sessions, restore: [], rooms: [] }) } : {};
 });
 
@@ -251,11 +255,15 @@ const hearComputer = (computer: Computer): (() => void) => {
     clearTimeout(returned);
     const floor = readFloor(computer.id);
     void floor.then(() => resumeChats(computer.id));
+    resumeTells(computer.id);
     void readNeeds(computer.id, floor);
     void readAgents(computer.id);
   };
-  const stopEvents = new DeskHub(pairedHub(hub)).events(
-    (e) => patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) })),
+  const stopEvents = deskAt(hub).events(
+    (e) => {
+      if (e.type === "line") heardLine(computer.id, e.message, e.removed);
+      else patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) }));
+    },
     (sessions) => freshen(computer.id, { sessions }),
   );
   const link = new HubLink(
@@ -395,8 +403,9 @@ const begin = async (id: string, isWorkspace: boolean): Promise<void> => {
     desks: kept || isWorkspace ? { ...desks, [id]: { ...kept, ...desks[id], ...(isWorkspace ? { isWorkspace } : {}) } } : desks,
     restored: { ...restored, [id]: true },
   }));
-  await restoreChat(id, kept);
+  await Promise.all([restoreChat(id, kept), restoreTells(id)]);
   resumeChats(id);
+  resumeTells(id);
 };
 
 const rest = (id: string, entry: Followed): void => {
@@ -414,6 +423,7 @@ const forget = (id: string): void => {
   forgetSaves(id);
   forgetChats(id);
   forgetTalks(id);
+  forgetTells(id);
   leaveComputer(id);
   useLive.setState(({ desks, restored, fresh, answers }) => ({
     desks: without(desks, (k) => k === id),
@@ -514,5 +524,14 @@ export const decide = (id: string, key: string, at: DecideRef, choice: Choice): 
 
 export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promise<boolean> =>
   giving(id, key, (c) => needsOf(hubOf(c)).act(item.id, { ...act, revision: item.revision }));
+
+/** Answers what a session asked on its line, the question `ask`: the first
+ *  answer it gets is the one that counts. */
+export const answerAsk = (id: string, key: string, ask: string, text: string): Promise<boolean> =>
+  giving(id, key, (c) => deskAt(hubOf(c)).answerLine(ask, text));
+
+/** Leaves unanswered what a session asked on its line, or as its turn ended. */
+export const dismissAsk = (id: string, key: string, asked: { ask: string } | { session: string }): Promise<boolean> =>
+  giving(id, key, (c) => ("ask" in asked ? deskAt(hubOf(c)).dismissLine(asked.ask) : deskAt(hubOf(c)).dismissAsked(asked.session)));
 
 export const heardNews = (): void => useLive.setState({ news: null });

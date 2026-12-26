@@ -1,19 +1,44 @@
-import { Fragment, memo, useEffect, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import { heldFor, lookOf } from "../../../src/floor/background";
 import { clock, dayClock } from "../../../src/floor/time";
-import type { Session } from "../../../src/hub/types";
+import type { LineMessage, Need, Session } from "../../../src/hub/types";
+import { deliveryText } from "../../../src/line/rows";
+import { Composer } from "../Composer";
 import { useComputer } from "../computers";
 import { Icon } from "../icons";
 import { keyOf } from "../keys";
 import { useLive } from "../live";
 import { Day, daysOver, Log } from "../Log";
 import type { Computer } from "../native";
-import { push } from "../nav";
+import { isBehind, isTheirs, type Outbox, type Outgoing } from "../outbox";
 import { leaveTalk, NO_TALK, readTalk, readTalkBefore, useTalks, whyUnread, type Said } from "../talk";
-import { Bar, Button, Empty, Mark, TroubleCard } from "../ui";
-import { titleOf, waitingOn } from "../waiting";
+import {
+  askedRef,
+  boxFor,
+  canStartAgain,
+  canStop,
+  draftTell,
+  isAnswered,
+  isWaiting,
+  leaveTell,
+  readLine,
+  shownRows,
+  startAgain,
+  stopSession,
+  tell,
+  tellAgain,
+  tellNow,
+  theirWords,
+  unfound,
+  useTells,
+  whyNotTold,
+} from "../tell";
+import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
+import { LinkButton, OutgoingWords, STANDS } from "../Unsent";
+import { repliesTo, waitingOn } from "../waiting";
 import { Markdown } from "../Markdown";
 import { lineOf } from "../words";
+import { Card } from "./Needs";
 import { nameOf } from "./Sessions";
 
 const Part = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -29,6 +54,7 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
   const desk = useLive((s) => s.desks[id]);
   const fresh = useLive((s) => !!s.fresh[id]?.sessions);
   const asked = useLive((s) => s.fresh[id]?.needs === "read");
+  const tells = useTells();
   const s = desk?.sessions?.[sessionId];
   if (!computer) return null;
   if (!s)
@@ -41,19 +67,25 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
   const waits = waitingOn(id, desk).find((w) =>
     w.from === "floor" ? w.need.who.kind === "session" && w.need.who.id === s.id : w.item.session === s.id,
   );
+  const need = waits?.from === "floor" ? waits.need : undefined;
+  const isGiven = !!need && !!repliesTo(need) && isAnswered(tells, askedRef(id, need));
   const held = heldFor(s);
+  const name = nameOf(s);
+  const stops = fresh && canStop(s, need);
   return (
     <main className="screen chat">
-      <Bar title={nameOf(s)} note={`${lineOf(s, fresh)} · ${computer.name}`} mark={<Mark name={nameOf(s)} engine={s.engine} look={fresh ? lookOf(s) : undefined} small />} />
+      <Bar
+        title={name}
+        note={`${lineOf(s, fresh)} · ${computer.name}`}
+        mark={<Mark name={name} engine={s.engine} look={fresh ? lookOf(s) : undefined} small />}
+        action={stops && <StopButton at={keyOf(id, s.id)} name={name} need={need} asks={s.state === "blocked"} />}
+      />
       <TroubleCard computer={computer} strip />
-      {waits && (
-        <section className={asked ? "card asks" : "card asks past"}>
+      {waits && !isGiven && (
+        <div className="asked-here">
           {!asked && <p className="muted">When it was last seen, it asked:</p>}
-          <p>{titleOf(waits)}</p>
-          <Button kind={asked ? "main" : undefined} onPress={() => push({ page: "need", computer: id, key: waits.key })}>
-            Look at what it asks
-          </Button>
-        </section>
+          <Card key={waits.key} waiting={waits} computer={computer} now={asked} inSession />
+        </div>
       )}
       {!waits && fresh && held && (
         <section className="card asks">
@@ -74,7 +106,88 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
         </div>
       </details>
       <SessionTalk computer={computer} session={s} fresh={fresh} />
+      <Writing computer={computer} session={s} need={isGiven ? undefined : need} />
     </main>
+  );
+}
+
+/** Stops what a session does now, once the person has said so. */
+function StopButton({ at, name, need, asks }: { at: string; name: string; need: Need | undefined; asks: boolean }) {
+  const [asked, ask] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <IconButton icon="stop" label={`Stop ${name}`} disabled={busy} onPress={() => ask(true)} />
+      {asked && (
+        <Sheet title={`Stop ${name}?`} onClose={() => ask(false)}>
+          <p>{asks ? "What it asks goes unanswered. Then write to it here." : "It stops what it’s doing now. You can write to it here after."}</p>
+          <Button
+            kind="danger"
+            onPress={() => {
+              ask(false);
+              setBusy(true);
+              void stopSession(at, need).finally(() => setBusy(false));
+            }}
+          >
+            Stop
+          </Button>
+          <Button onPress={() => ask(false)}>Let it carry on</Button>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+/** Where the person writes to a session, which answers what it ended its
+ *  turn on (`need`); or why they can't. */
+function Writing({ computer, session: s, need }: { computer: Computer; session: Session; need: Need | undefined }) {
+  const key = keyOf(computer.id, s.id);
+  const text = useTells((t) => t.drafts[key] ?? "");
+  const problem = useTells((t) => t.problems[key]);
+  const [starting, setStarting] = useState(false);
+  const why = whyNotTold(s, computer);
+  const to = need && repliesTo(need);
+  const answers = to && "session" in to ? askedRef(computer.id, need) : undefined;
+  return (
+    <>
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      {!why && canStartAgain(s) && (
+        <div className="strip">
+          <p>It isn’t running. It reads what you write once it runs again.</p>
+          {computer.mayRun && (
+            <Button
+              busy={starting}
+              disabled={computer.link !== "online"}
+              onPress={() => {
+                setStarting(true);
+                void startAgain(key).finally(() => setStarting(false));
+              }}
+            >
+              Start it again
+            </Button>
+          )}
+        </div>
+      )}
+      {why ? (
+        <p className="strip" role="status">
+          {why}
+        </p>
+      ) : (
+        <Composer
+          label={`${answers ? "Answer" : "Message"} ${nameOf(s)}`}
+          text={text}
+          onText={(words) => draftTell(key, words)}
+          onSend={() => {
+            draftTell(key, "");
+            void tell(key, text, answers);
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -100,10 +213,19 @@ function SessionTalk({ computer, session: s, fresh }: { computer: Computer; sess
     return () => clearInterval(timer);
   }, [key, listening]);
 
+  useEffect(() => {
+    if (online) void readLine(key);
+  }, [key, online, s.state]);
+
   const messages = read?.messages ?? [];
   const days = daysOver(messages);
+  const boxes = useTells((t) => t.boxes);
+  const had = useTells((t) => t.had[key]);
+  const sent = useTells((t) => t.sent[key]);
+  const box = unfound(boxFor(boxes, key), had);
+  const rows = shownRows(had, sent, theirWords(messages));
   return (
-    <Log label={`Conversation in ${nameOf(s)}`}>
+    <Log label={`Conversation in ${nameOf(s)}`} own={box.at(-1)?.id}>
       {read?.before && online && <Button onPress={() => void readTalkBefore(key)}>Earlier messages</Button>}
       {messages.map((m, i) => (
         <Fragment key={m.id}>
@@ -123,9 +245,52 @@ function SessionTalk({ computer, session: s, fresh }: { computer: Computer; sess
           {problem.retry && <Button onPress={() => void readTalk(key)}>Try again</Button>}
         </div>
       )}
+      {rows.map((m) => (
+        <Taken key={m.id} at={key} message={m} online={online} />
+      ))}
+      {box.map((m) => (
+        <Told key={m.id} at={key} message={m} box={box} computer={computer} />
+      ))}
     </Log>
   );
 }
+
+/** A message that its computer has, and that the conversation doesn't show
+ *  yet. */
+function Taken({ at, message: m, online }: { at: string; message: LineMessage; online: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const goesNow = isWaiting(m) && m.actions?.includes("send_now");
+  return (
+    <OutgoingWords text={m.text} stands={m.delivery === "delivered" ? STANDS.kept : deliveryText(m, Date.now())} isProblem={!isWaiting(m) && m.delivery !== "delivered"}>
+      {goesNow && (
+        <LinkButton
+          disabled={busy || !online}
+          onPress={() => {
+            setBusy(true);
+            void tellNow(at, m.id).finally(() => setBusy(false));
+          }}
+        >
+          Send now
+        </LinkButton>
+      )}
+    </OutgoingWords>
+  );
+}
+
+const toldWords = (m: Outgoing, computer: Computer, behind: boolean): string => {
+  if (behind) return "Waiting for the one above";
+  if (m.state === "waiting" && computer.link !== "online") return `Waiting to send: it goes when ${computer.name} is back`;
+  if (m.state === "waiting" && m.tried) return "Seeing whether it arrived…";
+  return m.why ? `${STANDS[m.state]}: ${m.why}` : STANDS[m.state];
+};
+
+/** A message that isn't known to have reached its computer. */
+const Told = ({ at, message: m, box, computer }: { at: string; message: Outgoing; box: Outbox; computer: Computer }) => (
+  <OutgoingWords text={m.text} stands={toldWords(m, computer, isBehind(box, m))} isProblem={isTheirs(m)}>
+    {isTheirs(m) && <LinkButton onPress={() => void tellAgain(at, m.id)}>Try again</LinkButton>}
+    {(isTheirs(m) || (m.state === "waiting" && !m.tried)) && <LinkButton onPress={() => void leaveTell(at, m.id)}>{m.state === "unsure" ? "Leave it" : "Don’t send"}</LinkButton>}
+  </OutgoingWords>
+);
 
 /** The ends of the conversation, as its computer's sessions list has them. */
 const LastKnown = ({ session: s }: { session: Session }) => (

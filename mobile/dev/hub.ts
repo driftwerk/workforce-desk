@@ -1,7 +1,8 @@
-import type { BossView, DecideRef, FloorView, Need, Session, Work } from "../../src/hub/types";
+import type { BossView, DecideRef, FloorView, LineMessage, Need, Session, Work } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { HubMessage } from "../../src/chat/history";
 import type { Said } from "../src/talk";
+import { tells } from "./data";
 import type { Reply, Say, StubHub } from "./native";
 
 /** What a computer's hub holds for one person. */
@@ -18,6 +19,8 @@ export interface Person {
   agents: { id: string; name: string; default: boolean; takesPhoneMessages?: boolean }[];
   /** What was said in each session, by its id. */
   talks: Record<string, Said[]>;
+  /** Each session's line, by its id. */
+  lines: Record<string, LineMessage[]>;
   /** Who works on what now. */
   working: Work[];
 }
@@ -33,6 +36,8 @@ const refused = (status: number, error: string, code?: string): Reply => ({ stat
 export class SharedHub {
   /** What it does with the next messages, in place of keeping them. */
   readonly says: (Reply | "lost" | "keptButLost")[] = [];
+  /** What it does with the next messages to a session, or answers to one. */
+  readonly tells: (Reply | "lost" | "keptButLost")[] = [];
   /** Requests it takes Face ID to allow. */
   readonly needFaceId = new Set<string>();
   /** What it answers a route (`GET /api/desk/floor`) with, whatever it holds. */
@@ -124,6 +129,75 @@ export class SharedHub {
     return ok({ kept: true });
   }
 
+  /** How message `id` on `session`'s line stands now, or a new one. */
+  tellLine(person: string, session: string, message: LineMessage): LineMessage {
+    const was = this.people[person]!.lines[session] ?? [];
+    const now = was.some((m) => m.id === message.id) ? was.map((m) => (m.id === message.id ? message : m)) : [...was, message];
+    this.change(person, ({ lines }) => ({ lines: { ...lines, [session]: now } }));
+    this.listeners.get(person)?.forEach(({ path, say }) => path === "/api/desk/events" && say({ type: "line", message }));
+    return message;
+  }
+
+  /** Does `act` with what the person gave a session, as the next of `tells`
+   *  has it. */
+  private taking(act: () => Reply): Reply {
+    const next = this.tells.shift();
+    if (next === "lost") throw "The connection was lost.";
+    if (next && next !== "keptButLost") return next;
+    const done = act();
+    if (next === "keptButLost") throw "The connection was lost.";
+    return done;
+  }
+
+  private answerLine(person: string, ask: string, act: string, text: string): Reply {
+    const { needs, sessions, lines } = this.people[person]!;
+    if (act === "now") {
+      const at = sessions.find((s) => lines[s.id]?.some((m) => m.id === ask))!.id;
+      const message = lines[at]!.find((m) => m.id === ask)!;
+      return ok(this.tellLine(person, at, { ...message, waiting: "next_call", actions: [] }));
+    }
+    const need = needs.find((n) => n.id === `line:${ask}`);
+    if (!need) return refused(409, "Already answered.");
+    this.change(person, () => ({ needs: needs.filter((n) => n !== need) }));
+    return ok(act === "answer" ? this.tellLine(person, need.who.id, tells(`answer-${ask}`, need.who.id, text, { kind: "answer" })) : tells(ask, need.who.id, need.ask));
+  }
+
+  private ofSession(person: string, method: string, id: string, act: string, body: unknown): Reply {
+    const { sessions, lines, needs } = this.people[person]!;
+    const session = sessions.find((s) => s.id === id);
+    if (!session) return refused(404, "There's no such session.");
+    const turn = (change: Partial<Session>): Reply => {
+      this.change(person, () => ({
+        sessions: sessions.map((s) => (s === session ? { ...s, ...change } : s)),
+        needs: needs.filter((n) => n.who.id !== id || !/^(wait|question):/.test(n.id)),
+      }));
+      return ok({ ...session, ...change });
+    };
+    switch (`${method} ${act}`) {
+      case "GET line":
+        return ok(lines[id] ?? []);
+      case "POST line":
+        return this.taking(() => {
+          const { text } = body as { text: string };
+          const isBusy = session.state === "working";
+          const row = tells(`${id}-line-${(lines[id] ?? []).length}`, id, text, {
+            delivery: session.live ? "queued" : "held",
+            ...(isBusy ? { waiting: "working" as const, actions: ["send_now" as const] } : {}),
+          });
+          if (needs.some((n) => n.who.id === id && n.id.startsWith("question:"))) turn({ state: "working" });
+          return { status: 201, body: this.tellLine(person, id, row) };
+        });
+      case "POST interrupt":
+        return turn({ state: "done", pending: null, currentTool: null });
+      case "POST asked/dismiss":
+        return turn({ state: "done" });
+      case "POST resume":
+        return turn({ state: "idle", live: true });
+      default:
+        return refused(403, "This phone can't do that.", "phone_not_allowed");
+    }
+  }
+
   private decide(person: string, { at, choice }: { at: DecideRef; choice: string }): Reply {
     const { revision, ...asked } = at as DecideRef & { revision?: string };
     const same = (n: Need) => n.answer.kind === "decide" && JSON.stringify(n.answer.at) === JSON.stringify(asked);
@@ -179,6 +253,10 @@ export class SharedHub {
       this.change(person, ({ items }) => ({ items: items.flatMap((i) => (i !== item ? [i] : settles ? [{ ...i, ...settles }] : [])) }));
       return ok({ item });
     }
+    const ask = /^POST \/api\/desk\/line\/([^/]+)\/(answer|dismiss|now)$/.exec(route);
+    if (ask) return this.taking(() => this.answerLine(person, ask[1]!, ask[2]!, (body as { text?: string } | undefined)?.text ?? ""));
+    const own = /^\/api\/desk\/sessions\/([^/]+)\/(line|interrupt|resume|asked\/dismiss)$/.exec(pathname);
+    if (own) return this.ofSession(person, method, decodeURIComponent(own[1]!), own[2]!, body);
     const talk = /^GET \/api\/desk\/sessions\/([^/]+)\/conversation$/.exec(route);
     if (talk) return this.talk(person, decodeURIComponent(talk[1]!), searchParams);
     if (route === "GET /api/desk/sessions") return ok(mine.sessions);

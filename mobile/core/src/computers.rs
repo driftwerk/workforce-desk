@@ -239,23 +239,22 @@ impl Computers {
             #[serde(default)]
             tried: bool,
         }
-        self.saved
-            .read(record.id, Name::Outbox, &record.key)
-            .ok()
+        let written: Vec<Outgoing> = Name::WRITTEN
+            .into_iter()
+            .filter_map(|name| self.saved.read(record.id, name, &record.key).ok().flatten())
+            .filter_map(|outbox| serde_json::from_str::<Vec<Outgoing>>(&outbox).ok())
             .flatten()
-            .and_then(|outbox| serde_json::from_str::<Vec<Outgoing>>(&outbox).ok())
-            .map_or_else(Unsent::default, |outbox| {
-                let count = |tried: bool| {
-                    let left = outbox.iter();
-                    let left = left.filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"));
-                    let left = left.filter(|m| m.tried == tried).count();
-                    u32::try_from(left).unwrap_or(u32::MAX)
-                };
-                Unsent {
-                    never: count(false),
-                    unsure: count(true),
-                }
-            })
+            .collect();
+        let count = |tried: bool| {
+            let left = written.iter();
+            let left = left.filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"));
+            let left = left.filter(|m| m.tried == tried).count();
+            u32::try_from(left).unwrap_or(u32::MAX)
+        };
+        Unsent {
+            never: count(false),
+            unsure: count(true),
+        }
     }
 
     fn count(&self, kept: &mut Kept) {
@@ -449,7 +448,7 @@ impl Computers {
             .collect();
         for old in &before {
             record.take_over(old);
-            self.move_outbox(old, &record)
+            self.move_written(old, &record)
                 .map_err(|why| why.to_string())?;
         }
         self.records
@@ -468,13 +467,13 @@ impl Computers {
     }
 
     /// What the person wrote before pairing again is still to be sent.
-    fn move_outbox(&self, from: &Record, to: &Record) -> std::io::Result<()> {
-        match self.saved.read(from.id, Name::Outbox, &from.key)? {
-            Some(outbox) => self
-                .saved
-                .write(to.id, Name::Outbox, &to.key, &doubted(outbox)),
-            None => Ok(()),
-        }
+    fn move_written(&self, from: &Record, to: &Record) -> std::io::Result<()> {
+        Name::WRITTEN.into_iter().try_for_each(|name| {
+            match self.saved.read(from.id, name, &from.key)? {
+                Some(outbox) => self.saved.write(to.id, name, &to.key, &doubted(outbox)),
+                None => Ok(()),
+            }
+        })
     }
 
     pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {

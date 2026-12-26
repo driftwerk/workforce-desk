@@ -116,6 +116,19 @@ const COMPUTER_ONLY: ReadonlySet<DecideRef["kind"]> = new Set(["prompt", "config
  *  allowing it would answer nothing. */
 const isQuestion = (need: Need): boolean => need.kind === "question" || !!need.options?.length;
 
+/** Whether a session asks it in its terminal, where it is answered in words
+ *  or by a choice of its own. */
+export const asksInTerminal = (need: Need): boolean => need.who.kind === "session" && need.answer.kind !== "reply" && isQuestion(need);
+
+const LINE = "line:";
+
+/** Where words answer `need`: a question on a session's line, by its id, or
+ *  the session itself, as it ended its turn on one. */
+export const repliesTo = ({ id, who, answer }: Need): { ask: string } | { session: string } | null => {
+  if (answer.kind !== "reply" || who.kind !== "session") return null;
+  return id.startsWith(LINE) ? { ask: id.slice(LINE.length) } : { session: who.id };
+};
+
 const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" | "codex" }> => at.kind === "session" || at.kind === "codex";
 
 /** Whether a session asks for more than the phone knows it can show. */

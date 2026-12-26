@@ -5,13 +5,14 @@ import type { Need, ShownRequest } from "../../../src/hub/types";
 import { backAt } from "../../../src/needs/words";
 import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
-import { leaveNeed } from "../nav";
+import { leaveNeed, showSession } from "../nav";
 import { Still } from "../Still";
 import { Bar, Button, Empty, Foot } from "../ui";
+import { ReplyOptions, ReplyWords } from "../Replies";
 import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, Wake, type Giving } from "../ItemAnswers";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameAmong, usePlaces } from "../places";
-import { allOn, answerTo, askedBy, askedOf, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, putOffBy, sameAsk, titleOf, tooLongHere, toneOf, wordsOf, type Waiting } from "../waiting";
+import { allOn, answerTo, askedBy, asksInTerminal, askedOf, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, putOffBy, repliesTo, sameAsk, titleOf, tooLongHere, toneOf, wordsOf, type Waiting } from "../waiting";
 
 /** What its page shows of what it asks, as it is. */
 const valuesOf = (w: Waiting): string[] => (w.from === "list" ? [] : (w.need.request?.fields.map((f) => f.value) ?? (w.command ? [w.command] : [])));
@@ -58,6 +59,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
   };
   const putOff = putOffBy(now ?? shown);
   const words = wordsOf(shown, valuesOf(shown));
+  const replies = !changed && !isWorkspace(place) && !putOff && shown.from === "floor" && repliesTo(shown.need);
   return (
     <main className="screen footed">
       <Bar title={askedBy(shown)} note={name} />
@@ -70,7 +72,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
       </div>
       <h2 className="ask">{titleOf(shown)}</h2>
       {words && <p className="own-words">{words}</p>}
-      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} /> : <ItemWords item={shown.item} />}
+      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} listed={!replies || (!isWorkspace(place) && place.mayRun === false && "session" in replies)} /> : <ItemWords item={shown.item} />}
       {how?.state === "failed" && (
         <p className="problem" role="alert">
           {how.why}
@@ -96,17 +98,20 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
         )}
       </Still>
+      {replies && shown.from === "floor" && <ReplyWords computer={place} need={shown.need} at={needKey} giving={giving} />}
     </main>
   );
 }
 
-function FloorNeed({ need, command }: { need: Need; command: string | null }) {
+/** What `need` asks, with its options `listed` where they aren't answers to
+ *  give here. */
+function FloorNeed({ need, command, listed }: { need: Need; command: string | null; listed: boolean }) {
   const from = cameFrom(need);
   return (
     <>
       {need.request ? <Request request={need.request} /> : command && <pre className="command">{command}</pre>}
       {need.why && <p className="muted">{need.why}</p>}
-      {!!need.options?.length && (
+      {listed && !!need.options?.length && (
         <ul className="options">
           {need.options.map((o) => (
             <li key={o} className="card">
@@ -169,11 +174,15 @@ export const shownWhole = (need: Need, command: string | null): boolean => {
   return !need.request?.hidden && fields.every((f) => f.name === "command" && short(f.value)) && (command === null || short(command));
 };
 
+const IN_WORDS = "Stop it, then answer in your own words.";
+
 /** Why it takes the computer, or its terminal, when allowing or answering
  *  it does. */
-export const onlyThere = (need: Need, name: string, how: Answered | undefined): string | null => {
+const onlyThere = (need: Need, { name, mayRun }: Computer, how: Answered | undefined): string | null => {
   if (how?.state === "useComputer") return how.why;
   const there = `Answer it in Desk on ${name}.`;
+  if (repliesTo(need)) return null;
+  if (asksInTerminal(need) && mayRun !== false) return IN_WORDS;
   if (need.answer.kind === "terminal" || (need.who.kind === "session" && (need.kind === "question" || !!need.options?.length)))
     return `Answer it in its terminal on ${name}.`;
   if (need.answer.kind === "reply" || need.options?.length) return there;
@@ -202,7 +211,7 @@ export function FloorAnswers({
   giving: Giving;
   inline?: boolean;
 }) {
-  const why = onlyThere(need, computer.name, how);
+  const why = onlyThere(need, computer, how);
   const offers = offersOf(need).filter((o) => !why || o.choice !== "allow");
   const asked = need.answer.kind === "decide" ? need.answer.at : null;
   const foot = useRef<HTMLElement>(null);
@@ -222,6 +231,8 @@ export function FloorAnswers({
   return (
     <>
       {why && <TakesComputer inline={inline}>{why}</TakesComputer>}
+      {repliesTo(need) && <ReplyOptions computer={computer} need={need} at={at} giving={giving} />}
+      {why === IN_WORDS && !inline && <Button onPress={() => showSession(computer.id, need.who.id)}>Go to the session</Button>}
       {answers.length > 0 &&
         (inline ? (
           <Beside>{answers}</Beside>

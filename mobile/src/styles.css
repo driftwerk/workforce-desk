@@ -204,6 +204,8 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .need.past .tag { background: var(--sunken); color: var(--muted); }
 .asks.past { border-color: var(--border); background: var(--raised); }
 .strip { flex: none; padding: 10px 16px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
+.strip:has(> .button) { display: flex; flex-direction: column; gap: 10px; }
+.asked-here { display: flex; flex-direction: column; flex: none; gap: 6px; max-height: 45vh; overflow-y: auto; }
 .suggested { color: var(--done); font-size: .85rem; font-weight: 600; }
 .chat .asks p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .asks { display: flex; flex-direction: column; gap: 12px; border-color: var(--blocked); background: var(--blocked-soft); overflow-wrap: anywhere; }
