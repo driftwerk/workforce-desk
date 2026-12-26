@@ -85,6 +85,9 @@ interface ThreadsState {
   /** The words searched for in the thread open, and the message to show
    *  first where a search's match opened it. */
   find: ThreadFind | null;
+  /** The name a search found the thread open by, for one the list hasn't
+   *  read yet. */
+  named: string | null;
 }
 
 /** A search inside the thread open: its words, and the match to go to. */
@@ -107,6 +110,7 @@ export const useThreads = create<ThreadsState>(() => ({
   opened: null,
   stageAsks: 0,
   find: null,
+  named: null,
 }));
 
 export const setThreadsOpen = (open: boolean): void => useThreads.setState({ open });
@@ -115,9 +119,12 @@ export const setFilters = (f: Partial<Filters>): void => useThreads.setState((s)
 export const setSort = (sort: Sort): void => useThreads.setState({ sort });
 
 /** Shows thread `ref` in the view, opening it, searched inside for `find`
- *  where a search's match opened it; none: the list alone. */
-export const selectThread = (ref: ThreadRef | null, find: ThreadFind | null = null): void =>
-  useThreads.setState((s) => (sameRef(ref, s.selected) ? { open: true, find: find ?? s.find } : { open: true, selected: ref, opened: null, find }));
+ *  where a search's match opened it, by the `named` it found; none: the
+ *  list alone. */
+export const selectThread = (ref: ThreadRef | null, find: ThreadFind | null = null, named: string | null = null): void =>
+  useThreads.setState((s) =>
+    sameRef(ref, s.selected) ? { open: true, find: find ?? s.find, named: named ?? s.named } : { open: true, selected: ref, opened: null, find, named },
+  );
 
 /** Searches inside the thread open for `find`; null stops. */
 export const setThreadFind = (find: ThreadFind | null): void => useThreads.setState({ find });
@@ -128,7 +135,7 @@ export const stageWanted = (): void => useThreads.setState((s) => ({ stageAsks: 
 
 /** Thread `ref` is gone: the view, open or folded, comes back to the list. */
 export const forgetThread = (ref: ThreadRef): void =>
-  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null, find: null } : s));
+  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null, find: null, named: null } : s));
 
 export const threadsOpen: Restorable = {
   key: "threads.open",
@@ -321,7 +328,7 @@ const roomParent = (room: string, thread: string): Promise<RoomMessage | null | 
 
 /** The first messages of the room threads `replies` are in, where Desk
  *  hasn't them. */
-const readParents = async (replies: readonly RoomMessage[]): Promise<void> => {
+export const readParents = async (replies: readonly RoomMessage[]): Promise<void> => {
   const hub = useDesk.getState().hub;
   const { parents } = useThreads.getState();
   const { timelines } = useDesk.getState();

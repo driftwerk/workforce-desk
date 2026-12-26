@@ -14,7 +14,7 @@ import "../../src/styles/memory.css";
 import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
-import { AGENTS, ago, HISTORY, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
+import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
@@ -27,7 +27,7 @@ const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
 const N = Number(q.get("n") ?? 300);
 const DOWN = q.get("down") === "1";
-const SEARCHED = q.has("find");
+const SEARCHED = q.has("find") || q.get("pick") === LONG.parent;
 const HANG = q.get("hang") === "1";
 const DM_PAGE = Number(q.get("page") ?? 50);
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];

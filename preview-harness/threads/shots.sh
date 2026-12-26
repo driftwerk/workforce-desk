@@ -57,4 +57,5 @@ W=1440 node shoot.mjs "$out" \
   search-hang-1440 "hang=1&open=1&find=rate%20limit" 'await new Promise(r => setTimeout(r, 16000));' \
   search-older-more-1440 "hub=old&page=3&open=1&find=rate%20limit" "$more" \
   search-older-in-thread-1440 "hub=old&open=1&pick=t-desk-0&find=rate%20limit" "$within" \
-  search-stem-1440 "open=1&find=limits" "$jump"
+  search-stem-1440 "open=1&find=limits" "$jump" \
+  search-header-long-1440 "open=1&pick=t-desk-180&in=quokka" 'await new Promise(r => setTimeout(r, 2500));' 

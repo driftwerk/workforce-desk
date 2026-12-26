@@ -8,7 +8,8 @@ import { useDesk } from "../hub/store";
 import type { SearchHit } from "../hub/types";
 import { authorOf } from "../rooms/names";
 import { instant } from "../rooms/time";
-import { refKey, type Mark, type Origin, type ThreadRef, type ThreadRow } from "./list";
+import { nameOf, refKey, UNNAMED, type Mark, type Origin, type ThreadRef, type ThreadRow } from "./list";
+import { readParents, useThreads } from "./store";
 
 // Searching every thread (DW-1231): each agent hub with `desk.threads_search`
 // searches its threads and the messages they hang on, this computer's hub
@@ -76,8 +77,6 @@ export const FOUND_PAGE = 50;
 export const ROOM_FOUND = 100;
 /** How long a source has to answer before it's said not to. */
 export const FOUND_DEADLINE_MS = 15_000;
-/** A found thread's name where its source had none. */
-export const UNNAMED = "A thread";
 
 const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const record = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -307,18 +306,37 @@ export const summaryOf = (found: readonly FoundThread[], more: boolean): string 
     .join(" · ");
 };
 
+/** Words a full-text search of English text leaves out. */
+const STOP_WORDS = new Set(["the", "an", "and", "of", "to", "in", "is", "it", "its", "for", "on", "at", "by", "with", "be", "are", "was", "this", "that", "as", "from", "or"]);
+
+/** `word` cut to its stem as plain English endings go: "limits",
+ *  "limited" and "limiting" to "limit", but never "status" or "string". */
+const stemOf = (word: string): string =>
+  word.length >= 7 && word.endsWith("ing")
+    ? word.slice(0, -3)
+    : word.length >= 6 && word.endsWith("ed") && !word.endsWith("eed")
+      ? word.slice(0, -2)
+      : word.length >= 4 && /[^sui]s$/.test(word)
+        ? word.slice(0, -1)
+        : word;
+
 /** The words of query `q` as a hub's full-text search reads them: phrases
- *  unquoted, `or` and the `-words` it excludes left out, and each cut to
- *  its stem as English endings go ("limits", "limited" to "limit"), so
- *  what the hub matched by a stem is marked; longest first. */
+ *  unquoted, the `-words` it excludes and stop words left out, each cut to
+ *  its stem, so what the hub matched by a stem is marked; longest first. */
 export const findTerms = (q: string): string[] =>
   termsOf(
     q
       .replace(/(^|\s)-("[^"]*"?|\S+)/g, " ")
-      .replace(/(^|\s)or(?=\s|$)/gi, " ")
-      .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-      .replace(/(\p{L}{3,}?)(?:ing|ed|s)(?=\s|$)/gu, "$1"),
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w && !STOP_WORDS.has(w))
+      .map(stemOf)
+      .join(" "),
   );
+
+/** Whether query `q` asks for any of its words (`or` between them) rather
+ *  than every one. */
+export const anyOf = (q: string): boolean => /(^|\s)or(\s|$)/i.test(q.replace(/"[^"]*"/g, " "));
 
 /** `p`, or a refusal once `ms` pass without its answer. */
 export const withDeadline = <T>(p: Promise<T>, ms: number): Promise<T> =>
@@ -417,7 +435,7 @@ const unanswered = (): Promise<FoundPage> => Promise.reject(new Error("Its hub h
  *  computer's rooms. Only the open thread's source with `within: "open"`.
  *  A hub that hasn't said what it can do is a source that doesn't answer. */
 const planOf = (ask: FindAsk): Plan => {
-  const { hubs, roster, hubFeatures } = useChat.getState();
+  const { hubs, roster, hubFeatures, rosterErrors } = useChat.getState();
   const desk = useDesk.getState();
   const open = ask.filters.within === "open" ? ask.open : null;
   const after = afterOf(ask.filters.when, ask.now);
@@ -426,11 +444,12 @@ const planOf = (ask: FindAsk): Plan => {
   for (const hub of hubs) {
     const features = hubFeatures[hub.id];
     const owners = owned(roster, hub.id);
-    if (!owners.size || (open && (open.kind !== "dm" || open.hub !== hub.id))) continue;
-    if (!features) {
+    if (open && (open.kind !== "dm" || open.hub !== hub.id)) continue;
+    if (!features || rosterErrors[hub.id] !== undefined) {
       reads.push({ key: `threads:${hub.id}`, kind: "threads", label: hub.label, read: unanswered });
       continue;
     }
+    if (!owners.size) continue;
     if (features.has(FEATURES.threadsSearch)) {
       const only = open?.kind === "dm" ? new Map([...owners].filter(([id]) => id === open.agent)) : owners;
       reads.push({
@@ -478,14 +497,11 @@ const planOf = (ask: FindAsk): Plan => {
           },
           ROOM_FOUND,
         );
+        await readParents(hits.map((h) => h.message)).catch(() => undefined);
         const { rooms, timelines } = useDesk.getState();
+        const { parents } = useThreads.getState();
         const { roster: agents, hubs: accounts } = useChat.getState();
-        const name = (room: string, thread: string) =>
-          timelines[room]
-            ?.find((m) => m.id === thread)
-            ?.content.split("\n")
-            .find((l) => l.trim())
-            ?.trim() ?? UNNAMED;
+        const name = (room: string, thread: string) => nameOf(null, (timelines[room]?.find((m) => m.id === thread) ?? parents[`room:${room}/${thread}`])?.content);
         const found = roomFound(
           hits.filter((h) => open?.kind !== "room" || h.message.threadId === open.thread),
           (author) => authorOf(author, agents, accounts).name,
@@ -570,7 +586,7 @@ export interface Found {
 }
 
 /** How a source that didn't answer is named. */
-const nameOf = (s: FoundSource): string => (s.kind === "rooms" ? `${s.label}’s rooms` : s.label);
+const sourceName = (s: FoundSource): string => (s.kind === "rooms" ? `${s.label}’s rooms` : s.label);
 
 export const foundOf = (sources: Readonly<Record<string, FoundSource>>, rows: ReadonlyMap<string, ThreadRow>, filters: FindFilters): Found => {
   const all = Object.values(sources);
@@ -582,8 +598,8 @@ export const foundOf = (sources: Readonly<Record<string, FoundSource>>, rows: Re
     loading: all.some((s) => s.state === "loading"),
     paging: all.some((s) => s.state === "more"),
     answered: all.some((s) => s.state === "ready" || s.state === "more"),
-    failed: [...new Set(failed.filter((s) => !s.threads.length).map(nameOf))],
-    stopped: [...new Set(failed.filter((s) => s.threads.length).map(nameOf))],
+    failed: [...new Set(failed.filter((s) => !s.threads.length).map(sourceName))],
+    stopped: [...new Set(failed.filter((s) => s.threads.length).map(sourceName))],
   };
 };
 

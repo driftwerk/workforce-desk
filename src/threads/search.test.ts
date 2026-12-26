@@ -6,6 +6,7 @@ import type { RoomMessage, SearchHit } from "../hub/types";
 import type { ThreadRow } from "./list";
 import {
   afterOf,
+  anyOf,
   appendPage,
   dmFound,
   findMore,
@@ -208,11 +209,14 @@ describe("a later page", () => {
 });
 
 describe("the words marked", () => {
-  it("are the words a full-text query reads: phrases unquoted, or and excluded words left out", () => {
+  it("are the words a full-text query reads: phrases unquoted, stop words and excluded words left out, stems cut", () => {
     expect(findTerms('"rate limit" -vendor or 429')).toEqual(["limit", "rate", "429"]);
     expect(findTerms("Retry-After, please")).toEqual(["please", "retry", "after"]);
     expect(findTerms("limits limited limiting rates")).toEqual(["limit", "rate"]);
+    expect(findTerms("string speed status process access proceed errors").sort()).toEqual(["access", "error", "proceed", "process", "speed", "status", "string"]);
+    expect(findTerms("the rate limit is this")).toEqual(["limit", "rate"]);
     expect(findTerms("a")).toEqual([]);
+    expect([anyOf("rate or limit"), anyOf("rate limit"), anyOf('"this or that" rate')]).toEqual([true, false, false]);
   });
 });
 
@@ -267,6 +271,7 @@ describe("a search", () => {
   });
   afterEach(() => {
     useDesk.setState({ hub: null });
+    useChat.setState({ rosterErrors: {} });
     vi.useRealTimers();
   });
 
@@ -377,13 +382,14 @@ describe("a search", () => {
       ] as never,
       hubFeatures: { slow: new Set([FEATURES.threadsSearch]) },
     });
+    useChat.setState((s) => ({ hubs: [...s.hubs, { id: "down", label: "Down hub", url: "http://down.test", local: false }] as never, rosterErrors: { down: "unreachable" } }));
     asked.hang = true;
     runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 });
     await vi.advanceTimersByTimeAsync(0);
     expect(useThreadFind.getState().sources["threads:slow"]!.state).toBe("loading");
     expect(useThreadFind.getState().sources["threads:quiet"]!.state).toBe("failed");
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, answered: false, failed: ["Slow hub", "Quiet hub"] });
+    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, answered: false, failed: ["Slow hub", "Quiet hub", "Down hub"] });
   });
 
   it("forgets what it found once the words are cleared by hand", () => {

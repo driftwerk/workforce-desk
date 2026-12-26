@@ -382,7 +382,10 @@
 .threads-pane [data-found] {
   border-radius: var(--radius-sm);
   background: var(--signal-soft);
-  box-shadow: 0 0 0 1px var(--signal);
+  /* Room around the framed reply without moving it or its neighbours. */
+  box-shadow:
+    0 0 0 6px var(--signal-soft),
+    0 0 0 7px var(--signal);
 }
 ::highlight(thread-find) {
   background-color: var(--signal-soft);
