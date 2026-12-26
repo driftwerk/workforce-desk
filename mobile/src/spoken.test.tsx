@@ -6,6 +6,9 @@ import { StubNative } from "../dev/native";
 import type { TalkView } from "./native";
 import type { Outbox, Outgoing } from "./outbox";
 
+// Each loads the whole app anew.
+vi.setConfig({ testTimeout: 20_000 });
+
 const DESK = "mac/desk";
 
 let native: StubNative;
@@ -323,6 +326,81 @@ it("listens from the first as it is asked to, and says by a code why it can’t 
   await goesOn({});
   native.talk = { ...native.talk!, phase: "listening" };
   await expect(startTalking(DESK)).rejects.toMatchObject({ code: "another", message: "Another conversation is going on." });
+});
+
+it("begun again, listens from then on as it is asked to", async () => {
+  await open();
+  await start();
+  const { startTalking } = await chat();
+  await act(() => startTalking(DESK));
+  expect(native.talkHears).toEqual([]);
+  await act(() => startTalking(DESK, "held"));
+  expect(native.talkHears).toEqual([[{ at: 1, what: "listen", how: "held" }]]);
+});
+
+it("listens as was asked for last, while it was still beginning", async () => {
+  await open();
+  const begin = heldUp();
+  const { startTalking } = await chat();
+  const begun = startTalking(DESK, "open");
+  await later();
+  expect(await startTalking(DESK, "held")).toEqual([]);
+  begin();
+  await act(async () => void (await begun));
+  expect(native.talkHears.at(-1)).toEqual([{ at: 1, what: "listen", how: "held" }]);
+});
+
+it("asks again for all that wasn’t answered, so that no answer has to be waited for", async () => {
+  await open();
+  await start();
+  const { holdToTalk, muteTalk } = await import("./native");
+  const last = () => native.talkHears.at(-1);
+  await Promise.all([muteTalk(false), holdToTalk(true, false)]);
+  const unmutes = { at: 1, what: "mute", on: false };
+  const presses = (at: number) => ({ at, what: "hold", on: true, drops: false });
+  expect(native.talkHears).toEqual([[unmutes], [unmutes, presses(2)]]);
+  native.talkCloses = true;
+  await expect(holdToTalk(false, true)).rejects.toBeDefined();
+  await expect(holdToTalk(true, false)).rejects.toBeDefined();
+  native.talkCloses = false;
+  await holdToTalk(false, false);
+  const drops = { at: 3, what: "hold", on: false, drops: true };
+  expect(last()).toEqual([drops, presses(4), { at: 5, what: "hold", on: false, drops: false }]);
+  native.talkCloses = true;
+  await expect(holdToTalk(true, false)).rejects.toBeDefined();
+  await goesOn({ phase: "ended", why: "asked" });
+  await start();
+  await muteTalk(true);
+  expect(last()).toEqual([{ at: 7, what: "mute", on: true }]);
+});
+
+it("doesn’t stop an agent whose messages aren’t given back, and says so", async () => {
+  await open();
+  await start();
+  native.talkCloses = true;
+  const { stopAgent } = await chat();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await act(async () => {
+    const stopped = stopAgent(DESK);
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(await stopped).toBeNull();
+  });
+  vi.useRealTimers();
+  expect(native.asked.some((a) => a.path.endsWith("/stop"))).toBe(false);
+  expect(screen.getByText(/isn’t connected to it just now/)).toBeDefined();
+});
+
+it("sends nothing by itself of what was typed too late for one it can’t read back", async () => {
+  await open();
+  await start();
+  native.hidesSaved = true;
+  native.talkCloses = true;
+  write("Too late");
+  await later();
+  await goesOn({ phase: "ended", why: "idle", messages: [] });
+  await later();
+  expect(said()).toEqual([]);
+  expect(screen.getByText(/couldn’t be read back/)).toBeDefined();
 });
 
 it("begins another once the last has given back its messages", async () => {

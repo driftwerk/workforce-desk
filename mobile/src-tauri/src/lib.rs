@@ -230,7 +230,7 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
                 if load.event() == PageLoadEvent::Started {
                     window.state::<Calls>().forget();
                     window.state::<Sockets>().close_all();
-                    window.state::<Arc<Talks>>().lets_go();
+                    window.state::<Arc<Talks>>().page_goes();
                     if let Err(why) = window
                         .state::<Pairing>()
                         .stop(&window.state::<Device<Wry>>())
@@ -352,13 +352,11 @@ pub fn run() {
             saved_read,
             saved_write,
             style_set,
+            talk::talk_asks,
             talk::talk_carry_on,
             talk::talk_end,
             talk::talk_follow,
-            talk::talk_hold,
             talk::talk_interrupt,
-            talk::talk_listen,
-            talk::talk_mute,
             talk::talk_start,
             talk::talk_taken_back,
             talk::talk_times,

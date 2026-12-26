@@ -334,6 +334,22 @@ describe("what the native side doesn’t say", () => {
     expect(bar()!.textContent).toContain("The microphone may be on");
   });
 
+  it("has begun though how it listens was never answered", async () => {
+    await open();
+    const { startTalking } = await import("./chat");
+    let goes = (): void => undefined;
+    native.opensTalk = new Promise((resolve) => (goes = resolve));
+    answers("talk_asks", (really) => really().then(() => never));
+    const begun = startTalking("mac/desk", "open");
+    await waitFor(() => expect(started()).toBe(1));
+    await startTalking("mac/desk", "held");
+    await act(async () => goes());
+    expect(await begun).toEqual([]);
+    expect(native.talk!.listens).toBe("held");
+    expect(await startTalking("mac/desk", "open")).toEqual([]);
+    expect(native.talk!.listens).toBe("open");
+  });
+
   it("goes by what it hears of one whose beginning was never answered", async () => {
     await open();
     await toChat();
@@ -1224,7 +1240,7 @@ describe("holding to talk", () => {
   it("lets go of a second press though what is heard is still of the first", async () => {
     const el = await held();
     const asked: unknown[] = [];
-    answers("talk_hold", async (_, { on }) => void asked.push(on));
+    answers("talk_asks", async (_, { asks }) => void asked.push((asks as { on: boolean }[]).at(-1)!.on));
     const down = () => fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
     const up = () => fireEvent.pointerUp(el, { pointerId: 1 });
     down();
@@ -1241,7 +1257,7 @@ describe("holding to talk", () => {
 
   it("lets go though the press was never answered", async () => {
     const el = await held();
-    answers("talk_hold", (really, { on }) => (on ? really().then(() => never) : really()));
+    answers("talk_asks", (really, { asks }) => ((asks as { on: boolean }[]).at(-1)!.on ? really().then(() => never) : really()));
     fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
     await later(320);
     fireEvent.pointerUp(el, { pointerId: 1 });

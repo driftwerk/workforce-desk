@@ -899,7 +899,11 @@ fn what_never_came_whole_is_left_as_far_as_it_was_known_and_once() {
     test.hears(Voice::Early("Fix the tests".into()));
     test.hears(Voice::Hears(false));
     assert_eq!(test.after(SECOND * 9), []);
-    assert_eq!(test.after(SECOND), [Act::Leave("Fix the tests".into())]);
+    let acts = test.after(SECOND);
+    assert_eq!(acts[0], Act::Leave("Fix the tests".into()));
+    let says = ["What you said is in the chat.", "It isn't sent."];
+    assert_eq!(said(acts), says);
+    says.iter().for_each(|_| drop(test.hears(Voice::Spoke)));
     test.hears(Voice::Early("Fix the tests because".into()));
     let late = "Fix the tests because they fail.".to_owned();
     let late = Voice::Said(Uuid::new_v4(), late, Some(SPOKEN));
