@@ -245,6 +245,8 @@ describe("a tap on an answer", () => {
 
   it.each([0, 150, 400])("never answers what takes the place of what was answered, tapped again after %i ms", async (ms) => {
     await opened();
+    // Real time that went by on a slow machine would count as well.
+    vi.setTimerTickMode("manual");
     tap();
     await pass(ms);
     tap();
