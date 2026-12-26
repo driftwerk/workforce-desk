@@ -15,7 +15,7 @@ import { placeLabel, targetOf } from "./target";
 import { dayClock, durationOf } from "./time";
 import { hubFor } from "../hub/store";
 import { sessionKeyOfItem } from "./needs";
-import { isLineNeed, toDecide } from "../needs/waiting";
+import { askingOf, isLineNeed, toDecide } from "../needs/waiting";
 import { usePlans } from "../crew/planStore";
 import { budgetText } from "../crew/plan";
 import type { PlanBudget } from "../hub/types";
@@ -150,8 +150,7 @@ export const goToQuestions = (sessionId: string): void => {
 const useAsking = (need: FloorNeed): Session | null =>
   useDesk((s): Session | null => {
     const key = sessionKeyOfItem(need);
-    const session = key ? s.sessions[key] : undefined;
-    return session?.state === "asking" && session.asked ? session : null;
+    return key ? askingOf(need, s.sessions[key]) : null;
   });
 
 /** What a plan's need asks: by the revision it asks about against the one
