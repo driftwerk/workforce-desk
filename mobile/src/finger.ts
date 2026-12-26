@@ -77,15 +77,14 @@ listenTo("pointerdown", (e) => {
   const stood = box ? boxes.get(box)!(button as Element) : undefined;
   finger = { stood: e.isPrimary && wasStill(stood, made) ? stood : null };
 });
-const lifted = (): void => {
-  const was = finger;
-  onceDrawn(() => finger === was && (finger = null));
+// One lifted that isn't known was forgotten as something else was clicked.
+const lift = (stood: Stood | null): void => {
+  const up = { stood };
+  finger = up;
+  onceDrawn(() => finger === up && (finger = null));
 };
-listenTo("pointerup", lifted);
-listenTo("pointercancel", () => {
-  finger = { stood: null };
-  lifted();
-});
+listenTo("pointerup", () => lift(finger?.stood ?? null));
+listenTo("pointercancel", () => lift(null));
 listenTo("click", () => {
   clicked = finger;
   finger = null;
