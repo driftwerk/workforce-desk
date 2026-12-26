@@ -8,7 +8,7 @@ import { PlaceTrouble } from "../Place";
 import { nameOf, placeOf, usePlaces } from "../places";
 import { stopSample } from "../sample";
 import { useAgentName } from "../talking";
-import { Bar, Button, Empty } from "../ui";
+import { Bar, Button, Empty, Problem } from "../ui";
 import type { Computer } from "../native";
 import { PlayButton, useSilence, VoiceList } from "../VoiceRows";
 import { agentKey, chooseDefault, chooseVoice, DEFAULT, HERE, isSpoken, ownOf, readVoices, spokenIn, useChoosing, useSpeaker, useVoices, useVoicesHere, useVoicesOf, type AgentVoice, type Choosing, type Voice, type Voices } from "../voices";
@@ -136,11 +136,7 @@ function Now({ computer, voices, voice, speed, isDefault, whose, waits, problem 
       <p className="now-news" role="status">
         {waits && WAITS[waits]}
       </p>
-      {(problem ?? unheard) && (
-        <p className="problem" role="alert">
-          {problem ?? unheard}
-        </p>
-      )}
+      <Problem>{problem ?? unheard}</Problem>
     </section>
   );
 }
@@ -148,16 +144,10 @@ function Now({ computer, voices, voice, speed, isDefault, whose, waits, problem 
 /** The voices, and the model they speak with. */
 function Choices({ computer, voices, voice, speed, whose, onChoose }: { computer: string; voices: Voices; voice: Voice; speed: number; whose: string; onChoose: (voice: Voice) => void }) {
   const here = useVoicesHere();
-  const [unheard, setUnheard] = useState<string | null>(null);
   const provider = voices.providers.find((p) => p.id === voice.provider);
   return (
     <>
-      <VoiceList computer={computer} voices={voices} here={here} now={voice} speed={speed} onChoose={onChoose} onAdd={() => push({ page: "addVoice", computer, for: whose })} onProblem={setUnheard} />
-      {unheard && (
-        <p className="problem" role="alert">
-          {unheard}
-        </p>
-      )}
+      <VoiceList computer={computer} voices={voices} here={here} now={voice} speed={speed} onChoose={onChoose} onAdd={() => push({ page: "addVoice", computer, for: whose })} />
       {provider && provider.models.length > 1 && (
         <section className="group">
           <h2 className="heading">Model</h2>

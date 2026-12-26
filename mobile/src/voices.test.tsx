@@ -326,6 +326,16 @@ describe("samples", () => {
     expect(await screen.findByText("Fish Audio has no credit left.")).toBeDefined();
   });
 
+  it("says it in the row that was pressed", async () => {
+    hub.voices.refusals.push({ status: 429, body: { error: "It can’t.", code: "busy" } });
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: "Hear Sarah" }));
+    const why = await screen.findByText("Fish Audio is busy right now. Try again in a moment.");
+    expect(within(why.closest("li")!).getByRole("button", { name: "Hear Sarah" })).toBeDefined();
+    await press("Hear Sarah");
+    expect(screen.queryByText(/is busy right now/)).toBeNull();
+  });
+
   it("says so where the phone can’t play one", async () => {
     playing = () => Promise.reject(new Error("not allowed"));
     await open();

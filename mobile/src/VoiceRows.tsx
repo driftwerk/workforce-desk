@@ -3,7 +3,7 @@ import { Icon } from "./icons";
 import { playSample, sampleKey, stopSample, useSampling } from "./sample";
 import { runningIn, useSpoken } from "./spoken";
 import { setOf, useSpeech } from "./speech";
-import { Button, IconButton } from "./ui";
+import { Button, IconButton, Problem } from "./ui";
 import { useComputer } from "./computers";
 import { HERE, type Voice, type Voices } from "./voices";
 import { addKey, HERE_NAME, nameVoice, sampleWords, UNPLAYED } from "./voiceWords";
@@ -37,7 +37,8 @@ export function PlayButton({ computer, voice, speed, name, maker, onProblem }: {
 }
 
 /** One voice to choose, and to hear first. */
-export function VoiceRow({ computer, voices, here, voice, speed, isChosen, note, onChoose, onProblem }: { computer: string; voices: Voices; here: readonly VoiceHere[]; voice: Voice; speed: number; isChosen: boolean; note?: string; onChoose: () => void; onProblem: (why: string | null) => void }) {
+export function VoiceRow({ computer, voices, here, voice, speed, isChosen, note, onChoose }: { computer: string; voices: Voices; here: readonly VoiceHere[]; voice: Voice; speed: number; isChosen: boolean; note?: string; onChoose: () => void }) {
+  const [unheard, setUnheard] = useState<string | null>(null);
   const { name, description, maker } = nameVoice(voices, here, voice);
   const about = [note, description].filter(Boolean).join(" · ");
   return (
@@ -49,7 +50,8 @@ export function VoiceRow({ computer, voices, here, voice, speed, isChosen, note,
         </span>
         {isChosen && <Icon name="check" size={18} />}
       </button>
-      <PlayButton computer={computer} voice={voice} speed={speed} name={name} maker={maker} onProblem={onProblem} />
+      <PlayButton computer={computer} voice={voice} speed={speed} name={name} maker={maker} onProblem={setUnheard} />
+      <Problem>{unheard}</Problem>
     </li>
   );
 }
@@ -75,13 +77,13 @@ export function VoiceGroup({ title, note, opens, children }: { title: string; no
 
 /** Every voice there is to choose from: the person's own and any by its id,
  *  then those each provider has, then the phone's. */
-export function VoiceList({ computer, voices, here, now, speed, onChoose, onAdd, onProblem }: { computer: string; voices: Voices; here: readonly VoiceHere[]; /** What is chosen now, or stands in. */ now: Voice; speed: number; onChoose: (voice: Voice) => void; onAdd: () => void; onProblem: (why: string | null) => void }) {
+export function VoiceList({ computer, voices, here, now, speed, onChoose, onAdd }: { computer: string; voices: Voices; here: readonly VoiceHere[]; /** What is chosen now, or stands in. */ now: Voice; speed: number; onChoose: (voice: Voice) => void; onAdd: () => void }) {
   const modelFor = (provider: string): string | undefined => (now.provider === provider ? now.model : undefined) ?? voices.providers.find((p) => p.id === provider)?.models[0]?.id;
   const row = (provider: string, id: string, note?: string) => {
     const model = modelFor(provider);
     const voice: Voice = { provider, ...(model ? { model } : {}), voice: id };
     const isChosen = now.provider === provider && now.voice === id;
-    return <VoiceRow key={`${provider}/${id}`} computer={computer} voices={voices} here={here} voice={voice} speed={speed} isChosen={isChosen} note={note} onChoose={() => onChoose(voice)} onProblem={onProblem} />;
+    return <VoiceRow key={`${provider}/${id}`} computer={computer} voices={voices} here={here} voice={voice} speed={speed} isChosen={isChosen} note={note} onChoose={() => onChoose(voice)} />;
   };
   const named = (provider: string): string => voices.providers.find((p) => p.id === provider)?.name ?? provider;
   return (
