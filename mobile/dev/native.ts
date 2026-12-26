@@ -254,7 +254,7 @@ export class StubNative {
   }
 
   private async closes(): Promise<void> {
-    if (!this.talk || this.talk.phase === "ended") return;
+    if (!this.talk || this.talk.phase === "ended" || this.talkCloses) return;
     this.talkCloses = true;
     this.talks({ microphone: "off", isHeld: false, needsTap: false, why: "asked" });
     await this.closesTalk;

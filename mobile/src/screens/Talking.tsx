@@ -228,10 +228,12 @@ interface Going {
 
 function Conversation({ at, name, place, view, isAsked }: Going & { place: Place | undefined }) {
   const approvals = useApprovals(view);
-  const stand = standOf(view, approvals.isAnswered);
+  const ending = useTalking((s) => s.ending);
+  const has = standOf(view, approvals.isAnswered);
+  const stand = ending === "asked" ? "ending" : has;
   const placeName = place ? nameOf(place) : "its computer";
-  const goes = stand !== "starting" && stand !== "ending" && stand !== "paused";
-  const didntEnd = useTalking((s) => s.didntEnd);
+  // Until it's known to end they can still mute it, and what they hold is kept.
+  const goes = has !== "starting" && has !== "ending" && has !== "paused";
   const isLeft = useLeft(at).length > 0;
   const asksThem = waitsForThem(view, approvals.isAnswered);
   return (
@@ -249,7 +251,7 @@ function Conversation({ at, name, place, view, isAsked }: Going & { place: Place
         {place && <Left at={at} place={place} />}
       </div>
       <footer className="talk-foot">
-        {didntEnd && stand !== "ending" && (
+        {ending === "late" && stand !== "ending" && (
           <p className="problem" role="status">
             {DIDNT_END}
           </p>

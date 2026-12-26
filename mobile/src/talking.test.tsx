@@ -620,6 +620,44 @@ describe("what the native side doesn’t say", () => {
     expect(started()).toBe(1);
   });
 
+  it("says that it is ending until the native side does, and nothing of the microphone but what that says", async () => {
+    await open();
+    await talks({ phase: "listening", microphone: "on", listens: "held", isHeld: true });
+    let isLost = true;
+    answers("talk_end", (really) => (isLost ? never : really()));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    press("End");
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(label()).toBe("Ending…");
+    expect(microphone()).toBe("Microphone on");
+    expect(button("End").hasAttribute("disabled")).toBe(true);
+    expect(native.talkHears).toEqual([]);
+    press("Chat");
+    expect(bar()!.textContent).toContain("Microphone on · Ending…");
+    isLost = false;
+    await act(() => vi.advanceTimersByTimeAsync(1_100));
+    expect(bar()).toBeNull();
+  });
+
+  it("doesn’t take an end that is only settled by the next beginning for the end of that", async () => {
+    await open();
+    await toChat();
+    let begins = 0;
+    answers("talk_start", (really) => (++begins === 1 ? never : really().then(() => never)));
+    answers("talk_end", () => never);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    press("Talk with Desk");
+    await waitFor(() => expect(begins).toBe(1));
+    press("End");
+    await act(() => vi.advanceTimersByTimeAsync(10_500));
+    const follows = vi.fn();
+    answers("talk_follow", (really) => (follows(), really()));
+    press("Talk with Desk");
+    await waitFor(() => expect(begins).toBe(2));
+    await later();
+    expect(follows).not.toHaveBeenCalled();
+  });
+
   it("says that it didn’t end, there and in the bar, and ends it when asked again", async () => {
     await open();
     await talks();
