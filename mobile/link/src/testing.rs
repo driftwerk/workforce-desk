@@ -279,6 +279,7 @@ async fn hub(
                     .header(CONNECTION, "Upgrade")
                     .header(SEC_WEBSOCKET_ACCEPT, derive_accept_key(key.as_bytes()))
             }
+            "/ws/busy" => Response::builder().status(StatusCode::TOO_MANY_REQUESTS),
             _ => Response::builder().status(StatusCode::FORBIDDEN),
         }
         .body(Full::default())

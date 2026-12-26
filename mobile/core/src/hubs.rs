@@ -1,4 +1,4 @@
-mod door;
+pub(crate) mod door;
 mod joining;
 mod record;
 

@@ -1690,6 +1690,157 @@ describe("choosing an agent", () => {
     expect(shownHere("For Desk")).toBe(false);
   });
 
+  it("ends one its computer stopped, sends the next, and sends it again only as a new one", async () => {
+    const hub = crew();
+    hub.says.push({ status: 200, body: { kept: false, stopped: true } });
+    await openChat([computer("mac"), hub, "sam"]);
+    await screen.findByText("Say something to Desk");
+    write("Stopped one");
+    expect(await screen.findByText("Stopped")).toBeDefined();
+    write("The next");
+    await waitFor(() => expect(sentTo().map(([, , text]) => text)).toEqual(["Stopped one", "The next"]));
+    press(/^Choose an agent/);
+    await over().findByText("Juno");
+    expect(over().queryByText(/waiting to send|to look at/)).toBeNull();
+    fireEvent.click(over().getByRole("button", { name: /Desk/ }));
+    press("Send again");
+    await waitFor(() => expect(sentTo()).toHaveLength(3));
+    expect(sentTo()[2]).toEqual(["mac", "desk", "Stopped one"]);
+    expect(new Set(said().map((s) => s.id)).size).toBe(3);
+    await waitFor(() => expect(kept("outbox").some((m: { state: string }) => m.state === "stopped")).toBe(false));
+  });
+
+  describe("one its computer stopped", () => {
+    const STOPS = { status: 200, body: { kept: false, stopped: true } };
+    const row = (id: string, from: "user" | "assistant", text: string, at: string) => ({ id, from, text, at });
+    /** What the conversation shows, from its top: what was said, and how each message still on the phone stands. */
+    const shown = () => [...screen.getByRole("log").querySelectorAll(".bubble, .reply, [role=status]")].map((e) => (e.querySelector("p") ?? e).textContent);
+    const sends = async (text: string) => {
+      const before = said().length;
+      write(text);
+      await waitFor(() => expect(said()).toHaveLength(before + 1));
+    };
+    const stops = async (hub: SharedHub, text: string) => {
+      const before = screen.queryAllByText("Stopped").length;
+      hub.says.push(STOPS);
+      await sends(text);
+      await waitFor(() => expect(screen.getAllByText("Stopped")).toHaveLength(before + 1));
+    };
+    const answers = (hub: SharedHub, id: string, text: string, at = new Date().toISOString()) =>
+      act(() => hub.change("sam", ({ messages }) => ({ messages: [...messages, row(id, "assistant", text, at)] })));
+    const begin = async (hub: SharedHub, first: string) => {
+      await openChat([computer("mac"), hub, "sam"]);
+      await screen.findByText(first);
+    };
+    const NOW = new Date().toISOString();
+
+    it("stays where it was written, above what is sent and answered later", async () => {
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW)] });
+      await begin(hub, "Hello");
+      await stops(hub, "Stopped one");
+      expect(shown()).toEqual(["Hello", "Stopped one", "Stopped"]);
+      await sends("The next");
+      await waitFor(() => expect(shown()).toEqual(["Hello", "Stopped one", "Stopped", "The next"]));
+      answers(hub, "a2", "Here it is");
+      await screen.findByText("Here it is");
+      expect(shown()).toEqual(["Hello", "Stopped one", "Stopped", "The next", "Here it is"]);
+      expect(within(screen.getByRole("log")).getByRole("button", { name: "Leave it" })).toBeDefined();
+      hub.says.push(STOPS);
+      press("Send again");
+      await waitFor(() => expect(shown()).toEqual(["Hello", "The next", "Here it is", "Stopped one", "Stopped"]));
+    });
+
+    it("keeps its place among several, and when the app opens again", async () => {
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW)] });
+      await begin(hub, "Hello");
+      await stops(hub, "One");
+      await stops(hub, "Two");
+      await sends("Three");
+      await waitFor(() => expect(kept("outbox")).toHaveLength(2));
+      await stops(hub, "Four");
+      const all = ["Hello", "One", "Stopped", "Two", "Stopped", "Three", "Four", "Stopped"];
+      expect(shown()).toEqual(all);
+      cleanup();
+      stop();
+      vi.resetModules();
+      await begin(hub, "Hello");
+      await waitFor(() => expect(shown()).toEqual(all));
+    });
+
+    it.each([
+      ["at the very time of the others", 0],
+      ["by a clock an hour behind", -3_600_000],
+      ["by a clock an hour ahead", 3_600_000],
+    ])("goes by what was there and not by the time: %s", async (_, off) => {
+      const at = (after: number) => new Date(Date.now() - off + after).toISOString();
+      const same = at(0);
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", same), row("a2", "assistant", "Anyone?", same)] });
+      await begin(hub, "Anyone?");
+      await stops(hub, "Stopped one");
+      answers(hub, "a3", "Still here", off === 0 ? same : at(1));
+      await screen.findByText("Still here");
+      expect(shown()).toEqual(["Hello", "Anyone?", "Stopped one", "Stopped", "Still here"]);
+    });
+
+    it("is above what the phone read of a longer conversation, until what it follows is read", async () => {
+      const old = Array.from({ length: 60 }, (_, i) => row(`m${i}`, "assistant", `Said ${i}`, NOW));
+      const hub = crew({ messages: old });
+      native.saved.set("mac/outbox", JSON.stringify([{ id: "s1", agent: "desk", text: "Stopped one", at: NOW, state: "stopped", tried: true, after: "m3" }]));
+      await begin(hub, "Said 59");
+      expect(shown().slice(0, 3)).toEqual(["Stopped one", "Stopped", "Said 10"]);
+      press("Earlier messages");
+      await screen.findByText("Said 0");
+      expect(shown().slice(2, 7)).toEqual(["Said 2", "Said 3", "Stopped one", "Stopped", "Said 4"]);
+    });
+
+    it("stays after one written before it that the phone reads only later", async () => {
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW)] });
+      await begin(hub, "Hello");
+      hub.fails.set("GET /api/desk/conversations/desk", { status: 503, body: { error: "Not now." } });
+      await sends("First");
+      await stops(hub, "Stopped one");
+      hub.fails.clear();
+      answers(hub, "a2", "Done");
+      await screen.findByText("Done");
+      expect(shown()).toEqual(["Hello", "First", "Stopped one", "Stopped", "Done"]);
+    });
+
+    it("follows what the phone shows, and no note it leaves out", async () => {
+      const note = { ...row("n1", "assistant", "Working on it", NOW), mark: { note: true } };
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW), note] });
+      native.saved.set("mac/outbox", JSON.stringify([{ id: "s1", agent: "desk", text: "From before", at: NOW, state: "stopped", tried: true }]));
+      await begin(hub, "Hello");
+      await stops(hub, "Stopped one");
+      expect(shown()).toEqual(["Hello", "From before", "Stopped", "Stopped one", "Stopped"]);
+    });
+
+    it("is below what is shown while nobody can say what it follows", async () => {
+      const read = { messages: [{ id: "a1", role: "assistant", content: "Hello", at: NOW, status: "complete", tools: [] }], before: null };
+      native.saved.set("mac/chat", JSON.stringify({ agents: { desk: { name: "Desk", used: 1, read } } }));
+      native.saved.set("mac/outbox", JSON.stringify([{ id: "s1", agent: "desk", text: "Stopped one", at: NOW, state: "stopped", tried: true }]));
+      await openChat([computer("mac", { link: "offline" }), crew(), "sam"]);
+      await screen.findByText("Hello");
+      expect(shown()).toEqual(["Hello", "Stopped one", "Stopped"]);
+    });
+
+    it("isn’t counted as unsent once its computer removed the phone", async () => {
+      const m = { agent: "desk", at: NOW, tried: true };
+      native.saved.set("mac/outbox", JSON.stringify([{ ...m, id: "s1", text: "Stopped one", state: "stopped" }, { ...m, id: "s2", text: "Another", state: "refused", tried: false }]));
+      await begin(crew(), "Stopped one");
+      act(() => native.removedBy("mac"));
+      expect(await screen.findByText(/^1 message you wrote was never sent/)).toBeDefined();
+    });
+  });
+
+  it("leaves a form unsent when its computer stopped it", async () => {
+    const hub = crew();
+    hub.says.push({ status: 200, body: { kept: false, stopped: true } });
+    await openChat([computer("mac"), hub, "sam"]);
+    await screen.findByText("Say something to Desk");
+    const { answerForm } = await import("./chat");
+    expect(await act(() => answerForm("mac/desk", "My answers"))).toBe(false);
+  });
+
   it("keeps apart agents of one name on two computers", async () => {
     const [one, two] = [crew(), crew({ dms: { juno: said1("j2", "From the other Juno") } })];
     await openChat([computer("one", { name: "One" }), one, "sam"], [computer("two", { name: "Two", link: "offline" }), two, "sam"]);

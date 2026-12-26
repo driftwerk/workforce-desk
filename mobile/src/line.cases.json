@@ -1,0 +1,458 @@
+{
+  "path": {"agent": "a/b c", "path": "/ws?agent_id=a%2Fb+c&channel=desk&rich=tables%2Ccharts%2Cforms%2Cmaps%2Cdiagrams%2Cimages%2Clearning&desk=1&resync=1&accept=*%2F*"},
+  "sent": {"agent": "scout", "session": "s", "id": "3f0c1e2a-0000-4000-8000-000000000001", "text": "Hi", "ref": "r", "frame": {"type": "chat", "content": "Hi", "session_id": "s", "channel": "desk", "agent_id": "scout", "desk": {"place": {"kind": "dm"}, "speaker": {"kind": "person"}, "hop": 0, "context": [], "message": "3f0c1e2a-0000-4000-8000-000000000001", "spoken": false}, "turn_ref": "r", "mode": "queue"}},
+  "words": [
+    [{"type": "typing"}, null, null],
+    [{"type": "turn_alive"}, "begun", null],
+    [{"type": "stream_start"}, "begun", null],
+    [{"type": "tool_start"}, "begun", null],
+    [{"type": "error", "content": "busy"}, "busy", null],
+    [{"type": "error", "error": "busy", "content": "other"}, "busy", null],
+    [{"type": "error", "content": "a turn for this conversation is still running — cancel it or wait for it to finish"}, "busy", null],
+    [{"type": "error", "content": "A Turn for this conversation is still running"}, "busy", null],
+    [{"type": "error", "content": "Failed to process message: a turn for this conversation is still running — cancel it or wait for it to finish (frees within ~840s)"}, "busy", null],
+    [{"type": "error", "content": "Server is shutting down — please reconnect"}, "lost", null],
+    [{"type": "error", "content": "Failed to process message: hub is shutting down — turn not started"}, "lost", null],
+    [{"type": "error", "content": "hub is shutting down — turn not started"}, "lost", null],
+    [{"type": "error", "content": "Failed to process message: the model said no"}, "refused", "Failed to process message: the model said no"],
+    [{"type": "error", "content": "no"}, "refused", "no"],
+    [{"type": "error", "content": "busy now"}, "refused", "busy now"],
+    [{"type": "error", "content": "the hub is shutting down"}, "refused", "the hub is shutting down"],
+    [{"type": "error", "content": "hub is shutting downtown"}, "refused", "hub is shutting downtown"],
+    [{"type": "error", "content": "Failed: a turn for this conversation is still running"}, "refused", "Failed: a turn for this conversation is still running"],
+    [{"type": "error"}, "refused", "It couldn’t be taken."],
+    [{"type": "error", "error": "", "content": ""}, "refused", "It couldn’t be taken."],
+    [{"type": "turn_end"}, "ended", null],
+    [{"type": "turn_end", "command": false}, "ended", null],
+    [{"type": "turn_end", "command": true}, "command", null]
+  ],
+  "lines": [
+    {
+      "name": "none is sent to a workspace without desk.place",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.stream", "desk.queue", "desk.client_ids"]}, "line": {"confirms": false}}
+      ]
+    },
+    {
+      "name": "none is sent to a workspace without desk.stream",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.queue", "desk.client_ids"]}, "line": {"confirms": false}}
+      ]
+    },
+    {
+      "name": "none is sent to a workspace without desk.queue",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.client_ids"]}, "line": {"confirms": false}}
+      ]
+    },
+    {
+      "name": "none is sent to a workspace without desk.client_ids",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue"]}, "line": {"confirms": false}}
+      ]
+    },
+    {
+      "name": "none is sent to one that names no features",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s"}, "line": {"confirms": false, "session": "s"}}
+      ]
+    },
+    {
+      "name": "none is sent once the connection is lost",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"does": "lost", "line": {"confirms": false, "session": "s"}}
+      ]
+    },
+    {
+      "name": "whether a turn runs isn't known once its connection is lost, until it says so or would have",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "stream_start", "session_id": "s", "turn_ref": "a"}, "line": {"turns": {"a": ["live", true]}}},
+        {"does": "lost", "line": {"turns": {"a": ["stalled", true]}, "isSettled": false}},
+        {"said": {"type": "turn_snapshot", "session_id": "s", "text": "Half of it", "turn_ref": "a"}, "line": {"turns": {"a": ["live", true]}}},
+        {"does": "lost"},
+        {"does": "settled", "line": {"turns": {"a": ["ended", true]}, "isSettled": true}}
+      ]
+    },
+    {
+      "name": "a resync leaves it open which turns run",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}},
+        {"does": "settled", "line": {"isSettled": true, "turns": {"a": ["live", false]}}},
+        {"said": {"type": "resync", "session_id": "s"}, "counts": true, "reads": true, "line": {"isSettled": false, "turns": {"a": ["stalled", false]}}}
+      ]
+    },
+    {
+      "name": "every frame that shows a turn has it live: one with a name",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_alive", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", false]}}},
+        {"said": {"type": "tool_start", "session_id": "s", "content": "exec", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "turn_alive", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "tool_start", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "tool_end", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "stream_start", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "stream_delta", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "stream_discard", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "turn_snapshot", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "compact_start", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "compact_end", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "rate_limited", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "slow_model_failover", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "slow_model_retry", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "stream_end", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}},
+        {"said": {"type": "message", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "every frame that shows a turn has it live: one of the agent’s own",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_alive", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", false]}}},
+        {"said": {"type": "tool_start", "session_id": "s", "content": "exec"}, "counts": true, "reads": true, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "typing", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "turn_alive", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "tool_start", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "tool_end", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "stream_start", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "stream_delta", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "stream_discard", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "turn_snapshot", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "compact_start", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "compact_end", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "rate_limited", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "slow_model_failover", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "slow_model_retry", "session_id": "s"}, "counts": true, "reads": false, "line": {"turns": {"": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: typing",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", false]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: turn_alive",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_alive", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"turns": {"a": ["live", false]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: tool_start",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "tool_start", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: tool_end",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "tool_end", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: stream_start",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "stream_start", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: stream_delta",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "stream_delta", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: stream_discard",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "stream_discard", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: turn_snapshot",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_snapshot", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: compact_start",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "compact_start", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: compact_end",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "compact_end", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: rate_limited",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "rate_limited", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: slow_model_failover",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "slow_model_failover", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "a turn is known from its first frame: slow_model_retry",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "slow_model_retry", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}}}
+      ]
+    },
+    {
+      "name": "what isn't of a turn shows none",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_progress", "session_id": "s", "turn_ref": "a"}, "counts": false, "reads": false, "line": {"turns": {}}},
+        {"said": {"type": "pong"}, "counts": false, "reads": false, "line": {"turns": {}}}
+      ]
+    },
+    {
+      "name": "what names neither a turn nor a conversation is nobody's",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "stream_start"}, "counts": false, "reads": false, "line": {"turns": {}}},
+        {"said": {"type": "error", "content": "of nobody"}, "counts": false, "reads": false},
+        {"said": {"type": "permission_prompt"}, "counts": false, "line": {"asked": null}},
+        {"said": {"type": "stream_start", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["live", true]}, "session": "s"}}
+      ]
+    },
+    {
+      "name": "what an agent does by itself ends with stream_end, and begins again after",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_alive", "session_id": "s"}},
+        {"said": {"type": "stream_start", "session_id": "s"}, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "stream_end", "session_id": "s"}, "counts": true, "reads": true, "line": {"turns": {"": ["ended", true]}}},
+        {"said": {"type": "typing", "session_id": "s"}, "reads": false, "line": {"turns": {"": ["live", false]}}}
+      ]
+    },
+    {
+      "name": "what an agent does by itself ends with message, and begins again after",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_alive", "session_id": "s"}},
+        {"said": {"type": "stream_start", "session_id": "s"}, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "message", "session_id": "s"}, "counts": true, "reads": true, "line": {"turns": {"": ["ended", true]}}},
+        {"said": {"type": "typing", "session_id": "s"}, "reads": false, "line": {"turns": {"": ["live", false]}}}
+      ]
+    },
+    {
+      "name": "what an agent does by itself ends with turn_end, and begins again after",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_alive", "session_id": "s"}},
+        {"said": {"type": "stream_start", "session_id": "s"}, "line": {"turns": {"": ["live", true]}}},
+        {"said": {"type": "turn_end", "session_id": "s"}, "counts": true, "reads": true, "line": {"turns": {"": ["ended", true]}}},
+        {"said": {"type": "typing", "session_id": "s"}, "reads": false, "line": {"turns": {"": ["live", false]}}}
+      ]
+    },
+    {
+      "name": "what an agent does by itself may fail",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "stream_start", "session_id": "s"}},
+        {"said": {"type": "error", "session_id": "s", "content": "no"}, "reads": true, "line": {"turns": {"": ["failed", true]}}}
+      ]
+    },
+    {
+      "name": "words an agent says at once are read, and show no turn",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "message", "session_id": "s", "content": "x"}, "counts": false, "reads": true, "line": {"turns": {}}}
+      ]
+    },
+    {
+      "name": "a turn is read as it gets to work and as it's over, not for each word",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"does": "begun a", "line": {"turns": {"a": ["live", false]}}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}, "reads": false},
+        {"said": {"type": "tool_start", "session_id": "s", "turn_ref": "a"}, "reads": true},
+        {"said": {"type": "stream_delta", "session_id": "s", "content": "x", "turn_ref": "a"}, "reads": false},
+        {"said": {"type": "turn_end", "session_id": "s", "turn_ref": "a"}, "reads": true, "line": {"turns": {"a": ["ended", true]}}}
+      ]
+    },
+    {
+      "name": "a turn that failed is over, and its end after changes that",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}},
+        {"said": {"type": "error", "session_id": "s", "content": "no", "turn_ref": "a"}, "reads": true, "line": {"turns": {"a": ["failed", true]}}},
+        {"said": {"type": "turn_end", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": true, "line": {"turns": {"a": ["ended", true]}}}
+      ]
+    },
+    {
+      "name": "the end of a turn it never heard of is read, where it is this conversation's",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "turn_end", "session_id": "s", "turn_ref": "b"}, "counts": false, "reads": true, "line": {"turns": {}}},
+        {"said": {"type": "turn_end", "turn_ref": "b"}, "counts": false, "reads": false},
+        {"said": {"type": "error", "session_id": "s", "content": "busy", "turn_ref": "b"}, "counts": false, "reads": false, "line": {"turns": {}}}
+      ]
+    },
+    {
+      "name": "a turn let go of is no more",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"does": "begun a"},
+        {"does": "gone a", "line": {"turns": {}}},
+        {"said": {"type": "turn_end", "session_id": "s", "turn_ref": "a"}, "counts": false, "line": {"turns": {}}}
+      ]
+    },
+    {
+      "name": "two turns are kept apart",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "stream_start", "session_id": "s", "turn_ref": "a"}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "b"}},
+        {"said": {"type": "turn_end", "session_id": "s", "turn_ref": "a"}, "line": {"turns": {"a": ["ended", true], "b": ["live", false]}}}
+      ]
+    },
+    {
+      "name": "an approval is asked for until another turn begins",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}},
+        {"said": {"type": "permission_prompt", "session_id": "s", "turn_ref": "a"}, "counts": true, "reads": false, "line": {"asked": "approval", "turns": {"a": ["live", false]}}},
+        {"said": {"type": "tool_start", "session_id": "s", "turn_ref": "a"}, "line": {"asked": "approval"}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "b"}, "line": {"asked": null}}
+      ]
+    },
+    {
+      "name": "a sign-in is asked for until the person says something",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "connect_prompt", "session_id": "s"}, "counts": true, "line": {"asked": "signIn"}},
+        {"does": "lost", "line": {"asked": "signIn"}},
+        {"does": "begun a", "line": {"asked": null}}
+      ]
+    },
+    {
+      "name": "a conversation goes on in another session",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}},
+        {"said": {"type": "session_rollover", "session_id": "s2"}, "counts": true, "reads": true, "line": {"session": "s2", "turns": {"a": ["live", false]}}},
+        {"said": {"type": "turn_end", "session_id": "s2", "turn_ref": "a"}, "line": {"session": "s2", "turns": {"a": ["ended", true]}}}
+      ]
+    },
+    {
+      "name": "something new in the conversation is read: user_message",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "user_message", "session_id": "s"}, "counts": false, "reads": true, "line": {"turns": {}}}
+      ]
+    },
+    {
+      "name": "something new in the conversation is read: injected",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "injected", "session_id": "s"}, "counts": false, "reads": true, "line": {"turns": {}}}
+      ]
+    },
+    {
+      "name": "something new in the conversation is read: image",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "counts": true, "reads": true, "line": {"session": "s", "confirms": true, "isSettled": false, "turns": {}, "asked": null}},
+        {"said": {"type": "image", "session_id": "s"}, "counts": false, "reads": true, "line": {"turns": {}}}
+      ]
+    },
+    {
+      "name": "what an agent does by itself goes on after its connection was lost, and what it asked with it",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "tool_start", "session_id": "s"}},
+        {"said": {"type": "permission_prompt", "session_id": "s"}},
+        {"does": "lost", "line": {"turns": {"": ["stalled", true]}, "asked": "approval"}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "turn_alive", "session_id": "s"}, "line": {"turns": {"": ["live", true]}, "asked": "approval"}}
+      ]
+    },
+    {
+      "name": "a named turn goes on after its connection was lost, and what it asked with it",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "tool_start", "session_id": "s", "turn_ref": "a"}},
+        {"said": {"type": "connect_prompt", "session_id": "s", "turn_ref": "a"}},
+        {"does": "lost"},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "turn_alive", "session_id": "s", "turn_ref": "a"}, "line": {"turns": {"a": ["live", true]}, "asked": "signIn"}}
+      ]
+    },
+    {
+      "name": "what was asked for still is once the connection is back",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"said": {"type": "permission_prompt", "session_id": "s"}},
+        {"does": "lost", "line": {"asked": "approval"}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "line": {"asked": "approval"}}
+      ]
+    },
+    {
+      "name": "which turns run is open again after a resync and a lost connection, and not for one made anew",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"does": "settled", "line": {"isSettled": true, "isIdle": true}},
+        {"said": {"type": "resync", "session_id": "s"}, "line": {"isSettled": false, "isIdle": false}},
+        {"does": "settled", "line": {"isSettled": true}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "line": {"isSettled": true}},
+        {"does": "lost", "line": {"isSettled": false}},
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}, "line": {"isSettled": false, "isIdle": false}}
+      ]
+    },
+    {
+      "name": "no turn is known to run only while none is heard of",
+      "steps": [
+        {"said": {"type": "connected", "session_id": "s", "features": ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"]}},
+        {"does": "settled", "line": {"isIdle": true}},
+        {"said": {"type": "typing", "session_id": "s", "turn_ref": "a"}, "line": {"isIdle": false}},
+        {"does": "gone a", "line": {"isIdle": true}},
+        {"does": "begun b", "line": {"isIdle": false}}
+      ]
+    }
+  ],
+  "unanswered": [
+    {"name": "the last message, as nobody answered", "is": "q", "rows": [{"id": "a", "from": "agent", "text": "Yes."}, {"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}]},
+    {"name": "one with an answer", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes."}]},
+    {"name": "one answered with a quick reply", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"delivery": "quick_reply"}}]},
+    {"name": "one with only a working note", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"note": true}}]},
+    {"name": "one with only a notice", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"noticed": true, "notice": "turn_end"}}]},
+    {"name": "one with only a reaction", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"reacts_to": "q"}}]},
+    {"name": "one that failed", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"failed": true}}]},
+    {"name": "one before another", "is": "q2", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "q2", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000002"}]},
+    {"name": "one without an id of its own", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi"}]},
+    {"name": "one given to a boss", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "dm:3f0c1e2a-0000-4000-8000-000000000001"}]},
+    {"name": "one the person's boss said", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "overseer", "id": "o", "name": "O"}}]},
+    {"name": "one the person said", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "you", "id": "", "name": ""}}]},
+    {"name": "one with a file", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "attachments": [{"id": "f", "name": "a.txt"}]}]},
+    {"name": "one that starts a thread", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "mark": {"starts_thread": true}}]},
+    {"name": "one that moved elsewhere", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "mark": {"moved": "work:x"}}]},
+    {"name": "one whose id is written without its dashes", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a000040008000000000000001"}]},
+    {"name": "one another agent said", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "agent", "id": "b", "name": "B"}}]},
+    {"name": "one of an author no page knows, who is taken for none", "is": "q", "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001", "author": {"kind": "visitor", "id": "v", "name": "V"}}]},
+    {"name": "one with something said unasked, which isn't a notice", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"noticed": true}}]},
+    {"name": "one with a notice nobody was told", "is": null, "rows": [{"id": "q", "from": "user", "text": "Hi", "client_id": "3f0c1e2a-0000-4000-8000-000000000001"}, {"id": "a", "from": "agent", "text": "Yes.", "mark": {"notice": "turn_end"}}]},
+    {"name": "none in an empty conversation", "is": null, "rows": []}
+  ]
+}

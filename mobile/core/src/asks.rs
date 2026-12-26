@@ -63,6 +63,8 @@ mod tests {
         }
         for method in ["POST", "PUT"] {
             assert!(asks_for_desk(method, "/api/desk/dm/a/say"), "{method}");
+            let stop = "/api/desk/dm/a%20b/stop/3f0c1e2a-0000-4000-8000-000000000001";
+            assert!(asks_for_desk(method, stop), "{method}");
         }
     }
 

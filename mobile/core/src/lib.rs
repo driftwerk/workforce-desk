@@ -1,7 +1,8 @@
 //! What the phone app knows and keeps, apart from anything of iOS: the
 //! computers it is paired with ([`Computers`]) and what is saved of each, the
 //! hubs it is connected to ([`Hubs`]), and what the page asks of either
-//! ([`Places`]) and has open to them ([`Sockets`]).
+//! ([`Places`]) and has open to them ([`Sockets`]). What is said without a page
+//! goes the same way, over a [`Wire`].
 
 mod asks;
 mod computers;
@@ -15,6 +16,7 @@ mod records;
 mod saved;
 mod sockets;
 mod vault;
+mod wire;
 
 pub use computers::{Computers, Unknown};
 pub use hubs::{End, Hub, HubState, Hubs, Joining, Shown, Step, Untold};
@@ -25,3 +27,4 @@ pub use record::{Computer, LinkState};
 pub use saved::{Name, Saved};
 pub use sockets::{Frame, Gives, Sockets};
 pub use vault::{Unreadable, Vault};
+pub use wire::{Unanswered, Why, Wire};

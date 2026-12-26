@@ -88,6 +88,11 @@ impl Link {
             .map_err(|_| Failed::Late)?
             .map(|(socket, _)| socket)
             .map_err(|why| match why {
+                SocketError::Http(said)
+                    if said.status().is_server_error() || said.status().as_u16() == 429 =>
+                {
+                    Failed::Lost
+                }
                 SocketError::Http(_) => Failed::Refused,
                 SocketError::Url(_) | SocketError::HttpFormat(_) => Failed::Unsendable,
                 _ => Failed::Lost,

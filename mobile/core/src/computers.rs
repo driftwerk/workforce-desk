@@ -246,7 +246,8 @@ impl Computers {
             .and_then(|outbox| serde_json::from_str::<Vec<Outgoing>>(&outbox).ok())
             .map_or_else(Unsent::default, |outbox| {
                 let count = |tried: bool| {
-                    let left = outbox.iter().filter(|m| m.state != "kept");
+                    let left = outbox.iter();
+                    let left = left.filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"));
                     let left = left.filter(|m| m.tried == tried).count();
                     u32::try_from(left).unwrap_or(u32::MAX)
                 };

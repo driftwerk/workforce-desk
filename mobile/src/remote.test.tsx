@@ -667,6 +667,19 @@ describe("a message to a workspace", () => {
   const DAY = 86_400_000;
   const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
 
+  it("isn’t said to follow anything before it is first sent, by which it is looked for", async () => {
+    const hub = joins("w");
+    hub.keep("scout", { text: "Hello" });
+    leaves({ state: "unsure", tried: true });
+    await open();
+    await screen.findByText("Hello");
+    await write("Behind it");
+    await has(() => hub.deliver("scout", "Your reminder"));
+    await screen.findByText("Your reminder");
+    await pass(1_000);
+    expect(waiting("w").map((m) => [m.text, "after" in m])).toEqual([["From before", false], ["Behind it", false]]);
+  });
+
   it("that may have been sent before its agent was gone is found, however much was said since, and frees the one behind it", async () => {
     const hub = joins("w");
     hub.keep("scout", { from: "user", text: "From before", client_id: `${ID}7` });

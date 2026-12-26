@@ -1,4 +1,5 @@
 import type { Computer, ConnectingStep, Pairing, Workspace, Workspaces } from "../src/native";
+import { leftIn, type Outbox } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
 // computers held in the page. The dev page and the tests run the app on it.
@@ -110,10 +111,9 @@ export class StubNative {
   /** `id` removed this phone: what the native side does before the page is
    *  told. */
   removedBy(id: string): void {
-    const outbox = JSON.parse(this.saved.get(`${id}/outbox`) ?? "[]") as { state: string; tried: boolean }[];
-    const left = (tried: boolean) => outbox.filter((m) => m.state !== "kept" && m.tried === tried).length;
+    const outbox = JSON.parse(this.saved.get(`${id}/outbox`) ?? "[]") as Outbox;
     this.erase(id);
-    this.set(id, { link: "removed", unsent: left(false), unsure: left(true) });
+    this.set(id, { link: "removed", ...leftIn(outbox) });
   }
 
   add(computer: Computer, hub: StubHub): void {
