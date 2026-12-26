@@ -59,6 +59,7 @@ zeroize = "1.9.1"
 [dev-dependencies]
 tempfile = { workspace = true }
 tauri = { version = "2.12.5", features = ["test"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dirs = { workspace = true }

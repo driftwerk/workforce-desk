@@ -147,7 +147,7 @@ impl FakeHub {
         hub
     }
 
-    pub(crate) fn reach() -> Reach {
+    pub(super) fn reach() -> Reach {
         desk_mobile_link::tls::install();
         Reach {
             client: desk_net::loopback(),
