@@ -411,7 +411,7 @@ describe("a computer’s workspaces", () => {
     native.add(computer("mac"), hubOf({}).as("sam"));
     act(() => press("Connect my computer"));
     expect(await screen.findByText("You’re connected to Sam’s MacBook")).toBeDefined();
-    expect(native.through).toHaveLength(1);
+    await waitFor(() => expect(native.through).toHaveLength(1));
     press("Open Desk");
     expect(await screen.findByRole("heading", { name: "Sessions" })).toBeDefined();
   });
