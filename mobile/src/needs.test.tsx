@@ -275,12 +275,12 @@ describe("what isn’t needed", () => {
     await inCard("Which shops?", "Not needed");
     expect(within(await card("Which shop first?")).getByRole("alert").textContent).toBe("This changed since you first saw it.");
     expect(hub.people.sam!.setAside).toBeUndefined();
-    expect(hub.people.sam!.items).toEqual([]);
+    expect(hub.people.sam!.items).toEqual([copy]);
     hub.fails.set(`POST ${ASIDE}`, { status: 500, body: { error: "It couldn’t be kept." } });
     await still();
     await inCard("Which shop first?", "Not needed");
     expect(await screen.findByText(/couldn’t be kept/)).toBeDefined();
-    expect(sent(ASIDE)).toBe(2);
+    expect(sent(ASIDE)).toBe(1);
   });
 
   it("stays, saying why, while its copy on the list couldn’t be settled", async () => {
@@ -316,6 +316,44 @@ describe("what isn’t needed", () => {
     await inCard("Which port?", "Dismiss");
     await screen.findByText("Nothing needs you");
     expect([sent("/api/desk/line/q1/dismiss"), sent("/api/desk/sessions/s2/asked/dismiss"), sent(ASIDE), hub.people.sam!.items]).toEqual([1, 1, 0, []]);
+  });
+
+  const ofSession = (id: string) => ({ who: { kind: "session" as const, id, name: id, engine: "claude" as const }, answer: { kind: "reply" as const } });
+
+  it("takes a question its computer dismissed with its copy as done", async () => {
+    const hub = adds(hubOf({ sessions: [session("s1")], needs: [question("Which shops", { ...ofSession("s1"), id: "line:q1" })], items: [item("copy", { session: "s1", title: "Which shops?" })] }));
+    hub.fails.set("POST /api/desk/line/q1/dismiss", { status: 409, body: { error: "The person set that question aside." } });
+    await open();
+    await card("Which shops?");
+    await still();
+    await inCard("Which shops?", "Dismiss");
+    await waitFor(() => expect(hub.people.sam!.items).toEqual([]));
+    await still();
+    expect([sent("/api/desk/line/q1/dismiss"), screen.queryByText(/already answered/), screen.queryByRole("alert")]).toEqual([1, null, null]);
+  });
+
+  it("leaves be what the session asks by then instead", async () => {
+    const asked = { why: "It asks something.", ask: "Which port?", options: null, denied: null };
+    const hub = adds(hubOf({ sessions: [session("s2", { state: "asking", asked })], needs: [question("Which port", { ...ofSession("s2"), id: "question:t2" })] }));
+    await open();
+    await card("Which port?");
+    await still();
+    hub.people.sam!.needs = [question("Which day", { ...ofSession("s2"), id: "question:t3" })];
+    await inCard("Which port?", "Dismiss");
+    await card("Which day?");
+    expect([sent("/api/desk/sessions/s2/asked/dismiss"), hub.people.sam!.needs.map((n) => n.id)]).toEqual([0, ["question:t3"]]);
+  });
+
+  it("takes with a copy listed in its place the question it answers", async () => {
+    const own = { ...ofSession("s1"), answer: { kind: "terminal" as const } };
+    const copy = item("copy", { session: "s1", title: "Which shops?", choices: [{ label: "All", then: "", suggested: true }] });
+    const hub = adds(hubOf({ needs: [question("Which shops", own)], items: [copy] }));
+    await open();
+    fireEvent.click(within(await card("Which shops?")).getAllByRole("button")[0]!);
+    await still();
+    fireEvent.click(page().getByRole("button", { name: "Dismiss" }));
+    await screen.findByText("Nothing needs you");
+    expect([hub.people.sam!.items, hub.people.sam!.setAside?.map((n) => n.id)]).toEqual([[], ["Which shops"]]);
   });
 
   it("is read in a workspace, and undone in Desk", async () => {

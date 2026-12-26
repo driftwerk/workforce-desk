@@ -2,15 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { create } from "zustand";
 import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
-import { canSetAside } from "../../../src/needs/page";
 import { backAt } from "../../../src/needs/words";
-import { askedIn } from "../../../src/needs/waiting";
-import { decide, dismissAsked, setAside, useLive, type Answered } from "../live";
+import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Still } from "../Still";
 import { Bar, Button, Empty, Foot } from "../ui";
-import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, Wake, type Giving } from "../ItemAnswers";
+import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, useDrop, Wake, type Giving } from "../ItemAnswers";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameAmong, usePlaces } from "../places";
 import { allOn, answerTo, askedBy, askedOf, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, putOffBy, sameAsk, titleOf, tooLongHere, toneOf, wordsOf, type Waiting } from "../waiting";
@@ -187,24 +185,16 @@ export const onlyThere = (need: Need, name: string, how: Answered | undefined): 
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };
 
-/** Takes `waiting` off every Desk and phone of the person's, unanswered: what
- *  a session asked is dismissed in it, and the rest is set aside where its
- *  computer keeps that. A boss that listed it is told it was
- *  dropped. */
+/** Takes `waiting` off every Desk and phone of the person's, unanswered (see
+ *  `useDrop`). */
 export function NotNeeded({ computer: { id }, waiting: { shown }, at, giving: { busy, away, settle }, inline = false }: { computer: Computer; waiting: Waiting; at: string; giving: Giving; inline?: boolean }) {
-  const isKept = useLive((s) => !!s.fresh[id]?.keepsAside);
-  const session = useLive((s) => s.desks[id]?.sessions?.[shown.need?.who.id ?? ""]);
-  const { need, item } = shown;
-  if (!need || !canSetAside(shown)) return null;
-  const { revision } = need;
-  const asked = askedIn(need, session);
-  const drop = asked ? () => dismissAsked(id, at, asked, item) : isKept && revision ? () => setAside(id, at, { id: need.id, revision }, item) : null;
-  if (!drop) return null;
+  const dropped = useDrop(id, at, shown);
+  if (!dropped) return null;
   const Last = inline ? Beside : Foot;
   return (
     <Last>
-      <Button busy={busy} disabled={away} onPress={() => settle(drop())}>
-        {asked ? "Dismiss" : "Not needed"}
+      <Button busy={busy} disabled={away} onPress={() => settle(dropped.drop())}>
+        {dropped.asked ? "Dismiss" : "Not needed"}
       </Button>
     </Last>
   );

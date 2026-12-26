@@ -4,7 +4,7 @@ import { DeskHub, HubError, hubCall } from "../../src/hub/client";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
-import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
+import type { Choice, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import type { AskedIn } from "../../src/needs/waiting";
@@ -518,29 +518,42 @@ export const decide = (id: string, key: string, at: DecideRef, choice: Choice): 
 export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promise<boolean> =>
   giving(id, key, (c) => needsOf(hubOf(c)).act(item.id, { ...act, revision: item.revision }));
 
-/** Settles `item`, the list's copy of a need the person doesn't need, then
- *  the need: one whose copy couldn't be settled waits on. */
-const withCopy = (id: string, key: string, item: Item | null, settle: (hub: HubRef) => Promise<unknown>): Promise<boolean> =>
+/** A need as the person saw it. */
+export type Seen = Pick<Need, "id" | "revision">;
+
+const reworded = () => new HubError(409, "It asks something else now. Look at it again.", "item_reworded");
+
+/** Settles `item`, the list's copy of a `need` the person doesn't need, then
+ *  the need: neither when it asks something else by then, and one whose copy
+ *  couldn't be settled waits on. */
+const withCopy = (id: string, key: string, need: Seen, item: Item | null, settle: (hub: HubRef) => Promise<unknown>): Promise<boolean> =>
   giving(id, key, async (c) => {
     const hub = hubOf(c);
+    const { floor } = await floorAt(hub);
+    const now = floor.needs.find((n) => n.id === need.id);
+    if (now && now.revision !== need.revision) throw reworded();
     if (item) await needsOf(hub).act(item.id, { act: "dismiss", revision: item.revision });
-    await settle(hub);
+    if (now) await settle(hub);
   });
 
 /** Sets `need` aside as not needed, as the person saw it, and its copy on the
  *  list with it. */
-export const setAside = (id: string, key: string, need: { id: string; revision: string }, item: Item | null): Promise<boolean> =>
-  withCopy(id, key, item, async (hub) => {
+export const setAside = (id: string, key: string, need: Seen & { revision: string }, item: Item | null): Promise<boolean> =>
+  withCopy(id, key, need, item, async (hub) => {
     const [went] = await floorOf(hub).setAside([{ id: need.id, revision: need.revision }], "not_needed");
-    if (went?.outcome === "changed" || went?.outcome === "not_offered") throw new HubError(409, "It asks something else now. Look at it again.", "item_reworded");
+    if (went?.outcome === "changed" || went?.outcome === "not_offered") throw reworded();
   });
 
-/** Dismisses what a session `asked`, unanswered, in it, and its copy on
- *  the list with it. */
-export const dismissAsked = (id: string, key: string, asked: AskedIn, item: Item | null): Promise<boolean> =>
-  withCopy(id, key, item, (hub) => {
+/** Dismisses `need`, which a session `asked`, unanswered, in it, and its copy
+ *  on the list with it: the hub may have dismissed it with that. */
+export const dismissAsked = (id: string, key: string, need: Seen, asked: AskedIn, item: Item | null): Promise<boolean> =>
+  withCopy(id, key, need, item, async (hub) => {
     const desk = new DeskHub(pairedHub(hub));
-    return "line" in asked ? desk.dismissLine(asked.line) : desk.dismissAsked(asked.asked.id);
+    try {
+      await ("line" in asked ? desk.dismissLine(asked.line) : desk.dismissAsked(asked.asked.id));
+    } catch (e) {
+      if (!(item && e instanceof HubError && e.status === 409)) throw e;
+    }
   });
 
 /** Lists again what was set aside. */

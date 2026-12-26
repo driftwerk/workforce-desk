@@ -1,8 +1,27 @@
 import type { ReactNode } from "react";
 import type { Need as Item, NeedAct } from "../../src/needs/api";
-import { actOn, type Answered } from "./live";
+import { needOf, type Shown } from "../../src/needs/list";
+import { canSetAside } from "../../src/needs/page";
+import { askedIn } from "../../src/needs/waiting";
+import { actOn, dismissAsked, setAside, useLive, type Answered } from "./live";
 import type { Computer } from "./native";
 import { Button, Foot } from "./ui";
+import { shownIn } from "./waiting";
+
+/** What takes the need `shown` settles off every Desk and phone of the
+ *  person's, unanswered: what a session `asked` is dismissed in it, and the
+ *  rest is set aside where its computer keeps that; none for what can't be. A
+ *  boss that listed it is told it was dropped. */
+export const useDrop = (id: string, at: string, shown: Shown | undefined): { asked: boolean; drop: () => Promise<boolean> } | null => {
+  const need = shown ? needOf(shown) : null;
+  const isKept = useLive((s) => !!s.fresh[id]?.keepsAside);
+  const session = useLive((s) => s.desks[id]?.sessions?.[need?.who.id ?? ""]);
+  if (!shown || !need || !canSetAside(shown)) return null;
+  const { revision } = need;
+  const asked = askedIn(need, session);
+  if (asked) return { asked: true, drop: () => dismissAsked(id, at, need, asked, shown.item) };
+  return isKept && revision ? { asked: false, drop: () => setAside(id, at, { id: need.id, revision }, shown.item) } : null;
+};
 
 /** What stands in the way of an answer, and what follows one. */
 export interface Giving {
@@ -83,6 +102,8 @@ export function ItemAnswers({
   giving: Giving;
 }) {
   const act = (what: NeedAct) => settle(actOn(computer.id, at, item, what));
+  const desk = useLive((s) => s.desks[computer.id]);
+  const dropped = useDrop(computer.id, at, shownIn({ [computer.id]: desk }).find((s) => s.item?.id === item.id));
   const Last = inline || brief ? Beside : Foot;
   const choices = phoneChoices(item);
   const yesElsewhere = choices.length < item.choices.length;
@@ -120,7 +141,7 @@ export function ItemAnswers({
             Tomorrow
           </Button>
           {!decidedOnly(item) && (
-            <Button busy={busy} disabled={away} onPress={() => act({ act: "dismiss" })}>
+            <Button busy={busy} disabled={away} onPress={() => (dropped ? settle(dropped.drop()) : act({ act: "dismiss" }))}>
               Dismiss
             </Button>
           )}
