@@ -309,6 +309,8 @@ async fn a_test_needs_every_part_and_is_kept_whatever_it_comes_to() {
         let shown = test.shown().test.unwrap();
         assert_eq!(shown.parts.last(), Some(&part));
         assert_eq!(shown.setup, Some(Setup::of(Spot::Hand, Route::Phone)));
+        let is_asked_for = shown.heard.next == Some(Part::Read) && shown.heard.more > 0;
+        assert_eq!(is_asked_for, part.is_read());
     }
     assert_eq!(test.mine.measures().await, Ok(()));
     let shown = test.shown();

@@ -923,15 +923,19 @@ impl Listener {
         }
     }
 
-    /// Whatever is being said comes to nothing.
+    /// Whatever is being said comes to nothing, but for what is held to say:
+    /// whose that is was never asked.
     fn drops_turn(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
         let is_begun = self.held.take().is_some() || self.talking;
+        self.floor = Floor::Free;
+        self.barge.end();
+        if self.push_to_talk.is_some() {
+            return;
+        }
         self.stopped_speaking(out);
         self.ears.reset();
         self.talking = false;
-        self.floor = Floor::Free;
         self.conversation.speech_ended(now);
-        self.barge.end();
         if is_begun {
             out(Heard::Nothing);
         }

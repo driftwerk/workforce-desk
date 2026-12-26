@@ -135,11 +135,11 @@ describe("teaching Desk the person’s voice", () => {
 });
 
 describe("testing where the phone is", () => {
-  it("asks for each part, then for more to read with and without music, until it is enough", async () => {
+  it("asks for each part, then for more of what it wasn’t heard reading often enough", async () => {
     native.verdict = verdict(0, 2);
     await open(TAUGHT);
     press("Test it in your hand");
-    for (const title of ["Say nothing", "Say nothing, with music on", "Read these aloud, with the music off", "Read these aloud, with music on", "Read these aloud, with the music off"]) {
+    for (const title of ["Say nothing", "Say nothing, with music on", "Read these aloud, with the music off", "Read these aloud, with music on", "Read these aloud, with music on"]) {
       await heading(title);
       await waitFor(() => expect(over().queryByRole("button", { name: /^Record/ })).not.toBeNull());
       const before = native.mineAsked.length;
@@ -148,12 +148,12 @@ describe("testing where the phone is", () => {
       await waitFor(() => expect(native.mine.doing.type).toBe("nothing"));
     }
     await heading("Desk heard you often enough");
-    expect(over().getByText("Heard you 108 times. It takes 100 to be sure.")).toBeDefined();
+    expect(over().getByText("Heard you 110 times. That’s often enough to be sure.")).toBeDefined();
     fireEvent.click(await over().findByRole("button", { name: "See the result" }));
     const card = within(await over().findByRole("region", { name: "In your hand" }));
     expect(card.getByText("Passed")).toBeDefined();
     expect(card.getByText("0 of 124 (0%, could be up to 2.4%)")).toBeDefined();
-    expect(native.mineAsked).toEqual(["listen quiet", "listen quiet-over-music", "listen read", "listen read-over-music", "listen read", "measure"]);
+    expect(native.mineAsked).toEqual(["listen quiet", "listen quiet-over-music", "listen read", "listen read-over-music", "listen read-over-music", "measure"]);
   });
 
   it("says what didn’t pass, with its numbers", async () => {

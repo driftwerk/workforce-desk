@@ -12,8 +12,8 @@ use desk_voice::conversation::Timing;
 use desk_voice::extract::{Denoiser, Extractor, Voxlock};
 use desk_voice::mix::scaled_under;
 use desk_voice::models::{ASR, VOXLOCK};
-use desk_voice::personal::{Personal, Thresholds};
-use desk_voice::speech::{Heard, Listener};
+use desk_voice::personal::{Judge, Judged, Personal, Thresholds};
+use desk_voice::speech::{Heard, Listener, Transcriber};
 use desk_voice::trials::word_errors;
 use desk_voice::voiceprint::sample::{clearest, wav};
 use desk_voice::{ListenMode, Pace};
@@ -105,11 +105,16 @@ struct Came {
     said: usize,
     /// Sentences no turn came of.
     lost: usize,
+    /// Those of them that the judge takes for someone else's though it is told
+    /// where they begin and end.
+    not_theirs: usize,
     /// Sentences that were asked to be said again.
     unclear: usize,
     /// Turns of what the person didn't say.
     strangers: usize,
     errors: (usize, usize),
+    /// What the same sentences come to with nothing taken out of them.
+    errors_as_heard: (usize, usize),
     /// From the end of a sentence to its turn, in seconds.
     after: Vec<f32>,
     interruptions: usize,
@@ -120,10 +125,13 @@ impl Came {
     fn and(mut self, other: Self) -> Self {
         self.said += other.said;
         self.lost += other.lost;
+        self.not_theirs += other.not_theirs;
         self.unclear += other.unclear;
         self.strangers += other.strangers;
         self.errors.0 += other.errors.0;
         self.errors.1 += other.errors.1;
+        self.errors_as_heard.0 += other.errors_as_heard.0;
+        self.errors_as_heard.1 += other.errors_as_heard.1;
         self.after.extend(other.after);
         self.interruptions += other.interruptions;
         self.spoken_over += other.spoken_over;
@@ -190,13 +198,15 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
     let voxlock = Voxlock::new(&corpus.models, &sample, 1).unwrap();
     let extractor = Extractor::start(Box::new(Timeless(voxlock)));
     let is_idle = extractor.is_idle();
-    let personal = Personal::new(
-        Box::new(Embedder::with(&corpus.embeddings, &SPEAKER).unwrap()),
-        person.print.centroid(),
-        Cohort::pinned().norm,
-        Thresholds::MEASURED,
-    )
-    .only_extracted(extractor);
+    let judges = || {
+        Personal::new(
+            Box::new(Embedder::with(&corpus.embeddings, &SPEAKER).unwrap()),
+            person.print.centroid(),
+            Cohort::pinned().norm,
+            Thresholds::MEASURED,
+        )
+    };
+    let personal = judges().only_extracted(extractor);
     let now = Instant::now();
     let mut listener = Listener::held_open(&corpus.models, Pace::TALK, Timing::default(), now)
         .unwrap()
@@ -226,12 +236,20 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
             _ => {}
         }
     }
-    for (turn, (_, text)) in turns.iter().zip(&said) {
+    let asr = Transcriber::new(&corpus.models).unwrap();
+    for ((turn, (_, text)), span) in turns.iter().zip(&said).zip(&spans) {
         if turn.is_empty() {
             came.lost += 1;
+            let mut judge = judges();
+            judge.hear(&heard[..span.end]);
+            let whose = judge.verify(span.start as u64, span.end as u64, None, false);
+            came.not_theirs += usize::from(whose == Judged::Someone);
         } else {
             let (errors, words) = word_errors(text, &turn.join(" "));
             came.errors = (came.errors.0 + errors, came.errors.1 + words);
+            let (errors, words) = word_errors(text, &asr.transcribe(&heard[span.clone()]));
+            came.errors_as_heard.0 += errors;
+            came.errors_as_heard.1 += words;
         }
     }
 
@@ -262,7 +280,7 @@ fn measured(name: &str, sounds: &[Around]) {
     let half = &halves[1];
     let people: Vec<usize> = (0..SPEAKERS.min(half.group.len())).collect();
     let mut out = format!(
-        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | Of each person | Asked again | Turns of others' words | Word errors | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|\n",
+        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | Of each person | Of them not the person's to the judge | Asked again | Turns of others' words | Word errors | With nothing taken out | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|\n",
         people.len()
     );
     for around in sounds {
@@ -276,14 +294,17 @@ fn measured(name: &str, sounds: &[Around]) {
             let at = (came.after.len().saturating_sub(1) as f32 * share).round() as usize;
             came.after.get(at).copied().unwrap_or(f32::NAN)
         };
+        let share = |(errors, words): (usize, usize)| 100.0 * errors as f64 / words.max(1) as f64;
         let row = format!(
-            "| {} | {} | {} | {} | {} | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
+            "| {} | {} | {} | {} | {} | {} | {:.1}% | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
             around.name(),
             rate(Rate::of(came.lost, came.said)),
             of_each.join(" "),
+            came.not_theirs,
             came.unclear,
             came.strangers,
-            100.0 * came.errors.0 as f64 / came.errors.1.max(1) as f64,
+            share(came.errors),
+            share(came.errors_as_heard),
             after(0.5),
             after(0.95),
             came.interruptions,

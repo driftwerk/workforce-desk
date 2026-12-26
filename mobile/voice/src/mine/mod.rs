@@ -534,10 +534,11 @@ impl Telling {
     /// It, and what it needs for as long as it is there.
     pub fn loads(self) -> Result<(Box<dyn Judge>, Held)> {
         let models = self.held.models();
-        let file = &self.mine.sample;
-        std::fs::write(file, wav(&self.sample))?;
-        let extractor = Extractor::voxlock(models, file, THREADS);
-        removes(file);
+        let extractor = {
+            let file = Sample(&self.mine.sample);
+            std::fs::write(file.0, wav(&self.sample))?;
+            Extractor::voxlock(models, file.0, THREADS)
+        };
         let personal = Personal::new(
             Box::new(Embedder::new(models)?),
             self.centroid,
@@ -546,6 +547,15 @@ impl Telling {
         );
         let judge = personal.only_extracted(extractor.map_err(|why| eyre!("{why:#}"))?);
         Ok((Box::new(judge), self.held))
+    }
+}
+
+/// The sample of the voice, on the disk for no longer than this is there.
+struct Sample<'a>(&'a Path);
+
+impl Drop for Sample<'_> {
+    fn drop(&mut self) {
+        removes(self.0);
     }
 }
 

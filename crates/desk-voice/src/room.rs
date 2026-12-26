@@ -30,6 +30,9 @@ pub const QUIET_SECONDS: f32 = 30.0;
 pub const ROUND_SECONDS: f32 = 90.0;
 /// The fewest trials of the person a pass rests on.
 pub const MIN_TARGET: usize = 100;
+/// The fewest of those in each way they read, or a room could pass over music
+/// for what was heard without it.
+pub const MIN_EACH: usize = 40;
 /// The fewest trials of others a pass rests on.
 pub const MIN_IMPOSTOR: usize = 300;
 /// The highest either rate may be to pass.
@@ -207,6 +210,9 @@ pub struct PartHeard {
     /// Stretches of speech the room itself had.
     pub room_voices: usize,
     pub needed: usize,
+    /// How many more it takes at the least, of the person reading as `next`.
+    pub more: usize,
+    pub next: Option<Part>,
 }
 
 /// Why a room couldn't be measured.
@@ -233,11 +239,27 @@ impl Session {
         }
         self.parts.push((part, heard));
         let trials = |is_read| self.of(is_read).map(Heard::trials).sum();
+        let (heard, read) = (trials(true), self.read());
+        let of_each = read.iter().map(|(_, heard)| MIN_EACH.saturating_sub(*heard));
+        let more = MIN_TARGET.saturating_sub(heard).max(of_each.sum());
+        let least = read.iter().min_by_key(|(_, heard)| *heard);
         Some(PartHeard {
-            trials: trials(true),
+            trials: heard,
             room_voices: trials(false),
             needed: MIN_TARGET,
+            more,
+            next: least.filter(|_| more > 0).map(|(part, _)| *part),
         })
+    }
+
+    /// The ways the person read, and how many trials each has.
+    pub fn read(&self) -> Vec<(Part, usize)> {
+        let heard = |part| self.parts.iter().filter(move |(of, _)| *of == part);
+        Part::ALL
+            .into_iter()
+            .filter(|part| part.is_read() && self.has(*part))
+            .map(|part| (part, heard(part).map(|(_, heard)| heard.trials()).sum()))
+            .collect()
     }
 
     /// The microphone it is heard on.
@@ -291,12 +313,16 @@ impl Session {
             &Scorer::new(centroid.clone(), cohort.norm.clone()),
             &cohort.reference,
         );
+        let is_each_enough = self.read().iter().all(|(_, trials)| *trials >= MIN_EACH);
         Ok(Calibration {
             device,
             made,
             centroid,
             thresholds: heard.thresholds,
-            verdict: heard.verdict,
+            verdict: Verdict {
+                passed: heard.verdict.passed && is_each_enough,
+                ..heard.verdict
+            },
         })
     }
 }
@@ -597,6 +623,21 @@ mod tests {
         Scorer::new(ByLevel.embed(&[0.0]).unwrap(), Vec::new())
     }
 
+    /// Whatever it hears is one voice, like none that Desk brings.
+    #[derive(Clone)]
+    struct OneVoice;
+
+    impl Speakers for OneVoice {
+        fn model(&self) -> &str {
+            "one-voice"
+        }
+        fn embed(&self, _: &[f32]) -> Option<crate::voiceprint::Embedding> {
+            let len = Cohort::pinned().norm[0].values().len();
+            let values = (0..len).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 });
+            crate::voiceprint::Embedding::new(values.collect())
+        }
+    }
+
     fn part(spans: &[Range<usize>], len: usize) -> Heard {
         Heard {
             speech: vec![0.1; len],
@@ -621,6 +662,55 @@ mod tests {
     }
 
     #[test]
+    fn a_room_is_read_in_each_way_often_enough_however_often_it_is_in_the_other() {
+        let stretches = |n: usize| {
+            let spans: Vec<_> = (0..n).map(|i| 2 * i * RATE..(2 * i + 1) * RATE).collect();
+            part(&spans, 2 * n * RATE)
+        };
+        let mut session = Session::default();
+        let mut reads = |part, n| {
+            let heard = session.takes("USB", part, stretches(n)).unwrap();
+            (heard.trials, heard.more, heard.next)
+        };
+        let (bare, music) = (Part::Read, Part::ReadOverMusic);
+        assert_eq!(reads(bare, 31), (31, 69, Some(bare)));
+        assert_eq!(reads(bare, 89), (120, 0, None));
+        assert_eq!(reads(music, 5), (125, 35, Some(music)));
+        assert_eq!(reads(music, 35), (160, 0, None));
+    }
+
+    #[test]
+    fn a_room_passes_only_with_enough_of_each_way_of_reading() {
+        let centroid = OneVoice.embed(&[]).unwrap();
+        let print = Voiceprint {
+            version: 1,
+            model: OneVoice.model().into(),
+            made: 1,
+            enrolled: vec![crate::voiceprint::Enrolled {
+                step: crate::voiceprint::Step::QuietClose,
+                device: None,
+                seconds: 10.0,
+                embeddings: vec![centroid.clone()],
+                centroid,
+            }],
+            rooms: Vec::new(),
+        };
+        let mut session = Session::default();
+        let mut passes = |part, n: usize| {
+            let spans: Vec<_> = (0..n)
+                .map(|i| 4 * i * RATE..(4 * i + 3) * RATE)
+                .collect();
+            let speech = vec![0.0; 4 * n * RATE];
+            session.takes("USB", part, Heard { speech, spans }).unwrap();
+            let measured = session.measured(&OneVoice, Some(&print), 0).unwrap();
+            (measured.verdict.missed.trials, measured.verdict.passed)
+        };
+        assert_eq!(passes(Part::Read, 110), (110, true));
+        assert_eq!(passes(Part::ReadOverMusic, 10), (120, false));
+        assert_eq!(passes(Part::ReadOverMusic, 30), (150, true));
+    }
+
+    #[test]
     fn the_room_is_heard_anew_each_time_and_another_microphone_starts_again() {
         let mut session = Session::default();
         let voices = |n: usize| {
@@ -640,18 +730,8 @@ mod tests {
 
     #[test]
     fn nothing_is_measured_without_a_reading_or_a_voice() {
-        #[derive(Clone)]
-        struct Model;
-        impl Speakers for Model {
-            fn model(&self) -> &str {
-                "by-level"
-            }
-            fn embed(&self, samples: &[f32]) -> Option<crate::voiceprint::Embedding> {
-                ByLevel.embed(samples)
-            }
-        }
         let mut session = Session::default();
-        let why = |session: &Session| session.measured(&Model, None, 0).unwrap_err();
+        let why = |session: &Session| session.measured(&OneVoice, None, 0).unwrap_err();
         assert_eq!(why(&session), Unmeasured::NothingHeard);
         let quiet = part(&[0..RATE], RATE);
         session.takes("USB", Part::Quiet, quiet.clone()).unwrap();

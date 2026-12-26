@@ -315,9 +315,8 @@ function Teaching({ mine, said }: { mine: Mine; said: Said | null }) {
 }
 
 function Testing({ mine, said }: { mine: Mine; said: Said | null }) {
-  const readLast = useMyVoice((s) => s.readLast);
   const { spot } = mine;
-  const part = partAfter(mine.test, readLast);
+  const part = partAfter(mine.test);
   const heard = mine.test?.heard;
   const isRead = part === "read" || part === "read-over-music";
   const words = part && partWords(part, spot);
@@ -338,9 +337,9 @@ function Testing({ mine, said }: { mine: Mine; said: Said | null }) {
       {isRead && <Reading read={ROOM_COMMANDS} />}
       {!!heard?.trials && (
         <div className="fetched">
-          <progress value={Math.min(heard.trials, heard.needed)} max={heard.needed} aria-label="Heard" />
+          <progress value={heard.trials} max={heard.trials + heard.more} aria-label="Heard" />
           <p className="muted">
-            Heard you {heard.trials} times. It takes {heard.needed} to be sure.
+            Heard you {heard.trials} times. {heard.more ? `It takes at least ${heard.more} more to be sure.` : "That’s often enough to be sure."}
           </p>
         </div>
       )}

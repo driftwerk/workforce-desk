@@ -116,6 +116,8 @@ export class StubNative {
   /** What the next test comes to. */
   verdict: RoomVerdict | null = null;
   private stops: () => void = () => undefined;
+  /** How often the person was heard, by how they read. */
+  private readings = { bare: 0, music: 0 };
   private mineFollower: ((said: unknown) => void) | null = null;
   /** How many of the next times it is asked for something get lost. */
   losesAsks = 0;
@@ -484,11 +486,17 @@ export class StubNative {
         return this.setMine({ steps: [], taughtAt: Math.floor(Date.now() / 1000), isWanted: true, setups: [] });
       case "my_voice_listen": {
         const part = args.part as TestPart;
-        const { parts, heard } = this.mine.test ?? { parts: [], heard: { trials: 0, roomVoices: 0, needed: 100 } };
-        const isRead = part.startsWith("read");
-        return this.recordsVoice(`listen ${part}`, isRead ? 90 : 30, () => ({
-          test: { setup: { spot: this.mine.spot, route: "phone" }, parts: [...new Set([...parts, part])], heard: { ...heard, trials: heard.trials + (isRead ? 36 : 0) } },
-        }));
+        if (!this.mine.test) this.readings = { bare: 0, music: 0 };
+        const parts = this.mine.test?.parts ?? [];
+        return this.recordsVoice(`listen ${part}`, part.startsWith("read") ? 90 : 30, () => {
+          // Over music there is hardly a pause to tell one stretch from the next by.
+          if (part === "read") this.readings.bare += 60;
+          if (part === "read-over-music") this.readings.music += 25;
+          const { bare, music } = this.readings;
+          const more = Math.max(100 - bare - music, 40 - bare, 40 - music, 0);
+          const next = more === 0 ? null : bare <= music ? "read" : "read-over-music";
+          return { test: { setup: { spot: this.mine.spot, route: "phone" }, parts: [...new Set([...parts, part])], heard: { trials: bare + music, more, next } } };
+        });
       }
       case "my_voice_measure": {
         this.mineAsked.push("measure");

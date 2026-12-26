@@ -442,9 +442,10 @@ export interface MyVoice {
   setups: { setup: Setup; made: number; verdict: RoomVerdict }[];
   /** The steps read so far, of a voice being taught. */
   steps: TeachStep[];
-  /** A test that goes on: how often the person was heard, of how often it
-   *  takes. */
-  test: { setup: Setup | null; parts: TestPart[]; heard: { trials: number; roomVoices: number; needed: number } } | null;
+  /** A test that goes on: how often the person was heard, and how many more
+   *  times it takes at the least, reading as `next`, which is null once it is
+   *  enough. */
+  test: { setup: Setup | null; parts: TestPart[]; heard: { trials: number; more: number; next: TestPart | null } } | null;
   doing: { type: "nothing" } | { type: "opening" } | { type: "recording"; seconds: number } | { type: "working" };
 }
 

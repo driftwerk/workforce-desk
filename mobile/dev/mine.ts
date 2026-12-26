@@ -1,4 +1,4 @@
-import type { MyVoice, SpeechModels } from "../src/native";
+import type { MyVoice, SpeechModels, TestPart } from "../src/native";
 import { verdict } from "./data";
 import { NOT_TAUGHT } from "./native";
 
@@ -10,11 +10,11 @@ const MISSES = { setup: { spot: "table", route: "phone" }, made: ago(1), verdict
 
 const TAUGHT: MyVoice = { ...NOT_TAUGHT, isWanted: true, taughtAt: ago(27) };
 const TESTS: MyVoice = { ...TAUGHT, setups: [PASSED, FAILED, MISSES] };
-const heard = (trials: number) => ({ trials, roomVoices: 12, needed: 100 });
+const heard = (trials: number, next: TestPart) => ({ trials, more: Math.max(0, 100 - trials), next: trials < 100 ? next : null });
 const testing = (parts: NonNullable<MyVoice["test"]>["parts"], trials: number, spot: MyVoice["spot"] = "hand"): MyVoice => ({
   ...TAUGHT,
   spot,
-  test: { setup: { spot, route: "phone" }, parts, heard: heard(trials) },
+  test: { setup: { spot, route: "phone" }, parts, heard: heard(trials, "read-over-music") },
 });
 
 interface State {

@@ -602,6 +602,46 @@ fn who_is_heard_can_change_and_what_was_being_said_is_dropped() {
 }
 
 #[test]
+fn what_is_held_to_say_is_sent_whole_though_who_is_heard_changes_meanwhile() {
+    for (from, to) in [
+        (None, Some(Thresholds::MEASURED)),
+        (Some(Thresholds::MEASURED), None),
+    ] {
+        let mut talk = among_others(&["Fix the build."], theirs());
+        let now = Instant::now();
+        talk.listener.set_judging(from, now, &mut |_| {});
+        talk.listener.start_push_to_talk(now);
+        talk.hears(OTHERS, 1_000);
+        let heard = &mut talk.heard;
+        talk.listener.set_judging(to, now, &mut |h| heard.push(h));
+        assert_eq!(talk.told(), []);
+        talk.hears(OTHERS, 1_000);
+        let heard = &mut talk.heard;
+        talk.listener
+            .finish_push_to_talk(now, &mut |h| heard.push(h));
+        assert_eq!(talk.told(), [Heard::Transcribing, sent("Fix the build.")]);
+    }
+}
+
+#[test]
+fn a_turn_begun_under_a_judge_isnt_sent_unjudged_after_a_hold() {
+    let mut talk = among_others(&["Others.", "Fix the build."], theirs());
+    let now = Instant::now();
+    talk.hears(OTHERS, 1_000);
+    talk.pauses(300);
+    talk.told();
+    talk.listener.start_push_to_talk(now);
+    let heard = &mut talk.heard;
+    talk.listener.set_judging(None, now, &mut |h| heard.push(h));
+    talk.hears(OTHERS, 1_000);
+    let heard = &mut talk.heard;
+    talk.listener
+        .finish_push_to_talk(now, &mut |h| heard.push(h));
+    let sent = |heard: &&Heard| matches!(heard, Heard::Utterance(_));
+    assert_eq!(talk.told().iter().filter(sent).count(), 1);
+}
+
+#[test]
 fn a_learners_turn_at_a_pace_is_sent_as_the_cloud_heard_it() {
     let ears = cloud(Ok("Eu não vou."));
     let mut talk = Talk::with(&["You now vo."], |l| l.with_cloud(ears.clone()));

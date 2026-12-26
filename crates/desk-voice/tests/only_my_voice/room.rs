@@ -5,16 +5,18 @@
 //! the same room: other recordings of the person, and other people, heard in
 //! the same noise. This shows the calibration's estimate is honest.
 //!
-//! The same is asked of a room, and of a car, in which half of it is read over
-//! a song, as the phone's test has it, by people who read enough of it.
+//! The same is asked of a room, and of a car, in which it is all read once more
+//! over a song, as the phone's test has it. Each stretch is heard twice there,
+//! so its counts are of fewer recordings than they say.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use desk_voice::mix::mixed;
 use desk_voice::personal::Personal;
-use desk_voice::room::{self, Recordings};
+use desk_voice::room::{self, Heard, Part, Session};
 use desk_voice::trials::Rate;
-use desk_voice::voiceprint::{Cohort, Embedder, Scorer};
+use desk_voice::voiceprint::{Cohort, Embedder, Speakers};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -31,7 +33,7 @@ const SAID: [f32; 6] = [1.2, 2.0, 0.8, 1.5, 2.5, 1.1];
 const PAUSE: usize = SPEECH_RATE as usize;
 /// How many of the person's recordings the test reads; the rest are held out.
 const READ_FROM: usize = 45;
-/// How many stretches are read where half of them are over a song.
+/// How many stretches are read in each way where there is a song.
 const READ: usize = 160;
 /// How far the person is above the song, and above the car, in dB.
 const SONG_DB: f32 = 10.0;
@@ -70,8 +72,8 @@ impl Place {
     fn name(self) -> &'static str {
         match self {
             Self::Room => "DEMAND noise at 10 dB SNR",
-            Self::RoomWithSong => "DEMAND noise at 10 dB SNR, half of it over a song at 10 dB",
-            Self::CarWithSong => "a car at 5 dB SNR, half of it over a song at 10 dB",
+            Self::RoomWithSong => "DEMAND noise at 10 dB SNR, and again over a song at 10 dB",
+            Self::CarWithSong => "a car at 5 dB SNR, and again over a song at 10 dB",
         }
     }
 
@@ -96,20 +98,20 @@ impl Place {
 
     /// `stretches` said there, `db` above the room.
     fn records(self, stretches: &[Vec<f32>], room: &Surroundings, db: f32, seed: u64) -> Vec<f32> {
-        if self == Self::Room {
-            return recorded(stretches, room, db, seed);
-        }
-        let (bare, over_song) = stretches.split_at(stretches.len() / 2);
-        let [bare, sung_over] = [bare, over_song].map(|stretches| match self {
+        match self {
             Self::CarWithSong => {
                 let signal = in_turn(stretches);
                 mixed(&signal, &car(signal.len(), seed), CAR_DB)
             }
             _ => recorded(stretches, room, db, seed),
-        });
+        }
+    }
+
+    /// The same over a song, where there is one.
+    fn over_song(self, audio: &[f32], room: &Surroundings, seed: u64) -> Option<Vec<f32>> {
         let mut rng = StdRng::seed_from_u64(seed + 1);
-        let song = sung(room, &mut rng, sung_over.len(), seed);
-        [bare, mixed(&sung_over, &song, SONG_DB)].concat()
+        (self != Self::Room)
+            .then(|| mixed(audio, &sung(room, &mut rng, audio.len(), seed), SONG_DB))
     }
 }
 
@@ -131,7 +133,8 @@ fn recorded(stretches: &[Vec<f32>], room: &Surroundings, db: f32, seed: u64) -> 
 struct Tried {
     id: String,
     verdict: room::Verdict,
-    stretches: usize,
+    /// How many stretches were heard in each way of reading.
+    read: Vec<usize>,
     missed: Rate,
     accepted: Rate,
 }
@@ -190,25 +193,37 @@ fn tested(place: Place) {
             .take(6)
             .collect();
         let quiet = place.records(&talkers, &around, 5.0, seed + 1);
-        let spans = |audio: &[f32]| speech_spans(&corpus.models, audio).unwrap();
-        let (read_spans, quiet_spans) = (spans(&read), spans(&quiet));
-        let scorer = Scorer::new(e.print.centroid(), cohort.norm.clone());
-        let calibrated = room::run(
-            &Recordings {
-                quiet: &quiet,
-                quiet_spans: &quiet_spans,
-                read: &read,
-                read_spans: &read_spans,
-            },
-            make,
-            &scorer,
-            &cohort.reference,
-        );
+        let heard = |speech: Vec<f32>| {
+            let spans = speech_spans(&corpus.models, &speech).unwrap();
+            Heard { speech, spans }
+        };
+        let over_music = [
+            (Part::QuietOverMusic, place.over_song(&quiet, &around, seed + 1)),
+            (Part::ReadOverMusic, place.over_song(&read, &around, seed)),
+        ];
+        let over_music = over_music
+            .into_iter()
+            .filter_map(|(part, audio)| Some((part, audio?)));
+        let mut session = Session::default();
+        for (part, audio) in [(Part::Quiet, quiet), (Part::Read, read)]
+            .into_iter()
+            .chain(over_music)
+        {
+            session.takes("harness", part, heard(audio)).unwrap();
+        }
+        let speakers: Arc<dyn Speakers> =
+            Arc::new(Embedder::with(&corpus.embeddings, &SPEAKER).unwrap());
+        let calibrated = session.measured(&speakers, Some(&e.print), 0).unwrap();
 
         // The held-out stretches are heard the way the room's were: recorded
         // in one go, cut by Silero, and taken a stretch at a time.
         let held_out = |stretches: Vec<Vec<f32>>, seed: u64| -> Vec<bool> {
-            let audio = place.records(&stretches, &around, 10.0, seed);
+            let (bare, over_song) = stretches.split_at(stretches.len() / 2);
+            let said = |stretches: &[Vec<f32>]| place.records(stretches, &around, 10.0, seed);
+            let audio = match place.over_song(&said(over_song), &around, seed) {
+                Some(over_song) => [said(bare), over_song].concat(),
+                None => said(&stretches),
+            };
             let spans = speech_spans(&corpus.models, &audio).unwrap();
             let clips: Vec<&[f32]> = room::clips(&audio, &spans)
                 .into_iter()
@@ -228,7 +243,7 @@ fn tested(place: Place) {
         );
         Tried {
             id: e.print.model.clone(),
-            stretches: calibrated.verdict.missed.trials,
+            read: session.read().into_iter().map(|(_, n)| n).collect(),
             verdict: calibrated.verdict,
             missed: Rate::of(theirs.iter().filter(|a| !**a).count(), theirs.len()),
             accepted: Rate::of(strangers.iter().filter(|a| **a).count(), strangers.len()),
@@ -243,7 +258,7 @@ fn tested(place: Place) {
         tries.len(),
         match place {
             Place::Room => format!("{READ_FROM} recordings"),
-            _ => format!("up to {READ} stretches"),
+            _ => format!("up to {READ} stretches in each way"),
         },
         place.name(),
         cohort.reference.len(),
@@ -261,7 +276,11 @@ fn tested(place: Place) {
         writeln!(
             out,
             "| {n} | {} | {} | {}/{} | {}/{} | {}/{} | {}/{} |",
-            t.stretches,
+            t.read
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" + "),
             if v.passed { "yes" } else { "no" },
             v.missed.errors,
             v.missed.trials,

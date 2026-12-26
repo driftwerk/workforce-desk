@@ -12,11 +12,9 @@ interface Known {
   mine: MyVoice | null;
   opened: Going | null;
   said: Said | null;
-  /** The part of the test the person read last. */
-  readLast: TestPart | null;
 }
 
-export const useMyVoice = create<Known>(() => ({ mine: null, opened: null, said: null, readLast: null }));
+export const useMyVoice = create<Known>(() => ({ mine: null, opened: null, said: null }));
 
 export const listenToMyVoice = (): Promise<void> => followMyVoice((mine) => useMyVoice.setState({ mine }));
 
@@ -26,14 +24,9 @@ export const stepAfter = (steps: readonly TeachStep[]): TeachStep | null => TEAC
 
 const PARTS: readonly TestPart[] = ["quiet", "quiet-over-music", "read", "read-over-music"];
 
-/** The part to record next: each once, then the two that are read in turn
- *  until the person was heard often enough; null once they were. */
-export const partAfter = (test: MyVoice["test"], readLast: TestPart | null): TestPart | null => {
-  const first = PARTS.find((p) => !test?.parts.includes(p));
-  if (first) return first;
-  if (test!.heard.trials >= test!.heard.needed) return null;
-  return readLast === "read" ? "read-over-music" : "read";
-};
+/** The part to record next: each once, then what the person wasn't yet heard
+ *  reading often enough; null once they were. */
+export const partAfter = (test: MyVoice["test"]): TestPart | null => PARTS.find((p) => !test?.parts.includes(p)) ?? test!.heard.next;
 
 /** What goes on, also where the page was loaded anew meanwhile. */
 export const goingOn = ({ mine, opened }: Known): Going | null => opened ?? (mine?.steps.length ? "teach" : mine?.test ? "test" : null);
@@ -62,7 +55,7 @@ const does = async (what: () => Promise<Said>): Promise<void> => {
 };
 
 const opens = (opened: Going | null): void => {
-  useMyVoice.setState({ opened, said: null, readLast: null });
+  useMyVoice.setState({ opened, said: null });
   void dropVoice().catch((e: unknown) => console.warn("what was recorded wasn’t dropped:", e));
 };
 
@@ -73,7 +66,7 @@ export const callOffVoice = (): void => opens(null);
 /** Makes something of what was recorded, which is then over with. */
 const finishes = async (what: () => Promise<void>, came: Said): Promise<Said> => {
   await what();
-  useMyVoice.setState({ opened: null, readLast: null, said: came });
+  useMyVoice.setState({ opened: null, said: came });
   return came;
 };
 
@@ -94,7 +87,6 @@ export const finishTesting = (): Promise<void> => does(() => finishes(measureVoi
 export const test = (part: TestPart): Promise<void> =>
   does(async () => {
     await testVoice(part);
-    if (part === "read" || part === "read-over-music") useMyVoice.setState({ readLast: part });
     return { type: "heard" };
   });
 
