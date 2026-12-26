@@ -101,6 +101,8 @@ export class StubNative {
   readonly talkAsked: string[] = [];
   /** How many spoken conversations the page asked for. */
   talksStarted = 0;
+  /** How many of the next times it is asked for something get lost. */
+  losesAsks = 0;
   /** What it was asked for each time, with what it was asked for before. */
   readonly talkHears: { at: number; what: string }[][] = [];
   /** The last that was done of what a page asked for. */
@@ -444,6 +446,10 @@ export class StubNative {
         this.talkIsOut = false;
         return;
       case "talk_asks":
+        if (this.losesAsks > 0) {
+          this.losesAsks--;
+          return new Promise(() => undefined);
+        }
         return this.hears(args.page as string, args.asks as (TalkAsk & { at: number })[]);
       case "talk_interrupt":
         return this.does(cmd, { phase: "listening", saying: null });
