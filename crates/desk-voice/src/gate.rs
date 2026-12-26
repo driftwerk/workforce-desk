@@ -7,18 +7,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long the microphone stays quiet after Desk stops speaking: the tail
 /// of the speech still in the room.
-const ECHO_TAIL: Duration = Duration::from_millis(400);
+pub const ECHO_TAIL: Duration = Duration::from_millis(400);
 
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+        .map_or(0, millis)
+}
+
+fn millis(time: Duration) -> u64 {
+    time.as_millis() as u64
 }
 
 pub struct Speaking {
     queued: AtomicUsize,
     quiet_after: AtomicU64,
-    tail: Duration,
+    /// In milliseconds.
+    tail: AtomicU64,
 }
 
 impl Default for Speaking {
@@ -33,8 +38,13 @@ impl Speaking {
         Self {
             queued: AtomicUsize::default(),
             quiet_after: AtomicU64::default(),
-            tail,
+            tail: AtomicU64::new(millis(tail)),
         }
+    }
+
+    /// The same, from the next time Desk stops speaking.
+    pub fn set_tail(&self, tail: Duration) {
+        self.tail.store(millis(tail), Ordering::SeqCst);
     }
 
     /// A buffer of speech was queued to play.
@@ -57,7 +67,7 @@ impl Speaking {
     }
 
     fn fades(&self) {
-        let quiet_after = now_ms() + self.tail.as_millis() as u64;
+        let quiet_after = now_ms() + self.tail.load(Ordering::SeqCst);
         self.quiet_after.store(quiet_after, Ordering::SeqCst);
     }
 
@@ -124,6 +134,11 @@ mod tests {
         };
         assert!(!speaks(Duration::ZERO));
         assert!(speaks(Duration::from_secs(60)));
+
+        let s = Speaking::with_tail(Duration::ZERO);
+        s.set_tail(Duration::from_secs(60));
+        s.stopped();
+        assert!(s.now());
     }
 
     #[test]

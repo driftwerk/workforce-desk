@@ -415,13 +415,13 @@ impl Worker {
     /// Runs the listener, acting on what it hears as it hears it: barge-in
     /// must not wait for a transcription to finish.
     fn listen(&mut self, f: impl FnOnce(&mut Listener, &mut dyn FnMut(Heard))) {
-        let mut barged = false;
         let (state, events, out, generation) =
             (&self.state, &*self.events, &self.out, &*self.generation);
+        let (given, replying) = (&mut self.given, &mut self.replying);
         f(&mut self.listener, &mut |h| match h {
             Heard::BargeIn => {
-                stop(out, generation, events, StopReason::BargeIn);
-                barged = true;
+                stop(out, generation, events, given, StopReason::BargeIn);
+                *replying = false;
             }
             Heard::Speaking(speaking) => events.hearing(speaking),
             Heard::Transcribing => set_state(state, events, VoiceState::Transcribing),
@@ -435,15 +435,11 @@ impl Worker {
             Heard::Ignored => events.heard(Who::Someone),
             Heard::Notice(message) => events.notice(&message),
         });
-        if barged {
-            self.given.clear();
-            self.replying = false;
-        }
     }
 
     fn silence(&mut self, reason: StopReason) {
-        stop(&self.out, &self.generation, &*self.events, reason);
-        self.given.clear();
+        let (out, generation, events) = (&self.out, &self.generation, &*self.events);
+        stop(out, generation, events, &mut self.given, reason);
         self.replying = false;
     }
 
@@ -479,12 +475,14 @@ fn stop(
     out: &SharedAudioOut,
     generation: &AtomicU64,
     events: &dyn VoiceEvents,
+    given: &mut VecDeque<Given>,
     reason: StopReason,
 ) {
     tracing::info!(reason = reason.name(), "voice: speech stopped");
     generation.fetch_add(1, Ordering::SeqCst);
     out.stop();
     events.stopped(reason);
+    events.dropped(std::mem::take(given).len());
 }
 
 fn set_state(current: &Mutex<VoiceState>, events: &dyn VoiceEvents, state: VoiceState) {

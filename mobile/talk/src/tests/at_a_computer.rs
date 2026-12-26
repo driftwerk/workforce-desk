@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::place::{Meets, Peer, Phone, plain, sentences, settle, stood, typed};
+use crate::place::{Meets, Peer, Phone, plain, sentences, settle, stood, typed};
 use crate::{Asked, By, End, Event, Outgoing, Standing, Step};
 
 const STOP: &str = "POST /api/desk/dm/scout/stop";

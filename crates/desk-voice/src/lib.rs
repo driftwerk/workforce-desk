@@ -182,6 +182,9 @@ pub trait VoiceEvents: Send + Sync + 'static {
     fn playing(&self) {}
     /// One thing given to be said has been, in the order they were given.
     fn said(&self) {}
+    /// This many of the things given to be said won't be: the first of those
+    /// that weren't told to have been. Told after `stopped`.
+    fn dropped(&self, _count: usize) {}
     /// A cloud voice couldn't speak and Kokoro is reading instead. Said
     /// as an error unless the app tells the person better.
     fn cloud_voice_failed(&self, failed: &CloudVoiceFailed) {

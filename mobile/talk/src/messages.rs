@@ -2,7 +2,7 @@
 //! became of what it was given.
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -39,6 +39,42 @@ pub struct Outgoing {
     pub again: Option<String>,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
+}
+
+impl Outgoing {
+    /// What the person said now, and is still to go.
+    pub fn said(id: Uuid, agent: &str, text: &str) -> Self {
+        Self {
+            id,
+            agent: agent.to_owned(),
+            text: text.to_owned(),
+            at: humantime::format_rfc3339_millis(SystemTime::now()).to_string(),
+            state: Standing::Waiting,
+            tried: false,
+            why: None,
+            again: None,
+            rest: Map::new(),
+        }
+    }
+
+    /// It, once it didn't get there.
+    pub fn not_sent(self) -> Self {
+        self.settled(Standing::Refused, Some(NOT_SENT.to_owned()))
+    }
+
+    /// It, once nobody can say whether it got there.
+    pub fn unsure(self) -> Self {
+        self.settled(Standing::Unsure, Some(NOT_KNOWN.to_owned()))
+    }
+
+    fn settled(self, state: Standing, why: Option<String>) -> Self {
+        Self {
+            state,
+            tried: state != Standing::Refused,
+            why,
+            ..self
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,7 +252,7 @@ impl Messages {
     }
 
     pub fn is_kept(&mut self, message: Message) {
-        self.settle(message, Standing::Kept, None);
+        self.settle(message, |out| out.settled(Standing::Kept, None));
     }
 
     /// Those that are the person's to settle.
@@ -250,24 +286,22 @@ impl Messages {
 
     pub fn is_refused(&mut self, message: Message, why: String) -> Event {
         let id = message.id();
-        self.settle(message, Standing::Refused, Some(why.clone()));
+        let said = Some(why.clone());
+        self.settle(message, |out| out.settled(Standing::Refused, said));
         Event::Refused { id, why }
     }
 
     pub fn is_unsure(&mut self, message: Message) -> Event {
         let id = message.id();
-        self.settle(message, Standing::Unsure, Some(NOT_KNOWN.to_owned()));
+        self.settle(message, Outgoing::unsure);
         Event::Unsure { id }
     }
 
-    fn settle(&mut self, message: Message, state: Standing, why: Option<String>) {
-        let out = Outgoing {
-            state,
-            tried: state != Standing::Refused,
-            why,
-            ..message.out
-        };
-        self.done.push(Message { out, ..message });
+    fn settle(&mut self, message: Message, how: impl FnOnce(Outgoing) -> Outgoing) {
+        self.done.push(Message {
+            out: how(message.out),
+            ..message
+        });
     }
 
     /// Whether `message` isn't worth sending any more.
@@ -283,7 +317,7 @@ impl Messages {
         match message.out.tried {
             true => self.is_unsure(message),
             false => {
-                self.settle(message, Standing::Refused, Some(NOT_SENT.to_owned()));
+                self.settle(message, Outgoing::not_sent);
                 Event::NotSent { id }
             }
         }

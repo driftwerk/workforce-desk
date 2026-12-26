@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["audio", "core", "device", "link", "sound", "src-tauri", "talk"]
+members = ["audio", "core", "device", "link", "sound", "src-tauri", "talk", "voice"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,9 +14,12 @@ bytes = "1.10.0"
 desk-mobile-core = { path = "core" }
 desk-mobile-link = { path = "link" }
 desk-mobile-sound = { path = "sound" }
+desk-mobile-talk = { path = "talk" }
+desk-mobile-voice = { path = "voice" }
 desk-net = { path = "../crates/desk-net" }
 desk-voice = { path = "../crates/desk-voice" }
 desk-words = { path = "../crates/desk-words" }
+eyre = "0.6.14"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 percent-encoding = "2.3.2"
 serde = { version = "1.0.229", features = ["derive"] }

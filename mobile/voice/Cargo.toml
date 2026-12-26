@@ -1,0 +1,27 @@
+[package]
+name = "desk-mobile-voice"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "The loop of one spoken conversation: what is heard is sent, what comes back is said aloud, and what is done when either is cut short"
+
+[dependencies]
+desk-mobile-core = { workspace = true }
+desk-mobile-sound = { workspace = true }
+desk-mobile-talk = { workspace = true }
+desk-voice = { workspace = true }
+desk-words = { workspace = true }
+eyre = { workspace = true }
+humantime = "2.3.0"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+desk-mobile-talk = { workspace = true, features = ["scripted"] }
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["test-util"] }

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::place::{Peer, Phone, plain, sentences, settle, typed};
+use crate::place::{Peer, Phone, plain, sentences, settle, typed};
 use crate::{Asked, End, Event, Outgoing, Standing, Step};
 
 const FEATURES: [&str; 4] = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];

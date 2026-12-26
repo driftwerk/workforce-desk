@@ -190,6 +190,11 @@ impl Place {
 
 struct Reach(Arc<Place>);
 
+/// The way to `place`.
+pub fn way(place: &Arc<Place>) -> Arc<dyn Way> {
+    Arc::new(Reach(Arc::clone(place)))
+}
+
 impl Way for Reach {
     fn is_hub(&self) -> bool {
         self.0.is_hub
@@ -338,7 +343,7 @@ impl Phone {
     pub fn to(agent: &str, is_hub: bool, held: Vec<Outgoing>, has: impl FnOnce(&Place)) -> Self {
         let (place, lines) = place(is_hub);
         has(&place);
-        let way = Arc::new(Reach(Arc::clone(&place)));
+        let way = way(&place);
         let (began, sleeps) = (Instant::now(), Arc::clone(&place));
         let clock = Clock::by(move || began.elapsed() + sleeps.inside().slept);
         let (talk, events) = Conversation::open_by(clock, way, agent, held);
