@@ -271,8 +271,7 @@ impl Messages {
         let (free, behind): (Vec<_>, Vec<_>) = std::mem::take(&mut self.behind)
             .into_iter()
             .partition(|message| {
-                theirs.is_none_or(|theirs| self.came(message.id()) < theirs)
-                    && may_go(&message.out)
+                theirs.is_none_or(|theirs| self.came(message.id()) < theirs) && may_go(&message.out)
             });
         self.behind = behind;
         free.into_iter().for_each(|message| self.waits(message));
