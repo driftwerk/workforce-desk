@@ -33,6 +33,7 @@ mod machines;
 mod navigation;
 mod pair_gate;
 mod paired;
+mod phone_workspaces;
 mod privacy;
 mod remote_images;
 mod repos;
@@ -377,8 +378,10 @@ async fn hubs_list(
     Ok(all)
 }
 
-/// Forgets a paired hub and its token. (A hub is paired, and its token
-/// kept, by `hub_io::pair_collect`: the page never holds one to hand over.)
+/// Leaves a paired hub, and forgets it and its token: `None` once the hub was
+/// told, else the phones it may still have through this Desk. (A hub is
+/// paired, and its token kept, by `hub_io::pair_collect`: the page never
+/// holds one to hand over.)
 #[tauri::command]
 async fn hubs_remove(
     handle: tauri::AppHandle,
@@ -387,7 +390,7 @@ async fn hubs_remove(
     ending: State<'_, Arc<knows_machines::Ending>>,
     machines: State<'_, Arc<desk_machine::Machines>>,
     id: String,
-) -> CommandResult<()> {
+) -> CommandResult<Option<Vec<String>>> {
     if hubs::machine_of(&id).is_some() {
         return Err("A machine is removed from Settings → Machines.".into());
     }
@@ -409,13 +412,21 @@ async fn hubs_remove(
         .chain(list.iter().map(|m| m.id.clone()))
         .collect();
     ending.hub(&io, &id, &here, &engines).await;
+    let address = hubs::read_records(&app.paths)
+        .map_err(text)?
+        .into_iter()
+        .find_map(|r| (r.id == id).then_some(r.url));
+    let untold = match address {
+        Some(at) => phone_workspaces::leave(io.paired(), &app.paths, &id, &at).await,
+        None => None,
+    };
     let removed = hubs::remove(&app.paths, &id).map_err(text);
     io.forget();
     // Its agents boss nothing here any more: their groups are stopped.
     if removed.is_ok() {
         bosses::hub_removed(handle, id);
     }
-    removed
+    removed.map(|()| untold)
 }
 
 /// Names a paired workspace as it names itself (`/api/me`'s `workspace`).
@@ -1560,6 +1571,7 @@ pub fn run() {
                 }),
             ));
             app.manage(broker::Broker::new(backend.clone(), Arc::clone(&sockets)));
+            let workspaces = Arc::clone(&paired);
             app.manage(hub_io::HubIo::new(paired, Arc::clone(&sockets)));
             app.manage(pair_gate::PairGate::new(
                 paths.clone(),
@@ -1578,6 +1590,12 @@ pub fn run() {
             // calls, carried to this computer's hub, which holds the boards'
             // links and the sidebar's groups.
             app.manage(issues_relay::start(app.handle().clone()));
+            // The person's phones connected to Desk's workspaces.
+            app.manage(phone_workspaces::start(
+                app.handle().clone(),
+                workspaces,
+                &paths,
+            ));
             // The calendars on this Mac, carried for this computer's hub,
             // which can't ask for them itself.
             #[cfg(target_os = "macos")]
@@ -1715,6 +1733,7 @@ pub fn run() {
             hub_path_reveal,
             hubs_list,
             hubs_remove,
+            phone_workspaces::phones_untold,
             hubs_rename,
             tuple_enable,
             tuple_disable,
@@ -1851,6 +1870,11 @@ pub fn run() {
                 relay.stop();
             }
             if let tauri::RunEvent::Exit = event
+                && let Some(phones) = app.try_state::<phone_workspaces::Stop>()
+            {
+                phones.stop();
+            }
+            if let tauri::RunEvent::Exit = event
                 && let Some(calendars) =
                     app.try_state::<mac_calendars::Calendars<mac_calendars::Native>>()
             {
@@ -1977,6 +2001,7 @@ mod tests {
             "pair_request",
             "pair_collect",
             "hubs_remove",
+            "phones_untold",
             "hubs_rename",
             "wsl_install",
             "report_save",

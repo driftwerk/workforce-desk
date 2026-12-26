@@ -24,6 +24,7 @@ import { useSettings } from "../settings/store";
 import { reloadDesk } from "../shortcuts/reload";
 import { useAppShortcut, useGlobalShortcut, useShortcuts } from "../shortcuts/manager";
 import { useTuple } from "../tuple/useTuple";
+import { UntoldNote } from "../hubs/UntoldNote";
 import { CloudVoiceNote, TalkPill, useVoice } from "../voice";
 import { TalkingHead } from "../face/TalkingHead";
 import { Alarms } from "../alarms/Alarms";
@@ -577,7 +578,10 @@ export function App() {
             <ProblemNote problem={error} onDone={clearError} />
           </div>
         ) : (
-          <CloudVoiceNote />
+          <>
+            <UntoldNote />
+            <CloudVoiceNote />
+          </>
         )}
       </div>
     </MainWindowParts.Provider>

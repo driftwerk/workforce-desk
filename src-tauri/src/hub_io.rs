@@ -10,9 +10,9 @@
 
 use std::sync::Arc;
 
-use desk_core::Paths;
 use desk_core::net::pairing::{self, Answer as PairingAnswer, Device, PairedAs, Standing};
 use desk_core::net::{Unanswered, read_capped};
+use desk_core::{Paths, Secrets};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Method, Url};
 use serde::Serialize;
@@ -21,6 +21,7 @@ use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
 use crate::CommandResult;
 use crate::broker::socket::{self, Dial, Legacy, LegacyHubs, Pool, Sockets};
 use crate::broker::{BODY_TYPES, MAX_BODY, header};
+use crate::hubs::HubRecord;
 use crate::pair_gate::PairGate;
 use crate::paired::Paired;
 
@@ -239,6 +240,10 @@ impl HubIo {
         })
         .await
         .unwrap_or(true)
+    }
+
+    pub fn paired(&self) -> &Arc<Paired> {
+        &self.paired
     }
 
     /// Forgets the hubs read, and which were found old, after one is
@@ -772,13 +777,9 @@ fn page_refused(method: &str, target: &str) -> bool {
 }
 
 fn natives_alone(method: &str, parts: &[&str]) -> bool {
-    let asked = (method, parts);
-    if let (_, ["api", "pair", ..]) = asked {
-        return asked != ("POST", &["api", "pair", "device", "revoke-self"]);
-    }
     matches!(
-        asked,
-        (_, ["api", "auth", ..])
+        (method, parts),
+        (_, ["api", "auth" | "pair", ..])
             | ("GET", ["api", "vault", _, ..])
             | ("POST", ["api", "desk", "voice", "session"])
             | ("POST", ["api", "me", "desk-knows-tokens"])
@@ -883,6 +884,10 @@ pub enum Collected {
     Approved {
         hub: String,
         identity: Option<PairedAs>,
+        /// The phones the workspace may still list from an earlier
+        /// connection, where it couldn't be told of its end.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        untold: Option<Vec<String>>,
     },
     Rejected,
     Expired,
@@ -930,17 +935,19 @@ fn unanswered(url: &str, why: Unanswered) -> String {
 
 /// Asks the hub at `url` for a pairing code, as a desktop device named
 /// `device_name`; `identity_hint` (an email) matters only to a hub without
-/// browser approval. No token is sent.
+/// browser approval, and `client_id` is what the hub knows this Desk by
+/// ([`crate::hubs::lasting_id`]). No token is sent.
 pub async fn request_pairing(
     url: &str,
     device_name: &str,
+    client_id: Option<&str>,
     identity_hint: Option<&str>,
 ) -> Result<PairingAnswer, String> {
     let (base, client) = pairing_client(url)?;
     let device = Device {
         device_name,
         device_kind: DEVICE_KIND,
-        client_id: None,
+        client_id,
         identity_hint: identity_hint.map(str::trim).filter(|h| !h.is_empty()),
     };
     pairing::request(&client, &base, &device)
@@ -960,23 +967,91 @@ pub async fn pairing_standing(url: &str, code: &str) -> Result<Standing, String>
 /// (see [`PairGate`]): nothing is sent before they have.
 #[tauri::command]
 pub async fn pair_request(
+    app: tauri::State<'_, crate::App>,
     gate: tauri::State<'_, PairGate>,
     url: String,
     device_name: String,
     identity_hint: Option<String>,
+    anew: Option<bool>,
 ) -> CommandResult<PairingAnswer> {
-    request_confirmed(&gate, &url, &device_name, identity_hint.as_deref()).await
+    let hint = identity_hint.as_deref();
+    let anew = anew.unwrap_or_default();
+    request_confirmed(&gate, &app.paths, &url, &device_name, hint, anew).await
 }
 
 /// [`request_pairing`], after `gate` has allowed the address.
 async fn request_confirmed(
     gate: &PairGate,
+    paths: &Paths,
     url: &str,
     device_name: &str,
     identity_hint: Option<&str>,
+    anew: bool,
 ) -> Result<PairingAnswer, String> {
     gate.allow(url).await?;
-    request_pairing(url, device_name, identity_hint).await
+    let (kept, at) = (paths.clone(), url.to_string());
+    let id = blocking(move || match anew {
+        true => Ok(crate::hubs::new_id()),
+        false => crate::hubs::lasting_id(&kept, &at),
+    })
+    .await?;
+    let answer = request_pairing(url, device_name, Some(&id), identity_hint).await?;
+    if let Some(code) = answer.body["code"].as_str().filter(|_| anew) {
+        let (paths, at, code) = (paths.clone(), url.to_string(), code.to_string());
+        blocking(move || crate::hubs::asked_as_another(&paths, &at, &code, &id)).await?;
+    }
+    Ok(answer)
+}
+
+/// Whether the pairing `code` at `url`, just approved, is as another person;
+/// then the connection it replaces is ended first ([`crate::phone_workspaces::leave`]).
+async fn left_for_another(
+    paired: &Arc<Paired>,
+    paths: &Paths,
+    url: &str,
+    code: &str,
+) -> Result<(bool, Option<Vec<String>>), String> {
+    if !crate::hubs::is_another(paths, url, code) {
+        return Ok((false, None));
+    }
+    let id = crate::hubs::id_for(url).map_err(|e| e.to_string())?;
+    let untold = crate::phone_workspaces::leave(paired, paths, &id, url).await;
+    Ok((true, untold))
+}
+
+/// The workspace at `url` kept as `label`, now that the pairing `code` gave
+/// Desk `token` there: whoever Desk was there before is signed out first, by
+/// the earlier token. With it, what couldn't be told of that.
+async fn kept_as(
+    paired: &Arc<Paired>,
+    paths: &Paths,
+    secrets: fn(&Paths) -> eyre::Result<Secrets>,
+    label: String,
+    url: String,
+    code: &str,
+    token: String,
+) -> Result<(HubRecord, Option<Vec<String>>), String> {
+    let (is_another, untold) = left_for_another(paired, paths, &url, code).await?;
+    let paths = paths.clone();
+    let hub = blocking(move || {
+        let saved = crate::hubs::save_with(&secrets(&paths)?, &paths, &label, &url, &token)?;
+        if is_another && let Err(e) = crate::hubs::became_another(&paths, &url) {
+            tracing::warn!(error = %e, "what the workspace knows Desk by now wasn't kept");
+        }
+        Ok(saved)
+    })
+    .await?;
+    Ok((hub, untold))
+}
+
+/// What `run` comes to, run where it may block.
+async fn blocking<T: Send + 'static>(
+    run: impl FnOnce() -> eyre::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(run)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// Collects pairing `code` at `url`: once approved, the hub is kept as
@@ -997,19 +1072,16 @@ pub async fn pair_collect(
         Standing::Expired => Collected::Expired,
         Standing::Used => Collected::Used,
         Standing::Approved { token, identity } => {
-            let paths: Paths = app.paths.clone();
-            let kept = url.clone();
-            let hub = tauri::async_runtime::spawn_blocking(move || {
-                crate::hubs::save(&paths, &label, &url, &token)
-            })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-            gate.spent(&kept);
+            let secrets = crate::hubs::app_secrets;
+            let at = url.clone();
+            let kept = kept_as(&io.paired, &app.paths, secrets, label, at, &code, token);
+            let (hub, untold) = kept.await?;
+            gate.spent(&url);
             io.forget();
             Collected::Approved {
                 hub: hub.id,
                 identity,
+                untold,
             }
         }
     })
@@ -1122,7 +1194,7 @@ pub(crate) mod tests {
         let port = free.local_addr().unwrap().port();
         drop(free);
         let url = format!("http://127.0.0.1:{port}");
-        let Err(why) = request_pairing(&url, "Desk", None).await else {
+        let Err(why) = request_pairing(&url, "Desk", None, None).await else {
             panic!("nothing listens there");
         };
         assert_eq!(
@@ -1511,7 +1583,7 @@ pub(crate) mod tests {
             ("POST", "/api/pair/device/approve-self"),
             ("POST", "/api/pair/approve/K7Q2XM"),
             ("GET", "/api/pair/pending"),
-            ("GET", "/api/pair/device/revoke-self"),
+            ("POST", "/api/pair/device/revoke-self"),
             ("POST", "/api/pair/device/revoke-self/x"),
             ("POST", "/api/pair/anything/new"),
             ("POST", "/api/auth/login"),
@@ -1522,11 +1594,7 @@ pub(crate) mod tests {
         ] {
             assert!(page_refused(method, target), "{method} {target}");
         }
-        for (method, target) in [
-            ("POST", "/api/pair/device/revoke-self"),
-            ("GET", "/api/me/remote-mcp-tokens"),
-            ("GET", "/api/vault"),
-        ] {
+        for (method, target) in [("GET", "/api/me/remote-mcp-tokens"), ("GET", "/api/vault")] {
             assert!(!page_refused(method, target), "{method} {target}");
         }
     }
@@ -1779,8 +1847,9 @@ pub(crate) mod tests {
     async fn pairing_a_new_hub_asks_the_person_first_and_sends_nothing_on_cancel() {
         use crate::pair_gate::tests::gate;
         let (url, mut seen) = hub(vec![ok("application/json", r#"{"code":"AB-12"}"#)]).await;
-        let (declined, mock, _dir) = gate(false);
-        let err = request_confirmed(&declined, &url, "My Mac", None)
+        let (declined, mock, dir) = gate(false);
+        let paths = Paths::at(dir.path());
+        let err = request_confirmed(&declined, &paths, &url, "My Mac", None, false)
             .await
             .unwrap_err();
         assert_eq!(err, "Pairing was cancelled.");
@@ -1788,7 +1857,7 @@ pub(crate) mod tests {
         assert!(seen.try_recv().is_err(), "the hub was never contacted");
 
         let (agreed, mock, _dir) = gate(true);
-        let answer = request_confirmed(&agreed, &url, "My Mac", None)
+        let answer = request_confirmed(&agreed, &paths, &url, "My Mac", None, false)
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -1806,10 +1875,67 @@ pub(crate) mod tests {
         let (url, _seen) = hub(vec![ok("application/json", r#"{"code":"AB-12"}"#)]).await;
         let (gate, mock, dir) = gate(false);
         pair(&dir, &url);
-        request_confirmed(&gate, &url, "My Mac", None)
+        request_confirmed(&gate, &Paths::at(dir.path()), &url, "My Mac", None, false)
             .await
             .unwrap();
         assert_eq!(mock.asked.lock().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn connecting_as_someone_else_gives_the_earlier_sign_in_up_first() {
+        use crate::pair_gate::tests::gate;
+        let code = |code: &str| ok("application/json", &format!(r#"{{"code":"{code}"}}"#));
+        let (url, mut seen) = hub(vec![code("AB-12"), code("AB-13"), ok("text/plain", "")]).await;
+        let (gate, _, dir) = gate(true);
+        let paths = Paths::at(dir.path());
+        for anew in [false, true] {
+            request_confirmed(&gate, &paths, &url, "My Mac", None, anew)
+                .await
+                .unwrap();
+            seen.recv().await.unwrap();
+        }
+        let id = crate::hubs::id_for(&url).unwrap();
+        let paired = paired(vec![account(&id, &url, false, "earlier-token")]);
+        let left = |code| left_for_another(&paired, &paths, &url, code);
+        assert_eq!(left("AB-12").await.unwrap(), (false, None));
+        assert!(seen.try_recv().is_err());
+        assert_eq!(left("AB-13").await.unwrap(), (true, None));
+        let asked = seen.recv().await.unwrap();
+        assert!(asked.starts_with("POST /api/pair/device/revoke-self "));
+        assert!(asked.contains("earlier-token"));
+        // And one that can't be told is said.
+        assert_eq!(left("AB-13").await.unwrap(), (true, Some(vec![])));
+    }
+
+    #[tokio::test]
+    async fn the_earlier_sign_in_is_used_before_the_new_one_is_kept() {
+        fn secrets(paths: &Paths) -> eyre::Result<Secrets> {
+            Ok(Secrets::of(paths, desk_core::KeyStore::File))
+        }
+        let (url, mut seen) = hub(vec![ok("text/plain", "")]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let first = crate::hubs::save_with(&secrets(&paths).unwrap(), &paths, "Acme", &url, "t1");
+        let id = first.unwrap().id;
+        let token = {
+            let (paths, account) = (paths.clone(), desk_core::device_token_account(&id));
+            move || secrets(&paths)?.get_account(&account)
+        };
+        let paired = {
+            let (token, url) = (token.clone(), url.clone());
+            Arc::new(Paired::with_source(Arc::new(move || {
+                let token = token()?.unwrap_or_default();
+                Ok(vec![account(&id, &url, false, &token)])
+            })))
+        };
+        crate::hubs::asked_as_another(&paths, &url, "AB-12", "id").unwrap();
+        let (label, new) = ("Acme".to_string(), "t2".to_string());
+        let kept = kept_as(&paired, &paths, secrets, label, url, "AB-12", new);
+        assert_eq!(kept.await.unwrap().1, None);
+        let asked = seen.recv().await.unwrap();
+        assert!(asked.starts_with("POST /api/pair/device/revoke-self "));
+        assert!(asked.contains("Bearer t1"), "{asked}");
+        assert_eq!(token().unwrap().as_deref(), Some("t2"));
     }
 
     #[tokio::test]
@@ -2135,7 +2261,7 @@ pub(crate) mod tests {
             ),
         ])
         .await;
-        let asked = request_pairing(&url, "Desk on Ash", Some(" ash@example.com "))
+        let asked = request_pairing(&url, "Desk on Ash", None, Some(" ash@example.com "))
             .await
             .unwrap();
         assert_eq!(asked.status, 200);
@@ -2173,6 +2299,7 @@ pub(crate) mod tests {
         let told = Collected::Approved {
             hub: "hub-id".into(),
             identity,
+            untold: None,
         };
         assert_eq!(
             serde_json::to_value(&told).unwrap(),
@@ -2187,7 +2314,10 @@ pub(crate) mod tests {
             "ftp://x",
             "https://u:p@hub.example.com",
         ] {
-            assert!(request_pairing(url, "Desk", None).await.is_err(), "{url}");
+            assert!(
+                request_pairing(url, "Desk", None, None).await.is_err(),
+                "{url}"
+            );
         }
         for code in ["", "../x", "a/b", "a?b", &"x".repeat(65)] {
             assert!(

@@ -16,6 +16,7 @@ import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { Talking } from "./screens/Talking";
 import { Settings } from "./screens/Settings";
+import { ConnectThrough } from "./screens/Through";
 import { Voice } from "./screens/Voice";
 import { ConnectWorkspace } from "./screens/Workspaces";
 import { TalkBar } from "./TalkBar";
@@ -54,6 +55,8 @@ const Over = ({ page }: { page: Page }) => {
       return <Pair />;
     case "workspace":
       return <ConnectWorkspace />;
+    case "through":
+      return <ConnectThrough />;
   }
 };
 
@@ -97,6 +100,7 @@ function Screens({ over }: { over: Page | undefined }) {
     if (locked) return <Locked />;
     if (over?.page === "pair") return <Pair />;
     if (over?.page === "workspace") return <ConnectWorkspace />;
+    if (over?.page === "through") return <ConnectThrough />;
     if (removed) return <Removed computer={removed} />;
     if (!hasPlaces) return workspaces.all || workspaces.locked ? <Welcome /> : null;
   }

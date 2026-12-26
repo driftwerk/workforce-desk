@@ -26,7 +26,7 @@ impl Phone for IPhone {
     }
 
     fn keep_awake(&self, on: bool) {
-        self.0.state::<Screen>().stays_on(on);
+        self.0.state::<Arc<Screen>>().stays_on(on);
     }
 }
 

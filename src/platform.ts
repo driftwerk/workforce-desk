@@ -364,7 +364,13 @@ export const openChromeExtensions = (page: string): void => {
  *  naming its real address, local ones never. True when it opened. */
 export const openTerminalLink = (url: string): Promise<boolean> => invoke<boolean>("open_terminal_link", { url });
 
-export const removeHub = (id: string): Promise<void> => invoke("hubs_remove", { id });
+/** Leaves workspace `id` and forgets it: null once it was told, else the
+ *  phones that may still be signed in there through this computer. */
+export const removeHub = (id: string): Promise<string[] | null> => invoke("hubs_remove", { id });
+
+/** The removed phones that a workspace couldn't be told of, each said once. */
+export const phonesUntold = (): Promise<{ label: string; url: string; phones: string[] }[]> => invoke("phones_untold");
+
 /** Names a paired workspace `label` (as it names itself): its id, address
  *  and sign-in stay. */
 export const renameHub = (id: string, label: string): Promise<void> => invoke("hubs_rename", { id, label });

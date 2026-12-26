@@ -7,7 +7,7 @@ import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
-import type { Computer, ConnectingStep, Speech } from "./native";
+import type { Computer, ConnectingStep, Fate, Offer, Speech } from "./native";
 
 // Tapped here as fast as a test can, but where a test says how long it waits.
 const waits = vi.hoisted(() => ({ forStill: false }));
@@ -25,16 +25,17 @@ let stop: () => void;
 /** The app as it opens on `computers`, each with its own hub's person. */
 const open = async (...computers: [Computer, SharedHub, string][]): Promise<void> => {
   computers.forEach(([c, hub, person]) => native.add(c, hub.as(person)));
-  const [{ App }, { listenToComputers, useComputers }, { followDesks }, { restoreTheme }, { listenToWorkspaces, useWorkspaces }] = await Promise.all([
+  const [{ App }, { listenToComputers, useComputers }, { followDesks }, { restoreTheme }, { listenToThrough }, { listenToWorkspaces, useWorkspaces }] = await Promise.all([
     import("./App"),
     import("./computers"),
     import("./live"),
     import("./theme"),
+    import("./through"),
     import("./workspaces"),
   ]);
   restoreTheme();
   stop = followDesks();
-  await Promise.all([listenToComputers(), listenToWorkspaces()]);
+  await Promise.all([listenToComputers(), listenToThrough(), listenToWorkspaces()]);
   await vi.waitFor(() => expect((useComputers.getState().list && (useWorkspaces.getState().all || native.workspacesLocked)) || native.locked).toBeTruthy());
   await act(async () => void render(<App />));
 };
@@ -302,6 +303,143 @@ describe("a workspace", () => {
     press("OK");
     await waitFor(() => expect(screen.queryByText("Example Works may still list this phone")).toBeNull());
     expect(screen.getByRole("button", { name: "Connect a workspace" })).toBeDefined();
+  });
+});
+
+describe("a computer’s workspaces", () => {
+  const offer = (id: string, name: string, connected = false): Offer => ({ id, name, address: `https://${id}.example.com`, connected });
+  const OFFERS = [offer("acme", "Acme"), offer("globex", "Globex"), offer("works", "Example Works", true)];
+  const fated = (...fates: Fate[]) => fates.map((fate, i) => ({ ...OFFERS[i]!, fate }));
+  const choose = async (): Promise<void> => {
+    await open([computer("mac"), hubOf({}), "sam"]);
+    press("Settings");
+    await screen.findByRole("heading", { name: "Workspaces" });
+    fireEvent.click(screen.getByRole("button", { name: /^Connect (a|another) workspace$/ }));
+  };
+  const connects = async (): Promise<void> => {
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Connect" }).disabled).toBe(false));
+    press("Connect");
+  };
+
+  it("are all chosen at first, and those wanted are connected with one yes there", async () => {
+    native.offers = OFFERS;
+    await choose();
+    const acme = await screen.findByRole<HTMLInputElement>("checkbox", { name: /Acme/ });
+    expect(screen.getAllByRole<HTMLInputElement>("checkbox").map((c) => c.checked)).toEqual([true, true]);
+    expect(screen.getByText("Connected")).toBeDefined();
+    fireEvent.click(acme);
+    await connects();
+    expect(await screen.findByText(/asks whether to connect this phone to Globex\. Choose Connect there/)).toBeDefined();
+    expect(native.through).toEqual([{ computer: "mac", which: ["globex"] }]);
+    expect(native.phone).toBe("iPhone 16 Pro");
+    act(() => {
+      native.setWorkspaces({ hubs: [workspace("w", { address: "https://globex.example.com" })] });
+      native.setPassage({ way: { type: "over" }, workspaces: [{ ...OFFERS[1]!, fate: "connected" }] });
+    });
+    expect(await screen.findByRole("heading", { name: "Your workspaces are connected" })).toBeDefined();
+    expect(screen.getByText("Connected as Sam Example.")).toBeDefined();
+    expect(native.joined).toEqual([]);
+    press("Done");
+    expect(await screen.findByRole("heading", { name: "Workspaces" })).toBeDefined();
+    await waitFor(() => expect(native.passage).toBeNull());
+  });
+
+  it("each say what came of them, and one that wants it is signed in to with nothing typed", async () => {
+    native.offers = OFFERS;
+    native.connecting = [{ type: "waiting", code: "K7Q2XM", reached: true }];
+    await choose();
+    await screen.findByRole("checkbox", { name: /Acme/ });
+    await connects();
+    await screen.findByText(/Choose Connect there/);
+    act(() => native.setPassage({ way: { type: "over" }, workspaces: fated("signInThere", "adminsOnly") }));
+    expect(await screen.findByRole("heading", { name: "Not connected yet" })).toBeDefined();
+    expect(screen.getByText("Only its admins can connect devices. Ask one of them.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("K7Q2XM")).toBeDefined();
+    expect(native.joined).toEqual(["https://acme.example.com"]);
+    act(() => native.setWorkspaces({ hubs: [workspace("w", { address: "https://acme.example.com" })], joining: { hub: "w", address: "https://acme.example.com", name: null, step: { type: "connected" } } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("heading", { name: "Some are connected" })).toBeDefined();
+  });
+
+  it.each(["declined", "open", "wait", "often", "late", "deskClosed", "unreachable", "failed"] as const)("that weren’t connected say why, and are asked for again: %s", async (why) => {
+    const { STOPPED } = await import("./words");
+    native.offers = OFFERS;
+    await choose();
+    await screen.findByRole("checkbox", { name: /Acme/ });
+    await connects();
+    await screen.findByText(/Choose Connect there/);
+    act(() => native.setPassage({ way: { type: "ended", why } }));
+    expect(await screen.findByRole("heading", { name: STOPPED[why].title })).toBeDefined();
+    press("Try again");
+    expect(await screen.findByRole("checkbox", { name: /Acme/ })).toBeDefined();
+  });
+
+  it("say how long to wait before asking again", async () => {
+    native.offers = OFFERS;
+    await choose();
+    await screen.findByRole("checkbox", { name: /Acme/ });
+    await connects();
+    await screen.findByText(/Choose Connect there/);
+    act(() => native.setPassage({ way: { type: "ended", why: "wait" }, waitSecs: 20 }));
+    expect(await screen.findByText(/chose Cancel on your computer.* Try again in 20 seconds\.$/)).toBeDefined();
+    act(() => native.setPassage({ way: { type: "ended", why: "wait" }, waitSecs: 200 }));
+    expect(await screen.findByText(/Try again in 4 minutes\.$/)).toBeDefined();
+  });
+
+  it("are signed in to here once the computer has let in as many phones as it can", async () => {
+    native.offers = OFFERS;
+    await choose();
+    await screen.findByRole("checkbox", { name: /Acme/ });
+    await connects();
+    await screen.findByText(/Choose Connect there/);
+    act(() => native.setPassage({ way: { type: "over" }, workspaces: fated("tooMany") }));
+    expect(await screen.findByText(/as many phones from your computer as it takes\. Remove one in Desk/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDefined();
+  });
+
+  it("that a computer can’t tell leave the address to be typed, and say why", async () => {
+    await choose();
+    expect(await screen.findByRole("textbox", { name: "Workspace address" })).toBeDefined();
+    expect(screen.getByText(/Desk on your computer is too old .* Update it there/)).toBeDefined();
+    press("Back");
+    expect(await screen.findByRole("heading", { name: "Workspaces" })).toBeDefined();
+  });
+
+  it("aren’t shown while Desk is closed there, and an address can be typed", async () => {
+    native.offers = "deskClosed";
+    await choose();
+    expect(await screen.findByText("Desk isn’t open there")).toBeDefined();
+    native.offers = OFFERS;
+    press("Try again");
+    await screen.findByRole("checkbox", { name: /Acme/ });
+    press("Type an address instead");
+    expect(await screen.findByRole("textbox", { name: "Workspace address" })).toBeDefined();
+  });
+
+  it("are asked for by themselves as it is paired, and can be skipped", async () => {
+    native.offers = OFFERS;
+    native.pairing = [{ type: "paired", computer: "mac" }];
+    await open();
+    native.add(computer("mac"), hubOf({}).as("sam"));
+    act(() => press("Connect my computer"));
+    expect(await screen.findByText(/connect this phone to Acme and Globex/)).toBeDefined();
+    expect(native.through).toEqual([{ computer: "mac", which: null }]);
+    act(() => native.setPassage({ way: { type: "ended", why: "declined" } }));
+    expect(await screen.findByText("You’re connected to Sam’s MacBook")).toBeDefined();
+    expect(screen.getByText(/you turned that down there\. To connect them later, go to Settings, then Workspaces\./)).toBeDefined();
+  });
+
+  it("don’t hold up pairing where there are none, or Desk there is too old", async () => {
+    native.pairing = [{ type: "paired", computer: "mac" }];
+    await open();
+    native.add(computer("mac"), hubOf({}).as("sam"));
+    act(() => press("Connect my computer"));
+    expect(await screen.findByText("You’re connected to Sam’s MacBook")).toBeDefined();
+    await waitFor(() => expect(native.through).toHaveLength(1));
+    expect(await screen.findByText(/Desk there is too old to connect them\. Update it/)).toBeDefined();
+    press("Open Desk");
+    expect(await screen.findByRole("heading", { name: "Sessions" })).toBeDefined();
   });
 });
 

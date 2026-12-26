@@ -113,6 +113,52 @@ pub fn person(said: &serde_json::Value) -> Option<PairedAs> {
     (who.name.is_some() || who.email.is_some()).then_some(who)
 }
 
+/// A device that Desk, on its person's computer, had invited.
+#[derive(Serialize)]
+pub struct Invited<'a> {
+    /// What the invitation was made for, by its hash.
+    pub secret: &'a str,
+    pub client_id: &'a str,
+    pub device_name: &'a str,
+}
+
+/// What came of joining a hub. Deliberately neither `Debug` nor `Serialize`:
+/// it carries the token.
+pub enum Joined {
+    In {
+        token: String,
+        identity: Option<PairedAs>,
+        name: Option<String>,
+    },
+    /// Its status, and its code for why where it gave one.
+    Refused { status: u16, why: Option<String> },
+}
+
+/// Joins the hub at `hub` by an invitation. No token is sent.
+pub async fn join(client: &Client, hub: &Url, device: &Invited<'_>) -> Result<Joined, Unanswered> {
+    let target = at(hub, "/api/pair/device/join", None).map_err(Unanswered::Unsent)?;
+    let response = client
+        .post(target)
+        .json(device)
+        .send()
+        .await
+        .map_err(unreachable)?;
+    let status = response.status();
+    let said: serde_json::Value =
+        serde_json::from_slice(&body(response).await?).unwrap_or(serde_json::Value::Null);
+    match status.is_success() {
+        true => Ok(Joined::In {
+            token: text(&said["token"]).ok_or(Unanswered::Unreadable)?,
+            identity: person(&said["identity"]),
+            name: text(&said["name"]),
+        }),
+        false => Ok(Joined::Refused {
+            status: status.as_u16(),
+            why: text(&said["error"]),
+        }),
+    }
+}
+
 /// How pairing code `code` stands at `hub`.
 pub async fn standing(client: &Client, hub: &Url, code: &str) -> Result<Standing, Unanswered> {
     if !is_code(code) {

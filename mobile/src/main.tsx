@@ -12,6 +12,7 @@ import { Failed } from "./Failed";
 import { listenToModels } from "./speech";
 import { listenToTalk } from "./talking";
 import { restoreTheme } from "./theme";
+import { listenToThrough } from "./through";
 import { listenToWorkspaces } from "./workspaces";
 import "./styles.css";
 
@@ -22,6 +23,7 @@ followDesks();
 followKeyboard();
 listenToComputers().catch(loud("following the computers"));
 listenToWorkspaces().catch(loud("following the workspaces"));
+listenToThrough().catch(loud("following a computer’s workspaces"));
 listenToModels().catch(loud("following the speech models"));
 listenToTalk().catch(loud("following the spoken conversation"));
 

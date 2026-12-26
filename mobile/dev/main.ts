@@ -1,6 +1,6 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
 import type { LicencesOf } from "../src/licences";
-import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
+import type { ConnectingEnd, ConnectingStep, LinkState, Offer, Pairing, Passage, Speech, Stopped, TalkRefusal, WorkspaceState } from "../src/native";
 import { computer, nobody, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
@@ -14,7 +14,8 @@ import { TALKS, TIMES } from "./talks";
 // `?locked=1`, `?unsure=1`, `?workspace=connected`, `?workspace=signedOut`,
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
-// `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
+// `?connect=expired`, `?through=choose`, `asking`, `mixed`, `connected` or why
+// it stopped, and `?voice=missing`, or another of SPEECH, for the page
 // of Desk's voice, `?licences=1` and `?licence=speech`, or another of LICENCES.
 // `?talk=speaking`, or another of TALKS, talks with the
 // computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
@@ -67,6 +68,25 @@ native.locked = asked.has("locked");
 native.workspacesLocked = asked.has("unread");
 if (asked.has("unsure"))
   native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "desk", text: "Tidy up the setup guide next", at: "", state: "unsure", tried: true }]));
+const passes = asked.get("through");
+const theirs = (id: string, name: string, connected = false): Offer => ({ id, name, address: `https://${id}.example.com`, connected });
+const OFFERS = [theirs("acme", "Acme"), theirs("globex", "Globex Engineering"), theirs("works", "Example Works", true)];
+const PASSAGES: Record<string, Passage["workspaces"]> = {
+  mixed: [
+    { ...OFFERS[0]!, fate: "connected" },
+    { ...OFFERS[1]!, fate: "signInThere" },
+    { ...theirs("initech", "Initech"), fate: "adminsOnly" },
+    { ...theirs("hooli", "Hooli"), fate: "deskCantReach" },
+  ],
+  tooMany: [
+    { ...OFFERS[0]!, fate: "connected" },
+    { ...OFFERS[1]!, fate: "tooMany" },
+  ],
+  connected: OFFERS.slice(0, 2).map((o) => ({ ...o, fate: "connected" })),
+  joining: OFFERS.slice(0, 2).map((o, i) => ({ ...o, fate: i ? "waiting" : "connected" })),
+  asking: OFFERS.slice(0, 2).map((o) => ({ ...o, fate: "waiting" })),
+};
+if (passes) native.offers = passes in PASSAGES || passes === "choose" ? OFFERS : (passes as Stopped);
 const link = asked.get("link") as LinkState | null;
 const change = () => native.set("mac", { link: link ?? "online", unsent: Number(asked.get("unsent") ?? 0), seenAt: new Date(Date.now() - 26 * 60_000).toISOString() });
 if (link) setTimeout(change, 600);
@@ -121,6 +141,10 @@ const talks = async (state: string): Promise<void> => {
 };
 await import("../src/main");
 const { push, show } = await import("../src/nav");
+if (passes) push({ page: "through" });
+if (passes && passes in PASSAGES) native.setPassage({ way: { type: passes === "asking" || passes === "joining" ? passes : "over" }, workspaces: PASSAGES[passes]! });
+const waits = Number(asked.get("wait") ?? 0);
+if (passes && waits) native.setPassage({ way: { type: "ended", why: passes as Stopped }, waitSecs: waits });
 if (talk) await talks(talk);
 if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");

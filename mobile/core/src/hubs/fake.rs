@@ -2,8 +2,9 @@
 //! one does.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
@@ -12,7 +13,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use url::Url;
 
+use super::Hubs;
 use super::door::Reach;
+use crate::vault::Vault;
 
 pub(crate) const CODE: &str = "K7Q2XM";
 
@@ -41,6 +44,8 @@ pub(crate) struct Inside {
     pub(crate) drops: u32,
     /// Called as a new token is made, before it is sent.
     pub(crate) as_given: Option<Box<dyn Fn() + Send>>,
+    /// The hashes of the secrets it lets a phone in by.
+    pub(crate) invited: HashSet<String>,
     renewing: u32,
     pub(crate) most_renewing: u32,
 }
@@ -87,6 +92,22 @@ impl Inside {
                 "used" => (200, json!({ "status": "approved" })),
                 standing => (200, json!({ "status": standing })),
             },
+            "POST /api/pair/device/join" => {
+                let secret = asked.body["secret"].as_str().unwrap_or_default();
+                let hash = blake3::hash(secret.as_bytes()).to_hex().to_string();
+                match self.invited.contains(&hash) {
+                    true => (
+                        200,
+                        json!({
+                            "token": self.new_token(),
+                            "expires_at": null,
+                            "identity": { "id": self.person, "display_name": "Ada Example" },
+                            "name": "Example Works",
+                        }),
+                    ),
+                    false => (403, json!({ "error": "not_invited" })),
+                }
+            }
             _ if !is_known => (401, Value::Null),
             "POST /api/pair/device/rotate" => match asked.token == self.previous {
                 true => (409, Value::Null),
@@ -126,12 +147,17 @@ impl FakeHub {
         hub
     }
 
-    pub(crate) fn reach() -> Reach {
+    pub(super) fn reach() -> Reach {
         desk_mobile_link::tls::install();
         Reach {
             client: desk_net::loopback(),
             allows: |_| true,
         }
+    }
+
+    /// The hubs of a phone that reaches those made here.
+    pub(crate) fn hubs(vault: Box<dyn Vault>, folder: &Path) -> Arc<Hubs> {
+        Hubs::reached(vault, folder, Self::reach(), SystemTime::now)
     }
 
     pub(crate) fn inside(&self) -> MutexGuard<'_, Inside> {

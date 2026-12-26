@@ -1,7 +1,7 @@
 import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
 import type { Session } from "../../src/hub/types";
-import type { Computer, ConnectingEnd, FetchOver, FetchStep, LinkState, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
+import type { Computer, ConnectingEnd, Fate, FetchOver, FetchStep, LinkState, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Stopped, Workspace, WorkspaceState } from "./native";
 import { isTheirs, type Outbox } from "./outbox";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
@@ -118,6 +118,62 @@ export const CONNECTING_ENDS: Record<ConnectingEnd, { title: string; text: strin
   expired: { title: "The code has run out", text: "It wasn’t allowed in time. Try again to get a new code.", again: true },
   used: { title: "That code was already used", text: "If that wasn’t you, tell the workspace’s admin. Try again to get a new code.", again: true },
   failed: { title: "Something went wrong", text: "This phone couldn’t keep what it needs to connect. Try again.", again: true },
+};
+
+/** Why none of a computer's workspaces was connected. */
+export const STOPPED: Record<Stopped, { title: string; text: string }> = {
+  deskOld: { title: "Desk there is too old for this", text: "Desk on your computer is too old to connect its workspaces for you. Update it there to skip this." },
+  deskClosed: { title: "Desk isn’t open there", text: "Open Desk on your computer, then try again." },
+  unreachable: { title: "Can’t reach your computer", text: "Check that it’s awake and online, then try again." },
+  declined: { title: "You turned it down there", text: "Nothing was connected. If that wasn’t meant, try again." },
+  open: { title: "Desk still has a question open", text: "Answer it on your computer, then try again." },
+  wait: { title: "Desk won’t ask again just yet", text: "Someone chose Cancel on your computer, so Desk waits before it asks again." },
+  often: { title: "Too many tries", text: "This phone asked your computer too often." },
+  late: { title: "Nobody allowed it in time", text: "Your computer waits five minutes for you. Try again when you’re at it." },
+  failed: { title: "Something went wrong", text: "Nothing was connected. Try again." },
+};
+
+const LATER = "To connect them later, go to Settings, then Workspaces.";
+
+/** The same in a line, where the computer itself was just connected. */
+export const NOT_THROUGH: Record<Stopped, string> = {
+  deskOld: "Its workspaces aren’t connected yet: Desk there is too old to connect them. Update it, then go to Settings, then Workspaces.",
+  deskClosed: `Its workspaces aren’t connected yet: Desk isn’t open there. ${LATER}`,
+  unreachable: `Its workspaces aren’t connected yet: it stopped answering. ${LATER}`,
+  declined: `Its workspaces aren’t connected yet: you turned that down there. ${LATER}`,
+  open: `Its workspaces aren’t connected yet: Desk there has another question open. ${LATER}`,
+  wait: `Its workspaces aren’t connected yet: someone chose Cancel there, so Desk waits before it asks again. ${LATER}`,
+  often: `Its workspaces aren’t connected yet: this phone asked too often. ${LATER}`,
+  late: `Its workspaces aren’t connected yet: nobody allowed it in time. ${LATER}`,
+  failed: `Its workspaces aren’t connected yet: something went wrong. ${LATER}`,
+};
+
+const waitWords = (seconds: number): string => {
+  if (seconds <= 90) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  return `${Math.ceil(seconds / 60)} minutes`;
+};
+
+/** Those words, with how long to wait where the computer said. */
+export const stoppedWords = (why: Stopped, waitSecs: number | null): { title: string; text: string } => {
+  const { title, text } = STOPPED[why];
+  return { title, text: waitSecs ? `${text} Try again in ${waitWords(waitSecs)}.` : text };
+};
+
+/** What came of a workspace, and whether signing in there may do instead. */
+export const FATES: Record<Fate, { text: string; signIn: boolean }> = {
+  waiting: { text: "Connecting…", signIn: false },
+  connected: { text: "Connected", signIn: false },
+  signInThere: { text: "It wants you to sign in on this phone.", signIn: true },
+  adminsOnly: { text: "Only its admins can connect devices. Ask one of them.", signIn: false },
+  suspended: { text: "Your account there is suspended. Ask an admin.", signIn: false },
+  deskSignedOut: { text: "Desk on your computer was signed out there.", signIn: true },
+  changed: { text: "Your computer isn’t connected to it there any more.", signIn: true },
+  limited: { text: "Too many tries. Wait a few minutes.", signIn: true },
+  tooMany: { text: "It has as many phones from your computer as it takes. Remove one in Desk there, or sign in here.", signIn: true },
+  deskCantReach: { text: "Your computer can’t reach it right now. If this phone can, sign in here.", signIn: true },
+  unreachable: { text: "This phone can’t reach it right now.", signIn: false },
+  late: { text: "That took too long.", signIn: true },
+  failed: { text: "This phone couldn’t keep what it needs to connect.", signIn: true },
 };
 
 const MEGABYTE = 1_000_000;

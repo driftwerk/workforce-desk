@@ -106,6 +106,7 @@
     "allow-hub-path-reveal",
     "allow-hubs-list",
     "allow-hubs-remove",
+    "allow-phones-untold",
     "allow-hubs-rename",
     "allow-tuple-enable",
     "allow-tuple-disable",

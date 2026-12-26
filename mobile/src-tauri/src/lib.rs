@@ -15,7 +15,7 @@ mod workspaces;
 use std::sync::Arc;
 
 use desk_mobile_core::{
-    Calls, Computer, Computers, Front, Hubs, Name, Places, Saved, Screen, Sockets,
+    Calls, Computer, Computers, Front, Hubs, Name, Places, Saved, Screen, Sockets, Through,
 };
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
@@ -44,6 +44,7 @@ type Phone<'a> = State<'a, Device<Wry>>;
 struct Following {
     computers: Latest,
     hubs: Latest,
+    through: Latest,
     models: Latest,
     talk: Latest,
 }
@@ -152,22 +153,22 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let phone = app.handle().clone();
-    app.manage(Screen::new(move |on| {
+    let screen = Arc::new(Screen::new(move |on| {
         let told = phone.state::<Device<Wry>>().keep_awake(on);
         if let Err(why) = &told {
             tracing::warn!(error = %why, on, "whether the screen stays on couldn't be set");
         }
         told.is_ok()
     }));
+    app.manage(Arc::clone(&screen));
     let saved = Saved::at(computers_folder.join("saved"));
     let phone = models::IPhone(app.handle().clone());
-    let (computers, hubs, models, runtime) = block_on(async {
-        (
-            Computers::new(Box::new(keychain::Keychain), saved, over_the_relay()),
-            Hubs::new(Box::new(keychain::Keychain), &hubs_folder),
-            Fetches::new(&voice_folder, SETS, Box::new(phone)),
-            Handle::current(),
-        )
+    let (computers, hubs, through, models, runtime) = block_on(async {
+        let computers = Computers::new(Box::new(keychain::Keychain), saved, over_the_relay());
+        let hubs = Hubs::new(Box::new(keychain::Keychain), &hubs_folder);
+        let through = Through::new(Arc::clone(&computers), Arc::clone(&hubs), screen);
+        let models = Fetches::new(&voice_folder, SETS, Box::new(phone));
+        (computers, hubs, through, models, Handle::current())
     });
     let hears = (
         Arc::clone(&computers),
@@ -215,6 +216,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(talks);
     app.manage(computers);
     app.manage(hubs);
+    app.manage(through);
     app.manage(models);
     open_page(app.handle())?;
     Ok(())
@@ -254,7 +256,7 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
     let (computers, hubs) = (Arc::clone(computers.inner()), Arc::clone(hubs.inner()));
     if matches!(event, WindowEvent::Resumed) {
         models.returns();
-        window.state::<Screen>().returns();
+        window.state::<Arc<Screen>>().returns();
     }
     match event {
         WindowEvent::Suspended => {
@@ -359,6 +361,10 @@ pub fn run() {
             talk::talk_taken_back,
             talk::talk_times,
             talk::talk_typed,
+            workspaces::through_connect,
+            workspaces::through_follow,
+            workspaces::through_leave,
+            workspaces::through_offers,
             workspaces::workspace_approve,
             workspaces::workspace_check,
             workspaces::workspace_connect,

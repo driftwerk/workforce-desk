@@ -253,10 +253,6 @@ pub fn local_account(c: Connection) -> Option<HubAccount> {
 /// The longest name a workspace is kept by (as the page's `NAME_MAX`).
 pub const LABEL_MAX: usize = 60;
 
-pub fn save(paths: &Paths, label: &str, url: &str, token: &str) -> Result<HubRecord> {
-    save_with(&app_secrets(paths)?, paths, label, url, token)
-}
-
 pub(crate) fn save_with(
     secrets: &Secrets,
     paths: &Paths,
@@ -313,6 +309,108 @@ pub(crate) fn save_with(
     Ok(record)
 }
 
+/// What the workspaces know this Desk by, by address: the same however
+/// often it signs in to one, and a new one once it is disconnected.
+#[derive(Default, Serialize, Deserialize)]
+struct Ids {
+    #[serde(default)]
+    known: BTreeMap<String, String>,
+    /// Those asked for as another person, until that is approved.
+    #[serde(default)]
+    asked: BTreeMap<String, AskedAs>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AskedAs {
+    code: String,
+    id: String,
+}
+
+/// Held while that file changes.
+static IDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The ids kept, afresh when they can't be read: a new one only makes this
+/// Desk another device there.
+fn read_ids(paths: &Paths) -> Ids {
+    let read = match std::fs::read_to_string(ids_file(paths)) {
+        Ok(kept) => serde_json::from_str(&kept).map_err(eyre::Report::from),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ids::default()),
+        Err(e) => Err(e.into()),
+    };
+    read.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "what the workspaces know Desk by couldn't be read");
+        Ids::default()
+    })
+}
+
+fn change_ids<T>(paths: &Paths, change: impl FnOnce(&mut Ids) -> T) -> Result<T> {
+    let _turn = IDS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids = read_ids(paths);
+    let changed = change(&mut ids);
+    desk_core::write_private(&ids_file(paths), &serde_json::to_string_pretty(&ids)?)?;
+    Ok(changed)
+}
+
+fn ids_file(paths: &Paths) -> PathBuf {
+    paths.root.join("workspace-ids.json")
+}
+
+pub fn new_id() -> String {
+    use rand::RngExt;
+    let random: [u8; 16] = rand::rng().random();
+    random.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What the workspace at `url` knows this Desk by ([`Ids`]), made and kept
+/// the first time.
+pub fn lasting_id(paths: &Paths, url: &str) -> Result<String> {
+    change_ids(paths, |ids| {
+        let known = ids.known.iter().find(|(at, _)| same_place(at, url));
+        if let Some((_, id)) = known {
+            return id.clone();
+        }
+        let id = new_id();
+        ids.known.insert(url.to_string(), id.clone());
+        id
+    })
+}
+
+/// The pairing `code` at `url` was asked for as another person, with the id
+/// `id`: a workspace leaves a device with the person it is already of.
+pub fn asked_as_another(paths: &Paths, url: &str, code: &str, id: &str) -> Result<()> {
+    change_ids(paths, |ids| {
+        ids.asked.retain(|at, _| !same_place(at, url));
+        let (code, id) = (code.to_string(), id.to_string());
+        ids.asked.insert(url.to_string(), AskedAs { code, id });
+    })
+}
+
+/// Whether the pairing `code` at `url` was asked for as another person.
+pub fn is_another(paths: &Paths, url: &str, code: &str) -> bool {
+    let ids = read_ids(paths);
+    let mut asked = ids.asked.iter();
+    asked.any(|(at, asked)| same_place(at, url) && asked.code == code)
+}
+
+/// The workspace at `url` knows this Desk by the id that its pairing as
+/// another person was asked for with, from now on.
+pub fn became_another(paths: &Paths, url: &str) -> Result<()> {
+    change_ids(paths, |ids| {
+        let of = ids.asked.keys().find(|at| same_place(at, url)).cloned();
+        if let Some(asked) = of.and_then(|at| ids.asked.remove(&at)) {
+            ids.known.retain(|at, _| !same_place(at, url));
+            ids.known.insert(url.to_string(), asked.id);
+        }
+    })
+}
+
+fn forget_id(paths: &Paths, url: &str) -> Result<()> {
+    change_ids(paths, |ids| {
+        ids.known.retain(|at, _| !same_place(at, url));
+        ids.asked.retain(|at, _| !same_place(at, url));
+    })
+}
+
 /// Whether two hub addresses are the same place, as Desk keeps them.
 pub(crate) fn same_place(a: &str, b: &str) -> bool {
     match (desk_core::net::hub_url(a), desk_core::net::hub_url(b)) {
@@ -340,10 +438,13 @@ pub fn rename(paths: &Paths, id: &str, label: &str) -> Result<HubRecord> {
 }
 
 pub fn remove(paths: &Paths, id: &str) -> Result<()> {
-    let records: Vec<_> = read_records(paths)?
-        .into_iter()
-        .filter(|r| r.id != id)
-        .collect();
+    let (gone, records): (Vec<_>, Vec<_>) =
+        read_records(paths)?.into_iter().partition(|r| r.id == id);
+    for record in &gone {
+        if let Err(e) = forget_id(paths, &record.url) {
+            tracing::warn!(error = %e, "what a workspace knew Desk by is still kept");
+        }
+    }
     write_records(paths, &records)?;
     let secrets = app_secrets(paths)?;
     secrets.delete_account(&device_token_account(id))?;
@@ -665,6 +766,63 @@ mod tests {
         assert!(!is_signed_in_at(&paths, &secrets, at).unwrap());
         let hubs = accounts_with(&paths, None, &secrets).unwrap();
         assert_eq!((hubs.len(), hubs[0].token.as_str()), (1, "new"));
+    }
+
+    #[test]
+    fn a_workspace_knows_desk_by_one_id_until_it_is_disconnected() {
+        let (_dir, paths, secrets) = file_secrets();
+        let at = "https://a.example.com";
+        let id = lasting_id(&paths, at).unwrap();
+        assert_eq!(id.len(), 32);
+        assert_eq!(lasting_id(&paths, "https://A.example.com/").unwrap(), id);
+        let other = lasting_id(&paths, "https://b.example.com").unwrap();
+        assert_ne!(other, id);
+        save_with(&secrets, &paths, "Acme", at, "tok").unwrap();
+        forget_id(&paths, at).unwrap();
+        assert_ne!(lasting_id(&paths, at).unwrap(), id);
+        assert_eq!(lasting_id(&paths, "https://b.example.com").unwrap(), other);
+    }
+
+    #[test]
+    fn a_workspace_knows_desk_by_another_id_once_it_is_another_persons() {
+        let (_dir, paths, _) = file_secrets();
+        let at = "https://a.example.com";
+        let id = lasting_id(&paths, at).unwrap();
+        asked_as_another(&paths, at, "K7Q2", "another").unwrap();
+        assert_eq!(lasting_id(&paths, at).unwrap(), id);
+        assert!(!is_another(&paths, at, "K7Q3"));
+        assert!(is_another(&paths, "https://A.example.com/", "K7Q2"));
+        became_another(&paths, at).unwrap();
+        assert_eq!(lasting_id(&paths, at).unwrap(), "another");
+        assert!(!is_another(&paths, at, "K7Q2"));
+    }
+
+    #[test]
+    fn unreadable_ids_are_made_afresh() {
+        let (_dir, paths, _) = file_secrets();
+        let at = "https://a.example.com";
+        std::fs::create_dir_all(&paths.root).unwrap();
+        std::fs::write(ids_file(&paths), "{").unwrap();
+        forget_id(&paths, at).unwrap();
+        std::fs::write(ids_file(&paths), "[1]").unwrap();
+        let id = lasting_id(&paths, at).unwrap();
+        assert_eq!(lasting_id(&paths, at).unwrap(), id);
+    }
+
+    #[test]
+    fn ids_asked_for_at_once_are_all_kept() {
+        let (_dir, paths, _) = file_secrets();
+        let at = |n: usize| format!("https://{n}.example.com");
+        let ids: Vec<_> = std::thread::scope(|scope| {
+            let paths = &paths;
+            let asking: Vec<_> = (0..8)
+                .map(|n| scope.spawn(move || lasting_id(paths, &at(n)).unwrap()))
+                .collect();
+            asking.into_iter().map(|a| a.join().unwrap()).collect()
+        });
+        for (n, id) in ids.iter().enumerate() {
+            assert_eq!(&lasting_id(&paths, &at(n)).unwrap(), id);
+        }
     }
 
     #[test]

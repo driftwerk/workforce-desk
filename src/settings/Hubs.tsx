@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { PairHub } from "../hubs/PairHub";
-import { capName, normaliseHubUrl } from "../hubs/address";
+import { capName, samePlace } from "../hubs/address";
 import { whoAmI, type Who } from "../hubs/pairing";
+import { dropUntold, gatherUntold, keepUntold, readUntold, untoldWords } from "../hubs/untold";
 import { ProblemNote } from "../ui/ProblemNote";
 import { explain } from "../ui/problem";
-import { revokeSelf } from "../hubs/surface";
 import { useDesk } from "../hub/store";
 import { hubAccounts, removeHub, renameHub } from "../platform";
 import { deskState } from "../restore/boot";
@@ -29,31 +29,13 @@ export const nameToOffer = (hub: Pick<HubAccount, "label">, who: Who | undefined
 
 const host = (url: string) => url.replace(/^https?:\/\//, "");
 
-/** A workspace Desk disconnected from without being able to tell it. */
-type Untold = Pick<HubAccount, "label" | "url">;
-
-const UNTOLD = "hubs.untold";
-
-const samePlace = (a: string, b: string): boolean => {
-  try {
-    return normaliseHubUrl(a) === normaliseHubUrl(b);
-  } catch {
-    return a === b;
-  }
-};
-
-const readUntold = (): Untold[] => {
-  const kept = deskState.get(UNTOLD);
-  return Array.isArray(kept) ? kept.filter((u: Partial<Untold> | null) => typeof u?.label === "string" && typeof u.url === "string") : [];
-};
-
 /** Other Workforce workspaces (Driftwerk, a client's) Desk is connected to. */
 export function Hubs() {
   const { hubs, roster, rosterErrors, rosterTrouble, setHubs } = useChat();
   const fail = useDesk((s) => s.fail);
   const [connecting, setConnecting] = useState<{ again?: HubAccount } | null>(null);
   const [who, setWho] = useState<Record<string, Who>>({});
-  const [untold, setUntold] = useState(readUntold);
+  const [untold, setUntold] = useState(() => readUntold(deskState));
   // A machine's engine is the person's own, not a workspace (Settings →
   // Machines has it).
   const remote = hubs.filter((h) => !h.local && !h.machine);
@@ -62,12 +44,17 @@ export function Hubs() {
 
   useEffect(() => {
     let live = true;
+    setUntold(readUntold(deskState));
     for (const h of useChat.getState().hubs.filter((x) => !x.local && !x.machine))
       void whoAmI(h).then((w) => live && setWho((all) => ({ ...all, [h.id]: w })));
     return () => {
       live = false;
     };
   }, [revisions]);
+
+  useEffect(() => {
+    void gatherUntold(deskState).then(setUntold);
+  }, []);
 
   const rename = async (hub: HubAccount, label: string) => {
     try {
@@ -78,18 +65,10 @@ export function Hubs() {
     }
   };
 
-  const keepUntold = (next: Untold[]) => {
-    deskState.set(UNTOLD, next);
-    setUntold(next);
-  };
-  const others = ({ url }: Untold) => readUntold().filter((u) => u.url !== url);
-
   const remove = async (hub: HubAccount) => {
-    const gone = { label: hub.label, url: hub.movedFrom ?? hub.url };
     try {
-      const told = await revokeSelf(hub);
-      await removeHub(hub.id);
-      if (!told) keepUntold([...others(gone), gone]);
+      const phones = await removeHub(hub.id);
+      if (phones) setUntold(keepUntold(deskState, { label: hub.label, url: hub.movedFrom ?? hub.url, phones }));
       setHubs(await hubAccounts());
     } catch (e) {
       fail(e);
@@ -104,13 +83,9 @@ export function Hubs() {
       </p>
       {untold.map((gone) => (
         <ProblemNote
-          key={gone.url}
-          problem={{
-            plain: remote.some((h) => !h.movedFrom && samePlace(h.url, gone.url))
-              ? `${gone.label} may still list this computer’s earlier connection. An admin can remove it there: Pairing, then Devices.`
-              : `${gone.label} may still list this computer. It’s disconnected here, but ${host(gone.url)} couldn’t be told. An admin can remove it there: Pairing, then Devices.`,
-          }}
-          onDone={() => keepUntold(others(gone))}
+          key={`${gone.url} ${!!gone.phonesOnly}`}
+          problem={{ plain: untoldWords(gone, remote.some((h) => !h.movedFrom && samePlace(h.url, gone.url))) }}
+          onDone={() => setUntold(dropUntold(deskState, gone))}
         />
       ))}
       {remote.length > 0 && (
@@ -188,6 +163,7 @@ export function Hubs() {
           })}
         </div>
       )}
+      {remote.length > 0 && <p className="small muted">Disconnecting one also signs out the phones that Desk connected to it.</p>}
       <button type="button" className="btn btn-signal" onClick={() => setConnecting({})}>
         Connect a workspace
       </button>
