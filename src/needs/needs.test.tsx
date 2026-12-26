@@ -401,7 +401,7 @@ describe("the page", () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       vi.setSystemTime(NOW);
       const line = floorNeed("line:l-1", session("s-1"), lately);
-      const asking = floorNeed("q-2", session("s-2"), lately);
+      const asking = floorNeed("question:t2", session("s-2"), lately);
       const plain = floorNeed("q-3", agentWho("bea"), { ...lately });
       useFloor.setState({ hubs: { dw: ready(view({ needs: [line, asking, plain] })) } });
       const dismissLine = vi.fn(() => Promise.resolve({ id: "l-1", kind: "ask", to: { kind: "session", id: "s-1" }, delivery: "dismissed" }));
@@ -419,12 +419,12 @@ describe("the page", () => {
     it("tells the session's line and the session asking once Undo is gone, every row leaving at once", async () => {
       const { dismissLine, dismissAsked } = setUp();
       await act(() => vi.advanceTimersByTimeAsync(0));
-      expect([...useNeedsDismissed.getState().gone].sort()).toEqual(["dw/line:l-1", "dw/q-2", "dw/q-3"]);
+      expect([...useNeedsDismissed.getState().gone].sort()).toEqual(["dw/line:l-1", "dw/q-3", "dw/question:t2"]);
       expect(dismissLine).not.toHaveBeenCalled();
       expect(dismissAsked).not.toHaveBeenCalled();
       await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
       expect(dismissLine).toHaveBeenCalledWith("l-1");
-      expect(dismissAsked).toHaveBeenCalledWith("s-2", "q-2");
+      expect(dismissAsked).toHaveBeenCalledWith("s-2", "question:t2");
       expect(useBulk.getState().last).toBeNull();
     });
 
@@ -603,6 +603,27 @@ describe("the page", () => {
       expect(titles()).toEqual(["Which day?"]);
       expect(screen.getByText("1 waiting")).toBeTruthy();
       expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it.each([
+      ["its row", () => fireEvent.click(screen.getByRole("button", { name: /^Dismiss/ }))],
+      [
+        "the bar",
+        () => {
+          fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 1/ }));
+          fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+        },
+      ],
+    ])("leaves what a session asks be when that it stopped is set aside, from %s", async (_, drop) => {
+      const dismissAsked = vi.fn(() => Promise.resolve({}));
+      const asked = { why: "Asked", ask: "Erase the old records?", denied: { tool: "Bash", allowable: true } };
+      useDesk.setState({ sessions: { "s-1": { id: "s-1", state: "asking", asked } }, hub: { dismissAsked } } as never);
+      const floor = await setUp({ floor: view({ needs: [{ ...bySession("stalled:s-1"), ask: "It stopped" }] }) });
+      expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull();
+      drop();
+      await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 500));
+      expect(dismissAsked).not.toHaveBeenCalled();
+      expect(floor.aside.has("stalled:s-1")).toBe(true);
     });
 
     it("keeps the row, and says why, when its session couldn't be told", async () => {

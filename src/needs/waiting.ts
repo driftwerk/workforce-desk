@@ -51,11 +51,17 @@ export const isLineNeed = (need: Pick<Need, "id">): boolean => need.id.startsWit
  *  asking. */
 export type AskedIn = { line: string } | { asked: Session };
 
+/** `session`, if `need` is the question its turn ended on: never what else
+ *  it waits on, such as having stopped, while it asks. */
+export const askingOf = (need: Pick<Need, "id">, session: Session | undefined): Session | null =>
+  session?.state === "asking" && need.id.startsWith("question:") ? session : null;
+
 /** Where what `need`, of `session`, asks is dismissed, if it is. */
 export const askedIn = (need: Need, session: Session | undefined): AskedIn | null => {
   if (need.who.kind !== "session") return null;
   if (isLineNeed(need)) return { line: need.id.slice(LINE.length) };
-  return session?.state === "asking" ? { asked: session } : null;
+  const asked = askingOf(need, session);
+  return asked && { asked };
 };
 
 /** Whether an item still waits on the person, now or once its snooze is up. */
