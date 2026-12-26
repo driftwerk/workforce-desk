@@ -488,7 +488,8 @@ impl Computers {
         Ok(())
     }
 
-    /// What the person wrote before pairing again is still to be sent.
+    /// What the person wrote before pairing again is still to be sent, and what
+    /// they were writing is still being written.
     fn move_unsent(&self, from: &Record, to: &Record) -> std::io::Result<()> {
         let saved = |name| self.saved.read(from.id, name, &from.key);
         Name::WRITTEN
@@ -497,6 +498,9 @@ impl Computers {
                 Some(outbox) => self.saved.write(to.id, name, &to.key, &doubted(outbox)),
                 None => Ok(()),
             })?;
+        if let Some(drafts) = saved(Name::Drafts)? {
+            self.saved.write(to.id, Name::Drafts, &to.key, &drafts)?;
+        }
         let Some(parcels) = saved(Name::Parcels)? else {
             return Ok(());
         };
