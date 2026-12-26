@@ -44,7 +44,8 @@ function ChooseButton({ marked }: { marked: boolean }) {
 /** Has the person talk aloud with an agent, or takes them back to it. */
 function TalkButton({ to, at }: { to: string; at: string }) {
   const isTalking = useSpoken((s) => runningIn(s) === at);
-  return <IconButton icon="voice" label={isTalking ? `Back to talking with ${to}` : `Talk with ${to}`} lit={isTalking} onPress={() => talkWith(at)} />;
+  const isHeard = useSpoken((s) => s.view?.microphone === "on") && isTalking;
+  return <IconButton icon={isTalking && !isHeard ? "muted" : "voice"} label={isTalking ? `Back to talking with ${to}` : `Talk with ${to}`} lit={isHeard} onPress={() => talkWith(at)} />;
 }
 
 export function ChatTab() {

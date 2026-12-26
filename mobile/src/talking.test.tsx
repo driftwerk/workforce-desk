@@ -131,7 +131,8 @@ describe("beginning to talk", () => {
     await toChat();
     native.refuses = "missing";
     press("Talk with Desk");
-    expect(await screen.findByRole("button", { name: "Start talking" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: /^Fetch/ })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Start talking" })).toBeNull();
   });
 
   it("says what the microphone is for once, before the iPhone asks", async () => {
@@ -154,7 +155,8 @@ describe("beginning to talk", () => {
   it.each([
     ["notAllowed", "Desk may not use the microphone", "Open Settings"],
     ["noSuch", "Desk is no longer there", "Choose an agent"],
-    ["another", "It didn’t start", "Try again"],
+    ["another", "Another conversation is still going on", "End that, and talk with Desk"],
+    ["notConnected", "You can’t talk with Desk just now", "Try again"],
     ["whatever", "It didn’t start", "Try again"],
   ])("says why it couldn’t (%s), and what to do", async (code, title, does) => {
     await open();
@@ -222,6 +224,19 @@ describe("beginning to talk", () => {
     expect(label()).toBe("Starting…");
     native.refuses = null;
     await waitFor(() => expect(native.talk?.phase).toBe("starting"), { timeout: 2_000 });
+  });
+
+  it("says so when the last one takes too long to close", async () => {
+    await open();
+    await toChat();
+    native.refuses = "notOver";
+    press("Talk with Desk");
+    await waitFor(() => expect(started()).toBe(1));
+    const late = Date.now() + 9_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(late);
+    expect(await screen.findByRole("heading", { name: "The last conversation is still closing" })).toBeDefined();
+    expect(button("Try again")).toBeDefined();
+    clock.mockRestore();
   });
 
   it("ends one that was called off as it began, and begins anew when asked at once", async () => {
@@ -435,8 +450,11 @@ describe("leaving the screen", () => {
     press("Send");
     await waitFor(() => expect(native.talk!.messages.map((m) => m.text)).toEqual(["Typed"]));
     expect(screen.getByRole("log").getAttribute("aria-live")).toBe("off");
+    const back = () => button("Back to talking with Desk").hasAttribute("data-lit");
+    expect(back()).toBe(true);
     await goesOn({ microphone: "muted" });
     expect(within(bar()!).getByText("Muted")).toBeDefined();
+    expect(back()).toBe(false);
     fireEvent.click(within(bar()!).getByRole("button", { name: /Talking with Desk/ }));
     expect(await screen.findByRole("heading", { name: "Talking with Desk" })).toBeDefined();
     expect(bar()).toBeNull();

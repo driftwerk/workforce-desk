@@ -144,7 +144,7 @@ function Refused({ at, name, place, placeName, why }: { at: string; name: string
   const { title, text } = refusalWords(why, name, placeName, !!place && isWorkspace(place));
   const isUnreached = why === "unreached" && !!place;
   const isBack = isUnreached && isReached(place);
-  const mayGo = why !== "readOnly" && why !== "gone";
+  const mayGo = why !== "readOnly" && why !== "gone" && why !== "another";
   return (
     <Notice
       title={isBack ? `${placeName} is back` : title}
@@ -154,6 +154,11 @@ function Refused({ at, name, place, placeName, why }: { at: string; name: string
           {why === "notAllowed" && (
             <Button kind="main" onPress={toSettings}>
               Open Settings
+            </Button>
+          )}
+          {why === "another" && (
+            <Button kind="main" onPress={() => talkInstead(at)}>
+              End that, and talk with {name}
             </Button>
           )}
           {mayGo && (!isUnreached || isBack) && (

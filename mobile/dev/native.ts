@@ -197,6 +197,7 @@ export class StubNative {
   private async begins(place: string, agent: string, messages: Outbox): Promise<{ missing: MissingModel[] }> {
     await this.opensTalk;
     if (this.missing.length > 0) return { missing: this.missing };
+    if (this.refuses === "missing") this.setSpeech({}, { step: { type: "missing" } });
     if (this.refuses) throw { code: this.refuses, message: "It can’t begin." };
     if (this.talk && this.talk.phase !== "ended") throw { code: "another", message: "Another conversation is going on." };
     this.talkIsOut = true;

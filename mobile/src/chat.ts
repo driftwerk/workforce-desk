@@ -727,6 +727,10 @@ export const followingTalk = (): Promise<void> =>
     });
   }));
 
+/** Why the page itself can't begin to talk, with a code as the native side
+ *  gives. */
+const refused = (code: string, why: string): Error => Object.assign(new Error(why), { code });
+
 /** Begins to talk with an agent, whose messages are the conversation's until
  *  it is over. The speech models that are missing, if it can't begin for
  *  that; throws why, if it can't for anything else. */
@@ -738,11 +742,11 @@ export const startTalking = async (key: string): Promise<MissingModel[]> => {
   if (last.taken && last.view?.phase === "ended") await takeOver(last.taken);
   const { taken } = useSpoken.getState();
   if (taken === key) return [];
-  if (taken ?? handing) throw new Error(TALKS_ELSEWHERE);
+  if (taken ?? handing) throw refused("another", TALKS_ELSEWHERE);
   handing = key;
   try {
     await Promise.race([sending.get(key), sleep(HANDS_OVER_MS)]);
-    if (!isOpen(place)) throw new Error(NOT_CONNECTED);
+    if (!isOpen(place)) throw refused("notConnected", NOT_CONNECTED);
     useSpoken.setState({ view: null });
     takes(key);
     mind(key);

@@ -14,12 +14,16 @@ export const refusalWords = (why: Refusal, name: string, place: string, remote: 
   switch (why) {
     case "unreached":
       return { title: `You can’t talk with ${name} just now`, text: "" };
+    case "notConnected":
+      return { title: `You can’t talk with ${name} just now`, text: `This phone isn’t connected to ${place} yet. Give it a moment. ${AGAIN}` };
+    case "another":
+      return { title: "Another conversation is still going on", text: "You can talk with one agent at a time." };
     case "readOnly":
       return { title: `${name} can’t take messages from a phone`, text: `Talk to it in Desk on ${remote ? "your computer" : place}.` };
     case "gone":
       return { title: `${name} is no longer there`, text: "Choose another agent to talk with." };
     case "notOver":
-      return { title: "The last conversation is still closing", text: "Give it a moment. " + AGAIN };
+      return { title: "The last conversation is still closing", text: `Give it a moment. ${AGAIN}` };
     case "notAllowed":
       return PAUSES.notAllowed;
     case "failed":

@@ -47,7 +47,7 @@ export const standOf = (view: TalkView | null): Stand => {
 };
 
 /** Why nothing began. */
-export type Refusal = "unreached" | "readOnly" | "gone" | "notOver" | "notAllowed" | "failed";
+export type Refusal = "unreached" | "notConnected" | "another" | "readOnly" | "gone" | "notOver" | "notAllowed" | "failed";
 
 /** Where beginning to talk stands: it is under way, waits for the person to
  *  have the voice fetched or to know what the microphone is for, or can't. */
@@ -104,8 +104,8 @@ const hindrance = (key: string): Refusal | null => {
   return isKeptFrom(place) ? "unreached" : null;
 };
 
-/** The names the native side gives its refusals. */
-const REFUSED: Readonly<Record<string, Refusal | "missing">> = { notOver: "notOver", notAllowed: "notAllowed", noSuch: "gone", missing: "missing" };
+/** The refusals by their codes. */
+const REFUSED: Readonly<Record<string, Refusal | "missing">> = { another: "another", notConnected: "notConnected", notOver: "notOver", notAllowed: "notAllowed", noSuch: "gone", missing: "missing" };
 
 const refusalOf = (e: unknown): Refusal | "missing" => {
   const code = typeof e === "object" && e !== null && "code" in e ? String(e.code) : "";
