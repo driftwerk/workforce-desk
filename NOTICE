@@ -1,18 +1,20 @@
 Desk
 Copyright (c) 2026 Kingsley Hendrickse
 
-Licensed under the PolyForm Shield License 1.0.0 (see LICENSE).
+Licensed under the PolyForm Shield License 1.0.0
+(https://github.com/driftwerk/workforce-desk/blob/main/LICENSE).
 
-Desk ships with the Workforce hub (https://github.com/driftwerk/workforce),
-Copyright (c) 2026 Kingsley Hendrickse, licensed under the Elastic License 2.0,
-and with the @workforce/rich renderer from the same repository under the same
-licence. Their licence terms are at
+Desk has in it the @workforce/rich renderer from the Workforce hub's repository
+(https://github.com/driftwerk/workforce), Copyright (c) 2026 Kingsley
+Hendrickse, licensed under the Elastic License 2.0; on computers, Desk ships
+with the hub too, under the same licence. Its terms are at
 https://github.com/driftwerk/workforce/blob/main/LICENSE.
 
 Models Desk downloads
 
-Desk's on-device voice fetches these models the first time they are wanted;
-they are not part of Desk's own source:
+Desk's on-device voice fetches these models when they are first wanted, on the
+iPhone only those for voice detection, English speech recognition, and speech
+with its English pronunciations; they are not part of Desk's own source:
 
 - Voice detection: Silero VAD (https://github.com/snakers4/silero-vad),
   Copyright (c) 2020-present Silero Team, licensed under the MIT License
@@ -41,13 +43,19 @@ they are not part of Desk's own source:
   token table as sherpa-onnx converted them: the model in ONNX, 8-bit
   quantised.
 
+- English pronunciations for Kokoro-82M: lexicon-en-us.txt, a word list that
+  sherpa-onnx publishes with its speech models
+  (https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models). Which work
+  it was made from, and under which licence, isn't settled yet. Desk uses it
+  unchanged.
+
 - Speaker embedding for Only my voice: WeSpeaker's CAM++-LM
   (https://github.com/wenet-e2e/wespeaker), trained on VoxCeleb, licensed
   under the Creative Commons Attribution 4.0 International License
   (https://creativecommons.org/licenses/by/4.0/). Desk uses it unchanged in
   the ONNX form sherpa-onnx converted it to and publishes
   (https://huggingface.co/csukuangfj/speaker-embedding-models).
-  Settings › Voice credits it where it is used.
+  On computers, Settings › Voice credits it where it is used.
 
 - Voice separation for Only my voice: VoxLock 1.1.1
   (https://github.com/arbazsiddiqui/voxlock), licensed under the Apache
@@ -73,7 +81,7 @@ those models:
   (https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt),
   and the libraries sherpa-onnx's build names
   (https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.1/cmake), each under its own
-  licence.
+  licence. On the iPhone, Settings › Licences has all of them in full.
 
 Only my voice's measurements (crates/desk-voice/tests/only_my_voice) are made
 on LibriSpeech (https://www.openslr.org/12) and the DEMAND noise corpus

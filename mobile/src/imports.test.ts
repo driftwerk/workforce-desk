@@ -74,7 +74,7 @@ const reached = (() => {
     if (modules.has(file)) return;
     modules.add(file);
     importsOf(files.get(file)!).forEach((to) => {
-      if (to.endsWith("?raw")) return;
+      if (/(\?raw|\.json)$/.test(to)) return;
       if (!to.startsWith(".")) packages.add(to);
       else if (resolved(file, to) !== PREVIEW) visit(resolved(file, to));
     });

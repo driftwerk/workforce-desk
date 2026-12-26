@@ -97,6 +97,9 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .notices > [data-kind] { padding: 0 4px; }
 .notices > h2 { margin-top: 10px; font-family: var(--font-display); font-size: 1.12rem; }
 .notices a { color: var(--signal-text); }
+.licence { padding: 0 4px; content-visibility: auto; contain-intrinsic-size: auto 600px; }
+.licence h2 { font-size: 1rem; line-height: 1.35; }
+.licence pre { margin-top: 8px; font-family: inherit; font-size: .88rem; line-height: 1.5; white-space: pre-wrap; }
 .empty { padding: 28px 16px; text-align: center; }
 .talk-list > .empty { margin: auto; }
 .empty h2 { font-size: 1.05rem; }

@@ -1,4 +1,5 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
+import type { LicencesOf } from "../src/licences";
 import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, WorkspaceState } from "../src/native";
 import { computer, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
@@ -11,7 +12,7 @@ import { RemoteHub } from "./remote";
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
 // `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
-// of Desk's voice.
+// of Desk's voice, `?licences=1` and `?licence=speech`, or another of LICENCES.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
@@ -88,3 +89,5 @@ await import("../src/main");
 const { push } = await import("../src/nav");
 if (voice) push({ page: "voice" });
 if (asked.has("licences")) push({ page: "licences" });
+const licence = asked.get("licence") as LicencesOf | null;
+if (licence) push({ page: "licence", of: licence });
