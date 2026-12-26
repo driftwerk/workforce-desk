@@ -2692,27 +2692,30 @@ async fn what_was_asked_while_the_phone_was_away_is_told_once() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_batch_isnt_told_again_when_one_of_it_was() {
+async fn a_batch_is_told_again_only_with_one_in_it_that_wasnt() {
     let mut phone = Phone::at(false);
-    let batch = json!({ "kind": "batch", "requestIds": ["a", "b"] });
-    phone
-        .place
-        .waits(vec![need(("agent", "scout"), batch, "Send two letters")]);
-    let peer = signals(&mut phone).await;
-    drop(peer);
-    let peer = listens(&mut phone, json!([])).await;
-    let told = plain(phone.told().await);
-    assert_eq!(told, [Event::Connected, asks("Send two letters")]);
-    drop(peer);
-    let more = json!({ "kind": "batch", "requestIds": ["b", "c"] });
-    phone
-        .place
-        .waits(vec![need(("agent", "scout"), more, "Send two letters")]);
-    let _peer = listens(&mut phone, json!([])).await;
-    assert_eq!(
-        plain(phone.told().await),
-        [Event::Lost, Event::Connected]
-    );
+    let waits = |phone: &Phone, which: &[&str]| {
+        let batch = json!({ "kind": "batch", "requestIds": which });
+        phone
+            .place
+            .waits(vec![need(("agent", "scout"), batch, "Send some letters")]);
+    };
+    waits(&phone, &["a", "b"]);
+    let mut peer = signals(&mut phone).await;
+    phone.told().await;
+    for (which, is_told) in [
+        (&["a", "b"][..], false),
+        (&["b"], false),
+        (&["b", "c"], true),
+        (&["c", "b", "a"], false),
+    ] {
+        waits(&phone, which);
+        drop(peer);
+        peer = listens(&mut phone, json!([])).await;
+        let mut events = vec![Event::Lost, Event::Connected];
+        events.extend(is_told.then(|| asks("Send some letters")));
+        assert_eq!(plain(phone.told().await), events, "{which:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

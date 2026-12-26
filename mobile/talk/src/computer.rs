@@ -476,13 +476,9 @@ impl Computer {
         words: String,
     ) -> Option<Act> {
         let which = which.into_iter().map(|which| format!("{what:?} {which}"));
-        let which: Vec<String> = which.collect();
-        let is_new = !which.is_empty() && !which.iter().any(|one| self.needs.contains(one));
-        for one in which {
-            self.needs.insert(one);
-        }
+        let new = which.filter(|one| self.needs.insert(one.clone())).count();
         let words = OnScreen::new(words);
-        is_new.then_some(Act::Tell(Event::Asks { what, words }))
+        (new > 0).then_some(Act::Tell(Event::Asks { what, words }))
     }
 
     /// Reads what waits for the person: the computer doesn't tell again what
