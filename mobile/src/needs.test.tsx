@@ -259,11 +259,13 @@ describe("a tap on an answer", () => {
     act(() => hub.change("sam", () => ({ needs: two().slice(1) })));
     await waitFor(() => expect(cards()).toEqual(["Run npm run deploy"]));
     tap();
+    await pass(100);
     expect(given()).toEqual([]);
     await still();
     act(() => hub.change("sam", () => ({ needs: [run("format", "npm run format", { since: ago(1_000) }), ...two().slice(1)] })));
     await waitFor(() => expect(cards()).toHaveLength(2));
     tap();
+    await pass(100);
     expect(given()).toEqual([]);
     await still();
     tap();
@@ -276,6 +278,7 @@ describe("a tap on an answer", () => {
     act(() => hub.change("sam", () => ({ needs: [{ ...two()[0]!, ask: "Run rm -rf build?", request: request("rm -rf build", { revision: "r2" }) }] })));
     await waitFor(() => expect(screen.getByText("rm -rf build")).toBeDefined());
     tap();
+    await pass(100);
     expect(given()).toEqual([]);
   });
 
@@ -283,6 +286,7 @@ describe("a tap on an answer", () => {
     await opened();
     fireEvent.click(screen.getByText("npm run lint"));
     fireEvent.click(page().getByRole("button", { name: "Allow once" }));
+    await pass(100);
     expect(given()).toEqual([]);
     await still();
     fireEvent.click(page().getByRole("button", { name: "Allow once" }));
@@ -290,6 +294,37 @@ describe("a tap on an answer", () => {
     tap();
     await pass(100);
     expect(given()).toEqual(["lint"]);
+  });
+
+  it("isn’t taken by one that moved with the whole page, as when a bar comes above it", async () => {
+    await opened();
+    const [allow] = screen.getAllByRole("button", { name: "Allow once" });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 60, 100, 50));
+    fireEvent.click(allow!);
+    await pass(100);
+    expect(given()).toEqual([]);
+    await still();
+    fireEvent.click(allow!);
+    await pass(100);
+    expect(given()).toEqual(["lint"]);
+  });
+
+  it.each([-60_000, 60_000])("goes by the page’s own clock when its time is %i ms from it", async (off) => {
+    await opened();
+    vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now() + off);
+    tap();
+    await pass(1_000);
+    expect(given()).toEqual(["lint"]);
+  });
+
+  it("is taken from when the finger was there, when the page was too busy to hear it", async () => {
+    await opened();
+    vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now() - 400);
+    fireEvent.click(screen.getByText("npm run lint"));
+    await still();
+    fireEvent.click(page().getByRole("button", { name: "Allow once" }));
+    await pass(100);
+    expect(given()).toEqual([]);
   });
 
   it("leaves VoiceOver on the next card, not on its answer", async () => {

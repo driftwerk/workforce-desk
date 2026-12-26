@@ -4,6 +4,10 @@ import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react"
  *  second tap of two comes after the first. */
 const STILL_MS = 600;
 
+/** How far a tap's own time may be from the page's clock to be believed: a
+ *  phone that slept can leave the two apart for good. */
+const APART_MS = 5_000;
+
 interface Stood {
   /** What it asked, and where it was. */
   at: string;
@@ -35,8 +39,9 @@ export function Still({ asks, className, children }: { asks: string; className: 
     const isCovered = !!answers.closest("[inert]");
     answers.querySelectorAll("button").forEach((button) => {
       const { left, top, width, height } = button.getBoundingClientRect();
-      const down = button.closest(".foot") ? top : top - page.getBoundingClientRect().top + page.scrollTop;
-      const at = JSON.stringify([latest.current, isCovered, ...[left, down, width, height].map(Math.round)]);
+      const from = page.getBoundingClientRect().top;
+      const down = button.closest(".foot") ? top : top - from + page.scrollTop;
+      const at = JSON.stringify([latest.current, isCovered, ...[left, from, down, width, height].map(Math.round)]);
       const was = stood.current.get(button);
       // What grows or shrinks around a page at its end moves all of it.
       const isAtEnd = !!was && was.end !== end && page.scrollTop >= Math.min(was.end, end) - 1;
@@ -66,8 +71,10 @@ export function Still({ asks, className, children }: { asks: string; className: 
     const button = (e.target as Element).closest("button");
     if (!button) return;
     look();
+    const now = performance.now();
     // A tap that waited for a busy page was made when the finger was there.
-    if (Math.min(e.timeStamp, performance.now()) - stood.current.get(button)!.since >= STILL_MS) return;
+    const tapped = Math.abs(now - e.timeStamp) < APART_MS ? Math.min(e.timeStamp, now) : now;
+    if (tapped - stood.current.get(button)!.since >= STILL_MS) return;
     e.stopPropagation();
     e.preventDefault();
   };
