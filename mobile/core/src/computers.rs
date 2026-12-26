@@ -249,9 +249,12 @@ impl Computers {
             #[serde(default)]
             tried: bool,
         }
-        let outbox: Vec<Outgoing> = self.waiting(record, Name::Outbox);
+        let written: Vec<Outgoing> = Name::WRITTEN
+            .into_iter()
+            .flat_map(|name| self.waiting(record, name))
+            .collect();
         let left = |tried: bool| {
-            outbox
+            written
                 .iter()
                 .filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"))
                 .filter(|m| m.tried == tried)
@@ -485,12 +488,18 @@ impl Computers {
         Ok(())
     }
 
-    /// What the person wrote before pairing again is still to be sent.
+    /// What the person wrote before pairing again is still to be sent, and what
+    /// they were writing is still being written.
     fn move_unsent(&self, from: &Record, to: &Record) -> std::io::Result<()> {
         let saved = |name| self.saved.read(from.id, name, &from.key);
-        if let Some(outbox) = saved(Name::Outbox)? {
-            self.saved
-                .write(to.id, Name::Outbox, &to.key, &doubted(outbox))?;
+        Name::WRITTEN
+            .into_iter()
+            .try_for_each(|name| match saved(name)? {
+                Some(outbox) => self.saved.write(to.id, name, &to.key, &doubted(outbox)),
+                None => Ok(()),
+            })?;
+        if let Some(drafts) = saved(Name::Drafts)? {
+            self.saved.write(to.id, Name::Drafts, &to.key, &drafts)?;
         }
         let Some(parcels) = saved(Name::Parcels)? else {
             return Ok(());

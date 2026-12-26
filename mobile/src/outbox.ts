@@ -3,9 +3,11 @@ import type { Attachment } from "../../src/chat/types";
 /** A file a message carries, which its place has already. */
 export type Carried = Attachment;
 
-/** A message to an agent that the conversation doesn't show yet. */
+/** A message to an agent, or to a session, that the conversation doesn't show
+ *  yet. */
 export interface Outgoing {
   id: string;
+  /** Whom it is for, by id. */
   agent: string;
   text: string;
   /** When the person wrote it, or had it sent again to a workspace. */
@@ -27,6 +29,14 @@ export interface Outgoing {
   /** The message a workspace kept and never answered that this is sent for
    *  again, only while nothing answers it. */
   again?: string;
+  /** The messages in the same words that a session had of the person's before
+   *  this first left the phone: it is none of those. */
+  before?: readonly string[];
+  /** When this first left the phone, by its session's computer's clock: a
+   *  message from before then isn't it. */
+  left?: string;
+  /** What a session asked that this answers. */
+  answers?: string;
   files?: readonly Carried[];
 }
 

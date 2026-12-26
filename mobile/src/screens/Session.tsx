@@ -1,19 +1,52 @@
-import { Fragment, memo, useEffect, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { FloorNeed } from "../../../src/floor/merge";
 import { heldFor, lookOf } from "../../../src/floor/background";
 import { clock, dayClock } from "../../../src/floor/time";
-import type { Session } from "../../../src/hub/types";
-import { useComputer } from "../computers";
+import type { LineMessage, Session } from "../../../src/hub/types";
+import { deliveryText } from "../../../src/line/rows";
+import { Composer } from "../Composer";
+import { mayRunOn, useComputer } from "../computers";
 import { Icon } from "../icons";
+import { Beside } from "../ItemAnswers";
 import { keyOf } from "../keys";
 import { useLive } from "../live";
 import { Day, daysOver, Log } from "../Log";
 import type { Computer } from "../native";
-import { push } from "../nav";
+import { isBehind, isTheirs, type Outbox, type Outgoing } from "../outbox";
 import { leaveTalk, NO_TALK, readTalk, readTalkBefore, useTalks, whyUnread, type Said } from "../talk";
-import { Bar, Button, Empty, Mark, TroubleCard } from "../ui";
-import { titleOf, waitingOn } from "../waiting";
+import {
+  askedRef,
+  boxFor,
+  canStartAgain,
+  draftAt,
+  draftTell,
+  isAnswered,
+  isFailed,
+  isWaiting,
+  keepDraft,
+  leaveTell,
+  NOT_ASKED,
+  readLine,
+  rewrite,
+  shownRows,
+  startAgain,
+  stopSession,
+  stopsNow,
+  tell,
+  tellAgain,
+  tellNow,
+  theirWords,
+  unfound,
+  useTells,
+  whyNotTold,
+} from "../tell";
+import { Still } from "../Still";
+import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
+import { LinkButton, OutgoingWords, STANDS } from "../Unsent";
+import { repliesTo, waitingOn } from "../waiting";
 import { Markdown } from "../Markdown";
 import { lineOf } from "../words";
+import { Card } from "./Needs";
 import { nameOf } from "./Sessions";
 
 const Part = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -29,6 +62,7 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
   const desk = useLive((s) => s.desks[id]);
   const fresh = useLive((s) => !!s.fresh[id]?.sessions);
   const asked = useLive((s) => s.fresh[id]?.needs === "read");
+  const tells = useTells();
   const s = desk?.sessions?.[sessionId];
   if (!computer) return null;
   if (!s)
@@ -41,19 +75,25 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
   const waits = waitingOn(id, desk).find((w) =>
     w.from === "floor" ? w.need.who.kind === "session" && w.need.who.id === s.id : w.item.session === s.id,
   );
+  const need = waits?.from === "floor" ? waits.need : undefined;
+  const isGiven = !!need && !!repliesTo(need) && isAnswered(tells, askedRef(id, need));
   const held = heldFor(s);
+  const name = nameOf(s);
+  const stops = fresh ? stopsNow(s, need) : null;
   return (
     <main className="screen chat">
-      <Bar title={nameOf(s)} note={`${lineOf(s, fresh)} · ${computer.name}`} mark={<Mark name={nameOf(s)} engine={s.engine} look={fresh ? lookOf(s) : undefined} small />} />
+      <Bar
+        title={name}
+        note={`${lineOf(s, fresh)} · ${computer.name}`}
+        mark={<Mark name={name} engine={s.engine} look={fresh ? lookOf(s) : undefined} small />}
+        action={stops && <StopButton key={stops} at={keyOf(id, s.id)} name={name} need={need} stops={stops} />}
+      />
       <TroubleCard computer={computer} strip />
-      {waits && (
-        <section className={asked ? "card asks" : "card asks past"}>
+      {waits && !isGiven && (
+        <AskedHere>
           {!asked && <p className="muted">When it was last seen, it asked:</p>}
-          <p>{titleOf(waits)}</p>
-          <Button kind={asked ? "main" : undefined} onPress={() => push({ page: "need", computer: id, key: waits.key })}>
-            Look at what it asks
-          </Button>
-        </section>
+          <Card key={waits.key} waiting={waits} computer={computer} now={asked} inSession />
+        </AskedHere>
       )}
       {!waits && fresh && held && (
         <section className="card asks">
@@ -74,7 +114,139 @@ export function SessionPage({ computer: id, id: sessionId }: { computer: string;
         </div>
       </details>
       <SessionTalk computer={computer} session={s} fresh={fresh} />
+      <Writing computer={computer} session={s} need={isGiven ? undefined : need} />
     </main>
+  );
+}
+
+/** What a session asks, over its conversation: in part of the page, which
+ *  scrolls and says when there is more under it. */
+function AskedHere({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [isCut, setCut] = useState(false);
+  const [isAtEnd, setAtEnd] = useState(true);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const look = (): void => {
+      setCut(el.scrollHeight > el.clientHeight + 1);
+      setAtEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
+    };
+    const sizes = new ResizeObserver(look);
+    [el, ...el.children].forEach((part) => sizes.observe(part));
+    el.addEventListener("scroll", look);
+    look();
+    return () => {
+      sizes.disconnect();
+      el.removeEventListener("scroll", look);
+    };
+  }, []);
+  return (
+    <>
+      <div ref={box} className="asked-here">
+        {children}
+      </div>
+      {isCut && <p className="muted under">{isAtEnd ? "That’s all it asks." : "Scroll this for the rest."}</p>}
+    </>
+  );
+}
+
+/** Stops what a session does now (`stops`), once the person has said so of
+ *  just that: another one asks anew. */
+function StopButton({ at, name, need, stops }: { at: string; name: string; need: FloorNeed | undefined; stops: string }) {
+  const [asked, ask] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <IconButton icon="stop" label={`Stop ${name}`} disabled={busy} onPress={() => ask(true)} />
+      {asked && (
+        <Sheet title={`Stop ${name}?`} onClose={() => ask(false)}>
+          <p>{stops === "turn" ? "It stops what it’s doing now. You can write to it here after." : "What it asks goes unanswered. Then write to it here."}</p>
+          <Button
+            kind="danger"
+            onPress={() => {
+              ask(false);
+              setBusy(true);
+              void stopSession(at, stops, need).finally(() => setBusy(false));
+            }}
+          >
+            Stop
+          </Button>
+          <Button onPress={() => ask(false)}>Let it carry on</Button>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+/** Why words begun for one thing don't go to what is asked now. */
+const noticeOf = (begunFor: string | undefined, answers: string | undefined): string => {
+  if (!answers) return "It isn’t asking that any more.";
+  return begunFor ? "It asked something new since you began writing." : "It asked something since you began writing.";
+};
+
+/** Where the person writes to a session, which answers what it ended its
+ *  turn on (`need`); or why they can't. */
+function Writing({ computer, session: s, need }: { computer: Computer; session: Session; need: FloorNeed | undefined }) {
+  const key = keyOf(computer.id, s.id);
+  const { text, answers: begunFor } = useTells((t) => draftAt(t.drafts, key));
+  const problem = useTells((t) => t.problems[key]);
+  const [starting, setStarting] = useState(false);
+  const why = whyNotTold(s, computer);
+  const to = need && repliesTo(need);
+  const answers = to && "session" in to ? askedRef(computer.id, need) : undefined;
+  const isForOther = text !== "" && begunFor !== answers;
+  return (
+    <>
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      {!why && canStartAgain(s) && (
+        <div className="strip">
+          <p>It isn’t running. It reads what you write once it runs again.</p>
+          {mayRunOn(computer) && (
+            <Button
+              busy={starting}
+              disabled={computer.link !== "online"}
+              onPress={() => {
+                setStarting(true);
+                void startAgain(key).finally(() => setStarting(false));
+              }}
+            >
+              Start it again
+            </Button>
+          )}
+        </div>
+      )}
+      {why ? (
+        <p className="strip" role="status">
+          {why}
+        </p>
+      ) : (
+        <>
+          {isForOther && (
+            <Still asks={answers ?? "nothing"} className="strip">
+              <p role="alert">{noticeOf(begunFor, answers)}</p>
+              <Beside>
+                <Button onPress={() => draftTell(key, "")}>Start over</Button>
+                <Button onPress={() => keepDraft(key, answers)}>Keep my words</Button>
+              </Beside>
+            </Still>
+          )}
+          <Composer
+            label={`${answers ? "Answer" : "Message"} ${nameOf(s)}`}
+            text={text}
+            onText={(words) => draftTell(key, words, answers)}
+            onSend={() => {
+              draftTell(key, "");
+              void tell(key, text, answers);
+            }}
+            holds={isForOther}
+          />
+        </>
+      )}
+    </>
   );
 }
 
@@ -100,10 +272,19 @@ function SessionTalk({ computer, session: s, fresh }: { computer: Computer; sess
     return () => clearInterval(timer);
   }, [key, listening]);
 
+  useEffect(() => {
+    if (online) void readLine(key);
+  }, [key, online, s.state]);
+
   const messages = read?.messages ?? [];
   const days = daysOver(messages);
+  const boxes = useTells((t) => t.boxes);
+  const had = useTells((t) => t.had[key]);
+  const sent = useTells((t) => t.sent[key]);
+  const box = unfound(boxFor(boxes, key), had);
+  const rows = shownRows(had, sent, theirWords(messages));
   return (
-    <Log label={`Conversation in ${nameOf(s)}`}>
+    <Log label={`Conversation in ${nameOf(s)}`} own={box.at(-1)?.id}>
       {read?.before && online && <Button onPress={() => void readTalkBefore(key)}>Earlier messages</Button>}
       {messages.map((m, i) => (
         <Fragment key={m.id}>
@@ -123,9 +304,53 @@ function SessionTalk({ computer, session: s, fresh }: { computer: Computer; sess
           {problem.retry && <Button onPress={() => void readTalk(key)}>Try again</Button>}
         </div>
       )}
+      {rows.map((m) => (
+        <Taken key={m.id} at={key} message={m} online={online} />
+      ))}
+      {box.map((m) => (
+        <Told key={m.id} at={key} message={m} box={box} computer={computer} />
+      ))}
     </Log>
   );
 }
+
+/** A message that its computer has, and that the conversation doesn't show
+ *  yet. */
+function Taken({ at, message: m, online }: { at: string; message: LineMessage; online: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const goesNow = isWaiting(m) && m.actions?.includes("send_now");
+  return (
+    <OutgoingWords text={m.text} stands={m.delivery === "delivered" ? STANDS.kept : deliveryText(m, Date.now())} isProblem={isFailed(m)}>
+      {goesNow && (
+        <LinkButton
+          disabled={busy || !online}
+          onPress={() => {
+            setBusy(true);
+            void tellNow(at, m.id).finally(() => setBusy(false));
+          }}
+        >
+          Send now
+        </LinkButton>
+      )}
+    </OutgoingWords>
+  );
+}
+
+const toldWords = (m: Outgoing, computer: Computer, behind: boolean): string => {
+  if (behind) return "Waiting for the one above";
+  if (m.state === "waiting" && computer.link !== "online") return `Waiting to send: it goes when ${computer.name} is back`;
+  if (m.state === "waiting" && m.tried) return "Seeing whether it arrived…";
+  return m.why ? `${STANDS[m.state]}: ${m.why}` : STANDS[m.state];
+};
+
+/** A message that isn't known to have reached its computer. */
+const Told = ({ at, message: m, box, computer }: { at: string; message: Outgoing; box: Outbox; computer: Computer }) => (
+  <OutgoingWords text={m.text} stands={toldWords(m, computer, isBehind(box, m))} isProblem={isTheirs(m)}>
+    {isTheirs(m) && m.why !== NOT_ASKED && <LinkButton onPress={() => void tellAgain(at, m.id)}>{m.state === "unsure" ? "Send again" : "Try again"}</LinkButton>}
+    {m.state === "refused" && <LinkButton onPress={() => void rewrite(at, m.id)}>Change it</LinkButton>}
+    {(isTheirs(m) || (m.state === "waiting" && !m.tried)) && <LinkButton onPress={() => void leaveTell(at, m.id)}>{m.state === "unsure" ? "Leave it" : "Don’t send"}</LinkButton>}
+  </OutgoingWords>
+);
 
 /** The ends of the conversation, as its computer's sessions list has them. */
 const LastKnown = ({ session: s }: { session: Session }) => (
