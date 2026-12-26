@@ -483,6 +483,8 @@ export const followDesks = (): (() => void) => {
 const ONLY_THERE: ReadonlySet<string | undefined> = new Set(["phone_needs_face_id", "phone_request_not_shown"]);
 const CHANGED: ReadonlySet<string | undefined> = new Set(["item_reworded", "phone_request_changed"]);
 
+const BOSS_HAS = "boss_has";
+
 const answered = (id: string, key: string, how: Answered | null): void => {
   if (!following.has(id)) return;
   useLive.setState(({ answers }) => {
@@ -516,7 +518,7 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
     }
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) {
       answered(id, at, null);
-      useLive.setState({ news: "That was already answered." });
+      useLive.setState({ news: e.code === BOSS_HAS ? e.message : "That was already answered." });
       return true;
     }
     const why = unanswered(e) ? "Your computer didn’t say whether it got that. If this still waits, answer it again." : said(e);
@@ -533,6 +535,14 @@ export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promis
 
 const reworded = () => new HubError(409, "It asks something else now. Look at it again.", "item_reworded");
 
+/** Why `need`, which no longer waits on the person, can't be set aside: a boss
+ *  took over the session that still asks it, or it was answered. */
+const goneBy = async (hub: HubRef, need: FloorNeed): Promise<HubError> => {
+  const sessions = need.id.startsWith("question:") ? await deskAt(hub).sessions() : [];
+  const boss = sessions.find((s) => s.id === need.who.id && s.state === "asking")?.bossHas;
+  return boss ? new HubError(409, `${boss} has it now. What it can’t settle, it brings to you.`, BOSS_HAS) : new HubError(409, "already_answered");
+};
+
 /** Settles `item`, the list's copy of a `need` the person doesn't need, then
  *  the need, as they saw it: neither when it asks something else by then, and
  *  one whose copy couldn't be settled waits on. */
@@ -542,7 +552,7 @@ const withCopy = (id: string, key: string, need: FloorNeed, item: Item | null, s
     const { floor } = await floorAt(hub);
     const now = floor.needs.find((n) => n.id === need.id);
     if (now && now.revision !== need.revision) throw reworded();
-    if (!now && !item) throw new HubError(409, "already_answered");
+    if (!now && !item) throw await goneBy(hub, need);
     if (item) await needsOf(hub).act(item.id, { act: "dismiss", revision: item.revision });
     if (now) await settle(hub);
   });

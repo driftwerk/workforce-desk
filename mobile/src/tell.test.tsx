@@ -719,6 +719,18 @@ describe("answering what a session asks", () => {
       expect(screen.getByText("That was already answered.")).toBeTruthy();
     });
 
+    it("is its boss’s once that took the session over, and says so", async () => {
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [first] });
+      await open();
+      await toNeed();
+      hub.people.sam!.needs = [];
+      hub.people.sam!.sessions = [session("one", { state: "asking", bossHas: "Sarah" })];
+      await answer("Dismiss");
+      expect(posts("/api/desk/sessions/one/asked/dismiss")).toEqual([]);
+      expect(screen.getByText(/^Sarah has it now\./)).toBeTruthy();
+      expect(screen.queryByText("That was already answered.")).toBeNull();
+    });
+
     it("is set aside where it stopped on it, though it did again since", async () => {
       const stalled = asks("stalled:one", { revision: "r1", since: "2026-12-26T09:00:00Z" });
       const hub = hubOf({ sessions: [session("one")], needs: [stalled] });
