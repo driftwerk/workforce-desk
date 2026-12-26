@@ -61,7 +61,7 @@ const { NeedsView } = await import("./NeedsView");
 const { DecisionCard, answerOf } = await import("./NeedsView");
 const { NeedsPage, fromOf } = await import("./NeedsPage");
 const { NeedsRow } = await import("./NeedsRow");
-const { notNeeded, useBulk } = await import("./bulk");
+const { dropNeed, useBulk } = await import("./bulk");
 const { shownOf } = await import("./list");
 const { merged } = await import("../floor/merge");
 const { useNeedsDismissed } = await import("../unread/needsSeen");
@@ -518,10 +518,15 @@ describe("the page", () => {
       expect(screen.getByRole("alert").textContent).toContain("1 wasn’t taken");
     });
 
+    const lineSaid = { id: "l-1", kind: "ask", to: { kind: "session", id: "s-1" }, delivery: "dismissed" };
+
     it("keeps a session's own question off every device while Undo is offered, and only then tells the session", async () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       vi.setSystemTime(NOW);
-      const dismissLine = vi.fn(() => Promise.resolve({ id: "l-1", kind: "ask", to: { kind: "session", id: "s-1" }, delivery: "dismissed" }));
+      const dismissLine = vi.fn(() => {
+        floor.floor = view();
+        return Promise.resolve(lineSaid);
+      });
       useDesk.setState({ sessions: {}, hub: { dismissLine } as never });
       const floor = await setUp({ floor: view({ needs: [floorNeed("line:l-1", session("s-1"), { ...lately, revision: "r1" })] }) });
       const setAside = async () => {
@@ -540,7 +545,6 @@ describe("the page", () => {
 
       await setAside();
       expect(floor.aside.has("line:l-1")).toBe(true);
-      floor.floor = view();
       await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 1));
       expect(dismissLine).toHaveBeenCalledExactlyOnceWith("l-1");
       expect([useNeedsDismissed.getState().gone.size, useFloor.getState().moving]).toEqual([0, {}]);
@@ -564,14 +568,154 @@ describe("the page", () => {
       expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
     });
 
-    it("takes the copy of what a session asked with it, on Dismiss", async () => {
+    it("dismisses what a session asked at once from its own button, its copy with it, with nothing left to take back", async () => {
       hub.items = [copied()];
-      await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      const dismissLine = vi.fn(() => Promise.reject(new HubError(409, "The person set that question aside.")));
+      useDesk.setState({ sessions: {}, hub: { dismissLine } as never });
+      const floor = await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      dismissLine.mockImplementation(() => {
+        floor.floor = view();
+        return Promise.reject(new HubError(409, "The person set that question aside."));
+      });
       fireEvent.click(screen.getByRole("button", { name: /^Dismiss/ }));
       await settled();
       await settled();
-      expect(hub.items[0]!.state).toBe("dismissed");
+      expect(dismissLine).toHaveBeenCalledExactlyOnceWith("l-1");
+      expect([hub.items[0]!.state, floor.asides]).toEqual(["dismissed", []]);
       expect(screen.queryByText(/waiting$/)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      expect(useFloor.getState().moving).toEqual({});
+    });
+
+    it("keeps the row, and says why, when its session couldn't be told", async () => {
+      useDesk.setState({ sessions: {}, hub: null as never });
+      await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      fireEvent.click(screen.getByRole("button", { name: /^Dismiss/ }));
+      await settled();
+      expect(screen.getByText("1 waiting")).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toContain("isn’t connected to its computer");
+    });
+
+    it("leaves the session be when its copy asks something else now", async () => {
+      hub.items = [copied({ revision: "r1" })];
+      const dismissLine = vi.fn(() => Promise.resolve(lineSaid));
+      useDesk.setState({ sessions: {}, hub: { dismissLine } as never });
+      await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      const answer = hub.answer.bind(hub);
+      hub.answer = (method, path, body) => {
+        if (path.endsWith("/a/dismiss")) throw new HubError(409, "That changed since you read it.");
+        return answer(method, path, body);
+      };
+      fireEvent.click(screen.getByRole("button", { name: /^Dismiss/ }));
+      await settled();
+      await settled();
+      expect(dismissLine).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toContain("That changed since you read it.");
+    });
+
+    describe("as Undo is gone", () => {
+      const asking = (ask: string) => ({ "s-1": { id: "s-1", state: "asking", asked: { why: ask, ask } } });
+      const begin = async ({ over = {}, id = "line:l-1", items = [], sessions = {} }: { over?: object; id?: string; items?: Need[]; sessions?: object } = {}) => {
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+        vi.setSystemTime(NOW);
+        const dismissLine = vi.fn(() => Promise.resolve(lineSaid));
+        const dismissAsked = vi.fn(() => Promise.resolve({}));
+        useDesk.setState({ sessions, hub: { dismissLine, dismissAsked, ...over } } as never);
+        hub.items = items;
+        const floor = await setUp({ floor: view({ needs: [bySession(id)] }) });
+        fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 1/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        return { floor, dismissLine, dismissAsked };
+      };
+      const later = () => act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 500));
+      const said = () => ({ alert: screen.queryAllByRole("alert").map((a) => a.textContent), waiting: screen.queryByText(/waiting$/)?.textContent ?? null });
+      const again = () => act(async () => void (await load("dw")));
+
+      it("never tells a session of what was listed again elsewhere meanwhile", async () => {
+        const { floor, dismissLine } = await begin();
+        floor.aside.clear();
+        await later();
+        expect(dismissLine).not.toHaveBeenCalled();
+        expect(said()).toEqual({ alert: [], waiting: "1 waiting" });
+      });
+
+      it("never tells a session of what was listed again from the group", async () => {
+        const { dismissLine } = await begin();
+        fireEvent.click(screen.getByRole("button", { name: "Not needed (1)" }));
+        fireEvent.click(screen.getByRole("button", { name: "Undo: Which branch?" }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        await later();
+        expect(dismissLine).not.toHaveBeenCalled();
+      });
+
+      it("never dismisses what the session asks by then instead", async () => {
+        const { floor, dismissAsked } = await begin({ id: "question:t1", sessions: asking("Which branch?") });
+        useDesk.setState({ sessions: asking("May I delete the old one?") } as never);
+        floor.floor = view({ needs: [floorNeed("question:t2", session("s-1"), { ...lately, ask: "May I delete the old one?", revision: "r9" })] });
+        await later();
+        expect(dismissAsked).not.toHaveBeenCalled();
+      });
+
+      it("takes a question that is answered by then, or went with its copy, as done", async () => {
+        const dismissLine = vi.fn(() => Promise.reject(new HubError(409, "Already answered: the first answer to that question stands.")));
+        const { floor } = await begin({ over: { dismissLine }, items: [copied()] });
+        await later();
+        expect(dismissLine).toHaveBeenCalledOnce();
+        floor.floor = view();
+        await again();
+        expect(said()).toEqual({ alert: [], waiting: null });
+      });
+
+      it("lists it again once its hub is back, when it was gone", async () => {
+        const { floor, dismissLine } = await begin();
+        floor.down = true;
+        await later();
+        expect(dismissLine).not.toHaveBeenCalled();
+        expect(said().alert[0]).toContain("1 wasn’t told: ");
+        floor.down = false;
+        await again();
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect([said().waiting, floor.aside.size]).toEqual(["1 waiting", 0]);
+      });
+
+      it("says so, and lists it again, when Desk has no link to the session's computer", async () => {
+        await begin();
+        useDesk.setState({ hub: null } as never);
+        await later();
+        expect(said()).toEqual({ alert: [expect.stringContaining("isn’t connected to its computer")], waiting: "1 waiting" });
+      });
+
+      it("tells the session before that, as Desk goes", async () => {
+        const { dismissLine } = await begin();
+        act(() => void window.dispatchEvent(new Event("pagehide")));
+        expect(dismissLine).toHaveBeenCalledExactlyOnceWith("l-1");
+        await later();
+        expect(dismissLine).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("sets aside with a copy listed in its place the need it answers", async () => {
+      hub.items = [copied({ choices: [{ label: "main", then: "", suggested: true }] })];
+      const floor = await setUp({ floor: view({ needs: [bySession("q-1")] }) });
+      fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 1/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+      await settled();
+      await settled();
+      expect([hub.items[0]!.state, floor.aside.has("q-1")]).toEqual(["dismissed", true]);
+      expect(screen.queryByText(/waiting$/)).toBeNull();
+    });
+
+    it("sets aside with a copy the need it answers, from the copy's own page", async () => {
+      hub.items = [copied({ choices: [{ label: "main", then: "", suggested: true }] })];
+      const floor = await setUp({ floor: view({ needs: [bySession("q-1")] }) });
+      cleanup();
+      render(<DecisionCard hubId="dw" need={useNeedsYou.getState().items.dw![0]!} />);
+      fireEvent.click(screen.getByRole("button", { name: "Not needed any more" }));
+      await settled();
+      await settled();
+      expect([hub.items[0]!.state, floor.aside.has("q-1")]).toEqual(["dismissed", true]);
     });
 
     it("takes the copy with it from a row elsewhere too, even one the list shows in its place, and says there why it couldn't", async () => {
@@ -582,12 +726,12 @@ describe("the page", () => {
       expect([shown!.need, shown!.item!.id]).toEqual([null, "a"]);
       const asked = floorNeeds()[0]!;
       hub.items[0]!.state = "resolved";
-      act(() => notNeeded(asked, [shown!]));
+      act(() => dropNeed(asked, [shown!]));
       await settled();
       expect(useFloor.getState().problems["dw/q-1"]).toBeTruthy();
       expect(floor.asides).toEqual([]);
       hub.items = [copied({ choices })];
-      act(() => notNeeded(asked, [shown!]));
+      act(() => dropNeed(asked, [shown!]));
       await settled();
       expect([hub.items[0]!.state, floor.aside.has("q-1"), useFloor.getState().problems]).toEqual(["dismissed", true, {}]);
     });

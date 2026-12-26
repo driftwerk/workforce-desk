@@ -12,7 +12,7 @@ import { targetOf } from "../floor/target";
 import { useDesk } from "../hub/store";
 import { Menu } from "../ui/Menu";
 import type { Need, NeedAct } from "./api";
-import { setAsideAll, snoozeAll, undoBulk, useBulk } from "./bulk";
+import { dropRow, setAsideAll, snoozeAll, undoBulk, useBulk } from "./bulk";
 import { heldKeyOf, type Shown } from "./list";
 import { canSetAside, canSnooze, entriesOf, groupsOf, rawTitleOf, titleOf, type Entry, type GroupId } from "./page";
 import { useNeedsRead, useSetAside, useShown } from "./shown";
@@ -123,7 +123,7 @@ const useNeedSaid = (need: FloorNeed, shown: Shown, aside: boolean): Said => {
   return {
     from: [sender(name, hubShown(hubs, need.hubId)), snoozed && item?.snoozedUntil ? `until ${backAt(item.snoozedUntil)}` : null].filter(Boolean).join(" · "),
     open: target ? () => openNeedAt(need, target) : item ? () => openNeed(need.hubId, item.id) : undefined,
-    answers: aside ? <AsideAnswers need={need} /> : snoozed && item ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} onNotNeeded={() => void setAsideAll([shown])} compact />,
+    answers: aside ? <AsideAnswers need={need} /> : snoozed && item ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} onDrop={() => dropRow(shown)} compact />,
   };
 };
 

@@ -62,8 +62,9 @@ export const askedIn = (need: Need, session: Session | undefined): AskedIn | nul
 export const waits = (item: Item): boolean => item.state === "open" || item.state === "snoozed";
 
 /** One thing waiting on the person: a need, with its copy on the list when
- *  it has one, or an item of the list alone. */
-export type Together<N extends Need> = { need: N; item: Item | null } | { need: null; item: Item };
+ *  it has one, or an item of the list alone, with the need it answers when
+ *  it stands for one. */
+export type Together<N extends Need> = { need: N; item: Item | null; standsFor?: undefined } | { need: null; item: Item; standsFor?: N };
 
 /** What one hub's `needs` and list `items` wait on the person for, each
  *  once: every need, with its copy on the list (as that copy alone where
@@ -73,7 +74,7 @@ export const together = <N extends Need>(needs: readonly N[], items: readonly It
   const live = items.filter(waits);
   const paired = needs.reduce<Together<N>[]>((all, need) => {
     const item = live.find((i) => sameThing(i, need) && !all.some((p) => p.item === i));
-    return [...all, item && answersFor(item, need) ? { need: null, item } : { need, item: item ?? null }];
+    return [...all, item && answersFor(item, need) ? { need: null, item, standsFor: need } : { need, item: item ?? null }];
   }, []);
   return [...paired, ...live.filter((i) => !paired.some((p) => p.item === i)).map((item): Together<N> => ({ need: null, item }))];
 };

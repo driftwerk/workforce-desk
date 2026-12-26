@@ -1,6 +1,6 @@
 import type { FloorNeed } from "../floor/merge";
 import type { Need } from "./api";
-import type { Shown } from "./list";
+import { needOf, type Shown } from "./list";
 import { needTitle } from "./title";
 import { decidedBy, toDecide } from "./waiting";
 
@@ -94,7 +94,10 @@ const decidedOnly = (item: Need): boolean => !!(item.approval || item.plan || it
 /** Whether `s` may be set aside as not needed with others: never what has
  *  to be decided (an approval, a plan, a request to talk, a draft), which
  *  setting aside would leave waiting, or decide without the person. */
-export const canSetAside = (s: Shown): boolean => (!s.need || !toDecide(s.need)) && (!s.item || !decidedOnly(s.item));
+export const canSetAside = (s: Shown): boolean => {
+  const need = needOf(s);
+  return (!need || !toDecide(need)) && (!s.item || !decidedOnly(s.item));
+};
 
 /** Whether `s` may be snoozed with others: an open item of the list, one
  *  that puts off its need too when it has one (see `snoozed`). */
