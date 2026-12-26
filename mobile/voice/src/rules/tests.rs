@@ -1171,7 +1171,8 @@ fn listening(acts: Vec<Act>) -> Vec<Act> {
 
 fn says_it_cant_tell(acts: &[Act], why: Everyone) -> bool {
     // It says a sentence at a time.
-    spoken(acts).is_some_and(|said| words::cant_tell(why).starts_with(said))
+    let starts = |said: &String| words::cant_tell(why).starts_with(said);
+    said(acts.to_vec()).first().is_some_and(starts)
 }
 
 const PUT_OFF: [Act; 3] = [

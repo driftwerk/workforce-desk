@@ -8,6 +8,7 @@ use std::time::Duration;
 use desk_mobile_core::Name;
 use desk_mobile_sound::{Route, State};
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
+use desk_voice::personal::Thresholds;
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;
 use futures_util::FutureExt;
@@ -27,7 +28,6 @@ use crate::rules::{Act, Heat, Input, Listening, Loop, Person, Voice};
 use crate::sound::SharedSound;
 use crate::times::{Times, TimesKept};
 use crate::view::{Everyone, Phase, View};
-use desk_voice::personal::Thresholds;
 
 const BEATS_EVERY: Duration = Duration::from_secs(1);
 /// A gap longer than this between two beats is one in which the phone slept, or
