@@ -55,7 +55,7 @@ export type AskedIn = { line: string } | { asked: Session };
 export const askedIn = (need: Need, session: Session | undefined): AskedIn | null => {
   if (need.who.kind !== "session") return null;
   if (isLineNeed(need)) return { line: need.id.slice(LINE.length) };
-  return session?.state === "asking" && session.asked ? { asked: session } : null;
+  return session?.state === "asking" ? { asked: session } : null;
 };
 
 /** Whether an item still waits on the person, now or once its snooze is up. */
