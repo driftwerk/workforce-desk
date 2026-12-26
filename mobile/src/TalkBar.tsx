@@ -29,7 +29,7 @@ function Going({ at, view }: { at: string; view: TalkView | null }) {
         <Icon name={view?.microphone === "on" ? "voice" : "muted"} />
         <span className="row-words">
           <b>Talking with {name}</b>
-          <span className="muted">{[line, microphoneWords(view)].filter(Boolean).join(" · ")}</span>
+          <span className="muted">{[microphoneWords(view), line].filter(Boolean).join(" · ")}</span>
         </span>
       </button>
       <button type="button" className="talk-end" disabled={stand === "ending"} onClick={end}>

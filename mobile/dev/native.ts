@@ -93,6 +93,8 @@ export class StubNative {
   times: TalkTimes[] = [];
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
+  /** How many spoken conversations the page asked for. */
+  talksStarted = 0;
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { place: string; hears?: (frame: unknown) => void; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
@@ -384,6 +386,7 @@ export class StubNative {
         this.talkFollower = this.channel(args.events);
         return this.talkFollower(this.talk);
       case "talk_start":
+        this.talksStarted++;
         return this.begins(args.place as string, args.agent as string, args.held as Outbox);
       case "talk_typed":
         return this.typed(args.message as Outgoing);

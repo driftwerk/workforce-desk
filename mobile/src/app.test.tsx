@@ -2458,6 +2458,14 @@ describe("Desk’s voice", () => {
     expect(await screen.findByText("It goes on by itself once you’re back online.")).toBeDefined();
   });
 
+  it("shows how long the last answers took, and that no words are kept", async () => {
+    native.times = [2_100, 2_300, 9_000].map((firstSound) => ({ on: "2026-01-05", words: 700, decided: 600, judged: null, sent: 710, kept: 900, firstWords: 1_500, firstSentence: 1_800, firstSound, isInterrupted: false }));
+    await openVoice(speech(3, { type: "ready" }));
+    expect(await over().findByRole("heading", { name: /Usually 2.3/ })).toBeDefined();
+    expect(over().getByText("The last 3")).toBeDefined();
+    expect(over().getByText("Only times are kept, never what was said.")).toBeDefined();
+  });
+
   it("speaks of each new step that came by itself, and leaves the person where they are", async () => {
     await openVoice(speech(1, { type: "fetching" }));
     const cancel = over().getByRole("button", { name: "Cancel" });

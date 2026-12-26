@@ -3,13 +3,12 @@ import { agentOn } from "./agents";
 import { choose, followingTalk, startTalking, useChats } from "./chat";
 import { partsOf } from "./keys";
 import { useLive } from "./live";
-import { endTalk, holdToTalk, listenAs, muteTalk, reconnect, type Listens, type TalkEnd, type TalkPause, type TalkView } from "./native";
+import { endTalk, holdToTalk, listenAs, muteTalk, type Listens, type TalkEnd, type TalkPause, type TalkView } from "./native";
 import { back, showTalk, useNav } from "./nav";
 import { isWorkspace, placeOf, type Place } from "./places";
 import { setOf, useSpeech } from "./speech";
 import { runningIn, useSpoken } from "./spoken";
 import { troubleWith, workspaceTrouble } from "./words";
-import { askWhereItStands } from "./workspaces";
 
 const ENDS: Record<TalkEnd, true> = {
   asked: true,
@@ -29,15 +28,17 @@ export const isEnd = (why: TalkEnd | TalkPause | null): why is TalkEnd => why !=
 
 /** How a spoken conversation stands, for the person: one thing at a time, the
  *  microphone apart. `ending`, it takes in nothing more, though Desk may still
- *  say why it ends; `resting`, it waits for them to press. */
-export type Stand = "starting" | "listening" | "hearing" | "resting" | "thinking" | "speaking" | "muted" | "paused" | "ending" | "ended";
+ *  say why it ends; `resting`, it waits for them to press, and `asking`, for
+ *  their answer. */
+export type Stand = "starting" | "listening" | "hearing" | "resting" | "thinking" | "asking" | "speaking" | "muted" | "paused" | "ending" | "ended";
 
 /** How `view` stands; none is of one that has only been asked for. */
 export const standOf = (view: TalkView | null): Stand => {
   if (!view) return "starting";
-  const { phase, why, microphone, listens, isHeld, hears } = view;
+  const { phase, why, microphone, listens, isHeld, hears, asks } = view;
   if (phase === "ended") return "ended";
   if (isEnd(why)) return "ending";
+  if (phase === "thinking" && asks.length > 0) return "asking";
   if (phase !== "listening") return phase;
   if (microphone === "muted") return "muted";
   if (microphone === "off") return "starting";
@@ -117,10 +118,12 @@ const asks = (what: () => Promise<void>): void => {
   asked = asked.then(what).catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
 };
 
-/** Whether the person has ended what is only beginning. */
-let isCalledOff = false;
+/** One go at beginning to talk, which the person may call off. */
+interface Go {
+  isCalledOff: boolean;
+}
 
-const opens = async (key: string): Promise<Step | null> => {
+const opens = async (key: string, go: Go): Promise<Step | null> => {
   const until = Date.now() + CLOSES_MS;
   for (;;) {
     try {
@@ -130,15 +133,13 @@ const opens = async (key: string): Promise<Step | null> => {
       console.warn("talking didn’t begin:", e);
       const why = refusalOf(e);
       if (why === "missing") return { type: "fetch" };
-      if (why !== "notOver" || Date.now() > until || isCalledOff) return { type: "refused", why };
+      if (why !== "notOver" || Date.now() > until || go.isCalledOff) return { type: "refused", why };
       await sleep(AGAIN_MS);
     }
   }
 };
 
-const begin = async (key: string, knows: boolean): Promise<void> => {
-  if (useTalking.getState().attempt?.step.type === "begins") return;
-  isCalledOff = false;
+const begin = async (key: string, knows: boolean, go: Go): Promise<void> => {
   const why = hindrance(key);
   if (why) return steps(key, { type: "refused", why });
   const set = setOf(useSpeech.getState().speech, "talk");
@@ -146,32 +147,49 @@ const begin = async (key: string, knows: boolean): Promise<void> => {
   if (!knows && !localStorage.getItem(KNOWN)) return steps(key, { type: "explain" });
   steps(key, { type: "begins" });
   await followingTalk();
-  const isClosed = await comesTo(() => running() === null, CLOSES_MS);
-  const step: Step | null = !isClosed ? { type: "refused", why: "notOver" } : isCalledOff ? null : await opens(key);
-  useTalking.setState({ attempt: step && { key, step } });
+  const isClosed = await comesTo(() => running() === null || go.isCalledOff, CLOSES_MS);
+  const step: Step | null = go.isCalledOff ? null : isClosed ? await opens(key, go) : { type: "refused", why: "notOver" };
+  useTalking.setState({ attempt: step && !go.isCalledOff ? { key, step } : null });
   if (step || running() !== key) return;
-  if (isCalledOff) return end();
+  if (go.isCalledOff) return ends();
   if (useTalking.getState().listens === "held") asks(() => listenAs("held"));
 };
 
-/** Begins to talk with the agent at `key`; `knows`, what the microphone is
- *  for. */
-export const start = (key: string, knows = false): void => void begin(key, knows);
+/** The go under way, if any, and when the last is over. */
+let now: Go | null = null;
+let over: Promise<void> = Promise.resolve();
+
+/** Begins to talk with the agent at `key`, once however often it is asked;
+ *  `knows`, what the microphone is for. */
+export const start = (key: string, knows = false): void => {
+  if (now && !now.isCalledOff) return;
+  const go: Go = { isCalledOff: false };
+  now = go;
+  over = over
+    .then(() => begin(key, knows, go))
+    .catch((e: unknown) => {
+      console.warn("talking didn’t begin:", e);
+      steps(key, { type: "refused", why: "failed" });
+    })
+    .finally(() => {
+      if (now === go) now = null;
+    });
+};
+
+const ends = (): void => void endTalk().catch((e: unknown) => console.warn("the spoken conversation didn’t end:", e));
+
+export const end = (): void => {
+  if (now) now.isCalledOff = true;
+  ends();
+};
 
 /** Takes the person to talking with the agent at `key`, and begins it unless
  *  they talk with someone already. */
 export const talkWith = (key: string): void => {
   showTalk(key);
-  const { attempt } = useTalking.getState();
-  const isUnderWay = attempt?.step.type === "begins";
-  if (isUnderWay || (running() !== null && !isEnd(useSpoken.getState().view?.why ?? null))) return;
+  if (running() !== null && !now?.isCalledOff && !isEnd(useSpoken.getState().view?.why ?? null)) return;
   choose(key);
   start(key);
-};
-
-export const end = (): void => {
-  isCalledOff = true;
-  void endTalk().catch((e: unknown) => console.warn("the spoken conversation didn’t end:", e));
 };
 
 /** Ends what goes on, and then talks with the agent at `key`. */
@@ -181,11 +199,10 @@ export const talkInstead = (key: string): void => {
   start(key);
 };
 
-/** Ends what goes on or begins, and leaves the screen of one that never
- *  came to be. */
+/** Ends what is only beginning, and leaves its screen. */
 export const callOff = (): void => {
   end();
-  if (!useSpoken.getState().view) back();
+  back();
 };
 
 /** Leaves the screen; what couldn't begin is over with. */
@@ -206,10 +223,6 @@ export const listen = (how: Listens): void => {
   asks(() => listenAs(how));
   if (how === "held" && useSpoken.getState().view?.microphone === "muted") mute(false);
 };
-
-/** Tries to reach the place an agent is on. */
-export const reachAgain = (place: Place): void =>
-  isWorkspace(place) ? askWhereItStands(place.id) : void reconnect(place.id).catch((e: unknown) => console.warn("the computer wasn’t tried again:", e));
 
 /** The person has seen how the last conversation ended. */
 export const seen = (): void => useTalking.setState({ told: useSpoken.getState().view });

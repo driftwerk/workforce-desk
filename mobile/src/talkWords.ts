@@ -74,9 +74,21 @@ export const isForSettings = (why: TalkPause): boolean => ["notAllowed", "microp
 
 /** Where the microphone is, whatever else goes on. */
 export const microphoneWords = (view: TalkView | null): string => {
-  if (view?.microphone === "muted") return "Muted: nobody is listened to";
-  if (view?.microphone !== "on") return "Microphone off";
-  return view.listens === "held" && !view.isHeld ? "Microphone on, only used while you press" : "Microphone on";
+  switch (view?.microphone) {
+    case "muted":
+      return "Muted";
+    case "on":
+      return "Microphone on";
+    default:
+      return "Microphone off";
+  }
+};
+
+/** The same, and what it means for whoever is near, under `stand`. */
+export const microphoneMeans = (view: TalkView | null, stand: Stand): string => {
+  if (view?.microphone === "muted") return stand === "muted" ? "Desk listens to nobody" : "Muted: Desk listens to nobody";
+  const isUnused = view?.microphone === "on" && view.listens === "held" && !view.isHeld;
+  return isUnused ? "Microphone on, used only while you press" : microphoneWords(view);
 };
 
 /** A stand in a few words. */
@@ -92,6 +104,8 @@ export const standWords = (stand: Stand, view: TalkView | null, name: string): s
       return "Press and hold to talk";
     case "thinking":
       return `${name} is thinking`;
+    case "asking":
+      return `${name} is waiting for you`;
     case "speaking":
       return `${name} is speaking`;
     case "muted":

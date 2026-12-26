@@ -265,13 +265,14 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .talk-back { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .talk-back svg { flex: none; }
 .talk-bar b, .talk-bar .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.talk-end { flex: none; min-width: 64px; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--blocked); color: var(--on-blocked); font-weight: 600; text-align: center; }
+.talk-end { flex: none; min-width: 64px; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--raised); color: var(--blocked); font-weight: 600; text-align: center; }
 
 .screen.talking { height: 100%; min-height: 0; padding-bottom: 0; }
-.talk-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 4px; }
+.talk-body { container: talk / size; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 4px; }
 .talk-body > * { flex: none; }
 .talk-body > :first-child { margin-top: auto; }
-.talk-body > :last-child { margin-bottom: auto; }
+.talk-body > .talk-how { margin-top: auto; }
+.talk-body > :last-child:not(.talk-how) { margin-bottom: auto; }
 .talk-stage { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; text-align: center; }
 .talk-bars { display: flex; align-items: center; justify-content: center; gap: 5px; height: 96px; margin: 8px 0; color: var(--border); }
 .talk-bars i { width: 6px; min-height: 6px; max-height: 6px; border-radius: 3px; background: currentColor; }
@@ -281,10 +282,10 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .talk-stage[data-stand="hearing"] .talk-bars i, .talk-stage[data-stand="speaking"] .talk-bars i { max-height: none; }
 .talk-stage[data-stand="listening"] :is(.talk-bars, .talk-stand), .talk-stage[data-stand="hearing"] :is(.talk-bars, .talk-stand) { color: var(--signal-text); }
 .talk-stage[data-stand="speaking"] :is(.talk-bars, .talk-stand), .talk-stage[data-stand="thinking"] :is(.talk-bars, .talk-stand) { color: var(--working); }
-.talk-stage:is([data-stand="muted"], [data-stand="paused"]) .talk-stand { color: var(--blocked); }
+.talk-stage:is([data-stand="muted"], [data-stand="paused"], [data-stand="asking"]) .talk-stand { color: var(--blocked); }
 .talk-stage:is([data-stand="listening"], [data-stand="hearing"]) .mark { border-color: var(--signal-text); }
 .talk-stage:is([data-stand="thinking"], [data-stand="speaking"]) .mark { border-color: var(--working); }
-.talk-stage:is([data-stand="muted"], [data-stand="paused"]) .mark { border-color: var(--blocked); }
+.talk-stage:is([data-stand="muted"], [data-stand="paused"], [data-stand="asking"]) .mark { border-color: var(--blocked); }
 .talk-stage[data-stand="listening"] .talk-bars i { animation: talk-calm 3.2s ease-in-out infinite; }
 .talk-stage[data-stand="thinking"] .talk-bars i { animation: talk-fade 1.8s ease-in-out infinite; }
 .talk-stage:is([data-stand="hearing"], [data-stand="speaking"]) .talk-bars i { animation: talk-calm 1.5s ease-in-out infinite; }
@@ -303,25 +304,35 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .talk-left { display: flex; flex-direction: column; gap: 12px; }
 .talk-told { display: flex; flex-direction: column; gap: 14px; }
 .screen > .talk-told { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 4px; }
-.talk-told h2 { font-family: var(--font-display); font-size: 1.6rem; line-height: 1.15; overflow-wrap: anywhere; }
+.talk-told h2 { font-family: var(--font-display); font-size: 1.6rem; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
 .talk-body .talk-told { padding: 0 8px; text-align: center; }
 .talk-does { flex: none; display: flex; flex-direction: column; gap: 10px; padding-bottom: calc(env(safe-area-inset-bottom) + 20px); }
-.talk-foot { flex: none; display: flex; flex-direction: column; gap: 10px; padding-bottom: calc(env(safe-area-inset-bottom) + 14px); }
 .talk-how { text-align: center; font-size: .88rem; }
-.talk-controls { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 0 8px; }
+.talk-how p, .talk-told p { text-wrap: balance; }
+.talk-controls { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 0 8px calc(env(safe-area-inset-bottom) + 14px); }
 .talk-control { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; text-align: center; }
 .talk-control > span { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 50%; background: var(--raised); color: var(--text); }
-.talk-control[data-kind="end"] > span { background: var(--blocked); color: var(--on-blocked); }
+.talk-control[data-kind="end"] > span { color: var(--blocked); }
 .talk-control.big > span { width: 84px; height: 84px; background: var(--signal); color: var(--on-signal); }
 .talk-control.big[data-muted] > span { border: 2px solid var(--blocked); background: var(--blocked-soft); color: var(--blocked); }
 .talk-control.hold { touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
 .talk-control.hold > span { border: 3px solid var(--signal-text); background: var(--signal-soft); color: var(--signal-soft-text); }
 .talk-control.hold[data-held] > span { background: var(--signal); color: var(--on-signal); }
-@media (max-height: 740px) {
-  .talking .mark.large > span { width: 62px; height: 62px; border-radius: 18px; font-size: 26px; }
-  .talking .mark.large { border-radius: 22px; }
-  .talk-bars { height: 52px; margin: 2px 0; }
-  .talk-body { gap: 10px; }
-  .talk-now { font-size: 1.18rem; }
-  .talk-control.big > span { width: 72px; height: 72px; }
+.talk-body[data-full] .mark.large { border-radius: 22px; }
+.talk-body[data-full] .mark.large > span { width: 54px; height: 54px; border-radius: 16px; font-size: 24px; }
+.talk-body[data-full] .talk-bars { height: 32px; margin: 0; }
+.talk-body[data-full] .talk-now { font-size: 1.08rem; }
+@container talk (max-height: 28rem) {
+  .mark.large { border-radius: 22px; }
+  .mark.large > span { width: 62px; height: 62px; border-radius: 18px; font-size: 26px; }
+  .talk-bars { height: 44px; margin: 0; }
+  .talk-now { font-size: 1.15rem; }
+  .talk-body[data-full] :is(.mark.large, .talk-bars) { display: none; }
+}
+@container talk (max-height: 17rem) { .mark.large { display: none; } }
+@media (max-height: 740px) { .talk-control.big > span { width: 72px; height: 72px; } }
+@media (orientation: landscape) and (max-height: 500px) {
+  .screen.talking:has(.talk-body) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; }
+  .screen.talking:has(.talk-body) > .bar { grid-column: 1 / -1; }
+  .talk-controls { align-self: center; width: 260px; }
 }
