@@ -332,6 +332,17 @@ describe("what isn’t needed", () => {
     expect([sent("/api/desk/line/q1/dismiss"), screen.queryByText(/already answered/), screen.queryByRole("alert")]).toEqual([1, null, null]);
   });
 
+  it("says that a question without a copy was already answered, when it was", async () => {
+    const hub = adds(hubOf({ sessions: [session("s1")], needs: [question("Which shops", { ...ofSession("s1"), id: "line:q1" })] }));
+    hub.fails.set("POST /api/desk/line/q1/dismiss", { status: 409, body: { error: "Already answered: the first answer to that question stands." } });
+    await open();
+    await card("Which shops?");
+    await still();
+    await inCard("Which shops?", "Dismiss");
+    expect(await screen.findByText(/already answered/)).toBeDefined();
+    expect(sent("/api/desk/line/q1/dismiss")).toBe(1);
+  });
+
   it("leaves be what the session asks by then instead", async () => {
     const asked = { why: "It asks something.", ask: "Which port?", options: null, denied: null };
     const hub = adds(hubOf({ sessions: [session("s2", { state: "asking", asked })], needs: [question("Which port", { ...ofSession("s2"), id: "question:t2" })] }));
