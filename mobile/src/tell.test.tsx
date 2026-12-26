@@ -1026,10 +1026,29 @@ describe("answering what a session asks", () => {
       await pass(8_000);
       const picked = () => page().getByRole("button", { name: "B" });
       expect(picked()).toHaveProperty("disabled", true);
+      expect(page().getByRole("status").textContent).toBe("Waiting to hear from Sam’s MacBook. You can answer once it’s there.");
       act(() => hub.speak());
       await pass(100);
+      expect(page().queryByRole("status")).toBeNull();
       expect(picked()).toHaveProperty("disabled", false);
       expect(picked().getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("keeps the words for one while something else its session asks shows in front of it, or that can’t be read", async () => {
+      const hub = await opened([ONE]);
+      fireEvent.change(field(), { target: { value: "Neither" } });
+      const shows = (now: Session["pending"], over: Partial<Person> = {}) => act(() => hub.change("sam", () => ({ sessions: [session("one", { state: "blocked", pending: now })], ...over })));
+      shows({ ...pending, id: "other", tool: "Bash", detail: "ls" });
+      await pass(61_500);
+      shows(pending, { needs: [] });
+      await pass(100);
+      hub.fails.set("GET /api/desk/floor", { status: 500, body: { error: "Restarting." } });
+      shows({ ...pending, id: "other", tool: "Bash", detail: "ls" });
+      await pass(61_500);
+      hub.fails.clear();
+      shows(pending, { needs: [shown] });
+      await pass(100);
+      expect(field()).toHaveProperty("value", "Neither");
     });
 
     it("lets go of the words for one that was answered elsewhere", async () => {

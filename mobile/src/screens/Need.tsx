@@ -51,6 +51,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
   const shown = seen ?? now;
   const asking = useDialogOf(id, shown?.from === "floor" ? shown.need : undefined);
   const dialog = useSteady(asking, how?.state === "sending");
+  const silent = useLive((s) => !!s.fresh[id]?.silent);
   const [at, asks] = [shown && `${id}/${shown.key}`, shown && askedOf(shown)];
   useEffect(() => {
     if (at && asks) useSawAsking.setState({ [at]: asks });
@@ -114,6 +115,11 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
         )}
       </Still>
+      {dialog && asking === undefined && silent && (
+        <p className="muted" role="status">
+          Waiting to hear from {name}. You can answer once it’s there.
+        </p>
+      )}
       {dialog && !changed && !putOff && !isWorkspace(place) && shown.from === "floor" && (
         <Questions
           key={dialog}

@@ -271,10 +271,12 @@ const hearComputer = (computer: Computer): (() => void) => {
   const moved = () => {
     clearTimeout(returned);
     const floor = readFloor(computer.id);
-    void floor.then(() => resumeChats(computer.id));
+    void floor.then((read) => {
+      resumeChats(computer.id);
+      const { fresh, desks } = useLive.getState();
+      if (read && fresh[computer.id]?.sessions) dropWords(computer.id, desks[computer.id]);
+    });
     resumeTells(computer.id);
-    const { fresh, desks } = useLive.getState();
-    if (fresh[computer.id]?.sessions) dropWords(computer.id, Object.values(desks[computer.id]?.sessions ?? {}));
     void readNeeds(computer.id, floor);
     void readAgents(computer.id);
   };

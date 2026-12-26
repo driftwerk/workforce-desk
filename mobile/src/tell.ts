@@ -7,7 +7,7 @@ import { lineOf, merged } from "../../src/line/rows";
 import { computerOf, isOnline, mayRunOn } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, partsOf, without as butFor, withoutPlace } from "./keys";
-import { deskAt, readFloor, readNeeds, useLive } from "./live";
+import { deskAt, readFloor, readNeeds, useLive, type Desk } from "./live";
 import type { Computer } from "./native";
 import { changed, isTheirs, nextOf, outgoing, reopened, without, type Outbox, type Outgoing } from "./outbox";
 import { hubOf } from "./places";
@@ -387,23 +387,22 @@ export const draftTell = (at: string, text: string, answers?: string): void => {
   setDraft(at, was.text ? { ...was, text } : { text, answers });
 };
 
-const WORDS = "words:";
-
-const wordsOf = (session: string, approval: string): string => `${WORDS}${session}:${approval}:`;
+const WORDS = "words";
 
 /** Where the person's own words for question `n` of the dialog `approval` of
  *  a session are kept while they're written. */
-export const wordsAt = (place: string, session: string, approval: string, n: number): string => keyOf(place, `${wordsOf(session, approval)}${n}`);
+export const wordsAt = (place: string, session: string, approval: string, n: number): string => keyOf(place, [WORDS, session, approval, n].join(":"));
 
-/** Drops the words for dialogs that none of a computer's `sessions` shows any
- *  more. */
-export const dropWords = (place: string, sessions: readonly Session[]): void => {
-  const open = sessions.flatMap(({ id, pending }) => (pending ? [wordsOf(id, pending.id)] : []));
-  const { drafts } = useTells.getState();
+/** Drops the words for dialogs that a computer, by what it said last (`desk`),
+ *  no longer has: something else may show in front of one that waits. */
+export const dropWords = (place: string, desk: Desk | undefined): void => {
   const isOver = (key: string): boolean => {
     const { place: at, id } = partsOf(key);
-    return at === place && id.startsWith(WORDS) && !open.some((words) => id.startsWith(words));
+    const [kind, session, approval] = id.split(":");
+    if (at !== place || kind !== WORDS) return false;
+    return desk?.sessions?.[session!]?.pending?.id !== approval && !desk?.floor?.needs.some((n) => n.id.endsWith(`:${approval}`));
   };
+  const { drafts } = useTells.getState();
   if (!Object.keys(drafts).some(isOver)) return;
   useTells.setState({ drafts: butFor(drafts, isOver) });
   keepDrafts(place);
