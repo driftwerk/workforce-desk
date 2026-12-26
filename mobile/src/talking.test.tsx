@@ -720,11 +720,11 @@ describe("while they talk", () => {
   it("is stopped by one button, which says what it stops, and is never said to hear them while muted", async () => {
     await open();
     await talks({ phase: "speaking", microphone: "on", saying: "Two things." });
-    expect(stage().textContent).toContain("Talk over it, or tap to stop it");
+    expect(over().getByText("Talk over it, or tap to stop it")).toBeDefined();
     await goesOn({ microphone: "muted" });
-    expect(stage().querySelector("[data-tap]")!.textContent).toBe("Tap to stop");
+    expect(document.querySelector(".talk-cut[data-tap]")!.textContent).toBe("Tap to stop");
     await goesOn({ microphone: "on", interrupts: "byTap" });
-    expect(stage().querySelector("[data-tap]")!.textContent).toBe("Tap to stop");
+    expect(document.querySelector(".talk-cut[data-tap]")!.textContent).toBe("Tap to stop");
     press("Desk is speaking. Stop it, and what it’s doing.");
     await waitFor(() => expect(native.talkAsked).toEqual(["talk_interrupt"]));
   });
@@ -846,6 +846,15 @@ describe("what the agent asks for", () => {
     await waitFor(() => expect(label()).toBe("Desk is thinking"));
     const given = native.asked.filter((r) => r.method === "POST" && r.path === "/api/desk/needs/decide");
     expect(given.map((r) => r.body)).toEqual([expect.objectContaining({ at, choice })]);
+  });
+
+  it("stands over all that changes as Desk speaks", async () => {
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" })];
+    await open();
+    await talks({ phase: "speaking", microphone: "on", saying: "I need your approval.", notice: "The phone is getting hot.", connection: "lost", asks: [...approval] });
+    const card = await over().findByRole("region", { name: "Wants to archive 12 emails" });
+    const changing = [over().getByText("I need your approval."), over().getByText("The phone is getting hot."), over().getByText(/^Can’t reach/), over().getByRole("button", { name: /Stop it/ })];
+    changing.forEach((el) => expect(card.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
   });
 
   it("has room while Desk still speaks, until it is answered", async () => {
