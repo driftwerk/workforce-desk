@@ -1,40 +1,27 @@
-# Work channels go: one conversation, helpers answer under each message, and a short live Work board (DW-1231)
+# Threads view: one conversation, every thread in one searchable list, and Desk stops opening channels
 
-Part of DW-1231 (Desk's front door). This design **replaces §5 and PR 5** of the front-door design (workforce `designs/dw-1231-desk-front-door.md`, branch `dw-1231-front-door-design`). Those parts said "keep channels and make each one explain itself". This design builds on the open hub PR for helpers (`crew.helper`, branch `dw-1231-helpers`, called "the helpers PR" below), and its hub PRs land after that one.
-
-Linear is refusing new tickets today ("usage limit exceeded"), so every PR here goes under DW-1231.
+Part of Desk's front-door work. This design **replaces the section of the front-door design** that said "keep channels and make each one explain itself", and it replaces this PR's own first draft (a live Work board, in a column or a strip). It builds on the open hub PR for helpers (`crew.helper`, called "the helpers PR" below), and its hub PRs land after that one.
 
 ## In plain words
 
-**What the person said, in short:** there is no visible logic to when a channel is made, nearly all of them are empty, the list is too long to scan for one to talk in, so they talk to Desk in main instead, and channels as a concept don't work for them.
+**What the person said, in short.**
+- First: there is no visible logic to when a channel is made, nearly all of them are empty, the list is too long to scan for one to talk in, so they talk to Desk in main instead, and channels as a concept don't work for them.
+- Then, on seeing the Work board mockups: none of it looked useful. What they want instead is a threads view like Slack's: searchable, one place that tracks threads, with search.
+- Then: it should open and close as needed. Closed, it folds to a bar with a Threads icon, like the items in Slack's left-hand bar.
 
-**Why the channels feel random.**
-- Every message you send Desk becomes a request on its work list, named after the first line of what you wrote.
-- After each of Desk's turns, the hub opens a channel for any request where a session has been started. Desk is never told this rule.
-- So a channel opens whenever a session happens to start for one of your messages. It is named after the start of your message. It stays open until Desk remembers to close that request, which it usually doesn't.
-- The session finishing closes nothing.
-
-**Why they are empty.**
-- A channel shows only what its own side conversation wrote.
-- Its brief goes to that conversation's inbox, not to the screen.
-- The cards about its sessions' turns are never drawn.
-- What's left is that conversation's routine notes, folded into "57 working notes · Show them", while the header says "57 REPLIES".
-
-**Why you end up in main.** Main is where Desk answers you. A channel is a second place to look, picked from a list of 20+ half-sentences that all say "nothing running".
+**Why the channels feel random, and why they are empty.** §1 has the evidence. In short: the hub opens a channel whenever a session happens to start for one of the person's messages, names it after the start of that message, never closes it, and shows only that side conversation's routine notes.
 
 **After this change.**
-- **One conversation.** You talk to Desk in main, as you would in Claude Code. Quick questions are answered right there.
-- **Parallel work answers under your message.** When something takes longer, Desk starts a helper (the helpers PR) and says so in a line. The helper works beside main, and its answer comes as a reply under the message it answers, Slack-style.
-  - The chip under your message says where it stands in words: "Desk checked the larkspur PRs: merged #41 and #42; sessions are rebasing #43 and #44 · 4 replies".
-  - To talk about that one piece of work, you reply in its thread. There is no other place to find.
-- **A short live Work board**, not a list of chat rooms.
-  - One row per piece of work, named in plain words: what it is, where it stands, its sessions and PRs, and what it waits on.
-  - Rows are grouped Needs you, Working, Waiting, Stalled. Finished today is folded, and older work leaves the board.
-  - Clicking a row opens its thread in main.
-- **The hub stops making channels.** Today's channels are retired without losing anything:
-  - their open work goes back on main's list;
-  - their history stays readable as threads in main;
-  - anything said to them later reaches main.
+- **One conversation.** The person talks to Desk in main. Quick questions are answered there.
+- **Longer work answers in a thread under the person's message.** Desk starts a helper (the helpers PR) and says so in a line. The helper's progress, its answer and the person's follow-ups live in that thread, Slack-style. Its answer also shows in main as a reply to the message.
+- **Desk no longer opens channels by itself.** Today's channels are retired without losing anything: their history becomes threads in the Threads view, open work goes back to main, and anything said to them later reaches main.
+- **The Threads view** is the one place to find any thread:
+  - every thread in one list, newest activity first, one line per row, grouped by day, unread rows in bold;
+  - tabs and filters (All, Needs you, Running, Mine, Finished; where; unread only; sort);
+  - search over the **text of every message and reply inside threads**, finished and old ones included;
+  - the selected thread opens beside the list, in full, with its own search, Stop, a close button and a reply box;
+  - a **Close** control folds the whole view to a **Threads** item in the left-hand bar, and main takes the freed space. Clicking that item opens the view again.
+- **No separate board.** Whether a thread needs the person or is still running is a small mark on its row, and a tab. *(Desk's suggestion, not the person's words.)*
 
 ## Brief
 
@@ -51,14 +38,16 @@ The design brief, verbatim:
 - Every behaviour has a test (§7).
 - Every Desk UI PR carries rendered screenshots, Night and Day, with messy seeded data, taken with `preview-harness/` before it is merged.
 
+**Nothing is built until the person has seen the mockups (§5).**
+
 ---
 
-## 1. What's broken, with evidence
+## 1. What's broken, with evidence (kept from the first draft)
 
 `H` is the hub, workforce `origin/main` 9ab036d. `A` is Desk, workforce-desk `origin/main` ac0da2cb.
 
 **About the screenshots.** The "before" screenshots are Desk's real components (Sidebar, Rooms, WorkChannels, ChannelPane), rendered against a fake hub fed with seeded data that copies the shape of the screenshots the person shared. The channel titles, pointer wording and "57 notes" are seeded, not captured from a real hub.
-- `preview-harness/shots/before/main-night.png`, `main-day.png`: the Work column of 17+ channels named after his messages, nearly all "nothing running", beside main's `#… · started a session on it` pointer lines.
+- `preview-harness/shots/before/main-night.png`, `main-day.png`: the Work column of 17+ channels named after the person's messages, nearly all "nothing running", beside main's `#… · started a session on it` pointer lines.
 - `channel-empty-night.png`, `channel-empty-day.png`: an open channel. The header says "57 REPLIES" over nothing but working notes (folded as "57 working notes · Show them" once the notes setting is read), and the composer reads "Message #can you get kestrel to stop spamming the #ops channel with the same alert".
 - `channel-paused-night.png`: a channel paused for failing turns.
 - `list-bottom-night.png`: the bottom of the list, with Done and Archived open.
@@ -135,6 +124,7 @@ Helpers already deliver most of what channels promised, in the right place:
 
 So keeping channels beside helpers would mean two ways to do the same thing. The rest of this design removes channels and lets helpers, threads and the board do their job.
 
+
 ---
 
 ## 2. The redesign
@@ -145,10 +135,14 @@ So keeping channels beside helpers would mean two ways to do the same thing. The
 |---|---|---|
 | **Main** | The one place the person talks to Desk and reads its answers | The DM, as today |
 | **Thread** under a message | Everything about that one request: the helper's progress, its answer, and the person's follow-ups | DM threads (exist), the helper child (the helpers PR) |
-| **Work board** | At a glance: what's in flight, what needs me, what's stuck. One click to the thread | Main's work list, which the hub already keeps |
-| **Needs you** | The things only the person can settle | DW-1231 front-door §3, unchanged. The board's and the chip's "needs you" come from the same items |
+| **Threads view** | Find any thread: list, filter, search, read and reply, beside main. Opens and closes | DM threads, room threads, retired channels; a new listing and search on the hub (§3.2, §3.3) |
+| **Needs you** | The things only the person can settle | The front-door design's Needs you, unchanged. The Threads view's "Needs you" mark comes from the same items |
+
+The Work board, and the column-or-strip (A/B) choice of this PR's first draft, are **dropped**. Nothing in §3 or §4 depends on them.
 
 ### 2.2 Threads are helpers
+
+Kept from the first draft.
 
 - **A reply in any thread of main goes to that row's helper.**
   - If the row has no helper, the hub starts one through `ensure_helper`, which already adopts a thread on that row. Its brief is the thread so far.
@@ -157,86 +151,98 @@ So keeping channels beside helpers would mean two ways to do the same thing. The
 - **A piece of work's name** is a short plain-words name, kept apart from the person's words.
   - `work_items` gains an additive `name text` column. The title, which holds the person's words (`words_of` falls back to it), is never overwritten, so a brief always quotes what the person really wrote.
   - `crew.helper start` takes a required `name` (≤ 60 characters).
-  - `crew.start` takes `name` too, and requires it when the item it starts a session for is an ask with no name yet. Without one, it refuses with "name this piece of work in a few words (name)". So no ask can reach the board under its first line.
+  - `crew.start` takes `name` too, and requires it when the item it starts a session for is an ask with no name yet. Without one, it refuses with "name this piece of work in a few words (name)".
   - `crew.work` can set or change `name`.
-  - The board and the thread header show `name`, falling back to the title clipped to 48 characters, which is only reachable for items made before this change (§3.3).
+  - The Threads view and the thread header show `name`, falling back to the title clipped to 48 characters, which is only reachable for items made before this change (§3.5).
 - **Where answers show.**
   - A helper's progress, and the person's follow-ups, live in the thread.
   - Its answer is posted as today (`told_at`): a row in main, `in_reply_to` the person's message. Main draws that row with a one-line quote of the message it answers ("↳ answering “check quarry prod…”"), so answers are never hidden in a fold, and the phone sees them.
   - The thread also draws main's rows whose `in_reply_to` is its anchor, in time order among its own rows, so the thread holds the whole exchange.
   - A thread's reply count is those answer rows plus the person's and Desk's words in the thread. Notes and notices never count.
-- **The chip under the message** shows:
-  - the helper's state: working, needs you, answered, stopped;
-  - its latest line to the person (≤ 120 characters);
-  - its sessions and PR;
-  - the reply count, counting replies only and never notes.
-
-  The hub sends these on `/threads` (§3.2).
+- **The chip under the message in main** shows the helper's state (working, needs you, answered, stopped), its latest line to the person (≤ 120 characters), its sessions and PR, and the reply count. Clicking it opens the Threads view on that thread.
 - **When a helper ends, it gives its work back** (`end` in the helpers PR): sessions still running are handed to main and heard by the Watch.
-  - In the mockup's larkspur thread, the ask stays open while the sessions rebase, so the helper keeps it and reports in the same thread. The helper ends only once its ask is closed.
 
-### 2.3 The Work board
+### 2.3 The Threads view
 
-**What makes a row.** A row is a top-level open item of main's work list that has work outside the conversation:
-- a helper holds it;
-- a session holds it or anything under it;
-- it is a goal or task the boss made;
-- or a needs-you item points at it.
+**Open** (mockup A1):
+- A panel between the left-hand bar and main. At 1440 px: list 520 px, open thread 440 px, main the rest. Main never disappears while the window is wide enough for all three (§2.3, Narrow).
+- **Header:** "Threads" and a **Close** button (an icon and the word, `aria-label="Close Threads"`).
+- **Tabs:** All · Needs you · Running · Mine · Finished, each with its count. *(The Needs you, Running and Mine tabs are Desk's suggestion, not the person's words.)* "Mine" is threads anchored on the person's own messages.
+- **Filters under the tabs:** a where select (Everywhere, Main, other agents, rooms, Slack, old channels), an **Unread** toggle, and a sort menu (Newest activity, Oldest, Most replies).
+- **The list:** one line per thread: an unread dot, who spoke last, the thread's name and the start of its latest reply, its mark (§2.4), where it lives, and the time. Rows are grouped by day (Today, Yesterday, then dates). Unread rows are bold. The selected row is highlighted. Newest activity first. The list pages in 50 at a time as it scrolls.
+- **The open thread**, beside the list: its name, its state line (running, helper since, sessions, replies), a search button that searches inside this thread with "2 of 4 ↑ ↓", Stop and Resume when it has a helper, a close button (closes the thread, not the view), then the anchor message, the replies, and a **reply box**. A reply goes to the row's helper (§2.2).
+- The global search bar across the top searches threads (§2.5).
 
-An ask that main answered on the spot never becomes a row.
+**Closed** (mockup A2):
+- **Close** folds the view to a **Threads** item (an icon with the word under it) in the left-hand bar, beside Main, Needs you and Sessions. Main takes the freed width.
+- Clicking the item opens the view again.
+- *Desk's suggestion, not the person's words:*
+  - the closed item carries an **unread count**, the same number as the Unread tab;
+  - Desk **remembers** whether the view was left open or closed, across restarts (`deskState` key `threads.open`, which is already mirrored to the hub's `/api/desk/state`);
+  - reopening lands on the **thread the person was last in** (`threads.last`, the anchor and hub), falling back to the list when that thread no longer exists.
+- ⌘\ toggles the view; the shortcut lives in `src/shortcuts/keys.ts` beside the others. *(Desk's suggestion.)*
 
-**Groups.** Each row's group is a pure function, `board::stands(item, helper, sessions, needs, now) -> Stand`:
+**Narrow window and phone** (mockup C):
+- Below 1100 px the view and main don't sit side by side: the view replaces main while open, and the open thread replaces the list, with "‹ Threads" to go back. Close returns to main.
+- On the phone, Threads is its own page with the same rows on two lines (name, mark, time; then who and the start of the reply), a search field, filter chips, and the thread page with its reply box.
 
-| Group | When |
-|---|---|
-| **Needs you** | An open needs-you item targets it or its sessions. Same derivation as `/api/desk/needs-you` |
-| **Working** | Its helper's turn is running or queued, or one of its sessions is working |
-| **Waiting** | Item state `waiting`, with what it waits on (`waiting_on`) |
-| **Paused** (shown inside Working, with its reason) | Its helper is paused: stopped, at the plan's or a budget's limit, or after failing turns. The line says why and what ends it, from the existing pause words (`paused_said`) |
-| **Stalled** | Open and not paused, with nothing running and nothing it waits on for longer than `STALL_AFTER` (30 minutes). The sweep sends main **one** notice per sweep listing every newly stalled item (dedupe on the sorted item set), so Desk restarts each one or closes it. A row still stalled a day later is listed again in the next day's batch, never more often. The row stays on the board, honest, until Desk or the person acts; the person can close it from the row |
-| **Finished today** | Closed since local midnight. Folded, as a count, opening to the rows |
+### 2.4 Marks on the row: what needs the person, what is still running
 
-**Length.**
-- Open groups show at most 8 rows in total, most pressing first: needs you, then working by last activity, then waiting, then stalled.
-- The rest fold into "and N more", which opens in place.
-- Closed items older than today leave the board, but stay reachable from search and from their threads.
+*Desk's suggestion, not the person's words.* A small pill on the row, never a separate board:
 
-**Each row shows:**
-- the title;
-- one line in plain words: the helper's last line to the person, or the latest digest headline, or what it waits on, or "Nothing running since 11:20";
-- small facts: its sessions, PR and ticket;
-- a needs badge.
+| Mark | When | Same source as |
+|---|---|---|
+| **Needs you** (amber) | An open needs-you item targets the thread's item or its sessions | `/api/desk/needs-you` |
+| **Running** (blue) | Its helper's turn is running or queued, or one of its sessions is working | the helpers PR's helper state, session state |
+| **Stopped** (grey) | Its helper is paused: stopped, at a limit, or after failing turns. The thread header says why, from the existing pause words (`paused_said`) | today's pause state |
+| **Done** (green) | Its item is closed or its helper ended answered | item state |
+| none | A plain thread with nothing attached | |
 
-**Acting on a row.** Its menu has Mark done (closes the item), Stop (stops its helper, which is the helpers PR's `stop`), and Resume (lifts a pause, through the same resume rules as today's channels). The thread header has Stop and Resume too. These replace the channel header's buttons.
+The tabs filter on the same marks. A thread that is open, not paused, and has had nothing running and nothing it waits on for longer than 30 minutes is **Stalled**: shown as Stopped with "nothing running since 11:20", and main is told once per sweep, listing every newly stalled item (deduped on the sorted item set), so Desk restarts or closes it.
 
-**Clicking a row** opens its thread beside main: the anchor row's thread, the same panel as today's DM thread. An item that came from Slack or from a goal has a hub-written anchor row (`anchor_row`); see §3.2 for the items that have none yet.
+### 2.5 Search
 
-**Unread.** A row is bold while its thread has a reply the person hasn't read, using the read points Desk already keeps for DM threads. Notes never count.
+**What the person can search:** the text of every message and reply in every thread they can see: main's threads (helpers, Desk's own threads), other agents' DM threads, room threads, and retired channels, **finished and old ones included**. Titles and names match too.
 
-**Layout: one component, two layouts (recommended).**
-- **A**, a 272-pixel column beside main, when the conversation has room (stage ≥ 1100 px).
-- **B**, a strip above the composer ("In progress (7) · 1 needs you · 4 working · 1 waiting · 1 stalled") that expands upward, in narrow windows, grid panes and the side panel.
-- The person hasn't chosen yet. The choice is isolated in PR D3 (§6), so building either one is a single switch, and everything else is shared.
+**How it shows** (mockup B):
+- The top bar holds the query. The list becomes "Results for “…”", with filters: In (every thread, or one), From (anyone, the person, Desk, a helper, a session), When, and **Finished too** (on by default).
+- Results are grouped by thread: the thread's name, mark, where and date, then each matching message or reply under it with who, when, whether it is the anchor or a reply, and the match highlighted. Best match first; ties by newest.
+- Clicking a match opens the thread beside the list, scrolled to that reply, highlighted, with the in-thread search set to the same words ("2 of 4").
+- Replying in a finished thread from a result picks the work back up (§2.2).
 
-### 2.4 Main's chrome
+**What exists today, and what is added:** §3.3.
 
-- `BossConversationWork` ("Desk's work here") goes, because the board is that list.
-- The header subline and the activity line say "3 helpers working" (front-door §6.1).
-- Old pointer rows (`#Title · …`) and the "Move it there / Keep here" card still render as history:
-  - a pointer opens the thread on that channel's anchor;
-  - the move card shows as its text, with no buttons.
+### 2.6 Unread
 
-### 2.5 Creation and closing rules, in full
+- A thread is unread when it has a reply newer than the person's read point for it. Notes and notices never count.
+- Read points already exist per thread (§3.4): reading a thread for 0.5 s in a focused window marks it read, as today (`src/unread/seen.ts`).
+- Added: the count per thread on the hub's thread listing, the Unread tab and toggle, the bold rows, the count on the closed Threads item, and rows for DM threads on the Unread page (⇧⌘U), which has none today.
+
+### 2.7 Old channels in the Threads view
+
+Nothing is deleted.
+- Each retired channel (§3.5) shows as a thread **on its anchor row** in main, so it appears in the list like any other thread, marked "Old channel" in the where column, with its full history, its title (or `name`, once main has named it), and its last activity time.
+- Its messages are searchable like any other thread's (they are already in `session_archive`).
+- Replying in it adopts it: a helper takes it over on the same row (§3.5), and it becomes a normal thread.
+- Old pointer rows in main (`#Title · …`) open the Threads view on that thread. The old "Move it there / Keep here" card renders as its text, with no buttons.
+- Done and archived channels are included, under Finished.
+
+### 2.8 Main's chrome
+
+- `BossConversationWork` ("Desk's work here") goes: the Threads view and its marks are that list.
+- The header subline and the activity line say "3 helpers working · 2 need you".
+
+### 2.9 Creation and closing rules, in full
 
 | Event | Result |
 |---|---|
-| The person writes in main | Main answers, or starts a helper on that ask (`crew.helper start`, with a title) |
+| The person writes in main | Main answers, or starts a helper on that ask (`crew.helper start`, with a name). The thread appears at the top of the Threads view |
 | The person replies in a thread | That row's helper: started, started again, or told (`tell`) |
-| Main starts a session for an ask outside a helper | No channel. The item shows on the board by its session; its thread is the ask's row |
-| The boss makes a goal or task | No channel. A board row whose thread is its anchor row |
-| A helper's ask closes | The helper ends and archives (helpers PR). Its row moves to Finished today |
-| A session ends with its item still open and nothing running | After `STALL_AFTER`, a Stalled row, and main is told once |
-| An item closes | Its row goes to Finished today. Its thread stays |
+| Main starts a session for an ask outside a helper | No channel. The ask's row in main gets a thread; it shows Running in the view |
+| The boss makes a goal or task | No channel. A thread on its anchor row (`anchor_row`, written once, §3.2) |
+| A helper's ask closes | The helper ends and archives (helpers PR). The thread shows Done and stays searchable |
+| A session ends with its item still open and nothing running | After 30 minutes, Stalled, and main is told once |
+| An item closes | Its thread shows Done. The thread stays |
 | A thread's history is read | Always available. Threads are never deleted |
 
 ---
@@ -245,75 +251,95 @@ An ask that main answered on the spot never becomes a row.
 
 ### 3.1 Threads are helpers; channels no longer open
 
+Kept from the first draft.
+
 - `person::beside` routes `Via::Thread(parent)` of a main conversation to `helpers::on_row(parent)`:
   - **a running helper:** it is told;
   - **an ended helper:** it is started again;
   - **no helper:** one is started through `ensure_helper` for the row's ask, or for a new ask made from the reply when the row has none.
 - `channels::thread` and `spread` are removed. `carry_on` no longer calls `spread`.
-- `crew.channel` keeps `tell` and `read`, and nothing else:
-  - `tell` from a child (a helper or the Watch) is how it tells main, as both prompts already say (helpers branch channels.rs:885, 1045; prompt.rs:24, 81);
-  - `read` lets main read a helper's or the Watch's transcript;
-  - main tells a helper with `crew.helper tell` and lists helpers with `crew.helper list`, so `crew.channel` has no second way to do either.
-
-  `list`, `open`, `move`, `promote`, `hand`, `take` and `close` are removed from its schema. An old transcript calling them gets "channels are retired; start a helper with crew.helper", with no side effect.
+- `crew.channel` keeps `tell` (a child telling main) and `read` (main reading a helper's or the Watch's transcript), and nothing else. `list`, `open`, `move`, `promote`, `hand`, `take` and `close` are removed from its schema; an old transcript calling them gets "channels are retired; start a helper with crew.helper", with no side effect.
 - `crew.helper start` and `crew.start` take `name` (§2.2). `work_items.name` comes in the same PR's additive migration.
-- Prompt changes:
-  - main's prompt says, in one paragraph, that requests needing more than a quick answer get a helper with a short title, and that answers come under the person's message;
-  - the stale "Channels block" text is removed.
+- Main's prompt says, in one paragraph, that requests needing more than a quick answer get a helper with a short name, and that answers come under the person's message. The stale "Channels block" text is removed.
 
-### 3.2 The board and the threads listing
+### 3.2 The thread listing
 
-- **Every row has a thread.** When an item first becomes a row and has no anchor row in main (a goal, a task, or an ask from Slack or a thread with no helper yet), the board read ensures one with `dm::keep_once(anchor_row(…))`. Its id is deterministic (v5 of main and `board:{item}`), so two replicas write it once.
-- **New pure module `boss/board_rows.rs`:** `rows(items, children, sessions, needs, now, tz) -> Board`. It holds `stands` (§2.3), the ordering, the cap of 8 and the Finished-today cut.
-  - `needs` comes from the same function that feeds `/api/desk/needs-you`, so all three counts agree.
-- **New route** `GET /api/desk/conversations/{agent}/board?scope=main` returns `{rows: [Row], more: usize, finished_today: [Row]}`, where:
+`GET /api/desk/conversations/{agent}/threads` today returns `{parent, replies, last_at, authors, working}` (`crates/desk/src/conversations.rs:246-252`; `crates/hub/src/desk_conversations.rs:663-720`), capped at 200 and skipping sealed rollover sessions. It gains, as additive JSON:
 
-  ```
-  Row {
-    item, handle, title, kind,
-    stand: "needs" | "working" | "paused" | "waiting" | "stalled" | "finished",
-    line,
-    anchor,
-    helper: Option<{ conversation, running, queued }>,
-    sessions: [{ id, name, state }],
-    pr, ticket, needs, since, finished_at,
-    unread: Option<ConversationUnread>
-  }
-  ```
+```
+Thread {
+  parent, replies, last_at, authors, working,          // as today; replies count replies only (§2.2)
+  name, snippet: { who, text, at },                    // the latest reply, ≤ 160 chars
+  mark: "needs" | "running" | "stopped" | "done" | null,
+  helper: Option<{ conversation, state, said, sessions, pr }>,
+  origin: "main" | "dm" | "slack" | "retired",
+  unread: ConversationUnread,                          // §3.4
+}
+```
 
-  - Every field is additive JSON.
-  - The route is advertised as feature `boss.board`, for main families only, as `boss.work_channels` is today (gateway.rs DM_ALONE).
-- `GET …/threads` gains, per thread: `helper: Option<{ state, said, title, sessions, pr }>` and `replies` that count replies only.
-  - It is read from the helper child, including archived ones, by anchor, plus its last `told_at` row.
-- The hub-link push `channels_changed` is renamed `board_changed`, and sent wherever a board input changes:
-  - item state or holder;
-  - helper start or end, a turn starting or ending;
-  - a session's state;
-  - a need raised or settled.
+- `?before=<last_at>&limit=50` pages it, so the 200 cap goes; sealed sessions are included, so old threads are listed.
+- `mark` is one pure function, `threads::mark(item, helper, sessions, needs, now)`, whose `needs` input is the function that feeds `/api/desk/needs-you`, so the two always agree. A contract test checks both routes on one fixture.
+- Every goal or task gets an anchor row with `dm::keep_once(anchor_row(…))`, id v5 of main and `thread:{item}`, so two replicas write it once.
+- The push `channels_changed` is renamed `threads_changed`, sent when a thread's reply, mark or unread changes. The hub keeps sending `channels_changed` alongside it while `boss.work_channels` is advertised, so an older Desk keeps working. The listing is advertised as feature `desk.threads`.
+- Room threads stay on the local hub's rooms API (`GET /api/desk/rooms/{id}/messages?thread=`), which already has per-thread unread (`crates/desk/src/reads.rs:261-340`). Desk merges the two lists (§4.1). The local hub's cap of 50 summed threads (`THREADS_SUMMED`, `reads.rs:497`) is lifted for the listing by paging the same way.
 
-  The hub keeps sending `channels_changed` alongside it while `boss.work_channels` is advertised, so an older Desk keeps working.
-- **Stall notices** run in the existing per-replica sweep (runner.rs:363) under the existing nudge lease. They are deduped by `UNIQUE (conversation, dedupe)`, so two replicas send one.
+### 3.3 Search: what exists, and what is added
 
-### 3.3 Retiring today's channels
+**What exists today.** Hub references are to workforce-public `fca08673`; Desk's to this branch.
 
-- **Additive migration** `migrations_boss/V024__retired.sql` adds `retired_at timestamptz` and `retired_item uuid` to `boss.conversations`.
-- **`channels::retire(main)`**, which is idempotent and runs once per main conversation from the sweep under a lease (`retire:{main}`). For each child with an item that is neither a helper nor the Watch, it does all of the following in one transaction:
+| Exists | Where | What it covers |
+|---|---|---|
+| Room search, ⌘F / ⇧⌘F | Desk `src/rooms/SearchPanel.tsx`, `src/rooms/search.ts:59-121`, `src/hub/client.ts:1180-1189`; hub `GET /api/desk/rooms/search`, `crates/desk/src/api.rs:2375`, SQL `crates/desk/src/rooms.rs:1012-1060` | Full text of every room message **and room-thread reply**, all history, with `websearch_to_tsquery`, `ts_rank`, `ts_headline`; filters `from: in: has: is:thread before: after: on:`. GIN index on `room_messages.search` (`crates/desk/migrations/V002__rooms.sql:19,24`). **Not** DMs, DM threads or channels |
+| DM search, ⌘F in a DM | Desk `src/rooms/DmSearch.tsx`, `src/chat/search.ts:24-38`; hub `GET /api/desk/conversations/{agent}/search`, `crates/hub/src/desk_conversations.rs:449-500`, `SessionStore::search_archive` in `crates/common/src/session_postgres.rs:2256-2400` | Full text of **one agent's main DM chain only** (`store.find(DESK_CHANNEL, owner)`, `desk_conversations.rs:458`), older rolled-over sessions included, by prefix `to_tsquery` or `ILIKE ALL`. **Not** DM threads or channels, which live on `desk:thread:<id>` channels |
+| Session search | hub `GET /api/sessions/search`, `crates/hub/src/session_handlers.rs:975-1035`, `search_sessions` at `session_postgres.rs:2193-2247` | `plainto_tsquery` over one agent's `session_archive`. Used by the agent tool `sessions.search`. **Desk never calls it**, and it has no thread scoping |
+| ⌘K, "Search what Desk remembers" | Desk `src/memory/SearchMemory.tsx`, `src/memory/search.ts:118-141`; hub `GET /api/desk/memory/search`, `crates/desk/src/api.rs:1818-1858` | Hybrid keyword and embedding search over question/answer pairs harvested from coding-agent sessions, and noted decisions, facts and to-dos. **Not** room, DM or thread message text |
+| Ask anyone, ⌃⇧K | Desk `src/shell/QuickAsk.tsx:11-92` | Not a search: matches `@name message` to an agent and sends |
+| The index that matters | `session_archive.content_tsv`, `to_tsvector('english', content)`, GIN (`crates/common/migrations/sessions/V001__init.sql:53-67`); `session_archive.desk` (room, thread, speaker; `V012__archive_desk_mark.sql`) | Every DM, DM-thread and channel message, append-only, surviving compaction. **It already covers thread and channel text; no person-wide query uses it** |
+
+There is no `pg_trgm` anywhere, so no fuzzy or substring index.
+
+**What is added.**
+- **Hub:** `GET /api/desk/threads/search?q=&from=&in=&before=&after=&finished=true&limit=50&cursor=` on each agent hub. One query over `session_archive` joined to `sessions`, for the person (`owner`) and tenant, on channels `desk:thread:%` of every agent the person talks to, plus each main chain's anchor rows:
+  - `content_tsv @@ websearch_to_tsquery('english', $q)`, ranked by `ts_rank`, with `ts_headline` snippets, the same query style as room search, so the GIN index is used and the two rank alike;
+  - `role IN ('user','assistant') AND tool_data IS NULL`, and not failed, as `search_archive` filters today, so notes, tool output and notices never match;
+  - joined to the boss `conversations` row by thread channel for `name`, `mark`, origin and `retired_at`, so done, archived and retired channels are included;
+  - sealed rollover sessions included;
+  - results grouped by thread (`{thread, matches: [{id, who, at, kind, excerpt}]}`), each thread once, ranked by its best match;
+  - a keyset cursor on `(rank, ts, seq)`;
+  - an additive index `session_archive (tenant_id, session_id, ts)` only if `EXPLAIN` on a seeded 1M-row fixture shows the join scanning; the GIN index stays the filter.
+- **Desk:** `src/threads/search.ts` calls that route on each paired hub and the existing rooms search with `inThread` set, and merges them by rank, then time. Rankings are comparable because both use `ts_rank` on `english` vectors.
+- **Not added:** semantic (embedding) search over thread text. Keyword search covers the ask; embeddings would need a new passage source for the memory index, and are left for the person to ask for (§8).
+
+### 3.4 Unread per thread: what exists, and what is added
+
+| Exists | Where |
+|---|---|
+| Per-person read point per DM channel, so per DM thread and per channel | `desk_reads (tenant_id, owner, agent_id, channel)`, `crates/common/migrations/sessions/V013__desk_reads.sql`; read/write `session_postgres.rs:1337-1371`; `PUT /api/desk/conversations/{agent}/read` (`crates/hub/src/desk_conversations.rs:1121-1157`) |
+| Counting from a point | `unread_of`, `crates/hub/src/desk_reads.rs:23-60`, capped at 100 |
+| Counted today | the main DM (`desk_conversations.rs:1221-1259`) and work channels (`crates/hub/src/boss/state/channels.rs:224-237`). **Plain DM threads get no count** |
+| Room and room-thread read points, local hub | `reads (owner, place, at, message)`, `crates/desk/migrations/V013__reads.sql`; places `room:` and `thread:<room>/<thread>` (`crates/desk/src/reads.rs:21-90`); counts `reads.rs:261-340` |
+| Desk side | read rule `src/unread/seen.ts`; places `src/unread/places.ts:15-69` (`dm-thread` already a kind); storage `src/unread/reads.ts`; counts `src/unread/summary.ts`; Unread page `src/unread/rows.ts:117-214`, which has **no rows for DM threads or channels** |
+
+**Added:** `unread` on every row of the thread listing (§3.2) from `unread_of` over replies only (notices excluded, fixing the count that today includes notice rows); the Unread page gains DM-thread rows from the same listing. No new table.
+
+### 3.5 Retiring today's channels
+
+Kept from the first draft, unchanged in substance.
+
+- **Additive migration** in `migrations_boss` adds `retired_at timestamptz` and `retired_item uuid` to `boss.conversations`.
+- **`channels::retire(main)`**, idempotent, runs once per main conversation from the sweep under a lease (`retire:{main}`). For each child with an item that is neither a helper nor the Watch, in one transaction:
   - `store.hand(item, main.id)`;
   - `channel_state = 'archived'`, `archived_at`, `retired_at = now()`;
-  - `retired_item = item`, `item = NULL`. The unique index on `(parent, item)` is then free, so `ensure_helper` can make a helper for the same ask later. Today it refuses with "ask has a channel of its own";
+  - `retired_item = item`, `item = NULL`, freeing the unique index on `(parent, item)` so `ensure_helper` can make a helper for the same ask later;
   - stops any running turn (`TurnControl`);
   - posts one closing line to the child's Slack thread if it has one: "This work moved to your main conversation with Desk."
 
   Plain threads (no item) are archived with `retired_at` too, so they stop filling the cap of 30.
-- **Retired threads can be adopted.** When the person replies in a retired thread on one of their messages, `ensure_helper` adopts that row: its adoption clause widens from `channel_state = 'open'` to rows that are open, or archived with `retired_at` set. It clears `retired_at` and `archived_at` and reopens the row, because the thread's session id is that row's id and a new insert would collide.
-- **One notice for what came back.** Retire sends main a single notice per main conversation, listing every item it handed back. Main closes those that are done and names the rest with `crew.work`. Until then, those rows show their clipped title.
-- **Retired children are read-only.**
-  - `beside` sends the person's words for a retired child to main as `Event::Wrote` with the thread's anchor, and main hands it to a helper (§3.1).
-  - Slack replies to a retired child's thread take the same path.
-  - The runner refuses turns for any child with `retired_at` set (an adopted one has it cleared).
-- POST `/state`, `/move`, `/stop`, `/resume` and POST `/channels` answer 410 Gone with "work channels are retired".
-- GET `/channels` keeps serving (helpers and the Watch, with no channels), so an older Desk shows no Work column and falls back to plain main.
-- The `channels` setting is still accepted in config and API, but has no effect. Desk stops showing it. It is **not** switched off, because switching off pauses the Watch and suspends archiving (switch.rs:25-67).
+- **Retired threads can be adopted.** A reply in a retired thread makes `ensure_helper` adopt that row: its clause widens from `channel_state = 'open'` to open rows or archived rows with `retired_at` set; it clears `retired_at` and `archived_at` and reopens the row, because the thread's session id is that row's id.
+- **One notice for what came back**, per main conversation, listing every item handed back. Main closes those that are done and names the rest with `crew.work`.
+- **Retired children are read-only:** the person's words and Slack replies for one go to main as `Event::Wrote` with the thread's anchor; the runner refuses turns for a child with `retired_at` set.
+- POST `/state`, `/move`, `/stop`, `/resume` and POST `/channels` answer 410 Gone with "work channels are retired". GET `/channels` keeps serving (helpers and the Watch), so an older Desk shows no Work column.
+- The `channels` setting is accepted but has no effect, and Desk stops showing it. It is **not** switched off, because switching off pauses the Watch and suspends archiving.
 - The Watch is never retired.
 
 ---
@@ -322,77 +348,61 @@ An ask that main answered on the spot never becomes a row.
 
 ### 4.1 New and kept
 
-- `src/chat/board.ts`: `fetchBoard`, parsing to `BoardRow` (as `channels.ts` parses today), and `boardKey(base)` in the chat store, loaded and pushed as channels are now.
-- `src/rooms/board.ts` (pure):
-  - `groupsOf(rows)`;
-  - `lineOf(row)`;
-  - `stepsOf(groups, finishedOpen)` and `jumpsOf(groups, q)`, the current ⌘K and ⌥↑/↓ behaviour moved from workList.ts and pointed at threads;
-  - `layoutOf(width): "column" | "strip"`.
-- `src/rooms/WorkBoard.tsx`: `WorkBoard`, with `BoardRow`, `BoardGroup`, `BoardColumn` and `BoardStrip` sharing the same rows. Rows open `openDmThread(base, row.anchor)`.
-- `ThreadChip` gains the helper's state, its `said` line and its facts. `StartedChip` is unchanged.
+- `src/threads/list.ts` (pure): `parseThread`, `mergeLists(dmThreads, roomThreads)`, `groupByDay(rows, tz)`, `filterRows(rows, {tab, where, unreadOnly})`, `sortRows(rows, sort)`, `markOf(row)`.
+- `src/threads/search.ts`: `searchThreads(hubs, filters)` (IO) and `mergeResults` (pure).
+- `src/threads/store.ts` (zustand): the listing per hub, loaded and pushed on `threads_changed`; the view's `open`, `selected` and `last`, persisted through `deskState` (`threads.open`, `threads.last`).
+- `src/threads/ThreadsView.tsx`: `ThreadsView` (header, Close, tabs, filters, list), `ThreadRow`, `ThreadPane` (the existing DM thread panel, `DmThread.tsx`, with in-thread search reusing `DmSearch`'s match stepping, and Stop and Resume), `ThreadSearchResults`.
+- `src/shell/Sidebar.tsx`: the **Threads** item with its unread count, toggling the view.
+- `src/shortcuts/keys.ts`: `toggleThreads` (⌘\); ⌘K is unchanged (§8).
+- `ThreadChip` gains the helper's state, its `said` line and its facts; clicking opens the view on that thread.
 - `src/voice/channels.ts` becomes `voiceTarget(base)`: the open thread if one is open, else main.
 
 ### 4.2 Removed, each replaced by the above
 
 | Removed | Replaced by |
 |---|---|
-| `ChannelPane.tsx` | The thread panel, whose header gains Stop and Resume |
-| `WorkChannels.tsx` (column, `SideWork`, `WorkSwitcher`, `PaneWork`) | `WorkBoard` (column or strip); a grid pane uses the strip |
-| `workList.ts` | `board.ts`. `pointerOf`, `MOVE`, `KEEP` and `offersMove` stay, moved into `ChannelRows.tsx`, for old rows |
-| `picked.ts` | Thread state in `ui.dmThreads`. The restore key `channels` is dropped on load |
-| `startChannel`, `setChannelState`, `stopChannel`, `resumeChannel` | The board's Mark done, Stop and Resume (H2 routes) |
+| `ChannelPane.tsx` | `ThreadPane`, whose header has Stop and Resume |
+| `WorkChannels.tsx` (column, `SideWork`, `WorkSwitcher`, `PaneWork`) | `ThreadsView`; a grid pane opens the view in the narrow layout |
+| `workList.ts` | `src/threads/list.ts`. `pointerOf`, `MOVE`, `KEEP` and `offersMove` move to `ChannelRows.tsx`, for old rows |
+| `picked.ts` | `threads.last`. The restore key `channels` is dropped on load |
+| `startChannel`, `setChannelState`, `stopChannel`, `resumeChannel` | Stop and Resume on the thread header (helpers PR routes) |
 | The "A channel for each piece of work" switch (`Updates.tsx:441`) and `channelsOn` | Nothing |
-| `BossConversationWork` above main | The board |
+| `BossConversationWork` above main | The Threads view |
 
-`fetchChannels` stays only as long as the chat store needs it to find helpers by anchor for the chip. Once `/threads` carries `helper`, it goes too.
+`fetchChannels` goes once `/threads` carries `helper`.
 
 ### 4.3 Old and new versions
 
 | Desk | Hub | Result |
 |---|---|---|
-| New | New (`boss.board`) | Board and helper chips |
-| New | Without `boss.board` | Main with its threads, and no board. A channel there is reached as the thread it already is, on its anchor row |
-| Old | New | `/channels` lists no channels, so the old Work column hides itself (`hasWork` is false). Helper answers show in main as replies |
+| New | New (`desk.threads`) | Threads view with marks, unread, and search inside replies |
+| New | Without `desk.threads` | Threads view from today's `/threads` (no marks or DM-thread unread) and room threads; search covers rooms and each DM's main chain only, and says so in one line |
+| Old | New | `/channels` lists no channels, so the old Work column hides itself. Helper answers show in main as replies |
 
 ### 4.4 Slack
 
-Replies in a retired channel's Slack thread reach main (§3.3). Helpers answer in main's DM, and their Slack mirroring follows main's, as the helpers PR does.
+Replies in a retired channel's Slack thread reach main (§3.5). Helpers answer in main's DM, and their Slack mirroring follows main's.
 
-### 4.5 Search
+### 4.5 Phone
 
-`SearchMemory` labels hits from a retired channel with its title and opens the thread on its anchor.
-
-### 4.6 Phone
-
-- `mobile/core/src/asks.rs` allows:
-  - `GET /api/desk/conversations/<agent>/threads`;
-  - `GET /api/desk/conversations/<agent>?channel=desk:thread:<anchor>`;
-  - `GET /api/desk/conversations/<agent>/board`.
-
-  Tests sit beside the existing refusal tests.
-- `Chat.tsx`:
-  - a reply row (`replyTo`) shows a one-line quote of the message it answers;
-  - a message with a thread shows the chip (the shared `ThreadSummary` from `src/chat/thread.ts`), and tapping it opens a new `thread` page in `nav.ts`.
-- An "In progress (n)" strip sits above the phone composer, from `/board`, rendered with the same `board.ts` functions.
-- A needs-you item with an anchor gets "Open the thread".
+- `mobile/core/src/asks.rs` allows `GET …/conversations/<agent>/threads`, `GET …/conversations/<agent>?channel=desk:thread:<anchor>`, and `GET /api/desk/threads/search`. Tests beside the existing refusal tests.
+- A **Threads** page in `nav.ts` with the two-line rows, search, filter chips, and the thread page with its reply box (mockup C), rendered from the same `src/threads/list.ts` functions.
+- A reply row (`replyTo`) in the phone chat shows a one-line quote of the message it answers; a message with a thread shows the chip.
 
 ---
 
-## 5. Mockup
+## 5. Mockups
 
-Made in `preview-harness/mockup.tsx` with Desk's real Sidebar component, `src/styles/*.css`, and theme tokens applied by `applyTheme` from `src/theme/builtin.ts`.
-- Every class is Desk's own: `side-row work-row`, `thread-bar thread-chip`, `msg`, `composer`, `dot-*`, `badge`.
-- `mockup.css` uses only token variables, with no colour literals.
-- The seeded day uses Northwind, Larkspur, Quarry, Kestrel and Bramble. Needs you agrees everywhere: sidebar 1, board 1, chip 1.
+Made in a private design canvas, shown to the person before anything is built. Desk's Night tokens (`src/theme/builtin.ts`) and type (Bricolage Grotesque, Figtree, Geist Mono); all names and text are made up.
 
-| Shot | Night | Day |
-|---|---|---|
-| A: main with helper chips, Work board column | `preview-harness/shots/design/a-night.png` | `a-day.png` |
-| A with the larkspur thread open | `a-thread-night.png` | `a-thread-day.png` |
-| B: main with the In progress strip | `b-night.png` | `b-day.png` |
-| B with the strip expanded | `b-open-night.png` | `b-open-day.png` |
+| Screen | Shows |
+|---|---|
+| A1 | Threads open: the list (tabs, filters, rows grouped by day, unread bold, marks), the Larkspur thread open beside it with its reply box, main narrowed to the right, Close at the top |
+| A2 | Threads closed to the Threads item in the left-hand bar, with its unread count and "opens on Larkspur PRs" hint; main takes the full width |
+| B | Search for "rate limit": matches inside replies of a finished old channel, a running thread, a finished thread and a Slack thread; the old channel open at the second match, highlighted |
+| C | Phone: the Threads page, and a thread with a needs-you decision and the reply box |
 
-To run it: `npx vite --config preview-harness/vite.config.ts --mode harness`, then `PAGE=mockup W=1440 H=940 node preview-harness/shoot.mjs <dir> <name> "opt=a&theme=night" ""`. The "before" page is `PAGE=index` with `channel=<anchor>`.
+**Superseded:** the first draft's Work board mockup (`preview-harness/mockup.tsx`, `mockup.css`, `mockup.html`) is kept only as the record of the rejected option; its screenshots are removed from this branch. The "before" screenshots in `preview-harness/shots/before/` still show today's channels, and still back §1.
 
 ---
 
@@ -402,16 +412,17 @@ Hub PRs follow the helpers PR's merge.
 
 | # | Repo | What | Tests |
 |---|---|---|---|
-| H0 | hub | **Retire channels first** (§3.3, moved ahead so no live channel holds an item when threads start routing to helpers). `V024__retired.sql`. The idempotent `channels::retire` sweep runs on every sweep, so a channel opened by an old replica during a rolling deploy is retired on the next pass. `spread` and `channels::thread` are removed. Retired children are read-only. 410 on channel writes. Slack closing line. The `channels` setting goes inert. One notice for what came back. | Migration test (additive). Retire twice is a no-op. It hands items back, frees `(parent, item)`, stops a running turn, and leaves the Watch and helpers alone. It reopens a done or archived Watch. Words and Slack replies to a retired child reach main as `Wrote`. Two replicas run it once (lease). An older Desk's `/channels` lists no channels. |
-| H1 | hub | **Threads are helpers.** `beside` routes thread replies to the row's helper (tell, start again, start, or adopt a retired thread). `crew.channel` is narrowed to child-to-main `tell` and `read`. `work_items.name`, and `name` on `crew.helper start` and `crew.start`. Prompt text. | Rust unit: routing table for running, ended, no-helper and retired-thread rows. `crew.start` on an unnamed ask is refused until it gets `name`. The ask's title (the person's words) is unchanged after naming. Two replicas racing a first reply make one helper (unique index). An old `crew.channel open` gets a refusal with no side effect. Scripted-CLI e2e: the person replies in a thread → helper turn → answer row `in_reply_to` the parent. |
-| H2 | hub | **Board.** `board_rows.rs` (pure). `GET /board`, feature `boss.board`. Anchor rows ensured for rows without one. Board routes for Mark done, Stop and Resume. `/threads` gains `helper` and replies-only counts. `board_changed` push. The batched stall sweep. | Pure tests for `stands` across every combination (needs > working > paused > waiting > stalled), the cap and order, the Finished-today cut in the person's timezone, and needs agreeing with `/needs-you` on the same fixture. Route contract snapshot. Stall notice sent once across two replicas. |
-| D1 | Desk | **Helper chips and answer rows.** `ThreadChip` shows state, `said`, facts and replies-only counts from `/threads`. Main's answer rows show their one-line quote. The thread draws main's answer rows for its anchor. The thread header counts replies, not notes (DmThread.tsx:438). | Vitest per state; an older hub shows today's chip. A thread made only of notes says "No replies yet", never "57 replies". An answer row appears in both main and its thread, once each. Rendered shots of chips in every state, both themes. |
-| D2 | Desk | **Work board data and rows.** `chat/board.ts`, `rooms/board.ts`, `WorkBoard` rows and groups. Rows open threads. ⌘K and ⌥↑/↓ over rows. Unread from thread reads. | Pure tests for grouping, lines, steps and jumps. Component tests: a click opens the thread; Finished today folds; "and N more". e2e against a fake hub with 40 items (cap holds). Shots with 40 messy items, both themes. |
-| D3 | Desk | **Layout.** Column ≥ 1100 px, strip below that and in panes and the side panel (`layoutOf`). The A/B choice lives here alone. | Layout tests at each width; the pane uses the strip. Shots at 1440, 1100 and 800, both themes. |
-| D4 | Desk | **Remove channel surfaces** (§4.2). Old pointer rows open threads. Voice targets the open thread. Search labels. Restore drops `channels`. | Removed tests replaced by thread and board tests. `ChannelRows` still renders old pointer and move rows. The voice target test. The full `rooms` suite green. Shots of an old history with pointers. |
-| P1 | Desk (mobile) | **Phone threads and strip** (§4.6). | `asks.rs` allow and refuse tests. Vitest for the reply quote, thread chip, thread page and strip. A screenshot on the iOS simulator. |
+| H0 | hub | **Retire channels first** (§3.5). Additive migration. The idempotent retire sweep. `spread` and `channels::thread` removed. Retired children read-only. 410 on channel writes. Slack closing line. The `channels` setting inert. One notice for what came back. | Migration test (additive). Retire twice is a no-op. It hands items back, frees `(parent, item)`, stops a running turn, and leaves the Watch and helpers alone; it reopens a done or archived Watch. Words and Slack replies to a retired child reach main. Two replicas run it once (lease). An older Desk's `/channels` lists no channels. |
+| H1 | hub | **Threads are helpers** (§3.1). Routing, `crew.channel` narrowed, `work_items.name`, `name` on `crew.helper start` and `crew.start`, prompt text. | Routing table for running, ended, no-helper and retired-thread rows. `crew.start` on an unnamed ask refused until named; the ask's title unchanged after naming. Two replicas racing a first reply make one helper. An old `crew.channel open` refused with no side effect. Scripted-CLI e2e: reply in a thread → helper turn → answer row `in_reply_to` the parent. |
+| H2 | hub | **Thread listing and unread** (§3.2, §3.4). New fields, paging, sealed sessions, `mark`, replies-only counts and unread, anchor rows for goals and tasks, `threads_changed`, the batched stall notice. | Pure tests for `mark` across every combination; `needs` agreeing with `/needs-you` on one fixture; unread ignores notices; paging returns every thread of a 600-thread fixture once; sealed and retired threads listed. Route contract snapshot. Stall notice sent once across two replicas. |
+| H3 | hub | **Thread search** (§3.3). `GET /api/desk/threads/search`. | Finds a word only in a reply of a finished thread, of a retired channel, and of a sealed session; never matches notes, tool output or failed rows; never another person's threads (owner and tenant); groups by thread; cursor pages without repeats; `EXPLAIN` uses the GIN index on the seeded fixture. |
+| D1 | Desk | **Helper chips and answer rows.** `ThreadChip` with state, `said`, facts and replies-only counts. Answer rows' one-line quote. The thread draws main's answer rows for its anchor. The thread header counts replies, not notes (`DmThread.tsx:438`). | Vitest per state; an older hub shows today's chip. A thread of only notes says "No replies yet". An answer row appears in main and its thread once each. Shots of every chip state, both themes. |
+| D2 | Desk | **Threads view: list, open thread, open and closed** (§2.3, §2.4, §2.6). `src/threads/*`, the Sidebar item with its count, Close, `threads.open` and `threads.last`, ⌘\, the narrow layout, Unread page rows. | Pure tests for merge, group by day (timezone), filters, sort, marks. Component tests: Close folds to the item and main widens; the item reopens on the last thread, or the list when it is gone; state survives a restart; a reply goes to the helper route. e2e against a fake hub with 300 messy threads. Shots of A1, A2 and C at 1440, 1100 and 800, both themes. |
+| D3 | Desk | **Search** (§2.5). `src/threads/search.ts`, results, jump to the reply, in-thread search. | Merge of hub and room results by rank; a match in a reply opens the thread scrolled to it; an older hub falls back with its one line. Shots of B, both themes. |
+| D4 | Desk | **Remove channel surfaces** (§4.2). Old pointer rows open the view. Voice targets the open thread. Restore drops `channels`. | Removed tests replaced by thread tests. `ChannelRows` still renders old pointer and move rows. The voice target test. The full `rooms` suite green. Shots of an old history with pointers. |
+| P1 | Desk (mobile) | **Phone Threads page and search** (§4.5). | `asks.rs` allow and refuse tests. Vitest for the reply quote, chip, Threads page, search and thread page. A screenshot on the iOS simulator. |
 
-**Order:** H0 → H1 → H2 → D1 → D2 → D3 → D4. P1 can run beside D2 once H2 is merged.
+**Order:** H0 → H1 → H2 → H3; D1 after H1; D2 after H2; D3 after H3; D4 last. P1 beside D3.
 
 Each PR is small, merged by its session on green CI, and comes with its rendered screenshots.
 
@@ -420,9 +431,19 @@ Each PR is small, merged by its session on green CI, and comes with its rendered
 - **Replies to a thread whose row is not the person's message** (Desk's own row or a pointer row): the helper is anchored there, and a new ask is made from the reply.
 - **Thirty open helpers (`MAX_OPEN`):** a reply in a thread gets FULL from the hub, said in the thread, and main is told. With plain threads gone, only real parallel work fills the cap.
 - **A helper started again mid-retire:** retire skips helpers and the Watch by role.
-- **A thread whose helper failed:** the chip says "stopped · its turn failed", and replying starts it again (`failed` in the helpers PR).
+- **A thread whose helper failed:** the mark says Stopped, the header says "its turn failed", and replying starts it again.
+- **The last thread is gone when the view reopens** (an old retired thread deleted with its agent): the view opens on the list.
+- **Several hubs:** the list and search merge per hub; a hub that doesn't answer is named in one line above the list and its threads are left out until it answers.
+- **Search with no matches in threads but a match in memory:** the results say so in one line, with "Search what Desk remembers (⌘K)".
 - **Old Desk on a new hub, and the other way round:** §4.3.
-- **The Watch marked done earlier by POST `/state`:** H0's retire sweep runs `ensure_watch` and reopens a done or archived Watch, fixing that leak.
-- **Board, threads and Needs you disagreeing:** one derivation (§3.2), and one contract test across the three routes.
-- **Timezones:** Finished today uses the person's timezone, as `owed_again` does.
-- **Nothing on the board:** the column shows "Nothing in flight", and the strip hides itself.
+- **The Watch marked done earlier by POST `/state`:** H0's retire sweep runs `ensure_watch` and reopens it.
+- **Marks, Needs you and the closed item's count disagreeing:** one derivation each (§3.2), and one contract test across the routes.
+- **Timezones:** day groups and "Today" use the person's timezone.
+- **No threads at all:** the view says "No threads yet. Longer work Desk does for you shows up here."
+
+## 8. Choices only the person can make
+
+1. **What ⌘K does.** Today it searches what Desk remembers (coding-session exchanges and notes). The design leaves it and puts thread search in the top bar. The alternative is one box that searches both, with threads first.
+2. **Which threads the list holds.** The design holds main's threads, other agents' DM threads, room threads and old channels in one list, with the where filter to narrow it. The alternative is main's threads only.
+3. **Whether the Needs you / Running marks and tabs stay** (Desk's suggestion), or the list is plain like Slack's.
+4. **Embedding ("meaning") search over thread text**, beyond keyword search. Not in this design.
