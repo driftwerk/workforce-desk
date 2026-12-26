@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { exerciseAnswered, formAnswer, formsAnswered } from "../../../src/chat/forms";
 import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
@@ -7,7 +7,7 @@ import { agentOn, agentsOn, type Agent } from "../agents";
 import { answerForm, askAgain, begun, draft, follow, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, shownIn, stopAgent, isUnsettledElsewhere, useChats, type Aside, type Chat } from "../chat";
 import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
-import { Icon } from "../icons";
+import { Composer } from "../Composer";
 import { keyOf, partsOf } from "../keys";
 import { atWorkIn, confirms, isIdle, lastUnanswered, SILENT, type Asked, type Line } from "../line";
 import { useLines } from "../lines";
@@ -316,7 +316,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
       <p className="heard" role="status">
         {isTalking ? null : shows === "thinking" ? `${name} is thinking` : shows === "unsure" ? unsure(name) : null}
       </p>
-      {canWrite ? <Composer to={name} at={at} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} />}
+      {canWrite ? <Writing to={name} at={at} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
           <p>It stops what it’s doing now.{!remote && " Its sessions carry on."}</p>
@@ -462,28 +462,7 @@ const Message = memo(function Message({ at, place, card, missing, message: m, an
  *  past it: not one that others wait for, which is shown with them. */
 const isPlaced = (box: Outbox, m: Outgoing): boolean => m.after !== undefined && (m.state === "stopped" || (isTheirs(m) && !box.some((o) => isBehind(box, o))));
 
-function Composer({ to, at }: { to: string; at: string }) {
+function Writing({ to, at }: { to: string; at: string }) {
   const text = useChats((s) => s.drafts[at] ?? "");
-  const ready = text.trim() !== "";
-  const field = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const { current } = field;
-    if (!current) return;
-    current.style.height = "auto";
-    current.style.height = `${current.scrollHeight}px`;
-  }, [text]);
-  return (
-    <form
-      className="composer"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (ready) void say(at);
-      }}
-    >
-      <textarea ref={field} aria-label={`Message ${to}`} placeholder={`Message ${to}`} rows={1} maxLength={20_000} value={text} onChange={(e) => draft(at, e.target.value)} />
-      <button type="submit" aria-label="Send" disabled={!ready}>
-        <Icon name="send" />
-      </button>
-    </form>
-  );
+  return <Composer label={`Message ${to}`} text={text} onText={(words) => draft(at, words)} onSend={() => void say(at)} />;
 }
