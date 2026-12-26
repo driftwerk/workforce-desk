@@ -648,6 +648,16 @@ describe("answering what a session asks", () => {
     expect(rows(hub)).toEqual([]);
   });
 
+  it("leaves what a stopped session asks alone: its stop is answered in words only", async () => {
+    const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [asks("stalled:one", { options: ["Red"] })] });
+    await open();
+    await toNeed();
+    expect(page().queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(page().queryByRole("button", { name: "Red" })).toBeNull();
+    await send("Go on");
+    expect(rows(hub)).toEqual(["Go on"]);
+  });
+
   it("writes to a session that ended its turn asking, and shows it there", async () => {
     const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [asks("question:t", { options: ["Red", "Blue"] })] });
     await open();
