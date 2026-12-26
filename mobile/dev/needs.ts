@@ -26,6 +26,7 @@ export const many = (): Person => {
       runs("release-notes", "cd site && npm run build && rsync -a dist/ web-01:/srv/site/", 25),
       need("newsletter", { ask: "send the autumn newsletter to 1,204 people", since: ago(2 * DAY) }),
     ],
+    setAside: [need("shops", { kind: "question", ask: "Which of the two shop lists should I start from?", who: { kind: "agent", id: "scout", name: "Scout", engine: null }, answer: { kind: "reply" }, since: ago(70) })],
     items: [
       ...was.items,
       item("auditors", { kind: "followup", title: "Reply to [the auditors](https://example.com/audit) about March", source: "Desk", since: ago(140), forYou: true }),

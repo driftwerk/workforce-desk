@@ -9,6 +9,8 @@ import type { Reply, Say, StubHub } from "./native";
 export interface Person {
   sessions: Session[];
   needs: Need[];
+  /** What they set aside of them. */
+  setAside?: Need[];
   items: Item[];
   bosses: BossView[];
   /** What was said with the first of the bosses. */
@@ -45,7 +47,7 @@ export class SharedHub {
   /** What a route's answer, as it was when asked, waits for on its way. */
   readonly holds = new Map<string, Promise<void>>();
   /** What it says it can do. */
-  readonly features = new Set(["desk.conversation", "desk.appearance"]);
+  readonly features = new Set(["desk.conversation", "desk.appearance", "desk.needs.aside"]);
   /** What it answers a session's conversation with, in place of it. */
   readonly talkAnswers: Reply[] = [];
   /** How an item acted on stays in the list; without it, it leaves. */
@@ -99,10 +101,11 @@ export class SharedHub {
     this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && say({ type: "appearance_changed" })));
   }
 
-  private floor({ needs, bosses, working }: Person): FloorView {
+  private floor({ needs, setAside, bosses, working }: Person): FloorView {
     return {
       asOf: new Date(Date.now() + this.ahead - (this.read++ % 5) * 7).toISOString(),
       needs,
+      setAside,
       bosses,
       working,
       done: [],
@@ -194,7 +197,7 @@ export class SharedHub {
       case "POST interrupt":
         return turn({ state: "done", pending: null, currentTool: null });
       case "POST asked/dismiss":
-        return turn({ state: "done" });
+        return this.dismiss(person, id, (body as { need?: string } | undefined)?.need);
       case "POST resume":
         return turn({ state: "idle", live: true });
       default:
@@ -218,6 +221,37 @@ export class SharedHub {
         "phone_needs_face_id",
       );
     this.change(person, ({ needs }) => ({ needs: needs.filter((n) => n !== need) }));
+    return { status: 204 };
+  }
+
+  private setAside(person: string, asked: { id: string; revision: string }[]): Reply {
+    const went = asked.map(({ id, revision }) => {
+      const need = this.people[person]!.needs.find((n) => n.id === id);
+      if (!need) return { id, outcome: "gone" };
+      if (need.kind === "approval" || need.answer.kind === "decide") return { id, outcome: "not_offered" };
+      if (need.revision !== revision) return { id, outcome: "changed" };
+      this.change(person, ({ needs, setAside = [] }) => ({ needs: needs.filter((n) => n !== need), setAside: [...setAside, need] }));
+      return { id, outcome: "aside" };
+    });
+    return ok({ needs: went });
+  }
+
+  /** What a session asked as its turn ended, left unanswered. */
+  private dismiss(person: string, session: string, meant?: string): Reply {
+    const isIt = (n: Need) => n.id.startsWith("question:") && n.who.id === session;
+    const asks = this.people[person]!.needs.find(isIt);
+    if (!asks) return refused(404, "That is gone.");
+    if (meant && meant !== asks.id) return refused(409, "This changed since you read it: read it again, then answer.", "phone_request_changed");
+    this.change(person, ({ needs, sessions }) => ({
+      needs: needs.filter((n) => !isIt(n)),
+      sessions: sessions.map((s) => (s.id === session ? { ...s, state: "done" as const, asked: null } : s)),
+    }));
+    return ok({});
+  }
+
+  private putBack(person: string, ids: string[]): Reply {
+    const isBack = (n: Need) => ids.includes(n.id);
+    this.change(person, ({ needs, setAside = [] }) => ({ needs: [...needs, ...setAside.filter(isBack)], setAside: setAside.filter((n) => !isBack(n)) }));
     return { status: 204 };
   }
 
@@ -269,6 +303,8 @@ export class SharedHub {
     if (route === "GET /api/desk/appearance") return ok({ appearance: this.appearance });
     if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });
     if (route === "POST /api/desk/needs/decide") return this.decide(person, body as { at: DecideRef; choice: string });
+    if (route === "POST /api/desk/needs/aside") return this.setAside(person, (body as { needs: { id: string; revision: string }[] }).needs);
+    if (route === "POST /api/desk/needs/aside/undo") return this.putBack(person, (body as { needs: string[] }).needs);
     const [, of, at, what] = /^\/api\/desk\/(dm|conversations)\/([^/]+)(?:\/(\w+))?$/.exec(pathname) ?? [];
     const agent = decodeURIComponent(at ?? "");
     if (of === "dm") {

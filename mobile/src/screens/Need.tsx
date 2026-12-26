@@ -11,7 +11,8 @@ import { leaveNeed, showSession } from "../nav";
 import { Still } from "../Still";
 import { Bar, Button, Empty, Foot } from "../ui";
 import { ReplyOptions, ReplyWords } from "../Replies";
-import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, Wake, type Giving } from "../ItemAnswers";
+import { askedRef, isAnswered, useTells } from "../tell";
+import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, useDrop, Wake, type Giving } from "../ItemAnswers";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameAmong, usePlaces } from "../places";
 import { allOn, answerTo, askedBy, asksInTerminal, askedOf, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, putOffBy, repliesTo, sameAsk, titleOf, tooLongHere, toneOf, wordsOf, type Waiting } from "../waiting";
@@ -95,7 +96,10 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
             <Wake computer={place} item={putOff} at={needKey} giving={giving} />
           </Foot>
         ) : shown.from === "floor" ? (
-          <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
+          <>
+            <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
+            <NotNeeded computer={place} waiting={shown} at={needKey} giving={giving} inline={!!replies} />
+          </>
         ) : (
           <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
         )}
@@ -193,6 +197,20 @@ const onlyThere = (need: Need, computer: Computer, pending: PendingApproval | nu
   if (mayAskMore(need, need.answer.at)) return `There may be more to this than shows here. Read it all, and allow it, in Desk on ${name}.`;
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };
+
+/** Takes `waiting` off every Desk and phone of the person's, unanswered (see
+ *  `useDrop`). */
+export function NotNeeded({ computer: { id }, waiting: { shown }, at, giving: { busy, away, settle }, inline = false }: { computer: Computer; waiting: Waiting; at: string; giving: Giving; inline?: boolean }) {
+  const dropped = useDrop(id, at, shown);
+  const isGiven = useTells((s) => !!shown.need && isAnswered(s, askedRef(id, shown.need)));
+  if (!dropped) return null;
+  const button = (
+    <Button busy={busy} disabled={away || isGiven} onPress={() => settle(dropped.drop())}>
+      {dropped.asked ? "Dismiss" : "Not needed"}
+    </Button>
+  );
+  return inline ? <Beside apart={dropped.asked}>{button}</Beside> : <Foot>{button}</Foot>;
+}
 
 /** The answers `need`, asking to run `command`, takes from the phone, each
  *  in one tap; `inline`, on a card of the list rather than its own page,

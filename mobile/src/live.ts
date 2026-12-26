@@ -8,9 +8,10 @@ import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
+import { isTurnsQuestion, type AskedIn } from "../../src/needs/waiting";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
-import { DESK_DM } from "../../src/chat/types";
+import { DESK_DM, FEATURES } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
 import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
@@ -25,7 +26,6 @@ import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
-import { askId, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
 /** What a place last said of itself: a workspace, only its agents and what
@@ -61,9 +61,11 @@ export interface Fresh {
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
+  /** Whether its Desk keeps what the person sets aside, for all they have. */
+  keepsAside: boolean;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, keepsAside: false };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -156,7 +158,7 @@ const NO_WORK = { working: [], done: [], lanes: [], counts: { working: 0, needsY
 const readStopped = reading("what waits on you in a workspace", async (hub) => {
   try {
     const { floor, offset } = await floorAt(hub);
-    return { floor: { ...NO_WORK, asOf: floor.asOf, needs: floor.needs }, offset };
+    return { floor: { ...NO_WORK, asOf: floor.asOf, needs: floor.needs, setAside: floor.setAside }, offset };
   } catch (e) {
     if (isRefusedAs(e, 404, 405)) return { floor: { ...NO_WORK, asOf: new Date().toISOString(), needs: [] }, offset: 0 };
     throw e;
@@ -273,7 +275,7 @@ const hearComputer = (computer: Computer): (() => void) => {
     hub,
     {
       hello: (features) => {
-        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
+        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), keepsAside: features.has(FEATURES.needsAside) });
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
@@ -481,6 +483,8 @@ export const followDesks = (): (() => void) => {
 const ONLY_THERE: ReadonlySet<string | undefined> = new Set(["phone_needs_face_id", "phone_request_not_shown"]);
 const CHANGED: ReadonlySet<string | undefined> = new Set(["item_reworded", "phone_request_changed"]);
 
+const BOSS_HAS = "boss_has";
+
 const answered = (id: string, key: string, how: Answered | null): void => {
   if (!following.has(id)) return;
   useLive.setState(({ answers }) => {
@@ -514,7 +518,7 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
     }
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) {
       answered(id, at, null);
-      useLive.setState({ news: "That was already answered." });
+      useLive.setState({ news: e.code === BOSS_HAS ? e.message : "That was already answered." });
       return true;
     }
     const why = unanswered(e) ? "Your computer didn’t say whether it got that. If this still waits, answer it again." : said(e);
@@ -529,22 +533,56 @@ export const decide = (id: string, key: string, at: DecideRef, choice: Choice): 
 export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promise<boolean> =>
   giving(id, key, (c) => needsOf(hubOf(c)).act(item.id, { ...act, revision: item.revision }));
 
+const reworded = () => new HubError(409, "It asks something else now. Look at it again.", "item_reworded");
+
+/** Why `need`, which no longer waits on the person, can't be set aside: a boss
+ *  took over the session that still asks it, or it was answered. */
+const goneBy = async (hub: HubRef, need: FloorNeed): Promise<HubError> => {
+  const sessions = isTurnsQuestion(need) ? await deskAt(hub).sessions() : [];
+  const boss = sessions.find((s) => s.id === need.who.id && s.state === "asking")?.bossHas;
+  return boss ? new HubError(409, `${boss} has it now. What it can’t settle, it brings to you.`, BOSS_HAS) : new HubError(409, "already_answered");
+};
+
+/** Settles `item`, the list's copy of a `need` the person doesn't need, then
+ *  the need, as they saw it: neither when it asks something else by then, and
+ *  one whose copy couldn't be settled waits on. */
+const withCopy = (id: string, key: string, need: FloorNeed, item: Item | null, settle: (hub: HubRef) => Promise<unknown>): Promise<boolean> =>
+  giving(id, key, async (c) => {
+    const hub = hubOf(c);
+    const { floor } = await floorAt(hub);
+    const now = floor.needs.find((n) => n.id === need.id);
+    if (now && now.revision !== need.revision) throw reworded();
+    if (!now && !item) throw await goneBy(hub, need);
+    if (item) await needsOf(hub).act(item.id, { act: "dismiss", revision: item.revision });
+    if (now) await settle(hub);
+  });
+
+/** Sets `need` aside as not needed, as the person saw it, and its copy on the
+ *  list with it. */
+export const setAside = (id: string, key: string, need: FloorNeed & { revision: string }, item: Item | null): Promise<boolean> =>
+  withCopy(id, key, need, item, async (hub) => {
+    const [went] = await floorOf(hub).setAside([{ id: need.id, revision: need.revision }], "not_needed");
+    if (went?.outcome === "changed" || went?.outcome === "not_offered") throw reworded();
+  });
+
+/** Dismisses `need`, which a session `asked`, unanswered, in it, and its copy
+ *  on the list with it: the hub may have dismissed it with that. */
+export const dismissAsked = (id: string, key: string, need: FloorNeed, asked: AskedIn, item: Item | null): Promise<boolean> =>
+  withCopy(id, key, need, item, async (hub) => {
+    const desk = new DeskHub(pairedHub(hub));
+    try {
+      await ("line" in asked ? desk.dismissLine(asked.line) : desk.dismissAsked(asked.asked.id, need.id));
+    } catch (e) {
+      if (!(item && e instanceof HubError && e.status === 409)) throw e;
+    }
+  });
+
+/** Lists again what was set aside. */
+export const putBack = (id: string, key: string, need: string): Promise<boolean> => giving(id, key, (c) => floorOf(hubOf(c)).putBack([need]));
+
 /** Answers what a session asked on its line, the question `ask`: the first
  *  answer it gets is the one that counts. */
 export const answerAsk = (id: string, key: string, ask: string, text: string): Promise<boolean> =>
   giving(id, key, (c) => deskAt(hubOf(c)).answerLine(ask, text));
-
-/** Leaves unanswered what a session asked on its line, or as its turn ended:
- *  what is dismissed there by the session alone is looked at first, as it may
- *  ask something newer. */
-export const dismissAsk = (id: string, key: string, need: FloorNeed): Promise<boolean> =>
-  giving(id, key, async (c) => {
-    const to = repliesTo(need)!;
-    const desk = deskAt(hubOf(c));
-    if ("ask" in to) return desk.dismissLine(to.ask);
-    if (!(await readFloor(id))) throw new HubError(503, "unavailable");
-    if (!isStillAsked(useLive.getState().desks[id], askId(need))) throw new HubError(409, "already_answered");
-    return desk.dismissAsked(to.session);
-  });
 
 export const heardNews = (): void => useLive.setState({ news: null });

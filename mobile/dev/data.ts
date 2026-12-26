@@ -35,6 +35,7 @@ export const need = (id: string, over: Partial<Need> = {}): Need => ({
   ask: `archive an email: ${id}`,
   options: null,
   since: ago(5),
+  revision: "r1",
   place: { kind: "agent" } as unknown as Need["place"],
   answer: { kind: "decide", at: { kind: "routed", requestId: id } },
   ...over,

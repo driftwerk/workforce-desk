@@ -83,6 +83,9 @@ describe("answering", () => {
   it("never offers to allow a question, which that wouldn’t answer", () =>
     expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { kind: "question", options: ["Yes", "No"] }))).toEqual(["Don’t answer"]));
 
+  it("turns down an approval that offers options as one, and leaves allowing it to them", () =>
+    expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { options: ["Allow", "Cancel"], request: request("ls") }))).toEqual(["Don’t allow"]));
+
   it("never offers to allow what the computer says takes Face ID", () =>
     expect(labels(asks({ kind: "session", sessionId: "s", approvalId: "a" }, { request: request("ls"), needsFaceId: true }))).toEqual(["Don’t allow"]));
 

@@ -828,6 +828,59 @@ describe("answering what a session asks", () => {
       expect(screen.getByText("That was already answered.")).toBeTruthy();
     });
 
+    it("is its boss’s once that took the session over, and says so", async () => {
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [first] });
+      await open();
+      await toNeed();
+      hub.people.sam!.needs = [];
+      hub.people.sam!.sessions = [session("one", { state: "asking", bossHas: "Sarah" })];
+      await answer("Dismiss");
+      expect(posts("/api/desk/sessions/one/asked/dismiss")).toEqual([]);
+      expect(screen.getByText(/^Sarah has it now\./)).toBeTruthy();
+      expect(screen.queryByText("That was already answered.")).toBeNull();
+    });
+
+    it("is set aside where it stopped on it, though it did again since", async () => {
+      const stalled = asks("stalled:one", { revision: "r1", since: "2026-12-26T09:00:00Z" });
+      const hub = hubOf({ sessions: [session("one")], needs: [stalled] });
+      await open();
+      await toNeed();
+      hub.people.sam!.needs = [{ ...stalled, since: "2026-12-26T09:05:00Z" }];
+      await answer("Not needed");
+      expect(posts("/api/desk/needs/aside")).toHaveLength(1);
+      expect(hub.people.sam!.needs).toEqual([]);
+    });
+
+    it("is set aside as having stopped, never dismissed for what it asks", async () => {
+      const stalled = asks("stalled:one", { ask: "It stopped", revision: "r1" });
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [stalled] });
+      await open();
+      await toNeed();
+      hub.people.sam!.needs = [stalled, second];
+      expect(page().queryByRole("button", { name: "Dismiss" })).toBeNull();
+      await answer("Not needed");
+      expect(posts("/api/desk/sessions/one/asked/dismiss")).toEqual([]);
+      expect(hub.people.sam!.needs).toEqual([second]);
+    });
+
+    it("isn’t dismissed once it was answered from here, on its page or its card", async () => {
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [second] });
+      await open();
+      await toNeed();
+      await answer("Yes");
+      expect(rows(hub)).toEqual(["Yes"]);
+      act(() => hub.change("sam", ({ sessions }) => ({ sessions: sessions.map((s) => ({ ...s, state: "asking" as const })), needs: [second] })));
+      const { show } = await import("./nav");
+      act(() => show("needs"));
+      await pass(700);
+      const card = await screen.findByRole("region", { name: "Delete it all?" });
+      expect(within(card).getByRole("button", { name: "Dismiss" })).toHaveProperty("disabled", true);
+      fireEvent.click(within(card).getByRole("button", { name: "Answer it" }));
+      await pass(700);
+      expect(page().getByRole("button", { name: "Dismiss" })).toHaveProperty("disabled", true);
+      expect(posts("/api/desk/sessions/one/asked/dismiss")).toEqual([]);
+    });
+
     it("stays answered as the app opens again, unless the answer never went in", async () => {
       const hub = await inSession({ state: "asking" }, { needs: [second] });
       await answer("Yes");

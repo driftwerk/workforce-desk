@@ -1,6 +1,6 @@
 import { deskCall } from "./client";
 import type { HubRef } from "./net";
-import type { BossPlanDetail, PlanBudget, Choice, DecideRef, FloorView, PlanKind, UsageChecks, UsageView, WorkUsageView } from "./types";
+import type { AsideOutcome, AsideWhy, BossPlanDetail, PlanBudget, Choice, DecideRef, FloorView, PlanKind, UsageChecks, UsageView, WorkUsageView } from "./types";
 
 export type { Choice } from "./types";
 
@@ -16,6 +16,11 @@ export const floorOf = (hub: HubRef) => ({
   /** What each job, monitor and boss used of the plans, today and this week. */
   workUsage: (): Promise<WorkUsageView> => deskCall(hub, "GET", "/api/desk/usage/work"),
   decide: (at: DecideRef, choice: Choice): Promise<void> => deskCall(hub, "POST", "/api/desk/needs/decide", { at, choice }),
+  /** Sets needs aside for the person, each as it was read: how each went. */
+  setAside: async (needs: readonly { id: string; revision: string }[], why: AsideWhy): Promise<{ id: string; outcome: AsideOutcome }[]> =>
+    (await deskCall<{ needs: { id: string; outcome: AsideOutcome }[] }>(hub, "POST", "/api/desk/needs/aside", { needs, why })).needs,
+  /** Lists again needs the person set aside, by id. */
+  putBack: (needs: readonly string[]): Promise<void> => deskCall(hub, "POST", "/api/desk/needs/aside/undo", { needs }),
   /** The person's answer to a boss's plan (the decide above, for a plan):
    *  the plan as it now is. */
   decidePlan: (at: Extract<DecideRef, { kind: "plan" }>, choice: "allow" | "deny", budget?: PlanBudget | null): Promise<BossPlanDetail> =>

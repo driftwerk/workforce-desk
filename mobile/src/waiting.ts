@@ -1,9 +1,10 @@
 import { needsOn, type FloorNeed } from "../../src/floor/merge";
 import type { Choice, DecideRef, Need, PendingApproval, ShownRequest } from "../../src/hub/types";
 import type { Need as Item, NeedKind } from "../../src/needs/api";
-import { shownOf, type Shown } from "../../src/needs/list";
+import { asideShown, shownOf, type Shown } from "../../src/needs/list";
 import { kindOf as shownKind, rawTitleOf, titleOf as shownTitle } from "../../src/needs/page";
 import { commandIn, plainLine } from "../../src/needs/title";
+import { isLineNeed, isTurnsQuestion } from "../../src/needs/waiting";
 import { KIND_LABEL } from "../../src/needs/words";
 import type { Answered, Desk } from "./live";
 
@@ -78,6 +79,10 @@ export const shownIn = (desks: Readonly<Record<string, Known | undefined>>): Sho
   );
 };
 
+/** What the person set aside lately across `desks`, to list again. */
+export const asideIn = (desks: Readonly<Record<string, Known | undefined>>): Shown[] =>
+  Object.entries(desks).flatMap(([id, desk]) => needsOn(desk?.floor?.setAside ?? [], desk?.offset ?? 0, { hubId: id, local: false, stale: false }).map(asideShown));
+
 /** `shown` as its card and its page have it. */
 export const waitingFor = (shown: Shown, sessions: Desk["sessions"]): Waiting => {
   const { need, item, hubId: computer, since } = shown;
@@ -112,9 +117,11 @@ export const nowAt = (key: string, saw: Waiting | undefined, waiting: readonly W
 /** What a computer lets a phone allow only with Face ID, whatever is asked. */
 const COMPUTER_ONLY: ReadonlySet<DecideRef["kind"]> = new Set(["prompt", "config", "breaker", "plan", "hand", "other"]);
 
-/** Whether it's a question, whose answer is one of its own or in words:
- *  allowing it would answer nothing. */
-const isQuestion = (need: Need): boolean => need.kind === "question" || !!need.options?.length;
+const isQuestion = (need: Need): boolean => need.kind === "question";
+
+/** Whether its answer is one of its own or in words, as an approval's may be
+ *  too: allowing it would answer nothing. */
+const takesItsOwn = (need: Need): boolean => isQuestion(need) || !!need.options?.length;
 
 /** Whether `need` is the question that a session shows in its terminal
  *  (`pending`): one to answer in words or by a choice of its own, unlike a
@@ -123,22 +130,21 @@ export const asksInTerminal = (need: Need, pending: PendingApproval | null | und
   pending?.tool === "Question" && need.who.kind === "session" && need.answer.kind !== "reply" && need.id.endsWith(`:${pending.id}`);
 
 const LINE = "line:";
-const QUESTION = "question:";
-/** What a session that ended its turn, or came to a stop, leaves open. */
-const ENDED = [QUESTION, "stalled:"];
+const STALLED = "stalled:";
 
 /** Where words answer `need`: a question on a session's line, by its id, or
  *  the session itself, as it ended its turn on one. What its terminal still
  *  waits on takes none, whatever it is. */
-export const repliesTo = ({ id, who, answer }: Need): { ask: string } | { session: string } | null => {
+export const repliesTo = (need: Need): { ask: string } | { session: string } | null => {
+  const { id, who, answer } = need;
   if (answer.kind !== "reply" || who.kind !== "session") return null;
   if (id.startsWith(LINE)) return { ask: id.slice(LINE.length) };
-  return ENDED.some((kind) => id.startsWith(kind)) ? { session: who.id } : null;
+  return isTurnsQuestion(need) || id.startsWith(STALLED) ? { session: who.id } : null;
 };
 
 /** Whether `need` is a session's question, to be answered or dismissed as one:
  *  a session that came to a stop may ask something else meanwhile. */
-export const isAsked = ({ id }: Need): boolean => id.startsWith(LINE) || id.startsWith(QUESTION);
+export const isAsked = (need: Need): boolean => isLineNeed(need) || isTurnsQuestion(need);
 
 const named = (id: string, at: string): string => `${id}@${Date.parse(at)}`;
 
@@ -153,13 +159,13 @@ export const isStillAsked = (desk: Known | undefined, asked: string): boolean =>
 const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" | "codex" }> => at.kind === "session" || at.kind === "codex";
 
 /** Whether a session asks for more than the phone knows it can show. */
-export const mayAskMore = (need: Need, at: DecideRef): boolean => isSessions(at) && !isQuestion(need) && !need.request?.whole;
+export const mayAskMore = (need: Need, at: DecideRef): boolean => isSessions(at) && !takesItsOwn(need) && !need.request?.whole;
 
 /** Whether its computer sent none of a request, for being too long. */
 export const tooLongHere = ({ request }: Need): boolean => !!request && !request.whole && !request.revision;
 
 export const phoneMayAllow = (need: Need, at: DecideRef): boolean =>
-  !need.needsFaceId && !isQuestion(need) && !COMPUTER_ONLY.has(at.kind) && !mayAskMore(need, at);
+  !need.needsFaceId && !takesItsOwn(need) && !COMPUTER_ONLY.has(at.kind) && !mayAskMore(need, at);
 
 /** What `choice` answers: allowing a session's request says which one the
  *  person was shown. */

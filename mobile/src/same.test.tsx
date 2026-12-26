@@ -30,6 +30,7 @@ interface Held {
   ahead: number;
   needs: Need[];
   items: Item[];
+  aside: Need[];
 }
 
 const session = (id: string, ask: string, over: Partial<Need> = {}): Need =>
@@ -72,6 +73,10 @@ const PLACES: Held[] = [
       item("done", { title: "All done", state: "answered", settledAt: ago(3) }),
       item("old", { title: "**Waiting on you:** merge `#341`?", since: ago(200) }),
     ],
+    aside: [
+      session("logo", "Keep the **old** logo?", { kind: "question", answer: { kind: "reply" }, since: ago(50) }),
+      session("tax", "With or without tax?", { kind: "question", answer: { kind: "terminal" }, since: ago(7) }),
+    ],
   },
   {
     id: "works",
@@ -83,12 +88,13 @@ const PLACES: Held[] = [
       batch("gone", { since: ago(2, AHEAD) }),
     ],
     items: [decides("gone", { state: "answered", settledAt: ago(-0.1, AHEAD) })],
+    aside: [session("tuesday", "Is Tuesday fine?", { kind: "question", answer: { kind: "reply" }, since: ago(8, AHEAD) })],
   },
 ];
 
 const byPlace = <T,>(of: (place: Held) => T): Record<string, T> => Object.fromEntries(PLACES.map((p) => [p.id, of(p)]));
 
-const floorOf = ({ ahead, needs }: Held) => view({ asOf: ago(0, ahead), needs });
+const floorOf = ({ ahead, needs, aside }: Held) => view({ asOf: ago(0, ahead), needs, setAside: aside });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -197,6 +203,14 @@ it("lists on the phone what the Mac lists of the same places: the same things, c
           [
             "Wants to archive snoozed",
             "Rename the service",
+          ],
+        ],
+        [
+          "Not needed (3)",
+          [
+            "With or without tax?",
+            "Is Tuesday fine?",
+            "Keep the old logo?",
           ],
         ],
       ],
