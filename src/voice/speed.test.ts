@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asSpeed, atSpeed, FASTEST, knownSpeeds, NORMAL, SLOWEST, speedLabel, stepped, withSpeed } from "./speed";
+import { asSpeed, atSpeed, FASTEST, knownSpeeds, NORMAL, SLOWEST, speedLabel, stepped } from "./speed";
 
 describe("an agent's speed", () => {
   it("is kept on the slider's grid, from the slowest to the fastest", () => {
@@ -21,13 +21,6 @@ describe("an agent's speed", () => {
   it("is read from a file as kept, none at the voice's own pace", () => {
     expect(knownSpeeds({ "local/sarah": 0.7, "local/atlas": 1, "dw/allan": 7, "x/y": "fast" })).toEqual({ "local/sarah": 0.7, "dw/allan": FASTEST });
     expect(knownSpeeds(undefined)).toEqual({});
-  });
-
-  it("is set for one agent, and dropped at the voice's own pace", () => {
-    const speeds = { "local/sarah": 0.7, "local/atlas": 1.25 };
-    expect(withSpeed(speeds, "local/sarah", 0.5)).toEqual({ "local/sarah": 0.5, "local/atlas": 1.25 });
-    expect(withSpeed(speeds, "local/sarah", NORMAL)).toEqual({ "local/atlas": 1.25 });
-    expect(withSpeed({}, "dw/allan", 0.77)).toEqual({ "dw/allan": 0.75 });
   });
 
   it("goes with the voice it's spoken in, and not at the voice's own pace", () => {

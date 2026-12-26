@@ -3,12 +3,13 @@
 // read its subtitles.
 
 import type { RichHost } from "@workforce/rich";
-import type { Agent, HubAccount } from "../chat/types";
+import type { HubAccount } from "../chat/types";
 import { pairedHub } from "../hub/net";
 import { fileUrl, invoke } from "../platform";
 import { useSettings } from "../settings/store";
 import { tryVoice, type Hearing } from "../voice/api";
-import { hearingIn, voiceFor } from "../voice/route";
+import { spokenVoiceOf } from "../voice/choices";
+import { hearingIn } from "../voice/route";
 
 /** The most a subtitle file may be: hours of cues, with room to spare. */
 export const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
@@ -21,8 +22,7 @@ export const speakAs =
   (key: string, play: typeof tryVoice = tryVoice) =>
   async (text: string): Promise<void> => {
     const [hubId, ...rest] = key.split("/");
-    const { agentVoices, defaultVoice, voiceSpeeds } = useSettings.getState();
-    const voice = voiceFor({ hubId: hubId!, id: rest.join("/") } as Agent, agentVoices, defaultVoice, voiceSpeeds);
+    const voice = spokenVoiceOf({ hubId: hubId!, id: rest.join("/") });
     // Kokoro, Desk's own voice, speaks English only.
     if (voice.provider === "kokoro") throw new Error("This agent's voice speaks English only. Choose another in Settings → Voice.");
     const problem = await play(voice, text);

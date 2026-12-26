@@ -36,6 +36,7 @@ import { SealedMemory } from "./SealedMemory";
 import { SEALED_FEATURE } from "./sealed";
 import { ActsOnItsOwn } from "./ActsOnItsOwn";
 import { VoiceCard, VoiceDialog } from "./VoiceDialog";
+import { chooseVoice, forgetVoiceOf, useVoiceChoices } from "../voice/choices";
 import { VoiceSpeed } from "./VoiceSpeed";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
@@ -633,18 +634,17 @@ function ThinkingElsewhere({ agent, hub }: { agent: Agent; hub: HubAccount | und
 
 function Sound({ agent, local }: { agent: Agent; local: boolean }) {
   const desk = useDesk((s) => s.hub);
-  const { agentVoices, defaultVoice, set } = useSettings();
+  const { agentVoices, defaultVoice, voiceSpeeds } = useVoiceChoices();
   const key = agentKey(agent);
   const own = agentVoices[key] ?? null;
-  const speed = useSettings((s) => s.voiceSpeeds[key] ?? NORMAL);
+  const speed = voiceSpeeds[key] ?? NORMAL;
   const hearsMore = useSettings((s) => s.multilingual.includes(key));
   const learning = useSettings((s) => s.learning[key] ?? null);
   const talkingHead = useSettings((s) => s.talkingHead);
   const [choosing, setChoosing] = useState(false);
 
   const choose = async (spec: VoiceSpec | null) => {
-    const { [key]: _was, ...others } = useSettings.getState().agentVoices;
-    set({ agentVoices: spec ? { ...others, [key]: spec } : others });
+    chooseVoice(key, spec);
     if (local && desk) {
       try {
         await setAgentVoice(desk, agent.id, spec ?? defaultVoice);
@@ -793,6 +793,7 @@ function Remove({ agent }: { agent: Agent }) {
     setProblem(null);
     try {
       await desk.deleteAgent(agent.id);
+      forgetVoiceOf(agent.id);
       dropDrafts(agentKey(agent));
       forget(agentKey(agent));
       await refreshRoster();

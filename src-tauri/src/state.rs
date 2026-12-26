@@ -180,10 +180,14 @@ impl StateStore {
     }
 
     /// The hub's value (none: it has no such key), taken unless this one has
-    /// changed here and the hub hasn't been told. True when taken.
+    /// changed here and the hub doesn't have the change. True when taken.
     pub fn adopt(&self, key: &str, from_hub: Option<(Value, Option<String>)>) -> bool {
         let mut entries = self.entries.lock().expect("entries");
-        if entries.get(key).is_some_and(|e| e.dirty) {
+        let hubs = from_hub.as_ref().map(|(value, _)| value);
+        if entries
+            .get(key)
+            .is_some_and(|e| e.dirty && Some(&e.value) != hubs)
+        {
             return false;
         }
         match from_hub {
@@ -305,6 +309,15 @@ mod tests {
         assert_eq!(store.get("ui.main").unwrap().value, json!("hubs"));
         assert!(store.adopt("ui.main", None));
         assert!(store.get("ui.main").is_none());
+    }
+
+    #[test]
+    fn a_change_the_hub_already_has_is_taken_from_it_by_another_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = reopen(&dir.path().join("s.json"));
+        store.put("voice.default", json!({"provider": "kokoro"}));
+        assert!(store.adopt("voice.default", Some((json!({"provider": "kokoro"}), None))));
+        assert!(!store.get("voice.default").unwrap().dirty);
     }
 
     #[test]

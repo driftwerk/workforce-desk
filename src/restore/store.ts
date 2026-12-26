@@ -71,6 +71,7 @@ export class DeskStateStore {
   private entries = new Map<string, StateEntry>();
   private watchers = new Map<string, Set<(value: unknown) => void>>();
   private subscribers = new Set<Subscriber>();
+  private readers = new Set<() => void>();
   private hub: HubState | null = null;
   /** Whether the hub has a state store: unknown until it's asked. */
   hubHas: "unknown" | "no" | "yes" = "unknown";
@@ -128,6 +129,12 @@ export class DeskStateStore {
     const s = { prefix, f };
     this.subscribers.add(s);
     return () => this.subscribers.delete(s);
+  }
+
+  /** Called each time the hub's values have been read and taken. */
+  onRead(f: () => void): () => void {
+    this.readers.add(f);
+    return () => this.readers.delete(f);
   }
 
   private changed(key: string, value: unknown, origin: ChangeOrigin) {
@@ -235,6 +242,34 @@ export class DeskStateStore {
       await this.take(r.key, r.value, r.updatedAt);
     }
     await this.send();
+    for (const f of this.readers) f();
+  }
+
+  /** Gives the hub each of `values` (keys under `prefix`), in order, that
+   *  neither it nor this computer has, kept here once the hub has it: one
+   *  chosen on either side meanwhile stays. True once the hub has them and
+   *  every change made here before; false when it couldn't be told. */
+  fill(prefix: string, values: readonly { key: string; value: unknown }[]): Promise<boolean> {
+    const filled = this.sending.then(() => this.fillNow(prefix, values));
+    this.sending = filled.then(() => undefined);
+    return filled;
+  }
+
+  private async fillNow(prefix: string, values: readonly { key: string; value: unknown }[]): Promise<boolean> {
+    const hub = this.hub;
+    if (!hub || !(await this.sendNow())) return false;
+    try {
+      const theirs = new Set((await hub.list(prefix)).flatMap((r) => (r.value === null ? [] : [r.key])));
+      for (const { key, value } of values) {
+        if (theirs.has(key) || this.entries.has(key)) continue;
+        const { updatedAt } = await hub.put(key, value);
+        if (!this.pending.has(key)) await this.take(key, value, updatedAt);
+      }
+      return true;
+    } catch (e) {
+      console.warn(`couldn't give the hub its ${prefix} values yet:`, e);
+      return false;
+    }
   }
 
   /** A change the hub announced (null: removed). */
@@ -264,20 +299,21 @@ export class DeskStateStore {
   }
 
   private send(): Promise<void> {
-    this.sending = this.sending.then(() => this.sendNow());
+    this.sending = this.sending.then(async () => void (await this.sendNow()));
     return this.sending;
   }
 
-  private async sendNow(): Promise<void> {
+  /** Whether the hub was told everything that was waiting. */
+  private async sendNow(): Promise<boolean> {
     const hub = this.hub;
-    if (!hub || this.hubHas !== "yes") return;
+    if (!hub || this.hubHas !== "yes") return false;
     for (const key of [...this.removed]) {
       try {
         await hub.remove(key);
         this.removed.delete(key);
       } catch (e) {
         if (routeMissing(e)) this.removed.delete(key);
-        else return; // The hub is away: tried again when it's back.
+        else return false; // The hub is away: tried again when it's back.
       }
     }
     for (const key of [...this.pending]) {
@@ -295,8 +331,9 @@ export class DeskStateStore {
         this.pending.add(key);
         if (routeMissing(err)) this.hubHas = "no";
         else console.warn(`couldn't save ${key} on the hub:`, err);
-        return;
+        return false;
       }
     }
+    return true;
   }
 }

@@ -1,65 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubError, stateRows } from "../hub/client";
-import { DeskStateStore, stable, STATE_PREFIXES, type HubState, type LocalState, type StateEntry } from "./store";
-
-
-/** Desk's file, as the native side keeps it (adopt refuses a dirty key). */
-const fakeFile = (initial: Record<string, StateEntry> = {}) => {
-  const entries: Record<string, StateEntry> = structuredClone(initial);
-  const local: LocalState & { entries: typeof entries; flushes: number } = {
-    entries,
-    flushes: 0,
-    load: vi.fn(async () => structuredClone(entries)),
-    put: vi.fn(async (key, value) => {
-      entries[key] = { value, updatedAt: entries[key]?.updatedAt ?? null, dirty: true };
-    }),
-    remove: vi.fn(async (key) => {
-      delete entries[key];
-    }),
-    synced: vi.fn(async (key, value, updatedAt) => {
-      if (entries[key] && stable(entries[key].value) === stable(value)) entries[key] = { value, updatedAt, dirty: false };
-    }),
-    adopt: vi.fn(async (key, value, updatedAt) => {
-      if (entries[key]?.dirty) return false;
-      if (value === null) delete entries[key];
-      else entries[key] = { value, updatedAt, dirty: false };
-      return true;
-    }),
-    flush: vi.fn(async () => {
-      local.flushes += 1;
-    }),
-  };
-  return local;
-};
-
-/** A hub with a state store (or, with `missing`, one without the route). */
-const fakeHub = (rows: Record<string, unknown> = {}, missing = false) => {
-  const kept = new Map(Object.entries(rows).map(([k, v]) => [k, { value: v, updatedAt: "t0" }]));
-  let n = 0;
-  let down = false;
-  const no = () => new HubError(404, "This version of Desk can’t do that yet. Update Desk to use it.");
-  const hub: HubState & { kept: typeof kept; setDown: (d: boolean) => void } = {
-    kept,
-    setDown: (d) => (down = d),
-    list: vi.fn(async (prefix: string) => {
-      if (missing) throw no();
-      if (down) throw new TypeError("Load failed");
-      return [...kept].filter(([k]) => k.startsWith(prefix)).map(([key, e]) => ({ key, ...e }));
-    }),
-    put: vi.fn(async (key: string, value: unknown) => {
-      if (missing) throw no();
-      if (down) throw new TypeError("Load failed");
-      const updatedAt = `t${++n}`;
-      kept.set(key, { value, updatedAt });
-      return { updatedAt };
-    }),
-    remove: vi.fn(async (key: string) => {
-      if (down) throw new TypeError("Load failed");
-      kept.delete(key);
-    }),
-  };
-  return hub;
-};
+import { fakeFile, fakeHub } from "./testing";
+import { DeskStateStore, STATE_PREFIXES } from "./store";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -84,7 +26,7 @@ describe("Desk's state store", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(hub.put).toHaveBeenCalledTimes(1);
     expect(hub.kept.get("ui.main")?.value).toEqual({ view: "floor" });
-    expect(file.entries["ui.main"]).toMatchObject({ dirty: false, updatedAt: "t1" });
+    expect(file.entries["ui.main"]).toMatchObject({ dirty: false, updatedAt: "t01" });
   });
 
   it("an unchanged value is no change", async () => {
@@ -280,5 +222,47 @@ describe("Desk's state store", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(s.get("draft.dm.a")).toBeUndefined();
     expect(file.entries["draft.dm.a"]).toBeUndefined();
+  });
+
+  it("tells once the hub's values are read and taken, each time", async () => {
+    const s = new DeskStateStore(fakeFile());
+    const hub = fakeHub({ "ui.main": { view: "floor" } });
+    const seen: unknown[] = [];
+    const stop = s.onRead(() => seen.push(s.get("ui.main")));
+    hub.setDown(true);
+    await s.connect(hub);
+    expect(seen).toEqual([]);
+    hub.setDown(false);
+    await s.connect(hub);
+    await s.connect(hub);
+    stop();
+    await s.connect(hub);
+    expect(seen).toEqual([{ view: "floor" }, { view: "floor" }]);
+  });
+
+  it("gives the hub only what neither side has, after what was changed here", async () => {
+    const file = fakeFile();
+    const s = new DeskStateStore(file);
+    const hub = fakeHub({ "ui.theirs": "hub's", "ui.unset": null });
+    await s.connect(hub);
+    s.set("ui.mine", "chosen");
+    const values = ["ui.theirs", "ui.mine", "ui.unset", "ui.new"].map((key) => ({ key, value: "given" }));
+    expect(await s.fill("ui.", values)).toBe(true);
+    expect(Object.fromEntries([...hub.kept].map(([k, e]) => [k, e.value]))).toEqual({ "ui.theirs": "hub's", "ui.mine": "chosen", "ui.unset": "given", "ui.new": "given" });
+    expect(vi.mocked(hub.put).mock.calls.map(([k]) => k)).toEqual(["ui.mine", "ui.unset", "ui.new"]);
+    expect(file.entries["ui.new"]).toMatchObject({ value: "given", dirty: false });
+  });
+
+  it("keeps nothing it couldn't give the hub, and says so", async () => {
+    const file = fakeFile();
+    const s = new DeskStateStore(file);
+    const values = [{ key: "ui.a", value: 1 }];
+    expect(await s.fill("ui.", values)).toBe(false);
+    const hub = fakeHub();
+    await s.connect(hub);
+    hub.setDown(true);
+    expect(await s.fill("ui.", values)).toBe(false);
+    expect(s.get("ui.a")).toBeUndefined();
+    expect(file.entries).toEqual({});
   });
 });

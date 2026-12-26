@@ -343,5 +343,7 @@ export async function setAgentConversation(hub: DeskHub, id: string, model: stri
 }
 
 export async function setAgentVoice(hub: DeskHub, id: string, voice: { provider: string; model?: string; voice?: string }): Promise<void> {
-  await hub.saveAgentConfig(id, withVoice(await hub.agentConfig(id), voice));
+  const config = await hub.agentConfig(id);
+  const spoken = withVoice(config, voice);
+  if (spoken !== config) await hub.saveAgentConfig(id, spoken);
 }

@@ -6,7 +6,9 @@ import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { invoke, loadSettings, saveSettings, type Settings } from "../platform";
 import { AddVoiceById, linkWithoutId, voiceIdFrom } from "./AddVoiceById";
-import { addCustomVoice, removeCustomVoice, repairVoice, useSettings } from "./store";
+import { deskState } from "../restore/boot";
+import { addCustomVoice, followVoiceChoices, removeCustomVoice, useVoiceChoices } from "../voice/choices";
+import { repairVoice, useSettings } from "./store";
 import { providerById, withCustom, type VoiceLookup } from "./voiceCatalog";
 
 vi.mock("../platform", async (original) => ({
@@ -30,6 +32,7 @@ const lookUp = (id: string) => {
   fireEvent.click(screen.getByRole("button", { name: "Look it up" }));
 };
 
+let stop = () => {};
 beforeEach(async () => {
   vi.mocked(invoke).mockReset();
   vi.mocked(saveSettings).mockClear();
@@ -46,9 +49,14 @@ beforeEach(async () => {
   } as Partial<Settings> as Settings);
   useSettings.setState({ loaded: false });
   await useSettings.getState().load();
+  stop = followVoiceChoices();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  for (const { key } of deskState.list("voice.")) deskState.remove(key);
+  stop();
+});
 
 describe("Use a voice ID", () => {
   it("names a voice the provider has, plays it, and adds it under that name", async () => {
@@ -112,19 +120,17 @@ describe("Use a voice ID", () => {
 });
 
 describe("voices added by id", () => {
-  it("are saved with Desk's settings, per provider, and can be removed", () => {
+  it("are kept per provider, the newest last, and can be removed", () => {
     addCustomVoice("elevenlabs", { id: CLONE, name: "My clone" });
     addCustomVoice("fish_audio", { id: "abc", name: "Narrator" });
-    expect(saveSettings).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        customVoices: { elevenlabs: [{ id: CLONE, name: "My clone" }], fish_audio: [{ id: "abc", name: "Narrator" }] },
-      }),
-    );
+    expect(useVoiceChoices.getState().customVoices).toEqual({ elevenlabs: [{ id: CLONE, name: "My clone" }], fish_audio: [{ id: "abc", name: "Narrator" }] });
     // Adding it again renames it rather than listing it twice.
     addCustomVoice("elevenlabs", { id: CLONE, name: "Clone" });
-    expect(useSettings.getState().customVoices.elevenlabs).toEqual([{ id: CLONE, name: "Clone" }]);
+    expect(useVoiceChoices.getState().customVoices.elevenlabs).toEqual([{ id: CLONE, name: "Clone" }]);
     removeCustomVoice("elevenlabs", CLONE);
-    expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({ customVoices: { fish_audio: [{ id: "abc", name: "Narrator" }] } }));
+    expect(useVoiceChoices.getState().customVoices).toEqual({ fish_audio: [{ id: "abc", name: "Narrator" }] });
+    expect(deskState.get(`voice.custom.elevenlabs.${CLONE}`)).toEqual({ removed: true });
+    expect(saveSettings).not.toHaveBeenCalled();
   });
 
   it("follow the provider's own voices in its list", () => {
@@ -142,7 +148,7 @@ describe("voices added by id", () => {
         title="How Ledger sounds"
         who="Ledger"
         current={null}
-        defaultVoice={useSettings.getState().defaultVoice}
+        defaultVoice={useVoiceChoices.getState().defaultVoice}
         onUse={onUse}
         onClose={() => {}}
       />,
@@ -166,7 +172,7 @@ describe("voices added by id", () => {
         title="How Ledger sounds"
         who="Ledger"
         current={null}
-        defaultVoice={useSettings.getState().defaultVoice}
+        defaultVoice={useVoiceChoices.getState().defaultVoice}
         onUse={vi.fn()}
         onClose={() => {}}
       />,
@@ -174,7 +180,7 @@ describe("voices added by id", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use a voice ID" }));
     lookUp("0123456789abcdef0123456789abcdef");
     fireEvent.click(await screen.findByRole("button", { name: "Add voice" }));
-    expect(useSettings.getState().customVoices.fish_audio).toEqual([{ id: "0123456789abcdef0123456789abcdef", name: "Narrator" }]);
+    expect(useVoiceChoices.getState().customVoices.fish_audio).toEqual([{ id: "0123456789abcdef0123456789abcdef", name: "Narrator" }]);
     expect(screen.getByRole("radio", { name: /Narrator/ }).getAttribute("aria-checked")).toBe("true");
   });
 

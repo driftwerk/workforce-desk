@@ -1,9 +1,9 @@
 import { agentKey } from "../chat/types";
 import { useDeskJobs, type DeskAnswer, type DeskJob } from "../hub/deskJobs";
 import { useSettings } from "../settings/store";
+import { setSpeed, speedOf } from "./choices";
 import { voiceEngine } from "./engines";
 import { asSpeed, FASTEST, SLOWEST, stepped, type Step } from "./speed";
-import { setSpeed, speedOf } from "./useVoice";
 
 const JOBS = "/api/me/desk-voice-jobs";
 
@@ -21,7 +21,7 @@ const asked = (input: unknown): { speed: number } | { change: Step } | null => {
 const refused = (error: string): DeskAnswer => ({ ok: false, body: { error } });
 
 /** Desk's answer to `job` from hub `hub`: agent `hub/agent` speaks at the
- *  speed asked for from now on, kept in Desk's settings. */
+ *  speed asked for from now on, kept with Desk's other voice choices. */
 export const answerVoiceJob = async (hub: string, job: VoiceJob): Promise<DeskAnswer> => {
   if (job.kind !== "speed") return refused("This Desk can't do that: it may need updating.");
   const want = asked(job.input);

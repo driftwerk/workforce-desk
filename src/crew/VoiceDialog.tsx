@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useDesk } from "../hub/store";
 import type { VoiceSpec } from "../platform";
 import { AddVoiceById } from "../settings/AddVoiceById";
-import { addCustomVoice, removeCustomVoice, useSettings } from "../settings/store";
+import { addCustomVoice, removeCustomVoice, useVoiceChoices } from "../voice/choices";
 import { providerById, sampleLine, voicesOf, withCustom, VOICE_PROVIDERS, type VoiceChoice } from "../settings/voiceCatalog";
 import { tryVoice } from "../voice/api";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
@@ -38,7 +38,7 @@ export function useVoices(provider: string): { voices: VoiceChoice[]; problem: s
       live = false;
     };
   }, [provider]);
-  const custom = useSettings((s) => s.customVoices[provider]);
+  const custom = useVoiceChoices((s) => s.customVoices[provider]);
   // Never another provider's voices: picking one would save it under this one.
   return state.of === provider
     ? { voices: withCustom(state.voices, custom), problem: state.problem }

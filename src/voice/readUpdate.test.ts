@@ -9,6 +9,7 @@ import type { Agent, ChatMessage } from "../chat/types";
 import { deskCall, HubError } from "../hub/client";
 import type { VoiceSpec } from "../platform";
 import { useSettings } from "../settings/store";
+import { useVoiceChoices } from "./choices";
 import { QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { CALL_WAIT_MS, readUpdate, REPLY_SILENCE_MS, SAYING_MAX_MS, setSpoken, spokenOf, stopSaying, testUpdate, useVoice, type Heard } from "./useVoice";
@@ -48,7 +49,8 @@ beforeEach(() => {
   at(12);
   vi.mocked(invoke).mockClear();
   vi.mocked(deskCall).mockReset().mockResolvedValue({ speech: "Release four is merged." });
-  useSettings.setState({ voice: true, spokenUpdates: {}, agentVoices: {}, defaultVoice: fish, voiceSpeeds: {} });
+  useSettings.setState({ voice: true, spokenUpdates: {} });
+  useVoiceChoices.setState({ agentVoices: {}, defaultVoice: fish, voiceSpeeds: {} });
   useVoiceStore.setState({ status: { state: "listening", conversation: null }, aside: null });
   useMic.setState(QUIET);
   useChat.setState({ hubFeatures: { [hub.id]: new Set([SPEECH_FEATURE]) }, conversations: {} });
@@ -95,7 +97,7 @@ describe("an agent's updates said aloud", () => {
   });
 
   it("says it in the voice chosen for updates, at the agent's own speed, and without its name when it says so", async () => {
-    useSettings.setState({ voiceSpeeds: { "hub-1/allan": 0.75 } });
+    useVoiceChoices.setState({ voiceSpeeds: { "hub-1/allan": 0.75 } });
     speaks(allan, { voice: heart, name: false });
     readUpdate(hub, allan, "update", update("finished"), "finished");
     await settle();

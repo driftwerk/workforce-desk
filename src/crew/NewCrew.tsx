@@ -5,6 +5,7 @@ import type { VoiceSpec } from "../platform";
 import { BrainDialog } from "../providers/BrainDialog";
 import { useProviderList } from "../providers/store";
 import { useSettings } from "../settings/store";
+import { chooseVoice, useVoiceChoices } from "../voice/choices";
 import { Dialog } from "../ui/Dialog";
 import { BrainCard } from "./BrainCard";
 import { brainReady, newAgentBrain, type Brain } from "./brain";
@@ -22,7 +23,8 @@ import { NEW_CREW_LINE } from "../shell/newLines";
 export function NewCrew({ onClose }: { onClose: () => void }) {
   const { hub, fail, openRoom } = useDesk();
   const { roster, refreshRoster, openDm } = useChat();
-  const { newAgent, defaultVoice, agentVoices, set } = useSettings();
+  const newAgent = useSettings((s) => s.newAgent);
+  const defaultVoice = useVoiceChoices((s) => s.defaultVoice);
   const { providers, loaded } = useProviderList({ fresh: true });
   const [name, setName] = useState("");
   const [purpose, setPurpose] = useState("");
@@ -58,7 +60,7 @@ export function NewCrew({ onClose }: { onClose: () => void }) {
       }
       // All of them in one go, or none of them: see `createLocalAgent`.
       id = await createLocalAgent(hub, who, purpose, brain ?? newAgentBrain(newAgent, []), taken, voice ?? defaultVoice);
-      if (voice) set({ agentVoices: { ...agentVoices, [`local/${id}`]: voice } });
+      if (voice) chooseVoice(`local/${id}`, voice);
     } catch (err) {
       setBusy(false);
       if (err instanceof NotSetUp) {

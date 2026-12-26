@@ -106,6 +106,9 @@ export interface Settings {
   /** How new agents think: a provider, and optionally a model and effort
    *  of it (its defaults otherwise); null for whichever plan is connected. */
   newAgent: BrainChoice | null;
+  /** This and the settings' other voice choices (`agentVoices`,
+   *  `customVoices`, `voiceSpeeds`) are as an older Desk kept them, saved
+   *  back unchanged for one: Desk keeps them on the hub (voice/choices.ts). */
   defaultVoice: VoiceSpec;
   /** Agents' own voices, by agent key. */
   agentVoices: Record<string, VoiceSpec>;
@@ -153,6 +156,9 @@ export interface Settings {
   /** The groups and names above were handed to the local hub, which keeps
    *  them from then on; they stay here for a hub that can't. */
   layoutOnHub?: boolean;
+  /** The voice choices above were moved to this computer's hub, which keeps
+   *  them from then on. */
+  voicesOnHub?: boolean;
   /** Emoticons typed in a message (`<3`, `:)`) become emoji; older files
    *  have none (on). */
   emoticons?: boolean;
