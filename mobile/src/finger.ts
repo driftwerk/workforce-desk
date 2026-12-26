@@ -8,6 +8,9 @@ const STILL_MS = 600;
 const FRAME_MS = 100;
 /** Events as late as each other by less than this are equally late. */
 const LATE_MS = 50;
+/** How long before it was heard an event may have been made, by a clock ahead
+ *  of the page's: more than one is heard late by. */
+const UNSURE_MS = 1_000;
 
 /** A button as it stands: what it asks and where, and since when it has
  *  stood still, once it has. Another one each time it moves. */
@@ -42,21 +45,24 @@ export const stands = (at: string, end: number): Stood => {
  *  was made as long before, unless others over longer than a double tap were
  *  equally late: then it's their clock, which a phone that slept can have
  *  left behind. One heard sooner than that clock allows says it was put
- *  forward: to right, or to ahead of the page's, when nothing tells how late
- *  that one was, nor any made as soon after it as a double tap. */
+ *  forward: to right, or to ahead of the page's. Then nothing tells how late
+ *  one was, as the clock may have moved again: the first, and any as soon
+ *  after it as a double tap, may be of any time, and later ones older than
+ *  they say. */
 const madeBy = (): ((e: Event) => number) => {
   let run = { since: 0, late: 0 };
   let behind = 0;
-  let ahead: number | null = null;
+  let jumped = 0;
   return (e) => {
     const now = performance.now();
     const late = now - e.timeStamp;
+    const wasAhead = behind <= -LATE_MS;
     if (Math.abs(late - run.late) >= LATE_MS) run = { since: now, late };
     if (now - run.since >= STILL_MS) behind = run.late;
-    if (ahead !== null && now - ahead >= STILL_MS) ahead = null;
-    else if (late < Math.min(behind, 0) - LATE_MS) ahead ??= now;
     if (late < behind - LATE_MS) behind = Math.min(late, 0);
-    return ahead === null ? e.timeStamp + behind : -Infinity;
+    if (behind > -LATE_MS) return e.timeStamp + behind;
+    if (!wasAhead) jumped = now;
+    return now - jumped < STILL_MS ? -Infinity : Math.min(e.timeStamp + behind, now - UNSURE_MS);
   };
 };
 const touchMade = madeBy();
