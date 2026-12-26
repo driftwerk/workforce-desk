@@ -21,7 +21,7 @@ describe("the notices", () => {
 
   it("name whose work the phone fetches and has in it", () => {
     const all = NOTICES.flatMap((n) => n.pieces.map((p) => p.text)).join("");
-    for (const name of ["Silero VAD", "Parakeet TDT-CTC 110M", "Kokoro-82M", "sherpa-onnx", "ONNX Runtime"]) expect(all).toContain(name);
+    for (const name of ["lexicon-en-us.txt", "Silero VAD", "Parakeet TDT-CTC 110M", "Kokoro-82M", "sherpa-onnx", "ONNX Runtime"]) expect(all).toContain(name);
     expect(NOTICES.filter((n) => n.kind === "heading").map((n) => n.pieces[0]!.text)).toEqual(["Models Desk downloads", "The speech library in Desk"]);
   });
 });
