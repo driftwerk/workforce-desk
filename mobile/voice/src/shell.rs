@@ -478,6 +478,7 @@ impl Shell {
         now.append(&mut self.left);
         while let Some(input) = given.recv().await {
             if let Input::Person(Person::Typed(message)) = input {
+                now.retain(|had| had.id != message.id);
                 now.push(message);
             }
         }

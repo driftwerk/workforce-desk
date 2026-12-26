@@ -322,6 +322,18 @@ async fn an_end_turns_the_microphone_off_at_once_and_gives_the_messages_back() {
     assert_eq!(test.view().agent, "ada");
 }
 
+#[tokio::test]
+async fn one_sent_again_as_it_ends_is_given_back_once() {
+    let mut test = Test::new();
+    let again = typed("Again.");
+    test.starts("scout", vec![again.clone().not_sent()], &[])
+        .unwrap();
+    test.talks.end();
+    test.talks.asks(Person::Typed(again)).unwrap();
+    test.comes_to(Phase::Ended).await;
+    assert_eq!(test.saved(), [("Again.".to_owned(), Standing::Waiting)]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_start_follows_the_first_or_is_refused() {
     let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
