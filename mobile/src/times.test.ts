@@ -1,0 +1,36 @@
+import { expect, it } from "vitest";
+import type { TalkTimes } from "./native";
+import { seconds, usual, waitedIn } from "./times";
+
+const times = (change: Partial<TalkTimes> = {}): TalkTimes => ({
+  on: "2026-01-05",
+  words: 700,
+  decided: 600,
+  judged: null,
+  sent: 710,
+  kept: 900,
+  firstWords: 1_500,
+  firstSentence: 1_800,
+  firstSound: 2_100,
+  isInterrupted: false,
+  ...change,
+});
+
+it("says how long they waited, and what for", () => {
+  expect(waitedIn(times())).toEqual({ on: "2026-01-05", whole: 2_100, parts: { finishing: 700, sending: 200, agent: 900, voice: 300 } });
+});
+
+it("counts a step nobody told of to the one after it", () => {
+  expect(waitedIn(times({ sent: null, kept: null }))?.parts).toEqual({ finishing: 700, agent: 1_100, voice: 300 });
+});
+
+it("leaves out one whose answer was never heard", () => {
+  expect(waitedIn(times({ firstSound: null }))).toBeNull();
+});
+
+it("goes by the middle, which one slow answer doesn’t move", () => {
+  const waits = [2_000, 2_200, 9_000].map((firstSound) => waitedIn(times({ firstSound }))!);
+  expect(usual(waits).whole).toBe(2_200);
+  expect(usual(waits.slice(0, 2)).whole).toBe(2_100);
+  expect(seconds(2_140)).toBe("2.1\u00a0s");
+});

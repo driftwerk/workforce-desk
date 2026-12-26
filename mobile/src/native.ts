@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { once } from "../../src/hub/broker";
-import type { Outbox, Outgoing } from "./outbox";
+import { unframe } from "../../src/hub/net";
+import type { Carried, Outbox, Outgoing } from "./outbox";
 
 /** Where the link to a computer stands, as the app's native side has it. */
 export type LinkState =
@@ -53,7 +54,7 @@ export type Pairing =
 
 /** What is kept of a place, a computer or a workspace, encrypted, on the
  *  native side. */
-export type SavedName = "desk" | "chat" | "outbox";
+export type SavedName = "desk" | "chat" | "outbox" | "line" | "drafts" | "parcels";
 
 const listening = <T>(heard: (said: T) => void): Channel<T> => new Channel<T>(heard);
 
@@ -237,6 +238,58 @@ export const readSaved = (place: string, name: SavedName): Promise<string | null
 export const writeSaved = (place: string, name: SavedName, value: string): Promise<void> =>
   invoke("saved_write", { place, name, value }, { headers: once() });
 
+/** Where the person attaches something from. */
+export type AttachFrom = "photos" | "camera" | "files" | "paste";
+
+/** What the person attached: the native side has it, until it's dropped. */
+export interface Attached {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** A small picture of it, as a `data:` address. */
+  preview: string | null;
+}
+
+export interface Unfit {
+  name: string;
+  why: "tooBig" | "empty" | "unreadable" | "tooManyPixels" | "tooMany";
+}
+
+/** What came of the person choosing what to attach: nothing, when they changed
+ *  their mind. */
+export type Chosen = { type: "attached"; files: Attached[]; refused: Unfit[] } | { type: "noCamera" };
+
+export const pickFiles = (place: string, from: AttachFrom, most: number, bytes: number): Promise<Chosen> =>
+  invoke("files_pick", { place, from, most, bytes }, { headers: once() });
+
+/** Whether a picture or a file was copied. */
+export const canPasteFiles = (): Promise<boolean> => invoke("files_pasteable");
+
+export const dropFiles = (place: string, files: string[]): Promise<void> => invoke("files_drop", { place, files });
+
+/** Deletes what was attached at `place` but for `files`. */
+export const keepOnlyFiles = (place: string, files: string[]): Promise<void> => invoke("files_keep_only", { place, files });
+
+/** What came of giving a place a file: `gone`, the phone has it no more;
+ *  `later`, it may be asked again, as a place shows a file nowhere until a
+ *  message has it, and whether the place `answered`. */
+export type Upload = { type: "done"; file: Carried } | { type: "refused"; status: number; words: string | null } | { type: "tooOld" | "gone" } | { type: "later"; answered: boolean };
+
+export const uploadFile = (place: string, agent: string, { id, name, type }: Attached): Promise<Upload> =>
+  invoke("file_upload", { place, agent, file: id, name, kind: type }, { headers: once() });
+
+/** Shows the person what they attached, until they close it. */
+export const showAttached = (place: string, { id, name }: Attached): Promise<void> => invoke("file_show", { place, file: id, name }, { headers: once() });
+
+/** A file of a conversation, of no more than `most` bytes. */
+export const readFile = async (place: string, agent: string, artifact: string, most: number): Promise<Response> =>
+  unframe(await invoke("file_read", { place, agent, artifact, most }));
+
+/** Shows the person a file of a conversation, until they close it. */
+export const openFile = (place: string, agent: string, { artifact_id: artifact, filename: name }: Carried): Promise<void> =>
+  invoke("file_open", { place, agent, artifact, name }, { headers: once() });
+
 /** Why a spoken conversation is paused. */
 export type TalkPause =
   | "phoneCall"
@@ -314,12 +367,12 @@ const UNANSWERED_MS = 500;
 const AGAIN_MS = 1_000;
 
 let count = 0;
-let asked: { ask: TalkAsk & { at: number }; done: () => void; isRefused: (why: string) => void }[] = [];
+let asked: { ask: (TalkAsk | { what: "end" }) & { at: number }; done: () => void; isRefused: (why: string) => void }[] = [];
 
 /** Asks for `ask`, and again for all that wasn't answered yet: what is asked
  *  for may arrive in another order, or not at all. None has to be waited
  *  for. Resolves once it was answered, or the conversation is over. */
-const asksTalk = (ask: TalkAsk): Promise<void> =>
+const asksTalk = (ask: TalkAsk | { what: "end" }): Promise<void> =>
   new Promise((done, isRefused) => {
     asked = [...asked, { ask: { ...ask, at: ++count }, done, isRefused }];
     asksAgain(UNANSWERED_MS);
@@ -329,7 +382,11 @@ const asksTalk = (ask: TalkAsk): Promise<void> =>
 const saysAsked = async (): Promise<void> => {
   const at = count;
   try {
-    await invoke("talk_asks", { page: PAGE, asks: asked.map((a) => a.ask) }, { headers: once() });
+    const asks = asked.map((a) => a.ask);
+    const end = asks.filter((a) => a.what === "end").at(-1);
+    const said = { page: PAGE, asks: asks.filter((a) => a.what !== "end") };
+    // The rest goes with the end, as it could come too late by itself.
+    await (end ? invoke("talk_end", { ...said, at: end.at }) : invoke("talk_asks", said, { headers: once() }));
     forgetsAsked(at);
   } catch (e) {
     // The native side refuses in words. Anything else, it may not have heard.
@@ -371,9 +428,9 @@ export const followTalk = (heard: (view: TalkView | null) => void): Promise<void
     { headers: once() },
   );
 
-/** Why a conversation can't begin. */
+/** Why a conversation can't begin; `ended`, the page ended it before that came. */
 export interface TalkRefusal {
-  code: "another" | "notOver" | "missing" | "noSuch" | "noSound";
+  code: "another" | "notOver" | "ended" | "missing" | "noSuch" | "noSound";
   /** A sentence to show. */
   words: string;
   /** The speech models it lacks, if it is for those. */
@@ -385,10 +442,12 @@ export interface TalkRefusal {
  *  {@link TalkRefusal}. */
 export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening): Promise<void> => {
   forgetsAsked();
-  return invoke("talk_start", { place, agent, held, listens });
+  return invoke("talk_start", { place, agent, held, listens, page: PAGE, at: count });
 };
 
-export const endTalk = (): Promise<void> => invoke("talk_end");
+/** Ends the conversation begun last, and never one begun after this. What they
+ *  still hold is left as not sent, unless that was to be dropped. */
+export const endTalk = (): Promise<void> => asksTalk({ what: "end" });
 
 /** Stops what is being said, and the agent. */
 export const interruptTalk = (): Promise<void> => invoke("talk_interrupt", {}, { headers: once() });

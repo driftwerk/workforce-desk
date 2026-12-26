@@ -11,12 +11,12 @@ use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;
 use futures_util::FutureExt;
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use uuid::Uuid;
 
-use crate::asked::{Asked, Page};
+use crate::asked::{Asked, Ending, Page, When};
 use crate::ear::Ear;
 use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
@@ -40,6 +40,7 @@ const KEPT_SHOWN: usize = 10;
 
 const ANOTHER: &str = "Another conversation is going on.";
 const NOT_OVER_YET: &str = "The last conversation isn't over yet. Try again in a moment.";
+const ENDED_BEFORE: &str = "This conversation was ended before it began.";
 const NO_PAGE: &str = "This page isn't there any more.";
 const NONE: &str = "No conversation is going on.";
 
@@ -77,10 +78,23 @@ impl Beats {
 struct Open {
     place: Uuid,
     agent: String,
+    /// When the page last began it.
+    begun: When,
     inputs: mpsc::UnboundedSender<Input>,
     sound: SharedSound,
     beats: Arc<Mutex<Beats>>,
     runs: JoinHandle<()>,
+}
+
+impl Open {
+    /// Whether what the page did at `when` was done to this one, `page` being
+    /// the one there is: not to one before it.
+    fn is_meant(&self, when: When, page: Option<Uuid>) -> bool {
+        match when.page == self.begun.page {
+            true => when.at > self.begun.at,
+            false => page.is_none_or(|page| page == when.page),
+        }
+    }
 }
 
 /// The phone's sound, which goes off with the conversation, however that ends.
@@ -101,6 +115,7 @@ pub struct Start {
     /// is.
     pub listens: Option<Listening>,
     pub held: Vec<Outgoing>,
+    pub when: When,
 }
 
 /// The spoken conversations of this phone, one at a time.
@@ -108,6 +123,8 @@ pub struct Talks {
     held: Held,
     times: Arc<TimesKept>,
     open: Mutex<Option<Open>>,
+    /// The last time a page ended one, which may be known before it began.
+    ended: Mutex<Option<When>>,
     heat: Mutex<Heat>,
     /// The page there is, once it follows the conversation.
     page: Mutex<Option<Page>>,
@@ -129,6 +146,7 @@ impl Talks {
             held: Held::new(keeps),
             times: Arc::new(TimesKept::at(times)),
             open: Mutex::default(),
+            ended: Mutex::default(),
             heat: Mutex::default(),
             page: Mutex::default(),
             is_away: Mutex::default(),
@@ -158,9 +176,13 @@ impl Talks {
             agent,
             listens,
             held,
+            when,
         } = start;
         let mut open = locked(&self.open);
-        if let Some(open) = open.as_ref().filter(|open| !open.runs.is_finished()) {
+        if locked(&self.ended).is_some_and(|ended| when.is_before(ended)) {
+            return Err(Refusal::new(Refused::Ended, ENDED_BEFORE));
+        }
+        if let Some(open) = open.as_mut().filter(|open| !open.runs.is_finished()) {
             let not_over = || Refusal::new(Refused::NotOver, NOT_OVER_YET);
             if open.inputs.is_closed() {
                 return Err(not_over());
@@ -168,6 +190,7 @@ impl Talks {
             if open.place != place || open.agent != agent {
                 return Err(Refusal::new(Refused::Another, ANOTHER));
             }
+            open.begun = when;
             return match listens.map(|how| Input::Person(Person::Listen(how))) {
                 Some(listens) => open.inputs.send(listens).map_err(|_| not_over()),
                 None => Ok(()),
@@ -221,6 +244,7 @@ impl Talks {
         *open = Some(Open {
             place,
             agent,
+            begun: when,
             inputs,
             sound,
             beats,
@@ -274,14 +298,28 @@ impl Talks {
         }
     }
 
-    /// Ends the conversation, if there is one. The microphone is off once this
-    /// is back, whatever still runs.
-    pub fn end(&self) {
-        let sound = locked(&self.open).as_ref().map(|open| open.sound.clone());
-        if let Some(sound) = sound {
-            sound.end();
-            let _ = self.asks(Person::End);
+    /// Ends the conversation, if it is the one that was meant. The microphone is
+    /// off once this is back, whatever still runs. What wasn't answered yet is
+    /// done first: once the loop knows of the end, it can come too late.
+    pub fn end(&self, Ending { when, asks }: Ending) {
+        if let Some(when) = when {
+            let mut ended = locked(&self.ended);
+            *ended = Some(ended.filter(|last| when.is_before(*last)).unwrap_or(when));
         }
+        let page = locked(&self.page).as_ref().map(|page| page.id);
+        let is_meant = |open: &&Open| {
+            !open.inputs.is_closed() && when.is_none_or(|when| open.is_meant(when, page))
+        };
+        let ends = |open: &Open| (open.sound.clone(), open.inputs.clone());
+        let open = locked(&self.open).as_ref().filter(is_meant).map(ends);
+        let Some((sound, inputs)) = open else {
+            return;
+        };
+        if let Some(when) = when {
+            let _ = self.page_asks(when.page, asks);
+        }
+        sound.end();
+        let _ = inputs.send(Input::Person(Person::End));
     }
 
     /// The person can't be holding to talk any more. What they said until then
@@ -653,27 +691,36 @@ impl Shell {
         } = self;
         drop(ear);
         let has_heard = voice.is_some();
+        let (tells, is_whole) = oneshot::channel();
         // It waits for its threads, and one that still loads has to be whole.
         let voice = tokio::spawn(async move {
             let loaded = match loading {
                 Some(loading) => loading.await.ok().and_then(Result::ok),
                 None => voice,
             };
-            let _ = spawn_blocking(move || drop(loaded)).await;
+            let finishes = move |loaded: Loaded| {
+                loaded.finish(|is_whole| {
+                    let _ = tells.send(is_whole);
+                });
+            };
+            let _ = spawn_blocking(move || loaded.map(finishes)).await;
         });
         let last_words = async {
             let mut acts = Vec::new();
+            let mut ends = Input::HeardOut;
             if has_heard {
                 let hears = async {
                     while let Some(voice) = heard.recv().await {
                         acts.extend(rules.takes(Input::Voice(voice), now));
                     }
+                    is_whole.await
                 };
-                if timeout(LAST_WORDS, hears).await.is_err() {
-                    tracing::warn!("the last words weren't made out in time");
+                if timeout(LAST_WORDS, hears).await != Ok(Ok(true)) {
+                    tracing::warn!("the last words weren't all made out");
+                    ends = Input::Gone;
                 }
             }
-            acts.extend(rules.takes(Input::Gone, now));
+            acts.extend(rules.takes(ends, now));
             acts
         };
         let (sent, acts) = tokio::join!(conversation.close(), last_words);

@@ -6,6 +6,7 @@ import { backoff, detach, keepAlive, OPEN } from "../../src/hub/socket";
 import type { DeskSocket } from "../../src/hub/transport";
 import { partsOf, withoutPlace } from "./keys";
 import { begunOn, confirms, heardOn, isEnd, isForeignEnd, isPiece, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Word } from "./line";
+import type { Outgoing } from "./outbox";
 import { hubOf, placeOf } from "./places";
 
 // The connections to workspaces, one to a conversation, each open for as
@@ -244,8 +245,8 @@ export interface OnItsWay {
 
 const NOT_SENT: OnItsWay = { next: () => Promise.resolve({ type: "unsent" }) };
 
-/** Sends the message `id`, once, on a line that is connected. */
-export const sendOn = (key: string, id: string, text: string): OnItsWay => {
+/** Sends `message`, once, on a line that is connected. */
+export const sendOn = (key: string, message: Pick<Outgoing, "id" | "text" | "files">): OnItsWay => {
   const wire = wires.get(key);
   const line = lineOf(key);
   if (!wire?.ws || wire.ws.readyState !== OPEN || !confirms(line)) return NOT_SENT;
@@ -254,7 +255,7 @@ export const sendOn = (key: string, id: string, text: string): OnItsWay => {
   wire.sent.set(ref, sent);
   put(key, (was) => begunOn(was, ref, Date.now()));
   try {
-    wire.ws.send(JSON.stringify(sentAs(line, partsOf(key).id, { id, text, ref })));
+    wire.ws.send(JSON.stringify(sentAs(line, partsOf(key).id, { ...message, ref })));
   } catch (e) {
     console.warn("a message didn’t leave this phone:", e);
     letGoOf(key, wire, [ref]);

@@ -639,7 +639,7 @@ impl Hub {
             &self.line,
             &self.base.agent,
             message.id(),
-            &message.out.text,
+            (&message.out.text, &message.out.files),
             &reference,
             message.is_spoken,
         );

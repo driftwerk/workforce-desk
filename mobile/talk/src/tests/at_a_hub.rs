@@ -1466,3 +1466,19 @@ async fn a_stop_after_a_sleep_isnt_taken_to_arrive_over_the_old_line() {
     let told = plain(phone.told().await);
     assert!(told.contains(&Event::NotStopped { id }), "{told:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn files_go_with_what_was_typed_and_need_no_words() {
+    let (phone, mut peer) = connected().await;
+    let photo: Outgoing = {
+        let mut photo = serde_json::to_value(typed("")).unwrap();
+        photo["files"] =
+            json!([{ "artifact_id": "f1", "media_type": "image/jpeg", "filename": "Dog.jpeg" }]);
+        serde_json::from_value(photo).unwrap()
+    };
+    phone.talk.typed(photo.clone());
+    let sent = peer.hear().await;
+    assert_eq!(sent["content"], "");
+    assert_eq!(sent["desk"]["message"], json!(photo.id));
+    assert_eq!(sent["attachments"][0]["artifact_id"], "f1");
+}

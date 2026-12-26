@@ -18,14 +18,14 @@ export const goOnFrom = (el: HTMLElement | null | undefined): void => {
 export const readHeading = (within = ".over h1, .screen.plain h1"): void => goOnFrom(document.querySelector<HTMLElement>(within));
 
 /** Has each `step` of a screen after its first read out as it comes, by its
- *  heading `within`. */
-export const useStepRead = (step: string, within?: string): void => {
+ *  heading. */
+export const useStepRead = (step: string): void => {
   const was = useRef(step);
   useEffect(() => {
     if (was.current === step) return;
     was.current = step;
-    readHeading(within);
-  }, [step, within]);
+    readHeading();
+  }, [step]);
 };
 
 export function Button({
@@ -52,6 +52,7 @@ export function IconButton({
   icon,
   label,
   marked = false,
+  lit = false,
   disabled = false,
   onPress,
 }: {
@@ -59,11 +60,13 @@ export function IconButton({
   label: string;
   /** Whether something behind it needs the person: `label` says what. */
   marked?: boolean;
+  /** Whether what it leads to is going on. */
+  lit?: boolean;
   disabled?: boolean;
   onPress: () => void;
 }) {
   return (
-    <button type="button" className="icon-button" data-marked={marked || undefined} aria-label={label} disabled={disabled} onClick={onPress}>
+    <button type="button" className="icon-button" data-marked={marked || undefined} data-lit={lit || undefined} aria-label={label} disabled={disabled} onClick={onPress}>
       <Icon name={icon} />
     </button>
   );
@@ -82,10 +85,10 @@ export function Title({ children, note, action }: { children: ReactNode; note?: 
 }
 
 /** The bar over a screen that covers the tabs, or a chat. */
-export function Bar({ title, note, mark, action, onBack = back }: { title: string; note?: ReactNode; mark?: ReactNode; action?: ReactNode; onBack?: (() => void) | null }) {
+export function Bar({ title, note, mark, action, onBack = back, leaves }: { title: string; note?: ReactNode; mark?: ReactNode; action?: ReactNode; onBack?: (() => void) | null; /** What going back does, where that is to be said. */ leaves?: string }) {
   return (
     <header className="bar">
-      {onBack && <IconButton icon="back" label="Back" onPress={onBack} />}
+      {onBack && <IconButton icon={leaves ? "down" : "back"} label={leaves ?? "Back"} onPress={onBack} />}
       {mark}
       <div className="bar-words">
         <h1>{title}</h1>
@@ -100,10 +103,10 @@ const INITIALS: Partial<Record<Engine, string>> = { claude: "cc", codex: "cx", d
 
 /** Who something is at a glance: an engine's letters or a name's first, in
  *  the ring that says what it's doing. */
-export function Mark({ name, engine, look, small = false }: { name: string; engine?: Engine | null; look?: Look; small?: boolean }) {
+export function Mark({ name, engine, look, small = false, large = false }: { name: string; engine?: Engine | null; look?: Look; small?: boolean; large?: boolean }) {
   const letters = (engine && INITIALS[engine]) ?? ([...name.trim()][0] ?? "?").toUpperCase();
   return (
-    <span className={`mark${small ? " small" : ""}`} data-look={look} aria-hidden="true">
+    <span className={`mark${small ? " small" : ""}${large ? " large" : ""}`} data-look={look} aria-hidden="true">
       <span style={{ background: tokenVar(engine ? ENGINE_MARK : markFor(name)) }}>{letters}</span>
     </span>
   );
@@ -226,8 +229,12 @@ export function Sheet({ title, children, onClose }: { title: string; children: R
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    const before = document.activeElement;
     dialog.current?.showModal();
     heading.current?.focus();
+    return () => {
+      if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog ref={dialog} className="sheet" aria-label={title} onCancel={onClose} onClick={(e) => e.target === e.currentTarget && onClose()}>
