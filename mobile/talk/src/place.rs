@@ -403,6 +403,9 @@ pub fn plain(told: Vec<Event>) -> Vec<Event> {
         .collect()
 }
 
+/// When something was written that is too old to go to a workspace unasked.
+pub const LONG_AGO: &str = "2026-01-01T21:00:00.000Z";
+
 pub fn typed(text: &str) -> Outgoing {
     serde_json::from_value(json!({
         "id": Uuid::new_v4(),
