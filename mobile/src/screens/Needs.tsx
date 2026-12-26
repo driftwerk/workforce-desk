@@ -203,12 +203,14 @@ export function Card({ waiting, computer: place, now, alone = false, inSession =
           </span>
         )}
         {from && <span className="muted">From {from}</span>}
-        <span className="who">
-          <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
-          <span className="muted">
-            {askedBy(waiting)} · {name}
+        {!inSession && (
+          <span className="who">
+            <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
+            <span className="muted">
+              {askedBy(waiting)} · {name}
+            </span>
           </span>
-        </span>
+        )}
       </button>
       {how?.state === "failed" && (
         <p className="problem" role="alert">
