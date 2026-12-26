@@ -138,8 +138,9 @@ impl Sent {
 struct Turn {
     written: Written,
     names: Vec<Uuid>,
-    /// Whether it is said.
+    /// Whether it is said now, and whether any of it was.
     is_said: bool,
+    was_said: bool,
 }
 
 /// Rows that answer the message `id` and weren't heard.
@@ -694,7 +695,7 @@ impl Computer {
             return own_words(Some(&mut sent.clock), row.text(), now);
         };
         turn.written.is_behind = false;
-        if !turn.is_said {
+        if !turn.was_said {
             turn.written.reply.speech.kept_as(row.text());
             return own_words(Some(&mut sent.clock), row.text(), now);
         }
@@ -805,6 +806,7 @@ impl Computer {
             written: Written::new(Reply::new(Clock::new(Uuid::nil(), now))),
             names: Vec::new(),
             is_said: false,
+            was_said: false,
         });
         if told.says_whom() || turn.names.is_empty() {
             turn.names = told.names();
@@ -822,6 +824,7 @@ impl Computer {
         if !std::mem::replace(&mut turn.is_said, sent.is_some()) {
             turn.written.reply.speech.passes_over();
         }
+        turn.was_said |= turn.is_said;
         if let Some(sent) = &sent {
             turn.written.reply.clock = sent.clock.clone();
         }
@@ -888,6 +891,10 @@ impl Computer {
             (false, true) => End::Whole,
             (false, false) => End::Later,
         };
+        // Newer words may be answered in it, whose answer is only read then.
+        if turn.was_said && !turn.is_said {
+            self.turns.put(reference, turn);
+        }
         self.are_over(&names, how, now)
     }
 

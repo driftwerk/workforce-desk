@@ -33,6 +33,9 @@ pub struct Stopping {
     pub holds_until: Option<Instant>,
     /// When the person is told that it may run on.
     pub told_at: Option<Instant>,
+    /// Whether another was stopped since it was asked: with that, the turn it
+    /// may be in.
+    pub is_outdated: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -82,6 +85,7 @@ impl Computer {
                 at: Some(now),
                 holds_until: Some(now + STOPS_WITHIN),
                 told_at: Some(now + STOPS_WITHIN),
+                is_outdated: false,
             });
         }
         asked.flatten().into_iter().collect()
@@ -128,7 +132,10 @@ impl Computer {
                     Some(_) => STOPS_AGAIN,
                     None => STOPS_LATER,
                 };
-                asked.at = Some(now + after);
+                asked.at = Some(match std::mem::take(&mut asked.is_outdated) {
+                    true => now,
+                    false => now + after,
+                });
             });
             Vec::new()
         };
@@ -143,6 +150,8 @@ impl Computer {
                     None => again(self),
                     Some((true, stood)) => self.has_stopped(stood, now),
                     Some((false, stood)) if stood.is_over() => self.has_stopped(stood, now),
+                    // Newer words are in its turn, which are stopped too.
+                    Some((false, _)) if self.is_stopping_newer(id) => again(self),
                     Some((false, stood)) => self.runs_on(id, stood.kept),
                 }
             }
@@ -153,6 +162,16 @@ impl Computer {
             | Err(_) => again(self),
             Ok(_) => self.runs_on(id, false),
         }
+    }
+
+    /// Whether what was said after the message `id` is being stopped, or
+    /// something was since that was last asked to stop.
+    fn is_stopping_newer(&self, id: Uuid) -> bool {
+        let mut stopping = self.stopping.iter();
+        let sent = self.sent.iter().map(|(sent, _)| *sent);
+        let mut since = sent.skip_while(|sent| *sent != id).skip(1);
+        stopping.any(|asked| asked.id == id && asked.is_outdated)
+            || since.any(|newer| self.is_stopping(newer))
     }
 
     fn settles(&mut self, id: Uuid) -> Option<Stopping> {
@@ -197,6 +216,12 @@ impl Computer {
         if let Some(message) = message.filter(|_| stood.kept) {
             self.base.messages.is_kept(message);
             acts.push(Act::Tell(Event::Kept { id }));
+        }
+        for other in &mut self.stopping {
+            match &mut other.at {
+                Some(at) => *at = now,
+                None => other.is_outdated = true,
+            }
         }
         self.stood.put(id, stood.clone());
         acts.push(self.is_hushed_for(stood, now));
