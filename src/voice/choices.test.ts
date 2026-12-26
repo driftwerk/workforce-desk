@@ -70,7 +70,7 @@ const open = async (file = fakeFile()) => {
 const quit = () => stops.splice(0).forEach((stop) => stop());
 
 const settings = (more: Partial<ReturnType<typeof useSettings.getState>> = {}) =>
-  useSettings.setState({ ...clear(CHOSEN), voicesOnHub: false, loaded: true, ...more });
+  useSettings.setState({ ...clear(CHOSEN), voicesOnHub: [], loaded: true, ...more });
 
 /** An agent's config, as the hub has it. */
 const configs = (toml: Record<string, string>) => {
@@ -143,7 +143,7 @@ describe("moving the voices to the hub", () => {
       "voice.moved": true,
     });
     expect(puts(hub).at(-1)).toBe("voice.moved");
-    expect(useSettings.getState()).toMatchObject({ ...CHOSEN, voicesOnHub: true });
+    expect(useSettings.getState()).toMatchObject({ ...CHOSEN, voicesOnHub: ["local", "hub-example-com"] });
     expect(shown()).toEqual(before);
     for (const s of seen) expect({ ...s, customVoices: null }).toEqual({ ...before, customVoices: null });
     await store.connect(hub);
@@ -163,7 +163,7 @@ describe("moving the voices to the hub", () => {
     await settle();
     expect(hub.kept.size).toBe(2);
     expect(kept(hub)).toHaveProperty([`${LOCAL}nova`]);
-    expect(useSettings.getState().voicesOnHub).toBe(false);
+    expect(useSettings.getState().voicesOnHub).toEqual([]);
     expect(shown()).toEqual(before);
 
     chooseVoice("local/nova", fish("newer"), first);
@@ -227,7 +227,7 @@ describe("moving the voices to the hub", () => {
     await store.connect(hub);
     await settle();
     expect(puts(hub).at(-1)).toBe("voice.moved");
-    expect(useSettings.getState().voicesOnHub).toBe(true);
+    expect(useSettings.getState().voicesOnHub).toEqual(["local", "hub-example-com"]);
   });
 
   it("keeps an agent's voice when its speed is set before the settings are read", async () => {
@@ -270,7 +270,7 @@ describe("moving the voices to the hub", () => {
       customVoices: { fish_audio: [{ id: "aa", name: "Second", description: "Deep" }] },
     });
     expect(kept(hub)).toMatchObject({ [`${LOCAL}sam`]: { voice: null, speed: 0.8 } });
-    expect(useSettings.getState().voicesOnHub).toBe(true);
+    expect(useSettings.getState().voicesOnHub).toEqual(["local", "hub-example-com"]);
   });
 
   it("moves a workspace's agents once it is connected, though the rest moved long before", async () => {
@@ -288,13 +288,59 @@ describe("moving the voices to the hub", () => {
     expect(shown().agentVoices).not.toHaveProperty(["local/nova"]);
   });
 
+  it("offers a workspace's agents once: at another address they don't get the settings' voices back", async () => {
+    const store = await open();
+    const hub = fakeHub();
+    await store.connect(hub);
+    await settle();
+    chooseVoice("hub-example-com/nova", fish("newer"), store);
+    useChat.setState({ hubs: [] });
+    useChat.setState({ hubs: [{ ...acme, url: "https://hub.example.com:8443" }] });
+    await settle();
+    await store.connect(hub);
+    await settle();
+    expect(Object.keys(kept(hub)).filter((k) => k.includes(":8443"))).toEqual([]);
+    expect(shown().agentVoices).toEqual({ "local/nova": fish("nova") });
+    useChat.setState({ hubs: [acme] });
+    expect(shown().agentVoices["hub-example-com/nova"]).toEqual(fish("newer"));
+  });
+
+  it("goes on to a workspace connected while it is under way", async () => {
+    const store = await open();
+    const hub = fakeHub();
+    const put = vi.mocked(hub.put).getMockImplementation()!;
+    vi.mocked(hub.put).mockImplementationOnce(async (k, v) => {
+      useChat.setState({ hubs: [acme, other] });
+      return put(k, v);
+    });
+    await store.connect(hub);
+    await settle();
+    expect(kept(hub)).toHaveProperty(["voice.agent.https://other.example.com:8443/kit"]);
+    expect(useSettings.getState().voicesOnHub).toEqual(["local", "hub-example-com", "other-example-com"]);
+  });
+
+  it("goes on past a value the hub refuses, which stays on this computer", async () => {
+    const file = fakeFile();
+    const store = await open(file);
+    const before = shown();
+    const hub = fakeHub();
+    const put = vi.mocked(hub.put).getMockImplementation()!;
+    vi.mocked(hub.put).mockImplementation((k, v) => (k === `${LOCAL}nova` ? Promise.reject(new HubError(400, "no")) : put(k, v)));
+    await store.connect(hub);
+    await settle();
+    expect(puts(hub).at(-1)).toBe("voice.moved");
+    expect(kept(hub)).toHaveProperty(["voice.custom.fish_audio.aa"]);
+    expect(shown()).toEqual(before);
+    expect(file.entries[`${LOCAL}nova`]).toMatchObject({ value: { voice: fish("nova"), speed: 1.25 }, dirty: true });
+  });
+
   it("stays in Desk's file with a hub that has no state store", async () => {
     const store = await open();
     await store.connect(fakeHub({}, true));
     chooseDefaultVoice(kokoro, store);
     await settle();
     expect(shown().defaultVoice).toEqual(kokoro);
-    expect(useSettings.getState().voicesOnHub).toBe(false);
+    expect(useSettings.getState().voicesOnHub).toEqual([]);
   });
 });
 
@@ -327,6 +373,35 @@ describe("the voices, once moved", () => {
     expect(shown()).toEqual(before);
   });
 
+  it("keep an agent's newer voice when its speed is changed before Desk's file is read", async () => {
+    const { file, store } = await moved();
+    chooseVoice("local/nova", fish("newer"), store);
+    await settle();
+    quit();
+    const slow = new DeskStateStore(file);
+    stops.push(followVoiceChoices(slow), moveVoicesToHub(slow));
+    setSpeed("local/nova", 0.5, slow);
+    chooseDefaultVoice(kokoro, slow);
+    await slow.load();
+    await settle();
+    expect(slow.get(`${LOCAL}nova`)).toEqual({ voice: fish("newer"), speed: 0.5 });
+    expect(shown().defaultVoice).toEqual(kokoro);
+  });
+
+  it("keep their order when a phone's come without a date and Desk starts again", async () => {
+    const { file, hub, store } = await moved();
+    for (const id of ["yy", "bb"]) {
+      await hub.put(`voice.custom.fish_audio.${id}`, { name: id });
+      await store.heard(`voice.custom.fish_audio.${id}`, { name: id });
+    }
+    await store.connect(hub);
+    const order = () => shown().customVoices.fish_audio?.map((v) => v.id);
+    expect(order()).toEqual(["zz", "aa", "yy", "bb"]);
+    quit();
+    await open(file);
+    expect(order()).toEqual(["zz", "aa", "yy", "bb"]);
+  });
+
   it("keep each of an agent's voice and speed when the other changes, and clear without deleting", async () => {
     const { hub, store } = await moved();
     chooseVoice("local/nova", null, store);
@@ -356,8 +431,8 @@ describe("the voices, once moved", () => {
   });
 
   it("reach this computer's agents' voice notes when a phone changes them, and only then", async () => {
-    const toml = { nova: '# mine\n[llm]\nprovider = "claude-code"\n', sam: "" };
-    const agents = configs(toml);
+    const has = '# mine\n[llm.speech]\nprovider = "fish_audio"\nmodel = "s2.1-pro"\nvoice = "sam"\n';
+    const agents = configs({ nova: '[llm]\nprovider = "claude-code"\n', sam: has });
     const { store } = await moved();
     expect(agents.saveAgentConfig).not.toHaveBeenCalled();
     await store.heard(`${LOCAL}nova`, { voice: fish("phone"), speed: 1.25 });
@@ -371,9 +446,30 @@ describe("the voices, once moved", () => {
     agents.saveAgentConfig.mockClear();
     await store.heard(`${LOCAL}nova`, { voice: null, speed: 0.5 });
     await store.heard(`${ACME}nova`, { voice: fish("phone"), speed: 1 });
-    chooseVoice("local/sam", kokoro, store);
     await store.heard(`${LOCAL}nova`, null);
+    await store.heard(`${LOCAL}sam`, { voice: fish("sam"), speed: 0.8 });
+    await settle();
+    expect(agents.agentConfig).toHaveBeenLastCalledWith("sam");
+    expect(agents.saveAgentConfig).not.toHaveBeenCalled();
+    agents.agentConfig.mockClear();
+    chooseVoice("local/sam", fish("chosen here"), store);
+    await settle();
+    expect(agents.agentConfig).not.toHaveBeenCalled();
+  });
+
+  it("reach voice notes at the next connection when they couldn't before", async () => {
+    const agents = configs({ nova: "" });
+    const { hub, store } = await moved();
+    agents.agentConfig.mockRejectedValueOnce(new TypeError("Load failed"));
+    await hub.put(`${LOCAL}nova`, { voice: fish("phone"), speed: 1.25 });
+    await store.heard(`${LOCAL}nova`, { voice: fish("phone"), speed: 1.25 });
     await settle();
     expect(agents.saveAgentConfig).not.toHaveBeenCalled();
+    await store.connect(hub);
+    await settle();
+    expect(agents.speech("nova")).toEqual(fish("phone"));
+    await store.connect(hub);
+    await settle();
+    expect(agents.saveAgentConfig).toHaveBeenCalledTimes(1);
   });
 });

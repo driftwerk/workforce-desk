@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskHub } from "../hub/client";
 import type { Provider } from "../hub/providers";
 import { useDesk } from "../hub/store";
+import { deskState } from "../restore/boot";
 import { useAccounts } from "../engines/accounts";
 import { useProviders } from "../providers/store";
 import { useSettings } from "../settings/store";
@@ -32,6 +33,8 @@ vi.mock("../platform", () => ({
   machinesList: vi.fn(async () => []),
   onMachinesChanged: vi.fn(async () => () => {}),
   saveSettings: vi.fn(async () => {}),
+  stateLoad: vi.fn(async () => ({})),
+  statePut: vi.fn(async () => {}),
 }));
 
 const { NewCrew } = await import("./NewCrew");
@@ -169,6 +172,9 @@ it("closes once the crew member is made whole: their chat failing to open never 
   // The roster as the hub has it now: the id "scout" taken elsewhere since it was last read (by one since renamed).
   const refreshRoster = vi.fn(async () => useChat.setState({ roster: [{ id: "scout", hubId: "local", name: "Lookout" }] as never }));
   useChat.setState({ roster: [], refreshRoster, openDm: vi.fn() });
+  // Someone since removed had that id, and a voice.
+  await deskState.load();
+  deskState.set("voice.agent.computer/scout-2", { voice: { provider: "kokoro", voice: "af_heart" }, speed: 1.5 });
   const onClose = vi.fn();
   render(<NewCrew onClose={onClose} />);
   await act(async () => {});
@@ -177,6 +183,7 @@ it("closes once the crew member is made whole: their chat failing to open never 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create Scout" })));
   expect(hub.createAgent).toHaveBeenCalledWith(expect.objectContaining({ id: "scout-2" }));
   expect(hub.deleteAgent).not.toHaveBeenCalled();
+  expect(deskState.get("voice.agent.computer/scout-2")).toEqual({ voice: null, speed: 1 });
   expect(onClose).toHaveBeenCalled();
   expect(fail).toHaveBeenCalledWith(expect.any(Error), { what: "opening Scout’s chat" });
   expect(useDesk.getState().error?.plain ?? "").not.toContain("couldn’t finish");

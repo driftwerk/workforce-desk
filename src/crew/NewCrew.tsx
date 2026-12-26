@@ -5,7 +5,8 @@ import type { VoiceSpec } from "../platform";
 import { BrainDialog } from "../providers/BrainDialog";
 import { useProviderList } from "../providers/store";
 import { useSettings } from "../settings/store";
-import { chooseVoice, useVoiceChoices } from "../voice/choices";
+import { chooseSound, useVoiceChoices } from "../voice/choices";
+import { NORMAL } from "../voice/speed";
 import { Dialog } from "../ui/Dialog";
 import { BrainCard } from "./BrainCard";
 import { brainReady, newAgentBrain, type Brain } from "./brain";
@@ -60,7 +61,7 @@ export function NewCrew({ onClose }: { onClose: () => void }) {
       }
       // All of them in one go, or none of them: see `createLocalAgent`.
       id = await createLocalAgent(hub, who, purpose, brain ?? newAgentBrain(newAgent, []), taken, voice ?? defaultVoice);
-      if (voice) chooseVoice(`local/${id}`, voice);
+      chooseSound(`local/${id}`, { voice, speed: NORMAL });
     } catch (err) {
       setBusy(false);
       if (err instanceof NotSetUp) {

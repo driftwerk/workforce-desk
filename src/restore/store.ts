@@ -50,6 +50,9 @@ const same = (a: unknown, b: unknown) => stable(a) === stable(b);
 
 const routeMissing = (e: unknown) => e instanceof HubError && e.status === 404;
 
+/** The hub is there and won't take this value, however often it is sent. */
+const refused = (e: unknown) => e instanceof HubError && (e.status === 400 || e.status === 413);
+
 /** How long changes wait before going to the hub together. */
 export const HUB_DEBOUNCE_MS = 300;
 
@@ -90,6 +93,8 @@ export class DeskStateStore {
   ) {}
 
   private markLoaded: () => void = () => {};
+  /** Whether Desk's file has been read (or couldn't be). */
+  fileRead = false;
   /** Settles once Desk's file has been read (or couldn't be): what opened
    *  before then, waiting longer than the shell did, can look again. */
   readonly loaded = new Promise<void>((done) => (this.markLoaded = done));
@@ -99,10 +104,14 @@ export class DeskStateStore {
     try {
       const all = await this.local.load();
       for (const [key, e] of Object.entries(all)) {
+        // Changed or heard of while the file was read: that's newer.
+        if (this.entries.has(key) || this.removed.has(key)) continue;
         this.entries.set(key, e);
         if (e.dirty) this.pending.add(key);
       }
+      if (this.pending.size) this.schedule();
     } finally {
+      this.fileRead = true;
       this.markLoaded();
     }
   }
@@ -247,9 +256,9 @@ export class DeskStateStore {
 
   /** Gives the hub each of `values` (keys under `prefix`), in order, that
    *  neither it nor this computer has, kept here once the hub has it: one
-   *  chosen on either side meanwhile stays. True once the hub has them and
-   *  every change made under `prefix` before; false when it couldn't be
-   *  told. */
+   *  chosen on either side meanwhile stays, and one the hub refuses is kept
+   *  here alone. True once the hub was told them and every change made under
+   *  `prefix` before; false when it couldn't be. */
   fill(prefix: string, values: readonly { key: string; value: unknown }[]): Promise<boolean> {
     const filled = this.sending.then(() => this.fillNow(prefix, values));
     this.sending = filled.then(() => undefined);
@@ -263,8 +272,13 @@ export class DeskStateStore {
       const theirs = new Set((await hub.list(prefix)).flatMap((r) => (r.value === null ? [] : [r.key])));
       for (const { key, value } of values) {
         if (theirs.has(key) || this.entries.has(key)) continue;
-        const { updatedAt } = await hub.put(key, value);
-        if (!this.pending.has(key)) await this.take(key, value, updatedAt);
+        try {
+          const { updatedAt } = await hub.put(key, value);
+          if (!this.pending.has(key)) await this.take(key, value, updatedAt);
+        } catch (e) {
+          if (!refused(e)) throw e;
+          this.set(key, value);
+        }
       }
       return true;
     } catch (e) {
@@ -287,7 +301,9 @@ export class DeskStateStore {
       this.entries.delete(key);
     } else {
       if (mine && same(mine.value, value)) {
-        if (updatedAt && mine.updatedAt !== updatedAt) this.entries.set(key, { ...mine, updatedAt });
+        if (!updatedAt || mine.updatedAt === updatedAt) return;
+        this.entries.set(key, { ...mine, updatedAt });
+        await this.local.synced(key, value, updatedAt).catch(() => undefined);
         return;
       }
       if (!(await this.local.adopt(key, value, updatedAt))) return;
@@ -304,7 +320,8 @@ export class DeskStateStore {
     return this.sending;
   }
 
-  /** Whether the hub was told everything under `prefix` that was waiting. */
+  /** Whether the hub was told everything under `prefix` that was waiting,
+   *  whether or not it took it. */
   private async sendNow(prefix = ""): Promise<boolean> {
     const hub = this.hub;
     if (!hub || this.hubHas !== "yes") return false;
@@ -330,9 +347,11 @@ export class DeskStateStore {
           await this.local.synced(key, e.value, updatedAt).catch(() => undefined);
         }
       } catch (err) {
-        this.pending.add(key);
         if (routeMissing(err)) this.hubHas = "no";
         else console.warn(`couldn't save ${key} on the hub:`, err);
+        // Stays in the file as unsent, tried again at the next connection.
+        if (refused(err)) continue;
+        this.pending.add(key);
         return false;
       }
     }

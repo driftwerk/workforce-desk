@@ -50,7 +50,7 @@ let settings = {
   ungrouped: { collapsed: false, items: [] as string[] },
   sessionNames: {} as Record<string, string>,
   layoutOnHub: false,
-  voicesOnHub: false,
+  voicesOnHub: [] as string[],
   emoticons: true,
   chatActivity: "normal",
   talkingHead: false,

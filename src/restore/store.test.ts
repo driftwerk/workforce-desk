@@ -240,6 +240,21 @@ describe("Desk's state store", () => {
     expect(seen).toEqual([{ view: "floor" }, { view: "floor" }]);
   });
 
+  it("keeps what was changed while the file was read, and sends what the file has unsent", async () => {
+    const file = fakeFile({ "ui.main": { value: "old" }, "ui.other": { value: "unsent", dirty: true } });
+    const hub = fakeHub();
+    const s = new DeskStateStore(file);
+    const reading = s.load();
+    s.set("ui.main", "new");
+    expect(s.fileRead).toBe(false);
+    await s.connect(hub);
+    await reading;
+    expect(s.fileRead).toBe(true);
+    expect(s.get("ui.main")).toBe("new");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(hub.kept.get("ui.other")?.value).toBe("unsent");
+  });
+
   it("gives the hub only what neither side has, after what was changed here", async () => {
     const file = fakeFile();
     const s = new DeskStateStore(file);

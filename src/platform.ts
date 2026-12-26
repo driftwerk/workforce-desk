@@ -156,9 +156,10 @@ export interface Settings {
   /** The groups and names above were handed to the local hub, which keeps
    *  them from then on; they stay here for a hub that can't. */
   layoutOnHub?: boolean;
-  /** The voice choices above were moved to this computer's hub, which keeps
-   *  them from then on. */
-  voicesOnHub?: boolean;
+  /** Whose voice choices above were moved to this computer's hub, which keeps
+   *  them from then on: each hub's agents, by its id, with the rest under
+   *  this computer's own. */
+  voicesOnHub?: string[];
   /** Emoticons typed in a message (`<3`, `:)`) become emoji; older files
    *  have none (on). */
   emoticons?: boolean;

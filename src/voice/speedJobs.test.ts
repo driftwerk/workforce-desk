@@ -19,9 +19,10 @@ const job = (input: unknown, kind = "speed"): VoiceJob => ({ id: "j1", kind: kin
 const spokenIn = () => spokenVoiceOf(sarah);
 
 let stop = () => {};
-beforeEach(() => {
+beforeEach(async () => {
   useSettings.setState({ loaded: true, voiceEngine: "cascade" });
   useChat.setState({ hubs: [{ id: "dw", url: "https://dw.example.com" } as HubAccount] });
+  await deskState.load().catch(() => undefined);
   stop = followVoiceChoices();
   chooseVoice("local/sarah", fish);
 });

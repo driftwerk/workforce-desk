@@ -24,6 +24,8 @@ const MOVED_KEY = "voice.moved";
 const AGENTS = "voice.agent.";
 const CUSTOM = "voice.custom.";
 const COMPUTER = "computer";
+/** This computer's own hub, by the id Desk has for it. */
+const LOCAL = "local";
 const LOCAL_AGENTS = `${AGENTS}${COMPUTER}/`;
 
 export interface VoiceChoices {
@@ -57,16 +59,18 @@ export const placeOf = (address: string): string | null => {
 };
 
 const placeOfHub = (hubId: string, hubs: Hubs): string | null => {
-  if (hubId === "local") return COMPUTER;
+  if (hubId === LOCAL) return COMPUTER;
   const hub = hubs.find((h) => h.id === hubId);
   return hub ? placeOf(hub.url) : null;
 };
 
+const hubIdOf = (agent: string): string => agent.slice(0, agent.indexOf("/"));
+
 /** Where agent `key`'s choice is kept; null while its hub isn't known. */
 const agentEntry = (key: string, hubs: Hubs): string | null => {
-  const slash = key.indexOf("/");
-  const place = placeOfHub(key.slice(0, slash), hubs);
-  return place && `${AGENTS}${place}/${key.slice(slash + 1)}`;
+  const hubId = hubIdOf(key);
+  const place = placeOfHub(hubId, hubs);
+  return place && `${AGENTS}${place}/${key.slice(hubId.length + 1)}`;
 };
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
@@ -89,20 +93,22 @@ interface Kept {
   value: unknown;
 }
 
-/** `choices` as the hub keeps them, but for agents whose hub isn't in `hubs`. */
-export const entriesOf = ({ defaultVoice, agentVoices, voiceSpeeds, customVoices }: VoiceChoices, hubs: Hubs): Kept[] => [
-  { key: DEFAULT_KEY, value: readSpec(defaultVoice) },
+/** `choices` as the hub keeps them, each with whose they are (a hub's agents,
+ *  by its id; the rest are this computer's), but for agents whose hub isn't
+ *  in `hubs`. */
+const entriesOf = ({ defaultVoice, agentVoices, voiceSpeeds, customVoices }: VoiceChoices, hubs: Hubs): (Kept & { hub: string })[] => [
+  { hub: LOCAL, key: DEFAULT_KEY, value: readSpec(defaultVoice) },
   ...[...new Set([...Object.keys(agentVoices), ...Object.keys(voiceSpeeds)])].flatMap((agent) => {
     const key = agentEntry(agent, hubs);
-    return key ? [{ key, value: choice(agentVoices[agent] ?? null, voiceSpeeds[agent] ?? NORMAL) }] : [];
+    return key ? [{ hub: hubIdOf(agent), key, value: choice(agentVoices[agent] ?? null, voiceSpeeds[agent] ?? NORMAL) }] : [];
   }),
-  ...Object.entries(customVoices).flatMap(([provider, voices]) => voices.map((v) => ({ key: `${CUSTOM}${provider}.${v.id}`, value: customValue(v) }))),
+  ...Object.entries(customVoices).flatMap(([provider, voices]) => voices.map((v) => ({ hub: LOCAL, key: `${CUSTOM}${provider}.${v.id}`, value: customValue(v) }))),
 ];
 
 /** The choices `entries` (oldest first) hold, for the agents of `hubs`; an
  *  entry that can't be read counts as unset. */
 export const choicesOf = (entries: readonly Kept[], hubs: Hubs, fallback: VoiceSpec): VoiceChoices => {
-  const places = [{ id: "local" }, ...hubs.filter((h) => h.id !== "local")].flatMap(({ id }) => {
+  const places = [{ id: LOCAL }, ...hubs.filter((h) => h.id !== LOCAL)].flatMap(({ id }) => {
     const place = placeOfHub(id, hubs);
     return place ? [{ id, prefix: `${AGENTS}${place}/` }] : [];
   });
@@ -142,14 +148,16 @@ export const spokenVoiceOf = (agent: Pick<Agent, "hubId" | "id">): VoiceSpec => 
 
 // ── Changing them ─────────────────────────────────────────────────────────
 
-const chooseFor = (agent: string, patch: Partial<AgentChoice>, store: DeskStateStore): void => {
+/** Has `agent` (by key) sound as `patch` says from now on, and as it did
+ *  where that says nothing. */
+export const chooseSound = (agent: string, patch: Partial<AgentChoice>, store: DeskStateStore = deskState): void => {
   const key = agentEntry(agent, useChat.getState().hubs);
   if (!key) return console.warn(`couldn't keep how ${agent} sounds: its workspace isn't connected`);
-  // The half that isn't changed may still be in settings yet to be read.
-  if (!useSettings.getState().loaded && store.get(key) === undefined) {
-    const { load } = useSettings.getState();
-    return void load().then(
-      () => chooseFor(agent, patch, store),
+  // The half that isn't changed may be in a file yet to be read.
+  const { loaded, load } = useSettings.getState();
+  if (!store.fileRead || (!loaded && store.get(key) === undefined)) {
+    return void Promise.all([store.loaded, loaded ? undefined : load()]).then(
+      () => chooseSound(agent, patch, store),
       (e: unknown) => console.warn(`couldn't keep how ${agent} sounds:`, e),
     );
   }
@@ -159,14 +167,14 @@ const chooseFor = (agent: string, patch: Partial<AgentChoice>, store: DeskStateS
 };
 
 /** Has `agent` (by key) speak with `voice` from now on; null is the default. */
-export const chooseVoice = (agent: string, voice: VoiceSpec | null, store: DeskStateStore = deskState): void => chooseFor(agent, { voice }, store);
+export const chooseVoice = (agent: string, voice: VoiceSpec | null, store: DeskStateStore = deskState): void => chooseSound(agent, { voice }, store);
 
 /** How fast `agent` (by key) speaks. */
 export const speedOf = (agent: string): number => useVoiceChoices.getState().voiceSpeeds[agent] ?? NORMAL;
 
 /** Has `agent` (by key) speak at `speed` from now on: what it says next is
  *  heard at it. */
-export const setSpeed = (agent: string, speed: number, store: DeskStateStore = deskState): void => chooseFor(agent, { speed }, store);
+export const setSpeed = (agent: string, speed: number, store: DeskStateStore = deskState): void => chooseSound(agent, { speed }, store);
 
 export const chooseDefaultVoice = (voice: VoiceSpec, store: DeskStateStore = deskState): void => store.set(DEFAULT_KEY, readSpec(voice));
 
@@ -185,14 +193,11 @@ export const forgetVoiceOf = (id: string, store: DeskStateStore = deskState): vo
 
 // ── Following and moving them ─────────────────────────────────────────────
 
-const movedOver = (store: DeskStateStore): boolean => useSettings.getState().voicesOnHub === true && store.get(MOVED_KEY) === true;
-
-/** What the settings hold that may not have been moved. After the move that
- *  is only a workspace's agents: one that wasn't connected then has no known
- *  place until it is again. */
-const leftInSettings = (store: DeskStateStore): Kept[] => {
-  const all = entriesOf(inSettings(), useChat.getState().hubs);
-  return movedOver(store) ? all.filter(({ key }) => key.startsWith(AGENTS) && !key.startsWith(LOCAL_AGENTS)) : all;
+/** What the settings hold that was never moved: each hub's is moved once, a
+ *  workspace's when it is next connected, as its place isn't known before. */
+const leftInSettings = (store: DeskStateStore) => {
+  const moved = store.get(MOVED_KEY) === true ? (useSettings.getState().voicesOnHub ?? []) : [];
+  return entriesOf(inSettings(), useChat.getState().hubs).filter(({ hub }) => !moved.includes(hub));
 };
 
 /** What `store` holds, oldest first: what the hub hasn't dated is newest. */
@@ -245,24 +250,24 @@ export const moveVoicesToHub = (store: DeskStateStore = deskState): (() => void)
   let moving = false;
   let again = false;
   const move = async (): Promise<void> => {
-    if (!useSettings.getState().loaded || store.hubHas !== "yes") return;
+    if (!useSettings.getState().loaded || !store.fileRead || store.hubHas !== "yes") return;
     if (moving) {
       again = true;
       return;
     }
-    const moved = movedOver(store);
-    const left = leftInSettings(store).filter(({ key }) => store.get(key) === undefined);
-    if (moved && !left.length) return;
+    const left = leftInSettings(store);
+    if (!left.length) return;
     moving = true;
-    const kept = (await store.fill(VOICE_PREFIX, left)) && (moved || (await store.fill(VOICE_PREFIX, [{ key: MOVED_KEY, value: true }])));
+    const kept = (await store.fill(VOICE_PREFIX, left)) && (await store.fill(VOICE_PREFIX, [{ key: MOVED_KEY, value: true }]));
     moving = false;
-    if (kept && !useSettings.getState().voicesOnHub) useSettings.getState().set({ voicesOnHub: true });
+    const { voicesOnHub = [], set } = useSettings.getState();
+    if (kept) set({ voicesOnHub: [...new Set([...voicesOnHub, ...left.map(({ hub }) => hub)])] });
     if (again) {
       again = false;
       await move();
     }
   };
-  void move();
+  void store.loaded.then(move);
   const stops = [
     store.onRead(() => void move()),
     useChat.subscribe((s, before) => void (s.hubs !== before.hubs && move())),
@@ -272,24 +277,36 @@ export const moveVoicesToHub = (store: DeskStateStore = deskState): (() => void)
 };
 
 /** Has this computer's agents send their voice notes in a voice chosen
- *  elsewhere (a phone, another window); one chosen in this window is
- *  written where it is chosen, which says so if it fails. */
+ *  elsewhere (a phone, another window), again at the next connection if it
+ *  couldn't be; one chosen in this window is written where it is chosen,
+ *  which says so if it fails. */
 export const followAgentConfigs = (store: DeskStateStore = deskState): (() => void) => {
   let writing: Promise<void> = Promise.resolve();
+  const failed = new Set<string>();
   const write = async (id: string) => {
-    const { hub } = useDesk.getState();
-    if (!hub || store.get(`${LOCAL_AGENTS}${id}`) === undefined) return;
+    failed.delete(id);
+    if (store.get(`${LOCAL_AGENTS}${id}`) === undefined) return;
     const { agentVoices, defaultVoice } = useVoiceChoices.getState();
-    await setAgentVoice(hub, id, agentVoices[agentKey({ hubId: "local", id })] ?? defaultVoice).catch((e: unknown) =>
-      console.warn(`couldn't give ${id} its voice for voice notes:`, e),
-    );
-  };
-  return useVoiceChoices.subscribe(({ agentVoices: now }, { agentVoices: was }) => {
-    if (now === was) return;
-    for (const { key } of store.list(LOCAL_AGENTS)) {
-      const id = key.slice(LOCAL_AGENTS.length);
-      const agent = agentKey({ hubId: "local", id });
-      if (stable(now[agent]) !== stable(was[agent]) && !store.entry(key)?.dirty) writing = writing.then(() => write(id));
+    try {
+      const { hub } = useDesk.getState();
+      if (!hub) throw new Error("the hub is away");
+      await setAgentVoice(hub, id, agentVoices[agentKey({ hubId: LOCAL, id })] ?? defaultVoice);
+    } catch (e) {
+      failed.add(id);
+      console.warn(`couldn't give ${id} its voice for voice notes yet:`, e);
     }
-  });
+  };
+  const writeSoon = (id: string) => (writing = writing.then(() => write(id)));
+  const stops = [
+    store.onRead(() => failed.forEach(writeSoon)),
+    useVoiceChoices.subscribe(({ agentVoices: now }, { agentVoices: was }) => {
+      if (now === was) return;
+      for (const { key } of store.list(LOCAL_AGENTS)) {
+        const id = key.slice(LOCAL_AGENTS.length);
+        const agent = agentKey({ hubId: LOCAL, id });
+        if (stable(now[agent]) !== stable(was[agent]) && !store.entry(key)?.dirty) void writeSoon(id);
+      }
+    }),
+  ];
+  return () => stops.forEach((stop) => stop());
 };

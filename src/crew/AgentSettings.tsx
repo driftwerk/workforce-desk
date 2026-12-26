@@ -808,7 +808,7 @@ function Remove({ agent }: { agent: Agent }) {
       <span className="card-text">
         <b>{confirming ? `Remove ${agent.name}?` : `Remove ${agent.name} from your crew`}</b>
         <span className={problem ? "state-blocked" : "faint"}>
-          {problem ?? `Their chats are kept. Adding someone called ${agent.name} again brings them back.`}
+          {problem ?? `Their chats are kept, but not their voice. Adding someone called ${agent.name} again brings the chats back.`}
         </span>
       </span>
       {confirming ? (

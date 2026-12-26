@@ -9,6 +9,7 @@ import { FakeSocket } from "../testing/sockets";
 import { claimMode, owner, QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { acknowledgement } from "./ack";
+import { deskState } from "../restore/boot";
 import { followVoiceChoices, setSpeed, useVoiceChoices } from "./choices";
 import { bossTold, BOSS_QUIET_MS, endConversation, quickTold, REPLY_SILENCE_MS, sayInTalk, switchConversation, talkOrEnd, Turns } from "./useVoice";
 
@@ -192,8 +193,9 @@ describe("spoken turns", () => {
     expect(calls("voice_speak").at(-1)).toEqual(["voice_speak", { text: "All green.", voice: heart }]);
   });
 
-  it("reads an answer at the speed the agent set while answering", () => {
+  it("reads an answer at the speed the agent set while answering", async () => {
     fresh().heard({ agent: "Atlas", text: "fala mais devagar" });
+    await deskState.load().catch(() => undefined);
     const stop = followVoiceChoices();
     setSpeed(key, 0.75);
     stop();

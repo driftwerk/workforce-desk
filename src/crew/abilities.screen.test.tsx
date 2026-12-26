@@ -7,6 +7,7 @@ import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { useOverview } from "../overview/store";
 import { useSettings } from "../settings/store";
+import { deskState } from "../restore/boot";
 import { followVoiceChoices, forgetVoiceOf, setSpeed, useVoiceChoices } from "../voice/choices";
 import { useUi } from "../shell/ui";
 import { useAgentConfigs } from "./agentBrain";
@@ -185,6 +186,7 @@ describe("How they sound", () => {
   let stop = () => {};
   beforeEach(() => {
     useSettings.setState({ loaded: true, voiceEngine: "cascade" });
+    void deskState.load().catch(() => undefined);
     stop = followVoiceChoices();
   });
   afterEach(() => {
@@ -230,6 +232,18 @@ describe("How they sound", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove" })));
     expect(deleteAgent).toHaveBeenCalledWith("ledger");
     expect(speedOfLedger()).toBeUndefined();
+  });
+
+  it("speaks in the voice picked, for voice notes too", async () => {
+    const hub = fakeHub({ vaultPaths: () => Promise.resolve(["speech/openai/api_key"]) });
+    show(hub);
+    fireEvent.click(within(section("How they sound")).getByRole("button", { name: /Change/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /OpenAI/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Onyx/ }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Use this" })));
+    const onyx = { provider: "openai", model: "gpt-4o-mini-tts", voice: "onyx" };
+    expect(useVoiceChoices.getState().agentVoices["local/ledger"]).toEqual(onyx);
+    expect(doc().llm!.speech).toEqual(onyx);
   });
 
   it("shows a speed the agent set itself when asked", () => {
