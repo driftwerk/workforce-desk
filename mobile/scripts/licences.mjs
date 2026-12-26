@@ -24,7 +24,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowed, byText, filled, licencesIn, saysWhose, tidy, whose, withWhose } from "./licence-texts.mjs";
+import { allowed, byText, filled, licencesAmong, licencesIn, tidy, whose, withWhose, wordsOf } from "./licence-texts.mjs";
 
 const desk = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const kept = join(desk, "mobile/licences");
@@ -265,32 +265,53 @@ const unlicensed = (name, source) => {
   const [, repository, commit] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/([^/]+)/.exec(source) ?? [];
   const readme = repository?.startsWith("textmate/") && textAt(onGitHub(repository, commit, "README.mdown"));
   const [, text] = /^#+ License\n([\s\S]*?)(?=^#|(?![\s\S]))/m.exec(readme || "") ?? [];
-  return { of: [name], licence: text ? "TextMate bundle licence" : "Not said", text: tidy(text ?? `tm-grammars, which has this grammar, gives no licence for it. It is from ${source}`) };
+  return { of: [name], licence: wordsOf(text ?? "").join(" AND ") || "Not said", text: tidy(text ?? `tm-grammars, which has this grammar, gives no licence for it. It is from ${source}`) };
 };
 
-/** The licence a text names, where tm-grammars doesn't. */
-const namedIn = (text) => [["Apache-2.0", /Licensed under the Apache License, Version 2\.0/], ["MIT", /^(The )?MIT License/m]].find(([, words]) => words.test(text))?.[0];
+/** Files that say how to use other work than the grammars, in the repositories
+ *  Visual Studio Code has them from. */
+const NOT_THE_GRAMMARS = {
+  // The extension's. Visual Studio Code gives the grammar's own words, of the
+  // Atom package it was made from.
+  "https://github.com/redhat-developer/vscode-java": ["LICENSE"],
+  // What the rest of the extension has of others.
+  "https://github.com/microsoft/vscode-mssql": ["ThirdPartyNotices.txt"],
+  // Two grammars more, which tm-grammars doesn't have.
+  "https://github.com/jlelong/vscode-latex-basics": ["cpp-bailout-license.txt", "markdown-latex-combined-license.txt"],
+};
 
-/** What Visual Studio Code calls the licences of those it has grammars from. */
-const CALLED = { "MIT License": "MIT", BSD: "BSD-3-Clause", "TextMate Bundle License": "TextMate bundle licence" };
+/** The files of the repository at `url`, at `commit` or, if none is given or it
+ *  is there no more, at the last one; and which that was. */
+const treeOf = (url, commit) => {
+  const trees = join(scratch, "trees");
+  const git = (...args) => run("git", ["-C", trees, ...args]).trim();
+  if (!existsSync(trees)) run("git", ["init", "--quiet", "--bare", trees]);
+  const fetches = (at) => {
+    const { status, stderr } = spawnSync("git", ["-C", trees, "fetch", "--quiet", "--depth", "1", "--filter=blob:none", url, at], { encoding: "utf8" });
+    return status === 0 || (stderr.includes("not our ref") ? false : fail(stderr));
+  };
+  if (!(commit && fetches(commit))) fetches("HEAD");
+  return { commit: git("rev-parse", "FETCH_HEAD"), files: git("ls-tree", "-r", "-z", "--name-only", "FETCH_HEAD").split("\0").filter(Boolean) };
+};
 
 /** The licences of those Visual Studio Code has the grammars of `folder` from,
  *  as it names them beside the grammars at `commit`: the words it gives, and
- *  their own where those name others. */
+ *  their own where those say more. */
 const upstream = ([folder, commit]) => {
   const beside = (file) => textAt(onGitHub("microsoft/vscode", commit, `extensions/${folder}/${file}`));
   const says = JSON.parse((beside("cgmanifest.json") ?? beside("OSSREADME.json") ?? fail(`Visual Studio Code doesn't say where its ${folder} is from`)).replace(/^\s*\/\/.*$/gm, ""));
-  const from = (says.registrations ?? says).map(({ component, repositoryURL, ...one }) => ({ url: component?.git.repositoryUrl ?? repositoryURL, commit: component?.git.commitHash ?? "HEAD", ...one }));
+  const from = (says.registrations ?? says).map(({ component, repositoryURL, licenseDetail }) => ({ url: component?.git.repositoryUrl ?? repositoryURL, at: component?.git.commitHash, licenseDetail }));
   // CUDA's grammar isn't among those of tm-grammars.
-  return from.filter(({ url }) => !url.endsWith("/cuda-cpp-grammar")).flatMap(({ url, commit: at, license, licenseDetail }) => {
-    const licence = CALLED[license] ?? license;
-    if (licence !== CALLED["TextMate Bundle License"] && !allowed().includes(licence)) fail(`Visual Studio Code has its ${folder} from ${url}, under ${licence}, which isn't on deny.toml's list`);
+  return from.filter(({ url }) => !url.endsWith("/cuda-cpp-grammar")).flatMap(({ url, at, licenseDetail }) => {
+    const { commit: readAt, files } = treeOf(url, at ?? "HEAD");
     const given = licenseDetail && tidy(licenseDetail.flat().join("\n"));
-    const own = ["LICENSE", "LICENSE.md", "LICENSE.txt"].reduce((found, file) => found ?? textAt(onGitHub(url.replace("https://github.com/", ""), at, file)), null);
-    const more = own && (given ? whose(own).some((line) => !given.includes(line.trim())) : true);
-    const parts = [given && { licence, text: given }, more && { licence: namedIn(own) ?? licence, text: tidy(filled(own)) }].filter(Boolean);
-    if (parts.length === 0) fail(`${url} has no licence`);
-    return withWhose(parts, `see ${url}`).map((part) => ({ note: `Visual Studio Code has it from ${url}`, ...part }));
+    const own = licencesAmong(files, NOT_THE_GRAMMARS[url] ?? [])
+      .map((file) => ({ file, text: tidy(filled(fetchText(onGitHub(url.replace("https://github.com/", ""), readAt, file.split("/").map(encodeURIComponent).join("/"))))) }))
+      .filter(({ text }) => !given || wordsOf(text).some((licence) => !wordsOf(given).includes(licence)) || whose(text).some((line) => !given.includes(line.trim())));
+    const texts = [...(given ? [{ file: "what Visual Studio Code gives", text: given }] : []), ...own];
+    if (texts.length === 0) fail(`${url} has no licence at ${readAt}, nor does Visual Studio Code give one. It has ${files.filter((file) => !file.includes("/")).join(", ")}`);
+    const parts = texts.map(({ file, text }) => ({ licence: wordsOf(text).join(" AND ") || (/^notice/i.test(file) ? "Notice" : fail(`${file} of ${url} has the words of no licence known here`)), text }));
+    return withWhose(parts, `see ${url}`).map((part) => ({ note: `Visual Studio Code has it from ${url}${at === readAt ? "" : `, read at ${readAt}`}`, ...part }));
   });
 };
 
@@ -299,7 +320,7 @@ const grammars = () => {
   const [, ...parts] = read(join(folder, "NOTICE")).split(/^={50,}\n(?=Files: )/m);
   const licensed = parts.flatMap((says) => {
     const [, files, from, licence, text] = /^Files: +(.*)\nLicense: +(.*)\n(?:SPDX: +(.*)\n)?-{50,}\n([\s\S]*)$/.exec(says);
-    const part = { of: files.split(", ").map((f) => f.replace(/\.json$/, "")), licence: licence && licence !== "NOASSERTION" ? licence : (namedIn(text) ?? from), text: tidy(filled(text)) };
+    const part = { of: files.split(", ").map((f) => f.replace(/\.json$/, "")), licence: licence && licence !== "NOASSERTION" ? licence : (wordsOf(text).join(" AND ") || from), text: tidy(filled(text)) };
     return withWhose([part], `see ${from}`);
   });
   const has = new Set(licensed.flatMap((l) => l.of));

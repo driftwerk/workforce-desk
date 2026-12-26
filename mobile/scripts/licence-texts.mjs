@@ -20,6 +20,37 @@ export const licencesIn = (folder) =>
     .flatMap((f) => (f.isDirectory() ? readdirSync(join(folder, f.name)).map((inner) => join(folder, f.name, inner)) : [join(folder, f.name)]))
     .sort();
 
+export const TEXTMATE = "TextMate bundle licence";
+
+/** Words only a licence itself has, each with what it is; also of some that
+ *  aren't allowed, so that a text with two of them isn't taken for the other. */
+const WORDS = [
+  ["MIT", /Permission is hereby granted, free of charge, to any person obtaining a copy/i],
+  [TEXTMATE, /Permission to copy, use, modify, sell and distribute this software is granted/i],
+  ["Apache-2.0", /Apache License,? Version 2\.0/i],
+  ["ISC", /Permission to use, copy, modify, and(\/or)? distribute this software/i],
+  ["BSD-3-Clause", /Redistribution and use in source and binary forms.*Neither the names? of/i],
+  ["BSD-2-Clause", /Redistribution and use in source and binary forms(?!.*Neither the names? of)/i],
+  ["MPL-2.0", /Mozilla Public License,? (Version|v\.?) ?2\.0/i],
+  ["EPL-2.0", /Eclipse Public License/i],
+  ["GPL", /GNU ((Lesser|Library|Affero) )?General Public License/i],
+  ["Creative Commons", /Creative Commons/i],
+];
+
+/** The licences `text` has the words of, also where it quotes them. */
+export const wordsOf = (text) => {
+  const line = text.replace(/^[ \t]*>+/gm, "").replace(/\s+/g, " ");
+  return WORDS.filter(([, words]) => words.test(line)).map(([licence]) => licence);
+};
+
+/** Those of a repository's `files` that say how it may be used, whatever they
+ *  are called, but for the ones `not` of what is wanted from it. */
+export const licencesAmong = (files, not) => {
+  const gone = not.filter((file) => !files.includes(file));
+  if (gone.length > 0) throw new Error(`${gone.join(", ")} isn't there any more`);
+  return files.filter((file) => /^[^/]*(licen[cs]e|copying|copyright|notice)[^/]*(\/|$)/i.test(file) && !/\.(js|ts|rs|py|rb|sh|json|ya?ml)$/i.test(file) && !not.includes(file));
+};
+
 /** A blank of a licence's template, that its user should have filled in. */
 const BLANK = /<(year|owner|organi[sz]ation|name of author|copyright holders?)>|\[(year|yyyy|fullname)\]|\{yyyy\}/i;
 
