@@ -318,6 +318,8 @@ export interface RoomVerdict {
   speechAboveRoom: number | null;
   /** What the person read that didn't come through, where that was tried. */
   lost?: Counted | null;
+  /** The words wrong, left out or put in, of all the person read. */
+  wrong?: Counted | null;
 }
 
 /** What Test my room made of a microphone, and when (Unix seconds). */

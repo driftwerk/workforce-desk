@@ -573,6 +573,31 @@ fn what_cant_be_told_from_what_others_said_is_never_sent() {
 }
 
 #[test]
+fn what_was_shown_as_theirs_never_goes_without_a_word() {
+    let mut talk = among_others(&["Fix the build."], Judged::Someone);
+    talk.pauses(300);
+    talk.talks(1_000);
+    let heard = [early("Fix the build."), Heard::Unclear];
+    assert_eq!(talk.pauses(700), heard);
+}
+
+#[test]
+fn a_word_too_short_to_be_noticed_as_others_talk_is_heard_when_they_stop() {
+    for (word, comes) in [
+        (150, vec![early("Stop."), Heard::You, sent("Stop.")]),
+        (0, vec![]),
+    ] {
+        let mut talk = among_others(&["Stop."], theirs());
+        talk.pauses(300);
+        assert_eq!(talk.hears(OTHERS, 3_000), [Heard::Ignored]);
+        talk.talks(word);
+        assert_eq!(talk.pauses(1_500), comes);
+        let transcribed = &talk.script.lock().unwrap().transcribed;
+        assert!(transcribed.first().is_none_or(|seconds| *seconds == 0.15));
+    }
+}
+
+#[test]
 fn who_is_heard_can_change_and_what_was_being_said_is_dropped() {
     let mut talk = among_others(&["Fix the build."], theirs());
     let judges = |talk: &mut Talk, judging| {

@@ -30,7 +30,7 @@ pub const COMMANDS: [&str; 16] = [
 ];
 
 /// The most of what the person says that may be lost where only they are
-/// listened to.
+/// listened to (`MOST_LOST` in `src/voice/reading.ts`).
 pub const MOST_LOST: f64 = 0.1;
 /// The longest a sentence and the pause after it take, in seconds. Whoever is
 /// heard reading fewer was reading all the same.
@@ -39,14 +39,17 @@ const SLOWEST: f32 = 7.5;
 const BLOCK: usize = SPEECH_RATE as usize / 50;
 
 /// What `listener` makes of `audio`, which it is given faster than it was said,
-/// and how many samples in. `is_idle` says once all it was given is separated.
+/// and how many samples in, for as long as `goes_on`. `is_idle` says once all it
+/// was given is separated.
 pub fn replayed(
     listener: &mut Listener,
     is_idle: &dyn Fn() -> bool,
+    goes_on: &dyn Fn() -> bool,
     audio: &[f32],
 ) -> Vec<(usize, Heard)> {
     let mut told = Vec::new();
-    for (i, block) in audio.chunks(BLOCK).enumerate() {
+    let blocks = audio.chunks(BLOCK).enumerate();
+    for (i, block) in blocks.take_while(|_| goes_on()) {
         let at = (i + 1) * BLOCK;
         listener.feed(block, Instant::now(), &mut |heard| told.push((at, heard)));
         while !is_idle() {
@@ -56,16 +59,25 @@ pub fn replayed(
     told
 }
 
-/// How many of the sentences of `read`, read in order and again from the top
-/// for `seconds`, didn't come through as `heard`. One did if at least half of
-/// its words are there.
-pub fn lost(read: &[&str], heard: &str, seconds: f32) -> Rate {
+/// What came through of what the person read.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Came {
+    /// The sentences that didn't: fewer than half of their words were heard.
+    pub lost: Rate,
+    /// The words wrong, left out or put in, of all that were read until the last
+    /// that was heard.
+    pub wrong: Rate,
+}
+
+/// What came through as `heard` of the sentences of `read`, read in order and
+/// again from the top for `seconds`.
+pub fn came_through(read: &[&str], heard: &str, seconds: f32) -> Came {
     let least = (seconds / SLOWEST) as usize;
     let heard = words(heard);
     let of_each: Vec<Vec<String>> = read.iter().map(|sentence| words(sentence)).collect();
     let once: usize = of_each.iter().map(Vec::len).sum();
     if once == 0 {
-        return Rate::default();
+        return Came::default();
     }
     // As often as it could have been read, had all that was heard been of it.
     let times = heard.len() / once + 2;
@@ -74,7 +86,7 @@ pub fn lost(read: &[&str], heard: &str, seconds: f32) -> Rate {
         .enumerate()
         .flat_map(|(i, sentence)| sentence.iter().map(move |word| (i, word.as_str())))
         .collect();
-    let (until, is_heard) = aligned(&read, &heard);
+    let (until, wrong, is_heard) = aligned(&read, &heard);
     let reached = until.checked_sub(1).map_or(0, |last| read[last].0 + 1);
     let came = (0..reached).filter(|i| {
         let of_it = || (0..read.len()).filter(|at| read[*at].0 == *i);
@@ -82,12 +94,15 @@ pub fn lost(read: &[&str], heard: &str, seconds: f32) -> Rate {
         there * 2 >= of_it().count()
     });
     let said = reached.max(least);
-    Rate::of(said - came.count(), said)
+    Came {
+        lost: Rate::of(said - came.count(), said),
+        wrong: Rate::of(wrong.min(until), until),
+    }
 }
 
 /// How far into `read` whoever was heard as `heard` got, by the fewest words
-/// that are then wrong, and which of its words are among them.
-fn aligned(read: &[(usize, &str)], heard: &[String]) -> (usize, Vec<bool>) {
+/// that are then wrong, how many those are, and which of its words were heard.
+fn aligned(read: &[(usize, &str)], heard: &[String]) -> (usize, usize, Vec<bool>) {
     let width = read.len() + 1;
     let mut wrong: Vec<usize> = (0..width).collect();
     for (i, word) in heard.iter().enumerate() {
@@ -117,7 +132,7 @@ fn aligned(read: &[(usize, &str)], heard: &[String]) -> (usize, Vec<bool>) {
             i -= 1;
         }
     }
-    (until, is_heard)
+    (until, wrong[last + until], is_heard)
 }
 
 #[cfg(test)]
@@ -128,6 +143,15 @@ mod tests {
         sentences.join(" ")
     }
 
+    fn lost(read: &[&str], heard: &str, seconds: f32) -> Rate {
+        came_through(read, heard, seconds).lost
+    }
+
+    fn wrong(heard: &str) -> (usize, usize) {
+        let Came { wrong, .. } = came_through(&COMMANDS, heard, 0.0);
+        (wrong.errors, wrong.trials)
+    }
+
     #[test]
     fn the_page_has_the_same_read() {
         let page = include_str!("../../../src/voice/reading.ts").replace('’', "'");
@@ -136,6 +160,18 @@ mod tests {
         let lines = list.lines().map(str::trim).filter(|line| !line.is_empty());
         let lines: Vec<&str> = lines.map(|line| line.trim_matches([',', '"'])).collect();
         assert_eq!(lines, COMMANDS);
+        assert!(page.contains(&format!("MOST_LOST = {MOST_LOST};")));
+    }
+
+    #[test]
+    fn words_left_out_put_in_or_wrong_are_counted_of_those_read() {
+        assert_eq!(wrong(&heard(&COMMANDS[..3])), (0, 11));
+        assert_eq!(
+            wrong("What's on board today? Read me the lost message."),
+            (2, 10)
+        );
+        assert_eq!(wrong("What's on my own board today?"), (1, 5));
+        assert_eq!(wrong(""), (0, 0));
     }
 
     #[test]

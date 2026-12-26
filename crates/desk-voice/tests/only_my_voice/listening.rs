@@ -14,7 +14,7 @@ use desk_voice::extract::{Extractor, Unhurried, Voxlock};
 use desk_voice::mix::scaled_under;
 use desk_voice::models::{ASR, VOXLOCK};
 use desk_voice::personal::{Judge, Judged, Personal, Thresholds, Weighed};
-use desk_voice::reading::{lost, replayed};
+use desk_voice::reading::{self, came_through, replayed};
 use desk_voice::speech::{Heard, Listener, Transcriber, speech_spans};
 use desk_voice::trials::{word_errors, words};
 use desk_voice::voiceprint::sample::{clearest, wav};
@@ -27,11 +27,16 @@ use super::sounds::car;
 use super::*;
 
 const SPEAKERS: usize = 10;
-/// What each says, and the pause after each.
+/// How many sentences each says, or short commands, and the pause after each.
 const SAID: usize = 5;
+const COMMANDS: usize = 10;
+/// How long a short command is, in samples: that much of a sentence's beginning.
+const COMMAND: usize = SPEECH_RATE as usize * 7 / 10;
 const PAUSE: usize = SPEECH_RATE as usize * 4;
 /// The longest sentence, in samples.
 const LONGEST: usize = SPEECH_RATE as usize * 9;
+/// How long the sound goes on alone, with nobody talking to Desk, in samples.
+const ALONE: usize = SPEECH_RATE as usize * 60;
 /// How long Desk speaks over the sound alone, in samples.
 const SPOKEN_OVER: usize = SPEECH_RATE as usize * 40;
 /// A turn that comes later than this after the person stopped isn't of what
@@ -85,6 +90,33 @@ impl Around {
             let under = scaled_under(speech, sound, db);
             heard.iter().zip(&under).map(|(a, b)| a + b).collect()
         })
+    }
+}
+
+/// What the person says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Says {
+    Sentences,
+    Commands,
+}
+
+impl Says {
+    fn count(self) -> usize {
+        match self {
+            Self::Sentences => SAID,
+            Self::Commands => COMMANDS,
+        }
+    }
+
+    fn of(self, corpus: &Corpus, audio: &[f32]) -> Vec<f32> {
+        match self {
+            Self::Sentences => audio.to_vec(),
+            Self::Commands => {
+                let spans = speech_spans(&corpus.models, audio).unwrap();
+                let from = spans.first().map_or(0, |span| span.start);
+                audio[from..].iter().copied().take(COMMAND).collect()
+            }
+        }
     }
 }
 
@@ -264,6 +296,15 @@ fn of_others(read: &str, heard: &str, others: &str) -> usize {
     more.iter().filter(|word| takes(&mut others, word)).count()
 }
 
+/// What came of others alone.
+#[derive(Default)]
+struct Idly {
+    asked_again: usize,
+    shown: usize,
+    sent: usize,
+    seconds: f32,
+}
+
 /// What became of one person's sentences, and of Desk's.
 #[derive(Default)]
 struct Came {
@@ -275,12 +316,18 @@ struct Came {
     /// Those of them that the judge takes for the person's once it is told
     /// where they begin and end.
     theirs_alone: usize,
-    /// Sentences that were asked to be said again.
+    /// How often a sentence was asked to be said again.
     unclear: usize,
+    /// What came of others where the person said nothing at all.
+    idly: Idly,
+    /// Those lost without that, and those of them that were shown at first.
+    silent: usize,
+    taken_back: usize,
     /// Turns of what the person didn't say.
     strangers: usize,
-    /// How many it seems by the words of the turns alone, as in Test my room.
-    seem_lost: usize,
+    /// What came through by the words of the turns alone, as in Test my room, of
+    /// each person.
+    came: Vec<reading::Came>,
     /// Wrong words of those that were read, in each of the [`WAYS`].
     errors: [(usize, usize); WAYS],
     /// Words of others in the person's turns, in each.
@@ -300,8 +347,16 @@ impl Came {
         }
         self.theirs_alone += other.theirs_alone;
         self.unclear += other.unclear;
+        self.idly = Idly {
+            asked_again: self.idly.asked_again + other.idly.asked_again,
+            shown: self.idly.shown + other.idly.shown,
+            sent: self.idly.sent + other.idly.sent,
+            seconds: self.idly.seconds + other.idly.seconds,
+        };
+        self.silent += other.silent;
+        self.taken_back += other.taken_back;
         self.strangers += other.strangers;
-        self.seem_lost += other.seem_lost;
+        self.came.extend(other.came);
         for (all, more) in self.errors.iter_mut().zip(other.errors) {
             *all = (all.0 + more.0, all.1 + more.1);
         }
@@ -315,7 +370,19 @@ impl Came {
     }
 }
 
-fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64) -> Came {
+/// Waits until whatever was heard is over.
+fn was_over(listener: &mut Listener, is_idle: &dyn Fn() -> bool) {
+    replayed(listener, is_idle, &|| true, &vec![0.0; PAUSE]);
+}
+
+fn listens(
+    corpus: &Corpus,
+    half: &Half,
+    index: usize,
+    says: Says,
+    around: Around,
+    seed: u64,
+) -> Came {
     let person = half.group[index];
     let speaker = |id: &str| corpus.speakers.iter().find(|s| s.id == id).unwrap();
     let me = speaker(&person.tests.id);
@@ -328,12 +395,12 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
         rooms: &corpus.rooms,
         others: &others,
     };
-    let said: Vec<(&[f32], &str)> = me.utterances[person.used..]
+    let said: Vec<(Vec<f32>, &str)> = me.utterances[person.used..]
         .iter()
         .zip(&me.texts[person.used..])
         .filter(|(audio, _)| audio.len() < LONGEST)
-        .map(|(audio, text)| (audio.as_slice(), text.as_str()))
-        .take(SAID)
+        .map(|(audio, text)| (says.of(corpus, audio), text.as_str()))
+        .take(says.count())
         .collect();
     let mut talk = vec![0.0; PAUSE];
     let mut spans: Vec<Range<usize>> = Vec::new();
@@ -383,12 +450,14 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
         .with_judge(Box::new(personal));
     listener.set_mode(ListenMode::Open, now);
 
-    let told = replayed(&mut listener, &is_idle, &heard);
+    let told = replayed(&mut listener, &is_idle, &|| true, &heard);
     let mut came = Came {
         said: said.len(),
         ..Came::default()
     };
     let mut turns: Vec<Vec<&str>> = vec![Vec::new(); said.len()];
+    let mut asked_again = vec![false; said.len()];
+    let mut shown = vec![false; said.len()];
     // A sentence with a pause in it may come as two turns.
     let sentence_at = |at: usize| {
         let of = spans.iter().rposition(|span| span.start < at);
@@ -405,13 +474,17 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
                 turns[i].push(&turn.text);
             }
             (Heard::Utterance(_), None) => came.strangers += 1,
-            (Heard::Unclear, Some(_)) => came.unclear += 1,
+            (Heard::Unclear, Some(i)) => {
+                came.unclear += 1;
+                asked_again[i] = true;
+            }
+            (Heard::Early(_), Some(i)) => shown[i] = true,
             _ => {}
         }
     }
     let read: Vec<&str> = said.iter().map(|(_, text)| *text).collect();
     let all: Vec<&str> = turns.iter().flatten().copied().collect();
-    came.seem_lost = lost(&read, &all.join(" "), 0.0).errors;
+    came.came = vec![came_through(&read, &all.join(" "), 0.0)];
     let asr = Transcriber::new(&corpus.models).unwrap();
     let was_asked = std::mem::take(&mut *asked.lock().unwrap());
     for (i, ((turn, (_, text)), span)) in turns.iter().zip(&said).zip(&spans).enumerate() {
@@ -428,6 +501,8 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
         if turn.is_empty() {
             let at = LostAt::of(span, &was_asked);
             came.lost += 1;
+            came.silent += usize::from(!asked_again[i]);
+            came.taken_back += usize::from(!asked_again[i] && shown[i]);
             came.lost_at[at as usize] += 1;
             let mut judge = judges();
             judge.hear(&heard[..span.end]);
@@ -509,11 +584,24 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
     }
 
     if around != Around::Quiet {
+        // What they said last is over with first.
+        was_over(&mut listener, &is_idle);
+        let alone = around.over(&speech, &vec![0.0; ALONE], &others, seed + 900);
+        let alone = [alone, vec![0.0; PAUSE]].concat();
+        let told = replayed(&mut listener, &is_idle, &|| true, &alone);
+        let count = |is: fn(&Heard) -> bool| told.iter().filter(|(_, heard)| is(heard)).count();
+        came.idly = Idly {
+            asked_again: count(|heard| *heard == Heard::Unclear),
+            shown: count(|heard| matches!(heard, Heard::Early(_))),
+            sent: count(|heard| matches!(heard, Heard::Utterance(_))),
+            seconds: seconds(ALONE),
+        };
+        asked.lock().unwrap().clear();
         let alone = around.over(&speech, &vec![0.0; SPOKEN_OVER], &others, seed + 500);
         for stretch in alone.chunks(SPEECH_RATE as usize / 2) {
             listener.speaking();
             listener.playing("The build is green, and two of the tickets are done.");
-            let told = replayed(&mut listener, &is_idle, stretch);
+            let told = replayed(&mut listener, &is_idle, &|| true, stretch);
             let stopped = told.iter().filter(|(_, h)| *h == Heard::BargeIn).count();
             came.interruptions += stopped;
             let let_in = std::mem::take(&mut *asked.lock().unwrap());
@@ -536,6 +624,10 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64
 }
 
 fn measured(name: &str, sounds: &[Around]) {
+    says_over(name, Says::Sentences, sounds);
+}
+
+fn says_over(name: &str, says: Says, sounds: &[Around]) {
     let started = Instant::now();
     let (of, seed) = if is_untouched() {
         (", untouched", 60_000)
@@ -561,12 +653,13 @@ fn measured(name: &str, sounds: &[Around]) {
     };
     let people: Vec<usize> = (0..most.min(half.group.len())).collect();
     let mut out = format!(
-        "# Listening over {name}{of}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | By their words alone | Of each person | At speech, like, turn, judge, separating, words | Theirs once told where they are | Asked again | Turns of others' words | Word errors, and as heard | Of others' words in each | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",
-        people.len()
+        "# Listening over {name}{of}\n\n{} people, {} {says:?} each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | By their words alone | Of each person | At speech, like, turn, judge, separating, words | Theirs once told where they are | Asked again | Of others alone, asked again, shown, sent | Lost without a word, once shown | Turns of others' words | Word errors, and as heard | Of others' words in each | A turn ends after, median and 95% | Stopped Desk | Of each person, sentences lost and words wrong as they seem |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+        people.len(),
+        says.count(),
     );
     for around in sounds {
         let came = parallel(&corpus.embeddings, &SPEAKER, &people, |_, _, index| {
-            listens(&corpus, half, *index, *around, seed)
+            listens(&corpus, half, *index, says, *around, seed)
         });
         let of_each: Vec<String> = came.iter().map(|c| c.lost.to_string()).collect();
         let mut came = came.into_iter().fold(Came::default(), Came::and);
@@ -578,15 +671,27 @@ fn measured(name: &str, sounds: &[Around]) {
         let share = |(errors, words): (usize, usize)| {
             format!("{:.1}%", 100.0 * errors as f64 / words.max(1) as f64)
         };
+        let seem_lost: usize = came.came.iter().map(|c| c.lost.errors).sum();
+        let seems: Vec<String> = came
+            .came
+            .iter()
+            .map(|c| format!("{} {:.0}%", c.lost.errors, 100.0 * c.wrong.fraction()))
+            .collect();
         let row = format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.1} s, {:.1} s | {} in {:.0} min |",
+            "| {} | {} | {} | {} | {} | {} | {}, {}, {} in {:.0} min | {}, {} | {} | {} | {} | {:.1} s, {:.1} s | {} in {:.0} min | {} |",
             around.name(),
             rate(Rate::of(came.lost, came.said)),
-            came.seem_lost,
+            seem_lost,
             of_each.join(" "),
             came.lost_at.map(|n| n.to_string()).join(" "),
             came.theirs_alone,
             came.unclear,
+            came.idly.asked_again,
+            came.idly.shown,
+            came.idly.sent,
+            came.idly.seconds / 60.0,
+            came.silent,
+            came.taken_back,
             came.strangers,
             came.errors.map(share).join(", "),
             came.of_others.map(|n| n.to_string()).join(", "),
@@ -594,6 +699,7 @@ fn measured(name: &str, sounds: &[Around]) {
             after(0.95),
             came.interruptions,
             came.spoken_over / 60.0,
+            seems.join(", "),
         );
         println!("{row}");
         writeln!(out, "{row}").unwrap();
@@ -647,4 +753,14 @@ fn listening_in_a_car_is_measured() {
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn listening_in_a_car_with_a_song_is_measured() {
     measured("a car with a song", &[Around::CarRadio(5.0)]);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_for_short_commands_is_measured() {
+    says_over(
+        "short commands",
+        Says::Commands,
+        &[Around::Quiet, Around::Talker(10.0), Around::Song(5.0)],
+    );
 }

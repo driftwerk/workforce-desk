@@ -14,6 +14,7 @@ mod pairing;
 mod talk;
 mod workspaces;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use desk_mobile_core::{
@@ -193,7 +194,16 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         mine_folder.join("voice"),
     );
     let has = Arc::clone(&models);
-    let mine = Mine::new(private, &mine_folder, move || myvoice::are_here(&has));
+    let phone = app.handle().clone();
+    let creates = move |file: &Path| {
+        phone
+            .state::<Device<Wry>>()
+            .create_private(file)
+            .map_err(said)
+    };
+    let mine = Mine::new(private, &mine_folder, creates, move || {
+        myvoice::are_here(&has)
+    });
     let hears = (Arc::clone(&computers), Arc::clone(&hubs), Arc::clone(&mine));
     let uncovered = move || {
         hears.0.uncovered();

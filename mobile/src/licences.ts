@@ -56,7 +56,7 @@ export const LICENCES: Record<LicencesOf, Kept> = {
   },
   models: {
     title: "The speech models",
-    about: "The full MIT and Apache 2.0 licences",
+    about: "The MIT and Apache 2.0 licences; the notices link to CC BY 4.0",
     load: () => import("../licences/models.json").then((m) => m.default),
   },
 };

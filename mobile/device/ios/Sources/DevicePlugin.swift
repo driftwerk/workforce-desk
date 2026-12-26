@@ -239,6 +239,14 @@ class DevicePlugin: Plugin {
     invoke.resolve()
   }
 
+  @objc func createPrivate(_ invoke: Invoke) throws {
+    let isMade = FileManager.default.createFile(
+      atPath: try invoke.parseArgs(Path.self).path, contents: nil,
+      attributes: [.protectionKey: FileProtectionType.complete])
+    guard isMade else { return invoke.reject("The file couldn't be made.") }
+    invoke.resolve()
+  }
+
   /// The free space where a folder is, with what iOS would clear for something
   /// the person asked for.
   @objc func room(_ invoke: Invoke) throws {

@@ -277,5 +277,5 @@ export const verdict = (missed: number, accepted: number, lost = 1): RoomVerdict
   overlap: null,
   roomLevel: -44,
   speechAboveRoom: 18,
-  lost: missed <= 1 && accepted <= 3 ? { errors: lost, trials: 24, upper: (lost + 3) / 24 } : null,
+  ...(missed <= 1 && accepted <= 3 && { lost: { errors: lost, trials: 24, upper: (lost + 3) / 24 }, wrong: { errors: 9, trials: 118, upper: 0.13 } }),
 });

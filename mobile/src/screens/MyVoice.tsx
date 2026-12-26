@@ -90,13 +90,14 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
   const change = useChange(() => undefined);
   return (
     <>
-      <p className="space">Desk listens to you, and leaves out music and other people. It does so only where a test showed that it tells your voice from others’ at least 99% of the time. Over loud music, or while somebody talks close to you, it can still miss some of what you say.</p>
+      <p className="space">Desk listens to you, and leaves out music and other people. It does so only where a test showed that it tells your voice from others’ at least 99% of the time. Even there it can mishear you, take in a few words from somebody close by, or miss something you say without telling you, most of all over loud music.</p>
       <FetchVoice />
       <FetchVoice name="myVoice" />
       {isHere && !isTaught && (
         <section className="card fetch">
           <div>
             <h2>Teach Desk your voice</h2>
+            {mine.isLost && <p>Desk can’t read what it knew of your voice any more, so it has to hear you again.</p>}
             <p className="muted">You read five short passages aloud, which takes about two minutes. Then you test it where you use it.</p>
           </div>
           <Button kind="main" disabled={isBusy} onPress={startTeaching}>
@@ -129,7 +130,7 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
               ))}
             {isHere && (
               <>
-                <p className="space muted">A test takes five to ten minutes of listening and reading, some of it over music. Hold or place the phone, and connect what you talk with, as you will use it.</p>
+                <p className="space muted">A test takes five to ten minutes of listening and reading, some of it over music. With music on, most places don’t pass. Hold or place the phone, and connect what you talk with, as you will use it.</p>
                 <Button kind={mine.setups.some((s) => isAt(s.setup, mine.spot)) ? "plain" : "main"} disabled={isBusy} onPress={startTesting}>
                   Test it {setupWords({ spot: mine.spot, route: "phone" })}
                 </Button>
@@ -140,7 +141,7 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
           <section className="group">
             <h2 className="heading">Your voice</h2>
             <p className="space">
-              You taught it {on(mine.taughtAt!)}. It stays on this phone, and isn’t in its backups.
+              You taught it {on(mine.taughtAt!)}. It stays on this phone, and isn’t in its backups. Removing a computer or a workspace from Desk doesn’t remove it: only Forget my voice does.
             </p>
             {isHere && (
               <Button disabled={isBusy} onPress={startTeaching}>
@@ -231,6 +232,12 @@ function Tested({ setup, made, verdict: v }: Mine["setups"][number]) {
               <dd>{counted(v.lost)}</dd>
             </>
           )}
+          {v.wrong && (
+            <>
+              <dt>Words wrong, left out or put in</dt>
+              <dd>{counted(v.wrong)}</dd>
+            </>
+          )}
           <dt>The others were</dt>
           <dd>
             {v.roomVoices} heard around you, and {v.referenceVoices} that Desk brought
@@ -268,7 +275,8 @@ const Reading = ({ read }: { read: string | string[] }) =>
     </ul>
   );
 
-const saidWords = (said: Said): string => {
+/** `next` is what there is to press again, once all of it is recorded. */
+const saidWords = (said: Said, next: string | null): string => {
   switch (said.type) {
     case "kept":
       return `Desk heard ${Math.round(said.seconds)} seconds of your voice.`;
@@ -279,7 +287,7 @@ const saidWords = (said: Said): string => {
     case "measured":
       return "Desk is done testing.";
     case "stopped":
-      return "Stopped. Record it again when you’re ready.";
+      return next ? `Stopped. What you recorded is kept: press ${next} when you’re ready.` : "Stopped. Record it again when you’re ready.";
     case "notAllowed":
       return `${PAUSES.notAllowed.title}. ${PAUSES.notAllowed.text}`;
     case "refused":
@@ -303,7 +311,7 @@ function Recorder({ mine, said, record, finish, children }: { mine: Mine; said: 
         <p className={isRefused ? "problem" : "muted"} role="status">
           {doing.type === "opening" && "Turning the microphone on…"}
           {doing.type === "working" && (record ? WORKS : finish.works)}
-          {!isBusy && said && saidWords(said)}
+          {!isBusy && said && saidWords(said, record ? null : finish.label)}
         </p>
         {!isBusy && said?.type === "notAllowed" && <Button onPress={() => void openSettings()}>Open Settings</Button>}
         <Button disabled={doing.type === "working"} onPress={callOffVoice}>

@@ -12,8 +12,9 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::extract::{Extractor, WAIT, WAIT_NEEDED};
+use crate::pace::{Pace, samples};
 use crate::resample::SPEECH_RATE;
-use crate::speech::Recent;
+use crate::speech::{ONSET_LATE, REPORT, Recent};
 use crate::voiceprint::enrol::SAME_VOICE;
 use crate::voiceprint::{Embedding, Scorer, Speakers};
 
@@ -38,6 +39,9 @@ const CONTEXT: u64 = RATE * 3;
 const EXTRACT_LEAD: u64 = RATE * 39 / 50;
 /// How long extraction goes on after a segment, in case speech resumes.
 const EXTRACT_TAIL: u64 = RATE;
+/// The same where what can't be extracted isn't heard: for as long as speech may
+/// still go on in one turn, and is only then reported.
+const EXTRACT_TAIL_NEEDED: u64 = samples(Pace::TALK.unfinished) + REPORT + ONSET_LATE;
 /// How much audio is held to cut windows and context from.
 const MEMORY: usize = SPEECH_RATE as usize * 40;
 /// The least an utterance adapts the voiceprint from, in samples.
@@ -108,10 +112,10 @@ pub enum Judged {
 /// A stretch of speech, weighed but not yet decided.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Weighed {
-    /// The audio that is theirs, and where in the stretch it was: what surely
-    /// is, or all that may be if that is too little to say. The score is of all
-    /// that may be: by what surely is, others are taken for the person more
-    /// often.
+    /// The audio that is theirs, and where in the stretch it was: all that may
+    /// be, or where only what is extracted is heard, what surely is, if that is
+    /// enough to say. The score is of all that may be: by what surely is, others
+    /// are taken for the person more often.
     pub audio: Vec<f32>,
     pub spans: Vec<Range<usize>>,
     /// How like the person it is, AS-normalised.
@@ -449,7 +453,11 @@ impl Personal {
             (true, _) => Running::Speaking,
             (false, Running::Speaking) => {
                 e.extractor.flush();
-                Running::Tail(end + EXTRACT_TAIL)
+                let tail = match e.is_needed() {
+                    true => EXTRACT_TAIL_NEEDED,
+                    false => EXTRACT_TAIL,
+                };
+                Running::Tail(end + tail)
             }
             (false, running) => running,
         };
@@ -571,13 +579,15 @@ impl Personal {
         let embedding = self.speakers.embed(&whole)?;
 
         // Less than a window says no more than the one window did.
-        let surely = kept(len, &surely_theirs(len, &scored, frame));
-        let is_enough = surely.iter().map(Range::len).sum::<usize>() >= WINDOW;
-        let (spans, audio) = if is_enough {
-            let audio = of(&surely);
-            (surely, audio)
-        } else {
-            (maybe, all)
+        let is_enough = |s: &Vec<Range<usize>>| s.iter().map(Range::len).sum::<usize>() >= WINDOW;
+        let is_cut = self.extraction.as_ref().is_some_and(Extraction::is_needed);
+        let surely = is_cut.then(|| kept(len, &surely_theirs(len, &scored, frame)));
+        let (spans, audio) = match surely.filter(is_enough) {
+            Some(surely) => {
+                let audio = of(&surely);
+                (surely, audio)
+            }
+            None => (maybe, all),
         };
         Some(Weighed {
             score: self.scorer.score(&embedding),
@@ -818,6 +828,10 @@ mod tests {
         )
     }
 
+    fn needing_extraction() -> Personal {
+        personal().only_extracted(Extractor::start(Box::new(Marks)), Box::new(|_| true))
+    }
+
     fn feed(p: &mut Personal, level: f32, seconds: f32) {
         p.hear(&vec![level; (seconds * SECOND as f32) as usize]);
     }
@@ -840,7 +854,7 @@ mod tests {
 
     #[test]
     fn others_around_the_person_are_cut_and_still_count_against_them() {
-        let mut p = personal();
+        let mut p = needing_extraction();
         for (level, seconds) in [(0.8, 4.0), (0.0, 2.0), (0.8, 4.0)] {
             feed(&mut p, level, seconds);
         }
@@ -853,11 +867,25 @@ mod tests {
         assert_eq!(p.score(&all), Some(w.score));
     }
 
+    #[test]
+    fn all_that_may_be_theirs_is_heard_where_it_is_heard_raw_too() {
+        let without = personal();
+        let with = personal().with_extractor(Extractor::start(Box::new(Marks)));
+        for mut p in [without, with] {
+            for (level, seconds) in [(0.8, 4.0), (0.0, 2.0), (0.8, 4.0)] {
+                feed(&mut p, level, seconds);
+            }
+            let w = p.weigh(0, 10 * SECOND as u64, None, 0.9).unwrap();
+            assert_eq!(w.spans, [half(7) - PAD..half(13) + PAD]);
+            assert_eq!(w.seconds, w.audio.len() as f32 / SPEECH_RATE as f32);
+        }
+    }
+
     /// One window like the person's at an edge, which nothing else is over, is
     /// no surer than it was: all that may be theirs is kept.
     #[test]
     fn less_than_a_window_that_is_surely_theirs_decides_nothing() {
-        let mut p = personal();
+        let mut p = needing_extraction();
         for (level, seconds) in [(0.0, 1.0), (0.8, 5.0)] {
             feed(&mut p, level, seconds);
         }
@@ -935,8 +963,7 @@ mod tests {
 
     #[test]
     fn what_must_be_extracted_and_wasnt_is_never_taken_as_it_was_heard() {
-        let extractor = Extractor::start(Box::new(Marks));
-        let mut p = personal().only_extracted(extractor, Box::new(|_| true));
+        let mut p = needing_extraction();
         assert!(marked(says(&mut p, 0.0)));
         feed(&mut p, 0.0, 2.0);
         let end = p.heard.end();
@@ -953,6 +980,32 @@ mod tests {
         let end = p.heard.end();
         let someone = p.verify(end - 3 * SECOND as u64, end, None, true);
         assert_eq!(someone, Judged::Someone);
+    }
+
+    /// `pause` seconds, of which the voice model waits 0.3 to say that speech is
+    /// over, in what they say.
+    fn says_with(pause: f32) -> Judged {
+        let mut p = needing_extraction();
+        let mut goes = |on: bool, seconds: f32| {
+            p.speaking(on);
+            for _ in 0..(seconds * 10.0).round() as usize {
+                feed(&mut p, 0.0, 0.1);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let is_known_after = ONSET_LATE as f32 / SPEECH_RATE as f32;
+        goes(true, 2.3);
+        goes(false, pause - 0.3 + is_known_after);
+        goes(true, 2.0);
+        p.speaking(false);
+        p.verify(0, p.heard.end(), None, true)
+    }
+
+    #[test]
+    fn a_sentence_with_as_long_a_pause_in_it_as_a_turn_has_is_extracted_whole() {
+        for pause in [0.5, 1.1, 1.2] {
+            assert!(marked(says_with(pause)), "{pause} s");
+        }
     }
 
     #[test]

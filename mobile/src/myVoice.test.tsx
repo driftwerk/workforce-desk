@@ -128,6 +128,12 @@ describe("teaching Desk the person’s voice", () => {
     await waitFor(() => expect(native.mine.doing.type).toBe("nothing"));
   });
 
+  it("says so if what it knew can’t be read any more", async () => {
+    await open({ ...NOT_TAUGHT, isLost: true });
+    expect(over().getByText(/^Desk can’t read what it knew of your voice any more/)).toBeDefined();
+    expect(button("Start")).toBeDefined();
+  });
+
   it("can’t be read while the phone is locked", async () => {
     await open({ ...NOT_TAUGHT, isRead: false });
     expect(await heading("Unlock your iPhone")).toBeDefined();
@@ -152,8 +158,20 @@ describe("testing where the phone is", () => {
     fireEvent.click(await over().findByRole("button", { name: "See the result" }));
     const card = within(await over().findByRole("region", { name: "In your hand" }));
     expect(card.getByText("Passed")).toBeDefined();
+    expect(card.getByText(/1 of the 24 sentences you read didn’t come through\.$/)).toBeDefined();
+    expect(card.getByText(/^9 of 118 \(7.6%/)).toBeDefined();
     expect(card.getByText("0 of 124 (0%, could be up to 2.4%)")).toBeDefined();
     expect(native.mineAsked).toEqual(["listen quiet", "listen quiet-over-music", "listen read", "listen read-over-music", "listen read-over-music", "measure"]);
+  });
+
+  it("keeps what was recorded where only its result was stopped", async () => {
+    await open({ ...TAUGHT, test: { setup: PASSED.setups[0]!.setup, parts: ["quiet", "quiet-over-music", "read", "read-over-music"], heard: { trials: 110, more: 0, next: null } } });
+    const { fails } = holdsOn();
+    press("See the result");
+    await over().findByText(/^Desk works through all it heard/);
+    await fails("cancelled");
+    expect(await over().findByText("Stopped. What you recorded is kept: press See the result when you’re ready.")).toBeDefined();
+    expect(button("See the result")).toBeDefined();
   });
 
   it("says what didn’t pass, with its numbers", async () => {
@@ -226,7 +244,7 @@ describe("whom Desk listens to", () => {
 
   it("is always said, with why it isn’t only the person", async () => {
     const { everyoneWords } = await import("./myVoiceWords");
-    const all: (Everyone | null)[] = [null, "off", "notTaught", "noModels", "notTested", "notPassed", "tooHot", "behind", "notStarted"];
+    const all: (Everyone | null)[] = [null, "off", "notTaught", "noModels", "notTested", "notPassed", "losesThem", "tooHot", "behind", "notStarted"];
     expect(all.filter((why) => !everyoneWords(why, "open").includes("Desk hears everyone nearby, not only you."))).toEqual([null]);
     expect(all.filter((why) => !everyoneWords(why, "held").includes("While you press, Desk hears everyone nearby."))).toEqual([]);
     expect(new Set(all.map((why) => everyoneWords(why, "open"))).size).toBe(all.length);

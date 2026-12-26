@@ -1381,6 +1381,21 @@ fn a_hot_phone_stops_telling_voices_apart_and_one_that_cools_does_again() {
 }
 
 #[test]
+fn a_phone_that_is_hot_before_it_listens_says_so_and_waits_for_them_to_hold() {
+    let mut test = Test::new();
+    test.takes(Input::Knows(Ok(TOLD)));
+    test.takes(Input::Heat(Heat::Serious));
+    test.takes(Input::Sound(running()));
+    let acts = test.takes(READY);
+    assert!(says_it_cant_tell(&acts, Everyone::TooHot));
+    assert!(!listening(acts).contains(&Act::Hear(true)));
+    assert_eq!(test.rules.view().listens, Listening::Held);
+    test.takes(Input::Voice(Voice::Spoke));
+    let acts = test.takes(Input::Heat(Heat::Fine));
+    assert_eq!(listening(acts), OPEN_AGAIN);
+}
+
+#[test]
 fn a_phone_that_fell_behind_isnt_trusted_again_in_the_same_conversation() {
     let mut test = Test::that(true);
     test.hears(Voice::Hears(true));

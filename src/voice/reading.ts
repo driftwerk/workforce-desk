@@ -58,6 +58,10 @@ export const counted = (c: Counted): string =>
     ? "nothing to measure"
     : `${c.errors} of ${c.trials} (${percent(c.errors / c.trials)}, could be up to ${percent(c.upper)})`;
 
+/** The most of what the person says that may be lost where Desk listens only to
+ *  them (`desk_voice::reading::MOST_LOST`). */
+export const MOST_LOST = 0.1;
+
 /** More errors than either rate of a pass may have (as
  *  `desk_voice::room::LIMIT`). */
 export const isOver = (c: Pick<Counted, "errors" | "trials">): boolean =>

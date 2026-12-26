@@ -44,6 +44,11 @@ impl Private {
         Ok(opened.and_then(|bytes| String::from_utf8(bytes).ok()))
     }
 
+    /// Whether anything is, though it may not be readable.
+    pub fn is_kept(&self) -> bool {
+        self.file.exists()
+    }
+
     pub fn write(&self, value: &str) -> Result<(), String> {
         let said = |why: io::Error| why.to_string();
         let key = match self.key()? {

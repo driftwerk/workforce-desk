@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::Models;
 use crate::mix::{levels, mixed, percentile, ratio_db};
 use crate::personal::{Judge, Personal, Thresholds, bucket};
-use crate::reading::{COMMANDS, MOST_LOST, lost};
+use crate::reading::{COMMANDS, Came, MOST_LOST, came_through};
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::speech_spans;
 use crate::trials::{Rate, Scores};
@@ -107,6 +107,10 @@ pub struct Verdict {
     /// read of which most didn't; `None` where that wasn't tried.
     #[serde(default)]
     pub lost: Option<Counted>,
+    /// The words wrong, left out or put in, of all they read, the way they read
+    /// with the most of them; `None` where that wasn't tried.
+    #[serde(default)]
+    pub wrong: Option<Counted>,
 }
 
 impl Verdict {
@@ -117,12 +121,19 @@ impl Verdict {
 
     /// With what `turns` came of each way they read, in as many seconds.
     pub fn with_turns(self, turns: &[(String, f32)]) -> Self {
-        let lost = turns
+        let came = turns
             .iter()
-            .map(|(heard, seconds)| lost(&COMMANDS, heard, *seconds));
-        let worst = lost.max_by(|a, b| a.fraction().total_cmp(&b.fraction()));
+            .map(|(heard, seconds)| came_through(&COMMANDS, heard, *seconds));
+        let (lost, wrong): (Vec<Rate>, Vec<Rate>) =
+            came.map(|Came { lost, wrong }| (lost, wrong)).unzip();
+        let worst = |of: Vec<Rate>| {
+            let all = of.into_iter();
+            let worst = all.max_by(|a, b| a.fraction().total_cmp(&b.fraction()));
+            worst.map(Counted::from)
+        };
         let tried = Self {
-            lost: worst.map(Counted::from),
+            lost: worst(lost),
+            wrong: worst(wrong),
             ..self
         };
         Self {
@@ -615,6 +626,7 @@ pub fn run(
             room_level: room_level(rec.quiet),
             speech_above_room: level_of_speech,
             lost: None,
+            wrong: None,
         },
         thresholds,
     }

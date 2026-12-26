@@ -341,6 +341,10 @@ impl Loop {
                     self.does(Act::Judge(Some(judging)));
                 }
                 self.tells_apart(now, |it| it.judges = judges);
+                // It was so before it could be said.
+                if self.knows.is_ok() {
+                    self.puts_off(now);
+                }
                 self.sets_mode();
                 self.queue.meanwhile(Say::Tone);
                 self.listens(now);
@@ -791,16 +795,21 @@ impl Loop {
         if before == judging {
             return;
         }
-        let was_open = self.is_ready && self.listening() == Listening::Open;
-        if let Some(why) = self.everyone().filter(|_| was_open) {
+        self.puts_off(now);
+        self.does(Act::Judge(judging));
+        self.opens_again(now);
+    }
+
+    /// Listens only while they hold, and says so, if it would hear everyone.
+    fn puts_off(&mut self, now: Instant) {
+        let is_open = self.is_ready && self.listening() == Listening::Open;
+        if let Some(why) = self.everyone().filter(|_| is_open) {
             self.is_put_off = true;
             self.listens(now);
             self.sets_mode();
             self.queue
                 .push(Rank::First, Whose::Desk, words::cant_tell(why));
         }
-        self.does(Act::Judge(judging));
-        self.opens_again(now);
     }
 
     /// Listens all the while again once only the person is heard, but never

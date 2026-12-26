@@ -69,7 +69,15 @@ impl Tells for ByLoudness {
         Arc::new(Self)
     }
 
-    fn comes_through(&self, _: &Voice, _: Thresholds, _: &Path, speech: &[f32]) -> Result<String> {
+    fn comes_through(
+        &self,
+        _: &Voice,
+        _: Thresholds,
+        _: &SampleFile,
+        speech: &[f32],
+        goes_on: &dyn Fn() -> bool,
+    ) -> Result<String> {
+        assert!(goes_on());
         let is_heard = speech.iter().any(|sample| *sample > LOUD * 2.0);
         Ok(match is_heard {
             true => COMMANDS.join(" "),
@@ -87,7 +95,12 @@ struct Test {
 
 fn of(vault: &Keychain, folder: &Path) -> Arc<Mine> {
     let private = Private::new(Box::new(vault.clone()), "voice", folder.join("voice"));
-    Mine::new(private, folder, || true)
+    Mine::new(private, folder, creates, || true)
+}
+
+fn creates(file: &Path) -> Result<(), String> {
+    let made = std::fs::File::create(file);
+    made.map(drop).map_err(|why| why.to_string())
 }
 
 /// Waits for `is`.
@@ -200,6 +213,7 @@ fn passed(setup: Setup, print: &Voiceprint) -> Calibration {
             room_level: None,
             speech_above_room: None,
             lost: None,
+            wrong: None,
         },
     }
 }
@@ -242,7 +256,8 @@ async fn the_page_is_told_nothing_of_the_voice_itself() {
     let mut keys: Vec<_> = shown.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     let told = [
-        "doing", "isRead", "isWanted", "mode", "setups", "spot", "steps", "taughtAt", "test",
+        "doing", "isLost", "isRead", "isWanted", "mode", "setups", "spot", "steps", "taughtAt",
+        "test",
     ];
     assert_eq!(keys, told);
     let setup = &shown["setups"][0];
@@ -412,7 +427,9 @@ async fn a_test_needs_every_part_and_is_kept_whatever_it_comes_to() {
         let is_asked_for = shown.heard.next == Some(Part::Read) && shown.heard.more > 0;
         assert_eq!(is_asked_for, part.is_read());
     }
+    assert!(locked(&test.mine.work).tells.is_some());
     assert_eq!(test.mine.measures().await, Ok(()));
+    assert!(locked(&test.mine.work).tells.is_none());
     let shown = test.shown();
     assert!(shown.test.is_none());
     assert!(
@@ -492,4 +509,41 @@ fn a_locked_phone_neither_forgets_the_voice_nor_says_there_is_none() {
     vault.is_locked.store(false, Ordering::SeqCst);
     mine.open();
     assert!(mine.shown().borrow().is_read && mine.shown().borrow().is_wanted);
+}
+
+#[test]
+fn a_voice_that_cant_be_read_any_more_is_told_of_until_another_is_there() {
+    let (vault, folder) = (Keychain::default(), tempfile::tempdir().unwrap());
+    let is_lost = || of(&vault, folder.path()).shown().borrow().is_lost;
+    assert!(!is_lost(), "there was none");
+    of(&vault, folder.path()).wants(true).unwrap();
+    assert!(!is_lost());
+    locked(&vault.items).clear();
+    assert!(is_lost());
+    of(&vault, folder.path()).is_at(Spot::Car).unwrap();
+    assert!(is_lost());
+    of(&vault, folder.path()).forget().unwrap();
+    assert!(!is_lost());
+}
+
+#[test]
+fn the_sample_is_on_the_disk_only_while_it_is_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("sample.wav");
+    let file = SampleFile::new(path.clone(), creates);
+    let read = file.lends(&[0.5; 100], |path| Ok(std::fs::read(path)?));
+    assert_eq!(
+        read.unwrap(),
+        desk_voice::voiceprint::sample::wav(&[0.5; 100])
+    );
+    assert!(!path.exists());
+    let failed = file.lends(&[0.5; 100], |path| {
+        assert!(path.exists());
+        Err::<(), _>(eyre::eyre!("no"))
+    });
+    assert!(failed.is_err() && !path.exists());
+
+    let unprotected = SampleFile::new(path.clone(), |_| Err("locked".into()));
+    assert!(unprotected.lends(&[0.5], |_| Ok(())).is_err());
+    assert!(!path.exists());
 }

@@ -35,7 +35,7 @@ const PAUSE: Duration = Duration::from_millis(700);
 const MAX_ANEW: u64 = MAX_SPEECH_SECONDS as u64 * SPEECH_RATE as u64;
 /// How long a turn that is over waits for the voice model to report the speech
 /// that may have just begun, in samples.
-const REPORT: u64 = SPEECH_RATE as u64 * 3 / 10;
+pub(crate) const REPORT: u64 = SPEECH_RATE as u64 * 3 / 10;
 /// How loud that speech is at least, next to the turn.
 const BEGINS_AT: f32 = 0.5;
 /// How long a stretch of that speech tells it by how loud it is, in samples: a
@@ -204,7 +204,8 @@ const MIN_SPEECH_SECONDS: f32 = 0.25;
 /// How much audio the listening voice model holds.
 const LISTENING_BUFFER_SECONDS: f32 = 30.0;
 /// How far into speech the voice model reports it, at best, in samples.
-const ONSET_LATE: u64 = (MIN_SPEECH_SECONDS * SPEECH_RATE as f32) as u64 + VAD_WINDOW as u64;
+pub(crate) const ONSET_LATE: u64 =
+    (MIN_SPEECH_SECONDS * SPEECH_RATE as f32) as u64 + VAD_WINDOW as u64;
 
 /// Silero, hearing speech above `threshold` until a `pause`, holding up to
 /// `seconds` of audio.
@@ -714,6 +715,8 @@ struct Held {
     /// Some of it was said over playback, and too little to tell whose voice
     /// it was: it interrupts once all of it is known to be the person's.
     is_unplaced: bool,
+    /// What was heard of it so far was shown as the person's.
+    is_shown: bool,
     /// Some of it is the person's and couldn't be told from what others said,
     /// as that has fallen behind (`true`) or was cut off.
     mixed: Option<bool>,
@@ -1072,10 +1075,11 @@ impl Listener {
             return;
         }
         let so_far = held.so_far();
-        self.held = Some(held);
         if !so_far.is_empty() && self.is_yours(span) {
+            held.is_shown = true;
             out(Heard::Early(so_far));
         }
+        self.held = Some(held);
     }
 
     /// What speech at `span` with no words in it comes to.
@@ -1097,6 +1101,7 @@ impl Listener {
             level: 0.0,
             is_someones: false,
             is_unplaced: false,
+            is_shown: false,
             mixed: None,
             words: String::new(),
             settled: None,
@@ -1164,6 +1169,7 @@ impl Listener {
             settled,
             times,
             is_unplaced,
+            is_shown,
             mixed,
             ..
         } = self.settled(held);
@@ -1177,8 +1183,11 @@ impl Listener {
             return;
         }
         let Some(text) = settled else {
-            tracing::info!("voice: not the person; ignored");
-            out(Heard::Ignored);
+            tracing::info!(is_shown, "voice: not the person; ignored");
+            out(match is_shown {
+                true => Heard::Unclear,
+                false => Heard::Ignored,
+            });
             return;
         };
         if self.judge.is_some() {
@@ -1515,12 +1524,16 @@ impl Listener {
                         "voice: speech ended"
                     );
                     let already = self.taken.saturating_sub(span.0) as usize;
-                    if matches!(floor, Floor::Others(_)) {
-                        self.taken = span.1;
-                    } else {
-                        let rest = samples.get(already..).unwrap_or_default();
-                        let span = (span.0.max(self.taken), span.1);
+                    let rest = samples.get(already..).unwrap_or_default();
+                    let span = (span.0.max(self.taken), span.1);
+                    if !matches!(floor, Floor::Others(_)) {
                         self.segment(rest, span, who, now, out);
+                    } else {
+                        // A word is too short to be noticed as others talk on.
+                        if let Some(theirs) = self.theirs(span) {
+                            self.segment(&theirs, span, who, now, out);
+                        }
+                        self.taken = span.1;
                     }
                     self.stretch = Stretch {
                         start: self.clock,
@@ -1570,6 +1583,14 @@ impl Listener {
     fn is_you(&mut self, len: usize) -> bool {
         let to = self.clock;
         self.is_yours((to.saturating_sub(len as u64), to))
+    }
+
+    /// What of `[from, to)` is the person's, where that is asked.
+    fn theirs(&mut self, (from, to): (u64, u64)) -> Option<Vec<f32>> {
+        match self.judge.as_mut()?.verify(from, to, None, false) {
+            Judged::You { audio } => Some(audio),
+            Judged::Someone | Judged::Mixed { .. } => None,
+        }
     }
 
     fn is_yours(&mut self, (from, to): (u64, u64)) -> bool {

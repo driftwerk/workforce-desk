@@ -53,7 +53,7 @@ const parsed = (bytes: unknown): unknown => {
   return text ? (JSON.parse(text) as unknown) : undefined;
 };
 
-export const NOT_TAUGHT: MyVoice = { isRead: true, isWanted: false, spot: "hand", taughtAt: null, setups: [], steps: [], test: null, mode: null, doing: { type: "nothing" } };
+export const NOT_TAUGHT: MyVoice = { isRead: true, isLost: false, isWanted: false, spot: "hand", taughtAt: null, setups: [], steps: [], test: null, mode: null, doing: { type: "nothing" } };
 
 export class StubNative {
   readonly hubs = new Map<string, StubHub>();
@@ -227,10 +227,11 @@ export class StubNative {
     this.mineFollower?.(this.mine);
   }
 
-  /** The person records something: what came of it, once `records` lets it. */
-  private async recordsVoice(what: string, seconds: number, change: () => Partial<MyVoice>): Promise<void> {
+  /** The person records something, or has something made of it: what came of
+   *  that, once `records` lets it. */
+  private async doesVoice(what: string, doing: MyVoice["doing"], change: () => Partial<MyVoice>): Promise<void> {
     this.mineAsked.push(what);
-    this.setMine({ doing: { type: "recording", seconds } });
+    this.setMine({ doing });
     try {
       await Promise.race([this.records, new Promise((_, stops) => (this.stops = () => stops("cancelled")))]);
       this.setMine(change());
@@ -542,7 +543,7 @@ export class StubNative {
       case "my_voice_spot":
         return this.setMine({ spot: args.spot as Spot });
       case "my_voice_teach":
-        await this.recordsVoice(`teach ${args.step as string}`, 25, () => ({ steps: [...this.mine.steps, args.step as TeachStep] }));
+        await this.doesVoice(`teach ${args.step as string}`, { type: "recording", seconds: 25 }, () => ({ steps: [...this.mine.steps, args.step as TeachStep] }));
         return 21.4;
       case "my_voice_learn":
         this.mineAsked.push("learn");
@@ -551,7 +552,7 @@ export class StubNative {
         const part = args.part as TestPart;
         if (!this.mine.test) this.readings = { bare: 0, music: 0 };
         const parts = this.mine.test?.parts ?? [];
-        return this.recordsVoice(`listen ${part}`, part.startsWith("read") ? 90 : 30, () => {
+        return this.doesVoice(`listen ${part}`, { type: "recording", seconds: part.startsWith("read") ? 90 : 30 }, () => {
           // Over music there is hardly a pause to tell one stretch from the next by.
           if (part === "read") this.readings.bare += 60;
           if (part === "read-over-music") this.readings.music += 25;
@@ -562,9 +563,9 @@ export class StubNative {
         });
       }
       case "my_voice_measure": {
-        this.mineAsked.push("measure");
         const { setup } = this.mine.test!;
-        return this.setMine({ test: null, setups: [...this.mine.setups.filter((s) => JSON.stringify(s.setup) !== JSON.stringify(setup)), { setup: setup!, made: Math.floor(Date.now() / 1000), verdict: this.verdict! }] });
+        const others = this.mine.setups.filter((s) => JSON.stringify(s.setup) !== JSON.stringify(setup));
+        return this.doesVoice("measure", { type: "working" }, () => ({ test: null, setups: [...others, { setup: setup!, made: Math.floor(Date.now() / 1000), verdict: this.verdict! }] }));
       }
       case "my_voice_mode":
         this.mineAsked.push("mode");

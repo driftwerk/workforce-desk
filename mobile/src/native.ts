@@ -476,12 +476,12 @@ export const listenAs = (how: TalkListening): Promise<void> => asksTalk({ what: 
 /** Where the phone is as it hears by its own microphone. */
 export type Spot = "hand" | "table" | "car";
 
-/** Where the phone is, and what its sound goes by; `spot` is null where a
- *  headset's or a car's own microphone hears. */
 /** What iOS makes of the microphone's sound before Desk hears it, as the person
  *  chose for Desk; `without` where iOS has no such modes. */
 export type MicrophoneMode = "without" | "standard" | "wideSpectrum" | "voiceIsolation";
 
+/** Where the phone is, and what its sound goes by; `spot` is null where a
+ *  headset's or a car's own microphone hears. */
 export interface Setup {
   spot: Spot | null;
   route: "nowhere" | "phone" | "wired" | "bluetooth" | "car" | "other" | "handsFree" | "plugged";
@@ -499,6 +499,8 @@ export type TeachStep = Exclude<EnrolStep, "headset">;
 export interface MyVoice {
   /** Whether what is kept could be read: not while the phone is locked. */
   isRead: boolean;
+  /** Whether what was kept can't be read any more: the voice is gone. */
+  isLost: boolean;
   /** Whether the person wants only them to be heard. */
   isWanted: boolean;
   spot: Spot;

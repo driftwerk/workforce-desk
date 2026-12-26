@@ -4,13 +4,13 @@
 //! is told to nobody.
 
 mod record;
+mod sample;
 mod setup;
 #[cfg(test)]
 mod tests;
 mod words;
 
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,12 +25,12 @@ use desk_voice::reading::replayed;
 use desk_voice::resample::SPEECH_RATE;
 use desk_voice::room::{Heard, Part, PartHeard, Session, Verdict};
 use desk_voice::speech::{self, Listener};
-use desk_voice::voiceprint::sample::{clearest, wav};
+use desk_voice::voiceprint::sample::clearest;
 use desk_voice::voiceprint::{
     Calibration, Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint,
 };
 use desk_voice::{ListenMode, Pace};
-use eyre::{Result, eyre};
+use eyre::Result;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
@@ -40,6 +40,7 @@ use crate::shell::Knows;
 use crate::sound::SharedSound;
 use crate::view::Everyone;
 use record::{chooses, records};
+use sample::SampleFile;
 
 /// How long each passage is recorded, in seconds.
 const STEP_SECONDS: f32 = 25.0;
@@ -63,6 +64,9 @@ struct Kept {
     is_wanted: bool,
     spot: Spot,
     voice: Option<Voice>,
+    /// What was kept before couldn't be read, and is gone.
+    #[serde(default)]
+    is_lost: bool,
 }
 
 /// What hears speech in a recording, and voices.
@@ -70,13 +74,15 @@ pub trait Tells: Send + Sync + 'static {
     fn hears(&self, samples: &[f32], rate: u32) -> Result<Heard>;
     fn speakers(&self) -> Arc<dyn Speakers>;
     /// All that comes through of `speech` as only `voice` is listened to, judged
-    /// at `thresholds`. `sample` is where the separator reads that voice.
+    /// at `thresholds`, for as long as `goes_on`. The separator reads that voice
+    /// in `file`.
     fn comes_through(
         &self,
         voice: &Voice,
         thresholds: Thresholds,
-        sample: &Path,
+        file: &SampleFile,
         speech: &[f32],
+        goes_on: &dyn Fn() -> bool,
     ) -> Result<String>;
 }
 
@@ -111,15 +117,16 @@ impl Tells for Models {
         &self,
         voice: &Voice,
         thresholds: Thresholds,
-        sample: &Path,
+        file: &SampleFile,
         speech: &[f32],
+        goes_on: &dyn Fn() -> bool,
     ) -> Result<String> {
         let models = self.mine.models();
         let separates = |file: &Path| {
             let voxlock = Voxlock::new(models, file, THREADS)?;
             Ok(Extractor::start(Box::new(Unhurried(voxlock))))
         };
-        let extractor = separator(&voice.sample, sample, separates)?;
+        let extractor = file.lends(&voice.sample, separates)?;
         let is_idle = extractor.is_idle();
         let talk = self.talk.models();
         let judge = judge(models, voice.print.centroid(), thresholds)?
@@ -130,7 +137,7 @@ impl Tells for Models {
         listener.set_mode(ListenMode::Open, now);
         // What was being said as it ended is a turn too.
         let speech = [speech, &[0.0; ENDS]].concat();
-        let told = replayed(&mut listener, &is_idle, &speech);
+        let told = replayed(&mut listener, &is_idle, goes_on, &speech);
         let turns = told.into_iter().filter_map(|(_, heard)| match heard {
             speech::Heard::Utterance(turn) => Some(turn.text),
             _ => None,
@@ -154,6 +161,8 @@ struct Work {
 pub struct Shown {
     /// What is kept could be read: not while the phone is locked.
     pub is_read: bool,
+    /// What was kept couldn't be read though it isn't locked: the voice is gone.
+    pub is_lost: bool,
     pub is_wanted: bool,
     pub spot: Spot,
     /// When Desk was taught the voice, in seconds since 1970.
@@ -203,8 +212,7 @@ pub enum Doing {
 
 pub struct Mine {
     private: Private,
-    /// Where the separator is given the sample, and only while it reads it.
-    sample: PathBuf,
+    sample: SampleFile,
     has_models: Box<dyn Fn() -> bool + Send + Sync>,
     /// None until it could be read.
     kept: Mutex<Option<Kept>>,
@@ -244,17 +252,18 @@ impl Drop for Busy<'_> {
 
 impl Mine {
     /// What `private` keeps of the person's voice. `folder` is where backups
-    /// don't look, and `has_models` whether what tells voices apart is here.
+    /// don't look, `creates` makes an empty file there that can't be read while
+    /// the phone is locked, and `has_models` says whether what tells voices apart
+    /// is here.
     pub fn new(
         private: Private,
         folder: &Path,
+        creates: impl Fn(&Path) -> Result<(), String> + Send + Sync + 'static,
         has_models: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Arc<Self> {
-        let sample = folder.join("sample.wav");
-        removes(&sample);
         let mine = Self {
             private,
-            sample,
+            sample: SampleFile::new(folder.join("sample.wav"), creates),
             has_models: Box::new(has_models),
             kept: Mutex::default(),
             work: Mutex::default(),
@@ -276,8 +285,15 @@ impl Mine {
         }
         match self.private.read() {
             Ok(file) => {
+                let is_there = file.is_some() || self.private.is_kept();
                 let read = file.and_then(|file| serde_json::from_str(&file).ok());
-                *kept = Some(read.unwrap_or_default());
+                if is_there && read.is_none() {
+                    tracing::error!("the person's voice can't be read any more");
+                }
+                *kept = Some(read.unwrap_or_else(|| Kept {
+                    is_lost: is_there,
+                    ..Kept::default()
+                }));
             }
             Err(why) => tracing::warn!(error = %why, "the person's voice can't be read yet"),
         }
@@ -356,7 +372,7 @@ impl Mine {
     /// Forgets the voice, and every setup that was tested with it.
     pub fn forget(&self) -> Result<(), String> {
         self.cancel();
-        removes(&self.sample);
+        self.sample.removes();
         let mut kept = locked(&self.kept);
         let came = self.private.forget();
         *kept = came.is_ok().then(Kept::default);
@@ -405,12 +421,10 @@ impl Mine {
                 mine.goes_on(began)?;
                 kept.voice = Some(voice);
                 kept.is_wanted = true;
+                kept.is_lost = false;
                 Ok(())
             })?;
-            let mut work = locked(&mine.work);
-            work.taught = Enrolment::default();
-            work.test = Session::default();
-            work.heard = None;
+            *locked(&mine.work) = Work::default();
             Ok(())
         })
         .await
@@ -470,9 +484,7 @@ impl Mine {
                     false => Err(words::CHANGED.to_owned()),
                 }
             })?;
-            let mut work = locked(&mine.work);
-            work.test = Session::default();
-            work.heard = None;
+            *locked(&mine.work) = Work::default();
             Ok(())
         })
         .await
@@ -490,7 +502,8 @@ impl Mine {
     ) -> Result<Calibration, String> {
         let reads = session.last_read().map(|Heard { speech, .. }| {
             self.goes_on(began)?;
-            let came = tells.comes_through(voice, room.thresholds, &self.sample, speech);
+            let goes_on = || self.goes_on(began).is_ok();
+            let came = tells.comes_through(voice, room.thresholds, &self.sample, speech, &goes_on);
             let seconds = speech.len() as f32 / SPEECH_RATE as f32;
             Ok((came.map_err(failed)?, seconds))
         });
@@ -656,7 +669,7 @@ impl Telling {
     pub fn loads(self, talk: &desk_voice::Models) -> Result<(Box<dyn Judge>, Held)> {
         let models = self.held.models();
         let separates = |file: &Path| Extractor::voxlock(models, file, THREADS);
-        let extractor = separator(&self.sample, &self.mine.sample, separates)?;
+        let extractor = self.mine.sample.lends(&self.sample, separates)?;
         let judge = judge(models, self.centroid, Thresholds::MEASURED)?
             .only_extracted(extractor, has_speech(talk));
         Ok((Box::new(judge), self.held))
@@ -672,18 +685,6 @@ fn has_speech(talk: &desk_voice::Models) -> HasSpeech {
     })
 }
 
-/// What takes others out of what is heard, as `separates` makes it of the voice
-/// in `sample`, which is in `file` meanwhile.
-fn separator(
-    sample: &[f32],
-    file: &Path,
-    separates: impl FnOnce(&Path) -> Result<Extractor>,
-) -> Result<Extractor> {
-    let file = Sample(file);
-    std::fs::write(file.0, wav(sample))?;
-    separates(file.0).map_err(|why| eyre!("{why:#}"))
-}
-
 fn judge(
     models: &desk_voice::Models,
     centroid: Embedding,
@@ -692,24 +693,6 @@ fn judge(
     let embedder = Box::new(Embedder::new(models)?);
     let cohort = Cohort::pinned().norm;
     Ok(Personal::new(embedder, centroid, cohort, thresholds))
-}
-
-/// The sample of the voice, on the disk for no longer than this is there.
-struct Sample<'a>(&'a Path);
-
-impl Drop for Sample<'_> {
-    fn drop(&mut self) {
-        removes(self.0);
-    }
-}
-
-fn removes(file: &Path) {
-    match std::fs::remove_file(file) {
-        Err(why) if why.kind() != ErrorKind::NotFound => {
-            tracing::error!(error = %why, "a sample of the person's voice wasn't removed");
-        }
-        _ => {}
-    }
 }
 
 fn shown(kept: Option<&Kept>, work: &Work, mode: Option<Mode>, doing: Doing) -> Shown {
@@ -725,6 +708,7 @@ fn shown(kept: Option<&Kept>, work: &Work, mode: Option<Mode>, doing: Doing) -> 
     let parts = Part::ALL.into_iter().filter(|part| work.test.has(*part));
     Shown {
         is_read: kept.is_some(),
+        is_lost: kept.is_some_and(|kept| kept.is_lost),
         is_wanted: kept.is_some_and(|kept| kept.is_wanted),
         spot: kept.map(|kept| kept.spot).unwrap_or_default(),
         taught_at: voice.map(|voice| voice.print.made),

@@ -36,6 +36,7 @@ export const MINE: Record<string, State> = {
   stopped: { mine: NOT_TAUGHT, step: { type: "stopped", why: { type: "refused" } }, here: 41_300_000 },
   notTaught: { mine: NOT_TAUGHT },
   locked: { mine: { ...NOT_TAUGHT, isRead: false } },
+  lost: { mine: { ...NOT_TAUGHT, isLost: true } },
   teach: { mine: NOT_TAUGHT, opens: "teach" },
   recording: { mine: { ...NOT_TAUGHT, steps: ["quiet-close"], doing: { type: "recording", seconds: 25 } } },
   commands: { mine: { ...NOT_TAUGHT, steps: ["quiet-close", "quiet-far"] } },

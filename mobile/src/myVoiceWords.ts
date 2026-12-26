@@ -1,5 +1,5 @@
-import { isOver } from "../../src/voice/reading";
-import type { RoomVerdict } from "../../src/voice/api";
+import { isOver, MOST_LOST } from "../../src/voice/reading";
+import type { Counted, RoomVerdict } from "../../src/voice/api";
 import type { Everyone, MicrophoneMode, MyVoice, Setup, Spot, TalkListening, TeachStep, TestPart } from "./native";
 import { passes } from "./myVoice";
 
@@ -35,13 +35,15 @@ const byWords = ({ spot, route }: Omit<Setup, "mode">): string => {
 
 export const titled = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 
-/** Whether more of what the person says is lost than may be (as
- *  `desk_voice::reading::MOST_LOST`). */
-const losesThem = ({ lost }: RoomVerdict): boolean => !!lost && lost.errors / lost.trials > 0.1;
+/** Whether more of what the person says is lost than may be. */
+const losesThem = ({ lost }: RoomVerdict): boolean => !!lost && lost.errors / lost.trials > MOST_LOST;
+
+/** How much of what they read came through, as a sentence. */
+const cameWords = ({ errors, trials }: Counted): string => (errors ? `${errors} of the ${trials} sentences you read didn’t come through.` : `All ${trials} sentences you read came through.`);
 
 /** What a test came to, in a sentence. */
 export const verdictWords = (v: RoomVerdict): string => {
-  if (v.passed) return "Desk tells your voice from others’ at least 99% of the time here, so it can listen only to you.";
+  if (v.passed) return `Desk tells your voice from others’ at least 99% of the time here, so it can listen only to you.${v.lost ? ` ${cameWords(v.lost)}` : ""}`;
   const [missed, answered] = [isOver(v.missed), isOver(v.accepted)];
   if (losesThem(v)) return "Desk tells your voice from others’ here, but more than 1 in 10 of the things you said didn’t come through. Hold to talk here instead.";
   if (missed && answered) return "Desk missed you too often, and took others for you too often.";
