@@ -33,13 +33,13 @@ const WORDS = [
   ["BSD-2-Clause", /Redistribution and use in source and binary forms(?!.*Neither the names? of)/i],
   ["MPL-2.0", /Mozilla Public License,? (Version|v\.?) ?2\.0/i],
   ["EPL-2.0", /Eclipse Public License/i],
-  ["GPL", /GNU ((Lesser|Library|Affero) )?General Public License|\b[AL]?GPL[- ]?v?\d/i],
+  ["GPL", /GNU ((Lesser|Library|Affero) )?General Public License|\b[AL]?GPL([- ]?v?|,? version )\d|\b(GNU|under the) [AL]?GPL/i],
   ["Creative Commons", /Creative Commons/i],
 ];
 
 /** Where the MPL, and LLVM's exception to Apache's, speak of the GPL, which the
  *  work isn't under. */
-const SPOKEN_OF = /[“"]Secondary License[”"] means .*? any later versions of those licenses\.|software that is licensed under the GPLv2 \([“"]Combined Software[”"]\)|conflicts with the conditions of the GPLv2/gi;
+const SPOKEN_OF = /[“"]Secondary License[”"] means either the GNU General Public License, Version 2\.0, .*? any later versions of those licenses\.|software that is licensed under the GPLv2 \([“"]Combined Software[”"]\)|conflicts with the conditions of the GPLv2/gi;
 
 /** The licences `text` has the words of, also where it quotes them. */
 export const wordsOf = (text) => {

@@ -140,9 +140,10 @@ describe("the licences in the app", () => {
   it("aren't taken for one they only speak of", () => {
     const mpl = 'Mozilla Public License Version 2.0\n1.12. "Secondary License"\n    means either the GNU General Public License, Version 2.0, the GNU Lesser\n    General Public License, Version 2.1, the GNU Affero General Public\n    License, Version 3.0, or any later versions of those\n    licenses.\n1.13. "Source Code Form"';
     expect(wordsOf(mpl)).toEqual(["MPL-2.0"]);
+    expect(wordsOf(mpl.replace("either the GNU", "the GNU"))).toEqual(["MPL-2.0", "GPL"]);
     expect(wordsOf(`${mpl}\nGNU General Public License`)).toEqual(["MPL-2.0", "GPL"]);
     expect(wordsOf('Apache License, Version 2.0\nif you combine or link compiled forms of this Software with software that\nis licensed under the GPLv2 ("Combined Software") and if a Section\nconflicts with the conditions of the GPLv2, you may')).toEqual(["Apache-2.0"]);
-    for (const text of ["Parts are under GPL-3.0.", "AGPLv3", "LGPL 2.1"]) expect(wordsOf(text)).toEqual(["GPL"]);
+    for (const text of ["Parts are under GPL-3.0.", "AGPLv3", "LGPL 2.1", "GPL version 3", "GPL, version 2", "GNU GPL", "released\nunder the GPL", "GNU LGPL"]) expect(wordsOf(text)).toEqual(["GPL"]);
   });
 
   it("are named by the file they are in, or stop the script", () => {
