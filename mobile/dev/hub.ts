@@ -46,6 +46,8 @@ export class SharedHub {
   readonly holds = new Map<string, Promise<void>>();
   /** What it says it can do. */
   readonly features = new Set(["desk.conversation", "desk.appearance"]);
+  /** Whether it has yet to say so. */
+  silent = false;
   /** What each dialog asks, by its request. */
   readonly dialogs = new Map<string, readonly DialogQuestion[]>();
   /** What it answers a session's conversation with, in place of it. */
@@ -78,10 +80,20 @@ export class SharedHub {
         const socket = { path, say };
         heard.add(socket);
         if (path === "/api/desk/events") say({ type: "snapshot", sessions: this.people[person]!.sessions, restore: [], rooms: [] });
-        if (path === "/ws/desk") say({ type: "hello", features: [...this.features] });
+        if (path === "/ws/desk" && !this.silent) this.greet(say);
         return () => heard.delete(socket);
       },
     };
+  }
+
+  private greet(say: Say): void {
+    say({ type: "hello", features: [...this.features] });
+  }
+
+  /** Says what it can do after all. */
+  speak(): void {
+    this.silent = false;
+    this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && this.greet(say)));
   }
 
   /** Changes what `person` has, and says so to their phones. */

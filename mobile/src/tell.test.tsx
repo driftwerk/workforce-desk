@@ -132,6 +132,17 @@ describe("a lost message that shows up after all", () => {
     free(hub);
   });
 
+  it("lets the next go as soon as it’s heard of", async () => {
+    const hub = await lost();
+    await send("Next");
+    const { heardLine } = await import("./tell");
+    const late = tells("late", "one", "Go on", { at: new Date(Date.now() + hub.ahead).toISOString() });
+    hub.people.sam!.lines.one = [late];
+    act(() => heardLine("mac", late));
+    await pass(20);
+    free(hub);
+  });
+
   it("lets go what was written before it came", async () => {
     const hub = await lost();
     await send("Next");
@@ -272,12 +283,67 @@ describe("writing to a session", () => {
       hub.tells.push("lost");
       await send("Go on");
       says(null);
-      await pass(12_000);
+      await pass(3_000);
       expect(told()).toEqual(["Go on|Seeing whether it arrived…"]);
       expect(posts(LINE)).toHaveLength(1);
       says(true);
       await pass(6_000);
       expect(rows(hub)).toEqual(["Go on"]);
+    });
+
+    const written = (): void => void native.saved.set("mac/line", JSON.stringify([{ id: "a", agent: "one", text: "Go on", at: new Date().toISOString(), state: "waiting", tried: false }]));
+
+    it("goes with its id though the app only just opened, once its computer has said what it can do", async () => {
+      const hub = hubOf({ sessions: [session("one")] });
+      hub.features.add("desk.line.ids");
+      hub.silent = true;
+      written();
+      await open();
+      await pass(2_000);
+      expect(posts(LINE)).toEqual([]);
+      act(() => hub.speak());
+      await pass(50);
+      expect(posts(LINE)).toEqual([{ text: "Go on", when: "queue", id: "a" }]);
+    });
+
+    it("goes as to an older one, where its computer doesn’t say in time", async () => {
+      const hub = hubOf({ sessions: [session("one")] });
+      hub.silent = true;
+      written();
+      await open();
+      await pass(6_000);
+      expect(posts(LINE)).toEqual([{ text: "Go on", when: "queue" }]);
+      expect(rows(hub)).toEqual(["Go on"]);
+    });
+
+    it("goes under the same id by Try again, once it may have arrived", async () => {
+      const hub = await inNamed();
+      hub.tells.push("lost", { status: 409, body: { error: "Not now." } });
+      await send("Go on");
+      await pass(6_000);
+      expect(told()).toEqual([expect.stringContaining("Go on|Not sent: Not now.")]);
+      hub.people.sam!.lines.one = [tells((ids() as string[])[0]!, "one", "Go on")];
+      await does("Try again");
+      expect(new Set(ids()).size).toBe(1);
+      expect(rows(hub)).toEqual(["Go on"]);
+    });
+
+    it("isn’t taken for refused, as an answer that arrived while it was looked for", async () => {
+      const hub = await inNamed();
+      act(() => hub.change("sam", () => ({ needs: [asks("question:t")] })));
+      await pass(50);
+      hub.tells.push("lost");
+      await send("Yes");
+      let release = (): void => undefined;
+      hub.holds.set(`GET ${LINE}`, new Promise((resolve) => (release = resolve)));
+      await pass(6_000);
+      hub.people.sam!.lines.one = [tells((ids() as string[])[0]!, "one", "Yes")];
+      hub.people.sam!.needs = [];
+      hub.holds.clear();
+      release();
+      await pass(100);
+      expect(told()).toEqual(["Yes|Waiting to go in"]);
+      expect(rows(hub)).toEqual(["Yes"]);
     });
 
     it("isn’t fooled by the same words from elsewhere", async () => {
@@ -291,7 +357,7 @@ describe("writing to a session", () => {
 
     it("sends one that was turned away as another", async () => {
       const hub = await inNamed();
-      hub.tells.push({ status: 409, body: { error: "You took this message back." } });
+      hub.tells.push({ status: 409, body: { error: "You took this message back.", code: "line_took_back" } });
       await send("Go on");
       await does("Try again");
       expect(new Set(ids()).size).toBe(2);
@@ -829,6 +895,8 @@ describe("answering what a session asks", () => {
       await opened([ONE]);
       await send("Neither");
       expect(posts(DIALOG)).toEqual([{ answers: [{ options: [], text: "Neither" }] }]);
+      await pass(1_500);
+      expect(native.saved.get("mac/drafts")).not.toContain("Neither");
     });
 
     it("takes the answers of several together, once each has one", async () => {
@@ -849,6 +917,65 @@ describe("answering what a session asks", () => {
       expect(page().queryByRole("textbox")).toBeNull();
       await answer(/^A/);
       expect(posts(DIALOG)).toHaveLength(1);
+    });
+
+    it("is left to the computer where one takes words alone, and the phone may not run things", async () => {
+      await opened([ONE, { ...ONE, question: "Why?", options: [] }], { mayRun: false });
+      expect(page().getByText(/It takes an answer in words, which this phone may not give/)).toBeTruthy();
+      expect(page().queryByRole("button", { name: "Send" })).toBeNull();
+    });
+
+    it("keeps the words written for one as an option of it is tried", async () => {
+      await opened([ONE, TOO]);
+      const own = () => page().getAllByRole("textbox")[0] as HTMLTextAreaElement;
+      fireEvent.change(own(), { target: { value: "Neither" } });
+      await answer("B");
+      await answer("Here");
+      expect(own().value).toBe("Neither");
+      fireEvent.change(own(), { target: { value: "Neither one" } });
+      expect(page().getByRole("button", { name: "B" }).getAttribute("aria-pressed")).toBe("false");
+      await answer("B");
+      await answer("Send");
+      expect(posts(DIALOG)).toEqual([{ answers: [{ options: [1], text: "" }, { options: [0], text: "" }] }]);
+    });
+
+    it("keeps what was picked and written while the computer is away, and the words as the app opens again", async () => {
+      await opened([ONE, TOO]);
+      const own = () => page().getAllByRole("textbox") as HTMLTextAreaElement[];
+      fireEvent.change(own()[1]!, { target: { value: "and elsewhere" } });
+      await answer("B");
+      act(() => native.set("mac", { link: "asleep" }));
+      await pass(100);
+      expect(page().getByRole("button", { name: "B" })).toHaveProperty("disabled", true);
+      expect(page().getByRole("button", { name: "B" }).getAttribute("aria-pressed")).toBe("true");
+      expect(own()[1]).toMatchObject({ value: "and elsewhere", disabled: true });
+      act(() => native.set("mac", { link: "online" }));
+      await pass(100);
+      expect(page().getByRole("button", { name: "B" })).toMatchObject({ disabled: false });
+      expect(page().getByRole("button", { name: "B" }).getAttribute("aria-pressed")).toBe("true");
+      await pass(1_500);
+      await again();
+      await toNeed();
+      expect(own()[1]!.value).toBe("and elsewhere");
+    });
+
+    it("can be left unanswered", async () => {
+      const hub = await opened([ONE]);
+      await answer("Don’t answer");
+      expect(native.asked.filter((a) => a.path === "/api/desk/needs/decide").map((a) => a.body)).toEqual([{ at: { kind: "session", sessionId: "one", approvalId: "p" }, choice: "deny" }]);
+      expect(hub.people.sam!.needs).toEqual([]);
+    });
+
+    it("keeps its answers in place until the one given is settled", async () => {
+      const hub = await opened([ONE]);
+      let release = (): void => undefined;
+      hub.holds.set(`POST ${DIALOG}`, new Promise((resolve) => (release = resolve)));
+      await answer("B");
+      expect(hub.people.sam!.sessions[0]!.pending).toBeNull();
+      expect(page().getByRole("button", { name: /^A/ })).toHaveProperty("disabled", true);
+      release();
+      await pass(100);
+      expect(document.querySelector(".over")).toBeNull();
     });
 
     it("is answered from the session where the computer can’t", async () => {

@@ -4,33 +4,34 @@ import { Composer } from "./Composer";
 import { mayRunOn } from "./computers";
 import { said, unanswered } from "./errors";
 import { TakesComputer, type Giving } from "./ItemAnswers";
+import { keyOf } from "./keys";
 import { answerDialog, readDialog } from "./live";
 import type { Computer } from "./native";
 import { Still } from "./Still";
-import { mayNotRun } from "./tell";
+import { draftAt, draftTell, mayNotRun, useTells } from "./tell";
 import { Button, Foot } from "./ui";
 
 /** What a session's dialog asks: `null` until it's read, or why it isn't, and
  *  whether it may be yet. */
 type Asked = readonly DialogQuestion[] | { why: string; retry: boolean } | null;
 
-const NOTHING: DialogAnswer = { options: [], text: "" };
-
 const isGiven = ({ options, text }: DialogAnswer): boolean => options.length > 0 || text.trim() !== "";
 
 /** `was` with option `at` of `q` picked, or let go of; one that takes a
  *  single answer has that alone. */
-const picking = (q: DialogQuestion, was: DialogAnswer, at: number): DialogAnswer => {
-  if (!q.many) return { options: [at], text: "" };
-  const options = was.options.includes(at) ? was.options.filter((o) => o !== at) : [...was.options, at].sort((a, b) => a - b);
-  return { ...was, options };
+const picking = (q: DialogQuestion, was: readonly number[], at: number): number[] => {
+  if (!q.many) return [at];
+  return was.includes(at) ? was.filter((o) => o !== at) : [...was, at].sort((a, b) => a - b);
 };
 
-const writing = (q: DialogQuestion, was: DialogAnswer, text: string): DialogAnswer => ({ options: q.many || !text.trim() ? was.options : [], text });
+/** Under what the person's own words for question `n` of a dialog are kept
+ *  while they're written. */
+const wordsAt = (computer: string, session: string, approval: string, n: number): string => keyOf(computer, `${session}:${approval}:${n}`);
 
 /** All that a session's terminal asks as `approval`, `title` its heading, and
  *  the person's answers: a single question's option in one tap, several with
- *  their own button. `otherwise`, where this can't be done here. */
+ *  their own button; `children`, what else can be done of it. `otherwise`,
+ *  where this can't be done here. */
 export function Questions({
   computer,
   session,
@@ -39,6 +40,7 @@ export function Questions({
   at,
   giving,
   otherwise,
+  children,
 }: {
   computer: Computer;
   session: string;
@@ -47,9 +49,11 @@ export function Questions({
   at: string;
   giving: Giving;
   otherwise: ReactNode;
+  children: ReactNode;
 }) {
   const [asked, setAsked] = useState<Asked>(null);
-  const [answers, setAnswers] = useState<readonly DialogAnswer[]>([]);
+  const [picks, setPicks] = useState<Readonly<Record<number, readonly number[]>>>({});
+  const drafts = useTells((s) => s.drafts);
   const [tries, setTries] = useState(0);
   const { away, busy } = giving;
   useEffect(() => {
@@ -64,20 +68,42 @@ export function Questions({
     };
   }, [computer.id, session, approval, away, tries]);
 
-  if (asked === null) return <p className="muted">{away ? "" : "Getting all of what it asks…"}</p>;
+  if (asked === null)
+    return (
+      <Still className="answers" asks={approval}>
+        <p className="muted">{away ? "" : "Getting all of what it asks…"}</p>
+        {children}
+      </Still>
+    );
   if ("why" in asked)
     return (
-      <>
+      <Still className="answers" asks={approval}>
         <p className="muted">{asked.why}</p>
         {asked.retry ? <Button onPress={() => setTries(tries + 1)}>Try again</Button> : otherwise}
-      </>
+        {children}
+      </Still>
     );
   const mayWrite = mayRunOn(computer);
-  const given = asked.map((_, i) => answers[i] ?? NOTHING);
-  const change = (i: number, next: (was: DialogAnswer) => DialogAnswer): void =>
-    setAnswers((answers) => asked.map((_, n) => (n === i ? next(answers[n] ?? NOTHING) : (answers[n] ?? NOTHING))));
-  const give = (all: readonly DialogAnswer[]): void => giving.settle(answerDialog(computer.id, at, session, approval, all));
+  const refs = asked.map((_, i) => wordsAt(computer.id, session, approval, i));
+  const words = refs.map((ref) => (mayWrite ? draftAt(drafts, ref).text : ""));
+  const given = asked.map((q, i): DialogAnswer => {
+    const options = [...(picks[i] ?? [])];
+    return { options, text: !q.many && options.length ? "" : words[i]! };
+  });
+  const pick = (i: number, n: number): void => setPicks((was) => ({ ...was, [i]: picking(asked[i]!, was[i] ?? [], n) }));
+  const write = (i: number, text: string): void => {
+    draftTell(refs[i]!, text);
+    if (!asked[i]!.many && text.trim()) setPicks((was) => ({ ...was, [i]: [] }));
+  };
+  const give = (all: readonly DialogAnswer[]): void =>
+    giving.settle(
+      answerDialog(computer.id, at, session, approval, all).then((done) => {
+        if (done) refs.forEach((ref) => draftTell(ref, ""));
+        return done;
+      }),
+    );
   const [only] = asked.length === 1 && !asked[0]!.many ? asked : [];
+  const takesWords = !mayWrite && asked.some((q) => q.options.length === 0);
   return (
     <>
       <Still className="answers" asks={approval}>
@@ -93,9 +119,9 @@ export function Questions({
                     type="button"
                     className="card choice"
                     aria-pressed={only ? undefined : given[i]!.options.includes(n)}
-                    disabled={away || busy}
+                    disabled={away || busy || takesWords}
                     aria-busy={busy}
-                    onClick={() => (only ? give([{ options: [n], text: "" }]) : change(i, (was) => picking(q, was, n)))}
+                    onClick={() => (only ? give([{ options: [n], text: "" }]) : pick(i, n))}
                   >
                     <b>{o.label}</b>
                     {o.description && <span className="muted">{o.description}</span>}
@@ -109,15 +135,20 @@ export function Questions({
                 placeholder={q.options.length ? "Or say something else" : "Your answer"}
                 rows={1}
                 maxLength={20_000}
-                disabled={busy}
-                value={given[i]!.text}
-                onChange={(e) => change(i, (was) => writing(q, was, e.target.value))}
+                disabled={away || busy}
+                value={words[i]}
+                onChange={(e) => write(i, e.target.value)}
               />
             )}
           </section>
         ))}
-        {!mayWrite && asked.some((q) => q.other) && <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer>}
-        {!only && (
+        {takesWords ? (
+          <TakesComputer inline={false}>{`It takes an answer in words, which this phone may not give. Answer it in its terminal on ${computer.name}.`}</TakesComputer>
+        ) : (
+          !mayWrite && asked.some((q) => q.other) && <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer>
+        )}
+        {children}
+        {!only && !takesWords && (
           <Foot>
             <Button kind="main" busy={busy} disabled={away || !given.every(isGiven)} onPress={() => give(given)}>
               Send
@@ -125,14 +156,9 @@ export function Questions({
           </Foot>
         )}
       </Still>
-      {only?.other && mayWrite && !away && !busy && (
+      {only?.other && mayWrite && (
         <Foot>
-          <Composer
-            label={only.options.length ? "Or say something else" : "Your answer"}
-            text={given[0]!.text}
-            onText={(text) => change(0, () => ({ options: [], text }))}
-            onSend={() => give([{ options: [], text: given[0]!.text }])}
-          />
+          <Composer label={only.options.length ? "Or say something else" : "Your answer"} text={words[0]!} holds={away || busy} onText={(text) => write(0, text)} onSend={() => give([{ options: [], text: words[0]! }])} />
         </Foot>
       )}
     </>

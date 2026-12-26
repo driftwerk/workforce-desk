@@ -64,11 +64,12 @@ export interface Fresh {
   /** Whether a message to a session goes there under its id, and once; null
    *  until it has said. */
   lineIds: boolean | null;
-  /** Whether what a session's terminal asks is answered there. */
-  questions: boolean;
+  /** Whether what a session's terminal asks is answered there; null until it
+   *  has said. */
+  questions: boolean | null;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: false };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: null };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -90,6 +91,10 @@ interface Live {
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
+
+/** How long a computer has to say what it can do before it's taken for one
+ *  that doesn't. */
+const SAYS_MS = 5_000;
 
 const HAS_LINE_IDS = "desk.line.ids";
 const HAS_QUESTIONS = "desk.questions";
@@ -292,6 +297,11 @@ const hearComputer = (computer: Computer): (() => void) => {
     },
     async () => null,
   );
+  const silent = setTimeout(() => {
+    const { lineIds, questions } = useLive.getState().fresh[computer.id] ?? STALE;
+    freshen(computer.id, { lineIds: lineIds ?? false, questions: questions ?? false });
+    resumeTells(computer.id);
+  }, SAYS_MS);
   const timer = setInterval(moved, NEEDS_EVERY_MS);
   const stopReturns = onReturn(() => {
     clearTimeout(returned);
@@ -299,6 +309,7 @@ const hearComputer = (computer: Computer): (() => void) => {
   });
   return () => {
     clearInterval(timer);
+    clearTimeout(silent);
     clearTimeout(returned);
     stopReturns();
     stopEvents();
@@ -543,11 +554,14 @@ export const answerAsk = (id: string, key: string, ask: string, text: string): P
   giving(id, key, (c) => deskAt(hubOf(c)).answerLine(ask, text));
 
 /** The question that `need`'s session shows in its terminal, where its
- *  computer has it answered from here. */
-export const useDialogOf = (computer: string, need: Need | undefined): string | null =>
+ *  computer has it answered from here: null for none, and undefined until
+ *  that is known. */
+export const useDialogOf = (computer: string, need: Need | undefined): string | null | undefined =>
   useLive(({ desks, fresh }) => {
     const pending = need && desks[computer]?.sessions?.[need.who.id]?.pending;
-    return pending && fresh[computer]?.questions && asksInTerminal(need, pending) ? pending.id : null;
+    if (!pending || !asksInTerminal(need, pending)) return null;
+    const isHere = fresh[computer]?.questions ?? undefined;
+    return isHere === false ? null : isHere && pending.id;
   });
 
 const dialogOf = (session: string, approval: string): string => `/api/desk/sessions/${encodeURIComponent(session)}/questions/${encodeURIComponent(approval)}`;

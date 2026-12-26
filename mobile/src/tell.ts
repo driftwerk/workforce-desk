@@ -251,6 +251,9 @@ const foundIn = (had: readonly LineMessage[], m: Outgoing): LineMessage | undefi
 /** Of a message its computer turned away: nothing there can be it. */
 const NEVER_THERE = { before: undefined, left: undefined, named: undefined } as const;
 
+/** Why a computer that has a message's id takes nothing more under it. */
+const ID_IS_USED: ReadonlySet<string | undefined> = new Set(["line_took_back", "line_never_went_in", "line_id_taken"]);
+
 /** What of `box` its computer isn't seen to have. */
 export const unfound = (box: Outbox, had: readonly LineMessage[] = NO_ROWS): Outbox => box.filter((m) => !foundIn(had, m));
 
@@ -305,15 +308,15 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     await arrived(key, m, there);
     return null;
   }
-  const keepsIds = useLive.getState().fresh[computer.id]?.lineIds ?? null;
-  if (m.tried && m.named && keepsIds === null) return RETRY_MS;
-  const named = keepsIds === true;
+  const named = useLive.getState().fresh[computer.id]?.lineIds ?? null;
+  if (named === null) return RETRY_MS;
   if (m.tried && !(m.named && named)) {
     // One alike that looks too early may be it after all, by a clock put right.
     const isKnown = (from === null || Date.parse(from) < earliest(m)) && (m.named || alikeIn(own, m).length === 0);
     return arrivesIn(m) || (isKnown ? refuse(NOT_THERE) : giveBack("unsure", CANT_TELL));
   }
-  if (m.answers) {
+  // One that left with its id may be there already, and is told so first.
+  if (m.answers && !(m.named && named)) {
     if (!(await readFloorNow(computer.id))) return RETRY_MS;
     if (!isStillAsked(useLive.getState().desks[computer.id], partsOf(m.answers).id)) return refuse(NOT_ASKED);
   }
@@ -328,12 +331,14 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     await arrived(key, m, await deskAt(hubOf(computer)).postLine(m.agent, m.text, "queue", named ? { id: m.id, ...(m.answers ? askOf(partsOf(m.answers).id) : {}) } : undefined));
     return null;
   } catch (e) {
+    const { code, status } = e as HubError;
+    const turnedAway = named && !ID_IS_USED.has(code) ? {} : NEVER_THERE;
     if (!mayPass(e)) {
-      await now(NEVER_THERE);
+      await now(turnedAway);
       return refuse(whyRefused(e));
     }
-    const isTurnedAway = !unanswered(e) && (e as HubError).status < 500;
-    await now({ state: "waiting", tried: !isTurnedAway, ...(isTurnedAway ? NEVER_THERE : {}) });
+    const isTurnedAway = !unanswered(e) && status < 500;
+    await now({ state: "waiting", tried: !isTurnedAway, ...(isTurnedAway ? turnedAway : {}) });
     return isTurnedAway ? BUSY_MS : ARRIVES_MS;
   }
 };

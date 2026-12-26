@@ -24,6 +24,17 @@ const valuesOf = (w: Waiting): string[] => (w.from === "list" ? [] : (w.need.req
  *  it, while the app runs. */
 export const useSawAsking = create<Record<string, string>>(() => ({}));
 
+/** `dialog`, or while that isn't known or its answer is on its way (`isHeld`),
+ *  what it was, so that its answers stay where they are. */
+const useSteady = (dialog: string | null | undefined, isHeld: boolean): string | null => {
+  const [was, keep] = useState<string | null>(null);
+  const isKnown = dialog !== undefined && !isHeld;
+  useEffect(() => {
+    if (isKnown) keep(dialog);
+  }, [isKnown, dialog]);
+  return isKnown ? dialog : was;
+};
+
 /** One thing waiting on the person, as it was when they opened it, and its
  *  answers. One that changes meanwhile is answered only once it's shown
  *  again as it is. */
@@ -38,7 +49,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
     if (!seen && now) see(now);
   }, [seen, now]);
   const shown = seen ?? now;
-  const dialog = useDialogOf(id, shown?.from === "floor" ? shown.need : undefined);
+  const dialog = useSteady(useDialogOf(id, shown?.from === "floor" ? shown.need : undefined), how?.state === "sending");
   const [at, asks] = [shown && `${id}/${shown.key}`, shown && askedOf(shown)];
   useEffect(() => {
     if (at && asks) useSawAsking.setState({ [at]: asks });
@@ -112,7 +123,9 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           at={needKey}
           giving={giving}
           otherwise={<InWords computer={place} need={shown.need} />}
-        />
+        >
+          <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} beside />
+        </Questions>
       )}
       {replies && shown.from === "floor" && <ReplyWords computer={place} need={shown.need} at={needKey} giving={giving} />}
     </main>
@@ -217,7 +230,7 @@ const onlyThere = (need: Need, computer: Computer, pending: PendingApproval | nu
 };
 
 /** The answers `need`, asking to run `command`, takes from the phone, each
- *  in one tap; `inline`, on a card of the list rather than its own page,
+ *  in one tap; `beside` those of its own that are given apart; `inline`, on a card of the list rather than its own page,
  *  where what the card couldn't show whole is allowed once read to the end. */
 export function FloorAnswers({
   computer,
@@ -227,6 +240,7 @@ export function FloorAnswers({
   how,
   giving,
   inline = false,
+  beside = false,
 }: {
   computer: Computer;
   need: Asked;
@@ -235,6 +249,7 @@ export function FloorAnswers({
   how: Answered | undefined;
   giving: Giving;
   inline?: boolean;
+  beside?: boolean;
 }) {
   const pending = useLive((s) => s.desks[computer.id]?.sessions?.[need.who.id]?.pending);
   const dialog = useDialogOf(computer.id, need);
@@ -255,6 +270,7 @@ export function FloorAnswers({
       {label}
     </Button>
   ));
+  if (beside) return answers.length > 0 && <Beside>{answers}</Beside>;
   if (dialog && inline)
     return (
       <Button kind="main" onPress={() => push({ page: "need", computer: computer.id, key: at })}>
