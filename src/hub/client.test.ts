@@ -27,6 +27,7 @@ describe("DeskHub", () => {
     await hub.dismissAsked("s1", "wait:t1:k");
     await hub.dismissAsked("s1");
     expect(asked.mock.calls.map(([, sent]) => sent?.body)).toEqual(['{"need":"question:t1"}', undefined, undefined]);
+    expect(asked.mock.calls.map(([, sent]) => "content-type" in sent!.headers!)).toEqual([true, false, false]);
   });
 });
 
