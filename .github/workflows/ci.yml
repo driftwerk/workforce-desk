@@ -116,9 +116,11 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
       - run: cargo fmt --all --check
+      # What Desk's voice is built with on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       # The rest is for iOS alone: mobile-ios.yml builds it.
-      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-sound -p desk-mobile-talk --all-targets -- -D warnings
-      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-sound -p desk-mobile-talk
+      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk --all-targets -- -D warnings
+      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk
       - run: cargo deny --config ../deny.toml check licenses
 
   mac:

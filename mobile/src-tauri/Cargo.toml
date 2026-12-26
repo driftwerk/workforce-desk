@@ -17,6 +17,7 @@ tauri-build = { version = "~2.7.4", features = [] }
 bytes = { workspace = true }
 desk-mobile-core = { workspace = true }
 desk-mobile-link = { workspace = true }
+desk-mobile-models = { workspace = true }
 percent-encoding = { workspace = true }
 security-framework = "3.7.0"
 security-framework-sys = "2.17.0"

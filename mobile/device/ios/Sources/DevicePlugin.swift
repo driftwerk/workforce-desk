@@ -9,6 +9,7 @@ private struct Awake: Decodable { let on: Bool }
 private struct Style: Decodable { let style: String }
 private struct Path: Decodable { let path: String }
 private struct Address: Decodable { let url: String }
+private struct Room: Encodable { let bytes: Int64? }
 
 class DevicePlugin: Plugin {
   private weak var webview: WKWebView?
@@ -96,7 +97,8 @@ class DevicePlugin: Plugin {
     ]
     network.pathUpdateHandler = { path in
       let over = kinds.first { path.usesInterfaceType($0.0) }?.1 ?? "other"
-      let now: JsonObject = path.status == .satisfied ? ["over": over] : [:]
+      let costly = path.isExpensive || path.isConstrained
+      let now: JsonObject = path.status == .satisfied ? ["over": over, "costly": costly] : [:]
       events.send(now)
     }
     network.start(queue: DispatchQueue(label: "desk.network"))
@@ -148,6 +150,19 @@ class DevicePlugin: Plugin {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try folder.setResourceValues(values)
     invoke.resolve()
+  }
+
+  /// The free space where a folder is, with what iOS would clear for something
+  /// the person asked for.
+  @objc func room(_ invoke: Invoke) throws {
+    let folder = URL(fileURLWithPath: try invoke.parseArgs(Path.self).path, isDirectory: true)
+    let values = try folder.resourceValues(forKeys: [
+      .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+    ])
+    let known = [
+      values.volumeAvailableCapacityForImportantUsage, values.volumeAvailableCapacity.map(Int64.init),
+    ]
+    invoke.resolve(Room(bytes: known.compactMap { $0 }.max()))
   }
 
   @objc func model(_ invoke: Invoke) {

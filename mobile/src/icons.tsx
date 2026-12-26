@@ -10,6 +10,8 @@ const PATHS = {
   send: "M12 19V5M6 11l6-6 6 6",
   stop: "M7 7h10v10H7z",
   next: "m9.5 5 7 7-7 7",
+  voice: "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3",
+  licences: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
   phone: "M8 3h8v18H8zM11 18h2",
   check: "m5 12.5 4.5 4.5L19 7.5",
 } as const;

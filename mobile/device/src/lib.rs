@@ -4,6 +4,7 @@
 #![cfg(target_os = "ios")]
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,15 @@ pub enum Scan {
     NoCamera,
 }
 
+/// What the phone is online over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Online {
+    pub over: String,
+    /// Whether iOS says that it costs the person: mobile data, a personal
+    /// hotspot, or a network in Low Data Mode.
+    pub costly: bool,
+}
+
 /// How the iPhone draws what is its own: its status bar and keyboard.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,17 +49,26 @@ struct Follow {
     events: Channel,
 }
 
-pub struct Device<R: Runtime>(PluginHandle<R>);
+#[derive(Serialize)]
+struct Folder<'a> {
+    path: &'a Path,
+}
+
+pub struct Device<R: Runtime> {
+    plugin: PluginHandle<R>,
+    /// How many want the screen to stay on.
+    awake: Mutex<usize>,
+}
 
 impl<R: Runtime> Device<R> {
     /// Shows the camera behind the page until it sees a QR code.
     pub async fn scan(&self) -> Result<Scan> {
-        self.0.run_mobile_plugin_async("scan", ()).await
+        self.plugin.run_mobile_plugin_async("scan", ()).await
     }
 
     /// Doesn't wait for the camera, but one asked for after this is another.
     pub fn stop_scan(&self) -> Result<()> {
-        self.0
+        self.plugin
             .run_mobile_plugin::<IgnoredAny>("stopScan", ())
             .map(drop)
     }
@@ -58,19 +77,22 @@ impl<R: Runtime> Device<R> {
     /// change.
     pub fn follow_network(
         &self,
-        hears: impl Fn(Option<String>) + Send + Sync + 'static,
+        hears: impl Fn(Option<Online>) + Send + Sync + 'static,
     ) -> Result<()> {
         #[derive(Deserialize)]
         struct Path {
             over: Option<String>,
+            #[serde(default)]
+            costly: bool,
         }
         let events = Channel::new(move |body| {
             if let InvokeResponseBody::Json(path) = body {
-                hears(serde_json::from_str::<Path>(&path)?.over);
+                let Path { over, costly } = serde_json::from_str(&path)?;
+                hears(over.map(|over| Online { over, costly }));
             }
             Ok(())
         });
-        self.0
+        self.plugin
             .run_mobile_plugin::<IgnoredAny>("followNetwork", Follow { events })
             .map(drop)
     }
@@ -82,18 +104,29 @@ impl<R: Runtime> Device<R> {
             hears();
             Ok(())
         });
-        self.0
+        self.plugin
             .run_mobile_plugin::<IgnoredAny>("followActive", Follow { events })
             .map(drop)
     }
 
-    /// Whether the screen stays on by itself.
+    /// Whether the screen stays on by itself: it does for as long as anyone who
+    /// said so hasn't taken it back, once each.
     pub fn keep_awake(&self, on: bool) -> Result<()> {
         #[derive(Serialize)]
         struct Awake {
             on: bool,
         }
-        self.0
+        let mut awake = self.awake.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = *awake;
+        *awake = if on {
+            before + 1
+        } else {
+            before.saturating_sub(1)
+        };
+        if (before > 0) == (*awake > 0) {
+            return Ok(());
+        }
+        self.plugin
             .run_mobile_plugin::<IgnoredAny>("keepAwake", Awake { on })
             .map(drop)
     }
@@ -120,13 +153,21 @@ impl<R: Runtime> Device<R> {
 
     /// Makes `folder`, and has the phone's backups leave it out.
     pub fn keep_out_of_backups(&self, folder: &Path) -> Result<()> {
-        #[derive(Serialize)]
-        struct Folder<'a> {
-            path: &'a Path,
-        }
-        self.0
+        self.plugin
             .run_mobile_plugin::<IgnoredAny>("keepOutOfBackups", Folder { path: folder })
             .map(drop)
+    }
+
+    /// The free space where `folder` is, in bytes, with what iOS would clear for
+    /// something the person asked for.
+    pub fn room(&self, folder: &Path) -> Result<Option<u64>> {
+        #[derive(Deserialize)]
+        struct Room {
+            bytes: Option<u64>,
+        }
+        self.plugin
+            .run_mobile_plugin::<Room>("room", Folder { path: folder })
+            .map(|room| room.bytes)
     }
 
     /// Which model of iPhone this is, as iOS has it: `iPhone17,1`.
@@ -135,12 +176,12 @@ impl<R: Runtime> Device<R> {
         struct Known {
             model: String,
         }
-        let known: Known = self.0.run_mobile_plugin_async("model", ()).await?;
+        let known: Known = self.plugin.run_mobile_plugin_async("model", ()).await?;
         Ok(known.model)
     }
 
     async fn does(&self, command: &str, args: impl Serialize) -> Result<()> {
-        self.0
+        self.plugin
             .run_mobile_plugin_async::<IgnoredAny>(command, args)
             .await
             .map(drop)
@@ -150,7 +191,10 @@ impl<R: Runtime> Device<R> {
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("desk-device")
         .setup(|app, api| {
-            app.manage(Device(api.register_ios_plugin(init_plugin_desk_device)?));
+            app.manage(Device {
+                plugin: api.register_ios_plugin(init_plugin_desk_device)?,
+                awake: Mutex::default(),
+            });
             Ok(())
         })
         .build()

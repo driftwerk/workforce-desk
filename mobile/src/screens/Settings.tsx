@@ -5,10 +5,11 @@ import { Icon } from "../icons";
 import { removeComputer, renameComputer, type Computer } from "../native";
 import { push } from "../nav";
 import { leftIn } from "../outbox";
+import { HAS_VOICE, setOf, useSpeech } from "../speech";
 import { chooseTheme, useLooks, type Choice } from "../theme";
 import { NO_MESSAGES, useChats } from "../chat";
 import { Bar, Button, NameField, Problem, Sheet } from "../ui";
-import { linkWords, lostWords } from "../words";
+import { linkWords, lostWords, standWords } from "../words";
 import { WorkspaceList } from "./Workspaces";
 
 const LOOKS: Record<Choice, string> = { desk: "As Desk", system: "As the iPhone", night: "Night", day: "Day" };
@@ -57,8 +58,42 @@ export function Settings() {
           ))}
         </div>
       </section>
+      <section className="group">
+        <h2 className="heading">This app</h2>
+        <ul className="card rows">
+          {HAS_VOICE && <VoiceRow />}
+          <li>
+            <button type="button" className="row" onClick={() => push({ page: "licences" })}>
+              <Icon name="licences" />
+              <span className="row-words">
+                <b>Licences</b>
+              </span>
+              <Icon name="next" size={18} />
+            </button>
+          </li>
+        </ul>
+      </section>
       {chosen && <ComputerSheet key={chosen.id} computer={chosen} onClose={() => setOpen(null)} />}
     </main>
+  );
+}
+
+function VoiceRow() {
+  const set = setOf(
+    useSpeech((s) => s.speech),
+    "talk",
+  );
+  return (
+    <li>
+      <button type="button" className="row" onClick={() => push({ page: "voice" })}>
+        <Icon name="voice" />
+        <span className="row-words">
+          <b>Voice</b>
+          {set && <span className="muted">{standWords(set)}</span>}
+        </span>
+        <Icon name="next" size={18} />
+      </button>
+    </li>
   );
 }
 

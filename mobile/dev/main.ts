@@ -1,6 +1,6 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
-import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, WorkspaceState } from "../src/native";
-import { computer, priya, sam, workspace } from "./data";
+import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, WorkspaceState } from "../src/native";
+import { computer, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
 import { RemoteHub } from "./remote";
@@ -10,7 +10,8 @@ import { RemoteHub } from "./remote";
 // `?locked=1`, `?unsure=1`, `?workspace=connected`, `?workspace=signedOut`,
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
-// `?connect=expired`.
+// `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
+// of Desk's voice.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
@@ -57,5 +58,31 @@ const link = asked.get("link") as LinkState | null;
 const change = () => native.set("mac", { link: link ?? "online", unsent: Number(asked.get("unsent") ?? 0), seenAt: new Date(Date.now() - 26 * 60_000).toISOString() });
 if (link) setTimeout(change, 600);
 
+const HALF = 41_300_000;
+const SPEECH: Record<string, Speech> = {
+  missing: speech(0, { type: "missing" }),
+  mobile: speech(0, { type: "missing" }, { network: "mobile" }),
+  limited: speech(0, { type: "missing" }, { network: "limited" }),
+  offline: speech(0, { type: "missing" }, { network: "none" }),
+  rest: speech(2, { type: "missing" }),
+  fetching: speech(1, { type: "fetching" }, {}, HALF),
+  settling: speech(1, { type: "settling" }, {}, 108_035_095),
+  waitsOffline: speech(1, { type: "waiting", why: "offline" }, { network: "none" }, HALF),
+  waitsCostly: speech(1, { type: "waiting", why: "costly" }, { network: "mobile" }, HALF),
+  waitsLimited: speech(1, { type: "waiting", why: "costly" }, { network: "limited" }, HALF),
+  waitsLost: speech(1, { type: "waiting", why: "lost" }, {}, HALF),
+  full: speech(1, { type: "stopped", why: { type: "full", more: 182_400_000 } }, {}, HALF),
+  damaged: speech(1, { type: "stopped", why: { type: "damaged" } }),
+  gone: speech(1, { type: "stopped", why: { type: "gone" } }),
+  failed: speech(1, { type: "stopped", why: { type: "failed" } }, {}, HALF),
+  ready: speech(3, { type: "ready" }),
+  inUse: speech(3, { type: "ready" }, { inUse: true }),
+};
+const voice = asked.get("voice");
+native.speech = SPEECH[voice ?? "missing"] ?? SPEECH.missing!;
+
 Object.assign(window, { native, hub });
 await import("../src/main");
+const { push } = await import("../src/nav");
+if (voice) push({ page: "voice" });
+if (asked.has("licences")) push({ page: "licences" });
