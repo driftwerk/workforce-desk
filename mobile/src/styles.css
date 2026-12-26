@@ -147,7 +147,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .with-talk { display: flex; align-items: center; padding-right: 10px; }
 .row-words { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .row-top, .need-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.need-top time { white-space: normal; text-align: right; }
+.need-top time { white-space: normal; text-wrap: balance; text-align: right; }
 .row-top b { flex: 1; font-weight: 600; }
 .state::first-letter, .bar-words p::first-letter { text-transform: uppercase; }
 .state { display: block; font-size: .86rem; font-weight: 500; color: var(--muted); overflow-wrap: anywhere; }
