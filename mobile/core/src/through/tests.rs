@@ -346,6 +346,7 @@ async fn without_a_yes_no_workspace_is_joined() {
         ("declined", Stopped::Declined),
         ("open", Stopped::Open),
         ("wait", Stopped::Wait),
+        ("often", Stopped::Often),
         ("failed", Stopped::Failed),
         ("late", Stopped::Late),
         ("gone", Stopped::Late),

@@ -90,8 +90,10 @@ pub enum Stopped {
     Declined,
     /// A question is still open there.
     Open,
-    /// It was asked too often, or a question there was just cancelled.
+    /// A question there was cancelled, so it doesn't ask for a while.
     Wait,
+    /// This phone asked it too often.
+    Often,
     Late,
     Failed,
 }
@@ -159,6 +161,7 @@ enum State {
     Declined,
     Open,
     Wait,
+    Often,
     Failed,
     Late,
     #[serde(other)]
@@ -477,9 +480,12 @@ impl Through {
                 _ if is_allowed => return Err(Lost::After),
                 State::Declined => return Err(Lost::Before(Stopped::Declined)),
                 State::Open => return Err(Lost::Before(Stopped::Open)),
-                State::Wait => {
+                State::Wait | State::Often => {
                     self.say(turn, |passage| passage.wait_secs = standing.wait_secs);
-                    return Err(Lost::Before(Stopped::Wait));
+                    return Err(Lost::Before(match standing.state {
+                        State::Often => Stopped::Often,
+                        _ => Stopped::Wait,
+                    }));
                 }
                 State::Failed => return Err(Lost::Before(Stopped::Failed)),
                 State::Late | State::Gone => return Err(Lost::Before(Stopped::Late)),

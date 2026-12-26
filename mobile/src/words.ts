@@ -127,7 +127,8 @@ export const STOPPED: Record<Stopped, { title: string; text: string }> = {
   unreachable: { title: "Can’t reach your computer", text: "Check that it’s awake and online, then try again." },
   declined: { title: "You turned it down there", text: "Nothing was connected. If that wasn’t meant, try again." },
   open: { title: "Desk still has a question open", text: "Answer it on your computer, then try again." },
-  wait: { title: "Too soon to ask again", text: "Wait a moment, then try again." },
+  wait: { title: "Desk won’t ask again just yet", text: "Someone chose Cancel on your computer, so Desk waits before it asks again." },
+  often: { title: "Too many tries", text: "This phone asked your computer too often." },
   late: { title: "Nobody allowed it in time", text: "Your computer waits five minutes for you. Try again when you’re at it." },
   failed: { title: "Something went wrong", text: "Nothing was connected. Try again." },
 };
@@ -141,7 +142,8 @@ export const NOT_THROUGH: Record<Stopped, string> = {
   unreachable: `Its workspaces aren’t connected yet: it stopped answering. ${LATER}`,
   declined: `Its workspaces aren’t connected yet: you turned that down there. ${LATER}`,
   open: `Its workspaces aren’t connected yet: Desk there has another question open. ${LATER}`,
-  wait: `Its workspaces aren’t connected yet: Desk there was asked too often. ${LATER}`,
+  wait: `Its workspaces aren’t connected yet: someone chose Cancel there, so Desk waits before it asks again. ${LATER}`,
+  often: `Its workspaces aren’t connected yet: this phone asked too often. ${LATER}`,
   late: `Its workspaces aren’t connected yet: nobody allowed it in time. ${LATER}`,
   failed: `Its workspaces aren’t connected yet: something went wrong. ${LATER}`,
 };
@@ -152,8 +154,10 @@ const waitWords = (seconds: number): string => {
 };
 
 /** Those words, with how long to wait where the computer said. */
-export const stoppedWords = (why: Stopped, waitSecs: number | null): { title: string; text: string } =>
-  why === "wait" && waitSecs ? { ...STOPPED.wait, text: `Wait ${waitWords(waitSecs)}, then try again.` } : STOPPED[why];
+export const stoppedWords = (why: Stopped, waitSecs: number | null): { title: string; text: string } => {
+  const { title, text } = STOPPED[why];
+  return { title, text: waitSecs ? `${text} Try again in ${waitWords(waitSecs)}.` : text };
+};
 
 /** What came of a workspace, and whether signing in there may do instead. */
 export const FATES: Record<Fate, { text: string; signIn: boolean }> = {
@@ -165,7 +169,7 @@ export const FATES: Record<Fate, { text: string; signIn: boolean }> = {
   deskSignedOut: { text: "Desk on your computer was signed out there.", signIn: true },
   changed: { text: "Your computer isn’t connected to it there any more.", signIn: true },
   limited: { text: "Too many tries. Wait a few minutes.", signIn: true },
-  tooMany: { text: "Your computer has connected as many phones there as it can. Sign in here instead.", signIn: true },
+  tooMany: { text: "It has as many phones from your computer as it takes. Remove one in Desk there, or sign in here.", signIn: true },
   deskCantReach: { text: "Your computer can’t reach it right now. If this phone can, sign in here.", signIn: true },
   unreachable: { text: "This phone can’t reach it right now.", signIn: false },
   late: { text: "That took too long.", signIn: true },

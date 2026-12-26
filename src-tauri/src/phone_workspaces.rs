@@ -162,8 +162,10 @@ enum State {
     Declined,
     /// Another question is open there.
     Open,
-    /// Nothing more is asked for `wait_secs`.
+    /// One was cancelled: none is asked for `wait_secs`.
     Wait,
+    /// The phone asked too often, and may again after `wait_secs`.
+    Often,
     Failed,
     /// The answer came after the request ran out.
     Late,
@@ -456,7 +458,7 @@ impl<E: Ends> Courier<E> {
             _ if wanted.len() > MOST_WORKSPACES => Some((State::Failed, None)),
             Some(first) if begun.len() >= MOST_REQUESTS => {
                 let left = STANDS_FOR.saturating_sub(first.elapsed());
-                Some((State::Wait, Some(whole_secs(left))))
+                Some((State::Often, Some(whole_secs(left))))
             }
             _ => None,
         };

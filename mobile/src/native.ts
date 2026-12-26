@@ -174,7 +174,7 @@ export interface Offer {
 }
 
 /** Why none of a computer's workspaces was connected. */
-export type Stopped = "deskOld" | "deskClosed" | "unreachable" | "declined" | "open" | "wait" | "late" | "failed";
+export type Stopped = "deskOld" | "deskClosed" | "unreachable" | "declined" | "open" | "wait" | "often" | "late" | "failed";
 
 /** What came of one workspace. */
 export type Fate =

@@ -362,7 +362,7 @@ describe("a computer’s workspaces", () => {
     expect(await screen.findByRole("heading", { name: "Some are connected" })).toBeDefined();
   });
 
-  it.each(["declined", "open", "wait", "late", "deskClosed", "unreachable", "failed"] as const)("that weren’t connected say why, and are asked for again: %s", async (why) => {
+  it.each(["declined", "open", "wait", "often", "late", "deskClosed", "unreachable", "failed"] as const)("that weren’t connected say why, and are asked for again: %s", async (why) => {
     const { STOPPED } = await import("./words");
     native.offers = OFFERS;
     await choose();
@@ -382,9 +382,9 @@ describe("a computer’s workspaces", () => {
     await connects();
     await screen.findByText(/Choose Connect there/);
     act(() => native.setPassage({ way: { type: "ended", why: "wait" }, waitSecs: 20 }));
-    expect(await screen.findByText("Wait 20 seconds, then try again.")).toBeDefined();
+    expect(await screen.findByText(/chose Cancel on your computer.* Try again in 20 seconds\.$/)).toBeDefined();
     act(() => native.setPassage({ way: { type: "ended", why: "wait" }, waitSecs: 200 }));
-    expect(await screen.findByText("Wait 4 minutes, then try again.")).toBeDefined();
+    expect(await screen.findByText(/Try again in 4 minutes\.$/)).toBeDefined();
   });
 
   it("are signed in to here once the computer has let in as many phones as it can", async () => {
@@ -394,7 +394,7 @@ describe("a computer’s workspaces", () => {
     await connects();
     await screen.findByText(/Choose Connect there/);
     act(() => native.setPassage({ way: { type: "over" }, workspaces: fated("tooMany") }));
-    expect(await screen.findByText(/as many phones there as it can/)).toBeDefined();
+    expect(await screen.findByText(/as many phones from your computer as it takes\. Remove one in Desk/)).toBeDefined();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDefined();
   });
 

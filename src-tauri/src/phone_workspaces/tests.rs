@@ -368,7 +368,7 @@ async fn one_phones_requests_leave_room_for_anothers() {
     }
     tokio::time::sleep(Duration::from_secs(60)).await;
     let more = ask("Sam", 90);
-    assert_eq!((more.state, more.wait_secs), (State::Wait, Some(240)));
+    assert_eq!((more.state, more.wait_secs), (State::Often, Some(240)));
     assert_eq!(ask("Ash", 0).state, State::Asking);
     tokio::time::sleep(Duration::from_secs(240)).await;
     assert_eq!(ask("Sam", 91).state, State::Asking);

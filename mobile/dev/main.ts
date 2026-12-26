@@ -71,6 +71,10 @@ const PASSAGES: Record<string, Passage["workspaces"]> = {
     { ...theirs("initech", "Initech"), fate: "adminsOnly" },
     { ...theirs("hooli", "Hooli"), fate: "deskCantReach" },
   ],
+  tooMany: [
+    { ...OFFERS[0]!, fate: "connected" },
+    { ...OFFERS[1]!, fate: "tooMany" },
+  ],
   connected: OFFERS.slice(0, 2).map((o) => ({ ...o, fate: "connected" })),
   joining: OFFERS.slice(0, 2).map((o, i) => ({ ...o, fate: i ? "waiting" : "connected" })),
   asking: OFFERS.slice(0, 2).map((o) => ({ ...o, fate: "waiting" })),
@@ -110,6 +114,8 @@ await import("../src/main");
 const { push } = await import("../src/nav");
 if (passes) push({ page: "through" });
 if (passes && passes in PASSAGES) native.setPassage({ way: { type: passes === "asking" || passes === "joining" ? passes : "over" }, workspaces: PASSAGES[passes]! });
+const waits = Number(asked.get("wait") ?? 0);
+if (passes && waits) native.setPassage({ way: { type: "ended", why: passes as Stopped }, waitSecs: waits });
 if (voice) push({ page: "voice" });
 if (asked.has("licences")) push({ page: "licences" });
 const licence = asked.get("licence") as LicencesOf | null;
