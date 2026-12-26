@@ -1,20 +1,17 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import type { Need } from "../../src/hub/types";
 import { keyOf } from "./keys";
 import { readNeeds, useLive } from "./live";
 import type { TalkView } from "./native";
 import { isWorkspace, placeOf } from "./places";
-import { waitingOn, type Waiting } from "./waiting";
+import { allOn, type Waiting } from "./waiting";
 
 interface Approvals {
-  /** What the person can answer here. */
+  /** What the person can answer here, or put off and can bring back. */
   cards: Waiting[];
   /** Nothing is left to answer, though the agent hasn't gone on yet: nobody
    *  tells the spoken conversation of an answer. */
   isAnswered: boolean;
-  /** What waits on the list of the computer, but was put off there. */
-  putOff: Need[];
   /** It is known whether there is a card. */
   isRead: boolean;
 }
@@ -29,10 +26,10 @@ export const useApprovals = (view: TalkView | null): Approvals => {
   const desk = useLive((s) => (view ? s.desks[view.place] : undefined));
   const place = view && placeOf(view.place);
   const isHere = !!asked && !!place && !isWorkspace(place);
-  const needs = isHere ? (desk?.floor?.needs ?? []).filter(({ kind, who }) => kind === "approval" && who.kind === "agent" && who.id === view.agent) : [];
-  const cards = isHere ? waitingOn(place.id, desk).filter((w) => w.from === "floor" && needs.some((n) => n.id === w.need.id)) : [];
-  const putOff = needs.filter((n) => !cards.some((w) => w.from === "floor" && w.need.id === n.id));
-  const isListed = needs.length > 0;
+  const cards = isHere
+    ? allOn(place.id, desk).filter((w) => w.from === "floor" && w.need.kind === "approval" && w.need.who.kind === "agent" && w.need.who.id === view.agent)
+    : [];
+  const isListed = cards.length > 0;
   const listed = useListed((s) => s.asked);
   const [read, setRead] = useState<string | null>(null);
   const at = isHere ? place.id : null;
@@ -50,5 +47,5 @@ export const useApprovals = (view: TalkView | null): Approvals => {
       setRead(null);
     };
   }, [at, asked]);
-  return { cards, isAnswered: isHere && listed === asked && !isListed, putOff, isRead: !isHere || read === asked };
+  return { cards, isAnswered: isHere && listed === asked && !isListed, isRead: !isHere || read === asked };
 };

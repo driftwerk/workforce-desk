@@ -859,7 +859,7 @@ describe("what the agent asks for", () => {
     expect(await over().findByText("Desk needs your approval")).toBeDefined();
   });
 
-  it("is still waited for when they put it off, and is said to be", async () => {
+  it("is still waited for when they put it off, and can be brought back", async () => {
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails", answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["r"] } } })];
     await open();
     await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
@@ -867,9 +867,12 @@ describe("what the agent asks for", () => {
     hub.people.sam!.items = [item("i", { state: "snoozed", approval: { batch: "b1", card: "c", since: "" } })];
     const { readNeeds } = await import("./live");
     await act(() => readNeeds("mac"));
-    expect(await over().findByText("You put this off. Answer it in Desk on your computer.")).toBeDefined();
-    expect(over().queryByText("Wants to archive 12 emails")).toBeNull();
+    const wake = await over().findByRole("button", { name: "Wake" });
+    expect(over().queryByRole("button", { name: "Allow once" })).toBeNull();
     expect(label()).toBe("Desk is waiting for you");
+    await act(() => new Promise((still) => setTimeout(still, 650)));
+    fireEvent.click(wake);
+    expect(await over().findByRole("button", { name: "Allow once" })).toBeDefined();
   });
 
   it("isn’t taken for one that is already known, when the same is asked again", async () => {
@@ -908,8 +911,9 @@ describe("what the agent asks for", () => {
     await open();
     await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
     expect(await over().findByText("Wants to archive 12 emails")).toBeDefined();
-    expect(over().getByText("book a table")).toBeDefined();
-    expect(over().getByText("You put this off. Answer it in Desk on your computer.")).toBeDefined();
+    expect(over().getByText("Wants to book a table")).toBeDefined();
+    expect(over().getAllByRole("button", { name: "Wake" })).toHaveLength(1);
+    expect(over().getAllByRole("button", { name: "Allow once" })).toHaveLength(1);
   });
 
   it("is said in words where there is no card of it", async () => {
