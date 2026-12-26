@@ -1,4 +1,5 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
+import type { LicencesOf } from "../src/licences";
 import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
 import { computer, nobody, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
@@ -14,7 +15,8 @@ import { TALKS, TIMES } from "./talks";
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
 // `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
-// of Desk's voice. `?talk=speaking`, or another of TALKS, talks with the
+// of Desk's voice, `?licences=1` and `?licence=speech`, or another of LICENCES.
+// `?talk=speaking`, or another of TALKS, talks with the
 // computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 
@@ -124,3 +126,5 @@ if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");
 if (voice) push({ page: "voice" });
 if (asked.has("licences")) push({ page: "licences" });
+const licence = asked.get("licence") as LicencesOf | null;
+if (licence) push({ page: "licence", of: licence });

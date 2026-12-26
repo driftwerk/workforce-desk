@@ -136,6 +136,10 @@ jobs:
       - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice --all-targets -- -D warnings
       - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice
       - run: cargo deny --config ../deny.toml check licenses
+      - name: The licences the phone shows of its Rust and its speech library
+        run: |
+          cargo fetch --locked
+          node scripts/licences.mjs --check
 
   mac:
     name: Does this need a Mac

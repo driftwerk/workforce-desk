@@ -1,5 +1,8 @@
 import { useContext } from "react";
+import { Icon } from "../icons";
+import { LICENCES, type LicencesOf } from "../licences";
 import { Host } from "../Markdown";
+import { push } from "../nav";
 import { NOTICES, type Notice } from "../notices";
 import { Bar } from "../ui";
 
@@ -8,6 +11,19 @@ export function Licences() {
   return (
     <main className="screen notices">
       <Bar title="Licences" />
+      <ul className="card rows">
+        {(Object.keys(LICENCES) as LicencesOf[]).map((of) => (
+          <li key={of}>
+            <button type="button" className="row" onClick={() => push({ page: "licence", of })}>
+              <span className="row-words">
+                <b>{LICENCES[of].title}</b>
+                <span className="muted">{LICENCES[of].about}</span>
+              </span>
+              <Icon name="next" size={18} />
+            </button>
+          </li>
+        ))}
+      </ul>
       {NOTICES.map((notice, i) => (
         <Entry key={i} notice={notice} />
       ))}
