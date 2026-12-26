@@ -1,4 +1,4 @@
-import type { Computer, ConnectingStep, FetchOver, MissingModel, Pairing, Speech, SpeechModels, TalkView, Workspace, Workspaces } from "../src/native";
+import type { Computer, ConnectingStep, FetchOver, Listens, MissingModel, Pairing, Speech, SpeechModels, TalkTimes, TalkView, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
@@ -76,6 +76,7 @@ export class StubNative {
   locked = false;
   /** What the phone called itself as it last connected something. */
   phone = "";
+  settingsOpened = 0;
   /** What the iPhone's own parts were last told to be. */
   style = "system";
   /** The spoken conversation, or the last; its agent's part of the outbox is
@@ -85,6 +86,11 @@ export class StubNative {
   missing: MissingModel[] = [];
   /** What a spoken conversation waits for before it begins. */
   opensTalk: Promise<void> = Promise.resolve();
+  /** Why the next spoken conversation can't begin, by its code. */
+  refuses: string | null = null;
+  /** What one that was ended waits for before it is over. */
+  closesTalk: Promise<void> = Promise.resolve();
+  times: TalkTimes[] = [];
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
   private readonly callbacks = new Map<number, (said: unknown) => void>();
@@ -189,7 +195,8 @@ export class StubNative {
   private async begins(place: string, agent: string, messages: Outbox): Promise<{ missing: MissingModel[] }> {
     await this.opensTalk;
     if (this.missing.length > 0) return { missing: this.missing };
-    if (this.talk && this.talk.phase !== "ended") throw "Another conversation is going on.";
+    if (this.refuses) throw { code: this.refuses, message: "It can’t begin." };
+    if (this.talk && this.talk.phase !== "ended") throw { code: "another", message: "Another conversation is going on." };
     this.talkIsOut = true;
     this.talk = {
       place,
@@ -205,10 +212,27 @@ export class StubNative {
       notice: null,
       why: null,
       needsTap: false,
+      listens: "open",
+      isHeld: false,
+      connection: "there",
       messages,
     };
     this.talks({});
     return { missing: [] };
+  }
+
+  private async closes(): Promise<void> {
+    if (!this.talk || this.talk.phase === "ended") return;
+    this.talks({ microphone: "off", isHeld: false, needsTap: false, why: "asked" });
+    await this.closesTalk;
+    this.talks({ phase: "ended" });
+  }
+
+  /** What the person does to a conversation that goes on. */
+  private does(cmd: string, change: Partial<TalkView>): void {
+    if (!this.talk || this.talk.phase === "ended") throw "No conversation is going on.";
+    this.talkAsked.push(cmd);
+    this.talks(change);
   }
 
   private typed(message: Outgoing): void {
@@ -292,8 +316,10 @@ export class StubNative {
         this.computers = this.computers.filter((c) => c.id !== id);
         this.tell();
         return this.endsTalkAt(id);
-      case "computer_reconnect":
       case "open_settings":
+        this.settingsOpened++;
+        return;
+      case "computer_reconnect":
       case "pair_cancel":
         return;
       case "workspaces_follow":
@@ -362,13 +388,23 @@ export class StubNative {
       case "talk_typed":
         return this.typed(args.message as Outgoing);
       case "talk_end":
-        return this.talks({ phase: "ended", why: "asked" });
+        void this.closes();
+        return;
+      case "talk_mute":
+        return this.does(`${cmd} ${String(args.on)}`, { microphone: args.on ? "muted" : "on" });
+      case "talk_carry_on":
+        return this.does(cmd, { phase: "listening", microphone: "on", why: null, needsTap: false });
+      case "talk_hold":
+        return this.does(`${cmd} ${String(args.on)}`, { isHeld: args.on as boolean });
+      case "talk_listen":
+        return this.does(`${cmd} ${String(args.how)}`, { listens: args.how as Listens, isHeld: false });
+      case "talk_times":
+        return this.times;
       case "talk_taken_back":
         this.talkIsOut = false;
         return;
       case "talk_interrupt":
-        this.talkAsked.push(cmd);
-        return;
+        return this.does(cmd, { phase: "listening", saying: null });
       case "hub_fetch": {
         const [computer, method, path] = ["hub", "method", "path"].map((h) => decodeURIComponent(headers[`x-desk-${h}`]!)) as [string, string, string];
         const body = parsed(raw);

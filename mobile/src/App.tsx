@@ -13,9 +13,11 @@ import { Pair, Welcome } from "./screens/Pair";
 import { Removed } from "./screens/Removed";
 import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
+import { Talking } from "./screens/Talking";
 import { Settings } from "./screens/Settings";
 import { Voice } from "./screens/Voice";
 import { ConnectWorkspace } from "./screens/Workspaces";
+import { TalkBar } from "./TalkBar";
 import { usePaintedTheme } from "./theme";
 import { Button, readHeading } from "./ui";
 import { useWorkspaces } from "./workspaces";
@@ -35,6 +37,8 @@ const Over = ({ page }: { page: Page }) => {
       return <SessionPage computer={page.computer} id={page.id} />;
     case "need":
       return <NeedPage computer={page.computer} need={page.key} />;
+    case "talk":
+      return <Talking key={page.at} at={page.at} />;
     case "agents":
       return <Agents />;
     case "settings":
@@ -62,30 +66,47 @@ const useHeadingRead = (over: Page | undefined): void => {
   }, [over]);
 };
 
+/** Every screen, under whom the person talks with where that isn't what the
+ *  screen shows. */
 export function App() {
   const painted = usePaintedTheme();
-  const list = useComputers((s) => s.list);
-  const locked = useComputers((s) => s.locked);
-  const workspaces = useWorkspaces();
+  const isKnown = useComputers((s) => !!s.list || s.locked);
   const over = useNav((s) => s.over.at(-1));
   useHeadingRead(over);
-  if (locked) return <Locked />;
-  if (!list || !painted) return null;
-  const removed = list.find((c) => c.link === "removed");
-  if (over?.page === "pair") return <Pair />;
-  if (over?.page === "workspace") return <ConnectWorkspace />;
-  if (removed) return <Removed computer={removed} />;
-  if (paired(list).length === 0 && !workspaces.all?.hubs.length) return workspaces.all || workspaces.locked ? <Welcome /> : null;
+  if (!painted || !isKnown) return null;
   return (
     <LinkGuard>
-      <Tabs covered={!!over} />
+      {over?.page !== "talk" && <TalkBar />}
+      <div className="stage">
+        <Screens over={over} />
+      </div>
+    </LinkGuard>
+  );
+}
+
+/** Talking stays in view whatever becomes of the rest of the app. */
+function Screens({ over }: { over: Page | undefined }) {
+  const { list, locked } = useComputers();
+  const workspaces = useWorkspaces();
+  const removed = list?.find((c) => c.link === "removed");
+  const hasPlaces = !locked && !!list && !removed && (paired(list).length > 0 || !!workspaces.all?.hubs.length);
+  if (over?.page !== "talk") {
+    if (locked) return <Locked />;
+    if (over?.page === "pair") return <Pair />;
+    if (over?.page === "workspace") return <ConnectWorkspace />;
+    if (removed) return <Removed computer={removed} />;
+    if (!hasPlaces) return workspaces.all || workspaces.locked ? <Welcome /> : null;
+  }
+  return (
+    <>
+      {hasPlaces && <Tabs covered={!!over} />}
       {over && (
         <div className="over">
           <Over page={over} />
         </div>
       )}
       <News />
-    </LinkGuard>
+    </>
   );
 }
 

@@ -1,0 +1,503 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { thinkingLine } from "../../../src/chat/thinking";
+import { choose, NO_MESSAGES, useChats } from "../chat";
+import { FetchVoice } from "../FetchVoice";
+import { Icon } from "../icons";
+import { keyOf, partsOf } from "../keys";
+import { readNeeds, useLive } from "../live";
+import { carryOnTalk, interruptTalk, openSettings, type Listens, type TalkEnd, type TalkPause, type TalkView } from "../native";
+import { push, show } from "../nav";
+import { isTheirs } from "../outbox";
+import { PlaceTrouble } from "../Place";
+import { isReached, isWorkspace, nameOf, placeOf, usePlaces, type Place } from "../places";
+import { setOf, useSpeech } from "../speech";
+import { runningIn, useSpoken } from "../spoken";
+import { callOff, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, useAgentName, useTalking, type Refusal, type Stand } from "../talking";
+import { endWords, isForSettings, microphoneWords, PAUSES, refusalWords, spokenUp, standWords } from "../talkWords";
+import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
+import { Unsent } from "../Unsent";
+import { waitingOn } from "../waiting";
+import { Card as NeedCard } from "./Needs";
+
+const loud = (what: Promise<void>): void => void what.catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
+
+const toSettings = (): void => loud(openSettings());
+
+/** What the person says aloud with one agent, or why they can't yet. */
+export function Talking({ at }: { at: string }) {
+  const { place: id } = partsOf(at);
+  const place = usePlaces().find((p) => p.id === id) ?? placeOf(id);
+  const name = useAgentName(at);
+  const running = useSpoken(runningIn);
+  const last = useSpoken((s) => s.view);
+  const attempt = useTalking((s) => s.attempt);
+  const step = attempt?.key === at ? attempt.step : null;
+  const isOver = last?.phase === "ended" && keyOf(last.place, last.agent) === at;
+  const shows = step && step.type !== "begins" ? step.type : step || running === at ? "talk" : running ? "elsewhere" : isOver ? "ended" : "rests";
+  const placeName = place ? nameOf(place) : "its computer";
+  useStepRead(shows);
+  const body = () => {
+    switch (shows) {
+      case "talk": {
+        const view = running === at ? last : null;
+        return <Conversation at={at} name={name} place={place} view={view} />;
+      }
+      case "elsewhere":
+        return <Elsewhere at={at} name={name} other={running!} />;
+      case "ended":
+        return <Ended at={at} name={name} place={place} placeName={placeName} view={last!} />;
+      case "refused":
+        return step?.type === "refused" && <Refused at={at} name={name} place={place} placeName={placeName} why={step.why} />;
+      case "fetch":
+        return <Fetch at={at} name={name} />;
+      default:
+        return <Explain at={at} name={name} />;
+    }
+  };
+  return (
+    <main className="screen talking">
+      <Bar
+        title={shows === "talk" ? `Talking with ${name}` : `Talk with ${name}`}
+        note={place && placeName}
+        onBack={leave}
+        leaves={shows === "talk" ? "Back, and keep talking" : undefined}
+        action={<IconButton icon="settings" label="Voice settings" onPress={() => push({ page: "voice" })} />}
+      />
+      {body()}
+    </main>
+  );
+}
+
+/** Something the person is told before they can talk, or after, and what they
+ *  can do about it. */
+function Notice({ title, text, children, foot }: { title: string; text: string; children?: ReactNode; foot: ReactNode }) {
+  return (
+    <>
+      <div className="talk-told">
+        <h2>{title}</h2>
+        {text && <p className="muted lead">{text}</p>}
+        {children}
+      </div>
+      <footer className="talk-does">{foot}</footer>
+    </>
+  );
+}
+
+const ToChat = ({ at }: { at: string }) => (
+  <Button
+    onPress={() => {
+      choose(at);
+      show("chat");
+    }}
+  >
+    Open the chat
+  </Button>
+);
+
+function Fetch({ at, name }: { at: string; name: string }) {
+  const speech = useSpeech((s) => s.speech);
+  const isHere = setOf(speech, "talk")?.step.type === "ready";
+  return (
+    <>
+      <FetchVoice />
+      {isHere && <Explain at={at} name={name} />}
+    </>
+  );
+}
+
+/** What the microphone is for, once, before the iPhone asks for it. */
+const Explain = ({ at, name }: { at: string; name: string }) => (
+  <Notice
+    title="Desk listens until you end it"
+    text="What you say is turned into words on this iPhone, and only the words are sent. Your iPhone asks for the microphone the first time."
+    foot={
+      <Button kind="main" onPress={() => start(at, true)}>
+        Start talking
+      </Button>
+    }
+  >
+    <p className="muted">
+      Desk hears everyone nearby for now, not only you, and passes it on to {name}.
+    </p>
+  </Notice>
+);
+
+function Elsewhere({ at, name, other }: { at: string; name: string; other: string }) {
+  const who = useAgentName(other);
+  return (
+    <Notice
+      title={`You’re talking with ${who}`}
+      text="You can talk with one agent at a time."
+      foot={
+        <>
+          <Button kind="main" onPress={() => talkInstead(at)}>
+            End that, and talk with {name}
+          </Button>
+          <Button onPress={leave}>Keep talking with {who}</Button>
+        </>
+      }
+    />
+  );
+}
+
+function Refused({ at, name, place, placeName, why }: { at: string; name: string; place: Place | undefined; placeName: string; why: Refusal }) {
+  const { title, text } = refusalWords(why, name, placeName, !!place && isWorkspace(place));
+  const isUnreached = why === "unreached" && !!place;
+  const isBack = isUnreached && isReached(place);
+  const mayGo = why !== "readOnly" && why !== "gone";
+  return (
+    <Notice
+      title={isBack ? `${placeName} is back` : title}
+      text={text}
+      foot={
+        <>
+          {why === "notAllowed" && (
+            <Button kind="main" onPress={toSettings}>
+              Open Settings
+            </Button>
+          )}
+          {mayGo && (!isUnreached || isBack) && (
+            <Button kind={why === "notAllowed" ? "plain" : "main"} onPress={() => start(at, true)}>
+              {isBack ? "Start talking" : "Try again"}
+            </Button>
+          )}
+          {why === "gone" ? <Button onPress={() => push({ page: "agents" })}>Choose an agent</Button> : <ToChat at={at} />}
+        </>
+      }
+    >
+      {isUnreached && !isBack && <PlaceTrouble place={place} />}
+    </Notice>
+  );
+}
+
+function Ended({ at, name, place, placeName, view }: { at: string; name: string; place: Place | undefined; placeName: string; view: TalkView }) {
+  const why = view.why as TalkEnd;
+  const { title, text } = endWords(why, name, placeName);
+  useEffect(seen, [view]);
+  return (
+    <>
+      <Notice
+        title={title}
+        text={text}
+        foot={
+          place ? (
+            <>
+              <Button kind="main" onPress={() => start(at, true)}>
+                Talk again
+              </Button>
+              {why === "noVoice" && <Button onPress={() => push({ page: "voice" })}>Voice settings</Button>}
+              <ToChat at={at} />
+            </>
+          ) : (
+            <Button onPress={leave}>Close</Button>
+          )
+        }
+      >
+        {place && <Left at={at} place={place} />}
+      </Notice>
+      <p className="heard" role="status">
+        {spokenUp("ended", view, name, placeName)}
+      </p>
+    </>
+  );
+}
+
+/** What the person said that didn't get there, or may not have. */
+function Left({ at, place }: { at: string; place: Place }) {
+  const { id: agent } = partsOf(at);
+  const outbox = useChats((s) => s.outboxes[place.id] ?? NO_MESSAGES);
+  const left = outbox.filter((m) => m.agent === agent && isTheirs(m));
+  return left.length > 0 ? (
+    <section className="talk-left" aria-label="Didn’t get there">
+      <Unsent place={place} box={left} quiet />
+    </section>
+  ) : null;
+}
+
+interface Going {
+  at: string;
+  name: string;
+  /** None until the native side tells of it. */
+  view: TalkView | null;
+}
+
+function Conversation({ at, name, place, view }: Going & { place: Place | undefined }) {
+  const stand = standOf(view);
+  const placeName = place ? nameOf(place) : "its computer";
+  const goes = stand !== "starting" && stand !== "ending" && stand !== "paused";
+  return (
+    <>
+      <div className="talk-body">
+        <Stage name={name} view={view} stand={stand} />
+        {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
+        {stand === "paused" && <Paused at={at} view={view!} />}
+        <Words name={name} view={view} />
+        {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
+        {view && place && <Asks view={view} place={place} name={name} />}
+        {place && <Left at={at} place={place} />}
+      </div>
+      <footer className="talk-foot">
+        {goes && <How view={view!} />}
+        <Controls at={at} view={view} stand={stand} />
+      </footer>
+      <p className="heard" role="status">
+        {spokenUp(stand, view, name, placeName)}
+      </p>
+    </>
+  );
+}
+
+const BARS = [16, 39, 59, 66, 51, 19, 52, 81, 86, 64, 22, 54, 82, 84, 61, 24, 43, 62, 61, 44, 22];
+
+/** Who the person talks with and what goes on, at a glance. While Desk
+ *  speaks, a tap on it cuts that short. */
+function Stage({ name, view, stand }: { name: string; view: TalkView | null; stand: Stand }) {
+  const isByTap = view?.interrupts === "byTap";
+  const doing = stand === "thinking" && view?.doing ? thinkingLine(view.doing) : null;
+  const inside = (
+    <>
+      <Mark name={name} large />
+      <span className="talk-bars" aria-hidden="true">
+        {BARS.map((height, i) => (
+          <i key={i} style={{ height: `${height}%`, animationDelay: `${-((i * 7) % 11) / 8}s` }} />
+        ))}
+      </span>
+      <span className="talk-stand">{doing ? `${name} is ${doing}` : standWords(stand, view, name)}</span>
+      <span className="talk-microphone muted">{microphoneWords(view)}</span>
+    </>
+  );
+  if (stand !== "speaking")
+    return (
+      <div className="talk-stage" data-stand={stand}>
+        {inside}
+      </div>
+    );
+  return (
+    <button type="button" className="talk-stage" data-stand={stand} aria-label={`${standWords(stand, view, name)}. Interrupt it`} onClick={() => loud(interruptTalk())}>
+      {inside}
+      <span className="talk-cut" data-tap={isByTap || undefined}>
+        {isByTap ? "Tap to interrupt" : "Talk or tap to interrupt"}
+      </span>
+    </button>
+  );
+}
+
+/** Why it is paused, and what brings it back. */
+function Paused({ at, view }: { at: string; view: TalkView }) {
+  const why = view.why as TalkPause;
+  return (
+    <div className="talk-told">
+      <p className="muted">{PAUSES[why]?.text}</p>
+      {view.needsTap && (
+        <Button kind="main" onPress={() => loud(carryOnTalk())}>
+          Tap to carry on talking
+        </Button>
+      )}
+      {isForSettings(why) && (
+        <Button kind={view.needsTap ? "plain" : "main"} onPress={toSettings}>
+          Open Settings
+        </Button>
+      )}
+      {why === "notAllowed" && <Button onPress={() => talkInstead(at)}>Try again</Button>}
+    </div>
+  );
+}
+
+interface Spoken {
+  heard: string | null;
+  /** The last that Desk said since the person was heard, though it's over. */
+  said: string | null;
+}
+
+/** What Desk says now or said last, and what it heard before that. */
+function Words({ name, view }: { name: string; view: TalkView | null }) {
+  const [was, setWas] = useState<Spoken>({ heard: null, said: null });
+  const heard = view?.heard?.text ?? null;
+  const said = view?.saying ?? (heard === was.heard ? was.said : null);
+  useEffect(() => setWas((was) => (was.heard === heard && was.said === said ? was : { heard, said })), [heard, said]);
+  const early = !!view?.heard && !view.heard.isFinal;
+  const you = heard && (
+    <>
+      <span className="muted">You: </span>
+      {heard}
+      {early && "…"}
+    </>
+  );
+  if (!said && !you) return null;
+  return (
+    <div className="talk-words">
+      {said ? (
+        <>
+          <p className="talk-now" data-over={!view?.saying || undefined} data-long={said.length > 140 || undefined}>
+            <span className="heard">{name}: </span>
+            {said}
+          </p>
+          {you && <p className="talk-before">{you}</p>}
+        </>
+      ) : (
+        <p className="talk-now" data-over={early || undefined} data-long={heard!.length > 140 || undefined}>
+          {you}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** What the agent waits for, answered here by a tap where this phone may. */
+function Asks({ view: { asks }, place, name }: { view: TalkView; place: Place; name: string }) {
+  const approvals = asks.filter((a) => a.what === "approval");
+  const signIns = asks.filter((a) => a.what === "signIn");
+  return (
+    <>
+      {approvals.length > 0 && <Approvals key={approvals.map((a) => a.words).join()} asks={approvals} place={place} name={name} />}
+      {signIns.map(({ words }) => (
+        <section key={words} className="card talk-ask" aria-label="Sign in">
+          <span className="tag" data-tone="blocked">
+            Sign in
+          </span>
+          <b>{name} needs you to sign in</b>
+          {words && <p>{words}</p>}
+          <p className="muted">Do that in Desk on your computer.</p>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function Approvals({ asks, place, name }: { asks: TalkView["asks"]; place: Place; name: string }) {
+  const { agent } = useSpoken((s) => s.view!);
+  const desk = useLive((s) => s.desks[place.id]);
+  const isFresh = useLive((s) => s.fresh[place.id]?.needs === "read");
+  const remote = isWorkspace(place);
+  const waiting = remote ? [] : waitingOn(place.id, desk).filter((w) => w.from === "floor" && w.need.who.kind === "agent" && w.need.who.id === agent);
+  const [looked, setLooked] = useState(false);
+  const wasThere = useRef(false);
+  const isThere = waiting.length > 0;
+  useEffect(() => {
+    wasThere.current ||= isThere;
+  }, [isThere]);
+  useEffect(() => {
+    if (!remote) void readNeeds(place.id).finally(() => setLooked(true));
+  }, [remote, place.id]);
+  if (!remote && isThere) return waiting.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} />);
+  // It was answered, and the agent hasn't gone on yet.
+  if (wasThere.current || (!remote && !looked)) return null;
+  return asks.map(({ words }) => (
+    <section key={words} className="card talk-ask" aria-label="Approval">
+      <span className="tag" data-tone="blocked">
+        Approval
+      </span>
+      <b>{name} needs your approval</b>
+      {words && <p>{words}</p>}
+      {remote ? <p className="muted">Answer it in Desk on your computer.</p> : <Button onPress={() => show("needs")}>See what needs you</Button>}
+    </section>
+  ));
+}
+
+/** Whom Desk hears, and the other way of being heard. */
+function How({ view: { listens } }: { view: TalkView }) {
+  const other: Listens = listens === "held" ? "open" : "held";
+  return (
+    <div className="talk-how">
+      <p className="muted">{listens === "held" ? "Desk hears everyone nearby, but only while you press." : "Desk hears everyone nearby for now, not only you."}</p>
+      <button type="button" className="link" onClick={() => listen(other)}>
+        {listens === "held" ? "Listen all the time" : "Hold to talk instead"}
+      </button>
+    </div>
+  );
+}
+
+function Controls({ at, view, stand }: { at: string; view: TalkView | null; stand: Stand }) {
+  const isMuted = view?.microphone === "muted";
+  const goes = !!view && stand !== "starting" && stand !== "ending" && stand !== "paused";
+  const isHeld = view?.listens === "held" && !isMuted;
+  return (
+    <div className="talk-controls">
+      <Control
+        icon="chat"
+        label="Chat"
+        onPress={() => {
+          choose(at);
+          show("chat");
+        }}
+      />
+      {isHeld ? <Hold isHeld={view.isHeld} disabled={!goes} /> : <Mute isMuted={isMuted} disabled={!goes} />}
+      <Control icon="close" label="End" kind="end" disabled={stand === "ending"} onPress={view ? end : callOff} />
+    </div>
+  );
+}
+
+const Control = ({ icon, label, kind, disabled = false, onPress }: { icon: "chat" | "close"; label: string; kind?: "end"; disabled?: boolean; onPress: () => void }) => (
+  <button type="button" className="talk-control" data-kind={kind} disabled={disabled} onClick={onPress}>
+    <span>
+      <Icon name={icon} />
+    </span>
+    {label}
+  </button>
+);
+
+const Mute = ({ isMuted, disabled }: { isMuted: boolean; disabled: boolean }) => (
+  <button type="button" className="talk-control big" data-muted={isMuted || undefined} disabled={disabled} onClick={() => mute(!isMuted)}>
+    <span>
+      <Icon name={isMuted ? "muted" : "voice"} size={36} />
+    </span>
+    {isMuted ? "Unmute" : "Mute"}
+  </button>
+);
+
+/** The button the person holds to talk. It shows what the native side has, and
+ *  lets go whatever takes the finger, or the page, away. */
+function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
+  const isDown = useRef(false);
+  const press = (on: boolean): void => {
+    if (isDown.current === on) return;
+    isDown.current = on;
+    hold(on);
+  };
+  const letGo = useRef(() => press(false)).current;
+  useEffect(() => {
+    if (disabled) letGo();
+  }, [disabled, letGo]);
+  useEffect(() => {
+    const hides = (): void => void (document.visibilityState === "hidden" && letGo());
+    document.addEventListener("visibilitychange", hides);
+    window.addEventListener("pagehide", letGo);
+    window.addEventListener("blur", letGo);
+    return () => {
+      document.removeEventListener("visibilitychange", hides);
+      window.removeEventListener("pagehide", letGo);
+      window.removeEventListener("blur", letGo);
+      letGo();
+    };
+  }, [letGo]);
+  return (
+    <button
+      type="button"
+      className="talk-control big hold"
+      data-held={isHeld || undefined}
+      disabled={disabled}
+      aria-label={isHeld ? "Send what you said" : "Hold to talk"}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        press(true);
+      }}
+      onPointerUp={letGo}
+      onPointerCancel={letGo}
+      onLostPointerCapture={letGo}
+      // VoiceOver and a keyboard can't hold: they press once to begin, and
+      // once more to send.
+      onClick={(e) => {
+        if (e.detail !== 0) return;
+        isDown.current = !isHeld;
+        hold(!isHeld);
+      }}
+    >
+      <span>
+        <Icon name="voice" size={36} />
+      </span>
+      {isHeld ? "Let go to send" : "Hold to talk"}
+    </button>
+  );
+}

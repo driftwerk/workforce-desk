@@ -17,3 +17,7 @@ export const isTaken = (key: string): boolean => useSpoken.getState().taken === 
 export const takes = (key: string): void => useSpoken.setState({ taken: key });
 
 export const letsGo = (): void => useSpoken.setState({ taken: null });
+
+/** The conversation that goes on aloud, from the moment it's asked for until
+ *  it is over. */
+export const runningIn = ({ view, taken }: Spoken): string | null => (view?.phase === "ended" ? null : taken);

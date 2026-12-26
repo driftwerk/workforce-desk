@@ -1744,7 +1744,7 @@ describe("several places", () => {
   const go = (host: string): void => {
     press(/Choose an agent/);
     const group = screen.getByRole("heading", { name: new RegExp(`${host}$`) }).closest("section")!;
-    fireEvent.click(within(group).getByRole("button", { name: /Scout/ }));
+    fireEvent.click(within(group).getByRole("button", { name: /^Scout/ }));
   };
 
   it("with agents and messages of the same ids mix nothing", async () => {
@@ -1794,7 +1794,7 @@ describe("several places", () => {
     const over = within(document.querySelector<HTMLElement>(".over")!);
     expect(await over.findByRole("heading", { name: "Sam’s MacBook" })).toBeDefined();
     expect(over.getByRole("heading", { name: "Example Works" })).toBeDefined();
-    await waitFor(() => expect(over.getAllByRole("button", { name: /Desk/ })).toHaveLength(2));
+    await waitFor(() => expect(over.getAllByRole("button", { name: /^Desk/ })).toHaveLength(2));
     expect(native.asked.filter((r) => r.path.startsWith("/api/desk/floor")).every((r) => r.computer === "mac")).toBe(true);
   });
 
@@ -1829,7 +1829,7 @@ describe("several places", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Choose an agent/ }));
     await waitFor(() => expect(within(document.querySelector<HTMLElement>(".over")!).getByText("Your agents couldn’t be read")).toBeDefined());
     const over = within(document.querySelector<HTMLElement>(".over")!);
-    expect(over.getAllByRole("button", { name: /Scout/ })).toHaveLength(1);
+    expect(over.getAllByRole("button", { name: /^Scout/ })).toHaveLength(1);
   });
 });
 

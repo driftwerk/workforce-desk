@@ -260,7 +260,11 @@ export type TalkEnd =
   | "updateDesk"
   | "tooOld"
   | "removed"
-  | "noVoice";
+  | "noVoice"
+  | "failed";
+
+/** Whether the person is listened to all the while, or only as they press. */
+export type Listens = "open" | "held";
 
 /** A spoken conversation as it is now. */
 export interface TalkView {
@@ -280,7 +284,13 @@ export interface TalkView {
   notice: string | null;
   why: TalkPause | TalkEnd | null;
   needsTap: boolean;
-  /** Its agent's part of the outbox. */
+  listens: Listens;
+  /** Whether they press to talk now. It ends by itself after a minute, and as
+   *  the app goes behind another. */
+  isHeld: boolean;
+  /** Whether its place can be reached. */
+  connection: "there" | "lost";
+  /** Its agent's part of the outbox, with only the last of what is kept. */
   messages: Outbox;
 }
 
@@ -312,8 +322,7 @@ export const carryOnTalk = (): Promise<void> => invoke("talk_carry_on");
 /** The person presses to talk, or lets go. */
 export const holdToTalk = (on: boolean): Promise<void> => invoke("talk_hold", { on }, { headers: once() });
 
-/** Whether they are listened to all the while, or only as they press. */
-export const listenAs = (how: "open" | "held"): Promise<void> => invoke("talk_listen", { how });
+export const listenAs = (how: Listens): Promise<void> => invoke("talk_listen", { how });
 
 /** Sends what the person typed, in turn with what they say. */
 export const typeInTalk = (message: Outgoing): Promise<void> => invoke("talk_typed", { message }, { headers: once() });
