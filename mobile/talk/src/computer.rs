@@ -17,7 +17,7 @@ use uuid::Uuid;
 use stops::{STOPS_WITHIN, Stopping};
 
 use crate::base::Base;
-use crate::event::{Asked, By, End, Event, Step};
+use crate::event::{Asked, By, End, Event, OnScreen, Step};
 use crate::keep::{Needs, PING};
 use crate::messages::{Clock, Message, Outgoing, Standing};
 use crate::recent::Recent;
@@ -35,6 +35,10 @@ const NOT_ALLOWED: u16 = 1008;
 const NAMED: usize = 50;
 /// How soon a message is sent again under its own id: one the computer holds
 /// until its agent is free, one that may not have arrived, and one of too
+/// How soon what waits for the person is asked for again when that failed, and
+/// when it fails again.
+const LOOKS_AGAIN: Duration = Duration::from_secs(15);
+const LOOKS_AGAIN_LATER: Duration = Duration::from_secs(60);
 /// many.
 const HELD_FOR: Duration = Duration::from_secs(3);
 const FAILED_FOR: Duration = Duration::from_secs(5);
@@ -199,6 +203,10 @@ pub struct Computer {
     /// be, unless the person interrupts.
     unfound: Recent<String>,
     needs: Recent<String>,
+    /// When what waits for the person is asked for again, as it couldn't be
+    /// read, and whether it couldn't before that.
+    looks_again: Option<Instant>,
+    has_failed_to_look: bool,
     date: SystemTime,
     /// What went wrong, until it is told for which message.
     failure: Option<String>,
@@ -225,6 +233,8 @@ impl Computer {
             passed: Recent::default(),
             unfound: Recent::default(),
             needs: Recent::default(),
+            looks_again: None,
+            has_failed_to_look: false,
             date: SystemTime::UNIX_EPOCH,
             failure: None,
         }
@@ -321,6 +331,7 @@ impl Computer {
     }
 
     fn loses(&mut self) -> Option<Act> {
+        self.looks_again = None;
         std::mem::take(&mut self.is_connected).then_some(Act::Tell(Event::Lost))
     }
 
@@ -414,6 +425,7 @@ impl Computer {
                 let messages = told.stood();
                 self.is_connected = true;
                 self.is_unheard = false;
+                self.has_failed_to_look = false;
                 for stopping in &mut self.stopping {
                     let held = stopping.holds_until.as_mut();
                     held.into_iter()
@@ -463,20 +475,28 @@ impl Computer {
         which: impl IntoIterator<Item = String>,
         words: String,
     ) -> Option<Act> {
-        let is_new = |is_new, which| self.needs.insert(format!("{what:?} {which}")) || is_new;
-        let is_new = which.into_iter().fold(false, is_new);
-        is_new.then_some(Act::Tell(Event::Asks { what, words }))
+        let which = which.into_iter().map(|which| format!("{what:?} {which}"));
+        let new = which.filter(|one| self.needs.insert(one.clone())).count();
+        let words = OnScreen::new(words);
+        (new > 0).then_some(Act::Tell(Event::Asks { what, words }))
     }
 
     /// Reads what waits for the person: the computer doesn't tell again what
     /// was asked while it wasn't heard.
-    fn reads_what_waits(&self) -> Act {
+    fn reads_what_waits(&mut self) -> Act {
+        self.looks_again = None;
         Act::read(Ask::Waits, waits::target(self.date))
     }
 
-    fn still_waits(&mut self, answer: Result<Answer, Unanswered>) -> Vec<Act> {
+    fn still_waits(&mut self, answer: Result<Answer, Unanswered>, now: Instant) -> Vec<Act> {
         let waiting = waits::on(&self.base.agent, answer);
+        let again = match std::mem::replace(&mut self.has_failed_to_look, waiting.is_none()) {
+            true => LOOKS_AGAIN_LATER,
+            false => LOOKS_AGAIN,
+        };
+        self.looks_again = (waiting.is_none() && self.is_connected).then_some(now + again);
         waiting
+            .unwrap_or_default()
             .into_iter()
             .filter_map(|waiting| self.asks(Asked::Approval, waiting.which, waiting.ask))
             .collect()
@@ -1179,6 +1199,9 @@ impl Computer {
         if self.listens_again().is_some_and(|at| now >= at) {
             acts.extend(self.listens(now));
         }
+        if self.looks_again.is_some_and(|at| now >= at) {
+            acts.push(self.reads_what_waits());
+        }
         match self.base.keep.needs(self.base.messages.has_next(), now) {
             Needs::Nothing => {}
             Needs::Opening => acts.push(Act::Open(self.target())),
@@ -1239,7 +1262,7 @@ impl Talk for Computer {
                 Came::None => self.catches_up(false, now),
                 Came::Failed => Vec::new(),
             },
-            Input::Answered(Ask::Waits, answer) => self.still_waits(answer),
+            Input::Answered(Ask::Waits, answer) => self.still_waits(answer, now),
             Input::Answered(Ask::Say(id), answer) => self.was_sent(id, answer, now),
             Input::Answered(Ask::Stop(id), answer) => self.was_stopped(id, answer, now),
             Input::Woken => Vec::new(),
@@ -1248,6 +1271,7 @@ impl Talk for Computer {
         acts.extend(self.expires(now));
         acts.extend(self.base.expires(self.is_connected, now));
         acts.extend(self.expires(now));
+        self.base.messages.free(|_| true);
         acts.extend(self.sends(now));
         acts
     }
@@ -1269,6 +1293,7 @@ impl Talk for Computer {
             missed.min(),
             self.told_by(),
             self.listens_again(),
+            self.looks_again,
             self.sent
                 .iter()
                 .filter_map(|(_, sent)| sent.resumes())

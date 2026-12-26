@@ -36,8 +36,11 @@ const MAX_ANEW: u64 = MAX_SPEECH_SECONDS as u64 * SPEECH_RATE as u64;
 /// How long a turn that is over waits for the voice model to report the speech
 /// that may have just begun, in samples.
 const REPORT: u64 = SPEECH_RATE as u64 * 3 / 10;
-/// What that speech is told by, in samples: the last tenth of a second.
-const JUST_NOW: u64 = SPEECH_RATE as u64 / 10;
+/// How loud that speech is at least, next to the turn.
+const BEGINS_AT: f32 = 0.5;
+/// How long a stretch of that speech tells it by how loud it is, in samples: a
+/// beginning has lulls in it.
+const LOUDNESS: usize = SPEECH_RATE as usize / 25;
 /// The quiet put between the pieces of a turn heard in parts, in samples.
 const PIECE_GAP: usize = SPEECH_RATE as usize / 4;
 /// The most a recording for the app keeps, in samples: a minute.
@@ -674,6 +677,9 @@ struct Held {
     level: f32,
     /// It's known not to be Desk's own voice.
     is_someones: bool,
+    /// Some of it was said over playback, and too little to tell whose voice
+    /// it was: it interrupts once all of it is known to be the person's.
+    is_unplaced: bool,
     /// What `samples` say, when each piece is heard as it ends.
     words: String,
     /// What was said before them, once it's known to be the person's.
@@ -733,6 +739,8 @@ pub struct Listener {
     /// Samples of microphone audio that what has played may still be in once
     /// the speaker says it's done: [`crate::AudioOut::lag`].
     lag: u64,
+    /// How far what it's fed is behind the microphone.
+    behind: Duration,
     stretch: Stretch,
     /// A name heard in what's being judged over playback: it counts if that
     /// turns out to be someone talking.
@@ -750,7 +758,7 @@ pub struct Listener {
     /// what it's heard in: it comes back as text, never to an agent.
     capture: Option<(Vec<f32>, Hearing)>,
     /// What's been said of a turn so far, for a listener who waits through
-    /// pauses ([`patient`](Self::patient)).
+    /// pauses ([`waits`](Self::waits)).
     held: Option<Held>,
     /// How a turn ends in a conversation held open; by itself, English ends at
     /// a pause and a learner's waits.
@@ -801,6 +809,7 @@ impl Listener {
             said: Said::default(),
             clock: 0,
             lag: 0,
+            behind: Duration::ZERO,
             stretch: Stretch::default(),
             named: None,
             named_at: None,
@@ -810,7 +819,7 @@ impl Listener {
             capture: None,
             held: None,
             pace: None,
-            just_now: Recent::new(JUST_NOW as usize),
+            just_now: Recent::new(REPORT as usize),
             talking: false,
             cloud: None,
             judge: None,
@@ -858,14 +867,30 @@ impl Listener {
         let wait = pace.wait(held.is_whole());
         let goes_on = || {
             self.ears.hears_speech()
-                || quiet < wait + REPORT && self.level_now() >= held.level / 2.0
+                || quiet < wait + REPORT && self.level_now() >= held.level * BEGINS_AT
         };
         !self.talking && quiet >= wait && !(self.is_paced() && goes_on())
     }
 
+    /// How loud it was at the loudest just now.
     fn level_now(&self) -> f32 {
         let end = self.just_now.end();
-        rms(&self.just_now.slice(end.saturating_sub(JUST_NOW), end))
+        let heard = self.just_now.slice(end.saturating_sub(REPORT), end);
+        heard.chunks(LOUDNESS).map(rms).fold(0.0, f32::max)
+    }
+
+    /// Settles what is held once speech goes on past what is heard anew:
+    /// whose voice it was can't be told for long.
+    fn settle_held(&mut self) {
+        let goes_on = self.talking || self.ears.hears_speech();
+        let clock = self.clock;
+        let is_past = |held: &mut Held| clock.saturating_sub(held.span.0) > MAX_ANEW;
+        if self.is_paced()
+            && goes_on
+            && let Some(held) = self.held.take_if(is_past)
+        {
+            self.held = Some(self.settled(held));
+        }
     }
 
     /// Sends the turn held through pauses once it's been quiet long enough,
@@ -906,9 +931,8 @@ impl Listener {
         now: Instant,
         out: &mut dyn FnMut(Heard),
     ) {
-        let ended = now
-            .checked_sub(self.pace.map_or(PAUSE, |p| p.look))
-            .unwrap_or(now);
+        let since = self.pace.map_or(PAUSE, |p| p.look) + self.behind;
+        let ended = now.checked_sub(since).unwrap_or(now);
         let mut held = match self.held.take() {
             Some(held) if span.1.saturating_sub(held.span.0) <= MAX_ANEW => held,
             Some(held) => self.settled(held),
@@ -920,7 +944,7 @@ impl Listener {
         held.words = text.unwrap_or_else(|| self.hear_text_as(&held.samples, held.hearing));
         held.times.ended = ended;
         held.times.words = ended.elapsed();
-        tracing::info!(text = held.words, "voice: heard so far");
+        tracing::debug!(text = held.words, "voice: heard so far");
         let is_echo = !held.is_someones
             && self.said.may_come_back(self.clock)
             && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
@@ -946,6 +970,7 @@ impl Listener {
             span: (start, start),
             level: 0.0,
             is_someones: false,
+            is_unplaced: false,
             words: String::new(),
             settled: None,
             times: TurnTimes {
@@ -960,6 +985,9 @@ impl Listener {
     /// `held` with what it holds heard for good, if it's the person's: as they
     /// said it, where only their voice is heard.
     fn settled(&mut self, held: Held) -> Held {
+        if held.samples.is_empty() {
+            return held;
+        }
         let ended = held.times.ended;
         let judged = self
             .judge
@@ -1000,7 +1028,12 @@ impl Listener {
     /// The turn is over: sent, if it's the person's and has words.
     fn finish_turn(&mut self, held: Held, now: Instant, out: &mut dyn FnMut(Heard)) {
         let decided = held.times.ended.elapsed();
-        let Held { settled, times, .. } = self.settled(held);
+        let Held {
+            settled,
+            times,
+            is_unplaced,
+            ..
+        } = self.settled(held);
         let Some(text) = settled else {
             tracing::info!("voice: not the person; ignored");
             out(Heard::Ignored);
@@ -1008,6 +1041,9 @@ impl Listener {
         };
         if self.judge.is_some() {
             out(Heard::You);
+        }
+        if is_unplaced {
+            self.barged(now, out);
         }
         match self.conversation.transcript(&text, now) {
             Some(said) => {
@@ -1165,6 +1201,7 @@ impl Listener {
         self.ears.feed(samples, &mut |s| sounds.push(s));
         self.barge.hear(samples);
         self.hear(sounds, now, out);
+        self.settle_held();
         self.weigh(now, out);
         self.release_held(now, out);
         if let Some(notice) = self.judge.as_mut().and_then(|j| j.notice()) {
@@ -1333,11 +1370,13 @@ impl Listener {
                 return;
             }
             if self.is_paced() {
-                if self.is_yours(span) {
+                let is_placed = self.is_yours(span);
+                if is_placed {
                     self.barged(now, out);
-                    self.piece(samples, span, Some(text), now, out);
-                } else if self.held.is_none() {
-                    out(Heard::Ignored);
+                }
+                self.piece(samples, span, Some(text), now, out);
+                if let Some(held) = &mut self.held {
+                    held.is_unplaced |= !is_placed;
                 }
                 return;
             }
@@ -1586,6 +1625,12 @@ impl Listener {
     /// for audio already made).
     pub fn playing(&mut self, sentence: &str) {
         self.said.playing(sentence);
+    }
+
+    /// How far the audio it's fed next is behind the microphone: as far as
+    /// the last of it took to hear.
+    pub fn set_behind(&mut self, behind: Duration) {
+        self.behind = behind;
     }
 
     /// How long what's played may still be reaching the microphone once the
@@ -2487,6 +2532,8 @@ mod tests {
     #[derive(Default)]
     struct Asked {
         you: bool,
+        /// How much of a voice it takes to tell whose it is, in samples.
+        least: u64,
         heard: usize,
         speaking: Vec<bool>,
         verified: Vec<(u64, u64, Option<u64>, bool)>,
@@ -2507,7 +2554,8 @@ mod tests {
         fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged {
             let mut asked = self.0.lock().unwrap();
             asked.verified.push((from, to, lead, commit));
-            if asked.you {
+            let is_held = from + 40 * SPEECH_RATE as u64 >= asked.heard as u64;
+            if asked.you && is_held && to - from >= asked.least {
                 Judged::You {
                     audio: vec![0.1; KEPT],
                 }

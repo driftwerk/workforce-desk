@@ -192,12 +192,27 @@ fn speech_that_begins_just_before_the_end_is_waited_for() {
 }
 
 #[test]
+fn a_beginning_with_a_lull_in_it_is_waited_for() {
+    let mut talk = Talk::hearing(&["Fix the build.", "Fix the build. Test it."]);
+    talk.talks(1_000);
+    assert_eq!(talk.pauses(480), [early("Fix the build.")]);
+    talk.talks(40);
+    assert_eq!(talk.pauses(90), [], "sent in the lull");
+    assert_eq!(talk.talks(1_000), []);
+    assert_eq!(
+        talk.pauses(700).last(),
+        Some(&sent("Fix the build. Test it."))
+    );
+}
+
+#[test]
 fn a_sound_that_isnt_speech_puts_the_end_off_only_a_little() {
     let mut talk = Talk::hearing(&["Fix the build."]);
     talk.talks(1_000);
     talk.pauses(520);
     assert_eq!(talk.talks(100), []);
-    assert_eq!(talk.pauses(100), [sent("Fix the build.")]);
+    assert_eq!(talk.pauses(270), []);
+    assert_eq!(talk.pauses(20), [sent("Fix the build.")]);
 
     let mut talk = Talk::hearing(&["Fix the build."]);
     talk.talks(1_000);
@@ -249,6 +264,19 @@ fn no_turn_is_sent_while_speech_goes_on_with_no_new_report() {
 }
 
 #[test]
+fn what_was_said_before_a_long_stretch_is_judged_while_it_is_held() {
+    let (judge, asked) = judged(true);
+    let says = ["One and", "One and", "two", "two", "three", "three."];
+    let mut talk = Talk::with(&says, |listener| listener.with_judge(judge));
+    talk.talks(19_300);
+    assert_eq!(talk.pauses(400), [early("One and")]);
+    assert_eq!(talk.talks(1_000), []);
+    assert_eq!(asked.lock().unwrap().verified.len(), 1);
+    talk.talks(19_000);
+    assert_eq!(talk.pauses(1_300).last(), Some(&sent("One and two three.")));
+}
+
+#[test]
 fn a_noise_comes_to_nothing() {
     let mut talk = Talk::hearing(&[""]);
     talk.talks(500);
@@ -284,6 +312,62 @@ fn a_word_that_interrupts_as_it_ends_is_held_too() {
     assert_eq!(talk.script.lock().unwrap().transcribed.len(), 2);
     talk.talks(500);
     assert_eq!(talk.pauses(700).last(), Some(&sent("Wait for me.")));
+}
+
+/// Whose voice "wait" is can't be told by itself.
+fn interrupted_too_shortly_to_be_known(then: &[&str]) -> Talk {
+    let (judge, asked) = judged(true);
+    asked.lock().unwrap().least = SPEECH_RATE as u64 * 9 / 10;
+    let mut talk = Talk::with(&["wait"], |listener| listener.with_judge(judge));
+    talk.listener.speaking();
+    talk.listener.playing("Two tests timed out again.");
+    talk.pauses(300);
+    talk.talks(300);
+    assert_eq!(talk.pauses(400), [early("wait")]);
+    let mut script = talk.script.lock().unwrap();
+    script.transcribed.clear();
+    script.says = then.iter().map(ToString::to_string).collect();
+    drop(script);
+    talk
+}
+
+#[test]
+fn an_interruption_is_judged_whole_with_a_word_too_short_to_be_known() {
+    let says = ["delete", "delete", "Wait, delete it."];
+    let mut talk = interrupted_too_shortly_to_be_known(&says);
+    talk.talks(300);
+    assert_eq!(
+        talk.pauses(700),
+        [
+            early("Wait, delete it."),
+            Heard::You,
+            Heard::BargeIn,
+            sent("Wait, delete it.")
+        ]
+    );
+    let transcribed = talk.script.lock().unwrap().transcribed.clone();
+    assert!(transcribed[2] > transcribed[1] * 1.5, "{transcribed:?}");
+}
+
+#[test]
+fn a_word_too_short_to_be_known_goes_with_what_interrupts_after_it() {
+    let mut talk = interrupted_too_shortly_to_be_known(&["don't delete it"]);
+    assert_eq!(talk.talks(1_500), [Heard::BargeIn]);
+    talk.script.lock().unwrap().says = ["Wait, don't delete it.".into()].into();
+    assert_eq!(
+        talk.pauses(700),
+        [
+            early("Wait, don't delete it."),
+            Heard::You,
+            sent("Wait, don't delete it.")
+        ]
+    );
+}
+
+#[test]
+fn a_word_too_short_to_be_known_interrupts_nothing_by_itself() {
+    let mut talk = interrupted_too_shortly_to_be_known(&["wait"]);
+    assert_eq!(talk.pauses(700), [Heard::Ignored]);
 }
 
 #[test]
@@ -333,7 +417,7 @@ fn someone_else_talking_over_it_stops_nothing() {
     talk.listener.playing("Two tests timed out again.");
     talk.pauses(300);
     talk.talks(1_000);
-    assert_eq!(talk.pauses(700), [Heard::Ignored]);
+    assert_eq!(talk.pauses(700), [early("no wait"), Heard::Ignored]);
 }
 
 #[test]
@@ -351,7 +435,9 @@ fn a_learners_turn_at_a_pace_is_sent_as_the_cloud_heard_it() {
 
 #[test]
 fn how_long_a_turn_took_to_be_known_comes_just_before_it() {
+    let behind = Duration::from_secs(2);
     let mut talk = Talk::hearing(&["Fix the build."]);
+    talk.listener.set_behind(behind);
     for (level, frames) in [(LOUD, 100), (0.0, 70)] {
         for _ in 0..frames {
             let heard = &mut talk.heard;
@@ -362,7 +448,7 @@ fn how_long_a_turn_took_to_be_known_comes_just_before_it() {
     let [.., Heard::Turn(times), Heard::Utterance(_)] = &talk.heard[..] else {
         panic!("{:?}", talk.heard);
     };
-    assert!(Pace::TALK.look <= times.words && times.words <= times.decided);
+    assert!(Pace::TALK.look + behind <= times.words && times.words <= times.decided);
     assert_eq!(times.judged, None);
 }
 
