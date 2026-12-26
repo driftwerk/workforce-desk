@@ -297,6 +297,10 @@ export const FEATURES = {
    *  reply, mark, where it lives and what's unread in it (../threads/list.ts),
    *  and the link says when one changes (`threads_changed`). */
   threads: "desk.threads",
+  /** Every thread of yours with every agent on the hub, and the messages
+   *  they hang on, are searched at once, grouped by thread
+   *  (../threads/search.ts). */
+  threadsSearch: "desk.threads_search",
   /** Each thread of a conversing boss's DM is a conversation of its own,
    *  with its own turns, and the boss keeps work channels, listed by the
    *  hub (./channels.ts). */

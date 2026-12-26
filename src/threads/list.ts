@@ -133,9 +133,12 @@ export const NAME_MAX = 48;
 
 const clipped = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
+/** A thread's name where nothing names it. */
+export const UNNAMED = "A thread";
+
 /** A thread's name: the one its work was given, else the start of the
  *  message it hangs on. */
-export const nameOf = (name: string | null, anchor: string | null | undefined): string => name ?? (clipped(firstLine(anchor), NAME_MAX) || "A thread");
+export const nameOf = (name: string | null, anchor: string | null | undefined): string => name ?? (clipped(firstLine(anchor), NAME_MAX) || UNNAMED);
 
 /** Whether something newer than `lastAt` was read here. */
 const readSince = (read: ReadPoint | undefined, lastAt: string): boolean => !!read && !!lastAt && instant(read.at) >= instant(lastAt);

@@ -82,6 +82,18 @@ interface ThreadsState {
   opened: ChatMessage | null;
   /** How often the person asked again for what main or a column shows. */
   stageAsks: number;
+  /** The words searched for in the thread open, and the message to show
+   *  first where a search's match opened it. */
+  find: ThreadFind | null;
+  /** The name a search found the thread open by, for one the list hasn't
+   *  read yet. */
+  named: string | null;
+}
+
+/** A search inside the thread open: its words, and the match to go to. */
+export interface ThreadFind {
+  q: string;
+  at: string | null;
 }
 
 const NO_ROOMS: RoomFeed = { replies: [], more: true, oldest: null, state: "idle" };
@@ -97,6 +109,8 @@ export const useThreads = create<ThreadsState>(() => ({
   anchors: {},
   opened: null,
   stageAsks: 0,
+  find: null,
+  named: null,
 }));
 
 export const setThreadsOpen = (open: boolean): void => useThreads.setState({ open });
@@ -104,9 +118,16 @@ export const toggleThreads = (): void => useThreads.setState((s) => ({ open: !s.
 export const setFilters = (f: Partial<Filters>): void => useThreads.setState((s) => ({ filters: { ...s.filters, ...f } }));
 export const setSort = (sort: Sort): void => useThreads.setState({ sort });
 
-/** Shows thread `ref` in the view, opening it; none: the list alone. */
-export const selectThread = (ref: ThreadRef | null): void =>
-  useThreads.setState((s) => (sameRef(ref, s.selected) ? { open: true } : { open: true, selected: ref, opened: null }));
+/** Shows thread `ref` in the view, opening it, searched inside for `find`
+ *  where a search's match opened it, by the `named` it found; none: the
+ *  list alone. */
+export const selectThread = (ref: ThreadRef | null, find: ThreadFind | null = null, named: string | null = null): void =>
+  useThreads.setState((s) =>
+    sameRef(ref, s.selected) ? { open: true, find: find ?? s.find, named: named ?? s.named } : { open: true, selected: ref, opened: null, find, named },
+  );
+
+/** Searches inside the thread open for `find`; null stops. */
+export const setThreadFind = (find: ThreadFind | null): void => useThreads.setState({ find });
 
 /** The person asked for what main or a column shows, perhaps what's there
  *  already: a view covering it steps back. */
@@ -114,7 +135,7 @@ export const stageWanted = (): void => useThreads.setState((s) => ({ stageAsks: 
 
 /** Thread `ref` is gone: the view, open or folded, comes back to the list. */
 export const forgetThread = (ref: ThreadRef): void =>
-  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null } : s));
+  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null, find: null, named: null } : s));
 
 export const threadsOpen: Restorable = {
   key: "threads.open",
@@ -307,7 +328,7 @@ const roomParent = (room: string, thread: string): Promise<RoomMessage | null | 
 
 /** The first messages of the room threads `replies` are in, where Desk
  *  hasn't them. */
-const readParents = async (replies: readonly RoomMessage[]): Promise<void> => {
+export const readParents = async (replies: readonly RoomMessage[]): Promise<void> => {
   const hub = useDesk.getState().hub;
   const { parents } = useThreads.getState();
   const { timelines } = useDesk.getState();
@@ -488,15 +509,22 @@ export const useListing = (): Listing => {
 };
 
 /** Whether thread `ref` is gone for good: its agent or room is no more, or
- *  every page of its listing is read without it. Unknown while that isn't
+ *  every page of its listing is read without it, unless a search `found`
+ *  it (a finished thread the listing leaves out). Unknown while that isn't
  *  settled. */
-export const goneFrom = (ref: ThreadRef, s: Pick<ThreadsState, "dms" | "rooms">, known: { agents: ReadonlySet<string> | null; rooms: ReadonlySet<string> | null }, rows: readonly ThreadRow[]): boolean => {
+export const goneFrom = (
+  ref: ThreadRef,
+  s: Pick<ThreadsState, "dms" | "rooms">,
+  known: { agents: ReadonlySet<string> | null; rooms: ReadonlySet<string> | null },
+  rows: readonly ThreadRow[],
+  found = false,
+): boolean => {
   if (rows.some((r) => sameRef(r.ref, ref))) return false;
   if (ref.kind === "dm") {
     const key = `${ref.hub}/${ref.agent}`;
     if (known.agents && !known.agents.has(key)) return true;
     const f = s.dms[key];
-    return !!f && f.state === "ready" && !f.more && !f.threads.some((t) => t.parent === ref.parent);
+    return !found && !!f && f.state === "ready" && !f.more && !f.threads.some((t) => t.parent === ref.parent);
   }
   if (known.rooms && !known.rooms.has(ref.room)) return true;
   return false;

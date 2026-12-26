@@ -258,6 +258,150 @@
   text-align: center;
 }
 
+/* Search (§2.5): the field atop the list, the results grouped by thread in
+   its place, and the search inside the thread open. */
+.threads-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: 12px 14px 0 18px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--faint);
+}
+.threads-search:focus-within {
+  border-color: var(--signal);
+}
+.threads-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+.threads-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.found-filters {
+  flex-wrap: wrap;
+}
+.found-summary {
+  margin: 0 14px 6px 18px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  min-height: 1.4em;
+}
+.found-older {
+  margin: 0 14px 6px 18px;
+}
+.found-thread {
+  padding: 8px 0 4px;
+}
+.found-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+.found-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.found-where {
+  flex: none;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.found-match {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 10px 6px 26px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.found-match:hover,
+.found-match.on {
+  background: var(--raised);
+}
+.found-text {
+  font-size: 14px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.found-text mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+}
+.found-more {
+  display: block;
+  margin: 8px auto;
+}
+@container threads-list (max-width: 330px) {
+  .found-where {
+    display: none;
+  }
+}
+.thread-find {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.thread-find .threads-search {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+}
+.thread-find .threads-icon-btn {
+  flex: none;
+}
+.thread-find-count {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.threads-pane [data-found] {
+  border-radius: var(--radius-sm);
+  background: var(--signal-soft);
+  /* Room around the framed reply without moving it or its neighbours. */
+  box-shadow:
+    0 0 0 6px var(--signal-soft),
+    0 0 0 7px var(--signal);
+}
+::highlight(thread-find) {
+  background-color: var(--signal-soft);
+}
+::highlight(thread-find-current) {
+  background-color: var(--signal);
+  color: var(--on-signal);
+}
+
 .threads-pane {
   flex: none;
   min-width: 0;
