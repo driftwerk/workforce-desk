@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { HubAccount } from "../chat/types";
-import type { FloorView, Need, UsageChecks, UsageView, Who, Work } from "../hub/types";
+import type { AsideWhy, FloorView, Need, UsageChecks, UsageView, Who, Work } from "../hub/types";
+import { toDecide } from "../needs/waiting";
 import type { HubFloor } from "./store";
 
 export const NOW = Date.parse("2026-10-29T16:42:00Z");
@@ -86,7 +87,22 @@ export interface FakeHub {
   /** Check now's answer to the `kind` asked of, if any: a rejection
    *  answers 500 with its message; null is a hub without the route. */
   check: ((kind: string | null) => Promise<UsageChecks>) | null;
+  /** What the person set aside, by need, as it asked then; `keepsAside`
+   *  false is a hub without the routes. */
+  aside: Map<string, { revision: string; why: AsideWhy }>;
+  keepsAside: boolean;
+  /** What it was asked to set aside or list again, in turn. */
+  asides: { needs: unknown; why?: AsideWhy }[];
 }
+
+/** `h`'s floor less what was set aside, as a hub that keeps it serves it. */
+const floorLess = (h: FakeHub, floor: FloorView): FloorView => {
+  const why = (n: Need) => {
+    const mark = h.aside.get(n.id);
+    return mark && mark.revision === n.revision ? mark.why : null;
+  };
+  return { ...floor, needs: floor.needs?.filter((n) => !why(n)), setAside: floor.needs?.filter((n) => why(n) === "not_needed") };
+};
 
 export const fakeHub = (over: Partial<FakeHub> = {}): FakeHub => ({
   floor: view(),
@@ -96,6 +112,9 @@ export const fakeHub = (over: Partial<FakeHub> = {}): FakeHub => ({
   days: [],
   decided: [],
   check: null,
+  aside: new Map(),
+  keepsAside: true,
+  asides: [],
   ...over,
 });
 
@@ -110,7 +129,7 @@ export const fakeFetch = (hubs: Record<string, FakeHub>) =>
     const route = `${init?.method ?? "GET"} ${url.pathname}`;
     if (route === "GET /api/desk/floor") {
       h.days.push(url.searchParams.get("day") ?? "");
-      return h.floor ? json({ ...h.floor, asOf: new Date().toISOString() }) : new Response("Not Found", { status: 404 });
+      return h.floor ? json({ ...floorLess(h, h.floor), asOf: new Date().toISOString() }) : new Response("Not Found", { status: 404 });
     }
     if (route === "GET /api/desk/usage")
       return h.usage ? json({ ...h.usage, asOf: new Date().toISOString() }) : new Response("Not Found", { status: 404 });
@@ -121,6 +140,23 @@ export const fakeFetch = (hubs: Record<string, FakeHub>) =>
             (e: unknown) => json({ error: e instanceof Error ? e.message : String(e) }, 500),
           )
         : new Response("Not Found", { status: 404 });
+    if (h.keepsAside && route === "POST /api/desk/needs/aside") {
+      const body = JSON.parse(String(init?.body)) as { needs: { id: string; revision: string }[]; why: AsideWhy };
+      h.asides.push(body);
+      const outcomeOf = ({ id, revision }: { id: string; revision: string }) => {
+        const need = h.floor?.needs.find((n) => n.id === id);
+        return !need ? "gone" : toDecide(need) ? "not_offered" : need.revision !== revision ? "changed" : "aside";
+      };
+      const went = body.needs.map((n) => ({ id: n.id, outcome: outcomeOf(n) }));
+      body.needs.forEach((n, i) => went[i]!.outcome === "aside" && h.aside.set(n.id, { revision: n.revision, why: body.why }));
+      return json({ needs: went });
+    }
+    if (h.keepsAside && route === "POST /api/desk/needs/aside/undo") {
+      const body = JSON.parse(String(init?.body)) as { needs: string[] };
+      h.asides.push(body);
+      body.needs.forEach((id) => h.aside.delete(id));
+      return new Response(null, { status: 204 });
+    }
     if (route === "POST /api/desk/needs/decide") {
       const body = JSON.parse(String(init?.body)) as { at: unknown; choice: string };
       h.decided.push(body);

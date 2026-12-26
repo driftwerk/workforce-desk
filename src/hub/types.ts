@@ -1822,6 +1822,8 @@ export interface Need {
   /** What a plan's need asks: to run it, to run it as changed, or to go on
    *  after its tickets kept failing. Absent otherwise, and from older hubs. */
   plan?: "new" | "change" | "paused";
+  /** Moves when what it asks does; absent from older hubs. */
+  revision?: string;
   /** A phone's floor only: allowing it takes the person's Face ID. */
   needsFaceId?: boolean;
   /** A phone's floor only: what a session's need asks, in full; absent from
@@ -1835,6 +1837,14 @@ export interface Need {
    *  a group with no boss of its own (the main boss's), or sealed. */
   boss?: string | null;
 }
+
+/** Why a need is set aside: the person said it isn't needed, or answered it
+ *  in a room. */
+export type AsideWhy = "not_needed" | "answered";
+
+/** How setting one need aside went: it is aside, it asks something else now,
+ *  nothing asks it any more, or it has to be decided. */
+export type AsideOutcome = "aside" | "changed" | "gone" | "not_offered";
 
 export type Outcome = "finished" | "asked" | "failed" | "stopped" | "limit" | "interrupted";
 
@@ -1904,6 +1914,9 @@ export interface FloorView {
   asOf: string;
   /** Oldest first. */
   needs: Need[];
+  /** What the person set aside as not needed in the last day and still
+   *  waits: absent when none (and from older hubs). */
+  setAside?: Need[];
   working: Work[];
   /** The last 24 hours, latest first. */
   done: Work[];

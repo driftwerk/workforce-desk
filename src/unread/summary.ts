@@ -9,6 +9,7 @@ import { deskState } from "../restore/boot";
 import { shareFocus } from "./focus";
 import { sharePresence } from "./presence";
 import { merged } from "../floor/merge";
+import { watchAside } from "../floor/aside";
 import { useFloor } from "../floor/store";
 import { NEEDS_DISMISSED_KEY, NEEDS_SEEN_KEY, noteDismissed, noteSeen, seenFrom, useNeedsDismissed, useNeedsSeen } from "./needsSeen";
 import { useWatching } from "./watching";
@@ -254,6 +255,7 @@ export function startUnread(): () => void {
   const unshare = shareFocus();
   const unpresent = sharePresence();
   const unsee = watchNeedsSeen();
+  const unaside = watchAside();
   return () => {
     deskListeners.delete(onEvent);
     engineListeners.delete(onMachineEvent);
@@ -262,6 +264,7 @@ export function startUnread(): () => void {
     unshare();
     unpresent();
     unsee();
+    unaside();
     clearTimeout(soon);
     for (const t of machineSoon.values()) clearTimeout(t);
     machineSoon.clear();

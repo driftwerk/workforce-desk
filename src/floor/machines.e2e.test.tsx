@@ -196,7 +196,7 @@ describe("what needs you with a machine's engine", () => {
       denied: { tool: "Bash(rm -rf build)", detail: "rm -rf build", reason: "[Destructive]", allowable: true },
     };
     hubs.devbox!.floor = view({
-      needs: [{ ...approval("asked:s1", "s1", { who: session("s1", "web-d2"), since: at(3), ask: refused.ask }), kind: "question", answer: { kind: "reply" } }],
+      needs: [{ ...approval("question:t1", "s1", { who: session("s1", "web-d2"), since: at(3), ask: refused.ask }), kind: "question", answer: { kind: "reply" } }],
       counts: { working: 0, needsYou: 1, doneToday: 0 },
     });
     devboxSays({ type: "session", session: live("s1", "web-d2", { state: "asking", asked: refused }) });

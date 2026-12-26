@@ -83,6 +83,9 @@
   margin: 0 4px 0 0;
   accent-color: var(--signal);
 }
+.need-check-none {
+  visibility: hidden;
+}
 .need-line .need-check {
   opacity: 0;
 }

@@ -13,9 +13,12 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import type { Need, NeedAct } from "./api";
 import { NeedsPage } from "./NeedsPage";
-import { heldKeyOf } from "./list";
+import { leaveWith, listWith } from "./bulk";
+import { heldKeyOf, needOf } from "./list";
+import { useShown } from "./shown";
 import { needTitle } from "./title";
 import { actOnNeed, needsHubs, openNeedsPage, pickedNeed, useNeedsYou, type Held } from "./store";
+import { toDecide } from "./waiting";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import { TalkCard } from "../talks/TalkCard";
 import { SlackDraftCard } from "../rooms/SlackDraft";
@@ -57,11 +60,16 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const snoozeBtn = useRef<HTMLButtonElement>(null);
   const machine = useChat((s) => s.hubs.find((h) => h.id === hubId)?.machine);
   const opens = useDesk((s) => heldKey(s.sessions, need.session, machine));
+  const row = useShown().find((s) => s.hubId === hubId && s.item?.id === need.id);
+  const settles = row ? needOf(row) : null;
   const run = async (act: NeedAct) => {
     setBusy(true);
     setProblem(null);
     try {
       await actOnNeed(hubId, need.id, act);
+      const [left] =
+        act.act === "undo" ? await listWith(hubId, need.id) : act.act === "dismiss" && settles && !toDecide(settles) ? await leaveWith(hubId, need.id, settles) : [];
+      if (left) setProblem(left.why);
       setTyped("");
     } catch (e) {
       setProblem(plainError(e));

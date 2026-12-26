@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { useFloor, useMerged, type HubFloor } from "../floor/store";
-import { shownOf, type Shown } from "./list";
+import { asideShown, shownOf, type Shown } from "./list";
 import { needsHubs, useNeedsYou } from "./store";
 
 // Needs you as the sidebar and its page list it, across every hub.
@@ -20,6 +20,12 @@ export const useShown = (): Shown[] => {
     const listed = Object.fromEntries(hubs.map((h) => [h.id, items[h.id] ?? []]));
     return shownOf(needs, listed, (id) => floors[id]?.floor?.asOf ?? null, (key) => !!deciding[key] || !!settling[key]);
   }, [needs, floors, deciding, hubs, items, settling]);
+};
+
+/** What was set aside lately as not needed, to list again. */
+export const useSetAside = (): Shown[] => {
+  const { setAside } = useMerged(false);
+  return useMemo(() => setAside.map(asideShown), [setAside]);
 };
 
 /** A hub whose list or floor couldn't be read, and why. */

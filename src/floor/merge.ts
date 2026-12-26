@@ -27,6 +27,8 @@ export type FloorParagraph = FloorSummary & Pick<Tagged, "hubId" | "local" | "ma
 export interface Merged {
   /** Oldest first. */
   needs: FloorNeed[];
+  /** What the person set aside as not needed lately, to list again. */
+  setAside: FloorNeed[];
   /** Questions their sessions went ahead without, oldest first. */
   wentAhead: FloorWentAhead[];
   /** Latest started first. */
@@ -61,6 +63,7 @@ const whoKey = (hubId: string, w: Work | Lane): string => `${hubId}/${w.who.kind
 
 const ZERO: Merged = {
   needs: [],
+  setAside: [],
   wentAhead: [],
   working: [],
   done: [],
@@ -86,6 +89,7 @@ export const merged = (hubs: Readonly<Record<string, HubFloor>>, hubList: readon
     const tag = { hubId: hub.id, local: hub.local, ...(hub.machine ? { machine: hub.machine } : {}), stale: f.stale };
     return {
       needs: [...m.needs, ...needsOn(view.needs, f.offset, tag)],
+      setAside: [...m.setAside, ...needsOn(view.setAside ?? [], f.offset, tag)],
       wentAhead: [
         ...m.wentAhead,
         ...(view.wentAhead ?? []).map((w) => ({

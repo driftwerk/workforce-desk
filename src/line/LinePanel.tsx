@@ -22,7 +22,7 @@ export const discussBlocked = (s: Session): string | null => {
  *  panel, and nothing is sent to the session. */
 export const dismissQuestions = async (ids: readonly string[], machine: MachineId = LOCAL): Promise<void> => {
   const hub = hubOf(machine);
-  if (!hub) return;
+  if (!hub) throw new Error("Desk isn’t connected to its computer just now.");
   for (const id of ids) useLine.getState().heard(await hub.dismissLine(id), false, machine);
 };
 

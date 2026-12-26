@@ -55,7 +55,8 @@ export function noteSeen(listed: readonly FloorNeed[], answered: (hubId: string)
 
 // A question an agent asked in a room is answered by whatever you post in
 // that room (or thread) after it, to anyone; and any need can be set aside
-// as not needed. Dismissed needs are kept with Desk's state, like seen ones.
+// as not needed. Dismissed needs are kept with Desk's state, like seen ones,
+// until their hub keeps them (see ../floor/aside.ts).
 
 /** Where dismissed needs are kept with Desk's state. */
 export const NEEDS_DISMISSED_KEY = "unread.needs.dismissed";
@@ -70,9 +71,6 @@ const keepDismissed = (gone: ReadonlySet<string>): void => {
 
 /** Sets `keys` aside: they wait on no badge, Needs you row or Unread row. */
 export const dismissNeeds = (keys: readonly string[]): void => keepDismissed(new Set([...useNeedsDismissed.getState().gone, ...keys]));
-
-/** Sets `key` aside. */
-export const dismissNeed = (key: string): void => dismissNeeds([key]);
 
 /** Takes back setting `keys` aside: they wait on you again. */
 export const keepNeeds = (keys: readonly string[]): void => {
