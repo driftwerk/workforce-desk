@@ -2,7 +2,7 @@ import type { FloorNeed } from "../floor/merge";
 import type { Need } from "./api";
 import { settles, snoozed, together, waits } from "./waiting";
 
-// What Needs you lists, on the Mac and the phone alike: every hub's floor
+// What Needs you lists, on a computer and the phone alike: every hub's floor
 // (what its sessions and agents stopped on) and its list (the boss's items),
 // each thing once.
 
