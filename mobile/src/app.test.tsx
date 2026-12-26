@@ -1288,7 +1288,7 @@ describe("a form in a chat", () => {
     await open([computer("mac"), hub, "sam"]);
     tab(/Chat/);
     press("Choose an agent");
-    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Juno/ }));
     expect((await screen.findByLabelText<HTMLInputElement>(/^City/)).disabled).toBe(true);
   });
 });
@@ -1624,7 +1624,7 @@ describe("while an agent works on an answer", () => {
     const agents = [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false, takesPhoneMessages: true }];
     const hub = await chat({ agents, working: [turn("juno", "Old", { place: { kind: "room", room: "r", thread: null } }), turn("juno", "Old", { place: { kind: "dm", thread: "t" } }), turn("juno", "Old", { background: { kind: "work" } as unknown as Work["background"] })] });
     press("Choose an agent");
-    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Juno/ }));
     await screen.findByText("Say something to Juno");
     expect(thinking()).toBeNull();
     act(() => hub.change("sam", () => ({ working: [turn("juno", "From the turn before", { since: "2026-12-25T09:02:00Z" })] })));
@@ -1672,7 +1672,7 @@ describe("while an agent works on an answer", () => {
     const agents = [{ id: "desk", name: "Desk", default: true }, { id: "juno", name: "Juno", default: false, takesPhoneMessages: false }];
     await chat({ agents, working: [turn("juno", "Checking the prices")] });
     press("Choose an agent");
-    fireEvent.click(await screen.findByRole("button", { name: /Juno/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Juno/ }));
     await inLog("Juno is thinking · checking the prices");
     expect(screen.queryByRole("button", { name: "Stop Juno" })).toBeNull();
   });
@@ -1877,7 +1877,7 @@ describe("choosing an agent", () => {
     press(/^Choose an agent/);
     await over().findByText("Juno");
     expect(over().queryByText(/waiting to send|to look at/)).toBeNull();
-    fireEvent.click(over().getByRole("button", { name: /Desk/ }));
+    fireEvent.click(over().getByRole("button", { name: /^Desk/ }));
     press("Send again");
     await waitFor(() => expect(sentTo()).toHaveLength(3));
     expect(sentTo()[2]).toEqual(["mac", "desk", "Stopped one"]);
@@ -2577,11 +2577,11 @@ describe("Desk’s voice", () => {
   const now = (...change: Parameters<StubNative["setSpeech"]>) => act(async () => native.setSpeech(...change));
   const missing = speech(0, { type: "missing" });
 
-  it("isn’t in Settings while no conversation can be held, and the licences are", async () => {
+  it("is in Settings, and so are the licences", async () => {
     await open([computer("mac"), hubOf({}), "sam"]);
     press("Settings");
     await screen.findByRole("heading", { name: "This app" });
-    expect(over().queryByText("Voice")).toBeNull();
+    expect(over().getByRole("button", { name: /^Voice/ })).toBeDefined();
     press("Licences");
     expect(await screen.findByRole("heading", { name: "The speech library in Desk" })).toBeDefined();
     fireEvent.click(over().getByRole("link", { name: "https://github.com/k2-fsa/sherpa-onnx" }));
@@ -2658,18 +2658,40 @@ describe("Desk’s voice", () => {
     expect(await screen.findByText("It goes on by itself once you’re back online.")).toBeDefined();
   });
 
-  it("reads out each new step, and not the first", async () => {
+  it("shows how long the last answers took, and that no words are kept", async () => {
+    native.times = [2_100, 2_300, 9_000].map((firstSound) => ({ on: "2026-01-05", words: 700, decided: 600, judged: null, sent: 710, kept: 900, firstWords: 1_500, firstSentence: 1_800, firstSound, isInterrupted: false }));
+    await openVoice(speech(3, { type: "ready" }));
+    expect(await over().findByRole("heading", { name: /Usually 2.3/ })).toBeDefined();
+    expect(over().getByText("The last 3")).toBeDefined();
+    expect(over().getByText("Only times are kept, never what was said.")).toBeDefined();
+  });
+
+  it("speaks of each new step that came by itself, and leaves the person where they are", async () => {
     await openVoice(speech(1, { type: "fetching" }));
-    expect(document.activeElement?.tagName).not.toBe("H2");
+    const cancel = over().getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    const spoken = () => over().getByRole("status").textContent;
+    expect(spoken()).toBe("");
     for (const [step, heading] of [
       [{ type: "waiting", why: "lost" }, "Paused: the connection was lost"],
-      [{ type: "stopped", why: { type: "refused" } }, "Desk’s voice can’t be fetched now"],
-      [{ type: "stopped", why: { type: "untrusted" } }, "This network got in the way"],
-      [{ type: "ready" }, "Desk’s voice is on this phone"],
+      [{ type: "fetching" }, "Fetching Desk’s voice"],
+      [{ type: "waiting", why: "offline" }, "Paused: you’re offline"],
     ] as const) {
       await now({}, { step });
-      await waitFor(() => expect(document.activeElement?.textContent).toBe(heading));
+      await waitFor(() => expect(spoken()).toBe(heading));
+      expect(document.activeElement).toBe(cancel);
     }
+    await now({}, { step: { type: "ready" } });
+    await waitFor(() => expect(spoken()).toBe("Desk’s voice is on this phone"));
+  });
+
+  it("goes to the step that the person’s own tap brought", async () => {
+    await openVoice(speech(1, { type: "waiting", why: "lost" }));
+    press("Try now");
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Fetching Desk’s voice"));
+    expect(over().getByRole("status").textContent).toBe("");
+    await now({}, { step: { type: "waiting", why: "lost" } });
+    await waitFor(() => expect(over().getByRole("status").textContent).toBe("Paused: the connection was lost"));
   });
 
   it("is tried again over what the person chose, and no more", async () => {

@@ -22,7 +22,7 @@ mod turn;
 mod view;
 mod words;
 
-pub use asked::Asked;
+pub use asked::{Asked, Ending, When};
 pub use desk_mobile_sound::{Done, Ended, Hears, State};
 pub use engine::{Loaded, load};
 pub use log::log_filter;

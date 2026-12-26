@@ -10,7 +10,8 @@ import { PlaceLine, PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
 import { Pull } from "../Pull";
 import { useShown } from "../shown";
-import { Bar, Empty, Mark } from "../ui";
+import { talkWith } from "../talking";
+import { Bar, Empty, IconButton, Mark } from "../ui";
 import { leftWords } from "../words";
 
 interface Row {
@@ -116,7 +117,7 @@ function AgentRow({ row: { key, agent, left }, chosen, fresh }: { row: Row; chos
   const name = agent.name ?? "An agent";
   const line = standing(agent, fresh);
   return (
-    <li>
+    <li className="with-talk">
       <button
         type="button"
         className={agent.reach === "gone" ? "row past" : "row"}
@@ -138,6 +139,7 @@ function AgentRow({ row: { key, agent, left }, chosen, fresh }: { row: Row; chos
         </span>
         {chosen && <Icon name="check" size={18} />}
       </button>
+      {agent.reach !== "gone" && agent.reach !== "readOnly" && <IconButton icon="voice" label={`Talk with ${name}`} onPress={() => talkWith(key)} />}
     </li>
   );
 }

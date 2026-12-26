@@ -7,6 +7,7 @@ export type Tab = "needs" | "sessions" | "chat";
 export type Page =
   | { page: "session"; computer: string; id: string }
   | { page: "need"; computer: string; key: string }
+  | { page: "talk"; at: string }
   | { page: "agents" }
   | { page: "settings" }
   | { page: "voice" }
@@ -27,6 +28,13 @@ export const useNav = create<Nav>(() => ({ tab: null, over: [] }));
 
 export const show = (tab: Tab): void => useNav.setState({ tab, over: [] });
 export const push = (page: Page): void => useNav.setState(({ over }) => ({ over: [...over, page] }));
+/** Takes the person to what they say aloud with the agent at `at`, over
+ *  whatever screen they are on. */
+export const showTalk = (at: string): void =>
+  useNav.setState(({ over }) => {
+    const top = over.at(-1);
+    return top?.page === "talk" && top.at === at ? {} : { over: [...over.filter((p) => p.page !== "talk"), { page: "talk", at }] };
+  });
 export const back = (): void => useNav.setState(({ over }) => ({ over: over.slice(0, -1) }));
 /** Closes the need `key` once it's answered, unless the person has gone on
  *  to another screen. */

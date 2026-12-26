@@ -292,6 +292,24 @@ async fn a_lost_connection_is_gone_on_from_by_itself() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_screen_may_go_off_while_a_lost_connection_is_tried_again() {
+    let test = Test::new();
+    let (gate, held) = channel();
+    test.server.will([Act::Cut(1), Act::Hold(0, held)]);
+    let fetches = test.over_wifi();
+    fetches.fetch(Name::Talk, Over::Free);
+    until_step(&fetches, lost()).await;
+    tokio::time::advance(Duration::from_secs(120)).await;
+    assert_eq!((test.server.next().await, test.server.next().await), (0, 1));
+    fetches.network(Network::Free);
+    settles_but_for_the_fetching().await;
+    assert_eq!(fetches.shown().borrow().sets[0].step, lost());
+    assert_eq!(test.awake.load(Ordering::Relaxed), 0);
+    drop(gate);
+    until_step(&fetches, Step::Ready).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn it_waits_for_wifi_unless_the_person_says_otherwise() {
     let test = Test::new();
     let (gate, held) = channel();
