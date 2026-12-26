@@ -88,7 +88,7 @@ export const commandWords = (command: string): string => {
 
 /** The command an approval asks to run, as it came, when its words are
  *  one: a single pair of code marks around it dropped. */
-const commandOf = (text: string): string | null => {
+export const commandIn = (text: string): string | null => {
   const asked = /^(?:wants to )?run:?\s+([\s\S]+?)\??$/i.exec(text.trim())?.[1]?.trim();
   return asked ? asked.replace(/^`([^`]+)`$/, "$1") : null;
 };
@@ -120,6 +120,6 @@ export const plainLine = (text: string): string => {
 /** A need's title as a row shows it: one plain line, and an approval to run
  *  a command said as what allowing it does. */
 export const needTitle = (text: string, approval = false): string => {
-  const command = approval ? commandOf(text) : null;
+  const command = approval ? commandIn(text) : null;
   return command ? commandWords(command) : plainLine(text);
 };

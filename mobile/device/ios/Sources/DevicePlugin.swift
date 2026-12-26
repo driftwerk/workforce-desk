@@ -16,6 +16,8 @@ class DevicePlugin: Plugin {
   private let cover = UIView()
   private let network = NWPathMonitor()
   private var active: Channel?
+  private var front: Channel?
+  private var heat: Channel?
   private var asked: Invoke?
   private var scanner: Scanner?
 
@@ -36,16 +38,37 @@ class DevicePlugin: Plugin {
     center.addObserver(
       self, selector: #selector(activated), name: UIApplication.didBecomeActiveNotification,
       object: nil)
+    center.addObserver(
+      self, selector: #selector(heated), name: ProcessInfo.thermalStateDidChangeNotification,
+      object: nil)
   }
 
   /// iOS keeps a picture of the app as it leaves, for the app switcher.
   @objc private func hide() {
+    tellFront(false)
     guard let window = webview?.window else { return }
     cover.frame = window.bounds
     window.addSubview(cover)
   }
 
-  @objc private func unhide() { cover.removeFromSuperview() }
+  @objc private func unhide() {
+    cover.removeFromSuperview()
+    tellFront(true)
+  }
+
+  private func tellFront(_ isInFront: Bool) {
+    let now: JsonObject = ["front": isInFront]
+    front?.send(now)
+  }
+
+  @objc func followFront(_ invoke: Invoke) throws {
+    let events = try invoke.parseArgs(Follow.self).events
+    DispatchQueue.main.async {
+      self.front = events
+      self.tellFront(UIApplication.shared.applicationState != .background)
+    }
+    invoke.resolve()
+  }
 
   @objc private func activated() {
     let nothing: JsonObject = [:]
@@ -55,6 +78,24 @@ class DevicePlugin: Plugin {
   @objc func followActive(_ invoke: Invoke) throws {
     let events = try invoke.parseArgs(Follow.self).events
     DispatchQueue.main.async { self.active = events }
+    invoke.resolve()
+  }
+
+  /// iOS tells of it on a thread of its own.
+  @objc private func heated() { DispatchQueue.main.async { self.tellHeat() } }
+
+  private func tellHeat() {
+    let states: [ProcessInfo.ThermalState: String] = [.serious: "serious", .critical: "critical"]
+    let now: JsonObject = ["heat": states[ProcessInfo.processInfo.thermalState] ?? "fine"]
+    heat?.send(now)
+  }
+
+  @objc func followHeat(_ invoke: Invoke) throws {
+    let events = try invoke.parseArgs(Follow.self).events
+    DispatchQueue.main.async {
+      self.heat = events
+      self.tellHeat()
+    }
     invoke.resolve()
   }
 

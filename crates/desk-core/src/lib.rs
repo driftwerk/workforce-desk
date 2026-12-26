@@ -594,6 +594,11 @@ pub fn device_token_account(hub_id: &str) -> String {
     format!("hub-{hub_id}-device-token")
 }
 
+/// The account holding the address of the hub `hub_id`'s token.
+pub fn device_token_address_account(hub_id: &str) -> String {
+    format!("hub-{hub_id}-device-token-address")
+}
+
 pub const LOCAL_HUB_ID: &str = "local";
 
 /// The account holding the Postgres password a rotation is changing to,

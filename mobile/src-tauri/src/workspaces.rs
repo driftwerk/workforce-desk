@@ -9,7 +9,7 @@ use tauri::State;
 use tauri::ipc::Channel;
 use uuid::Uuid;
 
-use crate::{Command, Following, Phone, follow, said};
+use crate::{Command, Following, Phone, follow, said, talk};
 
 type Shared<'a> = State<'a, Arc<Hubs>>;
 
@@ -58,8 +58,10 @@ pub fn workspace_rename(hubs: Shared<'_>, id: Uuid, name: String) -> Command<boo
 }
 
 #[tauri::command]
-pub async fn workspace_disconnect(hubs: Shared<'_>, id: Uuid) -> Command {
-    hubs.disconnect(id).await.map_err(said)
+pub async fn workspace_disconnect(hubs: Shared<'_>, talks: talk::Shared<'_>, id: Uuid) -> Command {
+    hubs.disconnect(id).await.map_err(said)?;
+    talks.removes(id);
+    Ok(())
 }
 
 #[tauri::command]

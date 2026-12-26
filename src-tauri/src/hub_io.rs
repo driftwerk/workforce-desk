@@ -743,10 +743,10 @@ fn knows_trace(
 /// A Sees read slower than this is logged.
 const KNOWS_SLOW: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// What only the native side asks of a paired hub, never the page: minting
-/// a token (its answer holds it: board sync, Desk work, a boss link) and keeping one for this computer's hub to
-/// send by (an address the page chose would be sent the person's work).
-/// Matched on decoded path segments, any case, whatever the query.
+/// What the native side alone asks of a paired hub: pairing but for the
+/// page unpairing Desk, signing in, board sync, Desk work, a boss link, a
+/// voice session. Matched on decoded path segments, any case, whatever the
+/// query, an encoded slash read as part of its segment and as a slash.
 fn page_refused(method: &str, target: &str) -> bool {
     let (path, _) = split(target);
     let parts: Option<Vec<String>> = path
@@ -761,11 +761,28 @@ fn page_refused(method: &str, target: &str) -> bool {
         .collect();
     // What can't be read can't be checked: refused.
     let Some(parts) = parts else { return true };
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let whole: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let split_again: Vec<&str> = parts
+        .iter()
+        .flat_map(|p| p.split('/'))
+        .filter(|p| !p.is_empty())
+        .collect();
     let method = method.to_ascii_uppercase();
+    natives_alone(&method, &whole) || natives_alone(&method, &split_again)
+}
+
+fn natives_alone(method: &str, parts: &[&str]) -> bool {
+    let asked = (method, parts);
+    if let (_, ["api", "pair", ..]) = asked {
+        return asked != ("POST", &["api", "pair", "device", "revoke-self"]);
+    }
     matches!(
-        (method.as_str(), parts.as_slice()),
-        ("POST", ["api", "me", "desk-knows-tokens"])
+        asked,
+        (_, ["api", "auth", ..])
+            | ("GET", ["api", "vault", _, ..])
+            | ("POST", ["api", "desk", "voice", "session"])
+            | ("POST", ["api", "me", "desk-knows-tokens"])
+            | ("POST", ["api", "me", "remote-mcp-tokens"])
             | ("POST", ["api", "me", "remote-mcp-tokens", "desk"])
             // A boss link's token is in its answer (RBD1).
             | ("POST", ["api", "me", "desk-boss-links"])
@@ -1472,6 +1489,43 @@ pub(crate) mod tests {
             ("GET", "/api/me/desk-boss-links"),
             ("DELETE", "/api/me/desk-boss-links/t1"),
             ("GET", "/api/me"),
+        ] {
+            assert!(!page_refused(method, target), "{method} {target}");
+        }
+    }
+
+    #[test]
+    fn workspace_sign_in_routes() {
+        for (method, target) in [
+            ("POST", "/api/pair/device/rotate"),
+            ("post", "/api/pair/device/rotate?x=1"),
+            ("POST", "//api/Pair/device/%72otate/"),
+            ("POST", "/api%2Fpair/device/rotate"),
+            ("POST", "/api/pair%2Fdevice/rotate"),
+            ("POST", "/api/pair/device%2frotate"),
+            ("POST", "/%2Fapi/pair/device/rotate"),
+            ("PUT", "/api/desk/knows-links/a%2Fb/c"),
+            ("POST", "/api/pair/devices/d1/rotate"),
+            ("POST", "/api/pair/device/request"),
+            ("GET", "/api/pair/device/status/K7Q2XM"),
+            ("POST", "/api/pair/device/approve-self"),
+            ("POST", "/api/pair/approve/K7Q2XM"),
+            ("GET", "/api/pair/pending"),
+            ("GET", "/api/pair/device/revoke-self"),
+            ("POST", "/api/pair/device/revoke-self/x"),
+            ("POST", "/api/pair/anything/new"),
+            ("POST", "/api/auth/login"),
+            ("POST", "/api/auth/refresh"),
+            ("POST", "/api/me/remote-mcp-tokens"),
+            ("GET", "/api/vault/speech/openai/api_key"),
+            ("POST", "/api/desk/voice/session"),
+        ] {
+            assert!(page_refused(method, target), "{method} {target}");
+        }
+        for (method, target) in [
+            ("POST", "/api/pair/device/revoke-self"),
+            ("GET", "/api/me/remote-mcp-tokens"),
+            ("GET", "/api/vault"),
         ] {
             assert!(!page_refused(method, target), "{method} {target}");
         }

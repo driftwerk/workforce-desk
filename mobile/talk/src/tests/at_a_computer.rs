@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::place::{LONG_AGO, Meets, Peer, Phone, plain, sentences, settle, stood, typed};
+use crate::place::{LONG_AGO, Meets, Peer, Phone, plain, sentences, settle, stood, typed};
 use crate::{Asked, By, End, Event, OnScreen, Outgoing, Standing, Step};
 
 const STOP: &str = "POST /api/desk/dm/scout/stop";
@@ -1039,15 +1039,16 @@ async fn what_waits_for_the_person_is_told_of_once() {
     let connect = json!({ "kind": "chatgpt", "agent_id": "scout", "reason": "Scout runs on your account.", "resumes": true });
     let signs = frame("connect_prompt", json!({ "connect_prompt": connect }));
     says(&peer, [allows.clone(), allows, signs.clone(), signs]).await;
-    let asks = |what, words: &str| Event::Asks {
+    let asks = |what, tool: Option<&str>, words: &str| Event::Asks {
         what,
+        tool: tool.map(str::to_owned),
         words: OnScreen::new(words),
     };
     assert_eq!(
         phone.told().await,
         [
-            asks(Asked::Approval, "exec.run"),
-            asks(Asked::SignIn, "Scout runs on your account.")
+            asks(Asked::Approval, Some("exec.run"), "exec.run"),
+            asks(Asked::SignIn, None, "Scout runs on your account.")
         ]
     );
 }
@@ -2645,6 +2646,7 @@ async fn a_held_ones_turn_that_ends_as_it_is_said_goes_on_before_its_end() {
 fn asks(words: &str) -> Event {
     Event::Asks {
         what: Asked::Approval,
+        tool: None,
         words: OnScreen::new(words),
     }
 }

@@ -18,6 +18,8 @@ bytes = { workspace = true }
 desk-mobile-core = { workspace = true }
 desk-mobile-link = { workspace = true }
 desk-mobile-models = { workspace = true }
+desk-mobile-talk = { workspace = true }
+desk-mobile-voice = { workspace = true }
 percent-encoding = { workspace = true }
 security-framework = "3.7.0"
 security-framework-sys = "2.17.0"
@@ -27,7 +29,7 @@ tauri-plugin-desk-audio = { path = "../audio" }
 tauri-plugin-desk-device = { path = "../device" }
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = "0.3.23"
+tracing-subscriber = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }

@@ -466,19 +466,20 @@ impl Computer {
         };
         let which = told.frame.request_id.clone();
         let which = which.unwrap_or_else(|| words.clone());
-        self.asks(what, [which], words)
+        self.asks(what, told.tool_name.clone(), [which], words)
     }
 
     fn asks(
         &mut self,
         what: Asked,
+        tool: Option<String>,
         which: impl IntoIterator<Item = String>,
         words: String,
     ) -> Option<Act> {
         let which = which.into_iter().map(|which| format!("{what:?} {which}"));
         let new = which.filter(|one| self.needs.insert(one.clone())).count();
         let words = OnScreen::new(words);
-        (new > 0).then_some(Act::Tell(Event::Asks { what, words }))
+        (new > 0).then_some(Act::Tell(Event::Asks { what, tool, words }))
     }
 
     /// Reads what waits for the person: the computer doesn't tell again what
@@ -498,7 +499,7 @@ impl Computer {
         waiting
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|waiting| self.asks(Asked::Approval, waiting.which, waiting.ask))
+            .filter_map(|waiting| self.asks(Asked::Approval, None, waiting.which, waiting.ask))
             .collect()
     }
 

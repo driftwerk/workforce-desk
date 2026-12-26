@@ -11,7 +11,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use desk_mobile_sound::{
-    Act, Conversation, Converts, Done, Event, Facts, Phone, SPEAKER_RATE, Sound,
+    Act, Conversation, Converts, Done, Event, Facts, Hears, Phone, SPEAKER_RATE, Sound,
 };
 pub use desk_mobile_sound::{Ended, NotOpened, Route, State, Why};
 use desk_voice::resample::Resampler;
@@ -172,6 +172,40 @@ impl Voice {
     /// holds this. It may be called again.
     pub fn end(&self) {
         self.0.end();
+    }
+}
+
+impl desk_mobile_voice::Sound for Voice {
+    fn state(&self) -> watch::Receiver<State> {
+        self.state()
+    }
+
+    fn hear(&self, hears: Hears) {
+        self.hear(hears);
+    }
+
+    fn say(&self, samples: &[f32], rate: u32, done: Done) {
+        self.say(samples, rate, done);
+    }
+
+    fn stop(&self) {
+        self.0.stop();
+    }
+
+    fn lag(&self) -> Duration {
+        self.0.lag()
+    }
+
+    fn mute(&self, on: bool) {
+        self.mute(on);
+    }
+
+    fn carry_on(&self) {
+        self.carry_on();
+    }
+
+    fn end(&self) {
+        self.end();
     }
 }
 

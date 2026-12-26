@@ -1,13 +1,15 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
 import type { LicencesOf } from "../src/licences";
 import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, WorkspaceState } from "../src/native";
-import { computer, priya, sam, speech, workspace } from "./data";
+import { computer, nobody, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
+import { many, waitsAt } from "./needs";
 import { RemoteHub } from "./remote";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
+// `?needs=many`, `?needs=none`, `?needs=unread`,
 // `?locked=1`, `?unsure=1`, `?workspace=connected`, `?workspace=signedOut`,
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
@@ -16,7 +18,9 @@ import { RemoteHub } from "./remote";
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
-const hub = new SharedHub({ sam: sam(), priya: priya() });
+const needs = asked.get("needs");
+const hub = new SharedHub({ sam: needs === "many" ? many() : needs === "none" ? nobody() : sam(), priya: priya() });
+if (needs === "unread") hub.fails.set("GET /api/desk/floor", { status: 500, body: { error: "It’s restarting." } });
 hub.needFaceId.add("push");
 const look = BUILTIN.find((t) => t.id === asked.get("look"));
 if (look) hub.look({ chosen: look, night: NIGHT, day: DAY });
@@ -46,6 +50,7 @@ if (state) {
   works.keep("scout", { text: "Two of them. Both leave **tomorrow**." });
   if (asked.has("unanswered")) works.keep("scout", { from: "user", text: "Tell the shop, please", client_id: "3f0c1e2a-0000-4000-8000-000000000002" });
   if (asked.has("old")) works.hasConversations = "notFound";
+  if (needs && needs !== "none") waitsAt(works);
   native.hubs.set("works", works.as());
   native.setWorkspaces({ hubs: [workspace("works", { state })] });
   Object.assign(window, { works });

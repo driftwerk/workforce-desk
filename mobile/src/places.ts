@@ -13,13 +13,23 @@ export const isWorkspace = (place: Place): place is Workspace => "state" in plac
 
 export const placeOf = (id: string): Place | undefined => computerOf(id) ?? workspaceOf(id);
 
+/** Whether the person let it go, or it let this phone go. */
+export const isLetGo = (id: string): boolean => {
+  const [{ list }, { all }] = [useComputers.getState(), useWorkspaces.getState()];
+  return !!list && !!all && ![...paired(list), ...all.hubs].some((place) => place.id === id);
+};
+
 export const isReached = (place: Place): boolean => (isWorkspace(place) ? place.state === "connected" : place.link === "online");
+
+const every = (computers: Computer[] | null, workspaces: Workspace[] = NONE): Place[] => [...paired(computers), ...workspaces];
+
+/** Every place now, the computers first. */
+export const placesNow = (): Place[] => every(useComputers.getState().list, useWorkspaces.getState().all?.hubs);
 
 /** Every place whose agents the person can see, the computers first. */
 export const usePlaces = (): Place[] => {
-  const computers = paired(useComputers((s) => s.list));
-  const workspaces = useWorkspaces((s) => s.all?.hubs ?? NONE);
-  return [...computers, ...workspaces];
+  const computers = useComputers((s) => s.list);
+  return every(computers, useWorkspaces((s) => s.all?.hubs));
 };
 
 /** A workspace as the person knows it: its name, else what its address says. */

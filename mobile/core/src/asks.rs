@@ -4,12 +4,14 @@ use percent_encoding::percent_decode_str;
 
 /// Whether the page may ask a computer to do `method` to `target`: only what Desk's own
 /// screens on the phone use, so that a fault in the page reaches no further.
-/// What this phone may do there is still the computer's to say.
+/// What this phone may do there is still the computer's to say. A voice
+/// session is the native side's.
 pub fn asks_for_desk(method: &str, target: &str) -> bool {
     let path = target.split(['?', '#']).next().unwrap_or_default();
     let of_desk = |path: &str| {
         path.strip_prefix("/api/desk/")
             .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(climbs))
+            && !is_voice_session(path)
     };
     match method {
         "GET" => matches!(path, "/ws/desk" | "/api/agents") || of_desk(path),
@@ -30,7 +32,10 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
     let conversation = path.strip_prefix("/api/desk/conversations/");
     let is_asked = match method {
         "GET" => {
-            matches!(path, "/api/agents" | "/ws/desk" | "/ws") || conversation.is_some_and(is_agent)
+            matches!(
+                path,
+                "/api/agents" | "/ws/desk" | "/ws" | "/api/desk/floor" | "/api/desk/needs-you"
+            ) || conversation.is_some_and(is_agent)
         }
         "PUT" => conversation
             .and_then(|rest| rest.strip_suffix("/read"))
@@ -38,6 +43,13 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
         _ => false,
     };
     is_asked && !names_a_token
+}
+
+fn is_voice_session(path: &str) -> bool {
+    let path = percent_decode_str(path).decode_utf8_lossy().to_lowercase();
+    path.split('/')
+        .filter(|part| !part.is_empty())
+        .eq(["api", "desk", "voice", "session"])
 }
 
 /// Whether `part` of a path could lead out of where it is.
@@ -100,6 +112,11 @@ mod tests {
             "/api/desk/%2e%2E/vault",
             "/api/desk/x%2F..%2F..%2Fvault",
             "/api/desk/x\\..\\vault",
+            "/api/pair/device/rotate",
+            "/api/desk/voice/session",
+            "/api/desk/voice/%73ession?x=1",
+            "/api/desk/Voice/session/",
+            "/api/desk/voice%2Fsession",
         ] {
             assert!(!asks_for_desk("GET", target), "{target}");
             assert!(!asks_for_desk("POST", target), "{target}");
@@ -107,13 +124,15 @@ mod tests {
     }
 
     #[test]
-    fn a_hub_is_asked_only_what_its_chats_need() {
+    fn a_hub_is_asked_only_for_its_chats_and_what_waits_on_the_person() {
         for (method, target) in [
             ("GET", "/api/agents"),
             ("GET", "/ws/desk"),
             ("GET", "/ws?agent_id=a&rich=tables"),
             ("GET", "/api/desk/conversations/a%20b?limit=50&before=token"),
             ("PUT", "/api/desk/conversations/a/read"),
+            ("GET", "/api/desk/floor?day=2026-12-26T00%3A00%3A00.000Z"),
+            ("GET", "/api/desk/needs-you"),
         ] {
             assert!(asks_for_hub(method, target), "{method} {target}");
         }
@@ -126,7 +145,19 @@ mod tests {
             ("GET", "/api/agents/"),
             ("GET", "/api/me"),
             ("GET", "/api/vault"),
-            ("GET", "/api/desk/floor"),
+            ("GET", "/api/desk/floor/"),
+            ("GET", "/api/desk/floor/x"),
+            ("GET", "/api/desk/%66loor"),
+            ("GET", "/api/desk/floor?token=stolen"),
+            ("PUT", "/api/desk/floor"),
+            ("GET", "/api/desk/needs-you/sources"),
+            ("GET", "/api/desk/needs-you?token=stolen"),
+            ("PUT", "/api/desk/needs-you/sources/email"),
+            ("POST", "/api/desk/needs-you"),
+            ("POST", "/api/desk/needs-you/i/answer"),
+            ("POST", "/api/desk/needs-you/i/wake"),
+            ("POST", "/api/desk/needs/decide"),
+            ("GET", "/api/desk/sessions"),
             ("GET", "/api/desk/conversations"),
             ("GET", "/api/desk/conversations/"),
             ("GET", "/api/desk/conversations/a/channels"),

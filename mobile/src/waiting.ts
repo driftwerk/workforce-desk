@@ -1,13 +1,23 @@
+import { needsOn } from "../../src/floor/merge";
 import type { Choice, DecideRef, Need, ShownRequest } from "../../src/hub/types";
-import type { Need as Item } from "../../src/needs/api";
-import { snoozed, together } from "../../src/needs/waiting";
-import type { Desk } from "./live";
+import type { Need as Item, NeedKind } from "../../src/needs/api";
+import { shownOf, type Shown } from "../../src/needs/list";
+import { kindOf as shownKind, rawTitleOf, titleOf as shownTitle } from "../../src/needs/page";
+import { commandIn, plainLine } from "../../src/needs/title";
+import { KIND_LABEL } from "../../src/needs/words";
+import type { Answered, Desk } from "./live";
 
-/** Something waiting on the person: what a session or agent stopped on, or
- *  an item of their boss's list. */
-export type Waiting =
-  | { from: "floor"; key: string; computer: string; since: string; need: Need; command: string | null }
-  | { from: "list"; key: string; computer: string; since: string; item: Item };
+type Asks = { from: "floor"; need: Need } | { from: "list"; item: Item };
+
+/** Something waiting on the person, as Desk lists it (`shown`): what a
+ *  session or agent stopped on, or an item of their boss's list. */
+export type Waiting = { key: string; computer: string; since: string; shown: Shown } & (
+  | { from: "floor"; need: Need; command: string | null }
+  | { from: "list"; item: Item }
+);
+
+/** What a place said that waits on the person. */
+type Known = Pick<Desk, "floor" | "offset" | "items" | "sessions">;
 
 /** The command a session asks to run: in full where its computer sends
  *  that, else as much as its session shows. */
@@ -19,16 +29,72 @@ const commandOf = (need: Need, sessions: Desk["sessions"]): string | null => {
   return pending?.id === at.approvalId && pending.tool === "Bash" && pending.detail ? pending.detail : null;
 };
 
-/** Everything waiting on the person on `computer`, newest first. */
-export const waitingOn = (computer: string, desk: Pick<Desk, "floor" | "items" | "sessions"> | undefined): Waiting[] =>
-  together(desk?.floor?.needs ?? [], desk?.items ?? [])
-    .filter((t) => !snoozed(t))
-    .map(({ need, item }): Waiting =>
-      need
-        ? { from: "floor", key: `floor/${need.id}`, computer, since: need.since, need, command: commandOf(need, desk?.sessions) }
-        : { from: "list", key: `list/${item.id}`, computer, since: item.since, item },
-    )
+/** `now`, with `id` of it as and where it `was`. */
+const kept = <T extends { id: string }>(now: readonly T[], was: readonly T[], id: string | undefined): T[] => {
+  const at = was.findIndex((t) => t.id === id);
+  if (at < 0) return [...now];
+  const rest = now.filter((t) => t.id !== id);
+  return [...rest.slice(0, at), was[at]!, ...rest.slice(at)];
+};
+
+/** What place `id` said, with what the person answered there, and `was`
+ *  known by `key` then, as they saw it. */
+const withAnswered = (id: string, now: Known, key: string, was: Known): Known => {
+  const seen = shownIn({ [id]: was }).find((s) => waitingFor(s, undefined).key === key);
+  if (!seen || !now.floor) return now;
+  const session = seen.need?.who.id ?? "";
+  return {
+    ...now,
+    floor: { ...now.floor, needs: kept(now.floor.needs, was.floor?.needs ?? [], seen.need?.id) },
+    items: kept(now.items ?? [], was.items ?? [], seen.item?.id),
+    sessions: was.sessions?.[session] ? { ...now.sessions, [session]: was.sessions[session] } : now.sessions,
+  };
+};
+
+/** `desks` as the person sees them: what they answered stays as it was until
+ *  the answer is settled and what still waits was read, so that nothing
+ *  takes its place under their finger. */
+export const asSeen = (desks: Readonly<Record<string, Known | undefined>>, answers: Readonly<Record<string, Answered>>): Record<string, Known | undefined> =>
+  Object.fromEntries(
+    Object.entries(desks).map(([id, desk]) => [
+      id,
+      desk &&
+        Object.entries(answers).reduce<Known>(
+          (now, [at, how]) => (how.state === "sending" && at.startsWith(`${id}/`) ? withAnswered(id, now, at.slice(id.length + 1), how.was) : now),
+          desk,
+        ),
+    ]),
+  );
+
+/** What waits on the person across `desks`, by place, as Desk on their
+ *  computer lists it. */
+export const shownIn = (desks: Readonly<Record<string, Known | undefined>>): Shown[] => {
+  const known = Object.entries(desks).flatMap(([id, desk]) => (desk ? [{ id, desk }] : []));
+  return shownOf(
+    known.flatMap(({ id, desk }) => needsOn(desk.floor?.needs ?? [], desk.offset ?? 0, { hubId: id, local: false, stale: false })),
+    Object.fromEntries(known.map(({ id, desk }) => [id, desk.items ?? []])),
+    (id) => desks[id]?.floor?.asOf ?? null,
+    () => false,
+  );
+};
+
+/** `shown` as its card and its page have it. */
+export const waitingFor = (shown: Shown, sessions: Desk["sessions"]): Waiting => {
+  const { need, item, hubId: computer, since } = shown;
+  return need
+    ? { from: "floor", key: `floor/${need.id}`, computer, since, shown, need, command: commandOf(need, sessions) }
+    : { from: "list", key: `list/${item!.id}`, computer, since, shown, item: item! };
+};
+
+/** Everything of the person's on `computer`, what they put off too, newest
+ *  first. */
+export const allOn = (computer: string, desk: Known | undefined): Waiting[] =>
+  shownIn({ [computer]: desk })
+    .map((s) => waitingFor(s, desk?.sessions))
     .sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
+
+/** Everything waiting on the person on `computer` now, newest first. */
+export const waitingOn = (computer: string, desk: Known | undefined): Waiting[] => allOn(computer, desk).filter((w) => !w.shown.snoozed);
 
 const requestsOf = (w: Waiting): string[] => {
   if (w.from === "list" || w.need.answer.kind !== "decide") return [];
@@ -115,28 +181,19 @@ export const offersOf = (need: Need): Offer[] => {
 
 /** Whether `a` and `b` ask the same thing, so an answer meant for one is
  *  meant for the other. */
-export const sameAsk = (a: Waiting, b: Waiting): boolean => JSON.stringify(askedOf(a)) === JSON.stringify(askedOf(b));
+export const sameAsk = (a: Asks, b: Asks): boolean => askedOf(a) === askedOf(b);
 
-const askedOf = (w: Waiting): unknown[] =>
-  w.from === "floor"
-    ? [w.need.ask, w.need.why ?? null, w.need.options ?? null, w.need.answer, w.need.request?.revision ?? null]
-    : [w.item.revision ?? null, w.item.title, w.item.what, w.item.why ?? null, w.item.holdingUp ?? null, w.item.choices, w.item.forYou];
+/** All that `w` asks. */
+export const askedOf = (w: Asks): string =>
+  JSON.stringify(
+    w.from === "floor"
+      ? [w.need.ask, w.need.why ?? null, w.need.options ?? null, w.need.answer, w.need.request?.revision ?? null]
+      : [w.item.revision ?? null, w.item.title, w.item.what, w.item.why ?? null, w.item.holdingUp ?? null, w.item.choices, w.item.forYou],
+  );
 
-const KINDS: Record<Item["kind"], string> = {
-  decision: "Decision",
-  approval: "Approval",
-  followup: "Follow-up",
-  promise: "Promise",
-  stalled: "Stalled",
-  email: "Email",
-  message: "Message",
-  invite: "Invitation",
-  ticket: "Ticket",
-};
-
-export const kindOf = (w: Waiting): string => {
-  if (w.from === "list") return KINDS[w.item.kind] ?? "Waiting";
-  return w.need.kind === "approval" ? "Approval" : "Question";
+export const kindOf = ({ shown }: Waiting): string => {
+  const kind = shownKind(shown);
+  return kind === "question" ? "Question" : (KIND_LABEL[kind as NeedKind] ?? "Waiting");
 };
 
 /** How its tag is coloured: what holds work up, what is to be decided, and
@@ -144,13 +201,26 @@ export const kindOf = (w: Waiting): string => {
 export const toneOf = (w: Waiting): "blocked" | "signal" =>
   w.from === "floor" || w.item.kind === "approval" || w.item.kind === "stalled" ? "blocked" : "signal";
 
-const isRouted = ({ answer }: Need): boolean => answer.kind === "decide" && (answer.at.kind === "routed" || answer.at.kind === "batch");
+export const titleOf = (w: Waiting): string => shownTitle(w.shown);
 
-export const titleOf = (w: Waiting): string => {
-  if (w.from === "list") return w.item.title;
-  if (w.command) return "Run this command?";
-  return isRouted(w.need) ? `Wants to ${w.need.ask}` : w.need.ask;
+/** Whether one of `values` has all that `said` asks for; one that was cut
+ *  short, as far as it goes. */
+const isIn = (values: readonly string[], said: string): boolean => {
+  const asked = plainLine(commandIn(said) ?? said);
+  const [head, isCut] = [asked.replace(/…$/, ""), asked.endsWith("…")];
+  return values.map((v) => v.replace(/\s+/g, " ").trim()).some((v) => (isCut ? v.startsWith(head) : v.includes(head)));
 };
+
+/** Its own words, where its title says them in others and none of the
+ *  `values` on the screen with it has them. */
+export const wordsOf = (w: Waiting, values: readonly string[]): string | null => {
+  const said = rawTitleOf(w.shown);
+  const isAllSaid = plainLine(said) === titleOf(w) && !said.includes("](");
+  return isAllSaid || isIn(values, said) ? null : said;
+};
+
+/** What put it off, while it is. */
+export const putOffBy = ({ shown }: Waiting): Item | null => (shown.snoozed ? shown.item : null);
 
 /** The unattended work it came from, in words. */
 export const cameFrom = ({ answer }: Need): string | null => {
