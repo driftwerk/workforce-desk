@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { create } from "zustand";
 import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
+import { canSetAside } from "../../../src/needs/page";
 import { backAt } from "../../../src/needs/words";
-import { decide, useLive, type Answered } from "../live";
+import { decide, setAside, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Still } from "../Still";
@@ -91,7 +92,10 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
             <Wake computer={place} item={putOff} at={needKey} giving={giving} />
           </Foot>
         ) : shown.from === "floor" ? (
-          <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
+          <>
+            <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
+            <NotNeeded computer={place} waiting={shown} at={needKey} giving={giving} />
+          </>
         ) : (
           <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
         )}
@@ -181,6 +185,23 @@ export const onlyThere = (need: Need, name: string, how: Answered | undefined): 
   if (mayAskMore(need, need.answer.at)) return `There may be more to this than shows here. Read it all, and allow it, in Desk on ${name}.`;
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };
+
+/** Sets `waiting` aside, off every Desk and phone of the person's, where its
+ *  computer keeps that: nothing is sent to who asks. */
+export function NotNeeded({ computer: { id }, waiting: { shown }, at, giving: { busy, away, settle }, inline = false }: { computer: Computer; waiting: Waiting; at: string; giving: Giving; inline?: boolean }) {
+  const isKept = useLive((s) => !!s.fresh[id]?.keepsAside);
+  const { need, item } = shown;
+  if (!isKept || !need?.revision || !canSetAside(shown)) return null;
+  const { revision } = need;
+  const Last = inline ? Beside : Foot;
+  return (
+    <Last>
+      <Button busy={busy} disabled={away} onPress={() => settle(setAside(id, at, { need: { ...need, revision }, item }))}>
+        Not needed
+      </Button>
+    </Last>
+  );
+}
 
 /** The answers `need`, asking to run `command`, takes from the phone, each
  *  in one tap; `inline`, on a card of the list rather than its own page,

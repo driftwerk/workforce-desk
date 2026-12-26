@@ -210,6 +210,90 @@ describe("Needs you", () => {
   });
 });
 
+describe("what isn’t needed", () => {
+  const sent = (route: string) => native.asked.filter((a) => a.method === "POST" && a.path === route).length;
+  const ASIDE = "/api/desk/needs/aside";
+  const inCard = async (name: string, button: string) => fireEvent.click(within(await card(name)).getByRole("button", { name: button }));
+
+  it("is set aside from its card, and listed again from its folded group", async () => {
+    const hub = adds(hubOf({ needs: [question("Which shops"), question("Which port")] }));
+    await open();
+    await card("Which shops?");
+    await still();
+    await inCard("Which shops?", "Not needed");
+    await screen.findByText("1 waiting");
+    expect(hub.people.sam!.setAside?.map((n) => n.id)).toEqual(["Which shops"]);
+    expect(cards()).toEqual(["Which port?"]);
+    press(/^Not needed 1/);
+    await still();
+    await inCard("Which shops?", "Undo");
+    await screen.findByText("2 waiting");
+    expect(headings()).toEqual(["Questions and decisions 2"]);
+  });
+
+  it("goes by what another device set aside or took back", async () => {
+    const hub = adds(hubOf({ setAside: [question("Which shops")] }));
+    await open();
+    await screen.findByText("Nothing needs you");
+    press(/^Not needed 1/);
+    await card("Which shops?");
+    act(() => hub.change("sam", ({ setAside }) => ({ needs: setAside!, setAside: [] })));
+    await screen.findByText("1 waiting");
+    expect(headings()).toEqual(["Questions and decisions 1"]);
+  });
+
+  it("takes its copy on the list with it, from its own page too", async () => {
+    const who = { kind: "session" as const, id: "s1", name: "s1", engine: "claude" as const };
+    const hub = adds(hubOf({ needs: [question("Which shops", { who, answer: { kind: "terminal" } })], items: [item("copy", { session: "s1", title: "Which shops?" })] }));
+    await open();
+    fireEvent.click(within(await card("Which shops?")).getByRole("button", { name: /Question/ }));
+    await still();
+    fireEvent.click(page().getByRole("button", { name: "Not needed" }));
+    await screen.findByText("Nothing needs you");
+    expect(hub.people.sam!.items).toEqual([]);
+  });
+
+  it("is never what has to be decided, wherever it is, nor offered where its computer can’t keep it", async () => {
+    adds(hubOf({ needs: [run("push", "git push"), need("t", { ask: "run make", answer: { kind: "terminal" } }), question("Which shops")] }));
+    const old = hubOf({ needs: [question("Which port")] });
+    old.features.delete("desk.needs.aside");
+    adds(old, { name: "Two" }, "two");
+    await open();
+    await card("Which port?");
+    await card("Which shops?");
+    expect(screen.getAllByRole("button", { name: "Not needed" }).map((b) => b.closest(".need")!.getAttribute("aria-label"))).toEqual(["Which shops?"]);
+  });
+
+  it("stays, as it is now, when it asks something else by then, and says why when it couldn’t be asked", async () => {
+    const own = { who: { kind: "session" as const, id: "s1", name: "s1", engine: "claude" as const }, answer: { kind: "terminal" as const } };
+    const copy = item("copy", { session: "s1", title: "Which shops?" });
+    const hub = adds(hubOf({ needs: [question("Which shops", own)], items: [copy] }));
+    await open();
+    await card("Which shops?");
+    await still();
+    hub.people.sam!.needs = [question("Which shops", { ...own, ask: "Which shop first?", revision: "r2" })];
+    await inCard("Which shops?", "Not needed");
+    expect(within(await card("Which shop first?")).getByRole("alert").textContent).toBe("This changed since you first saw it.");
+    expect(hub.people.sam!.setAside).toBeUndefined();
+    expect(hub.people.sam!.items).toEqual([copy]);
+    hub.fails.set(`POST ${ASIDE}`, { status: 500, body: { error: "It couldn’t be kept." } });
+    await still();
+    await inCard("Which shop first?", "Not needed");
+    expect(await screen.findByText(/couldn’t be kept/)).toBeDefined();
+    expect(sent(ASIDE)).toBe(2);
+  });
+
+  it("is read in a workspace, and undone in Desk", async () => {
+    joins({ needs: [], setAside: [question("Which plan")] });
+    await open();
+    await screen.findByRole("button", { name: /^Not needed 1/ });
+    press(/^Not needed 1/);
+    const shown = within(await card("Which plan?"));
+    expect(shown.queryByRole("button")).toBeNull();
+    expect(shown.getByText("Undo this in Desk on your computer.")).toBeDefined();
+  });
+});
+
 describe("a tap on an answer", () => {
   const ROW = 200;
   const DECIDE = "/api/desk/needs/decide";

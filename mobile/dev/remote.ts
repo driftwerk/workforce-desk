@@ -52,6 +52,8 @@ export class RemoteHub {
   /** What its sessions and agents stopped on for the person; null where it
    *  keeps no such thing. */
   needs: Need[] | null = [];
+  /** What they set aside of them. */
+  setAside: Need[] = [];
   /** The person's list; null where it refuses it to a phone. */
   items: Item[] | null = null;
   /** Whether it says that it keeps a list. */
@@ -140,9 +142,9 @@ export class RemoteHub {
 
   private floor(): Reply {
     if (!this.needs) return { status: 404, body: { error: "no_floor" } };
-    const { needs } = this;
+    const { needs, setAside } = this;
     const working = this.agents.map(({ id, name }) => ({ who: { kind: "agent", id, name, engine: null }, place: { kind: "dm" }, since: new Date().toISOString() }));
-    return { status: 200, body: { asOf: new Date().toISOString(), needs, working, done: [], lanes: [], bosses: [], counts: {}, more: { done: 0, lanes: 0 } } };
+    return { status: 200, body: { asOf: new Date().toISOString(), needs, setAside, working, done: [], lanes: [], bosses: [], counts: {}, more: { done: 0, lanes: 0 } } };
   }
 
   /** Has what waits on the person there change, and says so. */

@@ -4,12 +4,12 @@ import { DeskHub, HubError, hubCall } from "../../src/hub/client";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
-import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
+import type { Choice, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
-import { DESK_DM } from "../../src/chat/types";
+import { DESK_DM, FEATURES } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
 import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
@@ -57,9 +57,11 @@ export interface Fresh {
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
+  /** Whether its Desk keeps what the person sets aside, for all they have. */
+  keepsAside: boolean;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, keepsAside: false };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -149,7 +151,7 @@ const NO_WORK = { working: [], done: [], lanes: [], counts: { working: 0, needsY
 const readStopped = reading("what waits on you in a workspace", async (hub) => {
   try {
     const { floor, offset } = await floorAt(hub);
-    return { floor: { ...NO_WORK, asOf: floor.asOf, needs: floor.needs }, offset };
+    return { floor: { ...NO_WORK, asOf: floor.asOf, needs: floor.needs, setAside: floor.setAside }, offset };
   } catch (e) {
     if (isRefusedAs(e, 404, 405)) return { floor: { ...NO_WORK, asOf: new Date().toISOString(), needs: [] }, offset: 0 };
     throw e;
@@ -262,7 +264,7 @@ const hearComputer = (computer: Computer): (() => void) => {
     hub,
     {
       hello: (features) => {
-        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
+        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), keepsAside: features.has(FEATURES.needsAside) });
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
@@ -514,5 +516,18 @@ export const decide = (id: string, key: string, at: DecideRef, choice: Choice): 
 
 export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promise<boolean> =>
   giving(id, key, (c) => needsOf(hubOf(c)).act(item.id, { ...act, revision: item.revision }));
+
+/** Sets `need` aside as not needed, as the person saw it, and its copy on the
+ *  list with it. */
+export const setAside = (id: string, key: string, { need, item }: { need: Need & { revision: string }; item: Item | null }): Promise<boolean> =>
+  giving(id, key, async (c) => {
+    const hub = hubOf(c);
+    const [went] = await floorOf(hub).setAside([{ id: need.id, revision: need.revision }], "not_needed");
+    if (went?.outcome === "changed" || went?.outcome === "not_offered") throw new HubError(409, "It asks something else now. Look at it again.", "item_reworded");
+    if (item) await needsOf(hub).act(item.id, { act: "dismiss", revision: item.revision });
+  });
+
+/** Lists again what was set aside. */
+export const putBack = (id: string, key: string, need: string): Promise<boolean> => giving(id, key, (c) => floorOf(hubOf(c)).putBack([need]));
 
 export const heardNews = (): void => useLive.setState({ news: null });

@@ -1,7 +1,7 @@
 import { needsOn } from "../../src/floor/merge";
 import type { Choice, DecideRef, Need, ShownRequest } from "../../src/hub/types";
 import type { Need as Item, NeedKind } from "../../src/needs/api";
-import { shownOf, type Shown } from "../../src/needs/list";
+import { asideShown, shownOf, type Shown } from "../../src/needs/list";
 import { kindOf as shownKind, rawTitleOf, titleOf as shownTitle } from "../../src/needs/page";
 import { commandIn, plainLine } from "../../src/needs/title";
 import { KIND_LABEL } from "../../src/needs/words";
@@ -77,6 +77,10 @@ export const shownIn = (desks: Readonly<Record<string, Known | undefined>>): Sho
     () => false,
   );
 };
+
+/** What the person set aside lately across `desks`, to list again. */
+export const asideIn = (desks: Readonly<Record<string, Known | undefined>>): Shown[] =>
+  Object.entries(desks).flatMap(([id, desk]) => needsOn(desk?.floor?.setAside ?? [], desk?.offset ?? 0, { hubId: id, local: false, stale: false }).map(asideShown));
 
 /** `shown` as its card and its page have it. */
 export const waitingFor = (shown: Shown, sessions: Desk["sessions"]): Waiting => {
